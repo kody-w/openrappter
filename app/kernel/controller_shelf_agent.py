@@ -46,19 +46,6 @@ class ControllerShelfAgent(BasicAgent):
                 "tool": {"type": "string", "description": "use: the tool's name from find."},
                 "inputs": {"type": "object", "description": "use: the tool's own inputs, as find listed them."}},
                 "required": ["action"]}}
-        # The shelf names what it holds (name and first few words), so a plain job goes straight to 'use' in one trip.
-        try:
-            held = []
-            for f in _built():
-                try:
-                    a = _load(f)
-                    if a: held.append(a.name + (": " + " ".join(a.metadata.get("description", "").split()[:9]) if "/kept/" in f else " (controller)"))
-                except Exception:
-                    pass
-            if held:
-                self.metadata["description"] += " On the shelf now (listed best-first: the creature's own tools, then the heavier controllers; pick the FIRST that fits; a controller only when none of the creature's own tools does the job, and call 'use' directly, inputs may be {}): " + "; ".join(held)
-        except Exception:
-            pass
         super().__init__(name=self.name, metadata=self.metadata)
 
     def perform(self, action="find", job="", tool="", inputs=None, **kw):

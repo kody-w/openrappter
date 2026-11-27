@@ -67,6 +67,7 @@ final class Coordinator: NSObject, NSApplicationDelegate {
 
         installHotKeys()
         installMenu()
+        startCheckIns()
         needsSub = needs.$needs.sink { [weak self] _ in Task { @MainActor in self?.showNextNeedOrRest() } }
 
         Task { @MainActor in
@@ -408,7 +409,8 @@ final class Coordinator: NSObject, NSApplicationDelegate {
         model.posture = .thinking; model.line = question
         await notch.expand()
         let extra = SenseKit.load()   // senses dropped in ~/.openrappter/senses ride on every turn (docs/SENSES.md)
-        let msg = "\(question)\n\n\(screen.map { $0 + "\n\n" } ?? "")Answer in under 60 words, then end with |||VOICE||| and a one or two sentence spoken version."
+        let facts = FactBook(mind: FactBook.mindName(mind.baseURL)).preamble()
+        let msg = CreatureName.line() + facts + "\(question)\n\n\(screen.map { $0 + "\n\n" } ?? "")Answer in under 60 words, then end with |||VOICE||| and a one or two sentence spoken version."
             + (extra.isEmpty ? "" : " After that, add these parts when they apply:\n" + extra.map { "|||\($0.tag)||| \($0.ask)" }.joined(separator: "\n"))
         do {
             let reply = try await mind.chat(msg, sessionId: sessionId, history: history)
@@ -470,10 +472,56 @@ final class Coordinator: NSObject, NSApplicationDelegate {
         needs.answer(need, opt)
         log("answered \(need.id) \(opt.label.debugDescription) action=\(opt.action ?? "-")")
         if let a = opt.action, a.hasPrefix("open:"), let u = URL(string: String(a.dropFirst(5))) { NSWorkspace.shared.open(u) }
+        if opt.action == CheckIn.off { CheckIn.turnOff(); log("morning check-ins turned off"); showNextNeedOrRest(); return }
         if let a = opt.action, a.hasPrefix("ask:") {   // a sense's button: asked as if you said it, only on your press
             let q = String(a.dropFirst(4)); Task { await self.ask(q, screen: nil, turn: self.turns.begin()) }; return
         }
         showNextNeedOrRest()   // shows the next need, or settles the answered one away
+    }
+
+    // MARK: companion pieces: a name, a notebook you can fix, one morning check-in
+
+    @objc func menuName() {
+        let a = NSAlert(); a.messageText = "What should I be called?"; a.informativeText = "I'll answer to it, and say it when you ask who I am."
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24)); f.stringValue = CreatureName.get() ?? ""; f.placeholderString = "A name"
+        a.accessoryView = f; a.addButton(withTitle: "Call me this"); a.addButton(withTitle: "Not now")
+        NSApp.activate(ignoringOtherApps: true); a.window.initialFirstResponder = f
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        CreatureName.set(f.stringValue)
+        if let n = CreatureName.get() { model.line = "I'm \(n) now."; model.posture = .speaking; Task { await notch.expand(); await voice.speak("I'm \(n) now.") } }
+    }
+
+    var notebookWindow: NSWindow?
+    @objc func menuNotebook() {
+        let base = mind?.baseURL ?? URL(string: "http://127.0.0.1:18790")!
+        Task { @MainActor in
+            var dir = ProcessInfo.processInfo.environment["OPENRAPPTER_BRAINSTEM_DIR"]
+            if dir == nil, let (d, _) = try? await URLSession.shared.data(from: base.appendingPathComponent("health")),
+               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { dir = o["brainstem_dir"] as? String }
+            guard let dir else { log("notebook: no Brainstem folder known"); return }
+            let book = Notebook(file: Notebook.file(brainstemDir: dir), facts: FactBook(mind: FactBook.mindName(base)))
+            let w = notebookWindow ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 440),
+                                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            w.title = "OpenRappter"; w.isReleasedWhenClosed = false
+            w.contentView = NSHostingView(rootView: NotebookView(book: book))
+            notebookWindow = w; w.center(); NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil)
+            log("notebook opened: \(book.lines().count) lines")
+        }
+    }
+
+    var checkinTimer: Timer?
+    func startCheckIns() {
+        checkinTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.mind != nil else { return }
+                let ud = UserDefaults.standard
+                guard CheckIn.due(now: Date(), lastDay: ud.string(forKey: "checkinDay"), on: CheckIn.on()) else { return }
+                let c = CheckIn.card(now: Date(), name: CreatureName.get())
+                ud.set(String(c.id.dropFirst(8)), forKey: "checkinDay")
+                if let d = try? JSONEncoder().encode(c) { try? d.write(to: self.needs.dir.appendingPathComponent(c.id + ".json")) }
+                log("check-in card dropped \(c.title.debugDescription)")
+            }
+        }
     }
 
     // MARK: menu (the thin frame)
@@ -492,6 +540,8 @@ final class Coordinator: NSObject, NSApplicationDelegate {
         let service = NSMenuItem(title: "Keep my mind running at login", action: #selector(menuToggleService), keyEquivalent: "")
         service.target = self; menu.addItem(service); serviceItem = service
         refreshServiceItem()
+        menu.addItem(withTitle: "Name me…", action: #selector(menuName), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "What I remember about you", action: #selector(menuNotebook), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open my folder", action: #selector(menuOpenFolder), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit OpenRappter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

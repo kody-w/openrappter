@@ -38,6 +38,9 @@ SRC="$KHOME/src/rapp_brainstem"
 [ -x "$KHOME/venv/bin/python" ] || python3 -m venv "$KHOME/venv"
 "$KHOME/venv/bin/pip" install -q -r "$SRC/requirements.txt"
 [ -f "$SRC/.env" ] || sed "s/^PORT=.*/PORT=$PORT/" "$SRC/.env.example" > "$SRC/.env"
+# The one tool a new creature gets beyond the grail's own: the shelf, which finds built Brainstem controllers on this
+# Mac only when no other tool fits. Hatch lean; grow from what the owner has.
+cp -f "$HERE/controller_shelf_agent.py" "$SRC/agents/controller_shelf_agent.py"
 cd "$SRC"
 rm -f "$LAST_ERROR"
 echo "[openrappter] kernel $SHA on 127.0.0.1:$PORT home $KHOME"

@@ -4,6 +4,16 @@ import AVFoundation
 @MainActor
 public final class Voice: NSObject, AVSpeechSynthesizerDelegate {
     private let synth = AVSpeechSynthesizer()
+    /// A second voice saying the same words a little lower and softer, over the first, so the creature does not
+    /// sound like the plain system voice. Off with: defaults write com.openrappter.app voiceDouble -bool false
+    private let twin = AVSpeechSynthesizer()
+    public static func doubled(_ d: UserDefaults = .standard) -> Bool { d.object(forKey: "voiceDouble") as? Bool ?? true }
+    public static func twinOf(_ u: AVSpeechUtterance) -> AVSpeechUtterance {
+        let t = AVSpeechUtterance(string: u.speechString)
+        t.voice = u.voice; t.rate = u.rate; t.pitchMultiplier = 0.88; t.volume = 0.55
+        t.preUtteranceDelay = 0.012   // a few milliseconds behind: heard as one thicker voice, not an echo
+        return t
+    }
     private var waiter: CheckedContinuation<Void, Never>?
     private var current: AVSpeechUtterance?
     public var muted = false
@@ -19,14 +29,16 @@ public final class Voice: NSObject, AVSpeechSynthesizerDelegate {
         u.rate = slow ? AVSpeechUtteranceDefaultSpeechRate * 0.7 : AVSpeechUtteranceDefaultSpeechRate
         release()
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        if twin.isSpeaking { twin.stopSpeaking(at: .immediate) }
         current = u
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             waiter = c
             synth.speak(u)
+            if Self.doubled() { twin.speak(Self.twinOf(u)) }
         }
     }
 
-    public func stop() { release(); synth.stopSpeaking(at: .immediate) }
+    public func stop() { release(); synth.stopSpeaking(at: .immediate); twin.stopSpeaking(at: .immediate) }
 
     private func release() { waiter?.resume(); waiter = nil; current = nil }
 

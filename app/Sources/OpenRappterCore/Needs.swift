@@ -52,13 +52,22 @@ public final class NeedsQueue: ObservableObject {
         var found: [Need] = []
         for f in files where f.pathExtension == "json" && !f.lastPathComponent.hasSuffix(".answer.json") {
             guard let data = try? Data(contentsOf: f), let n = try? JSONDecoder().decode(Need.self, from: data) else { continue }
-            if answered.contains(n.id) || snoozed.contains(n.id) { continue }
+            if answered.contains(n.id) || snoozed.contains(n.id) || Self.isStale(n) { continue }
             found.append(n)
         }
-        needs = found.sorted { ($0.created ?? 0) < ($1.created ?? 0) }
+        needs = found.sorted { (Self.isQuiet($0) ? 1 : 0, $0.created ?? 0) < (Self.isQuiet($1) ? 1 : 0, $1.created ?? 0) }   // someone waiting comes before a suggestion
     }
 
     public var top: Need? { needs.first }
+
+    /// Suggestions nobody is waiting on (follow-ups, senses, check-ins). They never pop the notch open
+    /// by themselves, they go stale after an hour, and "Later" puts them away for good.
+    public static let quietSources: Set<String> = ["follow-up", "sense", "checkin"]
+    public static let quietLife: Double = 3600
+    public static func isQuiet(_ n: Need) -> Bool { quietSources.contains(n.source ?? "") }
+    public static func isStale(_ n: Need, now: Double = Date().timeIntervalSince1970) -> Bool {
+        isQuiet(n) && now - (n.created ?? 0) > quietLife
+    }
 
     public func answer(_ need: Need, _ opt: NeedOption) {
         let a = NeedAnswer(id: need.id, label: opt.label, action: opt.action, answered: Date().timeIntervalSince1970)
@@ -71,7 +80,10 @@ public final class NeedsQueue: ObservableObject {
         reload()
     }
 
-    public func later(_ need: Need) { snoozed.insert(need.id); reload() }
+    public func later(_ need: Need) {
+        if Self.isQuiet(need) { answer(need, NeedOption(label: "Later")); return }   // a suggestion: gone for good
+        snoozed.insert(need.id); reload()
+    }
 
     /// Drop a need from inside the app (or a test).
     @discardableResult

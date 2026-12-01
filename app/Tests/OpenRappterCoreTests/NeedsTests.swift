@@ -44,3 +44,31 @@ final class NeedCardTests: XCTestCase {
         XCTAssertNil(primaryIndex([]))
     }
 }
+
+@MainActor
+final class QuietNeedsTests: XCTestCase {
+    func dir() -> URL { let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); return d }
+    func testOldSuggestionIsGone() {
+        let q = NeedsQueue(dir: dir())
+        q.add(Need(id: "f1", title: "Which deadline?", opts: [NeedOption(label: "A")], source: "follow-up", created: Date().timeIntervalSince1970 - 3 * 86400))
+        XCTAssertNil(q.top)
+    }
+    func testFreshSuggestionStaysButWaitingCardComesFirst() {
+        let q = NeedsQueue(dir: dir()); let now = Date().timeIntervalSince1970
+        q.add(Need(id: "f2", title: "Suggest", opts: [NeedOption(label: "A")], source: "follow-up", created: now - 60))
+        q.add(Need(id: "c1", title: "Allow?", opts: [NeedOption(label: "OK")], source: "claude-code", created: now))
+        XCTAssertEqual(q.top?.id, "c1")
+    }
+    func testLaterPutsSuggestionAwayForGood() {
+        let d = dir(); let q = NeedsQueue(dir: d)
+        let n = Need(id: "f3", title: "S", opts: [NeedOption(label: "A")], source: "follow-up", created: Date().timeIntervalSince1970)
+        q.add(n); q.later(n)
+        XCTAssertNil(NeedsQueue(dir: d).top)   // a fresh queue (an app restart) does not bring it back
+    }
+    func testLaterOnWaitingCardOnlySnoozes() {
+        let d = dir(); let q = NeedsQueue(dir: d)
+        let n = Need(id: "c2", title: "Allow?", opts: [NeedOption(label: "OK")], source: "claude-code", created: Date().timeIntervalSince1970)
+        q.add(n); q.later(n)
+        XCTAssertNil(q.top); XCTAssertEqual(NeedsQueue(dir: d).top?.id, "c2")
+    }
+}

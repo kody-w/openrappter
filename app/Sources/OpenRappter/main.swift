@@ -68,6 +68,7 @@ final class Coordinator: NSObject, NSApplicationDelegate {
         installHotKeys()
         installMenu()
         startCheckIns()
+        startCPUGuard()
         needsSub = needs.$needs.sink { [weak self] _ in Task { @MainActor in self?.showNextNeedOrRest() } }
 
         Task { @MainActor in
@@ -204,7 +205,7 @@ final class Coordinator: NSObject, NSApplicationDelegate {
         if mind == nil { showMindMissing("I can't find my mind. Try again in a moment."); return }
         let wasUp = model.hungry && model.posture == .needsYou && model.need == nil
         model.hungry = true
-        if let top = needs.top { showNeed(top); return }   // someone is waiting on that answer; the sign-in can wait
+        if let top = needs.top, !NeedsQueue.isQuiet(top) { showNeed(top); return }   // someone is waiting on that answer; the sign-in can wait
         model.posture = .needsYou
         model.line = "I can't think until you sign me in with GitHub."
         Task { await notch.expand() }
@@ -213,7 +214,7 @@ final class Coordinator: NSObject, NSApplicationDelegate {
 
     func showMindMissing(_ line: String) {
         model.mindMissing = true
-        if let top = needs.top { showNeed(top); return }
+        if let top = needs.top, !NeedsQueue.isQuiet(top) { showNeed(top); return }
         model.posture = .needsYou
         model.line = line
         Task { await notch.expand(); await voice.speak(line) }
@@ -221,7 +222,7 @@ final class Coordinator: NSObject, NSApplicationDelegate {
 
     func showToolsMissing() {
         model.toolsMissing = true
-        if let top = needs.top { showNeed(top); return }
+        if let top = needs.top, !NeedsQueue.isQuiet(top) { showNeed(top); return }
         model.posture = .needsYou
         model.line = "Press Install and let Apple finish. Then hold ⌥ Space and I'll try again."
         Task {
@@ -298,7 +299,7 @@ final class Coordinator: NSObject, NSApplicationDelegate {
     /// Every turn ends here: a waiting need comes first, then the setup card, then rest.
     func settle() {
         model.posture = .idle
-        if let top = needs.top { showNeed(top); return }
+        if let top = needs.top, !NeedsQueue.isQuiet(top) { showNeed(top); return }
         model.need = nil
         if model.setup { model.posture = .needsYou; model.line = setupLine; Task { await notch.expand() }; return }
         rest()
@@ -464,6 +465,7 @@ final class Coordinator: NSObject, NSApplicationDelegate {
         model.need = top
         model.posture = .needsYou
         model.line = top.title
+        if NeedsQueue.isQuiet(top) { return }   // a suggestion waits quietly; it never pops open or speaks on its own
         Task { await notch.expand() }
         if spokenNeed != top.id { spokenNeed = top.id; Task { await voice.speak(top.title) } }
     }
@@ -509,6 +511,23 @@ final class Coordinator: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A notch app must never be the reason the Mac is slow. Over 20% CPU for a full minute: switch itself off and quit.
+    var cpuTimer: Timer?; var cpuLast: (Double, Date)?; var cpuHot = 0
+    func startCPUGuard() {
+        cpuTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                var u = rusage(); getrusage(RUSAGE_SELF, &u)
+                let used = Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+                defer { self.cpuLast = (used, Date()) }
+                guard let (prev, at) = self.cpuLast else { return }
+                let pct = CPUGuard.percent(used: used - prev, over: Date().timeIntervalSince(at))
+                self.cpuHot = CPUGuard.hot(pct) ? self.cpuHot + 1 : 0
+                if self.cpuHot >= 6 { CPUGuard.disable(); log("over 20% CPU for a minute: switched myself off"); NSApp.terminate(nil) }
+            }
+        }
+    }
+
     var checkinTimer: Timer?
     func startCheckIns() {
         checkinTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
@@ -542,6 +561,8 @@ final class Coordinator: NSObject, NSApplicationDelegate {
         refreshServiceItem()
         menu.addItem(withTitle: "Name me…", action: #selector(menuName), keyEquivalent: "").target = self
         menu.addItem(withTitle: "What I remember about you", action: #selector(menuNotebook), keyEquivalent: "").target = self
+        let ci = NSMenuItem(title: "Morning check-in", action: #selector(menuCheckIn), keyEquivalent: "")
+        ci.target = self; ci.state = CheckIn.on() ? .on : .off; menu.addItem(ci)
         menu.addItem(withTitle: "Open my folder", action: #selector(menuOpenFolder), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit OpenRappter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -555,6 +576,10 @@ final class Coordinator: NSObject, NSApplicationDelegate {
 
     @objc func menuSetup() { showSetup(reason: "Here's what I'm allowed to do right now.") }
     @objc func menuSignIn() { if mind == nil { Task { await findMind() } } else { signIn() } }
+    @objc func menuCheckIn(_ sender: NSMenuItem) {   // only ever on because the owner asked for it
+        if CheckIn.on() { CheckIn.turnOff() } else { CheckIn.turnOn() }
+        sender.state = CheckIn.on() ? .on : .off; log("morning check-in \(CheckIn.on() ? "on" : "off") by the owner")
+    }
     @objc func menuOpenFolder() { NSWorkspace.shared.open(home) }
     @objc func menuToggleService() {
         let id = turns.begin()

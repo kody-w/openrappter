@@ -16,4 +16,9 @@ final class CheckInTests: XCTestCase {
         XCTAssertTrue(c.opts.contains { $0.action == CheckIn.off }); XCTAssertTrue(c.title.contains("Pip"))
         XCTAssertFalse(c.title.contains("AI"))
     }
+
+    func testOffUntilTheOwnerTurnsItOn() {
+        let d = UserDefaults(suiteName: UUID().uuidString)!
+        XCTAssertFalse(CheckIn.on(d)); CheckIn.turnOn(d); XCTAssertTrue(CheckIn.on(d)); CheckIn.turnOff(d); XCTAssertFalse(CheckIn.on(d))
+    }
 }

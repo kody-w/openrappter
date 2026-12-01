@@ -4,8 +4,10 @@ import Foundation
 /// one-press way to stop them. Morning only, never twice a day, off by one press.
 public enum CheckIn {
     public static let off = "setting:checkin-off"
-    public static func on(_ d: UserDefaults = .standard) -> Bool { !(d.bool(forKey: "checkinOff")) }
-    public static func turnOff(_ d: UserDefaults = .standard) { d.set(true, forKey: "checkinOff") }
+    /// Off until the owner turns it on: nothing is scheduled that they did not ask for.
+    public static func on(_ d: UserDefaults = .standard) -> Bool { d.bool(forKey: "checkinOn") }
+    public static func turnOn(_ d: UserDefaults = .standard) { d.set(true, forKey: "checkinOn") }
+    public static func turnOff(_ d: UserDefaults = .standard) { d.set(false, forKey: "checkinOn") }
     static func day(_ t: Date) -> String { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: t) }
 
     /// Due from 9 to 11 in the morning, once a day, when on.

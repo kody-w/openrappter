@@ -97,6 +97,47 @@ pub struct NeedsQueue {
     seen_stamp: Option<SystemTime>,
     looked: Option<std::time::Instant>,
     read: HashMap<String, Option<Need>>,
+    /// How many times the whole folder was read (a look that found nothing changed does not count).
+    pub scans: u64,
+    /// On Windows, the folder's modified time is not a safe sign of change (a virus scanner or the indexer can move
+    /// it without any card changing), so the system's own change notice for the folder is used instead.
+    #[cfg(windows)]
+    watch: Option<win_watch::Watch>,
+}
+
+#[cfg(windows)]
+mod win_watch {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    const FILE_NAME: u32 = 0x1; const SIZE: u32 = 0x8; const LAST_WRITE: u32 = 0x10;
+    const WAIT_TIMEOUT: u32 = 0x102; const INVALID: isize = -1;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FindFirstChangeNotificationW(path: *const u16, subtree: i32, filter: u32) -> isize;
+        fn FindNextChangeNotification(h: isize) -> i32;
+        fn FindCloseChangeNotification(h: isize) -> i32;
+        fn WaitForSingleObject(h: isize, ms: u32) -> u32;
+    }
+    /// A change notice on one folder: files added, renamed, removed, resized or rewritten (not just looked at).
+    pub struct Watch(isize);
+    // The handle is only used through these calls, which are safe from any one thread at a time.
+    unsafe impl Send for Watch {}
+    impl Watch {
+        pub fn new(dir: &Path) -> Option<Self> {
+            let w: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+            let h = unsafe { FindFirstChangeNotificationW(w.as_ptr(), 0, FILE_NAME | SIZE | LAST_WRITE) };
+            if h == INVALID || h == 0 { None } else { Some(Self(h)) }
+        }
+        /// Did anything change since the last call? Re-arms the notice when it did. Unsure counts as changed.
+        pub fn changed(&self) -> bool {
+            match unsafe { WaitForSingleObject(self.0, 0) } {
+                WAIT_TIMEOUT => false,
+                0 => { unsafe { FindNextChangeNotification(self.0) }; true }
+                _ => true,
+            }
+        }
+    }
+    impl Drop for Watch { fn drop(&mut self) { unsafe { FindCloseChangeNotification(self.0) }; } }
 }
 
 impl NeedsQueue {
@@ -106,7 +147,8 @@ impl NeedsQueue {
         let _ = fs::create_dir_all(&dir);
         let snoozed = fs::read(dir.join(".deferred-permissions.json")).ok()
             .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).map(|v| v.into_iter().collect()).unwrap_or_default();
-        let mut q = Self { dir, needs: vec![], stream: vec![], snoozed, first_seen: HashMap::new(), seen_stamp: None, looked: None, read: HashMap::new() };
+        let mut q = Self { dir, needs: vec![], stream: vec![], snoozed, first_seen: HashMap::new(), seen_stamp: None, looked: None, read: HashMap::new(), scans: 0,
+            #[cfg(windows)] watch: None };
         q.reload();
         q
     }
@@ -114,10 +156,23 @@ impl NeedsQueue {
     pub fn top(&self) -> Option<&Need> { self.needs.first() }
 
     pub fn reload(&mut self) {
-        let stamp = fs::metadata(&self.dir).and_then(|m| m.modified()).ok();
         let fresh = self.looked.map(|t| t.elapsed() < Duration::from_secs(30)).unwrap_or(false);
-        if stamp.is_some() && stamp == self.seen_stamp && fresh { return; }
-        self.seen_stamp = stamp; self.looked = Some(std::time::Instant::now());
+        #[cfg(not(windows))]
+        {
+            let stamp = fs::metadata(&self.dir).and_then(|m| m.modified()).ok();
+            if stamp.is_some() && stamp == self.seen_stamp && fresh { return; }
+            self.seen_stamp = stamp;
+        }
+        #[cfg(windows)]
+        {
+            // Armed before the folder is read, so a change made during the read shows on the next look.
+            if self.watch.is_none() { self.watch = win_watch::Watch::new(&self.dir); }
+            let changed = self.watch.as_ref().map(|w| w.changed()).unwrap_or(true);
+            if !changed && self.seen_stamp.is_some() && fresh { return; }
+            self.seen_stamp = Some(SystemTime::now());
+        }
+        self.looked = Some(std::time::Instant::now());
+        self.scans += 1;
         let files: Vec<PathBuf> = fs::read_dir(&self.dir).map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default();
         let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let answered: HashSet<String> = files.iter().map(name).filter(|n| n.ends_with(".answer.json")).map(|n| n.trim_end_matches(".answer.json").to_string()).collect();

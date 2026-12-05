@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.1
+
+- Windows: the needs box looks again only when a card really changed (it used to re-read every card when Windows moved the folder time on its own).
+
 ## 3.0.0 (relaunch)
 
 Numbered 3.0.0 so it sorts after the older 1.x Bar and 2.x Swift app releases in this repo.

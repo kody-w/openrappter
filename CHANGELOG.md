@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.0.0 (relaunch)
+## 3.0.0 (relaunch)
+
+Numbered 3.0.0 so it sorts after the older 1.x Bar and 2.x Swift app releases in this repo.
 
 OpenRappter starts over as one small program for every desktop, the open home for Brainstems and AI companions.
 

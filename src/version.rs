@@ -1,4 +1,4 @@
-//! The version line: `openrappter 1.0.0 (stable)`. A version with a dash after the numbers (`1.1.0-preview.1`) is the
+//! The version line: `openrappter 3.0.0 (stable)`. A version with a dash after the numbers (`3.1.0-preview.1`) is the
 //! preview channel; plain numbers are stable. Same rule as the release tags.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

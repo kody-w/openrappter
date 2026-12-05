@@ -6,7 +6,7 @@
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 > [!NOTE]
-> This is the OpenRappter relaunch, 1.0.0. Looking for the older versions? The Swift Mac app is at tag
+> This is the OpenRappter relaunch, 3.0.0. Looking for the older versions? The Swift Mac app is at tag
 > `legacy-v2-swift` and the first framework at tag `legacy-v1`; their downloads stay on the
 > [releases page](https://github.com/kody-w/openrappter/releases).
 

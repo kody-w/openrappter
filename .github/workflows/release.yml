@@ -1,5 +1,5 @@
 name: release
-# Tags: v1.0.0 is stable; any tag with a dash (v1.1.0-preview.1) is a preview release.
+# Tags: v3.0.0 is stable; any tag with a dash (v3.1.0-preview.1) is a preview release.
 on:
   push: { tags: ["v*"] }
 permissions: { contents: write }

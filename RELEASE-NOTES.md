@@ -1,4 +1,4 @@
-**OpenRappter 1.0.0: the relaunch.** One small open program, the home for Brainstems and AI companions, on Windows and Mac.
+**OpenRappter 3.0.0: the relaunch.** One small open program, the home for Brainstems and AI companions, on Windows and Mac.
 
 **What it does**
 - **Do it for me.** Say one job. It does it and leaves one card with Open and Undo.

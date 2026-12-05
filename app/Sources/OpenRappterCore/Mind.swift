@@ -280,6 +280,7 @@ extension MindRunner {
     /// Explicit only: the app calls this on first run with no kernel and from the login menu item; nothing in
     /// MindRunner calls it on its own (a stale own kernel makes `attach()` return nil and leaves the choice to the app).
     public func installService() throws {
+        if Self.synapseHosted() { log("service: Synapse holds the kernel; own service not loaded"); return }
         let fm = FileManager.default
         let dst = kernelHome.appendingPathComponent("launcher")
         try fm.createDirectory(at: dst, withIntermediateDirectories: true)
@@ -303,7 +304,15 @@ extension MindRunner {
         try? FileManager.default.removeItem(at: launchAgentURL)
     }
 
-    public var serviceInstalled: Bool { FileManager.default.fileExists(atPath: launchAgentURL.path) }
+    /// Synapse (the private host) can hold the kernel's port instead of the app's own service. When its LaunchAgent is
+    /// present the kernel counts as installed, and the app never loads its own job to fight it for the port.
+    public static let synapseLabel = "com.openrappter.synapse"
+    public static func synapseHosted(launchAgents: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/LaunchAgents")) -> Bool {
+        FileManager.default.fileExists(atPath: launchAgents.appendingPathComponent("\(synapseLabel).plist").path)
+    }
+
+    public var serviceInstalled: Bool { Self.synapseHosted() || FileManager.default.fileExists(atPath: launchAgentURL.path) }
 
     static func launchctl(_ args: [String]) -> Int32 {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/launchctl"); p.arguments = args

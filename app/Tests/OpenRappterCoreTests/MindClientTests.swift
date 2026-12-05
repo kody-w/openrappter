@@ -222,4 +222,15 @@ final class MindClientTests: XCTestCase {
         XCTAssertEqual(p["RunAtLoad"] as? Bool, true)
         XCTAssertNoThrow(try PropertyListSerialization.data(fromPropertyList: p, format: .xml, options: 0))
     }
+
+    func testSynapseHostedSeesOnlyItsOwnPlist() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("la-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertFalse(MindRunner.synapseHosted(launchAgents: dir))
+        try Data().write(to: dir.appendingPathComponent("com.openrappter.kernel.plist"))
+        XCTAssertFalse(MindRunner.synapseHosted(launchAgents: dir))
+        try Data().write(to: dir.appendingPathComponent("com.openrappter.synapse.plist"))
+        XCTAssertTrue(MindRunner.synapseHosted(launchAgents: dir))
+    }
 }

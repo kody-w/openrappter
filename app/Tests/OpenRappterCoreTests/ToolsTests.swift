@@ -26,6 +26,7 @@ final class ToolsTests: XCTestCase {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("kh-\(UUID().uuidString)")
         let runner = MindRunner(kernelDir: home, kernelHome: home, env: [:])
         // The plist lives under the real ~/Library/LaunchAgents; only read it, never write it from a test.
-        XCTAssertEqual(runner.serviceInstalled, FileManager.default.fileExists(atPath: runner.launchAgentURL.path))
+        XCTAssertEqual(runner.serviceInstalled,
+                       MindRunner.synapseHosted() || FileManager.default.fileExists(atPath: runner.launchAgentURL.path))
     }
 }

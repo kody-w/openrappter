@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenRappter launch kit</title>
+<title>OpenRappter relaunch kit</title>
 <style>
 :root{--bg:#f6f6f7;--card:#fff;--ink:#111;--muted:#666;--accent:#ff7a2f}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121214;--card:#1c1c1f;--ink:#f2f2f2;--muted:#9a9a9a}}
@@ -10,42 +10,43 @@ h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute
 button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer}
 pre{white-space:pre-wrap;margin:0;font:inherit}.n{color:var(--muted);font-size:13px}
 </style></head><body><main>
-<h1>Product Hunt launch kit: OpenRappter</h1>
+<h1>Product Hunt relaunch kit: OpenRappter 1.0</h1>
 <p class="sub">One copy button per field. Paste into the Product Hunt form. Nothing here is posted automatically.</p>
 
 <section><h2>Name <button data-copy="name">Copy</button></h2><pre id="name">OpenRappter</pre></section>
-<section><h2>Tagline (60 max) <button data-copy="tag">Copy</button></h2><pre id="tag">A creature in your Mac's notch. Hold a key and talk.</pre></section>
-<section><h2>Description (260 max) <button data-copy="desc">Copy</button></h2><pre id="desc">Hold ⌥ Space and talk. It answers out loud, types for you in any app, reads your screen, and waits in the notch when something needs you. Thinks with the GitHub Copilot sign-in you already have. No new keys, no cloud computer. Speech becomes text on your Mac.</pre></section>
-<section><h2>Topics</h2><pre>Mac · Artificial Intelligence · Productivity · Developer Tools · Open Source</pre></section>
+<section><h2>Tagline (60 max) <button data-copy="tag">Copy</button></h2><pre id="tag">An open home on your computer that does things for you</pre></section>
+<section><h2>Description (260 max) <button data-copy="desc">Copy</button></h2><pre id="desc">OpenRappter is relaunched as one small open program for Windows and Mac. Say a job; it does it and leaves one card with Undo. It can tidy a folder at night and never deletes. Nothing gets in until you say yes. Bring any AI you already use. MIT.</pre></section>
+<section><h2>Topics</h2><pre>Windows · Mac · AI · Productivity · Open Source</pre></section>
 <section><h2>Links</h2><pre>Website: https://kody-w.github.io/openrappter/
 Download: https://github.com/kody-w/openrappter/releases/latest
 Source: https://github.com/kody-w/openrappter</pre></section>
-<section><h2>First comment (maker) <button data-copy="first">Copy</button></h2><pre id="first">Hi Product Hunt. I'm Kody. I talk to my computer for a living, so I wanted something on my Mac I could talk to the way I'd talk to a person sitting next to me, without opening an app.
+<section><h2>First comment (maker) <button data-copy="first">Copy</button></h2><pre id="first">Hi Product Hunt. I'm Kody. OpenRappter is back, rebuilt from scratch.
 
-OpenRappter lives in the notch. Hold ⌥ Space and talk; it answers out loud. Hold ⌃⌥ Space and it types what you said wherever your cursor is. Hold ⇧⌥ Space and it reads the window in front of you and answers about it.
+The first versions tried to do everything. This one does a few things well, on your own computer:
+• Do it for me: say one job, it does it, and leaves one card with Open and Undo.
+• Night shift: if you turn it on, it tidies one folder overnight. It never deletes, and Undo puts everything back.
+• Doors: when another program wants something, you get a card. Nothing gets in until you say yes.
+• Skills: drop a file in a folder, or paste a GitHub link.
 
-When something needs you, it changes posture and waits. If you use Claude Code, its permission prompts show up in the notch with Allow once, No, Always, so you answer from wherever you are.
+What's different from before: one small program instead of a framework, Windows and Mac from the same code, and no AI of its own. It works with a Brainstem signed in with your GitHub Copilot account, or with the AI you already use.
 
-Three decisions I'm proud of:
-• It thinks through the GitHub Copilot sign-in you already have. No new API keys, no new bill.
-• There's no cloud computer. The brain is an open RAPP Brainstem kernel running on your Mac as a login service, and the app only talks to it through three plain HTTP calls (health, chat, sign-in), so you can read everything it does. What you ask, and the text of a window you ask about, goes to GitHub Copilot through your own sign-in.
-• It never invents a need and it never speaks first. Tamagotchi, not Clippy.
+Everything it keeps stays on your computer. MIT licensed.
 
-MIT licensed. Signed and notarized. macOS 14+.
-
-What would you want it to do next?</pre></section>
-<section><h2>Gallery (in this order)</h2><pre>1. docs/launch/gallery-1-notch-speaking.png   the creature answering in the notch (RESHOOT before launch: the current frame greets "Kody" and says "Orion"; shoot against the app's own :18790 kernel with OPENRAPPTER_SAY="What can you do?")
-2. docs/launch/gallery-2-card.png             a Claude Code permission card with the three buttons
-3. docs/launch/gallery-3-hungry.png           the honest hungry state: "Sign me in and I'm fed"
-4. app/Resources/AppIcon-1024.png             icon
-Thumbnail: app/Resources/AppIcon-1024.png (square)</pre>
+What job would you hand it first?</pre></section>
+<section><h2>Gallery (in this order)</h2><pre>1. A job card on Windows: one sentence in, the result with Open and Undo   (SHOOT on a clean test account; no personal names on screen)
+2. The morning card from the night shift: "Filed 42 things" with Undo          (SHOOT)
+3. A door card: "A program wants to use your notes on this device"            (SHOOT)
+4. Icon
+Thumbnail: the icon (square)</pre>
 <p class="n">Record a 20-second screen clip of one hold-and-talk round for the first gallery slot if time allows. Narration only, no music.</p></section>
-<section><h2>Pre-launch checklist</h2><pre>☐ Release v2.0.0-app exists with a notarized DMG and the sha256 asset
-☐ Website hero "Download for Mac" resolves to that DMG
-☐ Homebrew tap cask updated with the sha256
-☐ Fresh Mac (not just a fresh user account; command line tools must be absent): install, open, allow the four powers on the setup card, wait for the mind (a few minutes), sign in with the copied code, hold ⌥ Space, hear an answer
-☐ README screenshots load on GitHub
-☐ Hunter/maker account ready; launch at 12:01 am PT on a weekday</pre></section>
+<section><h2>Pre-launch checklist</h2><pre>☐ Old versions tagged: legacy-v1 and legacy-v2-swift; old downloads still open
+☐ Release v1.0.0 exists with the Windows zip and the Mac tar.gz
+☐ README on GitHub shows the relaunch note and where old versions went
+☐ Website still loads at the same address
+☐ Fresh Windows account: download, unpack, openrappter --version, start, one job, Undo
+☐ Fresh Mac: download, unpack, ./openrappter --version, --serve, --say
+☐ Gallery shot on a clean account, no personal names
+☐ Launch at 12:01 am PT on a weekday</pre></section>
 <script>
 document.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',async()=>{const t=document.getElementById(b.dataset.copy).textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)}catch(e){b.textContent='Select and copy'}}));
 </script></main></body></html>

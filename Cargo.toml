@@ -1,0 +1,27 @@
+[package]
+name = "openrappter"
+version = "1.0.0"
+edition = "2021"
+description = "OpenRappter, the open home for Brainstems and AI companions."
+publish = false
+license = "MIT"
+
+
+[[bin]]
+name = "openrappter"
+path = "src/bin/openrappter.rs"
+
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The same socket file on Windows as on the Mac (Windows 10 and later speak this kind of socket).
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1"
+
+# The Mac face: an icon in the menu bar, one card, a box to type in. AppKit through objc2, pinned.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.4"
+objc2-foundation = "=0.3.2"
+objc2-app-kit = "=0.3.2"

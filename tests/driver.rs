@@ -1,0 +1,100 @@
+//! The creature run for real, with a pretend mind: it finds the mind, answers a typed question, saves the talk,
+//! shows a card from the box and writes the person's answer.
+use openrappter::creature::*;
+use openrappter::driver::*;
+use openrappter::needs::{Need, NeedOption};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+struct Pretend;
+impl MindLink for Pretend {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
+    fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        Ok(MindReply { text: format!("You said: {message}"), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
+    }
+}
+fn until(what: &str, mut ok: impl FnMut() -> bool) { let t = Instant::now(); while !ok() { assert!(t.elapsed() < Duration::from_secs(8), "never happened: {what}"); std::thread::sleep(Duration::from_millis(50)); } }
+
+#[test]
+fn the_creature_answers_a_typed_question_and_a_card() {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() % 1_000_000_000;
+    let d = std::env::temp_dir().join(format!("dr-{n}")); let (needs, chats) = (d.join("needs"), d.join("chats")); std::fs::create_dir_all(&needs).unwrap();
+    let changes = Arc::new(AtomicUsize::new(0)); let c2 = changes.clone();
+    let creature = Driver::start(Arc::new(Pretend), needs.clone(), chats.clone(), Arc::new(move || { c2.fetch_add(1, Ordering::Relaxed); }));
+    until("the mind is found", || changes.load(Ordering::Relaxed) >= 2 && creature.view().posture == Posture::Idle);
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "hello there".into()));
+    until("the answer shows", || creature.view().line.contains("You said: hello there"));
+    let day: serde_json::Value = serde_json::from_slice(&std::fs::read(std::fs::read_dir(&chats).unwrap().next().unwrap().unwrap().path()).unwrap()).unwrap();
+    assert_eq!(day["turns"].as_array().unwrap().len(), 2, "one question and one answer saved");
+    assert_eq!(day["turns"][0]["content"], "hello there"); assert_eq!(day["turns"][1]["role"], "assistant");
+    let card = Need::new("pick-1", "Tidy the folders?", vec![NeedOption::new("Yes").rec().action("yes"), NeedOption::new("No").action("no")]).source("x").created(n as f64);
+    std::fs::write(needs.join("pick-1.json"), serde_json::to_vec(&card).unwrap()).unwrap();
+    until("the card shows", || creature.view().need.map(|n| n.id == "pick-1").unwrap_or(false));
+    creature.send(CreatureEvent::Answer(card.clone(), card.opts[0].clone()));
+    until("the answer is written", || needs.join("pick-1.answer.json").exists());
+    until("the card goes away", || creature.view().need.map(|n| n.id != "pick-1").unwrap_or(true));
+}
+
+#[test]
+fn the_icon_shows_one_look_at_a_time() {
+    use openrappter::creature::Mood as Own;
+    let mut v = CreaturePresentation::default();
+    assert_eq!(look(&v, true, false), Look::Asleep);
+    v.no_mind = true; assert_eq!(look(&v, true, false), Look::Hungry); v.no_mind = false;
+    v.hungry = true;
+    v.need = Some(Need::new("creature:retry-mind", "I couldn't reach my mind.", vec![NeedOption::new("Find my mind")])); assert_eq!(look(&v, true, false), Look::Hungry, "its own can't-think card is hunger");
+    v.need = Some(Need::new("b", "Allow?", vec![NeedOption::new("Yes")])); assert_eq!(look(&v, true, false), Look::NeedsYou, "someone else's card still needs you");
+    v.hungry = false;
+    v.mood = Some((Own::Proud, "done".into())); assert_eq!(look(&v, true, false), Look::Proud, "proud first, for its 5 seconds");
+    assert_eq!(look(&v, false, false), Look::NeedsYou, "then the card it brought");
+    v.need = None; v.mood = Some((Own::Busy, "errand".into())); assert_eq!(look(&v, true, false), Look::Busy);
+    v.posture = Posture::Thinking; assert_eq!(look(&v, true, false), Look::Thinking);
+    v.posture = Posture::Speaking; assert_eq!(look(&v, true, false), Look::Speaking);
+    v.posture = Posture::Listening; assert_eq!(look(&v, true, false), Look::Listening);
+}
+
+#[test]
+fn the_dino_moves_unless_motion_is_reduced() {
+    assert_eq!(title(Look::Thinking, 0, None, (0, None), false), "\u{1F996}\u{1F4AD}");
+    assert_eq!(title(Look::Thinking, 1_600, None, (0, None), false), "\u{1F996}\u{1F914}", "a new frame every 1.5 s");
+    assert_eq!(title(Look::Thinking, 1_600, None, (0, None), true), "\u{1F996}\u{1F4AD}", "Reduce Motion keeps the first frame");
+    assert_eq!(title(Look::NeedsYou, 9_000, None, (0, None), false), "\u{1F996}\u{2757}", "no words in the bar");
+    assert_eq!(title(Look::Asleep, 1_600, None, (0, None), false), "\u{1F996}\u{1F4A4}", "asleep holds one frame");
+    assert_eq!(title(Look::Asleep, 0, Some("\u{1F440}\u{1F996}"), (0, None), false), "\u{1F440}\u{1F996}", "little life shows when it comes");
+    assert_eq!(title(Look::Asleep, 0, Some("\u{1F440}\u{1F996}"), (0, None), true), "\u{1F996}\u{1F4A4}", "no little life with Reduce Motion");
+    assert_eq!(title(Look::Asleep, 0, None, (1, Some(100)), false), "\u{1F996}\u{2728}", "a poke is happy");
+    assert_eq!(title(Look::Asleep, 0, None, (5, Some(100)), false), "\u{1F996}\u{1F389}", "every fifth poke is excited");
+    assert_eq!(title(Look::Asleep, 0, None, (1, Some(2_000)), false), "\u{1F996}\u{1F4A4}", "then it settles");
+    assert_eq!(title(Look::NeedsYou, 0, None, (5, Some(100)), false), "\u{1F996}\u{2757}", "a poke never hides needs you");
+    let mut v = CreaturePresentation::default();
+    assert_eq!(look(&v, false, true), Look::Speaking, "still speaking while its answer is open");
+    v.need = Some(Need::new("job-1", "Done.", vec![NeedOption::new("Thanks")]).source("openrappter-jobs"));
+    assert_eq!(look(&v, false, false), Look::Content, "a job's receipt is quiet, not needs you");
+}
+
+#[test]
+fn little_life_comes_now_and_then_never_on_a_beat() {
+    for seed in [1u64, 42, 7_777, 123_456_789] {
+        assert!(little_life(19_999, seed).is_none(), "nothing in the first 20 s");
+        let moments: Vec<u128> = (0..400_000u128).step_by(250).filter(|&t| little_life(t, seed).is_some() && !little_life(t.saturating_sub(250), seed).is_some()).collect();
+        assert!(moments.len() >= 4, "it does something every 20 to 90 s (seed {seed}: {moments:?})");
+        let gaps: Vec<u128> = moments.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps.iter().all(|g| (20_000..=92_250).contains(g)), "gaps stay within 20 to 90 s (+2 s look): {gaps:?}");
+        assert!(gaps.windows(2).any(|w| w[0] != w[1]), "the rhythm is not a beat: {gaps:?}");
+    }
+}
+
+#[test]
+fn the_creature_perches_just_under_the_notch() {
+    // A 14-inch MacBook Pro: 1512 x 982 points, menu bar 33 high, notch from 662 to 850.
+    let (x, y) = perch_origin((0.0, 0.0, 1512.0, 982.0), Some((662.0, 850.0)), 33.0, (60.0, 26.0));
+    assert_eq!((x, y), (726.0, 923.0), "centred on the notch, its top touching the bottom of the bar");
+    // No notch: centred under the bar.
+    assert_eq!(perch_origin((0.0, 0.0, 1440.0, 900.0), None, 24.0, (60.0, 26.0)), (690.0, 850.0));
+    // A second screen to the right: placed on that screen.
+    assert_eq!(perch_origin((1512.0, 0.0, 1920.0, 1080.0), None, 24.0, (60.0, 26.0)).0, 1512.0 + 930.0);
+    // Never off the edge.
+    assert_eq!(perch_origin((0.0, 0.0, 800.0, 600.0), Some((0.0, 20.0)), 24.0, (60.0, 26.0)).0, 0.0);
+}

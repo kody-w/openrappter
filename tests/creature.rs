@@ -1,0 +1,434 @@
+//! The Mac app's CreatureStateMachineTests.swift, carried over one for one.
+use openrappter::creature::*;
+use openrappter::needs::{Need, NeedOption};
+use std::collections::BTreeMap;
+use CreatureEffect as E;
+use CreatureEvent as Ev;
+use CreatureWake as W;
+
+const NONE: Vec<CreatureEffect> = Vec::new();
+
+fn fed() -> MindHealth { MindHealth::new("ok", "test", "fake", 1) }
+fn hungry() -> MindHealth { MindHealth::new("unauthenticated", "test", "fake", 1) }
+fn code() -> LoginCode { LoginCode::new("ABCD-1234", "https://github.com/login/device") }
+
+#[track_caller]
+fn effect_id(effects: &[CreatureEffect]) -> i64 {
+    for effect in effects {
+        match effect {
+            E::FindMind(id) | E::StartLogin(id) | E::Authorize(id) | E::StartEars(id)
+            | E::StopEars(id) | E::PollLogin(id) | E::ConfirmLogin(id) | E::InstallAtLogin(id) => return *id,
+            E::Chat(id, ..) | E::ReadScreen(id, _) | E::Dictate(id, _) | E::Speak(id, _) => return *id,
+            _ => continue,
+        }
+    }
+    panic!("No work effect in {effects:?}");
+}
+
+fn ready_with(health: MindHealth) -> CreatureStateMachine {
+    let mut state = CreatureStateMachine::new();
+    let id = effect_id(&state.send(Ev::FindMind));
+    state.send(Ev::Found(id, Ok(health)));
+    state
+}
+fn ready() -> CreatureStateMachine { ready_with(fed()) }
+
+fn signing_in() -> (CreatureStateMachine, i64) {
+    let mut state = ready_with(hungry());
+    let id = effect_id(&state.send(Ev::SignIn));
+    state.send(Ev::LoginStarted(id, Ok(code())));
+    (state, id)
+}
+
+#[track_caller]
+fn start_listening(state: &mut CreatureStateMachine, mode: TalkMode) -> i64 {
+    let id = effect_id(&state.send(Ev::KeyDown(mode)));
+    assert_eq!(state.send(Ev::Authorized(id, HearingPermission::Allowed)), vec![E::StartEars(id)]);
+    state.send(Ev::EarsStarted(id, true));
+    id
+}
+
+fn reply(text: &str) -> MindReply {
+    MindReply { text: text.into(), senses: BTreeMap::from([("voice".to_string(), "Hi.".to_string())]), session_id: Some("conversation".into()), raw: text.into() }
+}
+fn hello() -> MindReply { reply("Hello.") }
+
+#[track_caller]
+fn notice_wake(effects: &[CreatureEffect]) -> CreatureWake {
+    let timers: Vec<CreatureWake> = effects.iter().filter_map(|effect| {
+        if let E::Wait(seconds, W::Notice(id)) = effect {
+            assert_eq!(*seconds, 8.0);
+            return Some(W::Notice(*id));
+        }
+        None
+    }).collect();
+    assert_eq!(timers.len(), 1, "Exactly one eight-second notice timeout");
+    timers.first().copied().unwrap_or(W::Notice(-1))
+}
+
+fn poll(status: &str) -> Result<LoginProgress, CreatureFailure> { Ok(LoginProgress::new(status)) }
+fn first_action(state: &CreatureStateMachine) -> Option<&str> {
+    state.presentation.need.as_ref().and_then(|n| n.opts.first()).and_then(|o| o.action.as_deref())
+}
+fn need_id(state: &CreatureStateMachine) -> Option<&str> { state.presentation.need.as_ref().map(|n| n.id.as_str()) }
+
+/// The Swift test's whole-word, any-case search for machine words.
+#[track_caller]
+fn assert_plain(words: &str) {
+    let machine = ["kernel", "launchd", "plist", "json", "http", "https", "port", "socket", "token", "process", "pid", "405"];
+    let lower = words.to_lowercase();
+    let found = lower.split(|c: char| !(c.is_alphanumeric() || c == '_')).find(|w| machine.contains(w));
+    assert!(found.is_none(), "{words}");
+}
+
+#[test]
+fn sign_in_without_mind_finds_before_starting() {
+    let mut state = CreatureStateMachine::new();
+    let find = effect_id(&state.send(Ev::SignIn));
+    assert_eq!(state.presentation.posture, Posture::Thinking);
+    assert_eq!(state.presentation.line, "Finding my mind.");
+    let login = effect_id(&state.send(Ev::Found(find, Ok(hungry()))));
+    assert_eq!(state.send(Ev::LoginStarted(login, Ok(code()))),
+               vec![E::ShowCode(code()), E::Wait(2.0, W::Poll(login))]);
+    assert!(state.presentation.line.contains(&code().code));
+}
+
+#[test]
+fn only_successful_poll_can_feed() {
+    let (mut state, mut id) = signing_in();
+    assert_eq!(state.send(Ev::LoginConfirmed(id, Ok(fed()))), NONE);
+    let pending = state.send(Ev::LoginPolled(id, poll("pending")));
+    assert_eq!(pending, vec![E::Wait(2.0, W::Poll(id))]);
+    assert!(state.presentation.hungry);
+    assert!(state.presentation.line.contains(&code().code));
+    assert_eq!(state.send(Ev::LoginPolled(id, poll("success"))), vec![E::ConfirmLogin(id)]);
+    state.send(Ev::LoginConfirmed(id, Ok(MindHealth::new("ok", "", "", 0).copilot("no_access"))));
+    assert!(state.presentation.hungry);
+    assert!(state.presentation.line.contains("Enable Copilot"));
+
+    (state, id) = signing_in();
+    state.send(Ev::LoginPolled(id, poll("ok")));
+    assert!(state.presentation.hungry, "A successful poll still needs a confirming health read");
+    let done = state.send(Ev::LoginConfirmed(id, Ok(fed())));
+    assert!(done.contains(&E::RestoreClipboard));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    assert!(!state.presentation.hungry);
+}
+
+#[test]
+fn login_failures_have_distinct_next_steps() {
+    for (progress, words) in [
+        (LoginProgress::new("expired"), "expired"),
+        (LoginProgress::new("error").error("Login failed: access_denied"), "cancelled"),
+        (LoginProgress::new("error").error("NO_COPILOT_ACCESS:owner"), "Enable Copilot"),
+        (LoginProgress::new("error").error("Something unfamiliar"), "GitHub couldn't finish"),
+    ] {
+        let (mut state, id) = signing_in();
+        let effects = state.send(Ev::LoginPolled(id, Ok(progress)));
+        assert!(state.presentation.line.contains(words), "{}", state.presentation.line);
+        assert_eq!(first_action(&state), Some("creature:sign-in"));
+        assert!(effects.contains(&E::RestoreClipboard));
+    }
+}
+
+#[test]
+fn lost_login_restarts_once_instead_of_calling_it_expired() {
+    let (mut state, id) = signing_in();
+    let lost = LoginProgress::new("expired").error("No login in progress");
+    assert_eq!(state.send(Ev::LoginPolled(id, Ok(lost.clone()))), vec![E::RestoreClipboard, E::StartLogin(id)]);
+    state.send(Ev::LoginStarted(id, Ok(code())));
+    assert!(state.send(Ev::LoginPolled(id, Ok(lost))).contains(&E::RestoreClipboard));
+    assert!(state.presentation.line.contains("expired"));
+}
+
+#[test]
+fn needs_appear_without_mind_and_immediately_after_sign_in() {
+    let cards = vec![
+        Need::new("door", "Beam wants to add a reminder.", vec![NeedOption::new("Allow once")]).source("doors"),
+        Need::new("local", "Let me hear you.", vec![NeedOption::new("Open the setting")]).source("openrappter"),
+        Need::new("helper", "May I edit this?", vec![NeedOption::new("Yes")]).source("claude-code"),
+    ];
+    for health in [hungry(), fed()] {
+        let mut state = ready_with(health);
+        for card in &cards {
+            state.send(Ev::NeedsChanged(vec![card.clone()]));
+            assert_eq!(need_id(&state), Some(card.id.as_str()));
+        }
+    }
+    let mut state = CreatureStateMachine::new();
+    state.send(Ev::NeedsChanged(cards.clone()));
+    assert_eq!(need_id(&state), Some("door"), "Even a mind-less creature can ask for approval");
+    let (mut signing, id) = signing_in();
+    signing.send(Ev::NeedsChanged(cards));
+    signing.send(Ev::LoginPolled(id, poll("ok")));
+    signing.send(Ev::LoginConfirmed(id, Ok(fed())));
+    assert_eq!(need_id(&signing), Some("door"), "No timer tick is necessary");
+}
+
+#[test]
+fn repeat_sign_in_restores_code_and_can_cancel() {
+    let (mut state, id) = signing_in();
+    state.send(Ev::Submit(TalkMode::Ask, "Hello".into()));
+    assert!(state.presentation.line.contains(&code().code), "Hunger must not erase the active code");
+    assert_eq!(state.send(Ev::SignIn), vec![E::ShowCode(code())]);
+    let card = state.presentation.need.clone().unwrap();
+    let effects = state.send(Ev::Answer(card.clone(), card.opts.last().unwrap().clone()));
+    assert!(effects.contains(&E::Cancel(CreatureLane::Login)));
+    assert!(effects.contains(&E::RestoreClipboard));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    assert_eq!(state.send(Ev::Wake(W::Poll(id))), NONE, "No more polls after cancel");
+    assert_eq!(state.send(Ev::LoginConfirmed(id, Ok(fed()))), NONE, "Late completions cannot feed a cancelled flow");
+}
+
+#[test]
+fn shutdown_cancels_sign_in_and_restores_clipboard() {
+    let (mut state, _) = signing_in();
+    let effects = state.send(Ev::Shutdown);
+    assert!(effects.contains(&E::Cancel(CreatureLane::Login)));
+    assert!(effects.contains(&E::RestoreClipboard));
+    assert_eq!(state.send(Ev::SignIn), NONE);
+}
+
+#[test]
+fn release_during_permission_never_starts_ears() {
+    let mut state = ready();
+    let id = effect_id(&state.send(Ev::KeyDown(TalkMode::Ask)));
+    state.send(Ev::KeyUp(TalkMode::Ask));
+    let granted = state.send(Ev::Authorized(id, HearingPermission::Allowed));
+    assert_eq!(granted, vec![E::Wait(8.0, notice_wake(&granted))]);
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    let next = start_listening(&mut state, TalkMode::Ask);
+    assert_ne!(id, next);
+    assert_eq!(state.presentation.posture, Posture::Listening);
+}
+
+#[test]
+fn release_during_audio_start_stops_it_immediately() {
+    let mut state = ready();
+    let id = effect_id(&state.send(Ev::KeyDown(TalkMode::Ask)));
+    state.send(Ev::Authorized(id, HearingPermission::Allowed));
+    state.send(Ev::KeyUp(TalkMode::Ask));
+    assert_eq!(state.send(Ev::EarsStarted(id, true)), vec![E::StopEars(id)]);
+    state.send(Ev::Heard(id, "".into()));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+}
+
+#[test]
+fn old_rest_cannot_collapse_new_listen_or_card() {
+    let mut state = ready();
+    let ask = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "Hello".into())));
+    state.send(Ev::Replied(ask, Ok(hello())));
+    assert_eq!(state.send(Ev::Spoken(ask)), vec![E::Wait(2.0, W::Rest(ask))]);
+    let listen = start_listening(&mut state, TalkMode::Ask);
+    state.send(Ev::Partial(listen, "The new words".into()));
+    state.send(Ev::Wake(W::Rest(ask)));
+    assert_eq!(state.presentation.posture, Posture::Listening);
+    assert_eq!(state.presentation.line, "The new words");
+    let card = Need::new("choice", "Can I write a note?", vec![NeedOption::new("Yes")]);
+    state.send(Ev::NeedsChanged(vec![card.clone()]));
+    state.send(Ev::KeyUp(TalkMode::Ask)); state.send(Ev::Heard(listen, "".into()));
+    assert_eq!(need_id(&state), Some(card.id.as_str()));
+    state.send(Ev::Wake(W::Rest(ask)));
+    assert_eq!(need_id(&state), Some(card.id.as_str()));
+}
+
+#[test]
+fn only_one_question_can_be_in_flight() {
+    let mut state = ready();
+    let first = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "First question".into())));
+    assert_eq!(state.send(Ev::KeyDown(TalkMode::Ask)), NONE);
+    assert_eq!(state.send(Ev::Submit(TalkMode::Ask, "Second question".into())), NONE);
+    state.send(Ev::KeyUp(TalkMode::Ask));
+    assert_eq!(state.presentation.posture, Posture::Thinking);
+    state.send(Ev::Replied(first, Ok(reply("First answer"))));
+    assert_eq!(state.history.iter().map(|h| h["content"].as_str()).collect::<Vec<_>>(), ["First question", "First answer"]);
+    let _ = start_listening(&mut state, TalkMode::Ask);
+    assert_eq!(state.send(Ev::Replied(first, Ok(reply("Late duplicate")))), NONE);
+    assert_eq!(state.history.len(), 2);
+}
+
+#[test]
+fn blocked_states_have_dismiss_and_setting_actions() {
+    for permission in [HearingPermission::Microphone, HearingPermission::Speech] {
+        let mut state = ready();
+        let id = effect_id(&state.send(Ev::KeyDown(TalkMode::Ask)));
+        state.send(Ev::Authorized(id, permission));
+        let need = state.presentation.need.clone().unwrap();
+        assert_eq!(state.presentation.posture, Posture::NeedsYou);
+        assert!(need.opts.first().unwrap().action.as_ref().unwrap().starts_with("open:"));
+        state.send(Ev::Answer(need.clone(), need.opts.last().unwrap().clone()));
+        assert_eq!(state.presentation.posture, Posture::Idle);
+        assert!(!state.presentation.expanded);
+    }
+    for mode in [TalkMode::Dictate, TalkMode::Screen] {
+        let mut state = ready();
+        let id = effect_id(&state.send(Ev::Submit(mode, "Do this".into())));
+        state.send(if mode == TalkMode::Dictate { Ev::Dictated(id, false) } else { Ev::ScreenRead(id, Err(CreatureFailure::Unavailable)) });
+        let need = state.presentation.need.clone().unwrap();
+        assert!(need.opts.first().unwrap().action.as_ref().unwrap().starts_with("open:"));
+        state.send(Ev::Later(need));
+        assert_eq!(state.presentation.posture, Posture::Idle);
+    }
+}
+
+#[test]
+fn failed_lookup_retries_with_clock_and_still_has_working_button() {
+    let mut state = CreatureStateMachine::new();
+    let id = effect_id(&state.send(Ev::FindMind));
+    let failed = state.send(Ev::Found(id, Err(CreatureFailure::Unavailable)));
+    assert_eq!(failed, vec![E::Wait(30.0, W::Retry(id))]);
+    assert_eq!(state.presentation.need.as_ref().and_then(|n| n.opts.first()).map(|o| o.label.as_str()), Some("Find my mind"));
+    let retry = effect_id(&state.send(Ev::Wake(W::Retry(id))));
+    assert!(retry > id);
+    state.send(Ev::Found(retry, Ok(fed())));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    assert_eq!(state.send(Ev::Wake(W::Retry(id))), NONE);
+}
+
+#[test]
+fn dismissing_missing_mind_keeps_automatic_retries_quiet() {
+    let mut state = CreatureStateMachine::new();
+    let id = effect_id(&state.send(Ev::FindMind));
+    state.send(Ev::Found(id, Err(CreatureFailure::Unavailable)));
+    let card = state.presentation.need.clone().unwrap();
+    state.send(Ev::Answer(card.clone(), card.opts.last().unwrap().clone()));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    let retry = effect_id(&state.send(Ev::Wake(W::Retry(id))));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    assert!(!state.presentation.expanded);
+    state.send(Ev::Found(retry, Err(CreatureFailure::Unavailable)));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    assert!(!state.presentation.expanded);
+}
+
+#[test]
+fn unreachable_mind_offers_working_retry() {
+    let mut state = ready();
+    let id = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "Question".into())));
+    state.send(Ev::Replied(id, Err(CreatureFailure::Unavailable)));
+    let card = state.presentation.need.clone().unwrap();
+    assert!(card.title.contains("Choose Find my mind"));
+    let retry = effect_id(&state.send(Ev::Answer(card.clone(), card.opts[0].clone())));
+    state.send(Ev::Found(retry, Ok(fed())));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    assert!(state.presentation.need.is_none());
+}
+
+#[test]
+fn failed_sign_in_reattaches_before_retry() {
+    let mut state = ready_with(hungry());
+    let id = effect_id(&state.send(Ev::SignIn));
+    state.send(Ev::LoginStarted(id, Err(CreatureFailure::Unavailable)));
+    assert!(!state.presentation.line.contains("Is it running"));
+    assert!(state.presentation.line.contains("Choose Sign me in"));
+    let find = effect_id(&state.send(Ev::SignIn));
+    assert_eq!(state.presentation.line, "Finding my mind.");
+    let login = effect_id(&state.send(Ev::Found(find, Ok(hungry()))));
+    assert_ne!(login, id);
+    state.send(Ev::LoginStarted(login, Ok(code())));
+    assert!(state.presentation.line.contains(&code().code));
+}
+
+#[test]
+fn login_setup_failure_shows_plain_recovery() {
+    let mut state = ready();
+    let id = effect_id(&state.send(Ev::InstallAtLogin));
+    state.send(Ev::InstalledAtLogin(id, Err(CreatureFailure::Unavailable)));
+    let need = state.presentation.need.clone().unwrap();
+    assert_eq!(state.presentation.posture, Posture::NeedsYou);
+    assert!(need.title.contains("Choose Try again"));
+    assert_eq!(need.opts.first().and_then(|o| o.action.as_deref()), Some("creature:install-login"));
+    assert!(!need.title.contains("Couldn't set that up:"));
+    let retry = effect_id(&state.send(Ev::Answer(need.clone(), need.opts[0].clone())));
+    assert_ne!(retry, id);
+}
+
+#[test]
+fn missing_apple_tools_has_install_action_without_retry_loop() {
+    let mut state = CreatureStateMachine::new();
+    let id = effect_id(&state.send(Ev::FindMind));
+    let failed = state.send(Ev::Found(id, Err(CreatureFailure::ToolsMissing)));
+    assert_eq!(failed, NONE);
+    let need = state.presentation.need.clone().unwrap();
+    assert_eq!(need.opts.first().map(|o| o.label.as_str()), Some("Install"));
+    assert_eq!(state.send(Ev::Answer(need.clone(), need.opts[0].clone())), vec![E::InstallTools]);
+    assert_eq!(state.send(Ev::Wake(W::Retry(id))), NONE);
+}
+
+#[test]
+fn every_permission_has_correct_setting_and_dismissal() {
+    for (permission, pane) in [
+        (Permission::Microphone, "Microphone"), (Permission::Speech, "SpeechRecognition"),
+        (Permission::Typing, "Accessibility"), (Permission::Screen, "ScreenCapture"), (Permission::Texts, "AllFiles"),
+    ] {
+        let card = CreatureStateMachine::permission_card(permission);
+        assert_eq!(card.opts[0].label, "Open the setting");
+        assert_eq!(card.opts[0].action,
+                   Some(format!("open:x-apple.systempreferences:com.apple.preference.security?Privacy_{pane}")));
+        assert_eq!(card.opts.last().map(|o| o.label.as_str()), Some("Not now"));
+        assert!(card.title.contains("Choose Open the setting"));
+        let mut state = ready();
+        state.send(Ev::NeedsChanged(vec![card.clone()]));
+        let effects = state.send(Ev::Answer(card.clone(), card.opts[0].clone()));
+        assert!(effects.contains(&E::Open(card.opts[0].action.as_ref().unwrap()[5..].to_string())));
+        assert_eq!(state.presentation.posture, Posture::Idle);
+    }
+}
+
+#[test]
+fn dictation_and_screen_use_their_own_injected_effects() {
+    let mut state = ready();
+    let dictate = effect_id(&state.send(Ev::Submit(TalkMode::Dictate, "Write these words".into())));
+    assert_eq!(state.send(Ev::Dictated(dictate, true)), vec![E::Wait(1.0, W::Rest(dictate))]);
+    state.send(Ev::Wake(W::Rest(dictate)));
+    assert_eq!(state.presentation.posture, Posture::Idle);
+    let screen = effect_id(&state.send(Ev::Submit(TalkMode::Screen, "Explain this".into())));
+    let effects = state.send(Ev::ScreenRead(screen, Ok("A picture of a cat".into())));
+    let Some(E::Chat(id, message, _, _)) = effects.first() else { panic!("Expected a screen question") };
+    assert_eq!(*id, screen);
+    assert!(message.contains("A picture of a cat"));
+    assert!(message.contains("Explain this"));
+}
+
+#[test]
+fn history_stays_ordered_and_bounded_across_eleven_questions() {
+    let mut state = ready();
+    for n in 0..11 {
+        let id = effect_id(&state.send(Ev::Submit(TalkMode::Ask, format!("Question {n}"))));
+        state.send(Ev::Replied(id, Ok(reply(&format!("Answer {n}")))));
+        state.send(Ev::Spoken(id)); state.send(Ev::Wake(W::Rest(id)));
+    }
+    assert_eq!(state.history.len(), 20);
+    assert_eq!(state.history.first().and_then(|h| h.get("content")).map(String::as_str), Some("Question 1"));
+    assert_eq!(state.history.last().and_then(|h| h.get("content")).map(String::as_str), Some("Answer 10"));
+    assert_eq!(state.session_id.as_deref(), Some("conversation"));
+}
+
+#[test]
+fn needs_you_always_has_action_and_no_machine_words() {
+    let mut cases: Vec<CreatureStateMachine> = vec![];
+    let mut missing = CreatureStateMachine::new();
+    let find = effect_id(&missing.send(Ev::FindMind));
+    missing.send(Ev::Found(find, Err(CreatureFailure::Unavailable))); cases.push(missing);
+    cases.push(ready_with(hungry())); cases.push(signing_in().0);
+    let mut help = ready(); help.send(Ev::ShowHelp); cases.push(help);
+    for connected in [true, false] {
+        let mut state = ready();
+        state.send(Ev::ConnectedHelper(connected));
+        cases.push(state);
+    }
+    for state in &cases {
+        assert_eq!(state.presentation.posture, Posture::NeedsYou);
+        assert!(!state.presentation.need.as_ref().map(|n| n.opts.is_empty()).unwrap_or(true));
+        assert_plain(&state.presentation.line);
+    }
+    let mut state = ready();
+    let id = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "What is a kernel HTTP port?".into())));
+    assert_eq!(state.presentation.line, "What is a kernel HTTP port?");
+    let effects = state.send(Ev::Replied(id, Ok(MindReply {
+        text: "The kernel process uses a socket, token and JSON.".into(),
+        senses: BTreeMap::from([("voice".to_string(), "HTTP port 405".to_string())]), session_id: None, raw: "".into() })));
+    assert_eq!(state.presentation.line, "The kernel process uses a socket, token and JSON.");
+    let Some(E::Speak(_, spoken)) = effects.first() else { panic!("Expected speech") };
+    assert_eq!(spoken, "HTTP port 405");
+}

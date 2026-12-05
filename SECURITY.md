@@ -2,20 +2,19 @@
 
 ## Report a problem
 
-Please report security problems privately, not in a public issue:
-open **Security → Report a vulnerability** on this repository
-(https://github.com/kody-w/openrappter/security/advisories/new).
+Please do not open a public issue. Use GitHub's private report:
+**Security → Report a vulnerability** on this repository. You will hear back within a week.
 
-You will get a reply within 5 working days. Please give us 90 days to ship a fix before you publish.
+## What OpenRappter promises
 
-## What is covered
+- It listens on one socket file that only your account can open (mode 0600). It opens no network port.
+- A new home admits nobody. Every new caller becomes a card, and nothing gets in until you press yes.
+- By default it talks only to a Brainstem on this computer (`127.0.0.1`). It reaches the internet only when you ask (`--add <link>`, `--update`).
+- It never deletes your files. Tidying and errands keep a receipt, and Undo puts things back.
+- `--uninstall` keeps your data in `~/.openrappter` and tells you so.
+- Skills from a link are pinned to one commit; a RAPP skill whose fingerprint does not match is refused.
+- Plain skills are instructions only and are never run.
 
-The Mac app under `app/` and its releases tagged `vX.Y.Z-app`. The v1 framework (`typescript/`, `python/`, `macos/`)
-is retired (tag `legacy-v1`) and gets no fixes.
+## Supported versions
 
-## How releases are protected
-
-- Every release is signed with an Apple Developer ID and notarized by Apple.
-- The Brainstem kernel is pinned by commit in `app/kernel/kernel.json`; it is never patched in place.
-- Your voice is turned into words on your Mac. Only the words leave it, through your own GitHub Copilot sign-in.
-- No secrets live in this repository. Strings that look like keys in old test files are made-up test data.
+The latest stable release gets fixes. Preview releases get fixes in the next preview.

@@ -1,0 +1,52 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+adaptive
+
+## Users
+Everyday people, not technical ones, including people with learning differences. They are in the middle of other work on their own computer and want help without leaving what they are doing.
+
+## Product Purpose
+OpenRappter is a companion that lives on each computer (Mac, Windows, later Linux). You call it, it answers in place, and it asks your permission before acting. Success: the time from "I want to ask" to seeing the answer is one key or click and under two seconds, and it interrupts unasked as rarely as possible.
+
+## Positioning
+Your AI is files you own on your own computer (a Brainstem home), not an account on someone's service. Many AIs sleep at zero cost and wake only when spoken to (Synapse, a private part, not in this repo).
+
+## Operating Context
+- Three hold-keys on every desktop (from the open-source OpenRappter): ⌥ Space listen and answer, ⌃⌥ Space type for you, ⇧⌥ Space read my screen. Clicking it = ⌥ Space with a line to type in.
+- Three moves: call it; it needs you (one card, one plain sentence, a button per choice, never takes the keyboard, "Later" means quiet); glance at it (the icon's look is the state: asleep, thinking, has something).
+- Mac: menu-bar icon with a drop-down box (the Swift build uses the notch). Windows: icon by the clock with the same box and card.
+- Talks are saved as files under ~/.openrappter/chats; cards come from ~/.openrappter/needs.
+
+## Capabilities and Constraints
+- Rust, one codebase; native per OS (AppKit on Mac, Win32 on Windows). No web view.
+- Never print a promise the app cannot keep (for example a key that is not built).
+- Never pop a window during tests or unasked.
+- Machinery (Brainstems, Synapse, controllers, logs, settings) stays behind "More".
+- Hold-keys: built in the Swift Mac app; not yet in Rust.
+
+## Brand Commitments
+- Name: OpenRappter; a creature, not a robot. Plain words on every screen; no "AI" and no jargon on screen; one primary button per card.
+
+## Evidence on Hand
+Windows screenshots in docs/ (first-card-on-windows.png, typed-answer-on-windows.png). No user testimonials or metrics exist; do not invent any.
+
+## Product Principles
+0. A virtual living computer: "imagine a tomagochi that did your work so you didnt have to use technilogy ever again" (Kody, 2026-12-05). A Brainstem is an AI computer (Kody, 2026-12-05: "It's not running a computer it is a computer and everything that comes with it without us having to use the computer"). Agent files are its programs, its memory is its storage, Synapse lets many of them share one machine. OpenRappter is the creature that lives on that computer for you: you never operate the computer; you ask the creature, and the computer does the work.
+0b. No model of its own (Kody, 2026-12-05: "openrappter shouldnt need its own model ... any ai can just basically run it by injecting itself into it to become the computer"). Its mind is a slot: whichever AI is present (Claude Code, Copilot, a phone model, a signed-in Brainstem) steps in and becomes the computer. Proven pattern: Owner Keeper's door (`say` / `answer`), where the host AI is the unchanged kernel's model.
+1. A creature living on your computer, not a chatbot (Kody, 2026-12-05). It has moods, keeps working on its own, and shows that through its look, never by talking at you. Full design: CREATURE.md.
+2. Speaking up is earned; interruptions only go down.
+3. The person owns everything it knows, as files.
+4. Same three moves everywhere, native look on each OS.
+5. Simplicity is the product.
+
+## Accessibility & Inclusion
+Plain language for non-technical people and people with learning differences; full keyboard use; respects reduced motion and system appearance.
+
+## Open home / paid keeper
+- **OpenRappter is open (MIT).** Everything one person needs on one computer: the creature, cards, doors, errands, night shift, skills.
+- **Owner Keeper is the paid record.** It keeps your chats, a receipt of what each chat made, Undo for each one, and all of it across your devices.
+- **Private, not in this repo:** Synapse (many Brainstems sharing one computer), the AI Raptr phone app, and night school (learning new skills from what you ask). The rule: open is what one person needs on one computer; private is anything that learns, or that connects devices or people.

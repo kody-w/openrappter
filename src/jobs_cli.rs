@@ -1,0 +1,82 @@
+//! The jobs from the command line, so they can be tried with no face:
+//!   --job "<words>"                         queue one errand and run it now, the way the creature would
+//!   --night-shift on|off|now [--folder D]   tidy one folder (Downloads unless told)
+//!   --card <action> ["<label>"]             press a card button (jobs:undo:<id>, nightly:undo:<receipt>)
+//! `--box <folder>/needs` points at another creature home, exactly as with --serve. The mind is `OPENRAPPTER_MIND`,
+//! else the creature's own Brainstem on :18790.
+use crate::driver::Brainstems;
+use crate::jobs::{apply, run, JobBox};
+use crate::needs::home as user_home;
+use crate::nightly::{self, Nightly};
+use std::path::PathBuf;
+
+fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a String> { args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)) }
+
+fn mind() -> Brainstems {
+    Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect())
+}
+
+fn full(p: &str) -> String { std::fs::canonicalize(p).map(|p| p.display().to_string()).unwrap_or_else(|_| p.to_string()) }
+
+/// Some(exit code) when one of these flags was given.
+pub fn cli(args: &[String]) -> Option<i32> {
+    let home: PathBuf = after(args, "--box").map(PathBuf::from).and_then(|b| b.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| user_home().join(".openrappter"));
+    let needs = home.join("needs");
+    // The signed-in Brainstem is one optional mind: used only when asked for. Otherwise jobs wait for any mind.
+    let use_brainstem = args.iter().any(|a| a == "--brainstem") || std::env::var("OPENRAPPTER_MIND").map(|s| !s.is_empty()).unwrap_or(false);
+    let brain = mind();
+    if args.iter().any(|a| a == "--skills") {
+        let all = crate::skills::list(&home);
+        for a in &all {
+            println!("{:<10} {:<6} {}{}", a.kind.word(), if a.usable { "ready" } else { "no" }, a.name,
+                if a.note.is_empty() { String::new() } else { format!("  ({})", a.note) });
+        }
+        for line in crate::skills::clashes(&all) { println!("{line}"); }
+        return Some(0);
+    }
+    if let Some(from) = after(args, "--add") {
+        return Some(match crate::skills::add(&home, from) { Ok(lines) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 1 } });
+    }
+    if args.iter().any(|a| a == "--next-job") {
+        match crate::jobs::next_for_mind(&home) {
+            Some(v) => { println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()); return Some(0); }
+            None => { println!("{{\"id\": null, \"line\": \"No job is waiting.\"}}"); return Some(0); }
+        }
+    }
+    if let Some(id) = after(args, "--job-answer") {
+        let said = args.iter().position(|a| a == "--job-answer").and_then(|i| args.get(i + 2)).cloned().unwrap_or_default();
+        return Some(match crate::jobs::answer_from_mind(&home, id, &said, &nightly::finish_draft) {
+            Ok(v) => { println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()); 0 }
+            Err(e) => { eprintln!("{e}"); 1 }
+        });
+    }
+    if let Some(words) = after(args, "--job") {
+        let boxed = JobBox::new(&home);
+        let job = boxed.add(words, None);
+        println!("queued {}", job.id);
+        if !use_brainstem { println!("waiting for a mind: any AI can take it with `openrappter --next-job`"); return Some(0); }
+        let job = run(&boxed, &needs, &brain, job);
+        println!("{:?}: {}", job.state, job.line);
+        for o in &job.outputs { println!("made {o}"); }
+        println!("card {}", needs.join(format!("job-{}.json", job.id)).display());
+        return Some(if job.state == crate::jobs::JobState::Done { 0 } else { 1 });
+    }
+    if let Some(what) = after(args, "--night-shift") {
+        let mut n = Nightly::load(&home);
+        if let Some(f) = after(args, "--folder") { n.shift.folder = Some(full(f)); }
+        match what.as_str() {
+            "on" | "off" => { n.shift.on = what == "on"; n.save(&home); println!("night shift {what}, folder {}", n.folder().display()); return Some(0); }
+            "now" => {
+                n.save(&home);
+                return Some(match nightly::shift_now(&home) { Ok(l) => { println!("{l}"); 0 } Err(e) => { eprintln!("{e}"); 1 } });
+            }
+            _ => { eprintln!("--night-shift on|off|now"); return Some(2); }
+        }
+    }
+    if let Some(action) = after(args, "--card") {
+        let label = args.iter().position(|a| a == "--card").and_then(|i| args.get(i + 2)).filter(|s| !s.starts_with("--")).cloned().unwrap_or_default();
+        return Some(match apply(&home, action, &label).or_else(|| nightly::apply(&home, action)) { Some(l) => { println!("{l}"); 0 } None => { eprintln!("Nothing to do for {action}"); 1 } });
+    }
+    None
+}

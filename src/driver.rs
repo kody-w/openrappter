@@ -1,0 +1,261 @@
+//! The runner: it carries out what the creature decides. The creature (creature.rs) only thinks; this finds the
+//! mind, asks it, waits, answers cards and saves each talk, then hands back what the person should see.
+//! Nothing here draws: a face reads `view()` and sends events.
+use crate::creature::{CreatureEffect as E, CreatureEvent, CreatureFailure, CreaturePresentation, CreatureStateMachine, MindHealth, MindReply};
+use crate::mind::{MindClient, MindError};
+use crate::needs::NeedsQueue;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// The way to a mind. The real one talks to a Brainstem on this device; tests use a pretend one.
+pub trait MindLink: Send + Sync {
+    fn find(&self) -> Result<MindHealth, CreatureFailure>;
+    fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure>;
+}
+
+/// Brainstems to try, in order. If none answers and there is a way to start one, it is started and waited for.
+pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, found: Mutex<Option<String>> }
+impl Brainstems {
+    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, found: Mutex::new(None) } }
+    fn look(&self) -> Option<MindHealth> {
+        for a in &self.addresses {
+            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(3)).health() { *self.found.lock().unwrap() = Some(a.clone()); return Some(h); }
+        }
+        None
+    }
+}
+impl MindLink for Brainstems {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> {
+        if let Some(h) = self.look() { return Ok(h); }
+        let Some(start) = &self.start else { return Err(CreatureFailure::Unavailable) };
+        start();
+        for _ in 0..30 { std::thread::sleep(Duration::from_secs(2)); if let Some(h) = self.look() { return Ok(h); } }
+        Err(CreatureFailure::Unavailable)
+    }
+    fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        let Some(a) = self.found.lock().unwrap().clone() else { return Err(CreatureFailure::Unavailable) };
+        MindClient::with_timeout(&a, Duration::from_secs(180)).chat(message, session, history).map_err(|e| match e {
+            MindError::Hungry(_) => CreatureFailure::Hungry, MindError::NoCopilot => CreatureFailure::NoCopilot,
+            MindError::ToolsMissing => CreatureFailure::ToolsMissing, _ => CreatureFailure::Unavailable,
+        })
+    }
+}
+
+/// 2026-11-28 and 2026-11-28T19:02:11.000Z from the clock, with no calendar library.
+fn stamp() -> (String, String) {
+    let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let (days, rest, ms) = ((d.as_secs() / 86400) as i64, d.as_secs() % 86400, d.subsec_millis());
+    let z = days + 719468; let era = z.div_euclid(146097); let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153; let day = doy - (153 * mp + 2) / 5 + 1; let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    (date.clone(), format!("{date}T{:02}:{:02}:{:02}.{ms:03}Z", rest / 3600, rest % 3600 / 60, rest % 60))
+}
+
+/// Add one question and its answer to today's saved chat, in the same file and shape the Mac's saved chats use.
+pub fn save_turn(chats: &Path, session: Option<&str>, asked: &str, said: &str) {
+    let (day, at) = stamp(); let _ = std::fs::create_dir_all(chats);
+    let path = chats.join(format!("openrappter-{day}.json"));
+    let mut doc = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object)
+        .unwrap_or_else(|| json!({"brainstem_version": "openrappter", "model": "brainstem", "session_id": session.unwrap_or(""), "turns": []}));
+    if !doc["turns"].is_array() { doc["turns"] = json!([]); }
+    let turns = doc["turns"].as_array_mut().unwrap();
+    turns.push(json!({"role": "user", "content": asked, "timestamp": at}));
+    turns.push(json!({"role": "assistant", "content": said, "timestamp": at}));
+    doc["exported_at"] = json!(at);
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(&doc).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, &path); }
+}
+
+/// The creature's own work, on a thread of its own: errands one at a time, the night shift when it
+/// is on and due, and its mood (busy, proud) sent to the creature whenever it changes.
+fn start_jobs(link: Arc<dyn MindLink>, needs: PathBuf, tx: Sender<CreatureEvent>) {
+    let Some(home) = needs.parent().map(Path::to_path_buf) else { return };
+    std::thread::spawn(move || {
+        let boxed = crate::jobs::JobBox::new(&home);
+        boxed.requeue_stuck();
+        let born = std::time::Instant::now();
+        let mut last: Option<(crate::creature::Mood, String)> = None;
+        let send = |m: Option<(crate::creature::Mood, String)>, last: &mut Option<(crate::creature::Mood, String)>| -> bool {
+            if *last != m { *last = m.clone(); tx.send(CreatureEvent::Mood(m)).is_ok() } else { true }
+        };
+        loop {
+            if born.elapsed() > Duration::from_secs(3600) { crate::nightly::offer(&home); }
+            let busy = |w: &str| { let _ = tx.send(CreatureEvent::Mood(Some((crate::creature::Mood::Busy, w.to_string())))); };
+            if crate::nightly::tick(&home, &*link, &busy) { last = Some((crate::creature::Mood::Busy, String::new())); }
+            if let Some(job) = boxed.next_queued() {
+                let w: String = job.words.chars().take(48).collect();
+                if !send(Some((crate::creature::Mood::Busy, format!("Busy on its own: {w}"))), &mut last) { return; }
+                crate::jobs::run(&boxed, &needs, &*link, job);
+            }
+            if !send(crate::jobs::mood(&home), &mut last) { return; }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+pub struct Driver { tx: Sender<CreatureEvent>, view: Arc<Mutex<CreaturePresentation>> }
+
+impl Driver {
+    /// Start the creature. `changed` is called every time what the person should see may have changed.
+    pub fn start(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let (tx, rx) = channel::<CreatureEvent>(); let view = Arc::new(Mutex::new(CreaturePresentation::default()));
+        let (back, shown) = (tx.clone(), view.clone());
+        start_jobs(link.clone(), needs_dir.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let mut creature = CreatureStateMachine::new(); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
+            let mut first = Some(CreatureEvent::FindMind);
+            loop {
+                let event = match first.take() { Some(e) => Some(e), None => match rx.recv_timeout(Duration::from_millis(500)) {
+                    Ok(e) => Some(e), Err(RecvTimeoutError::Timeout) => None, Err(RecvTimeoutError::Disconnected) => return } };
+                let mut todo: Vec<CreatureEvent> = event.into_iter().collect();
+                loop {
+                    for e in todo.drain(..) {
+                        for effect in creature.send(e) {
+                            match effect {
+                                E::FindMind(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::Found(id, l.find())); }); }
+                                E::Chat(id, message, session, history) => {
+                                    let (l, b, dir) = (link.clone(), back.clone(), chats_dir.clone());
+                                    std::thread::spawn(move || {
+                                        let r = l.chat(&message, session.as_deref(), &history);
+                                        // The saved talk keeps the person's own words, without the note to the mind about answer length.
+                                        let asked = message.split("\n\nAnswer in under").next().unwrap_or(&message);
+                                        if let Ok(reply) = &r { save_turn(&dir, reply.session_id.as_deref().or(session.as_deref()), asked, &reply.text); }
+                                        let _ = b.send(CreatureEvent::Replied(id, r));
+                                    });
+                                }
+                                // No voice on this build yet: the words are on screen, so speaking is over at once.
+                                E::Speak(id, _) => { let _ = back.send(CreatureEvent::Spoken(id)); }
+                                E::Wait(seconds, wake) => { let b = back.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_secs_f64(seconds.max(0.0))); let _ = b.send(CreatureEvent::Wake(wake)); }); }
+                                E::Answer(need, option) => {
+                                    cards.answer(&need, &option);
+                                    // Undo, Keep, Try again and steer lines on job and night cards are carried out here.
+                                    if let (Some(action), Some(home)) = (option.action.clone(), job_home.clone()) {
+                                        if crate::nightly::is_own_card(&action) {
+                                            let label = option.label.clone();
+                                            std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::nightly::apply(&home, &action)); });
+                                        }
+                                    }
+                                }
+                                E::Later(need) => cards.later(&need),
+                                _ => {}   // ears, screen reading, sign-in and start-at-sign-in are not built on this runner yet
+                            }
+                        }
+                    }
+                    cards.reload();
+                    let ids: Vec<String> = cards.needs.iter().map(|n| n.id.clone()).collect();
+                    if ids == seen { break; }
+                    seen = ids; todo.push(CreatureEvent::NeedsChanged(cards.needs.clone()));
+                }
+                let now = creature.presentation.clone();
+                let mut v = shown.lock().unwrap();
+                if *v != now { *v = now; drop(v); changed(); }
+            }
+        });
+        Self { tx, view }
+    }
+    pub fn send(&self, event: CreatureEvent) { let _ = self.tx.send(event); }
+    pub fn view(&self) -> CreaturePresentation { self.view.lock().unwrap().clone() }
+}
+
+/// The creature's look on the icon by the clock (or in the menu bar): the dino of the old OpenRappterBar, one set of
+/// frames per mood. Shared by every face, so each desktop shows the same creature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Look { Asleep, Listening, Thinking, Speaking, NeedsYou, Hungry, Busy, Proud, Content }
+impl Look {
+    /// The one word for the look. Only "needs you" is ever written in the bar; the rest live in the tooltip.
+    pub fn word(self) -> &'static str {
+        match self {
+            Look::Asleep => "asleep", Look::Listening => "listening", Look::Thinking => "thinking", Look::Speaking => "speaking",
+            Look::NeedsYou => "needs you", Look::Hungry => "hungry", Look::Busy => "busy", Look::Proud => "proud", Look::Content => "done",
+        }
+    }
+    /// Its frames, shown 1.5 s each (OpenRappterBar's DinoStatusIcon).
+    pub fn frames(self) -> &'static [&'static str] {
+        match self {
+            Look::Asleep => &["\u{1F996}\u{1F4A4}"],   // asleep holds one dim frame
+            Look::Listening => &["\u{1F996}\u{1F442}"],
+            Look::Thinking => &["\u{1F996}\u{1F4AD}", "\u{1F996}\u{1F914}"],
+            Look::Speaking => &["\u{1F996}\u{1F4AC}"],
+            Look::NeedsYou => &["\u{1F996}\u{2757}"],
+            Look::Hungry => &["\u{1F996}\u{1F37D}"],
+            Look::Busy => &["\u{1F996}\u{2699}\u{FE0F}", "\u{1F996}\u{1F528}"],
+            Look::Proud => &["\u{1F996}\u{2728}", "\u{1F996}\u{1F49A}"],
+            Look::Content => &["\u{1F996}\u{2728}"],
+        }
+    }
+}
+/// How long the proud look stays after a job lands.
+pub const PROUD_FOR_MS: u128 = 5_000;
+pub const FRAME_MS: u128 = 1_500;
+
+/// Which look, from what the creature shows. `proud_fresh` is false once the proud look has had its 5 seconds.
+/// `answer_open`: the box is open with an answer in it, so it is still speaking.
+pub fn look(v: &CreaturePresentation, proud_fresh: bool, answer_open: bool) -> Look {
+    use crate::creature::{Mood, Posture};
+    let own = v.need.as_ref().map(|n| n.id.starts_with("creature:")).unwrap_or(true);
+    match v.posture {
+        Posture::Listening => Look::Listening,
+        Posture::Thinking => Look::Thinking,
+        Posture::Speaking => Look::Speaking,
+        // Its own "I can't think" card is hunger, said in its own voice; anyone else's card is "needs you".
+        _ if (v.hungry || v.no_mind) && own => Look::Hungry,
+        _ if proud_fresh && matches!(v.mood, Some((Mood::Proud, _))) => Look::Proud,
+        // A landed job's receipt is not a real choice: it stays quietly proud, with no word in the bar.
+        _ if v.need.as_ref().map(|n| n.source.as_deref() == Some("openrappter-jobs") && !n.opts.iter().any(|o| o.label == "Try again")).unwrap_or(false) => Look::Content,
+        _ if v.need.is_some() => Look::NeedsYou,
+        _ if matches!(v.mood, Some((Mood::Busy, _))) => Look::Busy,
+        _ if answer_open => Look::Speaking,
+        _ => Look::Asleep,
+    }
+}
+
+/// What it does by itself when nothing is going on (little life): now and then (every 20 to 90 s, never on a beat)
+/// it looks left or right for 2 s. `idle_ms` is time since it last had something to do; `seed` makes each run's
+/// rhythm its own.
+pub fn little_life(idle_ms: u128, seed: u64) -> Option<&'static str> {
+    let mix = |i: u64| { let mut x = seed ^ i.wrapping_mul(0x9E37_79B9_7F4A_7C15); x ^= x >> 33; x = x.wrapping_mul(0xff51_afd7_ed55_8ccd); x ^= x >> 33; x };
+    let (mut at, mut i) = (0u128, 0u64);
+    loop {
+        at += 20_000 + (mix(i) % 70_001) as u128;   // the next moment: 20 to 90 s after the last
+        if idle_ms < at { return None; }
+        if idle_ms < at + 2_000 { return Some(if mix(i) >> 40 & 1 == 0 { "\u{1F440}\u{1F996}" } else { "\u{1F996}\u{1F440}" }); }
+        i += 1;
+    }
+}
+
+/// A poke (a click on it): a happy look for 1.5 s; every fifth poke it gets excited for 3 s.
+pub fn poke(count: u32, ms_since: u128) -> Option<&'static str> {
+    let excited = count % 5 == 0;
+    let lasts = if excited { 3_000 } else { 2_000 };
+    if ms_since >= lasts { return None; }
+    if excited { Some(["\u{1F996}\u{1F389}", "\u{1F996}\u{26A1}", "\u{1F996}\u{1F525}", "\u{1F996}\u{26A1}"][(ms_since / 750) as usize % 4]) }
+    else { Some(["\u{1F996}\u{2728}", "\u{1F996}\u{1F49A}"][(ms_since / 1_000) as usize % 2]) }
+}
+
+/// The title the bar shows now. With Reduce Motion on: the first frame only, no little life, no poke dance.
+pub fn title(l: Look, ms: u128, life: Option<&str>, pokes: (u32, Option<u128>), reduce_motion: bool) -> String {
+    if !reduce_motion {
+        if l != Look::NeedsYou { if let (n, Some(since)) = pokes { if let Some(t) = poke(n, since) { return t.into(); } } }
+        if l == Look::Asleep { if let Some(t) = life { return t.into(); } }
+    }
+    let f = l.frames();
+    let i = if reduce_motion { 0 } else { (ms / FRAME_MS) as usize % f.len() };
+    f[i].to_string()   // no words in the bar: "needs you" is in the tooltip and on the card
+}
+
+/// Where the creature perches on a Mac with a notch: its own small window just under the notch, centred on it, below
+/// the menu bar, so a full bar can never hide it (as the Swift app lives in the notch). Without a notch: centred under
+/// the bar. All in screen points, origin bottom left, as AppKit counts. `notch` is (left edge, right edge) of the notch.
+pub fn perch_origin(screen: (f64, f64, f64, f64), notch: Option<(f64, f64)>, bar_height: f64, size: (f64, f64)) -> (f64, f64) {
+    let (sx, sy, sw, sh) = screen;
+    let centre = notch.map(|(l, r)| (l + r) / 2.0).unwrap_or(sx + sw / 2.0);
+    let x = (centre - size.0 / 2.0).max(sx).min(sx + sw - size.0);
+    let y = sy + sh - bar_height - size.1;
+    (x, y)
+}

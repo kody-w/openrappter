@@ -1,4 +1,0 @@
-# PLAN-mac-rewrite
-
-This plan is no longer kept in the public repo. Planning now lives with the maintainers.
-The last public version is here: https://github.com/kody-w/openrappter/blob/19b532db/PLAN-mac-rewrite.md

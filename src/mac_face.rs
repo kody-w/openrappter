@@ -22,6 +22,7 @@ use openrappter::doors::{Approval, DoorAllowList, DoorServer, Record};
 use openrappter::driver::{look, title, Brainstems, Driver, Look, PROUD_FOR_MS};
 use openrappter::line::DoorLine;
 use openrappter::needs::home;
+use openrappter::perms::{self, Granted, Perm, Show};
 use openrappter::words::{for_this_device, plain};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -31,6 +32,8 @@ use std::time::{Duration, Instant};
 const WIDTH: f64 = 360.0;
 const ASK: isize = 51;
 const STEER: isize = 52;
+const OPEN: isize = 53;
+const FIX: isize = 54;
 const ITEM_WIDTH: f64 = 44.0;
 const PERCH_W: f64 = 60.0;
 const PERCH_H: f64 = 26.0;
@@ -43,7 +46,7 @@ fn worth_showing(line: &str) -> bool { !line.is_empty() && !line.contains("Optio
 struct Proof { ask: Option<String>, press: Option<String>, steer: Option<String>, exit: bool, hold: f64, sent: bool, saw_thinking: bool, done_at: Option<Instant>, card_at: Option<Instant>, pressed: bool, last: String, told: bool }
 
 struct App {
-    creature: Driver, open: bool, shown: String, item: Option<Retained<NSStatusItem>>, dino: Retained<NSButton>, _perch: Option<Retained<NSPanel>>,   // held so its window stays up
+    creature: Driver, open: bool, shown: String, item: Option<Retained<NSStatusItem>>, dino: Retained<NSButton>, _perch: Option<Retained<NSPanel>>, root: PathBuf, perm: Option<Show>, perms_fake: Option<Granted>, perms_at: Option<Instant>, ids_told: String,   // held so its window stays up
     panel: Retained<Panel>,
     input: Option<Retained<NSTextField>>, shown_title: String, steer_field: Option<Retained<NSTextField>>, proud_since: Option<Instant>, idle_since: Instant, pokes: u32, poked_at: Option<Instant>, seed: u64, face: Retained<Face>, started: Instant, proof: Proof, asked: String, shot: std::collections::HashSet<&'static str>,
 }
@@ -72,7 +75,7 @@ define_class!(
 
     impl Face {
         #[unsafe(method(tick:))]
-        fn tick(&self, _t: &AnyObject) { with_app(|a| { refresh(a, false); if a.panel.isVisible() { place(a); } prove(a); }); }
+        fn tick(&self, _t: &AnyObject) { with_app(|a| { check_perms(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
         #[unsafe(method(iconClicked:))]
         fn icon_clicked(&self, _s: &AnyObject) {
             let app = NSApplication::sharedApplication(mtm());
@@ -86,7 +89,7 @@ define_class!(
         #[unsafe(method(pressed:))]
         fn pressed(&self, sender: &NSButton) {
             let tag = sender.tag();
-            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else { choose(a, tag - 100) });
+            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else { choose(a, tag - 100) });
         }
     }
 
@@ -190,13 +193,31 @@ fn button(a: &App, title: &str, tag: isize, first: bool) -> Retained<NSView> {
 fn refresh(a: &mut App, focus: bool) {
     set_icon(a);
     let v = a.creature.view();
-    let key = format!("{:?}|{}|{}|{}|{:?}", v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
+    let key = format!("{:?}|{:?}|{}|{}|{}|{:?}", a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
     if key == a.shown && !focus { return; }
     let keep = a.input.as_ref().map(|t| t.stringValue().to_string()).unwrap_or_default();
     a.shown = key; a.input = None; a.steer_field = None;
-    if v.need.is_none() && !a.open { a.panel.orderOut(None); return; }
+    if a.perm.is_none() && v.need.is_none() && !a.open { a.panel.orderOut(None); return; }
     let mut parts: Vec<Retained<NSView>> = vec![];
-    if let Some(n) = &v.need {
+    if let Some(show) = a.perm {
+        // "Open the rappter": the one time it asks, saying plainly what each thing lets it do. Or, after that, the
+        // one card for the first thing macOS took away.
+        match show {
+            Show::Open => {
+                parts.push(label("Open the rappter", 17.0, true, 1));
+                parts.push(label("macOS will ask you once for three things. After that I won't ask again.", 13.0, false, 3));
+                for p in perms::ALL { parts.push(label(&format!("{}: lets me {}.", p.name(), p.lets_me()), 13.0, false, 3)); }
+                parts.push(button(a, "Open the rappter", OPEN, true));
+            }
+            Show::Fix(p) => {
+                let (t, line) = perms::fix_words(p);
+                let w = label("Needs you", 12.0, false, 1); unsafe { let _: () = msg_send![&*w, setTextColor: &*NSColor::systemOrangeColor()]; } parts.push(w);
+                parts.push(label(&t, 15.0, true, 2));
+                parts.push(label(&line, 13.0, false, 4));
+                parts.push(button(a, "Turn it back on", FIX, true));
+            }
+        }
+    } else if let Some(n) = &v.need {
         // The words "needs you" live on the card (and in the tooltip), never in the bar. A job's receipt is not a need.
         if look(&v, false, false) == Look::NeedsYou { let w = label("Needs you", 12.0, false, 1); unsafe { let _: () = msg_send![&*w, setTextColor: &*NSColor::systemOrangeColor()]; } parts.push(w); }
         parts.push(label(&for_this_device(&n.title), 15.0, true, 4));
@@ -337,6 +358,59 @@ fn choose(a: &mut App, i: isize) {
     } }
 }
 
+/// What the creature has right now: faked for proofs, else read without ever prompting.
+fn granted(a: &App) -> Granted {
+    if let Some(g) = a.perms_fake { return g; }
+    #[link(name = "ApplicationServices", kind = "framework")] unsafe extern "C" { fn AXIsProcessTrusted() -> bool; }
+    #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" { fn CGPreflightScreenCaptureAccess() -> bool; }
+    #[link(name = "AVFoundation", kind = "framework")] unsafe extern "C" {}
+    let mic = objc2::runtime::AnyClass::get(c"AVCaptureDevice").map(|c| { let n: isize = unsafe { msg_send![c, authorizationStatusForMediaType: &*NSString::from_str("soun")] }; n == 3 }).unwrap_or(false);
+    Granted { mic, screen: unsafe { CGPreflightScreenCaptureAccess() }, ax: unsafe { AXIsProcessTrusted() } }
+}
+
+/// Every few seconds: is there a screen or one card to show? (perms::what_to_show holds the whole rule.)
+fn check_perms(a: &mut App) {
+    if a.perms_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false) { return; }
+    a.perms_at = Some(Instant::now());
+    let show = perms::what_to_show(perms::opened(&a.root), granted(a));
+    if show != a.perm { println!("perms: {:?}", show); a.perm = show; }
+}
+
+/// The one button: ask macOS for all three at once, remember it was opened, never show this screen again.
+fn open_rappter(a: &mut App) {
+    let _ = perms::mark_opened(&a.root);
+    let g = granted(a);
+    if a.perms_fake.is_some() { println!("opened (fake: macOS not asked)"); }
+    else {
+        #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" { fn CGRequestScreenCaptureAccess() -> bool; }
+        #[link(name = "ApplicationServices", kind = "framework")] unsafe extern "C" { fn AXIsProcessTrustedWithOptions(o: *const AnyObject) -> bool; }
+        if !g.screen { unsafe { CGRequestScreenCaptureAccess(); } }
+        if !g.ax {
+            let opts = objc2_foundation::NSDictionary::from_slices(&[&*NSString::from_str("AXTrustedCheckOptionPrompt")], &[&*Retained::into_super(Retained::into_super(objc2_foundation::NSNumber::new_bool(true)))]);
+            unsafe { AXIsProcessTrustedWithOptions(Retained::as_ptr(&opts) as *const AnyObject); }
+        }
+        if !g.mic { open_url(Perm::Microphone.settings_url()); }
+    }
+    a.perms_at = None; check_perms(a);
+}
+
+/// The one fix card's button: straight to the right place in System Settings.
+fn fix_perm(a: &mut App) {
+    if let Some(Show::Fix(p)) = a.perm {
+        if a.perms_fake.is_some() { println!("fix: would open {}", p.settings_url()); } else { open_url(p.settings_url()); }
+    }
+}
+fn open_url(u: &str) { let _ = std::process::Command::new("/usr/bin/open").arg(u).spawn(); }
+
+/// Proof: `OPENRAPPTER_WINDOW_IDS=1` prints the creature's own window numbers when what is shown changes, so a
+/// picture can take only those windows (`screencapture -l`), never the rest of the screen.
+fn tell_ids(a: &mut App) {
+    if std::env::var("OPENRAPPTER_WINDOW_IDS").is_err() { return; }
+    let dino = a.dino.window().map(|w| w.windowNumber()).unwrap_or(0);
+    let now = format!("dino={} panel={} shown={} look={}", dino, if a.panel.isVisible() { a.panel.windowNumber() } else { 0 }, a.panel.isVisible(), a.shown_title);
+    if now != a.ids_told { println!("windows: {now}"); a.ids_told = now; }
+}
+
 /// Where the icon and the panel are, top-left based, for `screencapture -R`.
 fn tell_where(a: &App) {
     let Some(screen) = NSScreen::mainScreen(mtm()) else { return };
@@ -353,6 +427,13 @@ fn prove(a: &mut App) {
         if let Some(n) = std::env::var("OPENRAPPTER_POKE").ok().and_then(|s| s.parse::<u32>().ok()) { if a.poked_at.is_none() && a.started.elapsed() > Duration::from_secs(2) { a.pokes = n; a.poked_at = Some(Instant::now()); } }
         let lived = a.shot.contains("little life") || std::env::var("OPENRAPPTER_MOOD_SHOTS").is_err();
         if a.proof.exit && ((lived && a.started.elapsed() > Duration::from_secs(12)) || a.started.elapsed() > Duration::from_secs(100)) { std::process::exit(0); }
+        return;
+    }
+    // `OPENRAPPTER_PRESS="Open the rappter"` presses the one button on the opening screen (with OPENRAPPTER_PERMS_FAKE,
+    // so macOS is never really asked); the run then quits once nothing is left to show.
+    if a.proof.press.as_deref() == Some("Open the rappter") {
+        if a.perm == Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) { open_rappter(a); }
+        else if a.perm != Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) && a.proof.exit { println!("after opening: {:?}", a.perm); std::process::exit(0); }
         return;
     }
     let v = a.creature.view();
@@ -459,7 +540,7 @@ pub fn run() {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let proof = Proof { ask: env("OPENRAPPTER_TYPE"), press: env("OPENRAPPTER_PRESS"), steer: env("OPENRAPPTER_STEER"), exit: env("OPENRAPPTER_DEMO_EXIT").is_some(), hold: env("OPENRAPPTER_DEMO_HOLD").and_then(|s| s.parse().ok()).unwrap_or(2.0), ..Default::default() };
     let timer_target = face.clone();
-    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default() }));
+    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default() }));
     unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.25, &timer_target, sel!(tick:), None, true); }
     app.run();
 }

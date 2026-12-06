@@ -13,3 +13,4 @@ pub mod nightly;
 pub mod jobs_cli;
 pub mod skills;
 pub mod version;
+pub mod perms;

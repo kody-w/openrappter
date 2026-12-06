@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.0
+
+- Open the rappter: one screen, one button. It asks once for the microphone, screen recording and accessibility, and says what each lets it do. After that it never asks again; if macOS takes one away, you get exactly one card to fix it.
+- Launch pictures in docs/launch, showing only the creature's own windows.
+
 ## 3.0.1
 
 - Windows: the needs box looks again only when a card really changed (it used to re-read every card when Windows moved the folder time on its own).

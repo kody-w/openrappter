@@ -14,3 +14,7 @@ pub mod jobs_cli;
 pub mod skills;
 pub mod version;
 pub mod perms;
+pub mod find;
+pub mod tidy;
+pub mod started;
+pub mod record;

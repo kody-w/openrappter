@@ -172,10 +172,21 @@ pub fn run(boxed: &JobBox, needs: &Path, link: &dyn MindLink, mut job: Job) -> J
 pub const WAITING: &str = "Waiting for a mind.";
 
 /// A finished job: saved, and its card put in the needs box.
-pub fn land(boxed: &JobBox, needs: &Path, mut job: Job) -> Job {
+pub fn land(boxed: &JobBox, needs: &Path, job: Job) -> Job { land_by(boxed, needs, job, "openrappter") }
+
+/// Who answered a job from outside: `OPENRAPPTER_WHO` (for example "Claude Code"), else "an AI".
+pub fn outside_mind() -> String { std::env::var("OPENRAPPTER_WHO").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "an AI".into()) }
+
+/// Land a job and write it in the Record, saying which mind did it.
+pub fn land_by(boxed: &JobBox, needs: &Path, mut job: Job, who: &str) -> Job {
     job.finished = Some(now());
     boxed.save(&job);
     NeedsQueue::new(Some(needs.to_path_buf())).add(&card(&job));
+    let home = needs.parent().unwrap_or(needs);
+    let what = if job.state == JobState::Done { format!("Did the job \"{}\": {}", job.words, job.line) } else { format!("Could not do the job \"{}\": {}", job.words, job.line) };
+    let mut e = crate::record::Event::new(who, "job", &what).refs(&job.outputs);
+    if job.state == JobState::Done && !job.outputs.is_empty() { e = e.undo(&format!("jobs:undo:{}", job.id)); }
+    let _ = crate::record::log_in(home, &e);
     job
 }
 
@@ -211,6 +222,7 @@ pub fn apply(home: &Path, action: &str, label: &str) -> Option<String> {
                 if std::fs::rename(p, &to).is_ok() { moved += 1; }
             }
             job.undone = true; boxed.save(&job);
+            let _ = crate::record::log_in(home, &crate::record::Event::new("you", "job", &format!("Undid the job \"{}\": {moved} file(s) put aside in {}", job.words, keep.display())).refs(&job.outputs));
             Some(format!("Undone. I put {moved} file{} aside, nothing deleted.", if moved == 1 { "" } else { "s" }))
         }
         "retry" => { job.state = JobState::Queued; job.line.clear(); boxed.save(&job); Some("Trying again.".into()) }
@@ -363,7 +375,7 @@ pub fn answer_from_mind(home: &Path, id: &str, said: &str, finish_draft: &dyn Fn
     let needs = home.join("needs");
     if let Some(line) = parsed.as_ref().and_then(|v| v["failed"].as_str()) {
         job.line = line.into(); job.state = JobState::Failed;
-        let job = land(&boxed, &needs, job);
+        let job = land_by(&boxed, &needs, job, &outside_mind());
         return Ok(serde_json::json!({"id": job.id, "state": "failed", "line": job.line}));
     }
     if job.kind.as_deref() == Some("draft") {
@@ -378,6 +390,6 @@ pub fn answer_from_mind(home: &Path, id: &str, said: &str, finish_draft: &dyn Fn
     let mut seen = std::collections::HashSet::new(); outs.retain(|o| seen.insert(o.clone()));
     job.outputs = outs; job.line = result_line(said); job.state = JobState::Done;
     crate::driver::save_turn(&home.join("chats"), job.session.as_deref(), &job.words, said);
-    let job = land(&boxed, &needs, job);
+    let job = land_by(&boxed, &needs, job, &outside_mind());
     Ok(serde_json::json!({"id": job.id, "state": "done", "line": job.line, "outputs": job.outputs}))
 }

@@ -252,6 +252,15 @@ pub fn title(l: Look, ms: u128, life: Option<&str>, pokes: (u32, Option<u128>), 
 /// Where the creature perches on a Mac with a notch: its own small window just under the notch, centred on it, below
 /// the menu bar, so a full bar can never hide it (as the Swift app lives in the notch). Without a notch: centred under
 /// the bar. All in screen points, origin bottom left, as AppKit counts. `notch` is (left edge, right edge) of the notch.
+/// The creature's "ear": a black strip in the menu bar, attached to the notch's right edge so it reads as part of the
+/// notch and never covers an app window (owner, 2026-12-05: the old perch under the notch sat on window title bars).
+/// Returns (x, y, w, h); `overlap` points tuck under the notch so no seam shows.
+pub fn ear_frame(screen: (f64, f64, f64, f64), notch_right: f64, bar_height: f64, width: f64, overlap: f64) -> (f64, f64, f64, f64) {
+    let (sx, sy, sw, sh) = screen;
+    let x = (notch_right - overlap).max(sx).min(sx + sw - width);
+    (x, sy + sh - bar_height, width, bar_height)
+}
+
 pub fn perch_origin(screen: (f64, f64, f64, f64), notch: Option<(f64, f64)>, bar_height: f64, size: (f64, f64)) -> (f64, f64) {
     let (sx, sy, sw, sh) = screen;
     let centre = notch.map(|(l, r)| (l + r) / 2.0).unwrap_or(sx + sw / 2.0);

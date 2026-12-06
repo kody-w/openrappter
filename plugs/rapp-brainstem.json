@@ -1,0 +1,6 @@
+{
+  "name": "RAPP Brainstem",
+  "many": "Brainstems",
+  "what": "A small AI home on this computer that runs your agent files.",
+  "detect": { "health": { "ports": [7000, 7999], "path": "/health", "expect": ["status", "agents"], "same_when": "brainstem_dir" } }
+}

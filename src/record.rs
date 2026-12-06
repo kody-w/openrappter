@@ -1,0 +1,236 @@
+//! The Record: one plain, append-only log of what happened on this computer, kept by you.
+//! `<home>/record/YYYY-MM-DD.jsonl`, one JSON line per event: {time, who, what, kind, undo, refs}.
+//! Lessons paid for by others: Rewind/Limitless shut its recorder with two weeks' notice, so the record is an open
+//! file you own that outlives this program; T3 Code had no export and telemetry you could not turn off, so the
+//! record exports to one JSON or Markdown file, and nothing here ever leaves the machine.
+//! Past lines are never rewritten or deleted. A line that will not read is skipped and counted, never a crash.
+use crate::needs::NeedAnswer;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Event {
+    /// When, on this computer's clock, as `YYYY-MM-DDTHH:MM:SS+HH:MM`.
+    pub time: String,
+    /// Which AI did it, or "openrappter", or "you".
+    pub who: String,
+    /// What happened, in plain words.
+    pub what: String,
+    /// job, card, tidy, permission or find.
+    pub kind: String,
+    /// How to reverse it, if it can be (a card action such as `jobs:undo:<id>`), else empty.
+    #[serde(default)] pub undo: String,
+    /// Files touched.
+    #[serde(default)] pub refs: Vec<String>,
+}
+
+impl Event {
+    pub fn new(who: &str, kind: &str, what: &str) -> Self {
+        Event { time: local(crate::jobs::now()), who: who.into(), what: what.into(), kind: kind.into(), undo: String::new(), refs: vec![] }
+    }
+    pub fn undo(mut self, how: &str) -> Self { self.undo = how.into(); self }
+    pub fn refs(mut self, r: &[String]) -> Self { self.refs = r.to_vec(); self }
+    /// The day file this event belongs to (`YYYY-MM-DD`, from its time).
+    pub fn day(&self) -> &str { self.time.get(..10).unwrap_or("unknown") }
+}
+
+/// Seconds since 1970 as `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn iso(secs: f64) -> String { at(secs, 0) }
+
+/// Seconds since 1970 at a clock `offset` seconds from UTC: `YYYY-MM-DDTHH:MM:SS+HH:MM` (`Z` when 0).
+pub fn at(secs: f64, offset: i64) -> String {
+    let s = secs as i64 + offset; let days = s.div_euclid(86400); let t = s.rem_euclid(86400);
+    let (y, m, d) = civil(days);
+    let z = if offset == 0 { "Z".to_string() } else { format!("{}{:02}:{:02}", if offset < 0 { '-' } else { '+' }, offset.abs() / 3600, offset.abs() % 3600 / 60) };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{z}", t / 3600, t % 3600 / 60, t % 60)
+}
+
+/// This computer's clock, seconds from UTC (`date +%z`; UTC when it cannot tell).
+pub fn offset() -> i64 {
+    #[cfg(not(windows))]
+    if let Ok(o) = std::process::Command::new("date").arg("+%z").output() { if let Some(v) = parse_offset(&String::from_utf8_lossy(&o.stdout)) { return v; } }
+    0
+}
+
+/// `-0500` or `+0530` as seconds.
+pub fn parse_offset(s: &str) -> Option<i64> {
+    let s = s.trim(); if s.len() != 5 { return None; }
+    let sign = match &s[..1] { "+" => 1, "-" => -1, _ => return None };
+    Some(sign * (s[1..3].parse::<i64>().ok()? * 3600 + s[3..5].parse::<i64>().ok()? * 60))
+}
+
+/// Seconds since 1970 on this computer's clock.
+pub fn local(secs: f64) -> String { at(secs, offset()) }
+
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468; let era = z.div_euclid(146097); let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153; let d = doy - (153 * mp + 2) / 5 + 1; let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+/// The record folder of one creature home.
+pub fn dir(home: &Path) -> PathBuf { home.join("record") }
+
+/// The usual creature home (`~/.openrappter`).
+fn default_home() -> PathBuf { crate::needs::home().join(".openrappter") }
+
+/// Add one event to the usual record. Anyone may call this (jobs, night shift, Find). Never fails loudly.
+pub fn log(event: Event) { let _ = log_in(&default_home(), &event); }
+
+/// Add one event to the record of `home`: appended, then flushed to disk (fsync). Past lines are never touched.
+pub fn log_in(home: &Path, event: &Event) -> std::io::Result<()> {
+    let d = dir(home);
+    std::fs::create_dir_all(&d)?;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(d.join(format!("{}.jsonl", event.day())))?;
+    let mut line = serde_json::to_string(event).map_err(std::io::Error::other)?;
+    line.push('\n');
+    f.write_all(line.as_bytes())?;
+    f.sync_all()
+}
+
+/// What reading gave back: the events, and how many lines would not read.
+#[derive(Debug, Default, PartialEq)]
+pub struct Read { pub events: Vec<Event>, pub skipped: usize }
+
+/// Read lines of one file's text. A line that is not an event is counted, never a crash.
+pub fn parse(text: &str) -> Read {
+    let mut r = Read::default();
+    for l in text.lines() {
+        if l.trim().is_empty() { continue; }
+        match serde_json::from_str::<Event>(l) { Ok(e) => r.events.push(e), Err(_) => r.skipped += 1 }
+    }
+    r
+}
+
+/// `7d`, `24h`, `30m` as seconds. A bare number is days.
+pub fn since_secs(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let (n, unit) = match s.char_indices().last()? { (i, c) if c.is_ascii_alphabetic() => (&s[..i], c), _ => (s, 'd') };
+    let n: f64 = n.parse().ok()?;
+    Some(n * match unit { 'd' => 86400.0, 'h' => 3600.0, 'm' => 60.0, _ => return None })
+}
+
+/// Every event from `from_day` (`YYYY-MM-DD`) on, oldest first.
+pub fn read_from(home: &Path, from_day: &str) -> Read {
+    let mut days: Vec<PathBuf> = std::fs::read_dir(dir(home)).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    days.retain(|p| p.extension().is_some_and(|x| x == "jsonl") && p.file_stem().is_some_and(|s| s.to_string_lossy().as_ref() >= from_day));
+    days.sort();
+    let mut all = Read::default();
+    for p in days {
+        let r = parse(&std::fs::read_to_string(&p).unwrap_or_default());
+        all.events.extend(r.events); all.skipped += r.skipped;
+    }
+    all
+}
+
+/// Events at or after `secs_ago` seconds before now.
+pub fn read_since(home: &Path, secs_ago: f64) -> Read {
+    let cut = local(crate::jobs::now() - secs_ago);
+    let mut r = read_from(home, &cut[..10]);
+    r.events.retain(|e| e.time >= cut);
+    r
+}
+
+/// The command that reverses an event: a card action becomes `openrappter --card <action>`; a full command stays.
+pub fn undo_command(undo: &str) -> String { if undo.starts_with("openrappter ") { undo.into() } else { format!("openrappter --card {undo}") } }
+
+/// One plain line for an event: `14:03  Claude Code  Filed 3 things in Downloads  (undo: nightly:undo:...)`.
+pub fn plain(e: &Event) -> String {
+    let t = e.time.get(11..16).unwrap_or("");
+    let mut s = format!("{} {t}  {:<12} {}", e.day(), e.who, e.what);
+    if !e.refs.is_empty() { s.push_str(&format!("  [{}]", e.refs.join(", "))); }
+    if !e.undo.is_empty() { s.push_str(&format!("  (undo: {})", undo_command(&e.undo))); }
+    s
+}
+
+/// The whole read in plain words, with the skipped count when there is one.
+pub fn plain_all(r: &Read) -> String {
+    let mut out: Vec<String> = r.events.iter().map(plain).collect();
+    if out.is_empty() { out.push("Nothing in the record for that time.".into()); }
+    if r.skipped > 0 { out.push(if r.skipped == 1 { "(1 line could not be read and was skipped.)".into() } else { format!("({} lines could not be read and were skipped.)", r.skipped) }); }
+    out.join("\n")
+}
+
+/// One Markdown file: a heading and one bullet per event.
+pub fn markdown(r: &Read) -> String {
+    let mut s = String::from("# The Record\n\nWhat happened on this computer, kept by you.\n\n");
+    for e in &r.events {
+        s.push_str(&format!("- **{} {}** {} ({}): {}", e.day(), e.time.get(11..16).unwrap_or(""), e.who, e.kind, e.what));
+        if !e.refs.is_empty() { s.push_str(&format!(". Files: {}", e.refs.join(", "))); }
+        if !e.undo.is_empty() { s.push_str(&format!(". Undo: `{}`", undo_command(&e.undo))); }
+        s.push('\n');
+    }
+    if r.skipped > 0 { s.push_str(&format!("\n{} line(s) could not be read and were skipped.\n", r.skipped)); }
+    s
+}
+
+/// One JSON file: {"format": "openrappter-record/1", "events": [...], "skipped": n}.
+pub fn json(r: &Read) -> Value {
+    serde_json::json!({"format": "openrappter-record/1", "events": r.events, "skipped": r.skipped})
+}
+
+/// Write the export: Markdown when the path ends `.md`, else JSON.
+pub fn export(r: &Read, to: &Path) -> std::io::Result<()> {
+    let body = if to.extension().is_some_and(|x| x == "md") { markdown(r) } else { serde_json::to_string_pretty(&json(r)).unwrap_or_default() };
+    std::fs::write(to, body)
+}
+
+/// The event an answered card makes: a Claude Code permission card is a permission, any other a card.
+pub fn from_answer(a: &NeedAnswer, title: &str, source: &str) -> Event {
+    let who = match a.by.as_deref() { Some("default") => "openrappter".to_string(), Some(b) => b.to_string(), None => "you".to_string() };
+    let kind = if source == "claude-code" { "permission" } else { "card" };
+    let asked = if source == "claude-code" { "Claude Code asked" } else { "A card asked" };
+    let mut e = Event::new(&who, kind, &format!("{asked} \"{title}\" Answer: {}", a.label));
+    e.time = local(a.answered);
+    e
+}
+
+/// Bring every answered card in the needs box into the record, once each (remembered in `record/.answers-seen`).
+/// Returns how many were added. Cheap to call again.
+pub fn sweep_answers(home: &Path) -> usize {
+    let needs = home.join("needs");
+    let seen_file = dir(home).join(".answers-seen");
+    let seen: HashSet<String> = std::fs::read_to_string(&seen_file).unwrap_or_default().lines().map(String::from).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&needs).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    files.retain(|p| p.to_string_lossy().ends_with(".answer.json"));
+    files.sort();
+    let mut added = vec![];
+    for p in files {
+        let Ok(a) = serde_json::from_slice::<NeedAnswer>(&std::fs::read(&p).unwrap_or_default()) else { continue };
+        let key = format!("{}@{}", a.id, a.answered);
+        if seen.contains(&key) { continue; }
+        let card: Value = std::fs::read(needs.join(format!("{}.json", a.id))).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        let title = card["title"].as_str().unwrap_or(&a.id).to_string();
+        let source = card["source"].as_str().unwrap_or("").to_string();
+        if log_in(home, &from_answer(&a, &title, &source)).is_ok() { added.push(key); }
+    }
+    if !added.is_empty() {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&seen_file) {
+            let _ = f.write_all(format!("{}\n", added.join("\n")).as_bytes());
+        }
+    }
+    added.len()
+}
+
+/// `--record`, `--record --since 7d`, `--record --export <file>`. Some(exit code) when `--record` was given.
+pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
+    if !args.iter().any(|a| a == "--record") { return None; }
+    let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+    sweep_answers(home);
+    let r = match after("--since") {
+        Some(s) => match since_secs(s) { Some(secs) => read_since(home, secs), None => { eprintln!("--since takes 7d, 24h or 30m"); return Some(2); } },
+        None => read_from(home, &local(crate::jobs::now())[..10]),
+    };
+    if let Some(to) = after("--export") {
+        return Some(match export(&r, Path::new(to)) {
+            Ok(()) => { println!("Wrote {} event{} to {to}.", r.events.len(), if r.events.len() == 1 { "" } else { "s" }); 0 }
+            Err(e) => { eprintln!("Could not write {to}: {e}"); 1 }
+        });
+    }
+    println!("{}", plain_all(&r));
+    Some(0)
+}

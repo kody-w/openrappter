@@ -1,0 +1,5 @@
+{
+  "name": "Ollama",
+  "what": "Runs AI models on this computer, with nothing sent away.",
+  "detect": { "commands": ["ollama"], "apps": ["/Applications/Ollama.app"], "processes": ["ollama"], "health": { "ports": [11434], "path": "/api/version" } }
+}

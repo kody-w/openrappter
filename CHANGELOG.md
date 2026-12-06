@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0
+
+- Find: see every AI on this computer in one list: what it is, where it came from, and whether it is running.
+- Tidy: switch off what's left running and no longer needed, one at a time. Every switch-off has an Undo. It never offers what the computer starts by itself.
+- The Record: one log of what happened, kept on this computer and yours alone. Read it in plain words, or export it to one file (`openrappter --record --export <file>`). Nothing is sent anywhere.
+
 ## 3.1.1
 
 - The creature is a real menu-bar icon again (it used to float under the notch and could sit on a window's title bar). If your menu bar is full, hold ⌘ and drag it where you want it.

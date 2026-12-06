@@ -64,6 +64,7 @@ pub fn shift_now(home: &Path) -> Result<String, String> {
     let filed = r["filed"].as_u64().unwrap_or(0);
     if filed > 0 {
         let receipt = r["receipt"].as_str().unwrap_or("");
+        let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "tidy", &line).undo(&format!("nightly:undo:{receipt}")).refs(&[receipt.to_string()]));
         let id = format!("night-shift-{}", Path::new(receipt).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
         add_card(home, &Need::new(&id, &line, vec![
             NeedOption::new("Open").action(&format!("open:{}", folder.display())),
@@ -92,7 +93,11 @@ pub fn apply(home: &Path, action: &str) -> Option<String> {
     let (Some(kind), Some(verb), rest) = (parts.next(), parts.next(), parts.next().unwrap_or("")) else { return None };
     let mut n = Nightly::load(home);
     let r = match (kind, verb) {
-        ("nightly", "undo") => run_agent(home, "tidy_agent.py", &json!({"action": "undo", "receipt": rest})).ok().and_then(|v| v["line"].as_str().map(String::from)),
+        ("nightly", "undo") => {
+            let l = run_agent(home, "tidy_agent.py", &json!({"action": "undo", "receipt": rest})).ok().and_then(|v| v["line"].as_str().map(String::from));
+            if let Some(l) = &l { let _ = crate::record::log_in(home, &crate::record::Event::new("you", "tidy", &format!("Undid a tidy: {l}")).refs(&[rest.to_string()])); }
+            l
+        }
         ("nightly", "shift-on") => { n.shift.on = true; n.save(home); Some(format!("I'll tidy {} each night. Undo is always one press.", n.folder().display())) }
         _ => None,
     };

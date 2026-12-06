@@ -165,6 +165,8 @@ fn say() -> bool {
 #[cfg(not(windows))]
 fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if let Some(code) = openrappter::tidy::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if knock() || say() || uninstall() || logs() || update() || at_sign_in() { return; }
     if std::env::args().any(|a| a == "--serve") { serve(); }
@@ -211,6 +213,8 @@ mod mac;
 #[cfg(windows)]
 fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if let Some(code) = openrappter::tidy::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if !knock() && !say() && !uninstall() && !logs() && !update() && !at_sign_in() { win::run(); }
 }

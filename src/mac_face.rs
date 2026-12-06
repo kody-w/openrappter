@@ -34,6 +34,12 @@ const ASK: isize = 51;
 const STEER: isize = 52;
 const OPEN: isize = 53;
 const FIX: isize = 54;
+const DONE: isize = 55;
+const DETAILS: isize = 56;
+const SWITCH_OFF: isize = 57;
+const UNDO: isize = 58;
+const EXPORT: isize = 59;
+const TICK: isize = 200;
 const ITEM_WIDTH: f64 = 44.0;
 const PERCH_W: f64 = 60.0;
 const PERCH_H: f64 = 26.0;
@@ -51,6 +57,8 @@ struct App {
     creature: Driver, open: bool, shown: String, item: Option<Retained<NSStatusItem>>, dino: Retained<NSButton>, _perch: Option<Retained<NSPanel>>, root: PathBuf, perm: Option<Show>, perms_fake: Option<Granted>, perms_at: Option<Instant>, ids_told: String,   // held so its window stays up
     panel: Retained<Panel>,
     input: Option<Retained<NSTextField>>, shown_title: String, steer_field: Option<Retained<NSTextField>>, proud_since: Option<Instant>, idle_since: Instant, pokes: u32, poked_at: Option<Instant>, seed: u64, face: Retained<Face>, started: Instant, proof: Proof, asked: String, shot: std::collections::HashSet<&'static str>,
+    /// The Your AIs or Tidy card while it is open: None inside until the look finishes.
+    ais: Option<Arc<std::sync::Mutex<Option<Sheet>>>>, details: bool,
 }
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
@@ -77,7 +85,7 @@ define_class!(
 
     impl Face {
         #[unsafe(method(tick:))]
-        fn tick(&self, _t: &AnyObject) { with_app(|a| { check_perms(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
+        fn tick(&self, _t: &AnyObject) { with_app(|a| { check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
         #[unsafe(method(iconClicked:))]
         fn icon_clicked(&self, _s: &AnyObject) {
             let app = NSApplication::sharedApplication(mtm());
@@ -86,12 +94,20 @@ define_class!(
             if secondary { with_app(more_menu); return; }
             with_app(|a| { a.pokes += 1; a.poked_at = Some(Instant::now()); if a.open { close(a) } else { open_box(a) } });
         }
+        #[unsafe(method(yourAis:))]
+        fn your_ais(&self, _s: &AnyObject) { with_app(show_ais); }
+        #[unsafe(method(tidyUp:))]
+        fn tidy_up(&self, _s: &AnyObject) { with_app(show_tidy); }
+        #[unsafe(method(theRecord:))]
+        fn the_record(&self, _s: &AnyObject) { with_app(show_record); }
         #[unsafe(method(quit:))]
         fn quit(&self, _s: &AnyObject) { std::process::exit(0); }
         #[unsafe(method(pressed:))]
         fn pressed(&self, sender: &NSButton) {
             let tag = sender.tag();
-            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else { choose(a, tag - 100) });
+            // The save panel waits for the person, so it runs outside the app's borrow.
+            if tag == EXPORT { export_record(); return; }
+            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
         }
     }
 
@@ -195,13 +211,54 @@ fn button(a: &App, title: &str, tag: isize, first: bool) -> Retained<NSView> {
 fn refresh(a: &mut App, focus: bool) {
     set_icon(a);
     let v = a.creature.view();
-    let key = format!("{:?}|{:?}|{}|{}|{}|{:?}", a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
+    let ais_now: Option<Option<Sheet>> = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None));
+    let key = format!("{:?}|{}|{:?}|{:?}|{}|{}|{}|{:?}", ais_now.as_ref().map(|o| o.as_ref().map(Sheet::key)), a.details, a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
     if key == a.shown && !focus { return; }
     let keep = a.input.as_ref().map(|t| t.stringValue().to_string()).unwrap_or_default();
     a.shown = key; a.input = None; a.steer_field = None;
     if a.perm.is_none() && v.need.is_none() && !a.open { a.panel.orderOut(None); return; }
     let mut parts: Vec<Retained<NSView>> = vec![];
-    if let Some(show) = a.perm {
+    if let (Some(list), None, None) = (&ais_now, a.perm, &v.need) {
+        // Your AIs: one line per kind, the where behind Details. Tidy: what could be switched off, and why.
+        match list {
+            None => parts.push(label("Looking at this computer\u{2026}", 15.0, true, 2)),
+            Some(Sheet::Ais(found, plugs)) => {
+                parts.push(label(&openrappter::find::headline(found.len()), 15.0, true, 2));
+                for l in openrappter::find::summary(found, plugs) { parts.push(label(&l, 13.0, false, 2)); }
+                if a.details { for f in found { parts.push(label(&openrappter::find::line(f), 11.0, false, 3)); } }
+                parts.push(button(a, "Done", DONE, true));
+                parts.push(button(a, if a.details { "Hide details" } else { "Details" }, DETAILS, false));
+            }
+            Some(Sheet::Tidy(items)) => {
+                parts.push(label(&openrappter::tidy::headline(items.len()), 15.0, true, 2));
+                // One checkbox per thing, named in plain words; only temporary-folder leftovers start ticked.
+                for (n, i) in items.iter().enumerate() {
+                    let c = unsafe { NSButton::checkboxWithTitle_target_action(&NSString::from_str(&i.what), Some(&a.face), Some(sel!(pressed:)), mtm()) };
+                    c.setTag(TICK + n as isize);
+                    c.setState(if i.ticked { 1 } else { 0 });
+                    parts.push(view_of(c));
+                    parts.push(label(&i.why, 11.0, false, 3));
+                }
+                if items.is_empty() { parts.push(button(a, "Done", DONE, true)); }
+                else {
+                    let n = items.iter().filter(|i| i.ticked).count();
+                    let t = match n { 0 => "Tick what to switch off".to_string(), 1 => "Switch off the ticked one".into(), n => format!("Switch off the {n} ticked") };
+                    parts.push(button(a, &t, SWITCH_OFF, true)); parts.push(button(a, "Not now", DONE, false));
+                }
+            }
+            Some(Sheet::Record(text)) => {
+                parts.push(label("The Record: the last 24 hours", 15.0, true, 2));
+                parts.push(label(text, 11.0, false, 30));
+                parts.push(button(a, "Done", DONE, true));
+                parts.push(button(a, "Export\u{2026}", EXPORT, false));
+            }
+            Some(Sheet::Tidied(items, said)) => {
+                parts.push(label(&said, 15.0, true, 3));
+                parts.push(button(a, "Done", DONE, true));
+                if !items.is_empty() { parts.push(button(a, "Undo", UNDO, false)); }
+            }
+        }
+    } else if let Some(show) = a.perm {
         // "Open the rappter": the one time it asks, saying plainly what each thing lets it do. Or, after that, the
         // one card for the first thing macOS took away.
         match show {
@@ -307,10 +364,106 @@ fn place(a: &App) {
     a.panel.setFrameOrigin(NSPoint { x, y: top - f.size.height - 4.0 });
 }
 
-/// Right-click or Control-click on the icon: the few things behind it. Just Quit for now.
+/// What the Your AIs / Tidy card shows.
+#[derive(Clone)]
+enum Sheet {
+    Ais(Vec<openrappter::find::Found>, Vec<openrappter::find::Plug>),
+    Tidy(Vec<openrappter::tidy::Item>),
+    /// What was switched off (for Undo), and what to say.
+    Tidied(Vec<openrappter::tidy::Item>, String),
+    /// The Record's last 24 hours, in plain words.
+    Record(String),
+}
+impl Sheet {
+    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()) } }
+}
+
+/// Look at this computer off the main thread, then show what `work` made of it.
+fn show_sheet(a: &mut App, work: impl FnOnce() -> Sheet + Send + 'static) {
+    let slot = Arc::new(std::sync::Mutex::new(None));
+    let fill = slot.clone();
+    std::thread::spawn(move || { let s = work(); if let Ok(mut g) = fill.lock() { *g = Some(s); } });
+    a.ais = Some(slot); a.details = false; a.open = true; refresh(a, true);
+}
+
+fn plugs() -> Vec<openrappter::find::Plug> { openrappter::find::load(&home().join(".openrappter").join("plugs")).0 }
+
+/// "Your AIs": one card listing every AI on this computer (find.rs).
+fn show_ais(a: &mut App) { show_sheet(a, || { let p = plugs(); let f = openrappter::find::find_all(&p); openrappter::find::record_run(&f, &p); Sheet::Ais(f, p) }); }
+
+/// "Tidy up": what could be switched off (tidy.rs). Pressing the button is the owner asking, so it acts for real.
+fn show_tidy(a: &mut App) { show_sheet(a, || { let p = plugs(); Sheet::Tidy(openrappter::tidy::list(&openrappter::find::find_all(&p), &p)) }); }
+
+fn creature_home() -> std::path::PathBuf { home().join(".openrappter") }
+
+/// "Record": take in answered cards, then show the last 24 hours on one card (record.rs).
+fn show_record(a: &mut App) {
+    show_sheet(a, || {
+        let h = creature_home();
+        openrappter::record::sweep_answers(&h);
+        Sheet::Record(openrappter::record::plain_all(&openrappter::record::read_since(&h, 86400.0)))
+    });
+}
+
+/// Export…: a save panel, then the last 24 hours as one JSON file (or Markdown when the name ends .md).
+fn export_record() {
+    let panel = objc2_app_kit::NSSavePanel::savePanel(mtm());
+    panel.setNameFieldStringValue(&NSString::from_str("openrappter-record.json"));
+    if panel.runModal() != objc2_app_kit::NSModalResponseOK { return; }
+    let Some(path) = panel.URL().and_then(|u| u.path()) else { return };
+    let r = openrappter::record::read_since(&creature_home(), 86400.0);
+    let _ = openrappter::record::export(&r, std::path::Path::new(&path.to_string()));
+}
+
+fn tick(a: &mut App, n: usize) {
+    if let Some(slot) = &a.ais { if let Ok(mut g) = slot.lock() { if let Some(Sheet::Tidy(items)) = g.as_mut() { if let Some(i) = items.get_mut(n) { i.ticked = !i.ticked; } } } }
+    refresh(a, true);
+}
+
+/// Only what the owner ticked, each one named on the card, is switched off.
+fn switch_off(a: &mut App) {
+    let Some(Some(Sheet::Tidy(items))) = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None)) else { return };
+    let items: Vec<_> = items.into_iter().filter(|i| i.ticked).collect();
+    if items.is_empty() { return; }
+    show_sheet(a, move || {
+        let done: Vec<_> = items.into_iter().filter(|i| openrappter::tidy::apply(i).is_ok()).collect();
+        let said = match done.len() { 0 => "Nothing could be switched off.".to_string(), 1 => "Switched off 1 thing. Undo turns it back on.".into(), n => format!("Switched off {n} things. Undo turns them back on.") };
+        Sheet::Tidied(done, said)
+    });
+}
+
+fn undo_tidy(a: &mut App) {
+    let Some(Some(Sheet::Tidied(items, _))) = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None)) else { return };
+    show_sheet(a, move || {
+        let back = items.iter().filter(|i| openrappter::tidy::undo(i).is_ok()).count();
+        Sheet::Tidied(vec![], if back == items.len() { "Everything is back on.".into() } else { format!("{back} of {} are back on.", items.len()) })
+    });
+}
+
+/// Proof: `OPENRAPPTER_FIND_CARD=1` (or `details`, or `tidy`) opens that card once nothing else is showing, as the menu does.
+fn find_card_proof(a: &mut App) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let which = std::env::var("OPENRAPPTER_FIND_CARD").unwrap_or_default();
+    if which.is_empty() || a.perm.is_some() || a.started.elapsed() < Duration::from_secs(2) { return; }
+    if !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        if which == "tidy" { show_tidy(a) } else if which == "record" { show_record(a) } else { show_ais(a); if which == "details" { a.details = true; } }
+    }
+}
+
+/// Right-click or Control-click on the icon: Your AIs first, then Quit.
 #[allow(deprecated)]   // the plain way to drop a menu from a status item that also opens the box on a click
 fn more_menu(a: &mut App) {
     let menu = objc2_app_kit::NSMenu::new(mtm());
+    let ais = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Your AIs"), Some(sel!(yourAis:)), &NSString::from_str("")) };
+    unsafe { ais.setTarget(Some(&a.face)); }
+    menu.addItem(&ais);
+    let tidy = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Tidy up"), Some(sel!(tidyUp:)), &NSString::from_str("")) };
+    unsafe { tidy.setTarget(Some(&a.face)); }
+    menu.addItem(&tidy);
+    let rec = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Record"), Some(sel!(theRecord:)), &NSString::from_str("")) };
+    unsafe { rec.setTarget(Some(&a.face)); }
+    menu.addItem(&rec);
+    menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
     let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Quit OpenRappter"), Some(sel!(quit:)), &NSString::from_str("q")) };
     unsafe { quit.setTarget(Some(&a.face)); }
     menu.addItem(&quit);
@@ -324,7 +477,7 @@ fn open_box(a: &mut App) { a.open = true; a.creature.send(CreatureEvent::ShowInp
 fn close(a: &mut App) {
     match a.creature.view().need {
         Some(n) => a.creature.send(CreatureEvent::Later(n)),   // Escape on a card means "not now"; nothing is answered
-        None => { a.open = false; a.creature.send(CreatureEvent::DismissLine); }
+        None => { a.open = false; a.ais = None; a.creature.send(CreatureEvent::DismissLine); }
     }
     a.panel.orderOut(None); a.shown.clear();
 }
@@ -549,7 +702,7 @@ pub fn run() {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let proof = Proof { ask: env("OPENRAPPTER_TYPE"), press: env("OPENRAPPTER_PRESS"), steer: env("OPENRAPPTER_STEER"), exit: env("OPENRAPPTER_DEMO_EXIT").is_some(), hold: env("OPENRAPPTER_DEMO_HOLD").and_then(|s| s.parse().ok()).unwrap_or(2.0), ..Default::default() };
     let timer_target = face.clone();
-    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default() }));
+    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false }));
     unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.25, &timer_target, sel!(tick:), None, true); }
     app.run();
 }

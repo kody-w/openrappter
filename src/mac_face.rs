@@ -37,6 +37,8 @@ const FIX: isize = 54;
 const ITEM_WIDTH: f64 = 44.0;
 const PERCH_W: f64 = 60.0;
 const PERCH_H: f64 = 26.0;
+const EAR_W: f64 = 64.0;       // visible width beside the notch, two emoji
+const EAR_OVERLAP: f64 = 12.0; // tucked under the notch so no seam shows
 
 /// Lines the creature says that this face cannot keep (the hold key is not built here; the box says how to type).
 fn worth_showing(line: &str) -> bool { !line.is_empty() && !line.contains("Option and Space") && !line.starts_with("Type a question below") }
@@ -475,6 +477,9 @@ pub fn run() {
     let root = given.as_ref().and_then(|b| b.parent().map(|p| p.to_path_buf())).unwrap_or_else(|| home().join(".openrappter"));
     let needs = given.unwrap_or_else(|| root.join("needs"));
     let _ = std::fs::create_dir_all(&needs);
+    // One copy per home: a second launch leaves quietly (three copies once stacked up on the owner's menu bar).
+    let lock = std::fs::OpenOptions::new().create(true).write(true).open(root.join("face.lock"));
+    let _held = match lock { Ok(f) => match f.try_lock() { Ok(()) => Some(f), Err(_) => { eprintln!("OpenRappter is already running here."); return; } }, Err(_) => None };
     // The doors: a knock from a new caller becomes a card in the same box. If another OpenRappter already answers
     // the door on this Mac, it keeps it; this face just reads the same box.
     let sock = root.join("doors.sock");
@@ -500,24 +505,28 @@ pub fn run() {
     // Where it lives: on a Mac with a notch, its own small window just under the notch (a full menu bar would hide a
     // menu-bar item there). Otherwise, as a fallback, a menu-bar item: one fixed width, two emoji wide.
     let screen = NSScreen::mainScreen(mtm).expect("a screen");
-    let notched = screen.safeAreaInsets().top > 0.0 && std::env::var("OPENRAPPTER_MENU_BAR").is_err();
+    // Owner 2026-12-05: "make it a real menu bar". A real menu-bar icon always; the notch spot only when asked for.
+    let notched = screen.safeAreaInsets().top > 0.0 && std::env::var("OPENRAPPTER_NOTCH").is_ok();
     let (item, dino, perch) = if notched {
         let f = screen.frame(); let bar = f.origin.y + f.size.height - screen.visibleFrame().origin.y - screen.visibleFrame().size.height;
         let (l, r) = (screen.auxiliaryTopLeftArea(), screen.auxiliaryTopRightArea());
-        let size = (PERCH_W, PERCH_H);
-        let (x, y) = openrappter::driver::perch_origin((f.origin.x, f.origin.y, f.size.width, f.size.height), Some((l.origin.x + l.size.width, r.origin.x)), bar, size);
-        let perch = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), NSRect::new(NSPoint::new(x, y), NSSize::new(size.0, size.1)),
+        let _ = l;
+        let (x, y, w, h) = openrappter::driver::ear_frame((f.origin.x, f.origin.y, f.size.width, f.size.height), r.origin.x, bar, EAR_W, EAR_OVERLAP);
+        let size = (w, h);
+        let perch = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)),
             NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, objc2_app_kit::NSBackingStoreType::Buffered, false);
         perch.setLevel(objc2_app_kit::NSStatusWindowLevel);   // above windows, never in the menu bar's way
-        perch.setOpaque(false); perch.setBackgroundColor(Some(&NSColor::clearColor())); perch.setHasShadow(false);
+        perch.setOpaque(false); perch.setBackgroundColor(Some(&NSColor::clearColor())); perch.setHasShadow(false);   // see-through: it sits in the menu bar like any icon
         perch.setHidesOnDeactivate(false);
         perch.setCollectionBehavior(objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces | objc2_app_kit::NSWindowCollectionBehavior::Stationary
             | objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary);
         let b = unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str(""), Some(&face), Some(sel!(iconClicked:)), mtm) };
         b.setBordered(false);
         b.sendActionOn(objc2_app_kit::NSEventMask::LeftMouseUp | objc2_app_kit::NSEventMask::RightMouseUp);
-        b.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.0, size.1)));
-        perch.setContentView(Some(&b));
+        b.setFrame(NSRect::new(NSPoint::new(EAR_OVERLAP, 0.0), NSSize::new(size.0 - EAR_OVERLAP, size.1)));
+        let holder = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.0, size.1)));
+        holder.addSubview(&b);
+        perch.setContentView(Some(&holder));
         perch.orderFrontRegardless();
         (None, b, Some(perch))
     } else {

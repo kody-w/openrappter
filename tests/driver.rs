@@ -98,3 +98,14 @@ fn the_creature_perches_just_under_the_notch() {
     // Never off the edge.
     assert_eq!(perch_origin((0.0, 0.0, 800.0, 600.0), Some((0.0, 20.0)), 24.0, (60.0, 26.0)).0, 0.0);
 }
+
+#[test]
+fn ear_sits_in_the_menu_bar_beside_the_notch_never_below_it() {
+    use openrappter::driver::ear_frame;
+    // 14-inch MacBook Pro: 1512 wide, notch from 662 to 850, menu bar 33 tall.
+    let (x, y, w, h) = ear_frame((0.0, 0.0, 1512.0, 982.0), 850.0, 33.0, 64.0, 12.0);
+    assert_eq!((x, w), (838.0, 64.0));          // tucked 12 under the notch's right edge
+    assert_eq!((y, h), (982.0 - 33.0, 33.0));   // exactly the menu bar strip: nothing below it, so no app window is covered
+    // never runs off the screen's right edge
+    assert_eq!(ear_frame((0.0, 0.0, 900.0, 600.0), 890.0, 24.0, 64.0, 12.0).0, 836.0);
+}

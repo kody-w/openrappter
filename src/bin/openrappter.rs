@@ -37,15 +37,34 @@ fn logs() -> bool {
 /// `--update`: look for a newer ready-made download (uses the GitHub `gh` tool).
 /// `--update --check` only says "up to date <tag>" or "newer <tag>". Without `--check`, on Mac and Linux it
 /// downloads the newer one and puts it in place of this program. Your saved things are never touched.
+/// The newest release tag. Public: read from the web address GitHub redirects /releases/latest to.
+/// Private builds (synapse) keep the signed-in gh tool, because their downloads need a sign-in.
+fn latest_tag(repo: &str) -> Option<String> {
+    if cfg!(feature = "synapse") {
+        return std::process::Command::new("gh").args(["release", "view", "-R", repo, "--json", "tagName", "-q", ".tagName"]).output()
+            .ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|t| !t.is_empty());
+    }
+    let out = std::process::Command::new("curl").args(["-sI", "-o", "/dev/null", "-w", "%{redirect_url}"]).arg(format!("https://github.com/{repo}/releases/latest")).output().ok()?;
+    openrappter::version::tag_from_redirect(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn fetch(repo: &str, tag: &str, asset: &str, dir: &std::path::Path) -> bool {
+    if cfg!(feature = "synapse") {
+        return std::process::Command::new("gh").args(["release", "download", tag, "-R", repo, "-p", asset, "-D"]).arg(dir).status().map(|s| s.success()).unwrap_or(false);
+    }
+    std::process::Command::new("curl").args(["-sfL", "-o"]).arg(dir.join(asset)).arg(format!("https://github.com/{repo}/releases/download/{tag}/{asset}"))
+        .status().map(|s| s.success()).unwrap_or(false)
+}
+
 fn update() -> bool {
     let args: Vec<String> = std::env::args().collect();
     if !args.iter().any(|a| a == "--update") { return false; }
     const REPO: &str = "kody-w/openrappter";
-    let mine = format!("v{}-rust", env!("CARGO_PKG_VERSION"));
-    let latest = std::process::Command::new("gh").args(["release", "view", "-R", REPO, "--json", "tagName", "-q", ".tagName"]).output()
-        .ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|t| !t.is_empty());
-    let Some(latest) = latest else { eprintln!("Could not reach the downloads (is the gh tool installed and signed in?)"); std::process::exit(1) };
-    if latest == mine { println!("up to date {mine}"); return true; }
+    let mine = format!("v{}", env!("CARGO_PKG_VERSION"));
+    // Public: plain web downloads (no sign-in, no extra tools; curl ships with macOS and Windows 10+).
+    let latest = latest_tag(REPO);
+    let Some(latest) = latest else { eprintln!("Could not reach the downloads. Check the internet connection and try again."); std::process::exit(1) };
+    if !openrappter::version::is_newer(&latest, &mine) { println!("up to date {mine} (newest published: {latest})"); return true; }
     println!("newer {latest} (this is {mine})");
     if args.iter().any(|a| a == "--check") { return true; }
     #[cfg(not(windows))]
@@ -53,7 +72,7 @@ fn update() -> bool {
         let Ok(me) = std::env::current_exe() else { std::process::exit(1) };
         let dir = std::env::temp_dir().join(format!("openrappter-update-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let ok = std::process::Command::new("gh").args(["release", "download", &latest, "-R", REPO, "-p", "openrappter-mac-universal.tar.gz", "-D"]).arg(&dir).status().map(|s| s.success()).unwrap_or(false)
+        let ok = fetch(REPO, &latest, "openrappter-mac-universal.tar.gz", &dir)
             && std::process::Command::new("tar").arg("xzf").arg(dir.join("openrappter-mac-universal.tar.gz")).arg("-C").arg(&dir).status().map(|s| s.success()).unwrap_or(false)
             && std::fs::rename(dir.join("openrappter"), &me).is_ok();
         let _ = std::fs::remove_dir_all(&dir);

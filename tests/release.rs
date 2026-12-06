@@ -16,3 +16,20 @@ fn a_new_home_admits_nobody() {
     assert!(!allow.allows("anyone", "chat"));
     assert!(!allow.allows("anyone", "*"));
 }
+
+#[test]
+fn update_reads_the_latest_tag_from_the_plain_web_redirect() {
+    use openrappter::version::tag_from_redirect;
+    assert_eq!(tag_from_redirect("https://github.com/kody-w/openrappter/releases/tag/v3.1.1").as_deref(), Some("v3.1.1"));
+    assert_eq!(tag_from_redirect(""), None);
+    assert_eq!(tag_from_redirect("https://github.com/kody-w/openrappter/releases"), None);
+}
+
+#[test]
+fn update_never_offers_a_step_back() {
+    use openrappter::version::is_newer;
+    assert!(is_newer("v3.1.1", "v3.1.0"));
+    assert!(is_newer("v3.10.0", "v3.9.9"));
+    assert!(!is_newer("v3.1.0", "v3.1.1"));
+    assert!(!is_newer("v3.1.1", "v3.1.1"));
+}

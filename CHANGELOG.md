@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.1
+
+- The creature is a real menu-bar icon again (it used to float under the notch and could sit on a window's title bar). If your menu bar is full, hold ⌘ and drag it where you want it.
+- Only one copy runs at a time; a second launch says so and quits.
+- Updating works for anyone: `openrappter --update` uses plain downloads (no extra tools or sign-in) and never offers an older version.
+
 ## 3.1.0
 
 - Open the rappter: one screen, one button. It asks once for the microphone, screen recording and accessibility, and says what each lets it do. After that it never asks again; if macOS takes one away, you get exactly one card to fix it.

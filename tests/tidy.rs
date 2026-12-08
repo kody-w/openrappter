@@ -141,3 +141,23 @@ fn windows_restore_uses_the_full_program_path_and_the_served_folder() {
     assert!(r.env.is_empty());
     assert!(windows_restore(&openrappter::started::Proc { cmdline: None, ..p }, None, "x").is_none());
 }
+
+#[test]
+fn a_switch_off_that_partly_failed_says_so() {
+    use openrappter::tidy::switched_words;
+    assert_eq!(switched_words(0, 2), "Nothing could be switched off.");
+    assert_eq!(switched_words(1, 1), "Switched off 1 thing. Undo turns it back on.");
+    assert_eq!(switched_words(3, 3), "Switched off 3 things. Undo turns them back on.");
+    assert_eq!(switched_words(1, 3), "Switched off 1 thing. Undo turns it back on. 2 could not be switched off and are still on.");
+    assert_eq!(switched_words(2, 3), "Switched off 2 things. Undo turns them back on. 1 could not be switched off and is still on.");
+}
+
+#[test]
+fn a_call_helper_is_listed_only_when_busy_and_no_microphone_is_in_use() {
+    use openrappter::tidy::idle_helper;
+    let w = idle_helper("Krisp", "cancelling call noise", &[90.0, 95.0, 96.0], Some(false)).unwrap();
+    assert!(w.starts_with("Krisp is cancelling call noise with no call on, keeping about 0.9 of the computer"), "{w}");
+    assert!(idle_helper("Krisp", "x", &[90.0, 95.0, 96.0], Some(true)).is_none(), "on a call: never listed");
+    assert!(idle_helper("Krisp", "x", &[90.0, 95.0, 96.0], None).is_none(), "cannot tell: never listed");
+    assert!(idle_helper("Krisp", "x", &[90.0, 3.0, 96.0], Some(false)).is_none(), "a short burst does not count");
+}

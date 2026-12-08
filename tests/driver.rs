@@ -72,6 +72,8 @@ fn the_dino_moves_unless_motion_is_reduced() {
     assert_eq!(look(&v, false, true), Look::Speaking, "still speaking while its answer is open");
     v.need = Some(Need::new("job-1", "Done.", vec![NeedOption::new("Thanks")]).source("openrappter-jobs"));
     assert_eq!(look(&v, false, false), Look::Content, "a job's receipt is quiet, not needs you");
+    v.need = Some(Need::new("accounts-went-1", "1 waiting job went out. Its answer is ready.", vec![NeedOption::new("Open").action("open:/x"), NeedOption::new("Thanks").action("accounts:thanks:")]).source("openrappter-accounts"));
+    assert_eq!(look(&v, false, false), Look::Content, "waiting jobs that went out are good news, not needs you");
 }
 
 #[test]
@@ -108,4 +110,45 @@ fn ear_sits_in_the_menu_bar_beside_the_notch_never_below_it() {
     assert_eq!((y, h), (982.0 - 33.0, 33.0));   // exactly the menu bar strip: nothing below it, so no app window is covered
     // never runs off the screen's right edge
     assert_eq!(ear_frame((0.0, 0.0, 900.0, 600.0), 890.0, 24.0, 64.0, 12.0).0, 836.0);
+}
+
+/// A real proof, run by hand (`--ignored`): the real creature, the real voice server on this computer, the real
+/// speakers. Only the mind is pretend. The throwaway home is the only place anything is written.
+#[test]
+#[ignore]
+fn the_creature_says_aloud_what_an_ai_is_doing() {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() % 1_000_000_000;
+    let d = std::env::temp_dir().join(format!("dr-voice-{n}")); let (needs, chats) = (d.join("needs"), d.join("chats"));
+    std::fs::create_dir_all(&needs).unwrap(); std::fs::create_dir_all(d.join("doing")).unwrap();
+    std::fs::write(d.join("voice.json"), "{}").unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
+    std::fs::write(d.join("doing/w1.json"), format!(r#"{{"tool":"claude","working":true,"helpers":2,"seen":{now}}}"#)).unwrap();
+    let _creature = Driver::start(Arc::new(Pretend), needs, chats, Arc::new(|| {}));
+    let t = Instant::now();
+    let said = loop {
+        let r = openrappter::record::read_since(&d, 3600.0);
+        if let Some(e) = r.events.iter().find(|e| e.kind == "voice") { break e.what.clone(); }
+        assert!(t.elapsed() < Duration::from_secs(300), "nothing was said in five minutes");
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    println!("RECORD: {said}");
+    assert!(said.contains("Claude Code is working, 2 helpers."), "{said}");   // heard, or dropped as late with the reason
+}
+
+/// A real proof, run by hand (`--ignored`): the real creature in a throwaway home reads the real Pulse step log.
+#[test]
+#[ignore]
+fn the_creature_shows_what_the_controllers_did() {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() % 1_000_000_000;
+    let d = std::env::temp_dir().join(format!("dr-act-{n}")); let (needs, chats) = (d.join("needs"), d.join("chats"));
+    std::fs::create_dir_all(&needs).unwrap();
+    let _c = Driver::start(Arc::new(Pretend), needs.clone(), chats, Arc::new(|| {}));
+    let t = Instant::now();
+    let note = loop {
+        if let Some(e) = std::fs::read_dir(&needs).unwrap().flatten().find(|e| { let n = e.file_name().to_string_lossy().to_string(); n.starts_with("activity-") && !n.ends_with(".answer.json") }) { break std::fs::read_to_string(e.path()).unwrap(); }
+        assert!(t.elapsed() < Duration::from_secs(30), "no note in 30 s");
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    println!("NOTE: {note}");
+    assert!(note.contains("Your controllers right now"));
 }

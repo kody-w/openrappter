@@ -75,8 +75,11 @@ fn civil(days: i64) -> (i64, i64, i64) {
 /// The record folder of one creature home.
 pub fn dir(home: &Path) -> PathBuf { home.join("record") }
 
-/// The usual creature home (`~/.openrappter`).
-fn default_home() -> PathBuf { crate::needs::home().join(".openrappter") }
+/// The usual creature home (`~/.openrappter`), or `OPENRAPPTER_HOME` when a copy was given its own (`--box`),
+/// so a test or picture copy never writes into the owner's Record.
+pub fn default_home() -> PathBuf {
+    match std::env::var("OPENRAPPTER_HOME") { Ok(h) if !h.is_empty() => PathBuf::from(h), _ => crate::needs::home().join(".openrappter") }
+}
 
 /// Add one event to the usual record. Anyone may call this (jobs, night shift, Find). Never fails loudly.
 pub fn log(event: Event) { let _ = log_in(&default_home(), &event); }
@@ -173,9 +176,46 @@ pub fn json(r: &Read) -> Value {
     serde_json::json!({"format": "openrappter-record/1", "events": r.events, "skipped": r.skipped})
 }
 
-/// Write the export: Markdown when the path ends `.md`, else JSON.
+/// One CSV table (time, who, kind, what, undo, refs): opens in any spreadsheet and loads into any database.
+pub fn csv(r: &Read) -> String {
+    let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut s = String::from("time,who,kind,what,undo,refs\n");
+    for e in &r.events {
+        s.push_str(&[q(&e.time), q(&e.who), q(&e.kind), q(&e.what), q(&e.undo), q(&e.refs.join("; "))].join(","));
+        s.push('\n');
+    }
+    s
+}
+
+/// "Query the Record": the whole Record as one table in one database file, opened read-only on this computer only.
+/// The database is rebuilt from the Record each time (the Record's own files are never touched). Uses the
+/// computer's own `sqlite3`, and Datasette when it is installed; without them the CSV table is the answer.
+/// Returns what to tell the person.
+pub fn query(home: &Path, open: bool) -> String {
+    let r = read_since(home, 3650.0 * 86400.0);
+    let dir = home.join("query");
+    if std::fs::create_dir_all(&dir).is_err() { return "I couldn't make the folder for the table.".into(); }
+    let (table, db) = (dir.join("record.csv"), dir.join("record.db"));
+    if std::fs::write(&table, csv(&r)).is_err() { return "I couldn't write the table.".into(); }
+    let n = r.events.len();
+    let _ = std::fs::remove_file(&db);
+    let made = std::process::Command::new("sqlite3").arg(&db).arg(".mode csv").arg(format!(".import '{}' record", table.display()))
+        .stdin(std::process::Stdio::null()).output().map(|o| o.status.success()).unwrap_or(false);
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        for f in [&table, &db] { let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o600)); } }
+    if !made { return format!("Your Record is one table of {n} rows: {}", table.display()); }
+    if !open { return format!("Your Record is one database of {n} rows: {}", db.display()); }
+    // Read-only (immutable), this computer only (127.0.0.1), any free port, and it opens the browser itself.
+    let up = std::process::Command::new("datasette").arg("-i").arg(&db).args(["--host", "127.0.0.1", "--port", "0", "--open"])
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok();
+    if up { format!("Opened your Record ({n} rows) to query. It is read-only and stays on this computer.") }
+    else { format!("Your Record is one database of {n} rows: {}", db.display()) }
+}
+
+/// Write the export: Markdown when the path ends `.md`, a table when it ends `.csv`, else JSON.
 pub fn export(r: &Read, to: &Path) -> std::io::Result<()> {
-    let body = if to.extension().is_some_and(|x| x == "md") { markdown(r) } else { serde_json::to_string_pretty(&json(r)).unwrap_or_default() };
+    let body = if to.extension().is_some_and(|x| x == "csv") { csv(r) } else if to.extension().is_some_and(|x| x == "md") { markdown(r) } else { serde_json::to_string_pretty(&json(r)).unwrap_or_default() };
     std::fs::write(to, body)
 }
 
@@ -216,7 +256,7 @@ pub fn sweep_answers(home: &Path) -> usize {
     added.len()
 }
 
-/// `--record`, `--record --since 7d`, `--record --export <file>`. Some(exit code) when `--record` was given.
+/// `--record`, `--record --since 7d`, `--record --export <file>`, `--record --query [--no-open]`. Some(exit code) when `--record` was given.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     if !args.iter().any(|a| a == "--record") { return None; }
     let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
@@ -225,6 +265,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
         Some(s) => match since_secs(s) { Some(secs) => read_since(home, secs), None => { eprintln!("--since takes 7d, 24h or 30m"); return Some(2); } },
         None => read_from(home, &local(crate::jobs::now())[..10]),
     };
+    if args.iter().any(|a| a == "--query") { println!("{}", query(home, !args.iter().any(|a| a == "--no-open"))); return Some(0); }
     if let Some(to) = after("--export") {
         return Some(match export(&r, Path::new(to)) {
             Ok(()) => { println!("Wrote {} event{} to {to}.", r.events.len(), if r.events.len() == 1 { "" } else { "s" }); 0 }

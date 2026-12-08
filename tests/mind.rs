@@ -266,3 +266,22 @@ fn device_code_requires_safe_page_and_nonempty_code() {
         assert_eq!(seen.lock().unwrap().len(), 1, "the mind was asked");
     }
 }
+
+#[test]
+fn the_creatures_own_mind_is_given_the_shelf_agent_and_no_other_folder_is_touched() {
+    let root = std::env::temp_dir().join(format!("or-hands-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let kernel = root.join("kernel");
+    // Before the mind's own Brainstem is there, nothing is made up.
+    std::fs::create_dir_all(&kernel).unwrap();
+    assert!(!openrappter::mind::carry_hands(&kernel));
+    assert!(!kernel.join("src").exists());
+    let agents = kernel.join("src/rapp_brainstem/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("other_agent.py"), "x").unwrap();
+    assert!(openrappter::mind::carry_hands(&kernel));
+    assert!(std::fs::read_to_string(agents.join("shelf_agent.py")).unwrap().contains("class ShelfAgent"));
+    assert_eq!(std::fs::read_to_string(agents.join("other_agent.py")).unwrap(), "x");
+    assert!(root.join("program").is_file(), "the creature notes where it is, for when the computer starts the mind");
+    let _ = std::fs::remove_dir_all(&root);
+}

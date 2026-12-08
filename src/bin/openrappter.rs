@@ -164,11 +164,22 @@ fn say() -> bool {
 
 #[cfg(not(windows))]
 fn main() {
+    quiet_when_cut_short();
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
+    // The creature's own agent files call this same program: tell them where it is.
+    if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }
     if let Some(code) = openrappter::tidy::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::accounts::cli(&openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::quotes::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::doing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::voice::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::watch::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if knock() || say() || uninstall() || logs() || update() || at_sign_in() { return; }
+    if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     if std::env::args().any(|a| a == "--serve") { serve(); }
     else if cfg!(target_os = "macos") {
         #[cfg(target_os = "macos")]
@@ -213,10 +224,21 @@ mod mac;
 #[cfg(windows)]
 fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
+    // The creature's own agent files call this same program: tell them where it is.
+    if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }
     if let Some(code) = openrappter::tidy::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::accounts::cli(&openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::quotes::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::doing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::voice::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::watch::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if !knock() && !say() && !uninstall() && !logs() && !update() && !at_sign_in() { win::run(); }
+    if knock() || say() || uninstall() || logs() || update() || at_sign_in() { return; }
+    if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
+    win::run();
 }
 
 #[cfg(windows)]
@@ -451,4 +473,13 @@ mod win {
             }
         }
     }
+}
+
+/// When the reader of our words goes away (`openrappter --find | head -2`), stop quietly, as every other command
+/// does. Without this the app ended with a crash report about a broken pipe.
+#[cfg(not(windows))]
+fn quiet_when_cut_short() {
+    extern "C" { fn signal(sig: i32, handler: usize) -> usize; }
+    const SIGPIPE: i32 = 13; const DEFAULT: usize = 0;
+    unsafe { signal(SIGPIPE, DEFAULT); }
 }

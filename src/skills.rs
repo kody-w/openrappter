@@ -236,7 +236,7 @@ fn over(total: u64) -> String { format!("It is {:.1} MB; I only take skills up t
 /// page). Elsewhere, or if GitHub doesn't answer, files are fetched one at a time and it stops as soon as the total
 /// passes 5 MB, so at most one file beyond the limit is ever downloaded.
 fn too_big_before_checkout(repo: &Path, l: &Link, commit: &str, base: &str) -> Result<Vec<(String, String)>, String> {
-    let listed = git(repo, &["-c", "core.quotePath=false", "ls-tree", "-r", "FETCH_HEAD", "--", &l.path])?;
+    let listed = if l.path.is_empty() { git(repo, &["-c", "core.quotePath=false", "ls-tree", "-r", "FETCH_HEAD"])? } else { git(repo, &["-c", "core.quotePath=false", "ls-tree", "-r", "FETCH_HEAD", "--", &l.path])? };
     let mut blobs: Vec<(String, String)> = vec![]; // (oid, path)
     for line in listed.lines() {
         let Some((head, p)) = line.split_once('\t') else { continue };
@@ -280,29 +280,35 @@ fn blob_bytes(repo: &Path, oid: &str) -> Result<Vec<u8>, String> {
 /// anything outside that folder are refused. `OPENRAPPTER_GIT_BASE` replaces https://github.com (tests).
 pub fn fetch(incoming: &Path, url: &str) -> Result<(PathBuf, Value), String> {
     let l = parse_link(url).ok_or("I can take a GitHub folder link (…/tree/…), a file link (…/blob/…) or a raw link.")?;
-    if l.path.is_empty() { return Err("Point at the skill's own folder, not the whole repo.".into()); }
+    // A whole repo is taken only when the repo itself is one skill (a SKILL.md at its top), checked below.
+    let whole = l.path.is_empty();
     let base = std::env::var("OPENRAPPTER_GIT_BASE").unwrap_or_else(|_| "https://github.com".into());
     let repo = incoming.join("repo");
     std::fs::create_dir_all(&repo).map_err(|e| e.to_string())?;
     let remote = format!("{}/{}/{}", base.trim_end_matches('/'), l.owner, l.repo);
     git(&repo, &["init", "-q"])?;
     git(&repo, &["remote", "add", "origin", &remote])?;
-    git(&repo, &["sparse-checkout", "set", "--no-cone", &format!("/{}", l.path)])?;
+    git(&repo, &["sparse-checkout", "set", "--no-cone", &if whole { "/*".to_string() } else { format!("/{}", l.path) }])?;
     // The list of files only (no file contents yet).
     git(&repo, &["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", &l.git_ref])
         .map_err(|_| "I couldn't fetch that link (is the repo public and the branch or commit right?).".to_string())?;
     let commit = git(&repo, &["rev-parse", "FETCH_HEAD"])?;
-    let blobs = too_big_before_checkout(&repo, &l, &commit, &base)?;
+    let mut blobs = too_big_before_checkout(&repo, &l, &commit, &base)?;
+    if whole {
+        if !blobs.iter().any(|(_, p)| p == "SKILL.md") { return Err("Point at the skill's own folder, not the whole repo.".into()); }
+        // The repo's own housekeeping (hidden files and folders) is not part of the skill.
+        blobs.retain(|(_, p)| !p.split('/').any(|s| s.starts_with('.')));
+    }
     if blobs.is_empty() { return Err("That path isn't in the repo at that commit.".into()); }
     let is_file = blobs.len() == 1 && blobs[0].1 == l.path;
     if l.folder == is_file { return Err(if l.folder { "That link is a file, not a folder." } else { "That link is a folder, not a file." }.into()); }
     // Each file is written from its stored bytes, only under the one named path. Never a checkout: on Windows,
     // core.autocrlf would turn LF into CRLF and the fingerprint would no longer match.
-    let leaf = l.path.rsplit('/').next().unwrap_or("skill").to_string();
+    let leaf = if whole { l.repo.clone() } else { l.path.rsplit('/').next().unwrap_or("skill").to_string() };
     let out = incoming.join("fetched").join(&leaf);
     let mut bytes: u64 = 0;
     for (oid, p) in &blobs {
-        let rel = if is_file { String::new() } else {
+        let rel = if is_file { String::new() } else if whole { p.clone() } else {
             p.strip_prefix(&format!("{}/", l.path)).ok_or("That link points outside its folder.")?.to_string()
         };
         if rel.split('/').any(|c| c == ".." || c == "." || c.contains('\\') || c.contains(':')) { return Err("That link points outside its folder.".into()); }

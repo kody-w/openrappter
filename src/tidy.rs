@@ -99,6 +99,50 @@ pub fn hogs(looks: &[Vec<Sample>]) -> Vec<(u32, String)> {
     out
 }
 
+/// Call helpers: apps that only matter on a call (name of the program, the name people know, what it does).
+pub const CALL_HELPERS: &[(&str, &str, &str)] = &[("krisp", "Krisp", "cancelling call noise")];
+
+/// A call helper is worth switching off only when it keeps working hard and no microphone is in use.
+/// `mic` is None when the computer could not tell: then it is never listed (fail closed).
+pub fn idle_helper(known: &str, does: &str, looks: &[f64], mic: Option<bool>) -> Option<String> {
+    if mic != Some(false) || looks.is_empty() || !looks.iter().all(|c| *c > CPU_LIMIT) { return None; }
+    let avg = looks.iter().sum::<f64>() / looks.len() as f64;
+    Some(format!("{known} is {does} with no call on, keeping about {:.1} of the computer's cores busy. Open it again before your next call.", avg / 100.0))
+}
+
+/// Is any microphone in use right now? None when it cannot be told.
+#[cfg(target_os = "macos")]
+pub fn mic_in_use() -> Option<bool> {
+    #[repr(C)] struct Addr { sel: u32, scope: u32, elem: u32 }
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioObjectGetPropertyDataSize(o: u32, a: *const Addr, q: u32, qd: *const u8, s: *mut u32) -> i32;
+        fn AudioObjectGetPropertyData(o: u32, a: *const Addr, q: u32, qd: *const u8, s: *mut u32, d: *mut u8) -> i32;
+    }
+    let fc = |b: &[u8; 4]| u32::from_be_bytes(*b);
+    let (glob, input) = (fc(b"glob"), fc(b"inpt"));
+    unsafe {
+        let a = Addr { sel: fc(b"dev#"), scope: glob, elem: 0 };
+        let mut sz = 0u32;
+        if AudioObjectGetPropertyDataSize(1, &a, 0, std::ptr::null(), &mut sz) != 0 { return None; }
+        let mut ids = vec![0u32; sz as usize / 4];
+        if AudioObjectGetPropertyData(1, &a, 0, std::ptr::null(), &mut sz, ids.as_mut_ptr() as *mut u8) != 0 { return None; }
+        let mut any = false;
+        for d in ids {
+            let st = Addr { sel: fc(b"stm#"), scope: input, elem: 0 };
+            let mut n = 0u32;
+            if AudioObjectGetPropertyDataSize(d, &st, 0, std::ptr::null(), &mut n) != 0 || n == 0 { continue; }
+            let r = Addr { sel: fc(b"gone"), scope: glob, elem: 0 };
+            let (mut v, mut z) = (0u32, 4u32);
+            if AudioObjectGetPropertyData(d, &r, 0, std::ptr::null(), &mut z, &mut v as *mut u32 as *mut u8) != 0 { return None; }
+            any |= v != 0;
+        }
+        Some(any)
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn mic_in_use() -> Option<bool> { None }
+
 /// Split the kernel's record of a process (KERN_PROCARGS2: argc, the program path, padding, argv, then env).
 pub fn parse_procargs(buf: &[u8]) -> Option<(Vec<String>, Vec<(String, String)>)> {
     if buf.len() < 4 { return None; }
@@ -302,6 +346,17 @@ pub fn list(found: &[Found], plugs: &[Plug]) -> Vec<Item> {
         let (what, ticked) = what_it_is("hog", &name, false);
         items.push(Item { id: item_id("hog", port, pid), name, what, ticked, why, pid, port, folder, restore: r });
     }
+    // Call helpers busy with no call on (never ticked: switching off waits for a press).
+    let progs = programs();
+    for (comm, known, does) in CALL_HELPERS {
+        let Some((pid, _)) = progs.iter().find(|(_, c)| c == comm).cloned() else { continue };
+        if items.iter().any(|i| i.pid == pid) { continue; }
+        let mut cpus = vec![];
+        for i in 0..3 { if i > 0 { std::thread::sleep(Duration::from_millis(700)); } cpus.push(samples().into_iter().find(|x| x.pid == pid).map(|x| x.cpu).unwrap_or(0.0)); }
+        let Some(why) = idle_helper(known, does, &cpus, mic_in_use()) else { continue };
+        let Some(r) = restore_of(pid, None, None) else { continue };
+        items.push(Item { id: item_id("helper", None, pid), name: known.to_string(), what: format!("{known}, {does} with no call on"), ticked: false, why, pid, port: None, folder: Some(r.cwd.clone()), restore: r });
+    }
     items
 }
 
@@ -409,4 +464,13 @@ pub fn cli(args: &[String]) -> Option<i32> {
         for i in &items { println!("  [{}] {}. {} ({})", if i.ticked { "x" } else { " " }, i.what, i.why, i.id); }
     }
     Some(0)
+}
+
+/// What the creature says after a switch-off: how many went off, and how many of the ticked ones did not.
+/// (It used to say "Switched off 1 thing" and never mention the two that failed.)
+pub fn switched_words(done: usize, asked: usize) -> String {
+    let left = asked.saturating_sub(done);
+    let ok = match done { 0 => String::new(), 1 => "Switched off 1 thing. Undo turns it back on.".to_string(), n => format!("Switched off {n} things. Undo turns them back on.") };
+    let not = match left { 0 => String::new(), 1 => "1 could not be switched off and is still on.".to_string(), n => format!("{n} could not be switched off and are still on.") };
+    match (done, left) { (0, _) => "Nothing could be switched off.".into(), (_, 0) => ok, _ => format!("{ok} {not}") }
 }

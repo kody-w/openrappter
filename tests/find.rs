@@ -147,3 +147,47 @@ fn the_record_groups_each_kind_like_the_card() {
     assert_eq!(record_words(&[], &plugs).0, "Found 0 AIs");
     assert_eq!(record_words(&f[..1], &plugs).0, "Found 1 AI: Claude Code");
 }
+
+#[test]
+fn hide_paths_leaves_out_folders_only() {
+    let mut f = found("RAPP Brainstem", State::Ready, vec![7195]);
+    f.why = "answering on port 7195, from /private/tmp/x/stem".into();
+    assert_eq!(line_on(&f, true), "RAPP Brainstem: answering on port 7195");
+    f.why = "installed but not signed in (~/.local/bin/claude)".into();
+    assert_eq!(line_on(&f, true), "RAPP Brainstem: installed but not signed in");
+    assert_eq!(line_on(&f, false), "RAPP Brainstem: installed but not signed in (~/.local/bin/claude)");
+}
+
+#[test]
+fn a_brainstem_too_busy_to_answer_is_listed_and_kept_from_tidy() {
+    use openrappter::find::{busy_groups, judge, parse_plug, summary, Group, Seen, State};
+    let plug = parse_plug(r#"{"name":"RAPP Brainstem","many":"Brainstems","what":"x","detect":{"health":{"ports":[7000,7999],"path":"/health","expect":["status"],"same_when":"brainstem_dir","folder_has":"brainstem.py"}}}"#).unwrap();
+    let d = std::env::temp_dir().join(format!("or-busy-{}", std::process::id()));
+    let (a, b) = (d.join("a"), d.join("b"));
+    std::fs::create_dir_all(&a).unwrap(); std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(a.join("brainstem.py"), "").unwrap();
+    let h = plug.detect.health.as_ref().unwrap();
+    // Two silent ports from a Brainstem folder are one busy Brainstem; a silent port from any other folder is not one.
+    let busy = busy_groups(h, &[(7091, a.to_string_lossy().into()), (7099, a.to_string_lossy().into()), (7000, b.to_string_lossy().into())]);
+    assert_eq!(busy, vec![Group { ports: vec![7091, 7099], folder: Some(a.to_string_lossy().into()) }]);
+    let seen = Seen { command: None, app: None, process: false, answering: vec![Group { ports: vec![7071], folder: Some("/x/main".into()) }], busy, busy_on_for: vec![(a.to_string_lossy().into(), "5 days".into())], signed_in: None };
+    let found = judge(&plug, &seen);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].state, State::Busy);
+    assert!(found[1].why.starts_with("running on ports 7091 and 7099, not answering"), "{}", found[1].why);
+    assert!(found[1].why.contains("not answering, on for 5 days, from "), "{}", found[1].why);
+    assert!(found[1].ports.is_empty(), "Tidy works from ports: a busy one has none, so it can never be offered");
+    assert_eq!(summary(&found, &[plug.clone()]), vec!["2 Brainstems: 1 ready, 1 running, not answering"]);
+    // The same folder already answering on another port is not counted twice.
+    let seen = Seen { answering: vec![Group { ports: vec![7071], folder: Some(a.to_string_lossy().into()) }], ..seen };
+    assert_eq!(judge(&plug, &seen).len(), 1);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_look_that_found_the_same_as_last_time_writes_no_new_record_line() {
+    use openrappter::find::worth_recording;
+    assert!(worth_recording(None, "Found 9 AIs"));
+    assert!(!worth_recording(Some("Found 9 AIs"), "Found 9 AIs"));
+    assert!(worth_recording(Some("Found 9 AIs"), "Found 12 AIs"));
+}

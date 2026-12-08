@@ -83,7 +83,7 @@ pub fn finish_draft(home: &Path, job: &crate::jobs::Job, said: &str) -> Result<S
 
 /// Card actions the creature carries out itself (jobs and night cards).
 pub fn is_own_card(action: &str) -> bool {
-    #[allow(unused_mut)] let mut kinds = vec!["jobs:", "nightly:"];
+    #[allow(unused_mut)] let mut kinds = vec!["jobs:", "nightly:", "shelf:", "accounts:", "doing:"];
     kinds.iter().any(|k| action.starts_with(k))
 }
 
@@ -98,6 +98,12 @@ pub fn apply(home: &Path, action: &str) -> Option<String> {
             if let Some(l) = &l { let _ = crate::record::log_in(home, &crate::record::Event::new("you", "tidy", &format!("Undid a tidy: {l}")).refs(&[rest.to_string()])); }
             l
         }
+        // The skills shelf: one press gives, one press takes back. Nobody types anything.
+        ("shelf", "give") => crate::shelf::give(home, &crate::needs::home(), if rest.is_empty() { "all" } else { rest }).ok().map(|(n, _)| crate::shelf::gave_words(n)),
+        ("shelf", "take-back") => Some(crate::shelf::took_words(crate::shelf::take_back(home, &crate::needs::home(), if rest.is_empty() { "all" } else { rest }))),
+        // A job an AI left running: one press stops it. Leaving it is also an answer.
+        ("doing", "stop") => Some(crate::doing::stop(home, rest)),
+        ("doing", "leave") => Some("Left running.".into()),
         ("nightly", "shift-on") => { n.shift.on = true; n.save(home); Some(format!("I'll tidy {} each night. Undo is always one press.", n.folder().display())) }
         _ => None,
     };

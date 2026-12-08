@@ -322,12 +322,14 @@ impl MindRunner {
 
     /// Attach, or launch and wait up to `wait` seconds for /health.
     pub fn attach_or_launch(&self, wait: f64) -> Result<(MindClient, MindHealth), MindError> {
+        carry_hands(&self.kernel_home);
         if let Some(a) = self.attach() { return Ok(a); }
         self.launch()?;
         let own = MindClient::with_timeout(&self.own_url(), Duration::from_secs(3));
         let end = Instant::now() + Duration::from_secs_f64(wait.max(0.0));
         while Instant::now() < end {
             if let Ok(h) = own.health() {
+                carry_hands(&self.kernel_home);
                 (self.log)(&format!("own kernel healthy v{}", h.version));
                 return Ok((MindClient::new(&own.base_url), h));
             }
@@ -453,6 +455,19 @@ impl MindRunner {
 // ---- The only places that reach outside this program ----
 
 /// Start the pinned Brainstem: its run.sh, told where its home is and which port to answer on.
+/// Give the creature's own mind the creature's own hands: the Shelf agent file, dropped into the agents folder of
+/// its own Brainstem (only that one: the mind's own home, never another Brainstem on this computer). The Brainstem
+/// itself is never changed; an agent file in its agents folder is how anything is added to one. Also notes where
+/// this program is, so the agent calls this program and nothing else that shares its name. True when it is there.
+pub fn carry_hands(kernel_home: &Path) -> bool {
+    if let (Ok(me), Some(root)) = (std::env::current_exe(), kernel_home.parent()) { let _ = fs::write(root.join("program"), me.to_string_lossy().as_bytes()); }
+    let agents = kernel_home.join("src").join("rapp_brainstem").join("agents");
+    if !agents.is_dir() { return false; }
+    let Some((name, src)) = crate::jobs::AGENT_FILES.iter().find(|(n, _)| *n == "shelf_agent.py") else { return false };
+    let to = agents.join(name);
+    fs::read_to_string(&to).ok().as_deref() == Some(*src) || fs::write(&to, src.as_bytes()).is_ok()
+}
+
 fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {
     Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }).arg(run_sh)
         .env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string()).spawn()

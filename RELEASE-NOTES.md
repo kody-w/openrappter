@@ -1,3 +1,11 @@
+**OpenRappter 3.5.1.** Set-ups you summon.
+
+**New**
+- **Summon from RAR.** Choose "Summon from RAR…" in the menu once. Then "Summon it" on any OpenRappter set-up in RAR's packs page sets this OpenRappter up for it. Summon several and they all layer on together.
+- What a set-up brings comes on only where your GitHub access allows, and comes off again when you drop it.
+
+**Get it** Mac: open `OpenRappter-3.5.1.dmg` and drag it to Applications (first time: right-click, Open). Windows: unzip `openrappter-windows-x64.zip`.
+
 **OpenRappter 3.5.0.** Brings its own mind.
 
 **New**

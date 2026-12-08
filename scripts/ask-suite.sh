@@ -61,7 +61,8 @@ mind_ask "plain answer" "How many days are in a week? Answer in one short senten
 # 12 naming with trailing punctuation and quotes
 OUT=$(say "Your name is \"Fern\"!"); record "naming with quotes" $(echo "$OUT" | grep -q "I'm Fern now" && echo 1 || echo 0) "$OUT"
 # 13 empty say gives a plain message, not a crash
-OUT=$("$BIN" --say 2>&1); record "say with no words" $(! echo "$OUT" | grep -q panicked && [ -n "$OUT" ] && echo 1 || echo 0) "$OUT"
+OUT=$("$BIN" --say 2>&1); C=$?; record "say with no words" $([ $C = 2 ] && echo "$OUT" | grep -q 'openrappter --say "' && echo 1 || echo 0) "$OUT"
+OUT=$("$BIN" --help 2>&1); record "help shows --say" $(echo "$OUT" | grep -q -- '--say' && echo 1 || echo 0) "$OUT"
 # 14 remember with no fact: plain answer
 OUT=$(say "remember that"); record "remember nothing" $(echo "$OUT" | grep -q "Tell me what to remember" && echo 1 || echo 0) "$OUT"
 # 15 other ways of naming, then asked of the mind

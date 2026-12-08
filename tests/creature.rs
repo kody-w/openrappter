@@ -432,3 +432,26 @@ fn needs_you_always_has_action_and_no_machine_words() {
     let Some(E::Speak(_, spoken)) = effects.first() else { panic!("Expected speech") };
     assert_eq!(spoken, "HTTP port 405");
 }
+
+// Companion pieces: a suggestion's "ask:" button asks, and a suggestion never hides a sign-in card.
+#[test]
+fn a_suggestion_button_that_asks_sends_the_question() {
+    let mut state = ready();
+    let n = Need::new("checkin-1", "Good morning", vec![NeedOption::new("Yes").rec().action("ask:Help me pick one thing."), NeedOption::new("Not today")]).source("checkin");
+    state.send(Ev::NeedsChanged(vec![n.clone()]));
+    let effects = state.send(Ev::Answer(n.clone(), n.opts[0].clone()));
+    assert!(matches!(effects.first(), Some(E::Answer(..))));
+    assert!(effects.iter().any(|e| matches!(e, E::Chat(_, m, ..) if m.starts_with("Help me pick one thing."))), "{effects:?}");
+    let plain = state.send(Ev::Answer(n.clone(), n.opts[1].clone()));
+    assert!(!plain.iter().any(|e| matches!(e, E::Chat(..))));
+}
+
+#[test]
+fn a_suggestion_never_hides_the_sign_in_card() {
+    let mut state = ready_with(hungry());
+    state.send(Ev::NeedsChanged(vec![Need::new("f1", "Which deadline?", vec![NeedOption::new("A").action("a"), NeedOption::new("B")]).source("follow-up")]));
+    assert_eq!(state.presentation.need.as_ref().map(|n| n.id.as_str()), Some("creature:mind"));
+    let mut fine = ready();
+    fine.send(Ev::NeedsChanged(vec![Need::new("f1", "Which deadline?", vec![NeedOption::new("A").action("a"), NeedOption::new("B")]).source("follow-up")]));
+    assert_eq!(fine.presentation.need.as_ref().map(|n| n.id.as_str()), Some("f1"));
+}

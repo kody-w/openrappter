@@ -546,8 +546,11 @@ impl CreatureStateMachine {
                         }
                     };
                 }
+                // A suggestion's button that asks: asked as if the person said it, only on their press.
+                let ask = option.action.as_deref().and_then(|a| a.strip_prefix("ask:")).map(str::to_string);
                 let mut effects = vec![E::Answer(need, option)];
                 effects.extend(open.map(E::Open));
+                if let Some(q) = ask.filter(|q| !q.trim().is_empty()) { effects.extend(self.reduce(Submit(TalkMode::Ask, q))); }
                 effects
             }
             Later(need) => {
@@ -750,7 +753,8 @@ impl CreatureStateMachine {
             let optional = if self.mind == M::Ready && self.login.is_none() && self.login_setup_id.is_none() && self.notice.is_none() {
                 self.needs.iter().find(|n| n.is_optional_permission() && !self.hidden_permissions.contains(&n.id)).cloned()
             } else { None };
-            let top = self.needs.iter().find(|n| !n.is_optional_permission());
+            // A suggestion never stands in front of a sign-in or a missing mind: someone waiting comes first.
+            let top = self.needs.iter().find(|n| !n.is_optional_permission() && !(n.is_quiet() && self.mind != M::Ready));
             let attention: Option<Need> = if self.blocked_is("creature:sleep") { self.blocked.clone() }
                 else if let Some(top) = top { Some(top.clone()) }
                 else if let Some(b) = &self.blocked { Some(b.clone()) }

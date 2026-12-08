@@ -31,6 +31,37 @@ impl Narrator {
     }
 }
 
+/// Spoken replies wait in line. Nothing is said while the person is talking; one line at a time; a line whose
+/// sound failed still moves the line on; and a dictation that overlaps the creature's own voice is dropped.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Speaker { line: std::collections::VecDeque<String>, listening: bool, since: Option<f64>, said: Vec<(f64, f64)> }
+
+impl Speaker {
+    pub fn new() -> Self { Self::default() }
+    pub fn push(&mut self, words: &str) { if !words.trim().is_empty() { self.line.push_back(words.to_string()); } }
+    pub fn listening(&mut self, on: bool) { self.listening = on; }
+    pub fn waiting(&self) -> usize { self.line.len() }
+    /// True while a line is being said.
+    pub fn speaking(&self) -> bool { self.since.is_some() }
+    /// The next line to say now, or None (listening, already speaking, or nothing waiting).
+    pub fn next(&mut self, now: f64) -> Option<String> {
+        if self.listening || self.since.is_some() { return None; }
+        let w = self.line.pop_front()?;
+        self.since = Some(now);
+        Some(w)
+    }
+    /// The line is over, heard or not. The line always moves on.
+    pub fn done(&mut self, _heard: bool, now: f64) {
+        if let Some(t) = self.since.take() { self.said.push((t, now)); }
+        if self.said.len() > 32 { self.said.remove(0); }
+    }
+    /// Keep a dictation only when none of it overlapped the creature's own voice.
+    pub fn keep_dictation(&self, from: f64, to: f64, words: &str) -> Option<String> {
+        let over = self.said.iter().any(|&(a, b)| from < b && to > a) || self.since.is_some_and(|a| to > a);
+        if over || words.trim().is_empty() { None } else { Some(words.to_string()) }
+    }
+}
+
 /// What the creature says aloud when something needs the person's OK. It asks for a press, never for a spoken
 /// answer: no spoken "yes" counts.
 pub fn approval_words(who: &str, what: &str) -> String {

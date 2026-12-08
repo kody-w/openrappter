@@ -121,6 +121,7 @@ impl Driver {
             let mut creature = CreatureStateMachine::new(); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
             let mut first = Some(CreatureEvent::FindMind);
             let (mut narrator, mut looked) = (crate::narrate::Narrator::new(), 0.0_f64);
+            let speaker = Arc::new(Mutex::new(crate::narrate::Speaker::new()));
             loop {
                 let event = match first.take() { Some(e) => Some(e), None => match rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(e) => Some(e), Err(RecvTimeoutError::Timeout) => None, Err(RecvTimeoutError::Disconnected) => return } };
@@ -150,11 +151,11 @@ impl Driver {
                                 }
                                 // Said aloud by the voice on this computer. When there is no voice, the words are on
                                 // screen, so speaking is over at once and the reason is kept in the log.
-                                E::Speak(id, words) => { let (b, home) = (back.clone(), job_home.clone());
-                                    std::thread::spawn(move || {
-                                        if let Some(h) = home.filter(|h| crate::voice::is_on(h)) { if let Err(why) = crate::voice::say(&h, &words) { eprintln!("{why}"); } }
-                                        let _ = b.send(CreatureEvent::Spoken(id));
-                                    }); }
+                                // Replies wait in line and are never said while the person is talking (see speak_next).
+                                E::Speak(id, words) => {
+                                    if job_home.as_ref().is_some_and(|h| crate::voice::is_on(h)) { speaker.lock().unwrap().push(&words); }
+                                    let _ = back.send(CreatureEvent::Spoken(id));
+                                }
                                 E::StopVoice => crate::voice::stop(),
                                 E::Wait(seconds, wake) => { let b = back.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_secs_f64(seconds.max(0.0))); let _ = b.send(CreatureEvent::Wake(wake)); }); }
                                 E::Answer(need, option) => {
@@ -178,13 +179,24 @@ impl Driver {
                     if ids == seen { break; }
                     seen = ids; todo.push(CreatureEvent::NeedsChanged(cards.needs.clone()));
                 }
+                {   // The next waiting reply, unless the person is talking or a line is being said.
+                    let mut sp = speaker.lock().unwrap();
+                    sp.listening(creature.presentation.posture == crate::creature::Posture::Listening);
+                    if let (Some(words), Some(home)) = (sp.next(crate::jobs::now()), job_home.clone()) {
+                        let sp2 = speaker.clone();
+                        std::thread::spawn(move || { let heard = crate::voice::say(&home, &words); if let Err(why) = &heard { eprintln!("{why}"); }
+                            sp2.lock().unwrap().done(heard.is_ok(), crate::jobs::now()); });
+                    }
+                }
                 // Spoken progress: at most one line every twelve seconds, never over the person, never when a card
                 // or an answer is open, and only when the voice was switched on. A line that misses its moment is dropped.
                 let clock = crate::jobs::now();
                 if clock - looked >= 3.0 { looked = clock;
                     if let Some(home) = job_home.clone().filter(|h| crate::voice::is_on(h)) {
                         let p = &creature.presentation;
-                        let waiting = usize::from(p.need.is_some() || p.can_dismiss_line);   // a card or an answer is open
+                        let sp = speaker.lock().unwrap();
+                        let waiting = usize::from(p.need.is_some() || p.can_dismiss_line) + sp.waiting() + usize::from(sp.speaking());   // a card, an answer, or replies in line
+                        drop(sp);
                         if let Some(line) = crate::narrate::spoken(&crate::doing::lines(&crate::doing::read(&home, clock), clock)).and_then(|l| narrator.offer(&l, p.posture, waiting, clock)) {
                             std::thread::spawn(move || { let heard = crate::voice::say_in_time(&home, &line);
                                 let _ = crate::record::log_in(&home, &crate::record::Event::new("openrappter", "voice", &crate::narrate::record_words(&line, &heard))); });

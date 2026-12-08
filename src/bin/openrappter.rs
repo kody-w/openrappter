@@ -161,7 +161,7 @@ fn say() -> bool {
     };
     match reply {
         Ok(r) => { log_line("talked to its Brainstem"); save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &r.text); println!("{}", r.text); }
-        Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("No Brainstem answered on this computer ({e:?})"); std::process::exit(1); }
+        Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("{}", openrappter::jobs::say_failure(&e)); std::process::exit(1); }
     }
     true
 }

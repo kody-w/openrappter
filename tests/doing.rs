@@ -155,7 +155,10 @@ fn a_forgotten_job_gets_one_card_with_a_stop_button() {
     assert!(card.contains("A grep job an AI started 31 hours ago is still running. Stop it?") && card.contains("doing:stop:201:grep") && card.contains("Leave it"), "{card}");
     assert!(openrappter::nightly::is_own_card("doing:stop:201:grep"));
     // The job is no longer there (or is not that job any more): nothing is stopped.
-    assert_eq!(stop(&home, "4000000:grep"), "It had already finished. Nothing to stop.");
+    // On Windows the job list cannot be read this way, so it says so and stops nothing.
+    let gone = stop(&home, "4000000:grep");
+    if cfg!(windows) { assert_eq!(gone, "I couldn't check if it was still running, so I stopped nothing. Try again in a moment."); }
+    else { assert_eq!(gone, "It had already finished. Nothing to stop."); }
     assert_eq!(stop(&home, "nonsense"), "I couldn't tell which job that was.");
 }
 

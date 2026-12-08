@@ -23,7 +23,7 @@ impl Brainstems {
     pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, found: Mutex::new(None) } }
     fn look(&self) -> Option<MindHealth> {
         for a in &self.addresses {
-            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(3)).health() { *self.found.lock().unwrap() = Some(a.clone()); return Some(h); }
+            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() { *self.found.lock().unwrap() = Some(a.clone()); return Some(h); }
         }
         None
     }

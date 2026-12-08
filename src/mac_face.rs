@@ -102,6 +102,16 @@ define_class!(
         fn the_record(&self, _s: &AnyObject) { with_app(show_record); }
         #[unsafe(method(queryRecord:))]
         fn query_record(&self, _s: &AnyObject) { std::thread::spawn(|| { let _ = openrappter::record::query(&openrappter::record::default_home(), true); }); }
+        #[unsafe(method(nameMe:))]
+        fn name_me(&self, _s: &AnyObject) { with_app(name_me); }
+        #[unsafe(method(remembered:))]
+        fn remembered(&self, _s: &AnyObject) { open_fact_book(); }
+        #[unsafe(method(checkIn:))]
+        fn check_in(&self, _s: &AnyObject) {
+            let h = openrappter::record::default_home();
+            if openrappter::checkin::on(&h) { openrappter::checkin::turn_off(&h) } else { openrappter::checkin::turn_on(&h) }
+            super::log_line(&format!("morning check-in {} by the owner", if openrappter::checkin::on(&h) { "on" } else { "off" }));
+        }
         #[unsafe(method(quit:))]
         fn quit(&self, _s: &AnyObject) { std::process::exit(0); }
         #[unsafe(method(pressed:))]
@@ -218,7 +228,8 @@ fn refresh(a: &mut App, focus: bool) {
     if key == a.shown && !focus { return; }
     let keep = a.input.as_ref().map(|t| t.stringValue().to_string()).unwrap_or_default();
     a.shown = key; a.input = None; a.steer_field = None;
-    if a.perm.is_none() && v.need.is_none() && !a.open { a.panel.orderOut(None); return; }
+    // A suggestion never pops open by itself: it is there when the person opens the box.
+    if a.perm.is_none() && v.need.as_ref().map(|n| n.is_quiet()).unwrap_or(true) && !a.open { a.panel.orderOut(None); return; }
     let mut parts: Vec<Retained<NSView>> = vec![];
     if let (Some(list), None, None) = (&ais_now, a.perm, &v.need) {
         // Your AIs: one line per kind, the where behind Details. Tidy: what could be switched off, and why.
@@ -510,6 +521,14 @@ fn more_menu(a: &mut App) {
     unsafe { q.setTarget(Some(&a.face)); }
     menu.addItem(&q);
     menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
+    // Companion pieces: a name, what it remembers (yours to fix), one morning check-in only if you ask for it.
+    for (title, action) in [("Name me…", sel!(nameMe:)), ("What I remember about you", sel!(remembered:)), ("Morning check-in", sel!(checkIn:))] {
+        let it = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(title), Some(action), &NSString::from_str("")) };
+        unsafe { it.setTarget(Some(&a.face)); }
+        if title == "Morning check-in" { it.setState(if openrappter::checkin::on(&openrappter::record::default_home()) { 1 } else { 0 }); }
+        menu.addItem(&it);
+    }
+    menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
     let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Quit OpenRappter"), Some(sel!(quit:)), &NSString::from_str("q")) };
     unsafe { quit.setTarget(Some(&a.face)); }
     menu.addItem(&quit);
@@ -517,6 +536,19 @@ fn more_menu(a: &mut App) {
         Some(item) => item.popUpStatusItemMenu(&menu),
         None => { let _ = menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(&a.dino)); }
     }
+}
+
+/// "Name me…": the box opens with the start of the line already typed; the person adds the name and presses Return.
+fn name_me(a: &mut App) {
+    open_box(a);
+    if let Some(t) = a.input.clone() { t.setStringValue(&NSString::from_str("Call yourself ")); }
+}
+
+/// "What I remember about you": the fact book, opened in TextEdit, one fact per line, to read and fix.
+fn open_fact_book() {
+    let book = openrappter::factbook::FactBook::for_this_mind(&openrappter::record::default_home());
+    if !book.path.exists() { book.write(&[]); }
+    let _ = std::process::Command::new("/usr/bin/open").arg("-e").arg(&book.path).spawn();
 }
 
 fn open_box(a: &mut App) { a.open = true; a.creature.send(CreatureEvent::ShowInput); refresh(a, true); }

@@ -150,9 +150,17 @@ fn uninstall() -> bool {
 /// `--unlock-check`: check access now (base pack and every layer repo it names) and say what is on.
 #[cfg(target_os = "macos")]
 fn unlock_check() -> bool {
-    if !std::env::args().any(|a| a == "--unlock-check") { return false; }
+    if !std::env::args().any(|a| a == "--unlock-check" || a == "--stack" || a == "--stack-off") { return false; }
     use openrappter::premium as p;
     let home = p::PaidHome::of_this_device();
+    let args: Vec<String> = std::env::args().collect();
+    let dir = p::stacks_dir(&home);
+    if let Some(n) = args.iter().position(|a| a == "--stack").and_then(|i| args.get(i + 1)) {
+        match p::choose_stack(&p::Curl, &dir, n) { Ok(d) => println!("Set up for {d}."), Err(e) => { println!("{e}"); return true; } }
+    }
+    if let Some(n) = args.iter().position(|a| a == "--stack-off").and_then(|i| args.get(i + 1)) {
+        println!("{}", if p::drop_stack(&dir, n) { format!("No longer set up for {n}.") } else { format!("Wasn't set up for {n}.") });
+    }
     let o = p::refresh(&p::Curl, &home, &p::Keychain, openrappter::jobs::now());
     println!("{}", p::words(&o).1);
     let on: Vec<String> = openrappter::layers::found(&openrappter::needs::home().join(".openrappter")).iter().map(|l| l.name.clone()).collect();

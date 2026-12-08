@@ -518,7 +518,7 @@ pub enum Outcome {
 pub fn refresh(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> Outcome {
     let o = refresh_base(net, home, vault, now);
     // The layers it names follow it: on with access, off without (and all off when the base pack is gone).
-    if !matches!(o, Outcome::Unchanged(_)) { let _ = refresh_layers(net, home, vault, now); }
+    let _ = refresh_layers(net, home, vault, now);
     o
 }
 fn refresh_base(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> Outcome {
@@ -550,6 +550,40 @@ fn refresh_base(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> 
     }
 }
 
+fn plain_repo(r: &str) -> bool { r.split('/').count() == 2 && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !r.contains("..") && !r.starts_with('/') }
+
+/// Where chosen RAR stacks are kept: next to `paid`.
+pub fn stacks_dir(base: &PaidHome) -> PathBuf { base.root.parent().map(|p| p.join("stacks")).unwrap_or_else(|| base.root.join("..").join("stacks")) }
+
+/// The RAR stacks this person chose (only ones that name OpenRappter layers).
+pub fn chosen_stacks(dir: &Path) -> Vec<serde_json::Value> {
+    let mut v: Vec<_> = std::fs::read_dir(dir).map(|d| d.filter_map(Result::ok).collect()).unwrap_or_default();
+    v.sort_by_key(|e: &std::fs::DirEntry| e.file_name());
+    v.iter().filter_map(|e| std::fs::read_to_string(e.path()).ok()).filter_map(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .filter(|s| s["install"]["type"] == "openrappter_layers").collect()
+}
+
+/// Where RAR serves its stacks.
+pub const RAR_STACKS: &str = "https://kody-w.github.io/RAR/stacks";
+
+/// Choose a RAR stack: fetch its pack.json, check it names OpenRappter layers, keep it. Returns its display name.
+/// The layers it names come on at the next check, each only if this person has access to that layer's repo.
+pub fn choose_stack(net: &dyn Net, dir: &Path, name: &str) -> Result<String, String> {
+    if !plain_name(name) { return Err("That isn't a set-up name.".into()); }
+    let (code, body) = net.get(&format!("{RAR_STACKS}/{name}/pack.json"), "application/json", None)?;
+    if code != 200 { return Err(format!("There's no set-up called {name}.")); }
+    let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "That set-up couldn't be read.".to_string())?;
+    if !v["schema"].as_str().unwrap_or("").starts_with("rapp-rar-stack/") || v["install"]["type"] != "openrappter_layers" || v["name"] != name {
+        return Err(format!("{name} isn't a set-up for OpenRappter."));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(format!("{name}.json")), &body).map_err(|e| e.to_string())?;
+    Ok(v["display_name"].as_str().unwrap_or(name).to_string())
+}
+
+/// Stop using a stack; its layers come off at the next check unless another chosen stack names them.
+pub fn drop_stack(dir: &Path, name: &str) -> bool { plain_name(name) && std::fs::remove_file(dir.join(format!("{name}.json"))).is_ok() }
+
 /// Take one paid layer off. Only ever a plainly named folder directly inside `paid-layers`.
 fn remove_layer(root: &Path, name: &str) {
     if !plain_name(name) || root.file_name().map(|n| n != "paid-layers").unwrap_or(true) { return; }
@@ -561,12 +595,18 @@ fn remove_layer(root: &Path, name: &str) {
 /// own (`paid-layers/<name>/`), and taken off when access goes. Returns each layer's name and what happened.
 pub fn refresh_layers(net: &dyn Net, base: &PaidHome, vault: &dyn Vault, now: f64) -> Vec<(String, Outcome)> {
     let root = base.root.parent().map(|p| p.join("paid-layers")).unwrap_or_else(|| base.root.join("..").join("paid-layers"));
-    let named: Vec<(String, String)> = base.current_dir().and_then(|d| std::fs::read_to_string(d.join("layers.json")).ok())
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v["layers"].as_array().cloned()).unwrap_or_default().iter()
-        .filter_map(|l| Some((l["name"].as_str()?.to_string(), l["repo"].as_str()?.to_string())))
-        .filter(|(n, r)| plain_name(n) && r.split('/').count() == 2 && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !r.contains(".."))
-        .collect();
+    // Named by the base pack's layers.json, and by every RAR stack this person chose (stacks/<name>.json).
+    let mut lists: Vec<serde_json::Value> = vec![];
+    if let Some(v) = base.current_dir().and_then(|d| std::fs::read_to_string(d.join("layers.json")).ok()).and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
+        lists.push(v["layers"].clone());
+    }
+    for s in chosen_stacks(&stacks_dir(base)) { lists.push(s["install"]["layers"].clone()); }
+    let mut named: Vec<(String, String)> = vec![];
+    for l in lists.iter().filter_map(|v| v.as_array()).flatten() {
+        let Some((n, r)) = l["name"].as_str().zip(l["repo"].as_str()) else { continue };
+        if plain_name(n) && plain_repo(r) && !named.iter().any(|(x, _)| x == n) { named.push((n.to_string(), r.to_string())); }
+    }
+    if vault.get().is_none() { named.clear(); }
     // Layers no longer named (or base pack gone) are taken off.
     if let Ok(d) = std::fs::read_dir(&root) {
         for e in d.filter_map(Result::ok) { let n = e.file_name().to_string_lossy().to_string(); if !named.iter().any(|(x, _)| *x == n) { remove_layer(&root, &n); } }

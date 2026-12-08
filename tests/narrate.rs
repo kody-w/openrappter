@@ -65,3 +65,19 @@ fn a_running_jobs_step_is_said_in_plain_words() {
     j.state = JobState::Done;
     assert_eq!(step_line(&[j]), None, "a finished job says nothing");
 }
+
+#[test]
+fn a_permission_card_is_read_aloud_but_asks_for_a_press() {
+    use openrappter::doors::{words::approval, DoorCaller};
+    use openrappter::narrate::card_words;
+    let caller = DoorCaller::new("Mail", 1, "mail");
+    let need = approval(&caller, "messages.send", "door-x", 1.0);
+    assert_eq!(card_words(&need).as_deref(), Some("Mail needs your OK: send a text for you. Approve or decline on screen."));
+    let other = Need::new("job-1", "Your report is ready.", vec![NeedOption::new("Open")]);
+    assert_eq!(card_words(&other), None, "only cards that need an OK are read aloud");
+    // And a spoken yes while it is open never presses it.
+    let mut c = CreatureStateMachine::new();
+    let mut out = c.send(CreatureEvent::NeedsChanged(vec![need]));
+    out.extend(c.send(CreatureEvent::Submit(TalkMode::Ask, "yes".into())));
+    assert!(!out.iter().any(|e| matches!(e, CreatureEffect::Answer(..))), "{out:?}");
+}

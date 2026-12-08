@@ -70,6 +70,14 @@ pub fn approval_words(who: &str, what: &str) -> String {
     if who.is_empty() { format!("I need your OK: {what}. Approve or decline on screen.") } else { format!("{who} needs your OK: {what}. Approve or decline on screen.") }
 }
 
+/// The words to say aloud for a card that needs the person's OK ("Mail wants to send a text for you."), or None
+/// for any other card. It asks for a press on screen; a spoken answer never counts.
+pub fn card_words(need: &crate::needs::Need) -> Option<String> {
+    if need.source.as_deref() != Some("doors") { return None; }
+    let (who, what) = need.title.split_once(" wants to ")?;
+    Some(approval_words(who, what))
+}
+
 /// The one sentence to say aloud for what the person's AIs are doing now, from the activity lines
 /// ("Claude Code: working in 2 windows"). None when nobody is working: silence is never filled.
 pub fn spoken(lines: &[String]) -> Option<String> {

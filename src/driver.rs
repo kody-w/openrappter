@@ -177,6 +177,10 @@ impl Driver {
                     cards.reload();
                     let ids: Vec<String> = cards.needs.iter().map(|n| n.id.clone()).collect();
                     if ids == seen { break; }
+                    // A new card that needs an OK is read aloud (voice on only); it waits in line like any reply.
+                    if job_home.as_ref().is_some_and(|h| crate::voice::is_on(h)) {
+                        for n in cards.needs.iter().filter(|n| !seen.contains(&n.id)) { if let Some(w) = crate::narrate::card_words(n) { speaker.lock().unwrap().push(&w); } }
+                    }
                     seen = ids; todo.push(CreatureEvent::NeedsChanged(cards.needs.clone()));
                 }
                 {   // The next waiting reply, unless the person is talking or a line is being said.

@@ -4,7 +4,7 @@ version = "3.4.0"
 edition = "2021"
 description = "OpenRappter, the open home for Brainstems and AI companions."
 publish = false
-license = "MIT"
+license = "Apache-2.0"
 
 
 [[bin]]

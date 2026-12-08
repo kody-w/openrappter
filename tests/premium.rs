@@ -1,3 +1,5 @@
+// Paid parts are Mac-only for now (the Windows keychain is not built), and these tests build packs with `zip`.
+#![cfg(not(windows))]
 //! Unlock more (premium.rs), against a local fake GitHub: no network in any of these.
 use openrappter::premium::*;
 use std::cell::RefCell;

@@ -196,6 +196,8 @@ fn main() {
     quiet_when_cut_short();
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
     if unlock_check() { return; }
+    if std::env::args().any(|a| a == "--pair-link") { println!("{}", openrappter::summon::pair_link(openrappter::summon::port(), &openrappter::summon::key(&openrappter::record::default_home()))); return; }
+    if std::env::args().any(|a| a == "--summon-serve") { let _ = openrappter::summon::serve(openrappter::record::default_home(), openrappter::summon::port()); return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
     if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }

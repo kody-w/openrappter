@@ -78,3 +78,19 @@ Each stage ships only when its proof passes on a machine that did not build it.
 2. Should "what do you remember" also show and fix the Brainstem's own hidden memory?
 3. The notebook and sync: open in this public repo, or kept private as the paid part?
 4. Apple Developer ID and Windows signing certificate: whose account pays for them?
+
+## The line: free and paid (drawn 2026-12-08)
+
+**Free, in this public repo:** everything one person needs on one computer. Ask, name, memory you can see and fix,
+cards, quiet, voice, the check-in, the controller shelf, Find, Tidy, the Record (local, exportable), installers,
+updater, and the empty unlock slot.
+
+**Paid, in a private repo, never here:** anything that learns overnight or connects devices or people. "It evolves"
+(your helpers get better on your own work, with Undo), privacy veil, shadow twin, rewind, split and merge, and later
+sync across your devices.
+
+**How paid unlocks:** one app for everyone. A paying person is given read access to the private repo on GitHub. In
+the free app they press "Unlock more" and sign in with GitHub; the app checks that access, downloads the paid pack
+from that repo's latest release, checks its fingerprints and runs it beside the app. Losing access unloads the pack;
+the free app keeps working and their own data is never touched. The paid pack only adds; it never changes how the free
+app behaves.

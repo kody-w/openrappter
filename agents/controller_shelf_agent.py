@@ -6,7 +6,7 @@ Built = a folder under ~/.openrappter/controllers (or the owner's controllers fo
 tests.json and a non-empty proof/. OpenRappterProof is left out (it drives OpenRappter itself)."""
 import glob, importlib.util, json, os, re, sys
 from agents.basic_agent import BasicAgent
-ROOTS = [os.path.expanduser("~/.openrappter/controllers"), os.path.expanduser("~/Wildhaven/controllers")]
+ROOTS = [os.path.expanduser("~/.openrappter/controllers")]
 EXTRA = os.path.expanduser("~/.openrappter/controllers.txt")
 SKIP = {"openrappter_proof_agent.py"}
 

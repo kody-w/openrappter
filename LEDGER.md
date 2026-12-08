@@ -1,0 +1,13 @@
+# Overnight hill climb: Rust OpenRappter (branch companion-rust)
+
+Started 2026-12-07 night. Asked: "hill climb all night on the rust openrappter to make sure its utterly perfect".
+
+## The game
+- WHAT: the Rust OpenRappter app as a person meets it: ask, name, remember, cards, quiet, install.
+- BETTER: (1) real asks through the live binary get right answers; (2) nothing a person sees is wrong or jargon; (3) tests stay green; (4) the app stays light (CPU, start time).
+- SCORE: `scripts/ask-suite.sh` = N of M live asks right (attached to a Brainstem, never :7071) + `cargo test --all-features` passed/failed (baseline 216 / 0).
+
+## Passes
+pass 0 · --say goes through naming and remembering; saved facts beat older memory · color ask 2/4 → 5/5, tests 216/0 · commits 2cc87e61, 82bd28a5
+
+## For Kody

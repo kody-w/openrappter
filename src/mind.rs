@@ -479,6 +479,18 @@ pub fn carry_hands(kernel_home: &Path) -> bool {
 /// The creature's own Brainstem's address: :18790, or `OPENRAPPTER_OWN_PORT` (for proofs beside a running one).
 pub fn own_mind_url() -> String { format!("http://127.0.0.1:{}", std::env::var("OPENRAPPTER_OWN_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(18790)) }
 
+/// The creature before sign-in (RAPP paper part 4, working sets): replay a saved chat of a store app the app carries,
+/// running its agent file again on the person's file, with no model. None when the app carries no Python or no apps.
+pub fn static_answer(words: &str) -> Option<String> {
+    let dir = app_kernel_dir()?;
+    let py = dir.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })).join("python").join("bin").join("python3");
+    let (script, apps) = (dir.join("static_mind.py"), dir.join("apps"));
+    if !py.exists() || !script.exists() || !apps.is_dir() { return None; }
+    let out = Command::new(py).arg("-I").arg(script).arg(apps).arg(words).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    v.get("text").and_then(|t| t.as_str()).map(str::to_string)
+}
+
 /// The kernel folder this app carries: `OPENRAPPTER_KERNEL_DIR`, else `Contents/Resources/kernel` beside the program.
 pub fn app_kernel_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("OPENRAPPTER_KERNEL_DIR").map(PathBuf::from) { return d.join("run.sh").exists().then_some(d); }

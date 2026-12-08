@@ -38,7 +38,12 @@ impl MindLink for Brainstems {
     }
     fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
         let Some(a) = self.found.lock().unwrap().clone() else { return Err(CreatureFailure::Unavailable) };
-        MindClient::with_timeout(&a, Duration::from_secs(180)).chat(message, session, history).map_err(|e| match e {
+        let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(message, session, history);
+        // Not signed in yet: the static creature answers from saved chats instead of a dead end.
+        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) {
+            if let Some(text) = crate::mind::static_answer(message) { return Ok(MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text }); }
+        }
+        r.map_err(|e| match e {
             MindError::Hungry(_) => CreatureFailure::Hungry, MindError::NoCopilot => CreatureFailure::NoCopilot,
             MindError::ToolsMissing => CreatureFailure::ToolsMissing, _ => CreatureFailure::Unavailable,
         })

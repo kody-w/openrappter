@@ -1,0 +1,56 @@
+{
+ "made_from": [
+  "A",
+  "B"
+ ],
+ "turns": [
+  {
+   "role": "user",
+   "content": "Look at my list"
+  },
+  {
+   "role": "assistant",
+   "content": "DONE",
+   "agent_logs": "[CsvSurgeonAgent] {\"status\": \"ok\", \"rows\": 5, \"columns\": 3, \"delimiter\": \",\", \"profile\": [{\"column\": \"email\", \"types\": [\"string\"], \"null_rate\": \"0%\", \"cardinality\": 3, \"sample\": \"a@x.com\"}, {\"column\": \"name\", \"types\": [\"string\"], \"null_rate\": \"0%\", \"cardinality\": 4, \"sample\": \"Ana\"}, {\"column\": \"city\", \"types\": [\"string\"], \"null_rate\": \"0%\", \"cardinality\": 3, \"sample\": \"Lyon\"}], \"note\": \"null rate and cardinality explain most CSV surprises, and neither is visible in the first ten rows.\"}",
+   "agent_calls": [
+    {
+     "name": "CsvSurgeonAgent",
+     "args": {
+      "action": "profile",
+      "path": {
+       "ask": "Path to the .csv file.",
+       "example": "samples/customers.csv"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": "Find repeated rows"
+  },
+  {
+   "role": "assistant",
+   "content": "DONE",
+   "agent_logs": "[CsvSurgeonAgent] {\"status\": \"ok\", \"rows\": 5, \"matched_on\": [\"email\"], \"duplicate_count\": 2, \"duplicates\": [{\"row\": 4, \"first_seen_row\": 2, \"key\": {\"email\": \"a@x.com\"}}, {\"row\": 6, \"first_seen_row\": 3, \"key\": {\"email\": \"b@x.com\"}}]}",
+   "agent_calls": [
+    {
+     "name": "CsvSurgeonAgent",
+     "args": {
+      "action": "dupes",
+      "path": {
+       "from": 0,
+       "arg": "path"
+      },
+      "keys": {
+       "ask": "For dupes: comma-separated column names to match on. Default: the whole row.",
+       "pick": 0,
+       "at": "profile[].column",
+       "example": "email"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

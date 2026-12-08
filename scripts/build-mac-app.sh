@@ -9,7 +9,7 @@ rm -rf "$APP" "$DMG"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/openrappter"; chmod +x "$APP/Contents/MacOS/openrappter"
 # The creature's own mind: launcher, pinned kernel and, when built (scripts/build-mind-bundle.sh), its own Python per chip.
 mkdir -p "$APP/Contents/Resources/kernel"
-cp kernel/kernel.json kernel/run.sh kernel/run-with-system-python.sh "$APP/Contents/Resources/kernel/"
+cp kernel/kernel.json kernel/run.sh kernel/run-with-system-python.sh kernel/static_mind.py "$APP/Contents/Resources/kernel/"; cp -R kernel/apps "$APP/Contents/Resources/kernel/"
 for b in kernel/bundle-*; do [ -d "$b" ] && cp -R "$b" "$APP/Contents/Resources/kernel/"; done
 find "$APP/Contents/Resources/kernel" -name __pycache__ -prune -exec rm -rf {} +
 cat > "$APP/Contents/Info.plist" <<PLIST

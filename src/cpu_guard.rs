@@ -9,7 +9,13 @@ pub const EVERY_SECS: u64 = 10;
 pub const HOT_LOOKS: u32 = 6;
 
 pub fn percent(used: f64, over: f64) -> f64 { if over > 0.0 { used / over * 100.0 } else { 0.0 } }
-pub fn hot(pct: f64) -> bool { pct > LIMIT }
+pub fn hot(pct: f64) -> bool { pct > limit() }
+
+/// The limit, tunable only for a proof (`OPENRAPPTER_CPU_LIMIT`, a number of percent); anything else is the 20%.
+pub fn limit() -> f64 { tuned(std::env::var("OPENRAPPTER_CPU_LIMIT").ok().as_deref(), LIMIT) }
+/// Seconds between looks, tunable only for a proof (`OPENRAPPTER_CPU_EVERY`, 1 to 10).
+pub fn every() -> u64 { tuned(std::env::var("OPENRAPPTER_CPU_EVERY").ok().as_deref(), EVERY_SECS as f64).clamp(1.0, EVERY_SECS as f64) as u64 }
+fn tuned(v: Option<&str>, normal: f64) -> f64 { v.and_then(|s| s.trim().parse::<f64>().ok()).filter(|x| x.is_finite()).unwrap_or(normal) }
 
 /// Seconds of processor time this program has used so far (None where that cannot be read).
 pub fn used_seconds() -> Option<f64> {
@@ -50,7 +56,7 @@ pub fn watch(off: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
         let (mut last, mut hot_looks) = (None::<(f64, std::time::Instant)>, 0u32);
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(EVERY_SECS));
+            std::thread::sleep(std::time::Duration::from_secs(every()));
             let Some(used) = used_seconds() else { return };
             if let Some((prev, at)) = last {
                 hot_looks = if hot(percent(used - prev, at.elapsed().as_secs_f64())) { hot_looks + 1 } else { 0 };
@@ -59,4 +65,17 @@ pub fn watch(off: impl Fn() + Send + 'static) {
             last = Some((used, std::time::Instant::now()));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tuning_falls_back_to_the_normal_limit() {
+        assert_eq!(tuned(None, LIMIT), 20.0);
+        assert_eq!(tuned(Some("nonsense"), LIMIT), 20.0);
+        assert_eq!(tuned(Some("NaN"), LIMIT), 20.0);
+        assert_eq!(tuned(Some(" -1 "), LIMIT), -1.0);
+        assert!(!hot(5.0) || std::env::var("OPENRAPPTER_CPU_LIMIT").is_ok());
+    }
 }

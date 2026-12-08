@@ -50,5 +50,7 @@ if [ -n "$ID" ]; then codesign --force --timestamp --sign "$ID" "$DMG"; fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$DMG"
+  # Fail the build unless Gatekeeper itself accepts it as notarized.
+  spctl -a -t open --context context:primary-signature -vv "$DMG" 2>&1 | grep -q "source=Notarized Developer ID" || { echo "Gatekeeper did not accept $DMG as notarized" >&2; exit 1; }
 fi
 echo "$DMG"

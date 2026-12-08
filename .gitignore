@@ -1,3 +1,6 @@
 target/
 .claude/worktrees/
 kernel/bundle*/
+
+# Own Python per chip, built by scripts/build-mind-bundle.sh; never committed.
+kernel/bundle-*/

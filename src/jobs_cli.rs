@@ -57,7 +57,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
         let boxed = JobBox::new(&home);
         let job = boxed.add(words, None);
         println!("queued {}", job.id);
-        if !use_brainstem { println!("waiting for a mind: any AI can take it with `openrappter --next-job`"); return Some(0); }
+        if !use_brainstem { println!("waiting for a mind: any helper can take it with `openrappter --next-job`"); return Some(0); }
         let job = run(&boxed, &needs, &brain, job);
         println!("{:?}: {}", job.state, job.line);
         for o in &job.outputs { println!("made {o}"); }

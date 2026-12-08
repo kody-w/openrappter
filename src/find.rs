@@ -419,7 +419,7 @@ pub fn detail_lines_on(f: &Found, windows: bool) -> Vec<String> {
 
 /// The words at the top of the card and the CLI.
 pub fn headline(n: usize) -> String {
-    match n { 0 => "I didn't find any AIs on this computer.".into(), 1 => "I found 1 AI on this computer.".into(), n => format!("I found {n} AIs on this computer.") }
+    match n { 0 => "I didn't find any helpers on this computer.".into(), 1 => "I found 1 helper on this computer.".into(), n => format!("I found {n} helpers on this computer.") }
 }
 
 /// The details line for one AI, with where it lives: "Claude Code: signed in (~/.local/bin/claude)".
@@ -462,7 +462,7 @@ pub fn record_words(found: &[Found], plugs: &[Plug]) -> (String, Vec<String>) {
         let many = plugs.iter().find(|p| &p.name == name).and_then(|p| p.many.clone()).unwrap_or_else(|| format!("{name}s"));
         format!("{n} {many}")
     }).collect();
-    let head = format!("Found {} AI{}", found.len(), if found.len() == 1 { "" } else { "s" });
+    let head = format!("Found {} helper{}", found.len(), if found.len() == 1 { "" } else { "s" });
     let text = if parts.is_empty() { head } else { format!("{head}: {}", parts.join(", ")) };
     (text, kinds.into_iter().map(|(n, _)| n).collect())
 }

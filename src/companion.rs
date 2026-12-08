@@ -1,0 +1,24 @@
+//! What happens to an ask before it reaches the mind: naming the creature and "remember that ..." are done here, on
+//! this computer, at once; every other ask is sent with the creature's name and the owner's facts in front.
+use crate::factbook::FactBook;
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Turn {
+    /// Done here; this is the answer.
+    Local(String),
+    /// Send this to the mind.
+    Mind(String),
+}
+
+/// `message` is what the creature would send; the person's own words are the part before the note on answer length.
+pub fn before_ask(home: &Path, message: &str) -> Turn {
+    let asked = message.split("\n\nAnswer in under").next().unwrap_or(message);
+    if let Some(n) = crate::name::from_words(asked) {
+        crate::name::set(home, &n);
+        return Turn::Local(match crate::name::get(home) { Some(n) => format!("I'm {n} now."), None => "I couldn't keep that name.".into() });
+    }
+    let book = FactBook::for_this_mind(home);
+    if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); }
+    Turn::Mind(format!("{}{}{message}", crate::name::line(home), book.preamble()))
+}

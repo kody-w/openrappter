@@ -140,8 +140,8 @@ fn a_short_job_an_ai_left_running_for_a_day_is_named() {
     let ps = "  100     1 05-06:43:47 /usr/local/bin/claude\n  200   100 01-07:12:19 /bin/zsh\n  201   200 01-07:12:19 /usr/bin/grep\n  300   100    02:10:05 /usr/bin/grep\n  400     1 03-00:00:00 /usr/bin/grep\n  500   100 02-00:00:00 /usr/bin/python3\n  600   100 02-01:00:00 /usr/bin/tar\nbroken line\n";
     let v = left_running(ps);
     assert_eq!(v, vec![("tar".to_string(), 176400), ("grep".to_string(), 112339)], "not the young grep, not one no AI started, not a server");
-    assert_eq!(left_running_line(&v).unwrap(), "2 jobs an AI started have been running for over a day (longest: tar, 2 days)");
-    assert_eq!(left_running_line(&v[1..]).unwrap(), "1 job an AI started has been running for over a day (grep, 31 hours)");
+    assert_eq!(left_running_line(&v).unwrap(), "2 jobs helpers started have been running for over a day (longest: tar, 2 days)");
+    assert_eq!(left_running_line(&v[1..]).unwrap(), "1 job a helper started has been running for over a day (grep, 31 hours)");
     assert_eq!(left_running_line(&[]), None);
 }
 
@@ -152,7 +152,7 @@ fn a_forgotten_job_gets_one_card_with_a_stop_button() {
     assert_eq!(offer_stop(&home, ps), 1);
     assert_eq!(offer_stop(&home, ps), 0, "asked once, never again for the same job");
     let card = std::fs::read_to_string(home.join("needs/doing-left-201.json")).unwrap();
-    assert!(card.contains("A grep job an AI started 31 hours ago is still running. Stop it?") && card.contains("doing:stop:201:grep") && card.contains("Leave it"), "{card}");
+    assert!(card.contains("A grep job a helper started 31 hours ago is still running. Stop it?") && card.contains("doing:stop:201:grep") && card.contains("Leave it"), "{card}");
     assert!(openrappter::nightly::is_own_card("doing:stop:201:grep"));
     // The job is no longer there (or is not that job any more): nothing is stopped.
     // On Windows the job list cannot be read this way, so it says so and stops nothing.
@@ -164,8 +164,8 @@ fn a_forgotten_job_gets_one_card_with_a_stop_button() {
 
 #[test]
 fn silence_from_the_tools_is_never_told_as_nobody_working() {
-    assert_eq!(openrappter::doing::nobody_words(true), "No AI is working right now.");
-    assert!(openrappter::doing::nobody_words(false).starts_with("I can't see what your AIs are doing"));
+    assert_eq!(openrappter::doing::nobody_words(true), "No helper is working right now.");
+    assert!(openrappter::doing::nobody_words(false).starts_with("I can't see what your helpers are doing"));
 }
 
 #[test]

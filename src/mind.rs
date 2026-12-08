@@ -455,7 +455,7 @@ impl MindRunner {
 // ---- The only places that reach outside this program ----
 
 /// Start the pinned Brainstem: its run.sh, told where its home is and which port to answer on.
-/// Give the creature's own mind the creature's own hands: the Shelf agent file, dropped into the agents folder of
+/// Give the creature's own mind the creature's own hands: the Shelf and controller shelf agent files, dropped into the agents folder of
 /// its own Brainstem (only that one: the mind's own home, never another Brainstem on this computer). The Brainstem
 /// itself is never changed; an agent file in its agents folder is how anything is added to one. Also notes where
 /// this program is, so the agent calls this program and nothing else that shares its name. True when it is there.
@@ -464,9 +464,15 @@ pub fn carry_hands(kernel_home: &Path) -> bool {
     let agents = kernel_home.join("src").join("rapp_brainstem").join("agents");
     if !agents.is_dir() { return false; }
     let Some((name, src)) = crate::jobs::AGENT_FILES.iter().find(|(n, _)| *n == "shelf_agent.py") else { return false };
-    let to = agents.join(name);
-    fs::read_to_string(&to).ok().as_deref() == Some(*src) || fs::write(&to, src.as_bytes()).is_ok()
+    // The controller shelf: finds an already built Brainstem controller on this computer only when no other tool fits.
+    [(*name, *src), CONTROLLER_SHELF].iter().all(|(name, src)| {
+        let to = agents.join(name);
+        fs::read_to_string(&to).ok().as_deref() == Some(*src) || fs::write(&to, src.as_bytes()).is_ok()
+    })
 }
+
+/// The one tool a new creature's mind gets beyond the kernel's own and the Shelf: the controller shelf.
+pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include_str!("../agents/controller_shelf_agent.py"));
 
 fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {
     Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }).arg(run_sh)

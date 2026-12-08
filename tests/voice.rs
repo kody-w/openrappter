@@ -53,3 +53,20 @@ fn the_built_in_voice_is_the_default_and_a_server_only_when_named() {
     assert!(!settings(r#"{"voice": "Kody"}"#).server, "a voice name alone does not start a server");
     assert_eq!(say_built_in("  "), Err("There were no words to say.".to_string()));
 }
+
+// The Mac app's VoiceDoubleTests, carried over.
+#[test]
+fn the_twin_says_the_same_words_lower_and_softer() {
+    let t = twin_words("Your disk is fine.");
+    assert!(t.ends_with("Your disk is fine."));
+    assert!(t.contains("[[pbas -"), "lower"); assert!(t.contains("[[volm 0.55]]"), "softer");
+}
+
+#[test]
+fn doubling_is_on_unless_turned_off() {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let h = std::env::temp_dir().join(format!("voice-double-{n}"));
+    assert!(doubled(&h));
+    openrappter::settings::set(&h, "voiceDouble", Some(serde_json::json!(false)));
+    assert!(!doubled(&h));
+}

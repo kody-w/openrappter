@@ -164,9 +164,9 @@ enum MindState { Missing, Finding, Hungry, NoCopilot, Ready, ToolsMissing }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TurnStage { Authorizing, Starting, Listening, Transcribing, Reading, Typing, Asking, Speaking, Settling }
 #[derive(Clone, Debug)]
-struct Turn { id: i64, mode: TalkMode, stage: TurnStage, line: String, released: bool, question: String }
+struct Turn { id: i64, mode: TalkMode, stage: TurnStage, line: String, released: bool, question: String, by_voice: bool }
 impl Turn {
-    fn new(id: i64, mode: TalkMode, stage: TurnStage, line: &str) -> Self { Self { id, mode, stage, line: line.into(), released: false, question: String::new() } }
+    fn new(id: i64, mode: TalkMode, stage: TurnStage, line: &str) -> Self { Self { id, mode, stage, line: line.into(), released: false, question: String::new(), by_voice: false } }
     /// Speaking or settling: the answer is out, a new turn may start.
     fn finishing(&self) -> bool { self.stage == TurnStage::Speaking || self.stage == TurnStage::Settling }
 }
@@ -224,6 +224,8 @@ impl CreatureStateMachine {
         }
     }
 
+    /// True when this turn's ask was spoken (heard through the microphone), so its answer is spoken too.
+    pub fn asked_by_voice(&self, id: i64) -> bool { self.turn.as_ref().is_some_and(|t| t.id == id && t.by_voice) }
     pub fn is_working(&self) -> bool { !self.stopped && (self.sleeping || self.mind == M::Finding || self.turn.is_some() || self.login_setup_id.is_some()) }
 
     fn next_id(&mut self) -> i64 { self.serial += 1; self.serial }
@@ -425,6 +427,7 @@ impl CreatureStateMachine {
             Heard(id, text) => {
                 if !self.turn_at(id, S::Transcribing) { return vec![]; }
                 let mode = self.turn.as_ref().map(|t| t.mode).unwrap_or(TalkMode::Ask);
+                if let Some(t) = self.turn.as_mut() { t.by_voice = true; }
                 self.act(id, mode, &text)
             }
             Submit(mode, text) => {
@@ -546,8 +549,11 @@ impl CreatureStateMachine {
                         }
                     };
                 }
+                // A suggestion's button that asks: asked as if the person said it, only on their press.
+                let ask = option.action.as_deref().and_then(|a| a.strip_prefix("ask:")).map(str::to_string);
                 let mut effects = vec![E::Answer(need, option)];
                 effects.extend(open.map(E::Open));
+                if let Some(q) = ask.filter(|q| !q.trim().is_empty()) { effects.extend(self.reduce(Submit(TalkMode::Ask, q))); }
                 effects
             }
             Later(need) => {
@@ -750,7 +756,8 @@ impl CreatureStateMachine {
             let optional = if self.mind == M::Ready && self.login.is_none() && self.login_setup_id.is_none() && self.notice.is_none() {
                 self.needs.iter().find(|n| n.is_optional_permission() && !self.hidden_permissions.contains(&n.id)).cloned()
             } else { None };
-            let top = self.needs.iter().find(|n| !n.is_optional_permission());
+            // A suggestion never stands in front of a sign-in or a missing mind: someone waiting comes first.
+            let top = self.needs.iter().find(|n| !n.is_optional_permission() && !(n.is_quiet() && self.mind != M::Ready));
             let attention: Option<Need> = if self.blocked_is("creature:sleep") { self.blocked.clone() }
                 else if let Some(top) = top { Some(top.clone()) }
                 else if let Some(b) = &self.blocked { Some(b.clone()) }

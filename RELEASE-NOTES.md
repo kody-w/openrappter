@@ -1,12 +1,15 @@
-**OpenRappter 3.3.0.** See every AI on your computer, tidy what's left running, keep the record, and now hear what your AIs are doing.
+**OpenRappter 3.4.0.** Your creature gets to know you, and stays quiet until you want it.
 
 **New**
-- **Hear what's happening.** A short spoken line when an AI starts or finishes something, in your computer's own voice. Off until you turn it on.
-- **Live notes.** What each Brainstem did in the last few minutes, in one quiet note.
-- **Watch a page.** It tells you only when the words on a page change.
-- **Tidy, smarter.** It names a call helper that keeps working hard with no microphone in use. Nothing is switched off without your press, and every switch-off has an Undo.
+- **Name it.** Say "Call yourself Pip" and it answers to Pip from then on.
+- **It remembers what you tell it, and you can fix it.** "Remember that my dog is Rex." "What do you remember about me?" "That's wrong, it's green."
+- **Morning check-in, only if you want one.** Off until you tick it in the menu; "Stop these" turns it off.
+- **Quiet by default.** Suggestions never pop open or speak, and fade after an hour. "Later" means never.
+- **Light on your computer.** If it ever uses more than a fifth of your computer for a minute, it switches itself off.
+- **A softer voice** when you turn speaking on. It never talks over you, and a spoken "yes" never presses a button for you.
+- **Unlock more.** Paid parts, for people who have them, arrive in this same app with one GitHub sign-in. Everything here stays free.
 
-**Still here** Find (every AI on this computer), Tidy (switch off leftovers, with Undo) and the Record (local, yours, exportable).
+**Still here** Find, Tidy (with Undo) and the Record (local, yours, exportable).
 
 **Get it** Mac: unpack `openrappter-mac-universal.tar.gz`. Windows: unzip `openrappter-windows-x64.zip` and run `openrappter.exe`. Check with `openrappter --version`.
 

@@ -6,6 +6,11 @@ pub const KNOWN: &[&str] = &["--account","--accounts","--add","--agents","--appl
 
 /// None: carry on. Some((code, words)): say the words and leave with that code.
 pub fn check(args: &[String]) -> Option<(i32, String)> {
+    if let Some(i) = args.iter().position(|a| a == "--say") {
+        if args.get(i + 1).map(|w| w.trim().is_empty() || w.starts_with("--")).unwrap_or(true) {
+            return Some((2, SAY_HOW.to_string()));
+        }
+    }
     for a in args.iter().skip(1) {
         if a == "--help" || a == "-h" || a == "help" { return Some((0, help())); }
         let word = a.split('=').next().unwrap_or(a);
@@ -24,8 +29,25 @@ pub fn stray(args: &[String]) -> Option<String> {
     if odd.is_empty() { None } else { Some(format!("I couldn't do anything with \"{}\", so I did nothing.\n\n{}", odd.join(" "), help())) }
 }
 
+const SAY_HOW: &str = "Put what you want to ask after --say, like: openrappter --say \"what time is it?\"";
+
 pub fn help() -> String {
     ["OpenRappter is a creature on your screen: open the app and ask it in plain words.", "A few things it can also do from here:",
-     "  --find       every AI on this computer", "  --tidy       what is left running, with an Undo", "  --record     what happened",
-     "  --shelf      the skills it keeps", "  --doing      what each AI is doing now", "  --version    which build this is"].join("\n")
+     "  --find       every helper on this computer", "  --tidy       what is left running, with an Undo", "  --record     what happened",
+     "  --shelf      the skills it keeps", "  --doing      what each helper is doing now", "  --say \"...\"  ask it once, from here", "  --version    which build this is"].join("\n")
+}
+
+#[cfg(test)]
+mod say_words {
+    use super::*;
+    fn a(v: &[&str]) -> Vec<String> { v.iter().map(|s| s.to_string()).collect() }
+    #[test]
+    fn say_with_nothing_after_says_how() {
+        let (code, words) = check(&a(&["openrappter", "--say"])).unwrap();
+        assert_eq!(code, 2);
+        assert!(words.contains("openrappter --say \""));
+        assert!(check(&a(&["openrappter", "--say", "  "])).is_some());
+        assert!(check(&a(&["openrappter", "--say", "hello"])).is_none());
+        assert!(help().contains("--say"));
+    }
 }

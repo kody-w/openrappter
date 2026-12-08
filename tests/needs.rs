@@ -61,3 +61,51 @@ fn idle_cards_take_their_default() {
     assert_eq!(ids(&q.stream), ["cc-s1-done-2", "cc-s1-done-1", "fyi"]);
     assert!(q.dir.join("fyi.answer.json").exists());
 }
+
+// The Mac app's QuietNeedsTests, carried over. (Here a card with one plain button is a note, so the cards below
+// carry a real choice.)
+fn choice() -> Vec<NeedOption> { vec![NeedOption::new("A").action("a"), NeedOption::new("B").action("b")] }
+fn now_s() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() }
+
+#[test]
+fn old_suggestion_is_gone() {
+    let mut q = NeedsQueue::new(Some(temp_dir("q1")));
+    q.add(&Need::new("f1", "Which deadline?", choice()).source("follow-up").created(now_s() - 3.0 * 86400.0));
+    assert!(q.top().is_none());
+    q.add(&Need::new("f1b", "Which deadline?", choice()).source("follow-up").created(now_s() - 3700.0));
+    assert!(q.top().is_none(), "over an hour old is stale");
+}
+
+#[test]
+fn fresh_suggestion_stays_but_waiting_card_comes_first() {
+    let mut q = NeedsQueue::new(Some(temp_dir("q2"))); let now = now_s();
+    q.add(&Need::new("f2", "Suggest", choice()).source("follow-up").created(now - 60.0));
+    q.add(&Need::new("c1", "Allow?", choice()).source("claude-code").created(now));
+    assert_eq!(q.top().map(|n| n.id.as_str()), Some("c1"));
+    assert_eq!(ids(&q.needs), ["c1", "f2"]);
+}
+
+#[test]
+fn later_puts_suggestion_away_for_good() {
+    let d = temp_dir("q3"); let mut q = NeedsQueue::new(Some(d.clone()));
+    let n = Need::new("f3", "S", choice()).source("follow-up").created(now_s());
+    q.add(&n); q.later(&n);
+    assert!(NeedsQueue::new(Some(d)).top().is_none(), "a fresh queue (an app restart) does not bring it back");
+}
+
+#[test]
+fn later_on_waiting_card_only_snoozes() {
+    let d = temp_dir("q4"); let mut q = NeedsQueue::new(Some(d.clone()));
+    let n = Need::new("c2", "Allow?", choice()).source("claude-code").created(now_s());
+    q.add(&n); q.later(&n);
+    assert!(q.top().is_none()); assert_eq!(NeedsQueue::new(Some(d)).top().map(|n| n.id.as_str()), Some("c2"));
+}
+
+#[test]
+fn a_suggestion_is_never_answered_for_the_person() {
+    let mut q = NeedsQueue::new(Some(temp_dir("q5")));
+    let n = Need::new("checkin-x", "Good morning", vec![NeedOption::new("Yes").rec().action("ask:hi"), NeedOption::new("Not today")]).source("checkin").created(now_s() - 1200.0);
+    q.add(&n);
+    assert_eq!(q.top().map(|n| n.id.as_str()), Some("checkin-x"), "twenty minutes on, still waiting, not pressed Yes by itself");
+    assert!(!q.dir.join("checkin-x.answer.json").exists());
+}

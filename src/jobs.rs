@@ -36,6 +36,19 @@ pub struct Job {
     #[serde(default)] pub turns: Vec<Value>,
 }
 
+/// The step a running job is on, said in plain words ("Using search mail"), from the last helper it called.
+/// None when no job is running or it has not called anything yet.
+pub fn step_line(jobs: &[Job]) -> Option<String> {
+    let j = jobs.iter().filter(|j| j.state == JobState::Working).max_by(|a, b| a.made.total_cmp(&b.made))?;
+    let name = j.turns.iter().rev().find_map(|t| t["called"].as_str())?;
+    let mut w = String::new();
+    for (i, c) in name.trim_end_matches("Agent").chars().enumerate() {
+        if c == '_' || c == '-' { w.push(' '); } else if c.is_uppercase() && i > 0 { w.push(' '); w.extend(c.to_lowercase()); } else { w.extend(c.to_lowercase()); }
+    }
+    let w = w.split_whitespace().collect::<Vec<_>>().join(" ");
+    if w.is_empty() { None } else { Some(format!("Using {w}")) }
+}
+
 pub fn now() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -88,6 +101,17 @@ fn plain_failure(e: &CreatureFailure) -> &'static str {
         _ => "I couldn't reach my mind. Choose Try again in a moment.",
     }
 }
+
+/// The one line `--say` prints when its Brainstem gives no answer: plain words, never the program's own error name.
+pub fn say_failure(e: &CreatureFailure) -> &'static str {
+    match e {
+        CreatureFailure::Hungry => "Its Brainstem is running but not signed in. Open OpenRappter and choose Sign me in.",
+        CreatureFailure::NoCopilot => COPILOT_LINE,
+        CreatureFailure::ToolsMissing => "Its Brainstem is missing a tool it needs. Open OpenRappter to set it up.",
+        _ => "No Brainstem answered on this computer. Open OpenRappter to start its own, then ask again.",
+    }
+}
+const COPILOT_LINE: &str = "This GitHub account has no Copilot. Enable Copilot for it, then open OpenRappter and choose Sign me in.";
 
 /// Files the reply says it saved: `Saved: <path>` lines first, then any full path in the reply that exists now and
 /// was changed after the job started.
@@ -175,7 +199,7 @@ pub const WAITING: &str = "Waiting for a mind.";
 pub fn land(boxed: &JobBox, needs: &Path, job: Job) -> Job { land_by(boxed, needs, job, "openrappter") }
 
 /// Who answered a job from outside: `OPENRAPPTER_WHO` (for example "Claude Code"), else "an AI".
-pub fn outside_mind() -> String { std::env::var("OPENRAPPTER_WHO").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "an AI".into()) }
+pub fn outside_mind() -> String { std::env::var("OPENRAPPTER_WHO").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "a helper".into()) }
 
 /// Land a job and write it in the Record, saying which mind did it.
 pub fn land_by(boxed: &JobBox, needs: &Path, mut job: Job, who: &str) -> Job {
@@ -393,4 +417,18 @@ pub fn answer_from_mind(home: &Path, id: &str, said: &str, finish_draft: &dyn Fn
     crate::driver::save_turn(&home.join("chats"), job.session.as_deref(), &job.words, said);
     let job = land_by(&boxed, &needs, job, &outside_mind());
     Ok(serde_json::json!({"id": job.id, "state": "done", "line": job.line, "outputs": job.outputs}))
+}
+
+#[cfg(test)]
+mod say_failure_words {
+    use super::*;
+    #[test]
+    fn plain_and_never_the_error_name() {
+        for e in [CreatureFailure::Unavailable, CreatureFailure::Hungry, CreatureFailure::NoCopilot, CreatureFailure::ToolsMissing, CreatureFailure::NothingToRead] {
+            let w = say_failure(&e);
+            assert!(!w.contains(&format!("{e:?}")), "{w}");
+            assert!(w.ends_with('.'));
+        }
+        assert!(say_failure(&CreatureFailure::Hungry).contains("Sign me in"));
+    }
 }

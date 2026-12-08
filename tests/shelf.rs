@@ -70,12 +70,12 @@ fn giving_never_replaces_a_tools_own_skill_and_taking_back_removes_only_what_was
     assert_eq!(std::fs::read_to_string(user.join(".codex/skills/beta/SKILL.md")).unwrap(), "OWN");
     // The undo is a card with one button, and pressing it takes back exactly what was given.
     let cards: Vec<String> = std::fs::read_dir(home.join("needs")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect();
-    assert!(cards.iter().any(|c| c.contains("6 skill copies are now in your AI tools.") && c.contains("shelf:take-back:all")), "{cards:?}");
+    assert!(cards.iter().any(|c| c.contains("6 skill copies are now with your helpers.") && c.contains("shelf:take-back:all")), "{cards:?}");
     assert!(openrappter::nightly::is_own_card("shelf:give:all"));
-    assert_eq!(gave_words(0), "Your AI tools already had them. Nothing changed.");
+    assert_eq!(gave_words(0), "Your helpers already had them. Nothing changed.");
     offer_give(&home, 2);
     let cards: String = std::fs::read_dir(home.join("needs")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect();
-    assert!(cards.contains("2 skills kept. Give them to your AI tools?") && cards.contains("shelf:give:all"));
+    assert!(cards.contains("2 skills kept. Give them to your helpers?") && cards.contains("shelf:give:all"));
     assert!(!cards.contains("openrappter --"), "no card shows a command: {cards}");
     // Giving again changes nothing.
     assert_eq!(give(&home, &user, "all").unwrap().0, 0);

@@ -89,6 +89,15 @@ pub fn make(s: &Settings, text: &str, out: &Path) -> Result<(), String> {
 }
 
 static NOW: Mutex<Option<Child>> = Mutex::new(None);
+/// The twin: a second voice saying the same words a little lower and softer, a few milliseconds behind, so the
+/// creature is heard as one thicker voice and not the plain system voice. On unless turned off in the settings
+/// (`"voiceDouble": false`). Only the Mac's own voice has a twin.
+static TWIN: Mutex<Option<Child>> = Mutex::new(None);
+
+pub fn doubled(home: &Path) -> bool { crate::settings::get(home, "voiceDouble").and_then(|v| v.as_bool()).unwrap_or(true) }
+
+/// What the twin is given: the same words, with the Mac voice's own marks for a lower pitch and a softer volume.
+pub fn twin_words(words: &str) -> String { format!("[[pbas -6]] [[volm 0.55]] {words}") }
 
 /// Start playing a sound file. Anything already playing is stopped first, so the creature never talks over itself.
 pub fn play(file: &Path) -> Result<(), String> {
@@ -103,6 +112,7 @@ pub fn play(file: &Path) -> Result<(), String> {
 /// Stop talking now (the person started to speak, or pressed stop).
 pub fn stop() {
     if let Some(mut c) = NOW.lock().unwrap_or_else(|e| e.into_inner()).take() { let _ = c.kill(); let _ = c.wait(); }
+    if let Some(mut c) = TWIN.lock().unwrap_or_else(|e| e.into_inner()).take() { let _ = c.kill(); let _ = c.wait(); }
 }
 
 /// Wait until the sound has finished (or was stopped).
@@ -116,7 +126,9 @@ pub fn wait() {
 
 /// Say the words with the voice the computer already has (the Mac's own voice, Windows' own, or espeak). No model,
 /// no server, nothing to install on a Mac or Windows. The words go in on standard input, never on a command line.
-pub fn say_built_in(text: &str) -> Result<(), String> {
+pub fn say_built_in(text: &str) -> Result<(), String> { say_built_in_with(text, false) }
+
+fn say_built_in_with(text: &str, twin: bool) -> Result<(), String> {
     let words = speakable(text);
     if words.is_empty() { return Err("There were no words to say.".into()); }
     stop();
@@ -126,14 +138,22 @@ pub fn say_built_in(text: &str) -> Result<(), String> {
     let mut child = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_| "This computer has no built-in voice, so I stayed quiet.".to_string())?;
     if let Some(mut i) = child.stdin.take() { use std::io::Write; let _ = i.write_all(words.as_bytes()); }
     *NOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    if twin && cfg!(target_os = "macos") {
+        std::thread::sleep(std::time::Duration::from_millis(12));
+        if let Ok(mut t) = Command::new("/usr/bin/say").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            if let Some(mut i) = t.stdin.take() { use std::io::Write; let _ = i.write_all(twin_words(&words).as_bytes()); }
+            *TWIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+        }
+    }
     wait();
+    if let Some(mut t) = TWIN.lock().unwrap_or_else(|e| e.into_inner()).take() { let _ = t.wait(); }
     Ok(())
 }
 
 /// Say these words aloud and wait until they are said. Err is the plain reason nothing was heard.
 pub fn say(home: &Path, text: &str) -> Result<(), String> {
     let s = settings(&std::fs::read_to_string(settings_file(home)).unwrap_or_default());
-    if !s.server { return say_built_in(text); }
+    if !s.server { return say_built_in_with(text, doubled(home)); }
     let out = std::env::temp_dir().join(format!("openrappter-voice-{}.wav", std::process::id()));
     let r = make(&s, text, &out).and_then(|_| play(&out));
     if r.is_ok() { wait(); }
@@ -164,7 +184,7 @@ pub fn late_words(took: f64) -> String { format!("The voice took {} seconds, so 
 /// dropped, never played.
 pub fn say_in_time(home: &Path, text: &str) -> Result<(), String> {
     let s = settings(&std::fs::read_to_string(settings_file(home)).unwrap_or_default());
-    if !s.server { return say_built_in(text); }   // the built-in voice starts at once, so it is never late
+    if !s.server { return say_built_in_with(text, doubled(home)); }   // the built-in voice starts at once, so it is never late
     let out = std::env::temp_dir().join(format!("openrappter-voice-p{}.wav", std::process::id()));
     let began = std::time::Instant::now();
     let r = make(&s, text, &out).and_then(|_| { let took = began.elapsed().as_secs_f64(); if took > LATE { Err(late_words(took)) } else { play(&out) } });

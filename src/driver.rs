@@ -153,7 +153,7 @@ impl Driver {
                                 // screen, so speaking is over at once and the reason is kept in the log.
                                 // Replies wait in line and are never said while the person is talking (see speak_next).
                                 E::Speak(id, words) => {
-                                    if job_home.as_ref().is_some_and(|h| crate::voice::is_on(h)) { speaker.lock().unwrap().push(&words); }
+                                    if creature.asked_by_voice(id) || job_home.as_ref().is_some_and(|h| crate::voice::is_on(h)) { speaker.lock().unwrap().push(&words); }
                                     let _ = back.send(CreatureEvent::Spoken(id));
                                 }
                                 E::StopVoice => crate::voice::stop(),

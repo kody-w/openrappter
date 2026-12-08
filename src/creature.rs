@@ -164,9 +164,9 @@ enum MindState { Missing, Finding, Hungry, NoCopilot, Ready, ToolsMissing }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TurnStage { Authorizing, Starting, Listening, Transcribing, Reading, Typing, Asking, Speaking, Settling }
 #[derive(Clone, Debug)]
-struct Turn { id: i64, mode: TalkMode, stage: TurnStage, line: String, released: bool, question: String }
+struct Turn { id: i64, mode: TalkMode, stage: TurnStage, line: String, released: bool, question: String, by_voice: bool }
 impl Turn {
-    fn new(id: i64, mode: TalkMode, stage: TurnStage, line: &str) -> Self { Self { id, mode, stage, line: line.into(), released: false, question: String::new() } }
+    fn new(id: i64, mode: TalkMode, stage: TurnStage, line: &str) -> Self { Self { id, mode, stage, line: line.into(), released: false, question: String::new(), by_voice: false } }
     /// Speaking or settling: the answer is out, a new turn may start.
     fn finishing(&self) -> bool { self.stage == TurnStage::Speaking || self.stage == TurnStage::Settling }
 }
@@ -224,6 +224,8 @@ impl CreatureStateMachine {
         }
     }
 
+    /// True when this turn's ask was spoken (heard through the microphone), so its answer is spoken too.
+    pub fn asked_by_voice(&self, id: i64) -> bool { self.turn.as_ref().is_some_and(|t| t.id == id && t.by_voice) }
     pub fn is_working(&self) -> bool { !self.stopped && (self.sleeping || self.mind == M::Finding || self.turn.is_some() || self.login_setup_id.is_some()) }
 
     fn next_id(&mut self) -> i64 { self.serial += 1; self.serial }
@@ -425,6 +427,7 @@ impl CreatureStateMachine {
             Heard(id, text) => {
                 if !self.turn_at(id, S::Transcribing) { return vec![]; }
                 let mode = self.turn.as_ref().map(|t| t.mode).unwrap_or(TalkMode::Ask);
+                if let Some(t) = self.turn.as_mut() { t.by_voice = true; }
                 self.act(id, mode, &text)
             }
             Submit(mode, text) => {

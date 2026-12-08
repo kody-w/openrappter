@@ -455,3 +455,17 @@ fn a_suggestion_never_hides_the_sign_in_card() {
     fine.send(Ev::NeedsChanged(vec![Need::new("f1", "Which deadline?", vec![NeedOption::new("A").action("a"), NeedOption::new("B")]).source("follow-up")]));
     assert_eq!(fine.presentation.need.as_ref().map(|n| n.id.as_str()), Some("f1"));
 }
+
+#[test]
+fn the_final_reply_is_spoken_when_the_ask_started_by_voice() {
+    let mut state = ready();
+    let listen = start_listening(&mut state, TalkMode::Ask);
+    state.send(Ev::KeyUp(TalkMode::Ask));
+    state.send(Ev::Heard(listen, "What time is it?".into()));
+    let out = state.send(Ev::Replied(listen, Ok(hello())));
+    assert!(out.iter().any(|e| matches!(e, E::Speak(..))), "{out:?}");
+    assert!(state.asked_by_voice(listen), "a spoken ask gets a spoken answer, even with the voice switched off");
+    let typed = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "Hello".into())));
+    state.send(Ev::Replied(typed, Ok(hello())));
+    assert!(!state.asked_by_voice(typed), "a typed ask stays quiet unless the voice is on");
+}

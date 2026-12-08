@@ -356,7 +356,7 @@ pub fn offer_stop(home: &Path, ps: &str) -> usize {
     for (pid, name, secs) in left_running_ids(ps, after()) {
         let id = format!("doing-left-{pid}");
         if asked.iter().any(|f| f.starts_with(&id)) { continue; }
-        NeedsQueue::new(Some(dir.clone())).add(&Need::new(&id, &format!("A {name} job an AI started {} ago is still running. Stop it?", how_long(secs)),
+        NeedsQueue::new(Some(dir.clone())).add(&Need::new(&id, &format!("A {name} job a helper started {} ago is still running. Stop it?", how_long(secs)),
             vec![NeedOption::new("Stop it").action(&format!("doing:stop:{pid}:{name}")), NeedOption::new("Leave it").action("doing:leave:")]).source("openrappter-accounts").created(crate::jobs::now()));
         n += 1;
     }
@@ -380,18 +380,18 @@ pub fn stop(home: &Path, rest: &str) -> String {
     }
     let ok = std::process::Command::new("kill").arg(pid.to_string()).status().map(|s| s.success()).unwrap_or(false);
     if !ok { return "I couldn't stop it.".into(); }
-    let _ = crate::record::log_in(home, &crate::record::Event::new("you", "tidy", &format!("Stopped a {name} job an AI had left running")));
-    "Stopped it. The AI that started it was not touched.".into()
+    let _ = crate::record::log_in(home, &crate::record::Event::new("you", "tidy", &format!("Stopped a {name} job a helper had left running")));
+    "Stopped it. The helper that started it was not touched.".into()
 }
 
 /// The creature's own look, at most a few times an hour: make a card for each forgotten job.
 pub fn look_for_left_running(home: &Path) -> usize { ps_look().map(|p| offer_stop(home, &p)).unwrap_or(0) }
 
-/// "1 job an AI started has been running for over a day (grep, 31 hours)". Nothing when there are none.
+/// "1 job a helper started has been running for over a day (grep, 31 hours)". Nothing when there are none.
 pub fn left_running_line(v: &[(String, u64)]) -> Option<String> {
     let (name, secs) = v.first()?;
     let long = how_long(*secs);
-    Some(if v.len() == 1 { format!("1 job an AI started has been running for over a day ({name}, {long})") } else { format!("{} jobs an AI started have been running for over a day (longest: {name}, {long})", v.len()) })
+    Some(if v.len() == 1 { format!("1 job a helper started has been running for over a day ({name}, {long})") } else { format!("{} jobs helpers started have been running for over a day (longest: {name}, {long})", v.len()) })
 }
 
 fn ps_look() -> Option<String> {
@@ -402,7 +402,7 @@ fn ps_look() -> Option<String> {
 /// What to say when no line came back. "Nobody is working" is only true when the AI tools report in; when none has
 /// said anything in the last day, the honest answer is that it cannot see them.
 pub fn nobody_words(heard: bool) -> &'static str {
-    if heard { "No AI is working right now." } else { "I can't see what your AIs are doing: none of them has told me anything in the last day." }
+    if heard { "No helper is working right now." } else { "I can't see what your helpers are doing: none of them has told me anything in the last day." }
 }
 
 /// The lines Find adds: who is working, what the controllers did in the last fifteen minutes, services that stopped, and short jobs left running for over a day.

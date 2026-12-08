@@ -168,7 +168,7 @@ pub fn give(home: &Path, user_home: &Path, which: &str) -> Result<(usize, Vec<St
     }
     for (n, why) in &back { lines.push(format!("Held back {n}: {why}. To give it anyway, say: give {n}.")); }
     if given > 0 {
-        let what = format!("Gave {} to {} AI tools ({given} copies{})", if names.len() == 1 { names[0].clone() } else { format!("{} skills", names.len()) }, tools.len(), if own > 0 { format!(", {own} left alone") } else { String::new() });
+        let what = format!("Gave {} to {} helpers ({given} copies{})", if names.len() == 1 { names[0].clone() } else { format!("{} skills", names.len()) }, tools.len(), if own > 0 { format!(", {own} left alone") } else { String::new() });
         let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "skills", &what).undo(&format!("openrappter --take-back {which}")));
         lines.push(format!("Undo with: openrappter --take-back {which}"));
         // The undo is one button on a card, never something to type.
@@ -179,7 +179,7 @@ pub fn give(home: &Path, user_home: &Path, which: &str) -> Result<(usize, Vec<St
 }
 
 /// The plain words after a give and after a take-back.
-pub fn gave_words(n: usize) -> String { match n { 0 => "Your AI tools already had them. Nothing changed.".into(), 1 => "1 skill copy is now in your AI tools.".into(), n => format!("{n} skill copies are now in your AI tools.") } }
+pub fn gave_words(n: usize) -> String { match n { 0 => "Your helpers already had them. Nothing changed.".into(), 1 => "1 skill copy is now with your helpers.".into(), n => format!("{n} skill copies are now with your helpers.") } }
 pub fn took_words(n: usize) -> String { match n { 0 => "There was nothing of mine to take back.".into(), 1 => "I took back 1 skill copy. Your tools' own skills were not touched.".into(), n => format!("I took back {n} skill copies. Your tools' own skills were not touched.") } }
 
 fn card(home: &Path, id: &str, words: &str, opts: Vec<crate::needs::NeedOption>) {
@@ -191,7 +191,7 @@ fn card(home: &Path, id: &str, words: &str, opts: Vec<crate::needs::NeedOption>)
 pub fn offer_give(home: &Path, kept_now: usize) {
     if kept_now == 0 { return; }
     use crate::needs::NeedOption;
-    card(home, "shelf-kept", &format!("{} kept. Give {} to your AI tools?", if kept_now == 1 { "1 skill".to_string() } else { format!("{kept_now} skills") }, if kept_now == 1 { "it" } else { "them" }),
+    card(home, "shelf-kept", &format!("{} kept. Give {} to your helpers?", if kept_now == 1 { "1 skill".to_string() } else { format!("{kept_now} skills") }, if kept_now == 1 { "it" } else { "them" }),
         vec![NeedOption::new("Give").action("shelf:give:all").rec(), NeedOption::new("Not now").action("shelf:no:")]);
 }
 

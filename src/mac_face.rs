@@ -508,7 +508,7 @@ fn find_card_proof(a: &mut App) {
 #[allow(deprecated)]   // the plain way to drop a menu from a status item that also opens the box on a click
 fn more_menu(a: &mut App) {
     let menu = objc2_app_kit::NSMenu::new(mtm());
-    let ais = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Your AIs"), Some(sel!(yourAis:)), &NSString::from_str("")) };
+    let ais = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Your helpers"), Some(sel!(yourAis:)), &NSString::from_str("")) };
     unsafe { ais.setTarget(Some(&a.face)); }
     menu.addItem(&ais);
     let tidy = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Tidy up"), Some(sel!(tidyUp:)), &NSString::from_str("")) };

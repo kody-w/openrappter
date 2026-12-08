@@ -186,7 +186,7 @@ pub const WAITING: &str = "Waiting for a mind.";
 pub fn land(boxed: &JobBox, needs: &Path, job: Job) -> Job { land_by(boxed, needs, job, "openrappter") }
 
 /// Who answered a job from outside: `OPENRAPPTER_WHO` (for example "Claude Code"), else "an AI".
-pub fn outside_mind() -> String { std::env::var("OPENRAPPTER_WHO").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "an AI".into()) }
+pub fn outside_mind() -> String { std::env::var("OPENRAPPTER_WHO").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "a helper".into()) }
 
 /// Land a job and write it in the Record, saying which mind did it.
 pub fn land_by(boxed: &JobBox, needs: &Path, mut job: Job, who: &str) -> Job {

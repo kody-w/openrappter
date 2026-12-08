@@ -96,9 +96,9 @@ fn each_brainstem_is_its_own_line() {
 
 #[test]
 fn headline_counts() {
-    assert_eq!(headline(0), "I didn't find any AIs on this computer.");
-    assert_eq!(headline(1), "I found 1 AI on this computer.");
-    assert_eq!(headline(9), "I found 9 AIs on this computer.");
+    assert_eq!(headline(0), "I didn't find any helpers on this computer.");
+    assert_eq!(headline(1), "I found 1 helper on this computer.");
+    assert_eq!(headline(9), "I found 9 helpers on this computer.");
 }
 
 #[test]
@@ -142,10 +142,10 @@ fn the_record_groups_each_kind_like_the_card() {
         found("GitHub Copilot CLI", State::Ready, vec![]), found("Ollama", State::NotRunning, vec![])];
     for p in [7071, 7105, 7120, 7141, 7195] { f.push(found("RAPP Brainstem", State::Ready, vec![p])); }
     let (text, refs) = record_words(&f, &plugs);
-    assert_eq!(text, "Found 9 AIs: Claude Code, Codex CLI, GitHub Copilot CLI, Ollama, 5 Brainstems");
+    assert_eq!(text, "Found 9 helpers: Claude Code, Codex CLI, GitHub Copilot CLI, Ollama, 5 Brainstems");
     assert_eq!(refs, ["Claude Code", "Codex CLI", "GitHub Copilot CLI", "Ollama", "RAPP Brainstem"]);
-    assert_eq!(record_words(&[], &plugs).0, "Found 0 AIs");
-    assert_eq!(record_words(&f[..1], &plugs).0, "Found 1 AI: Claude Code");
+    assert_eq!(record_words(&[], &plugs).0, "Found 0 helpers");
+    assert_eq!(record_words(&f[..1], &plugs).0, "Found 1 helper: Claude Code");
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn a_brainstem_too_busy_to_answer_is_listed_and_kept_from_tidy() {
 #[test]
 fn a_look_that_found_the_same_as_last_time_writes_no_new_record_line() {
     use openrappter::find::worth_recording;
-    assert!(worth_recording(None, "Found 9 AIs"));
-    assert!(!worth_recording(Some("Found 9 AIs"), "Found 9 AIs"));
-    assert!(worth_recording(Some("Found 9 AIs"), "Found 12 AIs"));
+    assert!(worth_recording(None, "Found 9 helpers"));
+    assert!(!worth_recording(Some("Found 9 helpers"), "Found 9 helpers"));
+    assert!(worth_recording(Some("Found 9 helpers"), "Found 12 helpers"));
 }

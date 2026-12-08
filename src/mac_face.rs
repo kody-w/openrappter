@@ -681,6 +681,8 @@ pub fn run() {
     // One copy per home: a second launch leaves quietly (three copies once stacked up on the owner's menu bar).
     let lock = std::fs::OpenOptions::new().create(true).write(true).open(root.join("face.lock"));
     let _held = match lock { Ok(f) => match f.try_lock() { Ok(()) => Some(f), Err(_) => { eprintln!("OpenRappter is already running here."); return; } }, Err(_) => None };
+    // It must never be the reason the Mac is slow: over 20% of the processor for a minute, it switches itself off.
+    openrappter::cpu_guard::watch(|| { super::log_line("over 20% of the processor for a minute: switched myself off"); openrappter::cpu_guard::disable(&home()); std::process::exit(0); });
     // The doors: a knock from a new caller becomes a card in the same box. If another OpenRappter already answers
     // the door on this Mac, it keeps it; this face just reads the same box.
     let sock = root.join("doors.sock");

@@ -81,12 +81,14 @@ fn start_jobs(link: Arc<dyn MindLink>, needs: PathBuf, tx: Sender<CreatureEvent>
         boxed.requeue_stuck();
         let born = std::time::Instant::now();
         let mut last: Option<(crate::creature::Mood, String)> = None;
-        let (mut shown, mut glanced) = (String::new(), 0.0_f64);
+        let (mut shown, mut glanced, mut checked_in) = (String::new(), 0.0_f64, 0.0_f64);
         let send = |m: Option<(crate::creature::Mood, String)>, last: &mut Option<(crate::creature::Mood, String)>| -> bool {
             if *last != m { *last = m.clone(); tx.send(CreatureEvent::Mood(m)).is_ok() } else { true }
         };
         loop {
             if born.elapsed() > Duration::from_secs(3600) { crate::nightly::offer(&home); }
+            // The morning check-in, only when the owner turned it on: looked at once a minute.
+            if crate::jobs::now() - checked_in >= 60.0 { checked_in = crate::jobs::now(); crate::checkin::tick(&home); }
             let busy = |w: &str| { let _ = tx.send(CreatureEvent::Mood(Some((crate::creature::Mood::Busy, w.to_string())))); };
             if crate::nightly::tick(&home, &*link, &busy) { last = Some((crate::creature::Mood::Busy, String::new())); }
             if let Some(job) = boxed.next_queued() {
@@ -132,7 +134,12 @@ impl Driver {
                                     let (l, b, dir) = (link.clone(), back.clone(), chats_dir.clone());
                                     std::thread::spawn(move || {
                                         let asked_at = crate::jobs::now();
-                                        let r = l.chat(&message, session.as_deref(), &history);
+                                        // Naming it and "remember that ..." are done here; every other ask carries its name and the owner's facts.
+                                        let turn = match dir.parent() { Some(home) => crate::companion::before_ask(home, &message), None => crate::companion::Turn::Mind(message.clone()) };
+                                        let r = match turn {
+                                            crate::companion::Turn::Local(said) => Ok(MindReply { text: said.clone(), senses: BTreeMap::from([("voice".to_string(), said.clone())]), session_id: session.clone(), raw: said }),
+                                            crate::companion::Turn::Mind(m) => l.chat(&m, session.as_deref(), &history),
+                                        };
                                         // A line the mind puts in quotes after reading the Record must be in the Record.
                                         let r = r.map(|mut reply| { if let Some(home) = dir.parent() { reply.text = crate::quotes::checked(home, &reply.text, asked_at); } reply });
                                         // The saved talk keeps the person's own words, without the note to the mind about answer length.
@@ -154,6 +161,7 @@ impl Driver {
                                     cards.answer(&need, &option);
                                     // Undo, Keep, Try again and steer lines on job and night cards are carried out here.
                                     if let (Some(action), Some(home)) = (option.action.clone(), job_home.clone()) {
+                                        if action == crate::checkin::OFF { crate::checkin::turn_off(&home); }
                                         if crate::nightly::is_own_card(&action) {
                                             let label = option.label.clone();
                                             std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::nightly::apply(&home, &action)); });

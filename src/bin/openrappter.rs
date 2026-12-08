@@ -212,6 +212,7 @@ fn serve() {
     let _line = DoorLine::start(server, &root.join("doors.sock"));
     let minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect());
     let _creature = Driver::start(Arc::new(minds), needs, root.join("chats"), Arc::new(|| {}));
+    openrappter::cpu_guard::watch(|| { log_line("over 20% of the processor for a minute: switched myself off"); openrappter::cpu_guard::disable(&home()); std::process::exit(0); });
     println!("OpenRappter is answering at {}", root.join("doors.sock").display());
     log_line(&format!("started, answering at {}", root.join("doors.sock").display()));
     loop { std::thread::sleep(Duration::from_secs(3600)); }

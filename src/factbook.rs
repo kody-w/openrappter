@@ -59,7 +59,7 @@ impl FactBook {
     pub fn preamble(&self) -> String {
         let f = self.facts();
         if f.is_empty() { return String::new(); }
-        format!("Things the person told you to remember (their word, not checked by you; if a live check says otherwise, trust the check and say so plainly):\n{}\n\n",
+        format!("Things the person told you to remember. These are newer than anything in your saved memory: when they disagree, these win. Only a live check of the world right now (a file, a clock, a page) can overrule them, and then say so plainly:\n{}\n\n",
             f.iter().map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n"))
     }
 }

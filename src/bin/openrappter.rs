@@ -154,7 +154,11 @@ fn say() -> bool {
     let Some(words) = args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1)) else { return false };
     use openrappter::driver::{save_turn, Brainstems, MindLink};
     let minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect());
-    let reply = minds.find().and_then(|_| minds.chat(words, None, &[]));
+    let home = openrappter::needs::home().join(".openrappter");
+    let reply = match openrappter::companion::before_ask(&home, words) {
+        openrappter::companion::Turn::Local(said) => Ok(openrappter::creature::MindReply { text: said.clone(), senses: Default::default(), session_id: None, raw: said }),
+        openrappter::companion::Turn::Mind(m) => minds.find().and_then(|_| minds.chat(&m, None, &[])),
+    };
     match reply {
         Ok(r) => { log_line("talked to its Brainstem"); save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &r.text); println!("{}", r.text); }
         Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("No Brainstem answered on this computer ({e:?})"); std::process::exit(1); }

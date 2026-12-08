@@ -2,6 +2,9 @@
 use openrappter::shelf::*;
 use std::path::PathBuf;
 
+/// The tests that point the program at throwaway folders change settings the whole test run shares: one at a time.
+static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn temp(tag: &str) -> PathBuf { let p = std::env::temp_dir().join(format!("or-shelf-{tag}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&p); std::fs::create_dir_all(&p).unwrap(); p }
 fn skill(root: &PathBuf, name: &str) { let d = root.join("skills").join(name); std::fs::create_dir_all(d.join("scripts")).unwrap(); std::fs::write(d.join("SKILL.md"), format!("---\nname: {name}\ndescription: x\n---\nDo it.\n")).unwrap(); std::fs::write(d.join("scripts/a.txt"), "a").unwrap(); }
 
@@ -89,9 +92,8 @@ fn giving_never_replaces_a_tools_own_skill_and_taking_back_removes_only_what_was
 }
 
 #[test]
-// Windows: the agent file's give reports 0 given on the test runner (cause not found yet); unverified there.
-#[cfg_attr(windows, ignore)]
 fn the_creature_does_the_shelf_itself_and_never_shows_a_command() {
+    let _one = ENV.lock().unwrap_or_else(|e| e.into_inner());
     use serde_json::json;
     let (home, user) = (temp("agent-home"), temp("agent-user"));
     skill(&home, "alpha");
@@ -136,6 +138,7 @@ fn a_skill_that_takes_a_tool_over_is_held_back_from_give_all() {
 
 #[test]
 fn the_creature_watches_a_page_when_asked_and_never_shows_a_command() {
+    let _one = ENV.lock().unwrap_or_else(|e| e.into_inner());
     use serde_json::json;
     let home = temp("watch-agent-home");
     std::env::set_var("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter"));

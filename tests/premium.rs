@@ -352,3 +352,54 @@ fn layer_repos_named_by_the_base_pack_follow_each_persons_access() {
     refresh(&net, &home, &vault, 3.0);
     assert!(home.current().is_none() && !t.join("paid-layers/holo").exists());
 }
+
+#[test]
+fn a_chosen_rar_stack_brings_its_layers_for_people_with_access_and_dropping_it_takes_them_off() {
+    let t = tmp("stack");
+    let (hz, hm) = pack_of(&t, "1.0.0", &[("layer.json", r#"{"name":"holo","contract":1,"run":"layer.py","moments":["hungry"]}"#), ("layer.py", "print('{}')")]);
+    let net = FakeNet::default();
+    net.on(&format!("{RAR_STACKS}/homeowner/pack.json"), 200, br#"{"schema":"rapp-rar-stack/1.2","name":"homeowner","display_name":"Homeowner","install":{"type":"openrappter_layers","layers":[{"name":"holo","repo":"airaptr/layer-holo"},{"name":"wise","repo":"airaptr/layer-wise"}]}}"#);
+    net.on(&format!("{RAR_STACKS}/agents-only/pack.json"), 200, br#"{"schema":"rapp-rar-stack/1.2","name":"agents-only","install":{"type":"agent_pack"}}"#);
+    net.on(&format!("{RAR_STACKS}/nope/pack.json"), 404, b"");
+    serve(&net, "airaptr/layer-holo", 200, &hz, &hm);
+    net.on("https://api.github.com/repos/airaptr/layer-wise", 404, b"{}");
+    net.on(REPO, 404, b"{}"); // no base pack needed for a stack
+    let vault = FakeVault::default(); vault.put("tok_abcdefghijk").unwrap();
+    let home = PaidHome::new(&t.join("paid"));
+    let dir = stacks_dir(&home);
+    assert!(choose_stack(&net, &dir, "nope").is_err());
+    assert!(choose_stack(&net, &dir, "agents-only").is_err(), "a stack that isn't for OpenRappter is refused");
+    assert!(choose_stack(&net, &dir, "../x").is_err());
+    assert_eq!(choose_stack(&net, &dir, "homeowner").unwrap(), "Homeowner");
+    refresh(&net, &home, &vault, 1.0);
+    let on: Vec<String> = openrappter::layers::found(&t).into_iter().map(|l| l.name).collect();
+    assert_eq!(on, vec!["holo".to_string()], "only the layer this person has access to");
+    // Signed out: everything off.
+    vault.forget(); refresh(&net, &home, &vault, 2.0);
+    assert!(openrappter::layers::found(&t).is_empty());
+    vault.put("tok_abcdefghijk").unwrap(); refresh(&net, &home, &vault, 3.0);
+    assert_eq!(openrappter::layers::found(&t).len(), 1);
+    // Dropping the stack takes its layers off.
+    assert!(drop_stack(&dir, "homeowner")); refresh(&net, &home, &vault, 4.0);
+    assert!(openrappter::layers::found(&t).is_empty());
+}
+
+#[test]
+fn two_chosen_stacks_layer_on_together_and_a_shared_layer_stays_while_either_wants_it() {
+    let t = tmp("two-stacks");
+    let mk = |n: &str, v: &str| pack_of(&t, v, &[("layer.json", &format!(r#"{{"name":"{n}","contract":1,"run":"layer.py","moments":["hungry"]}}"#)), ("layer.py", "print('{}')")]);
+    let (az, am) = mk("holo", "1.0.0"); let (bz, bm) = mk("wise", "2.0.0"); let (cz, cm) = mk("garden", "3.0.0");
+    let net = FakeNet::default();
+    net.on(&format!("{RAR_STACKS}/homeowner/pack.json"), 200, br#"{"schema":"rapp-rar-stack/1.2","name":"homeowner","install":{"type":"openrappter_layers","layers":[{"name":"holo","repo":"o/holo"},{"name":"garden","repo":"o/garden"}]}}"#);
+    net.on(&format!("{RAR_STACKS}/student/pack.json"), 200, br#"{"schema":"rapp-rar-stack/1.2","name":"student","install":{"type":"openrappter_layers","layers":[{"name":"holo","repo":"o/holo"},{"name":"wise","repo":"o/wise"}]}}"#);
+    serve(&net, "o/holo", 200, &az, &am); serve(&net, "o/wise", 200, &bz, &bm); serve(&net, "o/garden", 200, &cz, &cm);
+    net.on(REPO, 404, b"{}");
+    let vault = FakeVault::default(); vault.put("tok_abcdefghijk").unwrap();
+    let home = PaidHome::new(&t.join("paid")); let dir = stacks_dir(&home);
+    choose_stack(&net, &dir, "homeowner").unwrap(); choose_stack(&net, &dir, "student").unwrap();
+    refresh(&net, &home, &vault, 1.0);
+    let names = || { let mut v: Vec<String> = openrappter::layers::found(&t).into_iter().map(|l| l.name).collect(); v.sort(); v };
+    assert_eq!(names(), vec!["garden", "holo", "wise"], "both stacks' layers are on together");
+    drop_stack(&dir, "homeowner"); refresh(&net, &home, &vault, 2.0);
+    assert_eq!(names(), vec!["holo", "wise"], "the shared layer stays because the other stack still wants it");
+}

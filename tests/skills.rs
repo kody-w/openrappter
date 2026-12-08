@@ -66,7 +66,7 @@ fn a_plain_skill_is_offered_as_instructions_never_as_code() {
     std::fs::write(src.join("scripts/go.py"), "print('x')").unwrap();
     let lines = add(&home, src.to_str().unwrap()).unwrap();
     assert_eq!(lines[0], "Added note (skill).");
-    assert!(lines[1].contains("agent.py"), "says on one line it could become an agent.py");
+    assert!(lines[1].contains("agent file"), "says on one line it could become an agent file");
     let i = instructions(&home);
     assert_eq!(i.len(), 1);
     assert_eq!(i[0]["kind"], "instructions");
@@ -177,4 +177,15 @@ fn a_local_folder_turned_to_crlf_is_refused_with_the_reason_like_rapp_skills() {
     assert!(err.contains("line endings") && err.contains("CRLF"), "{err}");
     assert!(list(&home).is_empty());
     assert!(!crlf_throughout(b"a\r\nb\n"), "mixed endings are content, not a checkout");
+}
+
+#[test]
+fn a_skill_with_a_script_is_described_in_plain_words() {
+    let home = std::env::temp_dir().join(format!("sk-plain-{}", std::process::id()));
+    let src = home.join("s"); std::fs::create_dir_all(src.join("scripts")).unwrap();
+    std::fs::write(src.join("SKILL.md"), "---\nname: s\ndescription: d\n---\nx").unwrap();
+    std::fs::write(src.join("scripts").join("run.py"), "print(1)").unwrap();
+    let a = read(&home, &src).unwrap();
+    assert!(!a.note.is_empty() && !a.note.contains("agent.py") && !a.note.contains("Python"), "{}", a.note);
+    let _ = std::fs::remove_dir_all(home);
 }

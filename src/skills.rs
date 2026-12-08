@@ -129,7 +129,7 @@ pub fn read(home: &Path, path: &Path) -> Option<Ability> {
     if kind == Kind::Skill {
         let scripts = folder.join("scripts");
         let has_py = std::fs::read_dir(&scripts).map(|r| r.filter_map(|e| e.ok()).any(|e| e.path().extension().map(|x| x == "py").unwrap_or(false))).unwrap_or(false);
-        let note = if has_py { "It has a Python script, so it could also be made into an agent.py; say so if you want that.".into() } else { String::new() };
+        let note = if has_py { "It comes with a small program of its own, so I could also turn it into an agent file. Say so if you want that.".into() } else { String::new() };
         return Some(Ability { name, kind, path: md, description, usable: true, note, agent_file: None });
     }
     match compile(home, &folder, &name.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_")) {

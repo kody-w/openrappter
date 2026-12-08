@@ -281,6 +281,7 @@ fn the_creatures_own_mind_is_given_the_shelf_agent_and_no_other_folder_is_touche
     std::fs::write(agents.join("other_agent.py"), "x").unwrap();
     assert!(openrappter::mind::carry_hands(&kernel));
     assert!(std::fs::read_to_string(agents.join("shelf_agent.py")).unwrap().contains("class ShelfAgent"));
+    assert!(std::fs::read_to_string(agents.join("controller_shelf_agent.py")).unwrap().contains("class ControllerShelfAgent"));
     assert_eq!(std::fs::read_to_string(agents.join("other_agent.py")).unwrap(), "x");
     assert!(root.join("program").is_file(), "the creature notes where it is, for when the computer starts the mind");
     let _ = std::fs::remove_dir_all(&root);

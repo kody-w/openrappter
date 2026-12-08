@@ -81,6 +81,7 @@ fn start_jobs(link: Arc<dyn MindLink>, needs: PathBuf, tx: Sender<CreatureEvent>
         boxed.requeue_stuck();
         let born = std::time::Instant::now();
         let mut last: Option<(crate::creature::Mood, String)> = None;
+        let (mut shown, mut glanced) = (String::new(), 0.0_f64);
         let send = |m: Option<(crate::creature::Mood, String)>, last: &mut Option<(crate::creature::Mood, String)>| -> bool {
             if *last != m { *last = m.clone(); tx.send(CreatureEvent::Mood(m)).is_ok() } else { true }
         };
@@ -92,6 +93,13 @@ fn start_jobs(link: Arc<dyn MindLink>, needs: PathBuf, tx: Sender<CreatureEvent>
                 let w: String = job.words.chars().take(48).collect();
                 if !send(Some((crate::creature::Mood::Busy, format!("Busy on its own: {w}"))), &mut last) { return; }
                 crate::jobs::run(&boxed, &needs, &*link, job);
+            }
+            // What the controllers are doing: a quiet note when who is working changes, looked at once a minute.
+            if crate::jobs::now() - glanced >= 60.0 { glanced = crate::jobs::now();
+                let l = crate::activity::look(glanced); if l.is_empty() { shown.clear(); } else { crate::activity::drop_note(&home, &l, &mut shown, glanced); } }
+            // Watched pages: looked at in the background, each at most once every half hour.
+            if crate::watch::list(&home).iter().any(|(_, v)| crate::jobs::now() - v["checked"].as_f64().unwrap_or(0.0) >= crate::watch::EVERY) {
+                let h = home.clone(); std::thread::spawn(move || { let _ = crate::watch::check(&h, crate::jobs::now(), false, &crate::watch::fetch); });
             }
             if !send(crate::jobs::mood(&home), &mut last) { return; }
             std::thread::sleep(Duration::from_secs(2));
@@ -110,6 +118,7 @@ impl Driver {
         std::thread::spawn(move || {
             let mut creature = CreatureStateMachine::new(); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
             let mut first = Some(CreatureEvent::FindMind);
+            let (mut narrator, mut looked) = (crate::narrate::Narrator::new(), 0.0_f64);
             loop {
                 let event = match first.take() { Some(e) => Some(e), None => match rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(e) => Some(e), Err(RecvTimeoutError::Timeout) => None, Err(RecvTimeoutError::Disconnected) => return } };
@@ -122,15 +131,24 @@ impl Driver {
                                 E::Chat(id, message, session, history) => {
                                     let (l, b, dir) = (link.clone(), back.clone(), chats_dir.clone());
                                     std::thread::spawn(move || {
+                                        let asked_at = crate::jobs::now();
                                         let r = l.chat(&message, session.as_deref(), &history);
+                                        // A line the mind puts in quotes after reading the Record must be in the Record.
+                                        let r = r.map(|mut reply| { if let Some(home) = dir.parent() { reply.text = crate::quotes::checked(home, &reply.text, asked_at); } reply });
                                         // The saved talk keeps the person's own words, without the note to the mind about answer length.
                                         let asked = message.split("\n\nAnswer in under").next().unwrap_or(&message);
                                         if let Ok(reply) = &r { save_turn(&dir, reply.session_id.as_deref().or(session.as_deref()), asked, &reply.text); }
                                         let _ = b.send(CreatureEvent::Replied(id, r));
                                     });
                                 }
-                                // No voice on this build yet: the words are on screen, so speaking is over at once.
-                                E::Speak(id, _) => { let _ = back.send(CreatureEvent::Spoken(id)); }
+                                // Said aloud by the voice on this computer. When there is no voice, the words are on
+                                // screen, so speaking is over at once and the reason is kept in the log.
+                                E::Speak(id, words) => { let (b, home) = (back.clone(), job_home.clone());
+                                    std::thread::spawn(move || {
+                                        if let Some(h) = home.filter(|h| crate::voice::is_on(h)) { if let Err(why) = crate::voice::say(&h, &words) { eprintln!("{why}"); } }
+                                        let _ = b.send(CreatureEvent::Spoken(id));
+                                    }); }
+                                E::StopVoice => crate::voice::stop(),
                                 E::Wait(seconds, wake) => { let b = back.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_secs_f64(seconds.max(0.0))); let _ = b.send(CreatureEvent::Wake(wake)); }); }
                                 E::Answer(need, option) => {
                                     cards.answer(&need, &option);
@@ -151,6 +169,19 @@ impl Driver {
                     let ids: Vec<String> = cards.needs.iter().map(|n| n.id.clone()).collect();
                     if ids == seen { break; }
                     seen = ids; todo.push(CreatureEvent::NeedsChanged(cards.needs.clone()));
+                }
+                // Spoken progress: at most one line every twelve seconds, never over the person, never when a card
+                // or an answer is open, and only when the voice was switched on. A line that misses its moment is dropped.
+                let clock = crate::jobs::now();
+                if clock - looked >= 3.0 { looked = clock;
+                    if let Some(home) = job_home.clone().filter(|h| crate::voice::is_on(h)) {
+                        let p = &creature.presentation;
+                        let waiting = usize::from(p.need.is_some() || p.can_dismiss_line);   // a card or an answer is open
+                        if let Some(line) = crate::narrate::spoken(&crate::doing::lines(&crate::doing::read(&home, clock), clock)).and_then(|l| narrator.offer(&l, p.posture, waiting, clock)) {
+                            std::thread::spawn(move || { let heard = crate::voice::say_in_time(&home, &line);
+                                let _ = crate::record::log_in(&home, &crate::record::Event::new("openrappter", "voice", &crate::narrate::record_words(&line, &heard))); });
+                        }
+                    }
                 }
                 let now = creature.presentation.clone();
                 let mut v = shown.lock().unwrap();
@@ -207,7 +238,7 @@ pub fn look(v: &CreaturePresentation, proud_fresh: bool, answer_open: bool) -> L
         _ if (v.hungry || v.no_mind) && own => Look::Hungry,
         _ if proud_fresh && matches!(v.mood, Some((Mood::Proud, _))) => Look::Proud,
         // A landed job's receipt is not a real choice: it stays quietly proud, with no word in the bar.
-        _ if v.need.as_ref().map(|n| n.source.as_deref() == Some("openrappter-jobs") && !n.opts.iter().any(|o| o.label == "Try again")).unwrap_or(false) => Look::Content,
+        _ if v.need.as_ref().map(|n| n.source.as_deref() == Some("openrappter-accounts") || n.source.as_deref() == Some("openrappter-jobs") && !n.opts.iter().any(|o| o.label == "Try again")).unwrap_or(false) => Look::Content,
         _ if v.need.is_some() => Look::NeedsYou,
         _ if matches!(v.mood, Some((Mood::Busy, _))) => Look::Busy,
         _ if answer_open => Look::Speaking,

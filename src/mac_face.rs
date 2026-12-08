@@ -85,7 +85,7 @@ define_class!(
 
     impl Face {
         #[unsafe(method(tick:))]
-        fn tick(&self, _t: &AnyObject) { with_app(|a| { check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
+        fn tick(&self, _t: &AnyObject) { send_waiting(); look_for_left_running(); with_app(|a| { check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
         #[unsafe(method(iconClicked:))]
         fn icon_clicked(&self, _s: &AnyObject) {
             let app = NSApplication::sharedApplication(mtm());
@@ -100,6 +100,8 @@ define_class!(
         fn tidy_up(&self, _s: &AnyObject) { with_app(show_tidy); }
         #[unsafe(method(theRecord:))]
         fn the_record(&self, _s: &AnyObject) { with_app(show_record); }
+        #[unsafe(method(queryRecord:))]
+        fn query_record(&self, _s: &AnyObject) { std::thread::spawn(|| { let _ = openrappter::record::query(&openrappter::record::default_home(), true); }); }
         #[unsafe(method(quit:))]
         fn quit(&self, _s: &AnyObject) { std::process::exit(0); }
         #[unsafe(method(pressed:))]
@@ -225,6 +227,10 @@ fn refresh(a: &mut App, focus: bool) {
             Some(Sheet::Ais(found, plugs)) => {
                 parts.push(label(&openrappter::find::headline(found.len()), 15.0, true, 2));
                 for l in openrappter::find::summary(found, plugs) { parts.push(label(&l, 13.0, false, 2)); }
+                for l in DOING.lock().map(|l| l.clone()).unwrap_or_default() { parts.push(label(&l, 13.0, false, 2)); }
+                let accounts = ACCOUNTS.lock().map(|l| l.clone()).unwrap_or_default();
+                if let Some(l) = accounts.first() { parts.push(label(l, 13.0, false, 2)); }
+                if a.details { for l in accounts.iter().skip(1) { parts.push(label(l, 11.0, false, 2)); } }
                 if a.details { for f in found { parts.push(label(&openrappter::find::line(f), 11.0, false, 3)); } }
                 parts.push(button(a, "Done", DONE, true));
                 parts.push(button(a, if a.details { "Hide details" } else { "Details" }, DETAILS, false));
@@ -389,12 +395,48 @@ fn show_sheet(a: &mut App, work: impl FnOnce() -> Sheet + Send + 'static) {
 fn plugs() -> Vec<openrappter::find::Plug> { openrappter::find::load(&home().join(".openrappter").join("plugs")).0 }
 
 /// "Your AIs": one card listing every AI on this computer (find.rs).
-fn show_ais(a: &mut App) { show_sheet(a, || { let p = plugs(); let f = openrappter::find::find_all(&p); openrappter::find::record_run(&f, &p); Sheet::Ais(f, p) }); }
+fn show_ais(a: &mut App) { show_sheet(a, || { let p = plugs(); let f = openrappter::find::find_all(&p); openrappter::find::record_run(&f, &p);
+    // The accounts line is looked up here, off the screen's thread, and shown with the list.
+    let all = openrappter::accounts::look(&home(), &openrappter::record::default_home());
+    let mut lines: Vec<String> = openrappter::accounts::summary(&all).into_iter().collect();
+    lines.extend(openrappter::accounts::card_lines(&all, openrappter::jobs::now()));
+    let doing = openrappter::doing::find_lines(&openrappter::record::default_home(), openrappter::jobs::now());
+    if let Ok(mut d) = DOING.lock() { *d = doing; }
+    if let Ok(mut l) = ACCOUNTS.lock() { *l = lines; }
+    Sheet::Ais(f, p) }); }
+
+/// Once a minute: if a waiting job's time has come, send it off the screen's thread. One sender at a time.
+/// Every ten minutes: a card for each short job an AI started that is still running after a day.
+fn look_for_left_running() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = openrappter::jobs::now() as u64;
+    if now < LAST.load(Ordering::Relaxed) + 600 { return; }
+    LAST.store(now, Ordering::Relaxed);
+    std::thread::spawn(|| { let _ = openrappter::doing::look_for_left_running(&openrappter::record::default_home()); });
+}
+
+fn send_waiting() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static GOING: AtomicBool = AtomicBool::new(false);
+    let now = openrappter::jobs::now();
+    if (now as u64) < LAST.load(Ordering::Relaxed) + 60 { return; }
+    LAST.store(now as u64, Ordering::Relaxed);
+    let root = openrappter::record::default_home();
+    if !openrappter::accounts::anything_due(&root, now) || GOING.swap(true, Ordering::SeqCst) { return; }
+    std::thread::spawn(move || { let _ = openrappter::accounts::go_now(&home(), &root); GOING.store(false, Ordering::SeqCst); });
+}
+
+/// The last "Claude Code: N accounts" line, then one line per account (shown with Details), when there is more than one.
+/// Who is working right now, and services that stopped: shown on the Your AIs card.
+static DOING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static ACCOUNTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// "Tidy up": what could be switched off (tidy.rs). Pressing the button is the owner asking, so it acts for real.
 fn show_tidy(a: &mut App) { show_sheet(a, || { let p = plugs(); Sheet::Tidy(openrappter::tidy::list(&openrappter::find::find_all(&p), &p)) }); }
 
-fn creature_home() -> std::path::PathBuf { home().join(".openrappter") }
+fn creature_home() -> std::path::PathBuf { openrappter::record::default_home() }
 
 /// "Record": take in answered cards, then show the last 24 hours on one card (record.rs).
 fn show_record(a: &mut App) {
@@ -426,8 +468,9 @@ fn switch_off(a: &mut App) {
     let items: Vec<_> = items.into_iter().filter(|i| i.ticked).collect();
     if items.is_empty() { return; }
     show_sheet(a, move || {
+        let asked = items.len();
         let done: Vec<_> = items.into_iter().filter(|i| openrappter::tidy::apply(i).is_ok()).collect();
-        let said = match done.len() { 0 => "Nothing could be switched off.".to_string(), 1 => "Switched off 1 thing. Undo turns it back on.".into(), n => format!("Switched off {n} things. Undo turns them back on.") };
+        let said = openrappter::tidy::switched_words(done.len(), asked);
         Sheet::Tidied(done, said)
     });
 }
@@ -463,6 +506,9 @@ fn more_menu(a: &mut App) {
     let rec = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Record"), Some(sel!(theRecord:)), &NSString::from_str("")) };
     unsafe { rec.setTarget(Some(&a.face)); }
     menu.addItem(&rec);
+    let q = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Query the Record"), Some(sel!(queryRecord:)), &NSString::from_str("")) };
+    unsafe { q.setTarget(Some(&a.face)); }
+    menu.addItem(&q);
     menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
     let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Quit OpenRappter"), Some(sel!(quit:)), &NSString::from_str("q")) };
     unsafe { quit.setTarget(Some(&a.face)); }
@@ -628,6 +674,8 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let given = args.iter().position(|a| a == "--box").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let root = given.as_ref().and_then(|b| b.parent().map(|p| p.to_path_buf())).unwrap_or_else(|| home().join(".openrappter"));
+    // A copy given its own box keeps its own Record too (record::default_home reads this).
+    if given.is_some() { unsafe { std::env::set_var("OPENRAPPTER_HOME", &root); } }
     let needs = given.unwrap_or_else(|| root.join("needs"));
     let _ = std::fs::create_dir_all(&needs);
     // One copy per home: a second launch leaves quietly (three copies once stacked up on the owner's menu bar).

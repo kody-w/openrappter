@@ -36,7 +36,7 @@ pub struct Job {
     #[serde(default)] pub turns: Vec<Value>,
 }
 
-pub(crate) fn now() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) }
+pub fn now() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(p) = path.parent() { std::fs::create_dir_all(p)?; }
@@ -242,6 +242,7 @@ pub fn apply(home: &Path, action: &str, label: &str) -> Option<String> {
 pub const AGENT_FILES: &[(&str, &str)] = &[
     ("tidy_agent.py", include_str!("../agents/tidy_agent.py")),
     ("files_agent.py", include_str!("../agents/files_agent.py")),
+    ("shelf_agent.py", include_str!("../agents/shelf_agent.py")),
 ];
 
 /// The BasicAgent contract, put where agent files import it from, so a file that imports it still comes up alone.

@@ -1,15 +1,13 @@
-**OpenRappter 3.0.0: the relaunch.** One small open program, the home for Brainstems and AI companions, on Windows and Mac.
+**OpenRappter 3.3.0.** See every AI on your computer, tidy what's left running, keep the record, and now hear what your AIs are doing.
 
-**What it does**
-- **Do it for me.** Say one job. It does it and leaves one card with Open and Undo.
-- **Night shift.** Turn it on and it tidies one folder overnight. It never deletes. Undo puts everything back.
-- **Doors.** When another program wants something, you get a card. Nothing gets in until you say yes.
-- **Skills.** Drop a file in `~/.openrappter/skills`, or run `openrappter --add <github link>`.
+**New**
+- **Hear what's happening.** A short spoken line when an AI starts or finishes something, in your computer's own voice. Off until you turn it on.
+- **Live notes.** What each Brainstem did in the last few minutes, in one quiet note.
+- **Watch a page.** It tells you only when the words on a page change.
+- **Tidy, smarter.** It names a call helper that keeps working hard with no microphone in use. Nothing is switched off without your press, and every switch-off has an Undo.
 
-**Which AI** A Brainstem on your computer, signed in with your GitHub Copilot account. Or any AI you already use can take a waiting job.
+**Still here** Find (every AI on this computer), Tidy (switch off leftovers, with Undo) and the Record (local, yours, exportable).
 
-**Get it** Windows: unzip `openrappter-windows-x64.zip`, run `openrappter.exe`. Mac: unpack `openrappter-mac-universal.tar.gz`, run `./openrappter --serve`. Check with `openrappter --version`.
-
-**Looking for the old versions?** The Swift Mac app (2.0.1) is tag `legacy-v2-swift`; the first framework is tag `legacy-v1`. Their downloads are still on the releases page.
+**Get it** Mac: unpack `openrappter-mac-universal.tar.gz`. Windows: unzip `openrappter-windows-x64.zip` and run `openrappter.exe`. Check with `openrappter --version`.
 
 MIT licensed. Everything it keeps stays in `~/.openrappter` on your computer.

@@ -52,6 +52,9 @@ pub struct Health {
     #[serde(default)] pub expect: Vec<String>,
     /// A key in the reply: ports whose replies share its value are one AI (one folder answering on several ports).
     #[serde(default)] pub same_when: Option<String>,
+    /// A file that marks a folder as this kind of AI. A program holding one of the ports open from such a folder,
+    /// but not answering in time, is still listed ("running, not answering") and never left off in silence.
+    #[serde(default)] pub folder_has: Option<String>,
 }
 fn root_path() -> String { "/".into() }
 
@@ -116,11 +119,11 @@ pub fn load(user_dir: &Path) -> (Vec<Plug>, Vec<String>) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum State { Ready, Running, Installed, NotRunning, NotSignedIn }
+pub enum State { Ready, Running, Installed, NotRunning, NotSignedIn, Busy }
 
 impl State {
     pub fn word(self) -> &'static str {
-        match self { State::Ready => "ready", State::Running => "running", State::Installed => "installed", State::NotRunning => "installed, not running", State::NotSignedIn => "not signed in" }
+        match self { State::Ready => "ready", State::Running => "running", State::Installed => "installed", State::NotRunning => "installed, not running", State::NotSignedIn => "not signed in", State::Busy => "running, not answering" }
     }
 }
 
@@ -132,6 +135,10 @@ pub struct Seen {
     pub process: bool,
     /// Ports that answered, grouped: one group per AI.
     pub answering: Vec<Group>,
+    /// Ports held open from a folder of this kind that did not answer in time: one group per folder.
+    pub busy: Vec<Group>,
+    /// How long each of those has been running, in plain words, by folder ("5 days").
+    pub busy_on_for: Vec<(String, String)>,
     /// None when the plug has no sign-in check, or nothing was installed to check.
     pub signed_in: Option<bool>,
 }
@@ -160,13 +167,21 @@ fn ports_words(p: &[u16]) -> String {
 /// Turn what was seen into lines: one per AI. Nothing seen means nothing listed.
 pub fn judge(plug: &Plug, seen: &Seen) -> Vec<Found> {
     let mk = |state, why: String, ports: Vec<u16>, folder: Option<String>| Found { name: plug.name.clone(), what: plug.what.clone(), state, why, ports, folder, started_by: vec![] };
-    if !seen.answering.is_empty() {
+    // Too busy to answer is still there. Its ports are left out of the record on purpose, so Tidy (which works from
+    // ports) can never offer to switch off something that was only slow.
+    let busy = seen.busy.iter().filter(|b| !seen.answering.iter().any(|g| g.folder.is_some() && g.folder == b.folder)).map(|g| {
+        let mut why = format!("running on {}, not answering", ports_words(&g.ports));
+        if let Some((_, age)) = seen.busy_on_for.iter().find(|(f, _)| Some(f) == g.folder.as_ref()) { why.push_str(&format!(", on for {age}")); }
+        if let Some(f) = &g.folder { why.push_str(&format!(", from {}", short_home(f))); }
+        mk(State::Busy, why, vec![], g.folder.clone())
+    });
+    if !seen.answering.is_empty() || !seen.busy.is_empty() {
         return seen.answering.iter().map(|g| {
             let mut why = format!("answering on {}", ports_words(&g.ports));
             if let Some(f) = &g.folder { why.push_str(&format!(", from {}", short_home(f))); }
             let state = if seen.signed_in == Some(false) { State::NotSignedIn } else { State::Ready };
             mk(state, why, g.ports.clone(), g.folder.clone())
-        }).collect();
+        }).chain(busy).collect();
     }
     let installed = seen.command.is_some() || seen.app.is_some() || seen.process;
     if !installed { return vec![]; }
@@ -254,34 +269,66 @@ pub fn get_local(port: u16, path: &str, wait: Duration) -> Option<Value> {
 fn open_ports(ports: &[u16]) -> Vec<u16> {
     let chunks: Vec<Vec<u16>> = ports.chunks(ports.len().div_ceil(32).max(1)).map(|c| c.to_vec()).collect();
     let hands: Vec<_> = chunks.into_iter().map(|c| std::thread::spawn(move || {
-        c.into_iter().filter(|p| TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], *p)), Duration::from_millis(300)).is_ok()).collect::<Vec<u16>>()
+        c.into_iter().filter(|p| TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], *p)), Duration::from_millis(1000)).is_ok()).collect::<Vec<u16>>()
     })).collect();
     let mut out: Vec<u16> = hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect();
     out.sort(); out
 }
 
-fn ask_health(h: &Health) -> Vec<Group> {
+fn ask_health(h: &Health) -> (Vec<Group>, Vec<Group>) {
     let open = open_ports(&h.port_list());
-    // One second each, once more for a port that was open but slow (a busy computer), all at once.
+    // One second each, then three, then eight for a port that was open but slow, all at once. Only the slow ones
+    // wait longer. On a busy computer one second twice was not enough: the count of Brainstems changed from one look
+    // to the next (5, then 6, then 5), and a list that changes by itself cannot be trusted.
     let hands: Vec<_> = open.into_iter().map(|p| { let path = h.path.clone(); std::thread::spawn(move || {
-        let r = get_local(p, &path, Duration::from_secs(1)).or_else(|| get_local(p, &path, Duration::from_secs(1)));
+        let r = get_local(p, &path, Duration::from_secs(1)).or_else(|| get_local(p, &path, Duration::from_secs(3))).or_else(|| get_local(p, &path, Duration::from_secs(8)));
         if r.is_none() && std::env::var_os("OPENRAPPTER_FIND_WHY").is_some() { eprintln!("port {p} was open but did not answer {path}"); }
-        r.map(|v| (p, v)) }) }).collect();
-    let replies: Vec<(u16, Value)> = hands.into_iter().filter_map(|t| t.join().ok().flatten()).collect();
-    group(h, &replies)
+        (p, r) }) }).collect();
+    let all: Vec<(u16, Option<Value>)> = hands.into_iter().filter_map(|t| t.join().ok()).collect();
+    let silent: Vec<u16> = all.iter().filter(|(_, r)| r.is_none()).map(|(p, _)| *p).collect();
+    let replies: Vec<(u16, Value)> = all.into_iter().filter_map(|(p, r)| r.map(|v| (p, v))).collect();
+    let folders: Vec<(u16, String)> = match &h.folder_has {
+        Some(_) => silent.iter().filter_map(|p| Some((*p, folder_of_port(*p)?))).collect(),
+        None => vec![],
+    };
+    (group(h, &replies), busy_groups(h, &folders))
+}
+
+/// The folder the program holding this port runs in.
+fn folder_of_port(port: u16) -> Option<String> {
+    let pid = pid_on_port(port)?;
+    let out = std::process::Command::new("/usr/sbin/lsof").args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.strip_prefix('n').map(String::from))
+}
+
+/// How long the program holding a port has been running, in plain words.
+fn age_of_port(port: u16) -> Option<String> {
+    let pid = pid_on_port(port)?;
+    let out = std::process::Command::new("/bin/ps").args(["-o", "etime=", "-p", &pid.to_string()]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    crate::tidy::plain_age(String::from_utf8_lossy(&out.stdout).trim())
+}
+
+/// Silent ports whose folder holds the marking file, one group per folder.
+pub fn busy_groups(h: &Health, silent: &[(u16, String)]) -> Vec<Group> {
+    let Some(mark) = &h.folder_has else { return vec![] };
+    let mut by: BTreeMap<String, Vec<u16>> = BTreeMap::new();
+    for (port, folder) in silent { if Path::new(folder).join(mark).is_file() { by.entry(folder.clone()).or_default().push(*port); } }
+    by.into_iter().map(|(f, mut p)| { p.sort(); Group { ports: p, folder: Some(f) } }).collect()
 }
 
 /// Run a sign-in check, giving up after `wait`. Nothing is typed into it.
-fn check_signed_in(s: &SignedIn, dirs: &[PathBuf], wait: Duration) -> bool {
+/// Some(true) or Some(false) only when the tool itself answered. A check that could not start or ran out of time is
+/// None ("I couldn't tell"), never "not signed in": on a busy computer that used to flip the answer from run to run.
+fn check_signed_in(s: &SignedIn, dirs: &[PathBuf], wait: Duration) -> Option<bool> {
     if let (Some(f), Some(k)) = (&s.file, &s.has) {
         let path = f.replacen('~', &crate::needs::home().to_string_lossy(), 1);
-        return std::fs::read_to_string(path).map(|t| file_says_signed_in(&t, k)).unwrap_or(false);
+        return Some(std::fs::read_to_string(path).map(|t| file_says_signed_in(&t, k)).unwrap_or(false));
     }
-    let Some(first) = s.command.first() else { return false };
-    let Some(prog) = which(first, dirs).or_else(|| Some(PathBuf::from(first)).filter(|p| p.is_absolute())) else { return false };
+    let Some(first) = s.command.first() else { return None };
+    let Some(prog) = which(first, dirs).or_else(|| Some(PathBuf::from(first)).filter(|p| p.is_absolute())) else { return None };
     let child = std::process::Command::new(prog).args(&s.command[1..]).stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn();
-    let Ok(mut child) = child else { return false };
+    let Ok(mut child) = child else { return None };
     let (tx, rx) = std::sync::mpsc::channel();
     let mut out = child.stdout.take(); let mut err = child.stderr.take();
     std::thread::spawn(move || { let mut t = String::new(); if let Some(o) = out.as_mut() { let _ = o.read_to_string(&mut t); } if let Some(e) = err.as_mut() { let _ = e.read_to_string(&mut t); } let _ = tx.send(t); });
@@ -290,10 +337,10 @@ fn check_signed_in(s: &SignedIn, dirs: &[PathBuf], wait: Duration) -> bool {
         match child.try_wait() {
             Ok(Some(status)) => {
                 let text = rx.recv_timeout(Duration::from_millis(500)).unwrap_or_default();
-                return status.success() && s.contains.as_ref().is_none_or(|c| text.contains(c.as_str()));
+                return Some(status.success() && s.contains.as_ref().is_none_or(|c| text.contains(c.as_str())));
             }
             Ok(None) if start.elapsed() < wait => std::thread::sleep(Duration::from_millis(20)),
-            _ => { let _ = child.kill(); let _ = child.wait(); return false; }
+            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
         }
     }
 }
@@ -304,11 +351,12 @@ pub fn look(plug: &Plug, dirs: &[PathBuf], procs: &[String]) -> Seen {
     let command = d.commands.iter().find_map(|c| which(c, dirs)).map(|p| p.to_string_lossy().into_owned());
     let app = d.apps.iter().map(|a| a.replace('~', &crate::needs::home().to_string_lossy())).find(|a| Path::new(a).exists());
     let process = d.processes.iter().any(|p| procs.iter().any(|r| r == p));
-    let answering = d.health.as_ref().map(ask_health).unwrap_or_default();
-    let installed = command.is_some() || app.is_some() || process || !answering.is_empty();
+    let (answering, busy) = d.health.as_ref().map(ask_health).unwrap_or_default();
+    let installed = command.is_some() || app.is_some() || process || !answering.is_empty() || !busy.is_empty();
     // Sign-in commands can be slow to start (a big program); they get three seconds, the rest one.
-    let signed_in = match (&plug.signed_in, installed) { (Some(s), true) => Some(check_signed_in(s, dirs, Duration::from_secs(3))), _ => None };
-    Seen { command, app, process, answering, signed_in }
+    let signed_in = match (&plug.signed_in, installed) { (Some(s), true) => check_signed_in(s, dirs, Duration::from_secs(8)), _ => None };
+    let busy_on_for = busy.iter().filter_map(|g| Some((g.folder.clone()?, age_of_port(*g.ports.first()?)?))).collect();
+    Seen { command, app, process, answering, busy, busy_on_for, signed_in }
 }
 
 /// Every plug at once; one line per AI found, in plug order.
@@ -375,7 +423,16 @@ pub fn headline(n: usize) -> String {
 }
 
 /// The details line for one AI, with where it lives: "Claude Code: signed in (~/.local/bin/claude)".
-pub fn line(f: &Found) -> String { format!("{}: {}", f.name, f.why) }
+/// With `OPENRAPPTER_HIDE_PATHS=1` (for pictures and screen shares) the folder part is left out.
+pub fn line(f: &Found) -> String { line_on(f, std::env::var("OPENRAPPTER_HIDE_PATHS").map(|v| v == "1").unwrap_or(false)) }
+
+pub fn line_on(f: &Found, hide: bool) -> String {
+    if !hide { return format!("{}: {}", f.name, f.why); }
+    let mut why = f.why.clone();
+    if let Some(i) = why.find(", from ") { why.truncate(i); }
+    if why.ends_with(')') { if let Some(i) = why.rfind(" (") { why.truncate(i); } }
+    format!("{}: {}", f.name, why)
+}
 
 /// The card's lines: one per kind, each state said once, no paths or numbers of ports.
 /// "Claude Code: ready", "5 Brainstems, all answering", "3 Brainstems: 2 ready, 1 not signed in".
@@ -410,9 +467,16 @@ pub fn record_words(found: &[Found], plugs: &[Plug]) -> (String, Vec<String>) {
     (text, kinds.into_iter().map(|(n, _)| n).collect())
 }
 
-/// One Record line per Find run.
+/// A look is worth a Record line only when it found something different from the last look in the past day.
+/// (Every look used to write a line, and the Record became one sentence repeated.)
+pub fn worth_recording(last: Option<&str>, text: &str) -> bool { last != Some(text) }
+
+/// One Record line per Find run that found something new.
 pub fn record_run(found: &[Found], plugs: &[Plug]) {
     let (text, refs) = record_words(found, plugs);
+    let past = crate::record::read_since(&crate::record::default_home(), 86400.0);
+    let last = past.events.iter().rev().find(|e| e.kind == "find").map(|e| e.what.as_str());
+    if !worth_recording(last, &text) { return; }
     crate::record::log(crate::record::Event::new("openrappter", "find", &text).refs(&refs));
 }
 
@@ -428,6 +492,8 @@ pub fn cli(args: &[String]) -> Option<i32> {
     } else {
         println!("{}", headline(found.len()));
         for l in summary(&found, &plugs) { println!("  {l}"); }
+        if let Some(l) = crate::accounts::summary(&crate::accounts::look(&crate::needs::home(), &crate::record::default_home())) { println!("  {l}"); }
+        for l in crate::doing::find_lines(&crate::record::default_home(), crate::jobs::now()) { println!("  {l}"); }
         if args.iter().any(|a| a == "--details") { println!("Details:"); for f in &found { for l in detail_lines(f) { println!("  {l}"); } } }
         for s in &skipped { eprintln!("Skipped a plug file that didn't read: {s}"); }
     }

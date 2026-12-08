@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.3.0
+
+- It tells you what your AIs are doing, out loud if you want: a short spoken line when an AI starts or finishes something, using your computer's own voice. Off until you turn it on.
+- Live notes from your Brainstems: what each one did in the last few minutes, as one quiet note.
+- Watch a page: ask it to watch a web page and it tells you only when the words on it change.
+- Tidy names a call helper (like Krisp) that keeps working hard when no microphone is in use. It is never ticked; switching it off waits for your press, and Undo opens it again.
+
 ## 3.2.0
 
 - Find: see every AI on this computer in one list: what it is, where it came from, and whether it is running.
@@ -10,16 +17,12 @@
 
 - The creature is a real menu-bar icon again (it used to float under the notch and could sit on a window's title bar). If your menu bar is full, hold ⌘ and drag it where you want it.
 - Only one copy runs at a time; a second launch says so and quits.
-- Updating works for anyone: `openrappter --update` uses plain downloads (no extra tools or sign-in) and never offers an older version.
 
 ## 3.1.0
 
+- On a Mac with a notch, the creature sits in its own small window just under the notch, so a full menu bar can't hide it.
 - Open the rappter: one screen, one button. It asks once for the microphone, screen recording and accessibility, and says what each lets it do. After that it never asks again; if macOS takes one away, you get exactly one card to fix it.
 - Launch pictures in docs/launch, showing only the creature's own windows.
-
-## 3.0.1
-
-- Windows: the needs box looks again only when a card really changed (it used to re-read every card when Windows moved the folder time on its own).
 
 ## 3.0.0 (relaunch)
 

@@ -129,3 +129,29 @@ fn undo_is_one_command_either_way() {
     assert_eq!(undo_command("jobs:undo:7"), "openrappter --card jobs:undo:7");
     assert_eq!(undo_command("openrappter --tidy --undo copy-7997"), "openrappter --tidy --undo copy-7997");
 }
+
+#[test]
+fn a_copy_with_its_own_home_keeps_its_own_record() {
+    let d = std::env::temp_dir().join(format!("or-home-{}", std::process::id()));
+    unsafe { std::env::set_var("OPENRAPPTER_HOME", &d); }
+    assert_eq!(openrappter::record::default_home(), d);
+    unsafe { std::env::remove_var("OPENRAPPTER_HOME"); }
+    assert!(openrappter::record::default_home().ends_with(".openrappter"));
+}
+
+#[test]
+fn csv_is_one_quoted_row_per_event_and_query_makes_a_table() {
+    let home = std::env::temp_dir().join(format!("or-q-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut e = Event::new("you", "tidy", "Switched off \"a, b\"");
+    e.refs = vec!["x".into(), "y".into()];
+    log_in(&home, &e).unwrap();
+    let c = csv(&read_since(&home, 86400.0));
+    let rows: Vec<&str> = c.lines().collect();
+    assert_eq!(rows[0], "time,who,kind,what,undo,refs");
+    assert_eq!(rows.len(), 2);
+    assert!(rows[1].contains("\"Switched off \"\"a, b\"\"\"") && rows[1].ends_with("\"x; y\""));
+    let said = query(&home, false);
+    assert!(said.contains("1 rows"), "{said}");
+    assert!(home.join("query").join("record.csv").exists());
+}

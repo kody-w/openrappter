@@ -66,6 +66,7 @@ def dig(o, path):
 
 def plain(ans):
     if not isinstance(ans, dict): return str(ans)
+    if ans.get("status") == "error": return "couldn't: " + str(ans.get("error") or ans.get("message") or "it failed")
     out = []
     for k, v in ans.items():
         if k in ("status", "note", "delimiter", "matched_on", "profile", "issues") or k.endswith("_count"): continue
@@ -106,9 +107,13 @@ def replay(d, ws, path):
         out = agent.perform(**kw)
         try: ans = json.loads(out) if isinstance(out, str) else out
         except Exception: ans = out
-        done.append(dict(kw, _ans=ans))
+        done.append(dict(kw, _ans=ans, _agent=agent.__class__.__name__, _ok=not (isinstance(ans, dict) and ans.get("status") == "error")))
         lines.append(f"- {asks[i] if i < len(asks) else call['name']}: {plain(ans)}")
-    return lines, used_sample, len(steps)
+    # The check (paper part 4): the same agents ran, in the same order, as in the saved chat, and none failed.
+    want = [t["agent_calls"][0]["name"] for t in steps]; ran = [x["_agent"] for x in done]
+    same = ran == want and all(x["_ok"] for x in done)
+    lines.append(f"The same {len(steps)} steps ran as in the saved chat." if same else "A step did not run as saved, so look again before trusting this.")
+    return lines, used_sample, sum(1 for x, w in zip(done, want) if x["_agent"] == w and x["_ok"])
 
 
 def main(root, said):
@@ -122,7 +127,7 @@ def main(root, said):
     _, d, mf, ws = found[0]
     lines, sample, n = replay(d, ws, path)
     head = f"{mf['name']} on " + ("its sample file (give me yours to use your own)" if sample else Path(path).name) + ":"
-    return {"text": "\n".join([head] + lines + ["", SIGN_IN]), "app": mf["name"], "ran": n, "of": n}
+    return {"text": "\n".join([head] + lines + ["", SIGN_IN]), "app": mf["name"], "ran": n, "of": len([t for t in ws["turns"] if t.get("agent_calls")])}
 
 
 if __name__ == "__main__":

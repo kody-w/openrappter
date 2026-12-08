@@ -10,4 +10,5 @@ Started 2026-12-07 night. Asked: "hill climb all night on the rust openrappter t
 ## Passes
 pass 0 · --say goes through naming and remembering; saved facts beat older memory · color ask 2/4 → 5/5, tests 216/0 · commits 2cc87e61, 82bd28a5
 
+pass 1 · "remember that" / "forget that" with nothing after asks what, instead of going to the mind (which answered "My name is Fern") · suite 13/14 → 14/14, tests 216 → 217/0 · ask-suite + new test
 ## For Kody

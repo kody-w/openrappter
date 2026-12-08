@@ -77,6 +77,9 @@ pub fn from_words(book: &FactBook, words: &str) -> Option<String> {
     let w = words.trim();
     let low = w.to_lowercase();
     let rest = |p: &str| w[p.len()..].trim().trim_end_matches(['.', '!']).trim().to_string();
+    let bare = low.trim_end_matches(['.', '!', '?', ' ']);
+    if bare == "remember that" { return Some("Tell me what to remember, like \"remember that my boat is called Blue Heron\".".into()); }
+    if bare == "forget that" { return Some("Tell me what to forget, like \"forget that my boat is called Blue Heron\".".into()); }
     if low.starts_with("remember that ") {
         let f = rest("remember that ");
         return Some(if book.add(&f) { "I'll remember that.".into() } else { "I couldn't write that down.".into() });
@@ -85,4 +88,19 @@ pub fn from_words(book: &FactBook, words: &str) -> Option<String> {
         return Some(match book.forget(&rest("forget that ")) { 0 => "I didn't have that written down.".into(), 1 => "Forgotten.".into(), n => format!("Forgotten: {n} things.") });
     }
     None
+}
+
+#[cfg(test)]
+mod bare_words {
+    use super::*;
+    #[test]
+    fn remember_or_forget_with_nothing_asks_what_and_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("fb-bare-{}", std::process::id()));
+        let book = FactBook::new("m", &dir);
+        assert!(from_words(&book, "remember that").unwrap().starts_with("Tell me what to remember"));
+        assert!(from_words(&book, "Remember that.").unwrap().starts_with("Tell me what to remember"));
+        assert!(from_words(&book, "forget that").unwrap().starts_with("Tell me what to forget"));
+        assert!(book.facts().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

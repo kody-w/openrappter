@@ -63,6 +63,6 @@ OUT=$(say "Your name is \"Fern\"!"); record "naming with quotes" $(echo "$OUT" |
 # 13 empty say gives a plain message, not a crash
 OUT=$("$BIN" --say 2>&1); record "say with no words" $(! echo "$OUT" | grep -q panicked && [ -n "$OUT" ] && echo 1 || echo 0) "$OUT"
 # 14 remember with no fact: plain answer
-OUT=$(say "remember that"); record "remember nothing" $(! echo "$OUT" | grep -q panicked && [ -n "$OUT" ] && ! grep -qx "that" "$BOOK" 2>/dev/null && echo 1 || echo 0) "$OUT"
+OUT=$(say "remember that"); record "remember nothing" $(echo "$OUT" | grep -q "Tell me what to remember" && echo 1 || echo 0) "$OUT"
 
 echo "SCORE $PASS of $TOTAL"

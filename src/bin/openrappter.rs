@@ -147,6 +147,21 @@ fn uninstall() -> bool {
     true
 }
 
+/// `--unlock-check`: check access now (base pack and every layer repo it names) and say what is on.
+#[cfg(target_os = "macos")]
+fn unlock_check() -> bool {
+    if !std::env::args().any(|a| a == "--unlock-check") { return false; }
+    use openrappter::premium as p;
+    let home = p::PaidHome::of_this_device();
+    let o = p::refresh(&p::Curl, &home, &p::Keychain, openrappter::jobs::now());
+    println!("{}", p::words(&o).1);
+    let on: Vec<String> = openrappter::layers::found(&openrappter::needs::home().join(".openrappter")).iter().map(|l| l.name.clone()).collect();
+    println!("layers on: {}", if on.is_empty() { "none".to_string() } else { on.join(", ") });
+    true
+}
+#[cfg(not(target_os = "macos"))]
+fn unlock_check() -> bool { false }
+
 /// `--say '<words>'`: one real talk to this computer's Brainstem from the command line, saved with the other talks.
 /// Tries `OPENRAPPTER_MIND`, then the creature's own Brainstem on :18790. Exit 1 if no Brainstem answers.
 fn say() -> bool {
@@ -172,6 +187,7 @@ fn say() -> bool {
 fn main() {
     quiet_when_cut_short();
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if unlock_check() { return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
     if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }
@@ -231,6 +247,7 @@ mod mac;
 #[cfg(windows)]
 fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if unlock_check() { return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
     if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }

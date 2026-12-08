@@ -1,3 +1,14 @@
+**OpenRappter 3.5.0.** Brings its own mind.
+
+**New**
+- **Nothing else to install.** Python and the Brainstem now come inside the Mac app, and it starts its own mind when none is running. No internet needed to start.
+- **Steadier.** It no longer gives up on a slow Brainstem.
+- **Store apps play inside it.** No separate player app.
+- **Layers.** Extra abilities can sit on top and come off again, leaving OpenRappter exactly as it was. People given access get theirs with the same "Unlock more" sign-in.
+- **Apache 2.0.** The name OpenRappter stays ours.
+
+**Get it** Mac: open `OpenRappter-3.5.0.dmg` and drag it to Applications (first time: right-click, Open). Windows: unzip `openrappter-windows-x64.zip` and run `openrappter.exe`.
+
 **OpenRappter 3.4.0.** Your creature gets to know you, and stays quiet until you want it.
 
 **New**

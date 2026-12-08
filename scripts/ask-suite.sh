@@ -72,6 +72,7 @@ mind_ask "knows renamed name" "What is your name? Answer in one short sentence."
 OUT=$(say "Please remember my dog is named Rex."); record "remember without that" $(grep -q "Rex" "$BOOK" 2>/dev/null && echo 1 || echo 0) "$OUT"
 OUT=$(say "forget about my dog"); record "forget without that" $(! grep -q "Rex" "$BOOK" 2>/dev/null && echo "$OUT" | grep -qi "forgotten" && echo 1 || echo 0) "$OUT"
 
+OUT=$("$BIN" --help 2>&1); record "help in plain words" $(! echo "$OUT" | grep -Eq '\bAIs?\b' && echo 1 || echo 0) "$(echo "$OUT" | grep -E '\bAIs?\b')"
 # 17 notebook: read back what it remembers, and fix one in plain words
 say "remember that my favorite color is blue" >/dev/null
 OUT=$(say "What do you remember about me?"); record "notebook read back" $(echo "$OUT" | grep -q -- "- my favorite color is blue" && echo 1 || echo 0) "$OUT"

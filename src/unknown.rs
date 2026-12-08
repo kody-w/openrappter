@@ -33,8 +33,8 @@ const SAY_HOW: &str = "Put what you want to ask after --say, like: openrappter -
 
 pub fn help() -> String {
     ["OpenRappter is a creature on your screen: open the app and ask it in plain words.", "A few things it can also do from here:",
-     "  --find       every AI on this computer", "  --tidy       what is left running, with an Undo", "  --record     what happened",
-     "  --shelf      the skills it keeps", "  --doing      what each AI is doing now", "  --say \"...\"  ask it once, from here", "  --version    which build this is"].join("\n")
+     "  --find       every helper on this computer", "  --tidy       what is left running, with an Undo", "  --record     what happened",
+     "  --shelf      the skills it keeps", "  --doing      what each helper is doing now", "  --say \"...\"  ask it once, from here", "  --version    which build this is"].join("\n")
 }
 
 #[cfg(test)]

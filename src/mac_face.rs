@@ -792,7 +792,14 @@ pub fn run() {
     // The mind named for this run, else this creature's own Brainstem. On the Mac a named mind is the only one tried,
     // so a run can show the creature hungry without stopping any Brainstem.
     let named = std::env::var("OPENRAPPTER_MIND").ok().filter(|s| !s.is_empty());
-    let minds = Brainstems::new(named.map(|m| vec![m]).unwrap_or_else(|| vec!["http://127.0.0.1:18790".to_string()]));
+    let own = named.is_none();
+    let mut minds = Brainstems::new(named.map(|m| vec![m]).unwrap_or_else(|| vec![openrappter::mind::own_mind_url()]));
+    // No Brainstem answering: start the creature's own, from the kernel folder the app carries (with its own Python).
+    if own {
+        if let Some(dir) = openrappter::mind::app_kernel_dir() {
+            minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); }));
+        }
+    }
     // Proof: `OPENRAPPTER_ERRAND="<words>"` gives it one errand to do on its own, the way a person would.
     if let Some(w) = std::env::var("OPENRAPPTER_ERRAND").ok().filter(|s| !s.is_empty()) { let j = openrappter::jobs::JobBox::new(&root).add(&w, None); println!("errand queued: {}", j.id); }
     let creature = Driver::start(Arc::new(minds), needs, root.join("chats"), Arc::new(|| {}));

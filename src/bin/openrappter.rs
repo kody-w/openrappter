@@ -153,7 +153,9 @@ fn say() -> bool {
     let args: Vec<String> = std::env::args().collect();
     let Some(words) = args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1)) else { return false };
     use openrappter::driver::{save_turn, Brainstems, MindLink};
-    let minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect());
+    let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
+    // None answering: start the creature's own from the kernel the app carries, as the Mac face does.
+    if let Some(dir) = openrappter::mind::app_kernel_dir() { minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); })); }
     let home = openrappter::needs::home().join(".openrappter");
     let reply = match openrappter::companion::before_ask(&home, words) {
         openrappter::companion::Turn::Local(said) => Ok(openrappter::creature::MindReply { text: said.clone(), senses: Default::default(), session_id: None, raw: said }),

@@ -284,7 +284,7 @@ impl MindRunner {
         Self {
             child: Arc::new(Mutex::new(None)), candidates, kernel_dir,
             kernel_home: kernel_home.unwrap_or_else(|| home().join(".openrappter").join("kernel")),
-            own_port: 18790, log: Arc::new(|_| {}), service_path: None, command: Arc::new(launchctl), tools_ready: Arc::new(|| true),
+            own_port: env.get("OPENRAPPTER_OWN_PORT").and_then(|p| p.parse().ok()).unwrap_or(18790), log: Arc::new(|_| {}), service_path: None, command: Arc::new(launchctl), tools_ready: Arc::new(|| true),
             no_autostart: env.get("HOME").map(PathBuf::from).unwrap_or_else(home).join(".openrappter").join("no-autostart"),
             automatic_startup_disabled: env.contains_key("OPENRAPPTER_NO_LOGIN_ITEM"),
             make_client: Arc::new(|url, limit| MindClient::with_timeout(url, limit)),
@@ -428,6 +428,11 @@ impl MindRunner {
     pub fn refresh_launcher(&self) -> Result<(), MindError> {
         let mut files = vec![];
         for name in ["kernel.json", "run.sh"] { files.push((name, filed(fs::read(self.kernel_dir.join(name)))?)); }
+        if let Ok(b) = fs::read(self.kernel_dir.join("run-with-system-python.sh")) { files.push(("run-with-system-python.sh", b)); }
+        // The app's own Python and kernel, when it carries them: the launcher is told where they are.
+        let bundle = self.kernel_dir.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" }));
+        let from = if bundle.join("python").join("bin").join("python3").exists() { bundle.to_string_lossy().into_owned() } else { String::new() };
+        files.push(("bundle-from", from.into_bytes()));
         let dst = self.kernel_home.join("launcher");
         filed(fs::create_dir_all(&dst))?;
         for (name, data) in files {
@@ -436,7 +441,7 @@ impl MindRunner {
             write_atomic(&to, &data)?;
         }
         #[cfg(unix)]
-        { use std::os::unix::fs::PermissionsExt; filed(fs::set_permissions(dst.join("run.sh"), fs::Permissions::from_mode(0o755)))?; }
+        { use std::os::unix::fs::PermissionsExt; filed(fs::set_permissions(dst.join("run.sh"), fs::Permissions::from_mode(0o755)))?; let _ = fs::set_permissions(dst.join("run-with-system-python.sh"), fs::Permissions::from_mode(0o755)); }
         Ok(())
     }
 
@@ -471,12 +476,27 @@ pub fn carry_hands(kernel_home: &Path) -> bool {
     })
 }
 
+/// The creature's own Brainstem's address: :18790, or `OPENRAPPTER_OWN_PORT` (for proofs beside a running one).
+pub fn own_mind_url() -> String { format!("http://127.0.0.1:{}", std::env::var("OPENRAPPTER_OWN_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(18790)) }
+
+/// The kernel folder this app carries: `OPENRAPPTER_KERNEL_DIR`, else `Contents/Resources/kernel` beside the program.
+pub fn app_kernel_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("OPENRAPPTER_KERNEL_DIR").map(PathBuf::from) { return d.join("run.sh").exists().then_some(d); }
+    let exe = std::env::current_exe().ok()?;
+    let d = exe.parent()?.parent()?.join("Resources").join("kernel");
+    d.join("run.sh").exists().then_some(d)
+}
+
 /// The one tool a new creature's mind gets beyond the kernel's own and the Shelf: the controller shelf.
 pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include_str!("../agents/controller_shelf_agent.py"));
 
 fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {
+    // Its own log, never the caller's output: a started mind outlives a one-off ask and must not hold its terminal.
+    let logs = kernel_home.join("logs"); let _ = fs::create_dir_all(&logs);
+    let log = fs::OpenOptions::new().create(true).append(true).open(logs.join("kernel.log"))?;
     Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }).arg(run_sh)
-        .env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string()).spawn()
+        .env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())
+        .stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).spawn()
 }
 
 /// The Mac's service keeper. On any other desktop it is not there and this answers -1.

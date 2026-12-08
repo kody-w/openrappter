@@ -74,6 +74,7 @@ pub fn mind_name(url: &str) -> String {
 
 /// Said in plain words to the creature: "remember that ...", "forget that ...". The answer, or None for a normal ask.
 pub fn from_words(book: &FactBook, words: &str) -> Option<String> {
+    if let Some(said) = notebook_words(book, words) { return Some(said); }
     let mut w = words.trim();
     if w.to_lowercase().starts_with("please ") { w = w[7..].trim_start(); }
     // Other ways people say it: "remember my dog is Rex", "remember: ...", "forget about my dog", "forget my dog".
@@ -104,6 +105,57 @@ pub fn from_words(book: &FactBook, words: &str) -> Option<String> {
         return Some(match book.forget(&rest("forget that ")) { 0 => "I didn't have that written down.".into(), 1 => "Forgotten.".into(), n => format!("Forgotten: {n} things.") });
     }
     None
+}
+
+/// The notebook in plain words: "what do you remember about me" reads the book back; "that's wrong, it's green"
+/// fixes the newest fact (or the fact about the same thing: "that's wrong, my favorite color is green").
+fn notebook_words(book: &FactBook, words: &str) -> Option<String> {
+    let low = words.trim().to_lowercase();
+    let bare = low.trim_end_matches(['.', '!', '?', ' ']);
+    const ASKS: [&str; 6] = ["what do you remember about me", "what do you remember", "what do you know about me",
+        "what have you remembered", "what did i tell you to remember", "show me what you remember"];
+    if ASKS.contains(&bare) {
+        let f = book.facts();
+        if f.is_empty() { return Some("Nothing yet. Tell me, like \"remember that my favorite color is green\".".into()); }
+        return Some(format!("Here's what I remember:\n{}\nTo fix one, say \"that's wrong, it's ...\".",
+            f.iter().map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n")));
+    }
+    let fix = ["that's wrong, ", "that's wrong ", "that is wrong, ", "that's not right, "].iter()
+        .find(|p| low.starts_with(*p)).map(|p| words.trim()[p.len()..].trim().trim_end_matches(['.', '!']).trim().to_string())?;
+    if fix.is_empty() { return None; }
+    let mut list = book.facts();
+    let subject = |f: &str| f.to_lowercase().rsplit_once(" is ").map(|(a, _)| a.trim().to_string());
+    let fl = fix.to_lowercase();
+    let value = ["it's ", "it is ", "its "].iter().find(|p| fl.starts_with(*p)).map(|p| fix[p.len()..].trim().to_string());
+    let at = match &value {
+        Some(_) => list.iter().rposition(|f| f.to_lowercase().contains(" is ")),
+        None => { let s = subject(&fix)?; list.iter().rposition(|f| subject(f).as_deref() == Some(s.as_str())) }
+    };
+    let Some(i) = at else {
+        return Some(if list.is_empty() { "I don't have anything written down to fix yet.".into() } else { "I couldn't tell which thing to fix. Say it whole, like \"that's wrong, my favorite color is green\".".into() });
+    };
+    list[i] = match value { Some(v) => { let (a, _) = list[i].rsplit_once(" is ").unwrap_or((&list[i], "")); format!("{a} is {v}") } None => fix };
+    let new = list[i].clone();
+    Some(if book.write(&list) { format!("Fixed. Now I remember: {new}.") } else { "I couldn't write that down.".into() })
+}
+
+#[cfg(test)]
+mod notebook_words_tests {
+    use super::*;
+    #[test]
+    fn read_back_and_fix() {
+        let dir = std::env::temp_dir().join(format!("fb-nb-{}", std::process::id()));
+        let book = FactBook::new("m", &dir);
+        assert!(from_words(&book, "What do you remember about me?").unwrap().starts_with("Nothing yet"));
+        book.add("my favorite color is blue"); book.add("my dog is named Rex");
+        let all = from_words(&book, "what do you remember about me?").unwrap();
+        assert!(all.contains("- my favorite color is blue") && all.contains("- my dog is named Rex"));
+        assert_eq!(from_words(&book, "That's wrong, my favorite color is green.").as_deref(), Some("Fixed. Now I remember: my favorite color is green."));
+        assert_eq!(from_words(&book, "that's wrong, it's Max").as_deref(), Some("Fixed. Now I remember: my dog is Max."));
+        assert_eq!(book.facts(), vec!["my favorite color is green".to_string(), "my dog is Max".to_string()]);
+        assert_eq!(from_words(&book, "no, thanks"), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[cfg(test)]

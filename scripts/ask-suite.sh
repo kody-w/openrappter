@@ -72,4 +72,10 @@ mind_ask "knows renamed name" "What is your name? Answer in one short sentence."
 OUT=$(say "Please remember my dog is named Rex."); record "remember without that" $(grep -q "Rex" "$BOOK" 2>/dev/null && echo 1 || echo 0) "$OUT"
 OUT=$(say "forget about my dog"); record "forget without that" $(! grep -q "Rex" "$BOOK" 2>/dev/null && echo "$OUT" | grep -qi "forgotten" && echo 1 || echo 0) "$OUT"
 
+# 17 notebook: read back what it remembers, and fix one in plain words
+say "remember that my favorite color is blue" >/dev/null
+OUT=$(say "What do you remember about me?"); record "notebook read back" $(echo "$OUT" | grep -q -- "- my favorite color is blue" && echo 1 || echo 0) "$OUT"
+OUT=$(say "That's wrong, it's green."); record "notebook fix" $(grep -q "my favorite color is green" "$BOOK" 2>/dev/null && ! grep -q "color is blue" "$BOOK" && echo 1 || echo 0) "$OUT"
+mind_ask "fix reaches the mind" "What is my favorite color? Answer in one short sentence." "green"
+
 echo "SCORE $PASS of $TOTAL"

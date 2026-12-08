@@ -147,13 +147,30 @@ fn uninstall() -> bool {
     true
 }
 
+/// `--unlock-check`: check access now (base pack and every layer repo it names) and say what is on.
+#[cfg(target_os = "macos")]
+fn unlock_check() -> bool {
+    if !std::env::args().any(|a| a == "--unlock-check") { return false; }
+    use openrappter::premium as p;
+    let home = p::PaidHome::of_this_device();
+    let o = p::refresh(&p::Curl, &home, &p::Keychain, openrappter::jobs::now());
+    println!("{}", p::words(&o).1);
+    let on: Vec<String> = openrappter::layers::found(&openrappter::needs::home().join(".openrappter")).iter().map(|l| l.name.clone()).collect();
+    println!("layers on: {}", if on.is_empty() { "none".to_string() } else { on.join(", ") });
+    true
+}
+#[cfg(not(target_os = "macos"))]
+fn unlock_check() -> bool { false }
+
 /// `--say '<words>'`: one real talk to this computer's Brainstem from the command line, saved with the other talks.
 /// Tries `OPENRAPPTER_MIND`, then the creature's own Brainstem on :18790. Exit 1 if no Brainstem answers.
 fn say() -> bool {
     let args: Vec<String> = std::env::args().collect();
     let Some(words) = args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1)) else { return false };
     use openrappter::driver::{save_turn, Brainstems, MindLink};
-    let minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect());
+    let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
+    // None answering: start the creature's own from the kernel the app carries, as the Mac face does.
+    if let Some(dir) = openrappter::mind::app_kernel_dir() { minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); })); }
     let home = openrappter::needs::home().join(".openrappter");
     let reply = match openrappter::companion::before_ask(&home, words) {
         openrappter::companion::Turn::Local(said) => Ok(openrappter::creature::MindReply { text: said.clone(), senses: Default::default(), session_id: None, raw: said }),
@@ -170,6 +187,7 @@ fn say() -> bool {
 fn main() {
     quiet_when_cut_short();
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if unlock_check() { return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
     if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }
@@ -229,6 +247,7 @@ mod mac;
 #[cfg(windows)]
 fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if unlock_check() { return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
     if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }

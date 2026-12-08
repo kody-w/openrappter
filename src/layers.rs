@@ -1,0 +1,100 @@
+//! Layers: extra abilities that sit on top of OpenRappter and can be taken off again.
+//! OpenRappter itself knows nothing about what a layer does. A layer is a folder with a `layer.json` naming the
+//! moments it joins and the file that answers them; OpenRappter calls that file as a separate program (its own
+//! Python when it carries one), one JSON in, one JSON out, with a time limit. Remove the folder and OpenRappter is
+//! exactly as it was. A layer that fails, is slow or answers nonsense is skipped for that moment, never fatal.
+//!
+//! The moments (this list is the whole contract, versioned by CONTRACT):
+//! - `tick`        once a minute.            in `{home, user_home, hour}`   out `{say: [lines]}`
+//! - `before_ask`  before words go to a mind. in `{home, words}`            out `{words}`
+//! - `after_reply` after a mind answers.      in `{home, words, reply}`     out `{reply}`
+//! - `hungry`      the mind is not signed in. in `{home, words}`            out `{text}`
+//!
+//! Where layers live: `~/.openrappter/layers/<name>/` (your own) and `~/.openrappter/paid-layers/<name>/<version>/`
+//! (each from a private repo you were given access to; see premium::refresh_layers).
+
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// The version of the moments above. A layer names the contract it was built for and is skipped if it differs.
+pub const CONTRACT: u32 = 1;
+pub const MOMENTS: [&str; 4] = ["tick", "before_ask", "after_reply", "hungry"];
+
+#[derive(Clone, Debug)]
+pub struct Layer { pub name: String, pub dir: PathBuf, pub run: PathBuf, pub moments: Vec<String> }
+
+/// Every layer on this computer, in name order. Only ones built for this contract, with a file that exists.
+pub fn found(home: &Path) -> Vec<Layer> {
+    let kids = |p: PathBuf| std::fs::read_dir(p).map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+    // Your own layers, then each paid layer's current version (paid-layers/<name>/current names the version folder).
+    let mut dirs = kids(home.join("layers"));
+    dirs.extend(kids(home.join("paid-layers")).into_iter().filter_map(|l| std::fs::read_to_string(l.join("current")).ok().map(|v| l.join(v.trim()))));
+    let mut out = vec![];
+    for d in dirs {
+        let Some(v) = std::fs::read_to_string(d.join("layer.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { continue };
+        if v["contract"].as_u64() != Some(CONTRACT as u64) { continue; }
+        let Some(run) = v["run"].as_str().filter(|r| !r.contains("..") && !r.starts_with('/')).map(|r| d.join(r)) else { continue };
+        if !run.exists() { continue; }
+        let moments = v["moments"].as_array().map(|a| a.iter().filter_map(|m| m.as_str()).filter(|m| MOMENTS.contains(m)).map(str::to_string).collect()).unwrap_or_default();
+        out.push(Layer { name: v["name"].as_str().unwrap_or("layer").to_string(), dir: d, run, moments });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// The Python a layer runs with: the app's own, else the computer's.
+fn python() -> PathBuf {
+    if let Some(dir) = crate::mind::app_kernel_dir() {
+        let p = dir.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })).join("python").join("bin").join("python3");
+        if p.exists() { return p; }
+    }
+    PathBuf::from("python3")
+}
+
+/// Ask one layer about one moment. None when it is not there for that moment, fails, is late, or answers nonsense.
+pub fn ask(layer: &Layer, moment: &str, input: &Value, limit: Duration) -> Option<Value> {
+    if !layer.moments.iter().any(|m| m == moment) { return None; }
+    let mut child = Command::new(python()).arg("-I").arg(&layer.run).arg(moment).current_dir(&layer.dir)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    child.stdin.take()?.write_all(input.to_string().as_bytes()).ok()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => break,
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if start.elapsed() > limit => { let _ = child.kill(); let _ = child.wait(); return None; }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    let mut out = String::new();
+    child.stdout.take()?.take(1 << 20).read_to_string(&mut out).ok()?;
+    serde_json::from_str::<Value>(out.trim()).ok().filter(Value::is_object)
+}
+
+/// Once a minute: every layer's lines, in layer order.
+pub fn tick(home: &Path, user_home: &Path, hour: u32) -> Vec<String> {
+    let input = json!({"home": home, "user_home": user_home, "hour": hour});
+    found(home).iter().filter_map(|l| ask(l, "tick", &input, Duration::from_secs(10)))
+        .flat_map(|v| v["say"].as_array().cloned().unwrap_or_default()).filter_map(|s| s.as_str().map(str::to_string)).collect()
+}
+
+/// Before words go to a mind: each layer may rewrite them, in turn.
+pub fn before_ask(home: &Path, words: &str) -> String {
+    found(home).iter().fold(words.to_string(), |w, l| ask(l, "before_ask", &json!({"home": home, "words": w}), Duration::from_secs(10))
+        .and_then(|v| v["words"].as_str().map(str::to_string)).unwrap_or(w))
+}
+
+/// After a mind answers: each layer may rewrite the reply, in turn.
+pub fn after_reply(home: &Path, words: &str, reply: &str) -> String {
+    found(home).iter().fold(reply.to_string(), |r, l| ask(l, "after_reply", &json!({"home": home, "words": words, "reply": r}), Duration::from_secs(10))
+        .and_then(|v| v["reply"].as_str().map(str::to_string)).unwrap_or(r))
+}
+
+/// The mind is not signed in: the first layer with an answer gives it.
+pub fn hungry(home: &Path, words: &str) -> Option<String> {
+    found(home).iter().find_map(|l| ask(l, "hungry", &json!({"home": home, "words": words}), Duration::from_secs(30))
+        .and_then(|v| v["text"].as_str().map(str::to_string)))
+}

@@ -306,3 +306,49 @@ fn pack_from_env() {
     }
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// A pack made of any files: (path, text).
+fn pack_of(at: &Path, version: &str, files: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
+    let src = at.join(format!("files-{version}"));
+    for (p, t) in files { let f = src.join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, t).unwrap(); }
+    let zip = at.join(format!("files-{version}.zip"));
+    assert!(std::process::Command::new("zip").arg("-q").arg("-r").arg(&zip).arg(".").current_dir(&src).status().unwrap().success());
+    let z = std::fs::read(&zip).unwrap();
+    let list: Vec<_> = files.iter().map(|(p, t)| serde_json::json!({"path": p, "sha256": sha256_hex(t.as_bytes())})).collect();
+    (z.clone(), serde_json::to_vec(&serde_json::json!({"schema": "openrappter-paid/1", "version": version, "entry": ["python3", "-c", "pass"], "zip_sha256": sha256_hex(&z), "files": list})).unwrap())
+}
+fn serve(net: &FakeNet, repo: &str, access: u16, z: &[u8], m: &[u8]) {
+    let r = format!("https://api.github.com/repos/{repo}");
+    net.on(&r, access, b"{}");
+    net.on(&format!("{r}/releases/latest"), 200, br#"{"assets":[{"id":21,"name":"paid-manifest.json"},{"id":22,"name":"openrappter-paid.zip"}]}"#);
+    net.on(&format!("{r}/releases/assets/21"), 200, m);
+    net.on(&format!("{r}/releases/assets/22"), 200, z);
+}
+
+#[test]
+fn layer_repos_named_by_the_base_pack_follow_each_persons_access() {
+    let t = tmp("layers");
+    let (bz, bm) = pack_of(&t, "1.0.0", &[("layers.json", r#"{"layers":[{"name":"holo","repo":"airaptr/layer-holo"},{"name":"wise","repo":"airaptr/layer-wise"},{"name":"../bad","repo":"x/y"}]}"#)]);
+    let (hz, hm) = pack_of(&t, "2.0.0", &[("layer.json", r#"{"name":"holo","contract":1,"run":"layer.py","moments":["hungry"]}"#), ("layer.py", "print('{}')")]);
+    let net = FakeNet::default();
+    github_with_pack(&net, 200, &bz, &bm);
+    serve(&net, "airaptr/layer-holo", 200, &hz, &hm);
+    net.on("https://api.github.com/repos/airaptr/layer-wise", 404, b"{}");
+    let vault = FakeVault::default(); vault.put("tok_abcdefghijk").unwrap();
+    let home = PaidHome::new(&t.join("paid"));
+    assert!(matches!(refresh(&net, &home, &vault, 1.0), Outcome::Unlocked(_)));
+    assert!(t.join("paid-layers/holo/2.0.0/layer.py").exists(), "the layer they have access to is on");
+    assert!(!t.join("paid-layers/wise/current").exists(), "the one they don't is not");
+    assert!(!t.join("paid-layers/../bad").exists() && !t.join("bad").exists(), "a bad name is never used");
+    assert_eq!(openrappter::layers::found(&t).len(), 1);
+    // Access to the layer repo taken away: that layer comes off, the base stays.
+    net.on("https://api.github.com/repos/airaptr/layer-holo", 404, b"{}");
+    net.routes.borrow_mut().get_mut("https://api.github.com/repos/airaptr/layer-holo").unwrap().remove(0);
+    let o = refresh(&net, &home, &vault, 2.0);
+    let left: Vec<String> = std::fs::read_dir(t.join("paid-layers/holo")).map(|d| d.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+    assert!(openrappter::layers::found(&t).is_empty() && home.current().is_some(), "{o:?} left {left:?}");
+    // Base access gone: everything off, plain OpenRappter.
+    net.routes.borrow_mut().insert(REPO.into(), vec![(404, b"{}".to_vec())]);
+    refresh(&net, &home, &vault, 3.0);
+    assert!(home.current().is_none() && !t.join("paid-layers/holo").exists());
+}

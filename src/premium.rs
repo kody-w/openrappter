@@ -476,23 +476,25 @@ impl Vault for Keychain {
 // ---------------------------------------------------------------------------------------------------------------
 // The whole check: access, then the latest pack.
 
-pub fn check_access(net: &dyn Net, token: &str) -> Access {
-    match net.get(&format!("https://api.github.com/repos/{KEEPER_REPO}"), "application/vnd.github+json", Some(token)) {
+pub fn check_access(net: &dyn Net, token: &str) -> Access { check_access_in(net, token, KEEPER_REPO) }
+pub fn check_access_in(net: &dyn Net, token: &str, repo: &str) -> Access {
+    match net.get(&format!("https://api.github.com/repos/{repo}"), "application/vnd.github+json", Some(token)) {
         Ok((code, _)) => access_from_status(code),
         Err(_) => Access::Unknown,
     }
 }
 
 /// The latest release's manifest and zip, downloaded through the asset API (bytes, not a web page).
-pub fn fetch_latest(net: &dyn Net, token: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let (code, body) = net.get(&format!("https://api.github.com/repos/{KEEPER_REPO}/releases/latest"), "application/vnd.github+json", Some(token))?;
+pub fn fetch_latest(net: &dyn Net, token: &str) -> Result<(Vec<u8>, Vec<u8>), String> { fetch_latest_in(net, token, KEEPER_REPO) }
+pub fn fetch_latest_in(net: &dyn Net, token: &str, repo: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let (code, body) = net.get(&format!("https://api.github.com/repos/{repo}/releases/latest"), "application/vnd.github+json", Some(token))?;
     if code != 200 { return Err(format!("there's no paid pack to download yet ({code})")); }
     let rel: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "the release couldn't be read".to_string())?;
     let id = |name: &str| rel.get("assets").and_then(|a| a.as_array()).and_then(|a| a.iter().find(|x| x.get("name").and_then(|n| n.as_str()) == Some(name)))
         .and_then(|x| x.get("id")).and_then(|i| i.as_u64());
     let (Some(mid), Some(zid)) = (id(PACK_MANIFEST), id(PACK_ZIP)) else { return Err("the release has no paid pack in it".into()) };
     let asset = |i: u64| -> Result<Vec<u8>, String> {
-        let (c, b) = net.get(&format!("https://api.github.com/repos/{KEEPER_REPO}/releases/assets/{i}"), "application/octet-stream", Some(token))?;
+        let (c, b) = net.get(&format!("https://api.github.com/repos/{repo}/releases/assets/{i}"), "application/octet-stream", Some(token))?;
         if c == 200 { Ok(b) } else { Err(format!("the pack couldn't be downloaded ({c})")) }
     };
     Ok((asset(mid)?, asset(zid)?))
@@ -514,6 +516,12 @@ pub enum Outcome {
 
 /// Check access and bring the pack in line with it. Never touches anything outside `home.root`.
 pub fn refresh(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> Outcome {
+    let o = refresh_base(net, home, vault, now);
+    // The layers it names follow it: on with access, off without (and all off when the base pack is gone).
+    if !matches!(o, Outcome::Unchanged(_)) { let _ = refresh_layers(net, home, vault, now); }
+    o
+}
+fn refresh_base(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> Outcome {
     let Some(token) = vault.get() else {
         if home.current().is_some() { stop_pack(); let _ = home.remove_all(); return Outcome::Off; }
         return Outcome::Unchanged("not signed in".into());
@@ -540,6 +548,46 @@ pub fn refresh(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> O
         }
         Access::Unknown => Outcome::Unchanged("GitHub couldn't be reached".into()),
     }
+}
+
+/// Take one paid layer off. Only ever a plainly named folder directly inside `paid-layers`.
+fn remove_layer(root: &Path, name: &str) {
+    if !plain_name(name) || root.file_name().map(|n| n != "paid-layers").unwrap_or(true) { return; }
+    let _ = std::fs::remove_dir_all(root.join(name));
+}
+
+/// Layer repos: the base pack may name more private repos (`layers.json`: {"layers": [{"name", "repo"}]}), each a
+/// layer of its own. A person is given a layer by being given access to its repo; each is checked and kept on its
+/// own (`paid-layers/<name>/`), and taken off when access goes. Returns each layer's name and what happened.
+pub fn refresh_layers(net: &dyn Net, base: &PaidHome, vault: &dyn Vault, now: f64) -> Vec<(String, Outcome)> {
+    let root = base.root.parent().map(|p| p.join("paid-layers")).unwrap_or_else(|| base.root.join("..").join("paid-layers"));
+    let named: Vec<(String, String)> = base.current_dir().and_then(|d| std::fs::read_to_string(d.join("layers.json")).ok())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["layers"].as_array().cloned()).unwrap_or_default().iter()
+        .filter_map(|l| Some((l["name"].as_str()?.to_string(), l["repo"].as_str()?.to_string())))
+        .filter(|(n, r)| plain_name(n) && r.split('/').count() == 2 && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !r.contains(".."))
+        .collect();
+    // Layers no longer named (or base pack gone) are taken off.
+    if let Ok(d) = std::fs::read_dir(&root) {
+        for e in d.filter_map(Result::ok) { let n = e.file_name().to_string_lossy().to_string(); if !named.iter().any(|(x, _)| *x == n) { remove_layer(&root, &n); } }
+    }
+    let Some(token) = vault.get() else { return vec![] };
+    named.into_iter().map(|(name, repo)| {
+        let home = PaidHome::new(&root.join(&name));
+        let out = match check_access_in(net, &token, &repo) {
+            Access::Paid => {
+                let r = fetch_latest_in(net, &token, &repo).and_then(|(m, z)| {
+                    let mv = parse_manifest(&m)?.version;
+                    if home.current().as_deref() == Some(mv.as_str()) && home.current_dir().zip(home.manifest(&mv)).map(|(d, man)| verify_dir(&d, &man).is_ok()).unwrap_or(false) { return Ok(Outcome::Current(mv)); }
+                    install_pack(&home, &z, &m).map(Outcome::Unlocked)
+                });
+                home.mark_checked(now); r.unwrap_or_else(Outcome::Unchanged)
+            }
+            Access::Free | Access::SignedOut => { let had = home.current().is_some(); remove_layer(&root, &name); if had { Outcome::Off } else { Outcome::NoAccess } }
+            Access::Unknown => Outcome::Unchanged("GitHub couldn't be reached".into()),
+        };
+        (name, out)
+    }).collect()
 }
 
 /// Once a day, if this computer was ever unlocked. None when nothing was due.

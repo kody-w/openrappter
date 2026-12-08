@@ -39,6 +39,7 @@ const DETAILS: isize = 56;
 const SWITCH_OFF: isize = 57;
 const UNDO: isize = 58;
 const EXPORT: isize = 59;
+const OPEN_GITHUB: isize = 60;
 const TICK: isize = 200;
 const ITEM_WIDTH: f64 = 44.0;
 const PERCH_W: f64 = 60.0;
@@ -85,7 +86,7 @@ define_class!(
 
     impl Face {
         #[unsafe(method(tick:))]
-        fn tick(&self, _t: &AnyObject) { send_waiting(); look_for_left_running(); with_app(|a| { check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
+        fn tick(&self, _t: &AnyObject) { send_waiting(); look_for_left_running(); paid_recheck(); with_app(|a| { check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
         #[unsafe(method(iconClicked:))]
         fn icon_clicked(&self, _s: &AnyObject) {
             let app = NSApplication::sharedApplication(mtm());
@@ -112,13 +113,16 @@ define_class!(
             if openrappter::checkin::on(&h) { openrappter::checkin::turn_off(&h) } else { openrappter::checkin::turn_on(&h) }
             super::log_line(&format!("morning check-in {} by the owner", if openrappter::checkin::on(&h) { "on" } else { "off" }));
         }
+        #[unsafe(method(unlockMore:))]
+        fn unlock_more(&self, _s: &AnyObject) { with_app(show_unlock); }
         #[unsafe(method(quit:))]
-        fn quit(&self, _s: &AnyObject) { std::process::exit(0); }
+        fn quit(&self, _s: &AnyObject) { openrappter::premium::stop_pack(); std::process::exit(0); }
         #[unsafe(method(pressed:))]
         fn pressed(&self, sender: &NSButton) {
             let tag = sender.tag();
             // The save panel waits for the person, so it runs outside the app's borrow.
             if tag == EXPORT { export_record(); return; }
+            if tag == OPEN_GITHUB { with_app(open_github); return; }
             with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
         }
     }
@@ -128,7 +132,7 @@ define_class!(
     unsafe impl NSWindowDelegate for Face {
         /// A click anywhere else closes the box. A card stays until it is answered.
         #[unsafe(method(windowDidResignKey:))]
-        fn did_resign_key(&self, _n: &NSNotification) { with_app(|a| if a.open && a.proof.ask.is_none() && a.creature.view().need.is_none() { close(a) }); }
+        fn did_resign_key(&self, _n: &NSNotification) { with_app(|a| if a.open && a.proof.ask.is_none() && std::env::var("OPENRAPPTER_FIND_CARD").is_err() && a.creature.view().need.is_none() { close(a) }); }
     }
 );
 
@@ -269,6 +273,12 @@ fn refresh(a: &mut App, focus: bool) {
                 parts.push(button(a, "Done", DONE, true));
                 parts.push(button(a, "Export\u{2026}", EXPORT, false));
             }
+            Some(Sheet::Unlock(title, line, url)) => {
+                parts.push(label(title, 15.0, true, 2));
+                if !line.is_empty() { parts.push(label(line, 13.0, false, 4)); }
+                if url.is_some() { parts.push(button(a, "Open GitHub", OPEN_GITHUB, true)); parts.push(button(a, "Not now", DONE, false)); }
+                else { parts.push(button(a, "Done", DONE, true)); }
+            }
             Some(Sheet::Tidied(items, said)) => {
                 parts.push(label(&said, 15.0, true, 3));
                 parts.push(button(a, "Done", DONE, true));
@@ -390,9 +400,11 @@ enum Sheet {
     Tidied(Vec<openrappter::tidy::Item>, String),
     /// The Record's last 24 hours, in plain words.
     Record(String),
+    /// Unlock more: a headline, one line, and the page "Open GitHub" opens while a code is waiting.
+    Unlock(String, String, Option<String>),
 }
 impl Sheet {
-    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()) } }
+    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()), Sheet::Unlock(t, l, u) => format!("unlock{t}{l}{}", u.is_some()) } }
 }
 
 /// Look at this computer off the main thread, then show what `work` made of it.
@@ -494,13 +506,13 @@ fn undo_tidy(a: &mut App) {
     });
 }
 
-/// Proof: `OPENRAPPTER_FIND_CARD=1` (or `details`, or `tidy`) opens that card once nothing else is showing, as the menu does.
+/// Proof: `OPENRAPPTER_FIND_CARD=1` (or `details`, `tidy`, `record`, `unlock`) opens that card once nothing else is showing, as the menu does.
 fn find_card_proof(a: &mut App) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let which = std::env::var("OPENRAPPTER_FIND_CARD").unwrap_or_default();
     if which.is_empty() || a.perm.is_some() || a.started.elapsed() < Duration::from_secs(2) { return; }
     if !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        if which == "tidy" { show_tidy(a) } else if which == "record" { show_record(a) } else { show_ais(a); if which == "details" { a.details = true; } }
+        if which == "tidy" { show_tidy(a) } else if which == "unlock" { show_unlock(a) } else if which == "record" { show_record(a) } else { show_ais(a); if which == "details" { a.details = true; } }
     }
 }
 
@@ -529,6 +541,9 @@ fn more_menu(a: &mut App) {
         menu.addItem(&it);
     }
     menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm()));
+    let more = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(openrappter::premium::TITLE), Some(sel!(unlockMore:)), &NSString::from_str("")) };
+    unsafe { more.setTarget(Some(&a.face)); }
+    menu.addItem(&more);
     let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Quit OpenRappter"), Some(sel!(quit:)), &NSString::from_str("q")) };
     unsafe { quit.setTarget(Some(&a.face)); }
     menu.addItem(&quit);
@@ -536,6 +551,54 @@ fn more_menu(a: &mut App) {
         Some(item) => item.popUpStatusItemMenu(&menu),
         None => { let _ = menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(&a.dino)); }
     }
+}
+
+/// "Unlock more": sign in with GitHub (a code card with one button), then the paid pack, all off the screen's thread.
+fn show_unlock(a: &mut App) {
+    use openrappter::premium::{self, Step};
+    let slot = Arc::new(std::sync::Mutex::new(Some(Sheet::Unlock(premium::TITLE.into(), "One moment\u{2026}".into(), None))));
+    let fill = slot.clone();
+    std::thread::spawn(move || {
+        let put = |s: Sheet| if let Ok(mut g) = fill.lock() { *g = Some(s); };
+        premium::unlock(&premium::Curl, &premium::Keychain, &premium::PaidHome::of_this_device(), premium::client_id(),
+            &|s| std::thread::sleep(Duration::from_secs(s)),
+            &|step| match step {
+                Step::NotOpen => put(Sheet::Unlock(premium::TITLE.into(), premium::NOT_OPEN_YET.into(), None)),
+                Step::Code(d) => put(Sheet::Unlock(premium::TITLE.into(), premium::code_words(&d), Some(d.verification_uri.clone()))),
+                Step::Done(o) => { super::log_line(&format!("unlock: {}", premium::words(&o).0)); let (t, l) = premium::words(&o); put(Sheet::Unlock(t, l, None)) }
+            });
+    });
+    a.ais = Some(slot); a.details = false; a.open = true; refresh(a, true);
+}
+
+fn open_github(a: &mut App) {
+    if let Some(Some(Sheet::Unlock(_, _, Some(u)))) = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None)) {
+        if u.starts_with("https://github.com/") { open_url(&u); }
+    }
+}
+
+/// At start, the pack (if any) is started; then once an hour, the once-a-day access check. When access is gone the
+/// pack is removed and one card says so. Off the screen's thread; one at a time.
+fn paid_recheck() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = openrappter::jobs::now() as u64;
+    let last = LAST.load(Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < 3600 { return; }
+    LAST.store(now, Ordering::Relaxed);
+    let first = last == 0;
+    std::thread::spawn(move || {
+        use openrappter::premium as p;
+        let home = p::PaidHome::of_this_device();
+        if first && home.current().is_some() { p::start_pack(&home); }
+        if let Some(o) = p::recheck_if_due(&p::Curl, &home, &p::Keychain, openrappter::jobs::now()) {
+            super::log_line(&format!("paid check: {}", p::words(&o).0));
+            if o == p::Outcome::Off {
+                let need = openrappter::needs::Need::new("paid-off", p::OFF, vec![openrappter::needs::NeedOption::new("OK")]);
+                openrappter::needs::NeedsQueue::new(Some(openrappter::record::default_home().join("needs"))).add(&need);
+            }
+        }
+    });
 }
 
 /// "Name me…": the box opens with the start of the line already typed; the person adds the name and presses Return.

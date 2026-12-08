@@ -113,6 +113,12 @@ define_class!(
             if openrappter::checkin::on(&h) { openrappter::checkin::turn_off(&h) } else { openrappter::checkin::turn_on(&h) }
             super::log_line(&format!("morning check-in {} by the owner", if openrappter::checkin::on(&h) { "on" } else { "off" }));
         }
+        #[unsafe(method(summonFromRar:))]
+        fn summon_from_rar(&self, _s: &AnyObject) {
+            let k = openrappter::summon::key(&openrappter::record::default_home());
+            open_url(&openrappter::summon::pair_link(openrappter::summon::port(), &k));
+            open_url(&format!("{}/distros.html", openrappter::summon::RAR));
+        }
         #[unsafe(method(unlockMore:))]
         fn unlock_more(&self, _s: &AnyObject) { with_app(show_unlock); }
         #[unsafe(method(quit:))]
@@ -437,6 +443,8 @@ fn look_for_left_running() {
     if now < LAST.load(Ordering::Relaxed) + 600 { return; }
     LAST.store(now, Ordering::Relaxed);
     std::thread::spawn(|| { let _ = openrappter::doing::look_for_left_running(&openrappter::record::default_home()); });
+    // Summon from RAR: answer "Summon it" from this Mac's browser (loopback, pairing key).
+    std::thread::spawn(|| { let _ = openrappter::summon::serve(openrappter::record::default_home(), openrappter::summon::port()); });
 }
 
 fn send_waiting() {
@@ -544,6 +552,9 @@ fn more_menu(a: &mut App) {
     let more = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(openrappter::premium::TITLE), Some(sel!(unlockMore:)), &NSString::from_str("")) };
     unsafe { more.setTarget(Some(&a.face)); }
     menu.addItem(&more);
+    let summon = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Summon from RAR…"), Some(sel!(summonFromRar:)), &NSString::from_str("")) };
+    unsafe { summon.setTarget(Some(&a.face)); }
+    menu.addItem(&summon);
     let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Quit OpenRappter"), Some(sel!(quit:)), &NSString::from_str("q")) };
     unsafe { quit.setTarget(Some(&a.face)); }
     menu.addItem(&quit);

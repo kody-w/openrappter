@@ -36,6 +36,19 @@ pub struct Job {
     #[serde(default)] pub turns: Vec<Value>,
 }
 
+/// The step a running job is on, said in plain words ("Using search mail"), from the last helper it called.
+/// None when no job is running or it has not called anything yet.
+pub fn step_line(jobs: &[Job]) -> Option<String> {
+    let j = jobs.iter().filter(|j| j.state == JobState::Working).max_by(|a, b| a.made.total_cmp(&b.made))?;
+    let name = j.turns.iter().rev().find_map(|t| t["called"].as_str())?;
+    let mut w = String::new();
+    for (i, c) in name.trim_end_matches("Agent").chars().enumerate() {
+        if c == '_' || c == '-' { w.push(' '); } else if c.is_uppercase() && i > 0 { w.push(' '); w.extend(c.to_lowercase()); } else { w.extend(c.to_lowercase()); }
+    }
+    let w = w.split_whitespace().collect::<Vec<_>>().join(" ");
+    if w.is_empty() { None } else { Some(format!("Using {w}")) }
+}
+
 pub fn now() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

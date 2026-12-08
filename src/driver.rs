@@ -197,7 +197,7 @@ impl Driver {
                         let sp = speaker.lock().unwrap();
                         let waiting = usize::from(p.need.is_some() || p.can_dismiss_line) + sp.waiting() + usize::from(sp.speaking());   // a card, an answer, or replies in line
                         drop(sp);
-                        if let Some(line) = crate::narrate::spoken(&crate::doing::lines(&crate::doing::read(&home, clock), clock)).and_then(|l| narrator.offer(&l, p.posture, waiting, clock)) {
+                        if let Some(line) = crate::jobs::step_line(&crate::jobs::JobBox::new(&home).all()).or_else(|| crate::narrate::spoken(&crate::doing::lines(&crate::doing::read(&home, clock), clock))).and_then(|l| narrator.offer(&l, p.posture, waiting, clock)) {
                             std::thread::spawn(move || { let heard = crate::voice::say_in_time(&home, &line);
                                 let _ = crate::record::log_in(&home, &crate::record::Event::new("openrappter", "voice", &crate::narrate::record_words(&line, &heard))); });
                         }

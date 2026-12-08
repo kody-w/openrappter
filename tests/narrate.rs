@@ -52,3 +52,16 @@ fn only_real_work_is_spoken_and_the_record_keeps_the_truth() {
     assert_eq!(record_words("Codex CLI is working.", &Ok(())), "Said aloud: Codex CLI is working.");
     assert!(record_words("x", &Err("The voice on this computer is not running, so I stayed quiet.".into())).starts_with("Could not say aloud: x (The voice"));
 }
+
+#[test]
+fn a_running_jobs_step_is_said_in_plain_words() {
+    use openrappter::jobs::{step_line, Job, JobState};
+    let mut j: Job = serde_json::from_value(serde_json::json!({"id": "1", "words": "find Ana's mail", "state": "working", "made": 1.0})).unwrap();
+    assert_eq!(step_line(&[j.clone()]), None, "no step yet: silence");
+    j.turns.push(serde_json::json!({"called": "SearchMail", "arguments": {}, "answered": "3 found"}));
+    assert_eq!(step_line(&[j.clone()]).as_deref(), Some("Using search mail"));
+    j.turns.push(serde_json::json!({"called": "calendar_lookup"}));
+    assert_eq!(step_line(&[j.clone()]).as_deref(), Some("Using calendar lookup"));
+    j.state = JobState::Done;
+    assert_eq!(step_line(&[j]), None, "a finished job says nothing");
+}

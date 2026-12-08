@@ -3,6 +3,8 @@ name: release
 on:
   push: { tags: ["v*"] }
 permissions: { contents: write }
+# The unlock app's public client id (not a secret): turns on "Unlock more" in released builds.
+env: { OPENRAPPTER_UNLOCK_CLIENT_ID: "Iv23liEYhY2vKKSSmVKX" }
 jobs:
   mac:
     runs-on: macos-latest

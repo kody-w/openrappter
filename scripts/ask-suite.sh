@@ -67,5 +67,8 @@ OUT=$(say "remember that"); record "remember nothing" $(echo "$OUT" | grep -q "T
 # 15 other ways of naming, then asked of the mind
 OUT=$(say "Please change your name to Juniper."); record "rename phrasing reply" $(echo "$OUT" | grep -q "Juniper" && echo 1 || echo 0) "$OUT"
 mind_ask "knows renamed name" "What is your name? Answer in one short sentence." "Juniper"
+# 16 remember / forget without "that": kept in the book a person can edit
+OUT=$(say "Please remember my dog is named Rex."); record "remember without that" $(grep -q "Rex" "$BOOK" 2>/dev/null && echo 1 || echo 0) "$OUT"
+OUT=$(say "forget about my dog"); record "forget without that" $(! grep -q "Rex" "$BOOK" 2>/dev/null && echo "$OUT" | grep -qi "forgotten" && echo 1 || echo 0) "$OUT"
 
 echo "SCORE $PASS of $TOTAL"

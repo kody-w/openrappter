@@ -74,7 +74,23 @@ pub fn mind_name(url: &str) -> String {
 
 /// Said in plain words to the creature: "remember that ...", "forget that ...". The answer, or None for a normal ask.
 pub fn from_words(book: &FactBook, words: &str) -> Option<String> {
-    let w = words.trim();
+    let mut w = words.trim();
+    if w.to_lowercase().starts_with("please ") { w = w[7..].trim_start(); }
+    // Other ways people say it: "remember my dog is Rex", "remember: ...", "forget about my dog", "forget my dog".
+    let low0 = w.to_lowercase();
+    let said;
+    let w = if !low0.starts_with("remember that") && !low0.starts_with("forget that") {
+        let swap = [("remember: ", "remember that "), ("remember ", "remember that "), ("don't forget that ", "remember that "),
+                    ("forget about ", "forget that "), ("forget: ", "forget that "), ("forget my ", "forget that my ")];
+        match swap.iter().find(|(from, _)| low0.starts_with(from)) {
+            // Questions and asks to the mind stay asks: "remember when ...?", "remember to ..." are not facts.
+            Some((from, to)) if !w.ends_with('?') && !low0[from.len()..].starts_with("to ") && !low0[from.len()..].starts_with("when ")
+                && !low0[from.len()..].starts_with("what ") && !low0[from.len()..].starts_with("how ") => {
+                said = format!("{to}{}", &w[from.len()..]); said.as_str()
+            }
+            _ => w,
+        }
+    } else { w };
     let low = w.to_lowercase();
     let rest = |p: &str| w[p.len()..].trim().trim_end_matches(['.', '!']).trim().to_string();
     let bare = low.trim_end_matches(['.', '!', '?', ' ']);
@@ -101,6 +117,20 @@ mod bare_words {
         assert!(from_words(&book, "Remember that.").unwrap().starts_with("Tell me what to remember"));
         assert!(from_words(&book, "forget that").unwrap().starts_with("Tell me what to forget"));
         assert!(book.facts().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remember_and_forget_without_that() {
+        let dir = std::env::temp_dir().join(format!("fb-nothat-{}", std::process::id()));
+        let book = FactBook::new("m", &dir);
+        assert_eq!(from_words(&book, "Please remember my dog is named Rex.").as_deref(), Some("I'll remember that."));
+        assert_eq!(book.facts(), vec!["my dog is named Rex".to_string()]);
+        assert_eq!(from_words(&book, "forget about my dog").as_deref(), Some("Forgotten."));
+        assert!(book.facts().is_empty());
+        assert_eq!(from_words(&book, "remember to buy milk"), None);
+        assert_eq!(from_words(&book, "remember when we met?"), None);
+        assert_eq!(from_words(&book, "Do you remember my dog?"), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

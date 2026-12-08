@@ -12,4 +12,5 @@ pass 0 · --say goes through naming and remembering; saved facts beat older memo
 
 pass 1 · "remember that" / "forget that" with nothing after asks what, instead of going to the mind (which answered "My name is Fern") · suite 13/14 → 14/14, tests 216 → 217/0 · ask-suite + new test
 pass 2 · "change your name to X", "please call yourself X", "rename yourself X" now really rename (before, the mind said "My name is Moss now" but the name stayed) · suite 15/16 → 16/16, tests 217 → 218/0 · ask-suite + new test
+pass 3 · "remember my dog is Rex" / "forget about my dog" (no "that") now go in the fact book a person can edit, not only the mind's hidden memory; "remember to ..." and questions still go to the mind · suite 17/18 → 18/18, tests 218 → 219/0 · ask-suite + new test
 ## For Kody

@@ -147,6 +147,16 @@ fn uninstall() -> bool {
     true
 }
 
+/// `--reflex-tick`: one beat of the body, as the app does once a minute; prints what it said.
+fn reflex_tick() -> bool {
+    if !std::env::args().any(|a| a == "--reflex-tick") { return false; }
+    let home = openrappter::needs::home().join(".openrappter"); let _ = std::fs::create_dir_all(&home);
+    let rules = openrappter::reflex::load(&home);
+    let world = openrappter::reflex::look(&openrappter::needs::home(), &rules, openrappter::nightly::local_now().1, 0);
+    for s in openrappter::reflex::tick(&home, &world) { println!("{s}"); }
+    true
+}
+
 /// `--say '<words>'`: one real talk to this computer's Brainstem from the command line, saved with the other talks.
 /// Tries `OPENRAPPTER_MIND`, then the creature's own Brainstem on :18790. Exit 1 if no Brainstem answers.
 fn say() -> bool {
@@ -172,6 +182,7 @@ fn say() -> bool {
 fn main() {
     quiet_when_cut_short();
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if reflex_tick() { return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
     if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }
@@ -231,6 +242,7 @@ mod mac;
 #[cfg(windows)]
 fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if reflex_tick() { return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
     if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }

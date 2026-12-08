@@ -38,7 +38,12 @@ impl MindLink for Brainstems {
     }
     fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
         let Some(a) = self.found.lock().unwrap().clone() else { return Err(CreatureFailure::Unavailable) };
-        let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(message, session, history);
+        // The mind's turn: it hears what the body did since the last one, and may change a habit in its reply.
+        let home = crate::needs::home().join(".openrappter");
+        let told = crate::reflex::hand_to_mind(&home).map(|ctx| format!("{ctx}\n\n{message}"));
+        let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(told.as_deref().unwrap_or(message), session, history)
+            .map(|mut reply| { let (text, changed) = crate::reflex::take_from_mind(&home, &reply.text);
+                reply.text = match changed { Some(c) => format!("{text}\n\n{c}"), None => text }; reply });
         // Not signed in yet: the static creature answers from saved chats instead of a dead end.
         if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) {
             if let Some(text) = crate::mind::static_answer(message) { return Ok(MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text }); }
@@ -93,7 +98,12 @@ fn start_jobs(link: Arc<dyn MindLink>, needs: PathBuf, tx: Sender<CreatureEvent>
         loop {
             if born.elapsed() > Duration::from_secs(3600) { crate::nightly::offer(&home); }
             // The morning check-in, only when the owner turned it on: looked at once a minute.
-            if crate::jobs::now() - checked_in >= 60.0 { checked_in = crate::jobs::now(); crate::checkin::tick(&home); }
+            if crate::jobs::now() - checked_in >= 60.0 { checked_in = crate::jobs::now(); crate::checkin::tick(&home);
+                // The body between model turns: its reflexes, once a minute, with no model. Logged for the next turn.
+                let rules = crate::reflex::load(&home);
+                let world = crate::reflex::look(&crate::needs::home(), &rules, crate::nightly::local_now().1, 0);
+                for said in crate::reflex::tick(&home, &world) { let _ = tx.send(CreatureEvent::Mood(Some((crate::creature::Mood::Proud, said)))); }
+            }
             let busy = |w: &str| { let _ = tx.send(CreatureEvent::Mood(Some((crate::creature::Mood::Busy, w.to_string())))); };
             if crate::nightly::tick(&home, &*link, &busy) { last = Some((crate::creature::Mood::Busy, String::new())); }
             if let Some(job) = boxed.next_queued() {

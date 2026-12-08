@@ -53,7 +53,7 @@ fn the_fact_book_adds_forgets_and_tells_the_mind() {
     assert!(fb.add("My dog is Rex.")); assert!(fb.add("my dog is rex.")); assert!(!fb.add("   "));
     assert_eq!(fb.facts(), ["my dog is rex."], "the same fact is kept once");
     fb.add("I like tea.");
-    assert!(fb.preamble().contains("- I like tea.")); assert!(fb.preamble().contains("trust the check"));
+    assert!(fb.preamble().contains("- I like tea.")); assert!(fb.preamble().contains("these win"));
     assert_eq!(fb.forget("DOG"), 1); assert_eq!(fb.facts(), ["I like tea."]);
     assert_eq!(fb.forget(""), 0);
     for i in 0..(factbook::LIMIT + 5) { fb.add(&format!("fact {i}")); }

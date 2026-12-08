@@ -11,4 +11,5 @@ Started 2026-12-07 night. Asked: "hill climb all night on the rust openrappter t
 pass 0 · --say goes through naming and remembering; saved facts beat older memory · color ask 2/4 → 5/5, tests 216/0 · commits 2cc87e61, 82bd28a5
 
 pass 1 · "remember that" / "forget that" with nothing after asks what, instead of going to the mind (which answered "My name is Fern") · suite 13/14 → 14/14, tests 216 → 217/0 · ask-suite + new test
+pass 2 · "change your name to X", "please call yourself X", "rename yourself X" now really rename (before, the mind said "My name is Moss now" but the name stayed) · suite 15/16 → 16/16, tests 217 → 218/0 · ask-suite + new test
 ## For Kody

@@ -64,5 +64,8 @@ OUT=$(say "Your name is \"Fern\"!"); record "naming with quotes" $(echo "$OUT" |
 OUT=$("$BIN" --say 2>&1); record "say with no words" $(! echo "$OUT" | grep -q panicked && [ -n "$OUT" ] && echo 1 || echo 0) "$OUT"
 # 14 remember with no fact: plain answer
 OUT=$(say "remember that"); record "remember nothing" $(echo "$OUT" | grep -q "Tell me what to remember" && echo 1 || echo 0) "$OUT"
+# 15 other ways of naming, then asked of the mind
+OUT=$(say "Please change your name to Juniper."); record "rename phrasing reply" $(echo "$OUT" | grep -q "Juniper" && echo 1 || echo 0) "$OUT"
+mind_ask "knows renamed name" "What is your name? Answer in one short sentence." "Juniper"
 
 echo "SCORE $PASS of $TOTAL"

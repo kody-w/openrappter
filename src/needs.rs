@@ -58,10 +58,18 @@ impl Need {
         self.source.as_deref() == Some("openrappter") && (self.id == "permission-texts" || self.id.starts_with("creature:permission-"))
     }
     fn is_door(&self) -> bool { self.source.as_deref() == Some("doors") }
+    /// A suggestion nobody is waiting on (a follow-up, a sense, the morning check-in). It never pops open or speaks
+    /// by itself, it goes stale after an hour, and "Later" puts it away for good.
+    pub fn is_quiet(&self) -> bool { QUIET_SOURCES.contains(&self.source.as_deref().unwrap_or("")) }
+    pub fn is_stale(&self, now: f64) -> bool { self.is_quiet() && now - self.created.unwrap_or(0.0) > QUIET_LIFE }
     fn default_option(&self) -> Option<&NeedOption> {
         self.opts.iter().find(|o| o.rec == Some(true)).or(if self.opts.len() == 1 { self.opts.first() } else { None })
     }
 }
+
+/// Where suggestions come from, and how long one lasts (seconds).
+pub const QUIET_SOURCES: [&str; 3] = ["follow-up", "sense", "checkin"];
+pub const QUIET_LIFE: f64 = 3600.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct NeedAnswer {
@@ -198,7 +206,7 @@ impl NeedsQueue {
                 continue;
             }
             if !n.is_door() && !n.is_optional_permission() && older(f, 2 * 86400) { shelve(f); continue; }
-            if self.snoozed.contains(&n.id) { continue; }
+            if self.snoozed.contains(&n.id) || n.is_stale(now()) { continue; }
             found.push(n);
         }
         let here: HashSet<String> = files.iter().map(name).collect();
@@ -235,7 +243,8 @@ impl NeedsQueue {
         }
         let mut open: Vec<Need> = vec![];
         for n in kept {
-            let pick = if n.is_door() || n.is_optional_permission() { None } else { n.default_option().cloned() };
+            // A suggestion is never answered for the person: it goes stale instead.
+            let pick = if n.is_door() || n.is_optional_permission() || n.is_quiet() { None } else { n.default_option().cloned() };
             if let Some(opt) = pick {
                 let c = self.first_seen.get(&n.id).copied().unwrap_or(t);
                 let wait = if n.opts.len() == 1 { 30.0 } else { 600.0 };
@@ -243,8 +252,9 @@ impl NeedsQueue {
             }
             open.push(n);
         }
-        // A door request has a caller waiting: it goes before older notices, then oldest first.
-        open.sort_by(|a, b| b.is_door().cmp(&a.is_door()).then(a.created.unwrap_or(0.0).total_cmp(&b.created.unwrap_or(0.0))));
+        // A door request has a caller waiting: it goes before older notices; someone waiting comes before a
+        // suggestion; then oldest first.
+        open.sort_by(|a, b| b.is_door().cmp(&a.is_door()).then(a.is_quiet().cmp(&b.is_quiet())).then(a.created.unwrap_or(0.0).total_cmp(&b.created.unwrap_or(0.0))));
         self.needs = open;
     }
 
@@ -252,7 +262,9 @@ impl NeedsQueue {
     pub fn answer(&mut self, need: &Need, opt: &NeedOption) { self.seen_stamp = None; self.write(need, opt, None); self.reload(); }
 
     pub fn later(&mut self, need: &Need) {
-self.seen_stamp = None;         self.snoozed.insert(need.id.clone());
+        // A suggestion: gone for good, so a restart does not bring it back.
+        if need.is_quiet() { self.answer(need, &NeedOption::new("Later")); return; }
+        self.seen_stamp = None; self.snoozed.insert(need.id.clone());
         if need.is_optional_permission() {
             let mut saved: Vec<&String> = self.snoozed.iter().filter(|s| *s == "permission-texts" || s.starts_with("creature:permission-")).collect();
             saved.sort();

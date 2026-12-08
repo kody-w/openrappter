@@ -1,3 +1,15 @@
+**OpenRappter 3.5.0.** Alive from the first second, with or without a sign-in.
+
+**New**
+- **Brings its own mind.** Python and the Brainstem now come inside the Mac app. Nothing else to install, and no internet needed to start.
+- **Useful before you sign in.** Say "check my spreadsheet" and it runs a saved example on your own file, with no AI, nothing leaving your computer, and a check that the same steps ran as saved.
+- **Habits between thoughts.** Simple habits run on their own, like noticing new files in Downloads. The next time you talk, it tells you what it noticed, and you can ask for new habits ("remind me to stretch at 5pm"). Undo is one step.
+- **Store apps play inside it.** No separate player app.
+- **Steadier.** It no longer gives up on a slow Brainstem, and it starts its own when none is running.
+- **Apache 2.0.** The name OpenRappter stays ours.
+
+**Get it** Mac: open `OpenRappter-3.5.0.dmg` and drag it to Applications (first time: right-click, Open). Windows: unzip `openrappter-windows-x64.zip` and run `openrappter.exe`.
+
 **OpenRappter 3.4.0.** Your creature gets to know you, and stays quiet until you want it.
 
 **New**

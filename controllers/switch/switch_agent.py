@@ -80,6 +80,10 @@ def pool():
                         "used_up": bool(a.get("used_up"))})
     return out
 
+def signed_in_here(kernel_home):
+    """A Copilot sign-in already in a Brainstem home (its saved token file is there). Only checks that it exists."""
+    return any(os.path.isfile(os.path.join(kernel_home, *p)) for p in (("src", "rapp_brainstem", ".copilot_token"), ("rapp_brainstem", ".copilot_token")))
+
 def askable(a):
     """An account a mind can think with: a Brainstem sign-in home (Copilot) or the helper on this computer (Ollama).
     Other sign-ins (the GitHub CLI, Claude Code) are listed by find but are not asked through a mind."""
@@ -166,7 +170,7 @@ class SwitchAgent(BasicAgent):
                            "setup and check set up the helper on this computer (Ollama) after the person says yes; ask sends an ask and falls back "
                            "to the helper on this computer when the free monthly help runs out.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["which", "pick", "check", "setup", "ask", "accounts", "swap", "stop", "remove"]},
+                "action": {"type": "string", "enum": ["which", "pick", "check", "setup", "ask", "accounts", "swap", "sign_in", "signed_in", "stop", "remove"]},
                 "account": {"type": "string", "description": "ask, swap: an account from 'accounts', like copilot/me."},
                 "companion": {"type": "string", "description": "ask, swap: which companion is talking (its own chat and record)."},
                 "assistant": {"type": "string", "enum": list(NAMES)},
@@ -176,6 +180,28 @@ class SwitchAgent(BasicAgent):
                 "yes": {"type": "string", "description": "setup, remove: the person's own 'yes'. Never fill this in for them."}},
                 "required": []}}
         super().__init__(name=self.name, metadata=self.metadata)
+
+    def _sign_in(self, action):
+        """GitHub Copilot sign-in, the regular Brainstem way: the kernel's own device code. No password is typed for the person."""
+        own = _oh("kernel"); acct = {"id": "copilot/this-computer", "tool": "copilot", "name": "this-computer", "folder": _oh("accounts", "copilot", "this-computer")}
+        os.makedirs(acct["folder"], exist_ok=True)
+        if not os.path.isfile(os.path.join(acct["folder"], "account.json")):
+            json.dump({"tool": "copilot", "name": "this-computer", "kernel_home": own}, open(os.path.join(acct["folder"], "account.json"), "w"), indent=1)
+        m = _mind_for(acct) or start_mind(acct)
+        if not m: return {"ok": False, "line": "I could not start my thinking part to sign you in. Try again in a minute."}
+        def post(path):
+            req = urllib.request.Request(m + path, data=b"{}", headers={"Content-Type": "application/json"})
+            return json.load(urllib.request.urlopen(req, timeout=60))
+        if action == "sign_in":
+            if signed_in_here(own): return {"ok": True, "state": "signed_in", "line": "Your GitHub Copilot sign-in is already here. I use it."}
+            d = post("/login"); code, uri = d.get("user_code"), d.get("verification_uri") or "https://github.com/login/device"
+            if not code: return {"ok": False, "line": "GitHub did not give me a sign-in code. Try again in a minute."}
+            return {"ok": True, "state": "code", "code": code, "link": uri,
+                    "line": "Open %s in your browser. Type the code (the one GitHub asks for) %s there. Then tell me: done." % (uri, code)}
+        r = post("/login/poll"); st = r.get("status")
+        if st == "ok": return {"ok": True, "state": "signed_in", "line": "Your GitHub Copilot sign-in works. I can help with anything now."}
+        if st == "pending": return {"ok": False, "state": "pending", "line": "GitHub has not seen the code yet. Type it at the link, then tell me: done."}
+        return {"ok": False, "state": st or "error", "line": "That sign-in did not finish. Say sign me in to get a new code."}
 
     def perform(self, action="which", assistant="", text="", yes="", **kw):
         od = part("on_device").SetOneUpAgent()
@@ -201,6 +227,8 @@ class SwitchAgent(BasicAgent):
                     os.makedirs(d, exist_ok=True)
                     json.dump({"tool": "ollama", "name": helper, "helper": helper}, open(os.path.join(d, "account.json"), "w"), indent=1)
             return r
+        if action in ("sign_in", "signed_in"):
+            return self._sign_in(action)
         if action == "swap":
             ids = [a["id"] for a in pool() if askable(a)]
             if assistant and not kw.get("account"): kw["account"] = assistant

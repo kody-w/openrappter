@@ -20,6 +20,10 @@ class _Resp:
         if self.status_code >= 400:
             import requests; raise requests.HTTPError("%s" % self.status_code, response=self)
 
+# Small helpers narrate their machinery ("That's the ManageMemory agent responding"). One plain rule, last in line.
+PLAIN = ("Answer the person directly in plain words. Never mention agents, tools, functions, memory systems or JSON. "
+         "If a tool gave you the answer, just say the answer.")
+
 def _wrote_a_call(r):
     try:
         m = (r.json().get("choices") or [{}])[0].get("message") or {}
@@ -43,6 +47,7 @@ def apply(requests_module=None):
             return _Resp(200, {"token": "own-ai", "expires_at": time.time() + 3600, "endpoints": {"api": _ollama() + "/v1"}})
         if u.startswith(_ollama()) and u.endswith("/chat/completions"):
             body = dict(kw.get("json") or {}); body["model"] = helper; body.pop("tool_choice", None)
+            body["messages"] = list(body.get("messages") or []) + [{"role": "system", "content": PLAIN}]
             kw = dict(kw, json=body, headers={"Content-Type": "application/json"})
             kw["timeout"] = (10, 600)
             r = real_post(url, *a, **kw)

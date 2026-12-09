@@ -46,7 +46,7 @@ fn take_pending(home: &Path) -> Option<Value> {
 
 fn says_yes(t: &str) -> bool {
     let w = t.trim().trim_end_matches(['.', '!']).to_lowercase();
-    ["yes", "yes please", "yes, do it", "do it", "keep it", "yes, keep it", "ok", "okay", "sure", "go ahead"].contains(&w.as_str())
+    ["done", "i'm done", "i am done", "signed in", "i signed in", "yes", "yes please", "yes, do it", "do it", "keep it", "yes, keep it", "ok", "okay", "sure", "go ahead"].contains(&w.as_str())
         || w.starts_with("yes,") || w.starts_with("yes ")
 }
 
@@ -57,6 +57,7 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     let l = t.to_lowercase();
     let has = |w: &[&str]| w.iter().any(|x| l.contains(x));
     let after = |key: &str| -> String { l.find(key).map(|i| t[i + key.len()..].trim().trim_start_matches(':').trim().to_string()).unwrap_or_default() };
+    if has(&["sign me in", "sign in to copilot", "sign in with github", "log me in"]) { return Some(("switch", "sign_in", json!({}))); }
     if has(&["fit yourself", "how i use this"]) { return Some(("teach", "first_look", json!({}))); }
     if has(&["is this plain", "check plain words", "check this line"]) {
         let text = t.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
@@ -120,9 +121,20 @@ fn waits(controller: &str, action: &str, args: &Value, r: &Value) -> Option<(&'s
         ("teach", "adapt", "waiting_for_yes") => Some(("teach", "keep", json!({"controller": args["controller"], "yes": "yes"}))),
         ("teach", "first_look", _) if r["uses"].as_array().map(|u| !u.is_empty()).unwrap_or(false) => Some(("teach", "keep", json!({"controller": "tidy", "yes": "yes"}))),
         ("switch", "check", _) if r["ready"].as_bool() == Some(false) && r["fits"].is_string() => Some(("switch", "setup", json!({"yes": "yes", "wait": true}))),
+        ("switch", "sign_in", "code") => Some(("switch", "signed_in", json!({}))),
+        ("switch", "signed_in", "pending") => Some(("switch", "signed_in", json!({}))),
         ("tidy", "tidy", _) => r["offers"].as_array().and_then(|o| o.first()).map(|o| ("tidy", "clear", json!({"what": o["what"], "yes": "yes"}))),
         _ => None,
     }
+}
+
+/// Once, on the first answer of a new install with no Copilot sign-in: offer it, the regular Brainstem's first step.
+pub fn first_offer(home: &Path) -> Option<String> {
+    let mark = home.join("offered-sign-in");
+    if mark.exists() { return None; }
+    let _ = std::fs::create_dir_all(home); let _ = std::fs::write(&mark, "1");
+    let signed = [home.join("kernel/src/rapp_brainstem/.copilot_token"), crate::needs::home().join(".brainstem/src/rapp_brainstem/.copilot_token")].iter().any(|p| p.is_file());
+    (!signed).then(|| "For full help, sign in with your GitHub Copilot: say sign me in. Until then I still tell the time, keep notes and look after this computer.".into())
 }
 
 /// The app's own answer for a built-in ask, or for any ask when the device has an account pool. None: not ours.

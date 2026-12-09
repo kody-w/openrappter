@@ -116,12 +116,30 @@ def signed_in():
             e = (json.load(open(cfg, encoding="utf-8")).get("oauthAccount") or {}).get("emailAddress")
             if e: out.append({"tool": "claude-code", "name": e, "own_folder": os.path.dirname(cfg) if cfg != H(".claude.json") else H(".claude")})
         except (OSError, ValueError): pass
+    for kh, label in ((H(".openrappter", "kernel"), "this-computer"), (H(".brainstem"), "brainstem")):   # Copilot sign-ins in Brainstem homes
+        if any(os.path.isfile(os.path.join(kh, *p)) for p in (("src", "rapp_brainstem", ".copilot_token"), ("rapp_brainstem", ".copilot_token"))):
+            out.append({"tool": "copilot", "name": label, "own_folder": kh, "kernel_home": kh})
+    try:   # an Ollama already here: its small helpers are on-device accounts. Read-only: nothing is downloaded or started.
+        host = "http://" + os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").replace("http://", "")
+        for m in json.load(urllib.request.urlopen(host + "/api/tags", timeout=3)).get("models", []):
+            if (m.get("size") or 0) <= 6e9:
+                out.append({"tool": "ollama", "name": m["name"], "own_folder": "", "helper": m["name"]})
+    except Exception: pass
     pool = H(".openrappter", "accounts")
     for tool in sorted(os.listdir(pool)) if os.path.isdir(pool) else []:
         for name in sorted(os.listdir(os.path.join(pool, tool))):
             if not any(a["tool"] == tool and a["name"] == name for a in out):
                 out.append({"tool": tool, "name": name, "own_folder": os.path.join(pool, tool, name)})
     return out
+
+def plain_account(a):
+    """An account in words a person uses: never a tool's code name."""
+    t, n = a["tool"], a["name"]
+    if t == "github": return "your GitHub account is %s" % n
+    if t == "claude-code": return "your Claude account is %s" % n
+    if t == "copilot": return {"this-computer": "your GitHub Copilot sign-in is ready", "brainstem": "your Brainstem's GitHub Copilot sign-in is ready"}.get(n, "a GitHub Copilot sign-in is ready")
+    if t == "ollama": return "the helper on this computer is %s" % n.replace(":", " ").replace("-", " ")
+    return "%s (%s)" % (n, t)
 
 def take_in_accounts(found):
     """Each sign-in gets a folder in the account pool that points at the tool's own folder. No token is copied."""
@@ -131,7 +149,7 @@ def take_in_accounts(found):
         d = H(".openrappter", "accounts", a["tool"], safe)
         if os.path.isfile(os.path.join(d, "account.json")): continue
         os.makedirs(d, exist_ok=True)
-        json.dump({"tool": a["tool"], "name": a["name"], "own_folder": a["own_folder"], "limit_feed": None},
+        json.dump(dict({"tool": a["tool"], "name": a["name"], "own_folder": a["own_folder"], "limit_feed": None}, **{k: a[k] for k in ("helper", "kernel_home") if a.get(k)}),
                   open(os.path.join(d, "account.json"), "w", encoding="utf-8"), indent=1)
         made.append("%s/%s" % (a["tool"], safe))
     return made
@@ -156,8 +174,8 @@ class FindAgent(BasicAgent):
             return {"ok": True, "found": found, "line": line}
         if action == "accounts":
             acc = signed_in(); made = take_in_accounts(acc)
-            names = ["%s (%s)" % (a["name"], a["tool"]) for a in acc]
-            line = ("I found %d sign-ins already here: %s. You do not need to sign in again." % (len(acc), ", ".join(names[:4])) if acc
+            names = [plain_account(a) for a in acc]
+            line = (("I found %d sign-ins already here. " % len(acc)) + " ".join("%s%s." % (n[0].upper(), n[1:]) for n in names[:5]) + " You do not need to sign in again." if acc
                     else "I found no sign-ins here yet. You can sign in with GitHub when you want more help.")
             return {"ok": True, "accounts": [{k: a[k] for k in ("tool", "name")} for a in acc], "added": made,
                     "needs_sign_in": not acc, "line": line}

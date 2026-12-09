@@ -295,9 +295,18 @@ def adapt(controller, wish="", yes="", use=None, evidence=None, folders=None, li
     with open(os.path.join(home_c(), controller, "chain.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": "adapted", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "wish": wish or use, "evidence": ev,
                             "tried": [{k: x[k] for k in ("why", "base", "wish", "seconds")} for x in tried], "winner": win_v, "margin": margin}) + "\n")
-    line = "I tried %d ways. This one watches %s, and still passes everything it did before. Keep it?" % (len(tried), ", ".join(win["fit"]["watch"]))
+    line = "I tried %d ways. This one watches %s, and still passes everything it did before. Keep it?" % (len(tried), plain_places(win["fit"]["watch"]))
     return {"ok": True, "state": "waiting_for_yes", "winner": win_v, "tried": tried, "margin_seconds": margin, "use": use,
             "line": USES[use]["line"] if evidence else line, "diff": {"fit.json": win["fit"]}}
+
+def plain_places(folders):
+    """Folders in the words a person uses: "your Pictures folder", "your Photos library", never a raw path."""
+    out = []
+    for f in folders:
+        if f.endswith(".photoslibrary"): out.append("your Photos library")
+        elif f.replace("\\", "/").rstrip("/").lower().endswith("onedrive/pictures"): out.append("your OneDrive Pictures")
+        else: out.append("your %s folder" % os.path.basename(f.rstrip("/\\")) if f not in ("~", "~/") else "your home folder")
+    return out[0] if len(out) == 1 else ", ".join(out[:-1]) + " and " + out[-1]
 
 def keep(controller, yes=""):
     vs = _versions(controller); root = os.path.join(home_c(), controller)

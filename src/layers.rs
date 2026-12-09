@@ -62,7 +62,12 @@ pub fn ask(layer: &Layer, moment: &str, input: &Value, limit: Duration) -> Optio
     if !layer.moments.iter().any(|m| m == moment) { return None; }
     let mut child = Command::new(python()).arg("-I").arg(&layer.run).arg(moment).current_dir(&layer.dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    child.stdin.take()?.write_all(input.to_string().as_bytes()).ok()?;
+    // Write and read on threads so a layer that never reads, or answers more than a pipe holds, cannot outlast the limit.
+    let mut stdin = child.stdin.take()?;
+    let body = input.to_string();
+    std::thread::spawn(move || { let _ = stdin.write_all(body.as_bytes()); });
+    let stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || { let mut out = String::new(); stdout.take(1 << 20).read_to_string(&mut out).ok().map(|_| out) });
     let start = Instant::now();
     loop {
         match child.try_wait() {
@@ -72,8 +77,7 @@ pub fn ask(layer: &Layer, moment: &str, input: &Value, limit: Duration) -> Optio
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
         }
     }
-    let mut out = String::new();
-    child.stdout.take()?.take(1 << 20).read_to_string(&mut out).ok()?;
+    let out = reader.join().ok()??;
     serde_json::from_str::<Value>(out.trim()).ok().filter(Value::is_object)
 }
 
@@ -168,4 +172,33 @@ pub fn allow_card(name: &str, want: &[String]) -> crate::needs::Need {
         vec![crate::needs::NeedOption::new("Allow").action(&format!("layer-allow:{name}:{}", want.join(","))), crate::needs::NeedOption::new("Not now")]);
     n.ctx = Some(want.iter().map(|m| format!("\u{2022} {}", plain(m))).collect::<Vec<_>>().join("\n") + "\nIt can't do anything else, and you can take it off any time.");
     n
+}
+
+#[cfg(test)]
+mod pipe_tests {
+    use super::*;
+    fn layer(code: &str) -> (Layer, PathBuf) {
+        let d = std::env::temp_dir().join(format!("orl-pipe-{}-{}", std::process::id(), code.len()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("run.py"), code).unwrap();
+        (Layer { name: "t".into(), dir: d.clone(), run: d.join("run.py"), moments: vec!["tick".into()] }, d)
+    }
+    #[test]
+    fn big_answer_is_not_lost() {
+        let (l, d) = layer("import json,sys\nsys.stdin.read()\nprint(json.dumps({'say':['x'*200000]}))\n");
+        let t = Instant::now();
+        let v = ask(&l, "tick", &json!({}), Duration::from_secs(5));
+        assert!(v.is_some(), "200 KB answer lost");
+        assert!(t.elapsed() < Duration::from_secs(1), "took {:?}", t.elapsed());
+        let _ = std::fs::remove_dir_all(d);
+    }
+    #[test]
+    fn big_input_to_deaf_layer_keeps_limit() {
+        let (l, d) = layer("import time\ntime.sleep(60)\n#deaf\n");
+        let t = Instant::now();
+        let v = ask(&l, "tick", &json!({"w": "y".repeat(300_000)}), Duration::from_secs(1));
+        assert!(v.is_none());
+        assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

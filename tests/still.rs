@@ -120,3 +120,10 @@ fn not_signed_in_the_app_path_names_sign_in_on_a_miss() {
     let on = openrappter::still::answer_as(&h, "who won the game last night", ("1:00 PM", "Monday"), true);
     assert!(!on.contains("Sign me in"), "{on}");
 }
+
+#[test]
+fn habits_folder_rule_unreadable_folder_and_seen_by_habit_hold() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() { return; }
+    let o = std::process::Command::new("python3").args(["-I", "still/habits_check.py"]).output().unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+}

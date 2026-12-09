@@ -16,11 +16,9 @@ fn knock() -> bool {
 
 /// The one log a person can find: `~/.openrappter/logs/openrappter.log`, one plain line per event.
 fn log_line(what: &str) {
-    use std::io::Write;
     let dir = openrappter::needs::home().join(".openrappter").join("logs");
-    let _ = std::fs::create_dir_all(&dir);
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("openrappter.log")) { let _ = writeln!(f, "{secs} {what}"); }
+    openrappter::logcap::append_line(&dir.join("openrappter.log"), &format!("{secs} {what}"), openrappter::logcap::LIMIT);
 }
 
 /// `--logs`: print where the log is (first line), then its last 20 lines.

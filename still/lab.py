@@ -124,7 +124,10 @@ def replay(run_dir, lab, exe):
 
 
 def _fetch(base, rel):
-    if base.startswith("file://"): return Path(base[7:], rel).read_bytes()
+    if base.startswith("file://"):   # file:///a, file://localhost/a, file:///C:/a all become a real path on this computer
+        from urllib.parse import urlparse
+        from urllib.request import url2pathname
+        return Path(url2pathname(urlparse(base).path), rel).read_bytes()
     return urllib.request.urlopen(base.rstrip("/") + "/" + rel + "?t=%d" % time.time(), timeout=60).read()
 
 

@@ -1,0 +1,132 @@
+"""Find: finds every assistant, tool and account on this computer, takes each one in as a controller, and tells every
+assistant it found about your controllers, so a job learned once works in all of them. It reads no secrets: it only
+checks that a sign-in exists. It writes into another app's folder only with the person's yes. Standard library only."""
+import importlib.util, json, os, shutil, subprocess, sys, urllib.request
+try:
+    from agents.basic_agent import BasicAgent
+except ImportError:
+    class BasicAgent:
+        def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata or {}
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+H = lambda *p: os.path.join(os.path.expanduser("~"), *p)
+# kind, name people know, controller name, a command on PATH, folders or apps that show it is here, how to ask it from a script
+KNOWN = [
+    ("assistant", "Copilot", "copilot", "copilot", [H(".openrappter", "kernel", "src", "rapp_brainstem", ".copilot_token"), H(".copilot"), H(".config", "github-copilot")], ["copilot", "-p"]),
+    ("assistant", "Claude", "claude-code", "claude", [H(".claude")], ["claude", "-p"]),
+    ("assistant", "Codex", "codex", "codex", [H(".codex")], ["codex", "exec"]),
+    ("assistant", "Gemini", "gemini", "gemini", [H(".gemini")], ["gemini", "-p"]),
+    ("assistant", "Ollama", "ollama", "ollama", ["/Applications/Ollama.app", H("Applications", "Ollama.app"), H(".ollama")], None),
+    ("assistant", "ChatGPT", "chatgpt", None, ["/Applications/ChatGPT.app"], None),
+    ("assistant", "Cursor", "cursor", "cursor", ["/Applications/Cursor.app"], None),
+    ("tool", "VS Code", "vs-code", "code", ["/Applications/Visual Studio Code.app"], None),
+    ("tool", "git", "git", "git", [], None),
+    ("tool", "Docker", "docker", "docker", ["/Applications/Docker.app"], None),
+    ("account", "GitHub", "github", "gh", [H(".config", "gh", "hosts.yml")], None),
+]
+
+def scan():
+    out = []
+    for kind, label, cname, cmd, paths, ask in KNOWN:
+        how = [p for p in paths if os.path.exists(p)] + ([shutil.which(cmd)] if cmd and shutil.which(cmd) else [])
+        if how: out.append({"kind": kind, "name": label, "controller": cname, "can_ask": bool(ask and cmd and shutil.which(cmd)), "ask": ask})
+    return out
+
+def _shelf():
+    for p in (os.path.join(HERE, "..", "teach", "shelf.py"), os.environ.get("OPENRAPPTER_SHELF", ""), os.path.join(HERE, "..", "..", "agents", "controller_shelf_agent.py")):
+        if p and os.path.isfile(p):
+            s = importlib.util.spec_from_file_location("find_shelf", p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+            m.ROOTS[0] = H(".openrappter", "controllers"); return m, os.path.abspath(p)
+    return None, None
+
+AGENT = '''"""{line}"""
+import json, shutil, subprocess
+try:
+    from agents.basic_agent import BasicAgent
+except ImportError:
+    class BasicAgent:
+        def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata or {{}}
+
+ASK = {ask!r}
+
+class {cls}(BasicAgent):
+    def __init__(self):
+        self.name = {name!r}
+        self.metadata = {{"name": self.name, "description": {line!r},
+            "parameters": {{"type": "object", "properties": {{"action": {{"type": "string", "enum": ["here", "ask"]}}, "text": {{"type": "string"}}}}, "required": []}}}}
+        super().__init__(name=self.name, metadata=self.metadata)
+
+    def perform(self, action="here", text="", **kw):
+        found = bool(shutil.which(ASK[0])) if ASK else True
+        if action == "here" or not ASK:
+            return {{"ok": found, "line": "{label} is on this computer." if found else "{label} is not on this computer now."}}
+        if not found: return {{"ok": False, "line": "{label} is not on this computer now."}}
+        r = subprocess.run(ASK + [text], capture_output=True, text=True, timeout=300)
+        return {{"ok": r.returncode == 0, "answer": r.stdout.strip(), "line": r.stdout.strip()[:400] or "{label} gave no answer."}}
+'''
+
+SKILL = """---
+name: openrappter-controllers
+description: The person's own OpenRappter controllers (jobs they taught once). Use when they ask for a job one of them does.
+---
+List them: python3 "{shelf}" is not run directly. Use this:
+
+python3 -c "import importlib.util as u,json;s=u.spec_from_file_location('s','{shelf}');m=u.module_from_spec(s);s.loader.exec_module(m);print(m.ControllerShelfAgent().perform(action='find',text='JOB IN PLAIN WORDS'))"
+
+Then run one with action='use', tool='NAME', inputs={{...}}. The list lives in {registry}.
+"""
+
+def take_in(found):
+    m, _ = _shelf(); made = []
+    if not m: return made
+    sh = m.ControllerShelfAgent()
+    for f in found:
+        line = ("Asks %s on this computer." if f["can_ask"] else "Says if %s is on this computer.") % f["name"]
+        r = json.loads(sh.perform(action="new", name=f["controller"], line=line))
+        if not r.get("ok"): continue
+        cls = "".join(p.title() for p in f["controller"].split("-")) + "Agent"
+        ask = f["ask"] if f["can_ask"] else None
+        open(os.path.join(r["path"], f["controller"].replace("-", "_") + "_agent.py"), "w", encoding="utf-8").write(
+            AGENT.format(line=line, ask=ask, cls=cls, name=f["controller"], label=f["name"]))
+        json.dump([{"ask": {"action": "here"}, "expect": {"ok": True}}], open(os.path.join(r["path"], "tests.json"), "w"), indent=1)
+        made.append(f["controller"])
+    return made
+
+def register(found):
+    """Tells each assistant where the controllers are. Today that is Claude (a skill file); others read the same registry."""
+    _, shelf = _shelf(); done = []
+    if not shelf: return done
+    if any(f["controller"] == "claude-code" for f in found):
+        d = H(".claude", "skills", "openrappter-controllers"); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8").write(SKILL.format(shelf=shelf, registry=H(".openrappter", "controllers", "registry.json")))
+        done.append("Claude")
+    if any(f["controller"] == "copilot" for f in found): done.append("Copilot")   # this app's own mind: the shelf is already one of its tools
+    return done
+
+class FindAgent(BasicAgent):
+    def __init__(self):
+        self.name = "find"
+        self.metadata = {"name": self.name,
+            "description": "Finds every assistant, tool and account on this computer, like Copilot, Claude, Ollama or GitHub. "
+                           "scan lists them; take_in makes each one a controller; register tells each assistant about your "
+                           "controllers after the person says yes, so a job learned once works in all of them.",
+            "parameters": {"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["scan", "take_in", "register"]},
+                "yes": {"type": "string", "description": "register: the person's own 'yes'. Never fill this in for them."}}, "required": []}}
+        super().__init__(name=self.name, metadata=self.metadata)
+
+    def perform(self, action="scan", yes="", **kw):
+        found = scan(); helpers = [f["name"] for f in found if f["kind"] == "assistant"]
+        if action == "scan":
+            if not helpers: line = "I found no assistants on this computer yet."
+            else: line = "I found %d assistants here: %s." % (len(helpers), ", ".join(helpers[:-1]) + (" and " if len(helpers) > 1 else "") + helpers[-1])
+            return {"ok": True, "found": found, "line": line}
+        if action == "take_in":
+            made = take_in(found)
+            return {"ok": True, "made": made, "line": "I made %d new controllers from what I found." % len(made) if made else "Everything I found is a controller already."}
+        if action == "register":
+            if str(yes).strip().lower() != "yes":
+                return {"ok": False, "state": "needs_yes", "line": "I will add one small file to each assistant's folder. Say yes, and I do it."}
+            done = register(found)
+            return {"ok": True, "told": done, "line": "%s now know about your controllers." % " and ".join(done) if done else "I found no assistant to tell."}
+        return {"ok": False, "line": "Ask me what assistants are on this computer."}

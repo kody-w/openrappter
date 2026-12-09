@@ -8,7 +8,9 @@ fn first_start_makes_the_registry_and_never_overwrites() {
     assert!(controllers_home(&root));
     let reg = root.join("controllers").join("registry.json");
     let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&reg).unwrap()).unwrap();
-    assert_eq!(v["controllers"].as_object().unwrap().keys().collect::<Vec<_>>(), vec!["kaleidoscope"]);
+    let mut names: Vec<_> = v["controllers"].as_object().unwrap().keys().cloned().collect(); names.sort();
+    assert_eq!(names, vec!["ergonomics", "find", "kaleidoscope", "lungs", "memory-watch", "record", "set-one-up", "switch", "teach", "teach-me", "tidy", "usage-left"]);
+    assert_eq!(v["controllers"]["lungs"]["alias_of"], "tidy");
     fs::write(&reg, "{\"controllers\": {\"mine\": {}}}").unwrap();
     assert!(controllers_home(&root));
     assert!(fs::read_to_string(&reg).unwrap().contains("mine"));
@@ -44,4 +46,36 @@ fn every_openrappter_comes_with_the_kaleidoscope() {
     let out = std::process::Command::new("python3").arg(test).env("HOME", &home).env("USERPROFILE", &home).output().expect("python3");
     let _ = fs::remove_dir_all(&home);
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn every_openrappter_comes_with_the_five_built_ins_and_their_tests_pass() {
+    let home = std::env::temp_dir().join(format!("or-ctl-five-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    let oh = home.join(".openrappter");
+    assert!(controllers_home(&oh));
+    let c = oh.join("controllers");
+    assert!(c.join("teach").join("shelf.py").is_file(), "teach carries the app's own shelf");
+    let mut failed = vec![];
+    for name in ["find", "tidy", "record", "switch", "teach"] {
+        let dir = c.join(name);
+        let mut tests: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("test_") && n.ends_with(".py")).collect();
+        tests.sort();
+        assert!(!tests.is_empty(), "{name} has tests");
+        for t in tests {
+            let th = home.join(format!("h-{name}-{t}"));
+            let _ = fs::create_dir_all(&th);
+            let out = std::process::Command::new("python3").arg(&t).current_dir(&dir)
+                .env("HOME", &th).env("USERPROFILE", &th).env("PYTHONDONTWRITEBYTECODE", "1").env_remove("OPENRAPPTER_MIND").output().expect("python3");
+            if !out.status.success() { failed.push(format!("{name}/{t}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))); }
+        }
+    }
+    // the shelf sees all five in the standard shape
+    let shelf = concat!(env!("CARGO_MANIFEST_DIR"), "/agents/controller_shelf_agent.py");
+    let code = format!("import importlib.util as u,json;s=u.spec_from_file_location('s',r'{shelf}');m=u.module_from_spec(s);s.loader.exec_module(m);r=json.loads(m.ControllerShelfAgent().perform(action='shape_check'));print(r);assert r['same_shape']");
+    let out = std::process::Command::new("python3").arg("-c").arg(code).env("HOME", &home).env("USERPROFILE", &home).output().expect("python3");
+    let _ = fs::remove_dir_all(&home);
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

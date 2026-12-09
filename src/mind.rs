@@ -500,6 +500,13 @@ pub fn controllers_home(openrappter_home: &Path) -> bool {
             .and_then(|mut f| f.write_all(b"{\n \"controllers\": {},\n \"schema\": \"rapp-controllers/1\"\n}\n"));
     }
     seed_controller(&dir, "kaleidoscope", "Makes moving kaleidoscope pictures and gets better each time.", crate::seed::KALEIDOSCOPE);
+    for (name, line, files) in crate::seed::BUILT_INS {
+        let mut all: Vec<(&str, &[u8])> = files.to_vec();
+        // teach makes controllers with the very shelf the app carries, so both make them the same way
+        if *name == "teach" { all.push(("shelf.py", CONTROLLER_SHELF.1.as_bytes())); }
+        seed_controller(&dir, name, line, &all);
+    }
+    seed_aliases(&dir, crate::seed::ALIASES);
     reg.is_file()
 }
 
@@ -521,6 +528,23 @@ pub fn seed_controller(dir: &Path, name: &str, line: &str, files: &[(&str, &[u8]
     let Some(cs) = v.get_mut("controllers").and_then(|c| c.as_object_mut()) else { return false };
     if cs.contains_key(name) { return true; }
     cs.insert(name.into(), json!({"line": line, "status": "staging", "public": false, "alias_of": null}));
+    let tmp = reg.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() && fs::rename(&tmp, &reg).is_ok()
+}
+
+/// Older names keep working: each is listed once as an alias of the built-in that keeps its promise now.
+/// A name the registry already has is never changed.
+pub fn seed_aliases(dir: &Path, aliases: &[(&str, &str)]) -> bool {
+    let reg = dir.join("registry.json");
+    let Ok(mut v) = fs::read_to_string(&reg).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else { return false };
+    let Some(cs) = v.get_mut("controllers").and_then(|c| c.as_object_mut()) else { return false };
+    let mut changed = false;
+    for (old, now) in aliases {
+        if cs.contains_key(*old) { continue; }
+        cs.insert((*old).into(), json!({"line": format!("This is now {now}."), "status": "alias", "public": true, "alias_of": now}));
+        changed = true;
+    }
+    if !changed { return true; }
     let tmp = reg.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() && fs::rename(&tmp, &reg).is_ok()
 }

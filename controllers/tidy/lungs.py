@@ -1,0 +1,183 @@
+"""Lungs: says how much room is left on this computer, what fills it, and offers to tidy.
+It never deletes anything without the person's own yes for that one thing. Standard library only."""
+import json, os, shutil, subprocess, sys, tempfile, time
+try:
+    from agents.basic_agent import BasicAgent
+except ImportError:
+    class BasicAgent:
+        def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata or {}
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OFFERS = os.path.join(HERE, "offers.json")
+DAY = 86400
+
+def _home(): return os.path.expanduser("~")
+def _gb(n): return round(n / 1e9, 1)
+def _short(p): return p.replace(_home(), "~", 1) if p.startswith(_home()) else p
+
+def room():
+    d = shutil.disk_usage(_home()); pct = round(100 * d.free / d.total, 1) if d.total else 0
+    line = "You have %s gigabytes free of %s gigabytes." % (_gb(d.free), _gb(d.total))
+    if pct < 10: line += " Your disk is almost full. I can help you tidy it."
+    return {"ok": True, "free_gb": _gb(d.free), "total_gb": _gb(d.total), "free_pct": pct, "line": line}
+
+def size_of(path, stop):
+    """Bytes in a folder, read only. Stops at the time limit and says the count is partial."""
+    total, partial = 0, False
+    for dp, dns, fns in os.walk(path, onerror=lambda e: None):
+        dns[:] = [d for d in dns if not os.path.islink(os.path.join(dp, d))]
+        for f in fns:
+            try: total += os.lstat(os.path.join(dp, f)).st_size
+            except OSError: pass
+        if time.time() > stop: partial = True; break
+    return total, partial
+
+def _age_days(p):
+    try: return int((time.time() - os.path.getmtime(p)) / DAY)
+    except OSError: return None
+
+def fit():
+    """How this computer's owner fits tidy to their work (written by teach after a yes): folders to watch and file kinds."""
+    try: return json.load(open(os.path.join(HERE, "fit.json"), encoding="utf-8"))
+    except (OSError, ValueError): return {}
+
+def kinds_in(folders, exts, stop):
+    """Counts and sizes of files of some kinds, by name ending only. Never opens a file."""
+    n = b = 0; exts = tuple(e.lower() for e in exts)
+    for f in folders:
+        for dp, dns, fns in os.walk(os.path.expanduser(f), onerror=lambda e: None):
+            for x in fns:
+                if x.lower().endswith(exts):
+                    try: b += os.lstat(os.path.join(dp, x)).st_size; n += 1
+                    except OSError: pass
+            if time.time() > stop: return n, b
+    return n, b
+
+def what_fills(limit_seconds=60, top=8):
+    """The biggest folders in the home folder, read only. Nothing is cleared."""
+    r = _what_fills(limit_seconds, top); f = fit()
+    if f.get("watch") and f.get("kinds"):
+        n, b = kinds_in(f["watch"], f["kinds"], time.time() + max(5, limit_seconds / 2))
+        r["watched"] = {"label": f.get("label", "watched"), "folders": f["watch"], "files": n, "gb": _gb(b)}
+        r["line"] += " Your %s files take %s gigabytes in the folders I watch." % (f.get("label", "watched"), _gb(b))
+    return r
+
+def _what_fills(limit_seconds=60, top=8):
+    h = _home(); kids = []
+    for root in (h, os.path.join(h, "Library")):
+        try: kids += [os.path.join(root, c) for c in os.listdir(root) if os.path.isdir(os.path.join(root, c))
+                      and not os.path.islink(os.path.join(root, c)) and os.path.join(root, c) != os.path.join(h, "Library")]
+        except OSError: pass
+    end = time.time() + limit_seconds; each = max(1.0, limit_seconds / max(1, len(kids))); rows = []
+    for k in kids:
+        if time.time() > end: break
+        n, part = size_of(k, min(end, time.time() + each))
+        rows.append({"folder": _short(k), "gb": _gb(n), "bytes": n, "partial": part, "days_since_changed": _age_days(k)})
+    rows.sort(key=lambda r: -r["bytes"]); rows = rows[:top]
+    if rows and rows[0]["bytes"] > 0:
+        names = ", ".join("%s (%s gigabytes)" % (os.path.basename(r["folder"]), r["gb"]) for r in rows[:3])
+        line = "These folders take the most room: %s. I looked only. I cleared nothing." % names
+    else:
+        line = "I found no big folders. I cleared nothing."
+    return {"ok": True, "biggest": rows, "line": line}
+
+def _candidates():
+    """Things that are safe to clear with a yes: the Trash, the app caches, and old files in the temp folder."""
+    h = _home(); out = []
+    for kind, path, words in (("trash", os.path.join(h, ".Trash"), "the Trash"),
+                              ("caches", os.path.join(h, "Library", "Caches"), "the app caches (apps make these again when they need them)")):
+        if os.path.isdir(path): out.append((kind, path, words, 0))
+    out.append(("old-temp", tempfile.gettempdir(), "files in the temp folder that nobody changed in 7 days", 7))
+    return out
+
+def _old_items(path, days):
+    cut = time.time() - days * DAY; items = []
+    try: names = os.listdir(path)
+    except OSError: return items
+    for n in names:
+        p = os.path.join(path, n)
+        try:
+            st = os.lstat(p)
+            if st.st_mtime < cut and (not hasattr(os, "getuid") or st.st_uid == os.getuid()): items.append(p)
+        except OSError: pass
+    return items
+
+def _items(kind, path, days):
+    if kind == "old-temp": return _old_items(path, days)
+    try: return [os.path.join(path, n) for n in os.listdir(path)]
+    except OSError: return []
+
+def tidy(limit_seconds=30):
+    """Offer, never do: lists what could be cleared and how much room each would free."""
+    offers = []; end = time.time() + limit_seconds
+    for kind, path, words, days in _candidates():
+        items = _items(kind, path, days); n = 0
+        for p in items:
+            if time.time() > end: break
+            if os.path.isdir(p) and not os.path.islink(p): n += size_of(p, end)[0]
+            else:
+                try: n += os.lstat(p).st_size
+                except OSError: pass
+        if n >= 1_000_000: offers.append({"what": kind, "words": words, "gb": _gb(n), "bytes": n, "folder": path})
+    json.dump({"at": time.time(), "offers": offers}, open(OFFERS, "w", encoding="utf-8"), indent=1)
+    if not offers:
+        return {"ok": True, "offers": [], "line": "I found nothing safe to clear right now."}
+    total = _gb(sum(o["bytes"] for o in offers))
+    first = offers[0]
+    line = ("I can free about %s gigabytes. The biggest is %s, about %s gigabytes. Say yes to one thing, and I clear only that thing."
+            % (total, first["words"], first["gb"]))
+    return {"ok": True, "offers": offers, "line": line}
+
+def _in_use(path):
+    lsof = shutil.which("lsof")
+    if not lsof or not os.path.isdir(path): return False
+    try: out = subprocess.run([lsof, "+D", path], capture_output=True, text=True, timeout=60).stdout.strip().splitlines()
+    except subprocess.TimeoutExpired: return True
+    return len(out) > 1
+
+def clear(what, yes=""):
+    """Clears ONE offered thing, only with the person's yes. Old offers (over a day) must be looked at again."""
+    if str(yes).strip().lower() != "yes":
+        return {"ok": False, "state": "needs_yes", "line": "Clearing is for good. I need your yes for this one thing first."}
+    try: o = json.load(open(OFFERS, encoding="utf-8"))
+    except (OSError, ValueError): o = {}
+    offer = next((x for x in o.get("offers", []) if x["what"] == what), None)
+    if not offer or time.time() - o.get("at", 0) > DAY:
+        return {"ok": False, "state": "not_offered", "line": "I did not offer that. Ask me to tidy first, then say yes to one thing."}
+    kind = offer["what"]; path = next((p for k, p, w, d in _candidates() if k == kind), None)
+    if not path: return {"ok": False, "state": "not_offered", "line": "That place is not here now. I cleared nothing."}
+    if kind != "old-temp" and _in_use(path):
+        return {"ok": False, "state": "in_use", "line": "An app is using that place now. I left it alone."}
+    before = shutil.disk_usage(_home()).free; gone = 0
+    days = next(d for k, p, w, d in _candidates() if k == kind)
+    for p in _items(kind, path, days):
+        try:
+            if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
+            else: os.remove(p)
+            gone += 1
+        except OSError: pass
+    after = shutil.disk_usage(_home()).free
+    with open(os.path.join(HERE, "chain.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "what": kind, "items": gone}) + "\n")
+    return {"ok": True, "cleared": kind, "items": gone, "free_gb": _gb(after),
+            "line": "I cleared %s. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))}
+
+class LungsAgent(BasicAgent):
+    def __init__(self):
+        self.name = "lungs"
+        self.metadata = {"name": self.name,
+            "description": "Free space on this computer: room says how much is left, what_fills names the biggest folders, "
+                           "tidy offers things that are safe to clear, clear removes one offered thing only after the person says yes.",
+            "parameters": {"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["room", "what_fills", "tidy", "clear"]},
+                "what": {"type": "string", "description": "clear: which offered thing (trash, caches or old-temp)."},
+                "yes": {"type": "string", "description": "clear: the person's own 'yes'. Never fill this in for them."}},
+                "required": []}}
+        super().__init__(name=self.name, metadata=self.metadata)
+
+    def perform(self, action="room", what="", yes="", **kw):
+        if action == "room": return room()
+        if action == "what_fills": return what_fills(int(kw.get("limit_seconds") or 60))
+        if action == "tidy": return tidy(int(kw.get("limit_seconds") or 30))
+        if action == "clear": return clear(what, yes)
+        return {"ok": False, "line": "Ask me for room, what fills the disk, or tidy."}

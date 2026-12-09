@@ -7,289 +7,950 @@
 <style>
 :root{--bg:#0d0d0f;--card:#161618;--ink:#f4f4f5;--muted:#a1a1aa;--accent:#ff8a3d;--warn:#f5c542;--line:#2a2a2e}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;line-height:1.55;font-size:17px}
-main{max-width:860px;margin:0 auto;padding:48px 22px 80px}
-header h1{font-size:40px;margin:0 0 6px;letter-spacing:-.02em}
-header h1 span{color:var(--accent)}
-.sub{color:var(--muted);margin:0 0 24px}
-nav{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 22px;margin-bottom:36px}
-nav ol{margin:0;padding-left:20px;columns:2}
-nav a{color:var(--ink);text-decoration:none}
-nav a:hover{color:var(--accent)}
-h2{font-size:26px;margin:48px 0 12px;border-bottom:1px solid var(--line);padding-bottom:8px}
-h2 .n{color:var(--accent);margin-right:8px}
-.task{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px;margin:18px 0}
-.task h3{margin:0 0 6px;font-size:20px}
-.goal{color:var(--muted);margin:0 0 10px}
-.before{font-size:15px;margin:0 0 10px}
-.before b,.yousee b{color:var(--accent)}
-.task ol{margin:0 0 10px;padding-left:24px}
-.task li{margin:4px 0}
-.yousee{border-left:3px solid var(--accent);padding:6px 12px;margin:10px 0 0;background:#1d1a17;border-radius:0 8px 8px 0}
-kbd,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;background:#232327;border:1px solid var(--line);border-radius:6px;padding:1px 6px}
-.caution{border:1px solid var(--warn);background:#221d0e;border-radius:10px;padding:10px 14px;margin:10px 0}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;line-height:1.5;font-size:16px}
+main{max-width:1240px;margin:0 auto;padding:36px 22px 70px}
+h1{font-size:36px;margin:0 0 4px;letter-spacing:-.02em}
+h1 span,.n{color:var(--accent)}
+.sub{color:var(--muted);margin:0 0 18px;max-width:820px}
+h2{font-size:24px;margin:44px 0 12px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.n{margin-right:8px}
+.trainer{display:grid;grid-template-columns:250px 1fr;gap:20px;align-items:start}
+.tasks{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.tasks h4{margin:10px 6px 4px;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em}
+.tasks button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--ink);font:inherit;font-size:15px;padding:7px 10px;border-radius:8px;cursor:pointer}
+.tasks button:hover{background:#222226}
+.tasks button.on{background:var(--accent);color:#111;font-weight:600}
+.tasks button.done::after{content:" ✓";color:var(--accent)}
+.tasks button.on.done::after{color:#111}
+.head h3{margin:0;font-size:22px}
+.head p{margin:2px 0;color:var(--muted);font-size:15px}
+.head b{color:var(--accent)}
+.stage-wrap{width:100%;aspect-ratio:960/600;position:relative;margin-top:10px}
+#stage{position:absolute;left:0;top:0;width:960px;height:600px;transform-origin:0 0;border-radius:12px;overflow:hidden;border:1px solid var(--line);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#111}
+.caption{display:flex;gap:12px;align-items:center;margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-size:18px}
+.caption .txt{flex:1}
+.caption .txt b{color:var(--accent)}
+.caption.end{border-color:var(--accent);background:#1d1a17}
+.nav button{background:#26262a;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer}
+.nav button.go{background:var(--accent);color:#111;border-color:var(--accent);font-weight:600}
+.keys{color:var(--muted);font-size:13px;margin-top:6px}
+.hotspot{position:absolute;border:3px solid #ff8a3d;border-radius:10px;background:rgba(255,138,61,.16);cursor:pointer;animation:glow 1.3s ease-in-out infinite;z-index:50;padding:0}
+@keyframes glow{0%,100%{box-shadow:0 0 0 0 rgba(255,138,61,.75)}50%{box-shadow:0 0 0 10px rgba(255,138,61,0)}}
+.caution{border:1px solid var(--warn);background:#221d0e;border-radius:10px;padding:10px 14px;margin:10px 0;font-size:15px}
 .caution b{color:var(--warn)}
-table{width:100%;border-collapse:collapse;font-size:15px;margin-top:10px}
-th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
-th{color:var(--accent);font-weight:600}
-dl{margin:0}
-dt{font-weight:600;color:var(--accent);margin-top:12px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid var(--line)}
+th{color:var(--accent)}
+dt{font-weight:600;color:var(--accent);margin-top:10px}
 dd{margin:2px 0 0}
-footer{margin-top:56px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);padding-top:16px}
+footer{margin-top:50px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);padding-top:14px}
+/* ---- the drawn desktops ---- */
+.mac{position:absolute;inset:0;background:radial-gradient(120% 90% at 20% 10%,#5b6fd8 0%,#3b2f7a 45%,#1d1638 100%)}
+.mbar{position:absolute;left:0;right:0;top:0;height:28px;background:rgba(30,30,40,.55);backdrop-filter:blur(8px);color:#fff;font-size:13px;display:flex;align-items:center;padding:0 12px;gap:18px}
+.mbar .r{margin-left:auto;display:flex;gap:16px;align-items:center}
+.notch{position:absolute;left:390px;top:0;width:180px;height:30px;background:#000;border-radius:0 0 14px 14px}
+.cr{display:inline-block;width:22px;height:22px}
+.dock{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);display:flex;gap:10px;padding:8px 12px;background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.3);border-radius:18px}
+.di{width:48px;height:48px;border-radius:12px;display:grid;place-items:center;font-size:11px;color:#fff;font-weight:600}
+.win{position:absolute;background:#f5f5f7;border-radius:10px;box-shadow:0 20px 50px rgba(0,0,0,.45);overflow:hidden}
+.tb{height:30px;background:#e4e4e8;display:flex;align-items:center;padding:0 10px;font-size:13px;color:#333;gap:6px}
+.tb i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.tb .t{flex:1;text-align:center;font-weight:600;margin-right:50px}
+.pop{position:absolute;background:rgba(246,246,248,.97);border-radius:14px;box-shadow:0 18px 40px rgba(0,0,0,.4);padding:16px;font-size:15px;color:#111}
+.pop .line{margin:0 0 12px}
+.pop .ctx{color:#555;font-size:13px;margin:-6px 0 12px}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.btn{padding:6px 14px;border-radius:7px;background:#e3e3e8;font-size:14px;border:1px solid #cfcfd6}
+.btn.rec{background:#2f6fec;color:#fff;border-color:#2f6fec}
+.field{border:1px solid #c9c9d1;border-radius:8px;background:#fff;padding:8px 10px;color:#999;font-size:15px}
+.field.typed{color:#111}
+.menu{position:absolute;background:rgba(240,240,244,.98);border-radius:8px;box-shadow:0 14px 34px rgba(0,0,0,.4);padding:5px;font-size:13.5px;width:230px;color:#111}
+.menu div{padding:4px 10px 4px 24px;border-radius:5px;position:relative}
+.menu .sep{height:1px;background:#ccc;margin:4px 6px;padding:0}
+.menu .chk::before{content:"✓";position:absolute;left:8px}
+.file{display:flex;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #ddd;font-size:14px}
+.file u{color:#0b5bd3;text-decoration:none}
+.icon{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;width:110px;text-align:center}
+.app{width:72px;height:72px;border-radius:18px;background:linear-gradient(160deg,#2a2a2e,#111);display:grid;place-items:center}
+.folder{width:80px;height:64px;border-radius:8px;background:linear-gradient(#7cc2ff,#3d97f0);position:relative}
+.folder::before{content:"";position:absolute;top:-8px;left:6px;width:30px;height:12px;border-radius:4px 4px 0 0;background:#6bb6fb}
+.dialog{position:absolute;left:330px;top:170px;width:300px;background:#ececf0;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.5);padding:18px;text-align:center;font-size:13.5px}
+.winos{position:absolute;inset:0;background:radial-gradient(110% 90% at 70% 30%,#2b7de0 0%,#0f3f8f 55%,#08214d 100%)}
+.taskbar{position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(32,32,36,.92);display:flex;align-items:center;justify-content:center;gap:8px;color:#fff}
+.tbi{width:36px;height:36px;border-radius:6px;display:grid;place-items:center;font-size:11px;font-weight:700}
+.tray{position:absolute;right:10px;top:0;height:48px;display:flex;align-items:center;gap:12px;font-size:12px;text-align:right}
+.wwin{position:absolute;background:#fff;border:1px solid #888;box-shadow:0 18px 44px rgba(0,0,0,.45);font-family:"Segoe UI",sans-serif;font-size:13.5px}
+.wtb{height:32px;background:#f3f3f3;display:flex;align-items:center;padding:0 12px;justify-content:space-between;color:#222}
+.wbox{position:absolute;right:16px;bottom:64px;width:330px;background:#fff;border:1px solid #999;box-shadow:0 12px 30px rgba(0,0,0,.4);font-family:"Segoe UI",sans-serif;padding:14px;font-size:14px}
+.wbtn{border:1px solid #888;background:#f0f0f0;padding:5px 12px;display:inline-block;font-size:13.5px}
+.wbtn.rec{border:2px solid #0067c0}
+.ctxm{position:absolute;background:#f9f9f9;border:1px solid #bbb;box-shadow:0 8px 20px rgba(0,0,0,.3);font-size:13px;width:200px;padding:4px 0}
+.ctxm div{padding:5px 14px}
+.ctxm .sel{background:#dbe9f8}
+.gh{background:#fff;padding:40px;text-align:center;font-size:15px;color:#1f2328}
+.code{display:inline-flex;gap:6px;margin:14px 0}
+.code span{width:30px;height:38px;border:1px solid #d0d7de;border-radius:6px;display:grid;place-items:center;font-size:18px;font-weight:600}
+.ghbtn{display:inline-block;background:#1f883d;color:#fff;padding:7px 18px;border-radius:6px;font-weight:600}
 </style>
 </head>
 <body>
 <main>
-<header>
 <h1>Open<span>Rappter</span> training manual</h1>
-<p class="sub">For version 3.6.6. Each task has a goal, what you need first, numbered steps and the result you see.</p>
-</header>
+<p class="sub">For OpenRappter 3.6.5 and later. Pick a task. Click the glowing place on the screen, or press the Right arrow key, to go to the next step. Press the Left arrow key to go back.</p>
 
-<nav aria-label="Contents"><ol>
-<li><a href="#what">What OpenRappter is</a></li>
-<li><a href="#install">Install</a></li>
-<li><a href="#first">First start and sign in</a></li>
-<li><a href="#daily">Daily tasks</a></li>
-<li><a href="#fix">Fix problems</a></li>
-<li><a href="#remove">Remove OpenRappter</a></li>
-<li><a href="#words">Words used</a></li>
-</ol></nav>
-
-<section id="what">
 <h2><span class="n">1</span>What OpenRappter is</h2>
-<p>OpenRappter is a small creature that lives on your computer. On a Mac, it sits under the notch at the top of the screen. On Windows, it sits by the clock. You ask it questions in plain words. It does small jobs for you and shows the result on a card. It asks you before a new program can use it. It keeps everything it saves in one folder on your computer.</p>
-</section>
+<p>OpenRappter is a small creature that lives on your computer. On a Mac, it sits in the bar at the top of the screen, next to the notch. On Windows, it sits next to the clock. You ask it questions in plain words. It does small jobs for you and shows the result on a card. It asks you before a new helper can use it. It keeps everything it saves in one folder on your computer.</p>
 
-<section id="install">
-<h2><span class="n">2</span>Install</h2>
-
-<div class="task" id="install-mac">
-<h3>Install on a Mac</h3>
-<p class="goal">Goal: put OpenRappter on your Mac.</p>
-<p class="before"><b>Before you start:</b> You need a connection to the internet.</p>
-<ol>
-<li>Open the releases page of OpenRappter on GitHub.</li>
-<li>Download the file <code>openrappter-mac-universal.tar.gz</code>.</li>
-<li>Double-click the file to unpack it.</li>
-<li>Open Terminal and go to the unpacked folder.</li>
-<li>Type <code>./openrappter --version</code> and press Return.</li>
-<li>Type <code>./openrappter</code> and press Return to start it.</li>
-</ol>
-<p class="yousee"><b>You see:</b> The version line, for example "openrappter 3.6.6 (stable)", then the creature under the notch.</p>
+<h2><span class="n">2–4</span>Tasks, step by step</h2>
+<div class="trainer">
+  <div class="tasks" id="tasklist"></div>
+  <div>
+    <div class="head" id="head"></div>
+    <div class="stage-wrap" id="wrap"><div id="stage"></div></div>
+    <div class="caption" id="caption"><div class="txt" id="captxt"></div><div class="nav"><button id="back">Back</button> <button id="next" class="go">Next</button></div></div>
+    <div class="keys">Right arrow: next step. Left arrow: back.</div>
+    <div class="caution" id="caution" hidden></div>
+  </div>
 </div>
 
-<div class="task" id="install-win">
-<h3>Install on Windows</h3>
-<p class="goal">Goal: put OpenRappter on your Windows computer.</p>
-<p class="before"><b>Before you start:</b> You need a connection to the internet.</p>
-<ol>
-<li>Open the releases page of OpenRappter on GitHub.</li>
-<li>Download the file <code>openrappter-windows-x64.zip</code>.</li>
-<li>Right-click the file and select Extract All.</li>
-<li>Open the new folder.</li>
-<li>Double-click <code>openrappter.exe</code>.</li>
-</ol>
-<p class="yousee"><b>You see:</b> The creature by the clock.</p>
-</div>
-</section>
-
-<section id="first">
-<h2><span class="n">3</span>First start and sign in</h2>
-
-<div class="task" id="signin">
-<h3>Sign in</h3>
-<p class="goal">Goal: let the creature think about any question.</p>
-<p class="before"><b>Before you start:</b> You need a GitHub account with Copilot.</p>
-<ol>
-<li>Start OpenRappter.</li>
-<li>Click the creature to open its menu.</li>
-<li>Select Sign me in.</li>
-<li>Read the sign-in code on the card.</li>
-<li>Click Open GitHub.</li>
-<li>Type the code on the GitHub page and approve.</li>
-<li>Go back to the creature.</li>
-</ol>
-<p class="yousee"><b>You see:</b> "You're signed in. I'm ready to help."</p>
-</div>
-
-<div class="task" id="before-signin">
-<h3>Use it before you sign in</h3>
-<p class="goal">Goal: get answers while you are not signed in.</p>
-<p class="before"><b>Before you start:</b> OpenRappter is installed.</p>
-<ol>
-<li>Ask "what time is it".</li>
-<li>Ask "how much free space do I have".</li>
-<li>Answer the question it asks, or say "home".</li>
-</ol>
-<p class="yousee"><b>You see:</b> The time, for example "It's 8:34 AM.", and then your free space.</p>
-</div>
-</section>
-
-<section id="daily">
-<h2><span class="n">4</span>Daily tasks</h2>
-
-<div class="task" id="ask">
-<h3>Ask a question</h3>
-<p class="goal">Goal: get an answer in plain words.</p>
-<p class="before"><b>Before you start:</b> OpenRappter is running.</p>
-<ol>
-<li>Click the creature.</li>
-<li>Type your question in the box.</li>
-<li>Press Return.</li>
-</ol>
-<p>You can also ask once from Terminal. Type <code>openrappter --say "your question"</code>.</p>
-<p class="yousee"><b>You see:</b> The answer under the creature.</p>
-</div>
-
-<div class="task" id="keys">
-<h3>Use the hold-keys</h3>
-<p class="goal">Goal: talk to the creature without the mouse.</p>
-<p class="before"><b>Before you start:</b> You gave OpenRappter access to the microphone.</p>
-<ol>
-<li>Hold Option and Space, then speak your question.</li>
-<li>Release the keys.</li>
-<li>To type your words into the open app, hold Control, Option and Space.</li>
-<li>To ask about the window in front of you, hold Shift, Option and Space.</li>
-</ol>
-<p class="yousee"><b>You see:</b> The creature listens, thinks and then answers.</p>
-</div>
-
-<div class="task" id="cards">
-<h3>Answer a card</h3>
-<p class="goal">Goal: decide what a new program can do.</p>
-<p class="before"><b>Before you start:</b> A card shows under the creature.</p>
-<ol>
-<li>Read the one sentence on the card.</li>
-<li>To allow it this time only, click Allow once.</li>
-<li>To allow it every time, click Always.</li>
-<li>To refuse, click No.</li>
-<li>To decide later, click Not now or Later.</li>
-</ol>
-<p class="yousee"><b>You see:</b> The card goes away. Always means you do not see that card again.</p>
-</div>
-
-<div class="task" id="remember">
-<h3>See, fix and remove what it remembers</h3>
-<p class="goal">Goal: control what the creature knows about you.</p>
-<p class="before"><b>Before you start:</b> OpenRappter is running.</p>
-<ol>
-<li>To add a fact, say "remember that my boat is called Blue Heron".</li>
-<li>To see all facts, say "what do you remember about me".</li>
-<li>To see them in the menu, select What I remember about you.</li>
-<li>To fix the last fact, say "that's wrong, it's Red Heron".</li>
-<li>To remove a fact, say "forget my boat".</li>
-</ol>
-<p class="yousee"><b>You see:</b> "I'll remember that.", then the list, then "Fixed.", then "Forgotten."</p>
-<div class="caution"><b>Caution:</b> "Forget" removes the fact. To get it back, say "remember that" again.</div>
-</div>
-
-<div class="task" id="name">
-<h3>Give the creature a name</h3>
-<p class="goal">Goal: call the creature by a name you choose.</p>
-<p class="before"><b>Before you start:</b> OpenRappter is running.</p>
-<ol>
-<li>Say "call yourself Pip".</li>
-<li>Or open the menu and select Name me.</li>
-</ol>
-<p class="yousee"><b>You see:</b> "I'm Pip now."</p>
-</div>
-
-<div class="task" id="habits">
-<h3>Use habits</h3>
-<p class="goal">Goal: let the creature notice small things for you.</p>
-<p class="before"><b>Before you start:</b> You are signed in.</p>
-<ol>
-<li>Ask for a habit in plain words, for example "tell me when a new file is in Downloads".</li>
-<li>To change a habit, ask in plain words.</li>
-<li>When a habit notices something, click OK or Later on its card.</li>
-</ol>
-<p class="yousee"><b>You see:</b> "New habit:" and the habit. Its cards are quiet and go away after one hour.</p>
-</div>
-
-<div class="task" id="skills">
-<h3>Add and list skills and senses</h3>
-<p class="goal">Goal: teach the creature a new job.</p>
-<p class="before"><b>Before you start:</b> You have a skill file or a GitHub link to one.</p>
-<ol>
-<li>To add from a link, type <code>openrappter --add</code> and the link.</li>
-<li>Or put the skill file in the <code>skills</code> folder inside <code>.openrappter</code>.</li>
-<li>To see your skills, type <code>openrappter --skills</code>.</li>
-<li>To add a sense, put its file in the <code>senses</code> folder inside <code>.openrappter</code>.</li>
-</ol>
-<p class="yousee"><b>You see:</b> The list of skills. With no skills, you see "No skills yet" and how to add one.</p>
-</div>
-
-<div class="task" id="quiet">
-<h3>Keep it quiet</h3>
-<p class="goal">Goal: know how the creature stays out of your way.</p>
-<p class="before"><b>Before you start:</b> Nothing. Quiet is the normal setting.</p>
-<ol>
-<li>Look at the creature to see if it has a suggestion.</li>
-<li>Click the creature to read the suggestion.</li>
-<li>Click Later to keep the suggestion away.</li>
-</ol>
-<p>A suggestion never opens or speaks by itself. An unread suggestion goes away after one hour. If the app uses too much of the computer for one minute, it switches itself off. Open it again to switch it on.</p>
-<p class="yousee"><b>You see:</b> The suggestion is gone until the app starts again.</p>
-</div>
-
-<div class="task" id="checkin">
-<h3>Turn the morning check-in on or off</h3>
-<p class="goal">Goal: get one short card each morning, or stop it.</p>
-<p class="before"><b>Before you start:</b> The check-in is off until you turn it on.</p>
-<ol>
-<li>Open the menu of the creature.</li>
-<li>Select Morning check-in.</li>
-<li>To turn it off, select Morning check-in again.</li>
-<li>Or click Stop these on the morning card.</li>
-</ol>
-<p class="yousee"><b>You see:</b> A check mark next to Morning check-in when it is on. The card comes once a day, between 9 and 12 in the morning.</p>
-</div>
-</section>
-
-<section id="fix">
 <h2><span class="n">5</span>Fix problems</h2>
-<table>
+<table id="problems">
 <tr><th>Problem</th><th>Cause</th><th>Step</th></tr>
-<tr><td>It says "I can't think until you sign in".</td><td>You are not signed in.</td><td>Open the menu and select Sign me in.</td></tr>
-<tr><td>It says "That code expired".</td><td>You waited too long on GitHub.</td><td>Select Sign me in again for a new code.</td></tr>
-<tr><td>It says "You cancelled on GitHub".</td><td>You did not approve on GitHub.</td><td>Select Sign me in and approve.</td></tr>
-<tr><td>It asks "Which folder's disk should I check?"</td><td>It needs one more detail.</td><td>Say "home", or say "stop" to leave the question.</td></tr>
-<tr><td>It says "I didn't have that written down".</td><td>The words do not match a saved fact.</td><td>Say "what do you remember about me" and use the words in the list.</td></tr>
-<tr><td>The creature is gone.</td><td>It used too much of the computer and switched itself off.</td><td>Start OpenRappter again.</td></tr>
-<tr><td>A skill does not show in the list.</td><td>The file is in the wrong folder, or it was changed.</td><td>Put it in the <code>skills</code> folder, or add it again from its link.</td></tr>
+<tr><td>The card says "I can't think yet. Choose Sign me in to feed me."</td><td>You are not signed in.</td><td>Click Sign me in on the card. Then do the task "Sign in".</td></tr>
+<tr><td>The card says "That code expired. Choose Sign me in for a fresh one."</td><td>You waited too long on the GitHub page.</td><td>Click Sign me in again.</td></tr>
+<tr><td>The card says "You cancelled on GitHub. Choose Sign me in to try again."</td><td>You did not approve on the GitHub page.</td><td>Click Sign me in, then approve on GitHub.</td></tr>
+<tr><td>It asks "Which folder's disk should I check?"</td><td>It needs one more detail.</td><td>Type home in the box. To leave the question, type stop.</td></tr>
+<tr><td>It says "I didn't have that written down."</td><td>Your words do not match a saved fact.</td><td>Ask "what do you remember about me". Then use the words from the list.</td></tr>
+<tr><td>The creature is gone from the top bar.</td><td>It used too much of the computer for one minute, so it switched itself off.</td><td>Open OpenRappter again from Applications.</td></tr>
 </table>
-</section>
 
-<section id="remove">
-<h2><span class="n">6</span>Remove OpenRappter</h2>
-<div class="task" id="uninstall">
-<h3>Remove the program and keep your data</h3>
-<p class="goal">Goal: take OpenRappter off this computer.</p>
-<p class="before"><b>Before you start:</b> Close any question you are asking.</p>
-<ol>
-<li>Type <code>openrappter --uninstall</code> and press Return.</li>
-<li>Read the two lines it shows.</li>
-<li>If it names a file to delete, delete that file.</li>
-</ol>
-<p class="yousee"><b>You see:</b> "Kept everything it saved" and the name of the folder it kept.</p>
-<div class="caution"><b>Caution:</b> Your talks, cards, skills and facts stay in the <code>.openrappter</code> folder. If you delete that folder, you lose them.</div>
-</div>
-</section>
-
-<section id="words">
 <h2><span class="n">7</span>Words used</h2>
 <dl>
 <dt>Creature</dt><dd>The small figure on your screen that you ask.</dd>
-<dt>Brainstem</dt><dd>The part on your computer that lets the creature think.</dd>
 <dt>Card</dt><dd>A short message with one sentence and a button for each choice.</dd>
-<dt>Habit</dt><dd>A small rule that notices one thing and tells you quietly.</dd>
-<dt>Skill</dt><dd>A file that teaches the creature one job.</dd>
-<dt>Sense</dt><dd>A file that gives the creature one more thing to notice.</dd>
+<dt>Box</dt><dd>The place under the creature where you type a question.</dd>
+<dt>Helper</dt><dd>A program that does one job for the creature.</dd>
+<dt>Brainstem</dt><dd>The part on your computer that lets the creature think.</dd>
 <dt>Fact</dt><dd>One thing about you that the creature remembers.</dd>
+<dt>Check-in</dt><dd>One short card each morning, only if you turn it on.</dd>
 </dl>
-</section>
 
 <footer>Made by AI agents for RapterBox LLC, on behalf of K. Wildfeuer</footer>
 </main>
+
+<script type="application/json" id="tasks">
+[
+ {
+  "id": "install-mac",
+  "group": "Install",
+  "title": "Install on a Mac",
+  "goal": "Put OpenRappter on your Mac.",
+  "before": "You need a connection to the internet.",
+  "steps": [
+   {
+    "text": "On the OpenRappter releases page, click OpenRappter-3.6.5.dmg.",
+    "scene": [
+     "mac",
+     [
+      "release",
+      "mac"
+     ]
+    ],
+    "hot": "dmg"
+   },
+   {
+    "text": "In the Dock, click Downloads.",
+    "scene": [
+     "mac"
+    ],
+    "hot": "dock-dl"
+   },
+   {
+    "text": "Click OpenRappter-3.6.5.dmg.",
+    "scene": [
+     "mac",
+     [
+      "downloads"
+     ]
+    ],
+    "hot": "dl-dmg"
+   },
+   {
+    "text": "Drag OpenRappter onto Applications.",
+    "scene": [
+     "mac",
+     [
+      "dmgwin"
+     ]
+    ],
+    "hot": "drag"
+   },
+   {
+    "text": "In the Dock, click Finder.",
+    "scene": [
+     "mac",
+     [
+      "dmgwin"
+     ],
+     [
+      "copied"
+     ]
+    ],
+    "hot": "dock-finder"
+   },
+   {
+    "text": "In Applications, double-click OpenRappter.",
+    "scene": [
+     "mac",
+     [
+      "apps"
+     ]
+    ],
+    "hot": "app-or"
+   },
+   {
+    "text": "Your Mac asks if you are sure. Click Open.",
+    "scene": [
+     "mac",
+     [
+      "apps"
+     ],
+     [
+      "gate"
+     ]
+    ],
+    "hot": "gate-open"
+   }
+  ],
+  "yousee": {
+   "text": "The creature is in the top bar. Its card says \"I can't think yet. Choose Sign me in to feed me.\"",
+   "scene": [
+    "mac",
+    [
+     "card",
+     "I can't think yet. Choose Sign me in to feed me.",
+     "",
+     [
+      "Sign me in",
+      "Not now"
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "id": "install-win",
+  "group": "Install",
+  "title": "Install on Windows",
+  "goal": "Put OpenRappter on your Windows computer.",
+  "before": "You need a connection to the internet.",
+  "steps": [
+   {
+    "text": "On the OpenRappter releases page, click openrappter-windows-x64.zip.",
+    "scene": [
+     "win",
+     [
+      "release",
+      "win"
+     ]
+    ],
+    "hot": "zip"
+   },
+   {
+    "text": "In the taskbar, click File Explorer.",
+    "scene": [
+     "win"
+    ],
+    "hot": "tb-explorer"
+   },
+   {
+    "text": "Click Downloads.",
+    "scene": [
+     "win",
+     [
+      "explorer",
+      "none"
+     ]
+    ],
+    "hot": "ex-dl"
+   },
+   {
+    "text": "Right-click openrappter-windows-x64.zip.",
+    "scene": [
+     "win",
+     [
+      "explorer",
+      "zip"
+     ]
+    ],
+    "hot": "ex-zip"
+   },
+   {
+    "text": "Click Extract All.",
+    "scene": [
+     "win",
+     [
+      "explorer",
+      "zip"
+     ],
+     [
+      "ctx"
+     ]
+    ],
+    "hot": "extract"
+   },
+   {
+    "text": "Click Extract.",
+    "scene": [
+     "win",
+     [
+      "explorer",
+      "zip"
+     ],
+     [
+      "extractdlg"
+     ]
+    ],
+    "hot": "extract-go"
+   },
+   {
+    "text": "Double-click openrappter.exe.",
+    "scene": [
+     "win",
+     [
+      "explorer",
+      "exe"
+     ]
+    ],
+    "hot": "ex-exe"
+   }
+  ],
+  "yousee": {
+   "text": "The creature is next to the clock. Its card asks you to sign in.",
+   "scene": [
+    "win",
+    [
+     "wcard",
+     "I can't think yet. Choose Sign me in to feed me.",
+     [
+      "Sign me in",
+      "Not now"
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "id": "signin",
+  "group": "First start",
+  "title": "Sign in (Mac)",
+  "goal": "Let the creature think about any question.",
+  "before": "You need a GitHub account with Copilot.",
+  "steps": [
+   {
+    "text": "On the card, click Sign me in.",
+    "scene": [
+     "mac",
+     [
+      "card",
+      "I can't think yet. Choose Sign me in to feed me.",
+      "",
+      [
+       "Sign me in",
+       "Not now"
+      ]
+     ]
+    ],
+    "hot": "b0"
+   },
+   {
+    "text": "The card shows your code. Click Open GitHub.",
+    "scene": [
+     "mac",
+     [
+      "card",
+      "Your code WDJB-MJHT is on the clipboard. Paste it on the GitHub page I opened.",
+      "",
+      [
+       "Open GitHub",
+       "Cancel sign-in"
+      ]
+     ]
+    ],
+    "hot": "b0"
+   },
+   {
+    "text": "On the GitHub page, press Command and V to paste the code.",
+    "scene": [
+     "mac",
+     [
+      "github",
+      "empty"
+     ]
+    ],
+    "hot": "gh-code"
+   },
+   {
+    "text": "Click Continue.",
+    "scene": [
+     "mac",
+     [
+      "github",
+      "code"
+     ]
+    ],
+    "hot": "gh-go"
+   },
+   {
+    "text": "Click Authorize.",
+    "scene": [
+     "mac",
+     [
+      "github",
+      "auth"
+     ]
+    ],
+    "hot": "gh-go"
+   }
+  ],
+  "yousee": {
+   "text": "The creature says \"You're signed in. I'm ready to help.\"",
+   "scene": [
+    "mac",
+    [
+     "card",
+     "You're signed in. I'm ready to help.",
+     "",
+     []
+    ]
+   ]
+  }
+ },
+ {
+  "id": "ask-mac",
+  "group": "Daily tasks",
+  "title": "Ask a question (Mac)",
+  "goal": "Get an answer in plain words.",
+  "before": "OpenRappter is open. Some questions, like the time, work before you sign in.",
+  "steps": [
+   {
+    "text": "Click the creature in the top bar.",
+    "scene": [
+     "mac"
+    ],
+    "hot": "creature"
+   },
+   {
+    "text": "Type your question in the box, for example what time is it.",
+    "scene": [
+     "mac",
+     [
+      "box",
+      ""
+     ]
+    ],
+    "hot": "field"
+   },
+   {
+    "text": "Press Return.",
+    "scene": [
+     "mac",
+     [
+      "box",
+      "what time is it"
+     ]
+    ],
+    "hot": "field"
+   }
+  ],
+  "yousee": {
+   "text": "The answer under the creature, for example \"It's 8:34 AM.\"",
+   "scene": [
+    "mac",
+    [
+     "answer",
+     "what time is it",
+     "It's 8:34 AM."
+    ]
+   ]
+  }
+ },
+ {
+  "id": "ask-win",
+  "group": "Daily tasks",
+  "title": "Ask a question (Windows)",
+  "goal": "Get an answer in plain words.",
+  "before": "OpenRappter is open.",
+  "steps": [
+   {
+    "text": "Click the creature next to the clock.",
+    "scene": [
+     "win"
+    ],
+    "hot": "tray-cr"
+   },
+   {
+    "text": "Type your question in the box, for example what time is it.",
+    "scene": [
+     "win",
+     [
+      "wbox",
+      ""
+     ]
+    ],
+    "hot": "wfield"
+   },
+   {
+    "text": "Click Send.",
+    "scene": [
+     "win",
+     [
+      "wbox",
+      "what time is it"
+     ]
+    ],
+    "hot": "wsend"
+   }
+  ],
+  "yousee": {
+   "text": "The answer in the window, for example \"It's 8:34 AM.\"",
+   "scene": [
+    "win",
+    [
+     "wanswer",
+     "It's 8:34 AM."
+    ]
+   ]
+  }
+ },
+ {
+  "id": "cards",
+  "group": "Daily tasks",
+  "title": "Answer a card",
+  "goal": "Decide what a helper can do.",
+  "before": "A card shows under the creature.",
+  "steps": [
+   {
+    "text": "Read the sentence on the card.",
+    "scene": [
+     "mac",
+     [
+      "card",
+      "Notes helper wants to read a note.",
+      "Choose Allow once to let it, or No to stop it.",
+      [
+       "Allow once",
+       "Always",
+       "No"
+      ]
+     ]
+    ],
+    "hot": "cardline"
+   },
+   {
+    "text": "Click Always to let it every time. Click Allow once for this time only, or No to stop it.",
+    "scene": [
+     "mac",
+     [
+      "card",
+      "Notes helper wants to read a note.",
+      "Choose Allow once to let it, or No to stop it.",
+      [
+       "Allow once",
+       "Always",
+       "No"
+      ]
+     ]
+    ],
+    "hot": "b1"
+   }
+  ],
+  "yousee": {
+   "text": "The card goes away. After Always, that helper does not ask you again for that job.",
+   "scene": [
+    "mac"
+   ]
+  }
+ },
+ {
+  "id": "remember",
+  "group": "Daily tasks",
+  "title": "See, fix and forget what it remembers",
+  "goal": "Control what the creature knows about you.",
+  "before": "OpenRappter is open.",
+  "caution": "Forget removes the fact. To get it back, tell the creature to remember it again.",
+  "steps": [
+   {
+    "text": "Click the creature.",
+    "scene": [
+     "mac"
+    ],
+    "hot": "creature"
+   },
+   {
+    "text": "Type remember that my boat is called Blue Heron.",
+    "scene": [
+     "mac",
+     [
+      "box",
+      ""
+     ]
+    ],
+    "hot": "field"
+   },
+   {
+    "text": "Press Return.",
+    "scene": [
+     "mac",
+     [
+      "box",
+      "remember that my boat is called Blue Heron"
+     ]
+    ],
+    "hot": "field"
+   },
+   {
+    "text": "Right-click the creature.",
+    "scene": [
+     "mac",
+     [
+      "answer",
+      "remember that my boat is called Blue Heron",
+      "I'll remember that."
+     ]
+    ],
+    "hot": "creature"
+   },
+   {
+    "text": "Click What I remember about you.",
+    "scene": [
+     "mac",
+     [
+      "menu"
+     ]
+    ],
+    "hot": "m-remember"
+   },
+   {
+    "text": "Change the words of the fact in the list.",
+    "scene": [
+     "mac",
+     [
+      "textedit"
+     ]
+    ],
+    "hot": "fact"
+   },
+   {
+    "text": "Press Command and S to save.",
+    "scene": [
+     "mac",
+     [
+      "textedit"
+     ]
+    ],
+    "hot": "fact"
+   },
+   {
+    "text": "To forget the fact, click the creature.",
+    "scene": [
+     "mac"
+    ],
+    "hot": "creature"
+   },
+   {
+    "text": "Type forget my boat.",
+    "scene": [
+     "mac",
+     [
+      "box",
+      ""
+     ]
+    ],
+    "hot": "field"
+   },
+   {
+    "text": "Press Return.",
+    "scene": [
+     "mac",
+     [
+      "box",
+      "forget my boat"
+     ]
+    ],
+    "hot": "field"
+   }
+  ],
+  "yousee": {
+   "text": "The creature says \"Forgotten.\"",
+   "scene": [
+    "mac",
+    [
+     "answer",
+     "forget my boat",
+     "Forgotten."
+    ]
+   ]
+  }
+ },
+ {
+  "id": "name",
+  "group": "Daily tasks",
+  "title": "Give the creature a name",
+  "goal": "Call the creature by a name you choose.",
+  "before": "OpenRappter is open.",
+  "steps": [
+   {
+    "text": "Right-click the creature.",
+    "scene": [
+     "mac"
+    ],
+    "hot": "creature"
+   },
+   {
+    "text": "Click Name me.",
+    "scene": [
+     "mac",
+     [
+      "menu",
+      false
+     ]
+    ],
+    "hot": "m-name"
+   },
+   {
+    "text": "The box already says \"Call yourself\". Type the name after it.",
+    "scene": [
+     "mac",
+     [
+      "box",
+      "Call yourself "
+     ]
+    ],
+    "hot": "field"
+   },
+   {
+    "text": "Press Return.",
+    "scene": [
+     "mac",
+     [
+      "box",
+      "Call yourself Pip"
+     ]
+    ],
+    "hot": "field"
+   }
+  ],
+  "yousee": {
+   "text": "The creature says \"I'm Pip now.\"",
+   "scene": [
+    "mac",
+    [
+     "answer",
+     "Call yourself Pip",
+     "I'm Pip now."
+    ]
+   ]
+  }
+ },
+ {
+  "id": "checkin",
+  "group": "Daily tasks",
+  "title": "Turn the morning check-in on or off",
+  "goal": "Get one short card each morning, or stop it.",
+  "before": "The check-in is off until you turn it on.",
+  "steps": [
+   {
+    "text": "Right-click the creature.",
+    "scene": [
+     "mac"
+    ],
+    "hot": "creature"
+   },
+   {
+    "text": "Click Morning check-in to turn it on.",
+    "scene": [
+     "mac",
+     [
+      "menu",
+      false
+     ]
+    ],
+    "hot": "m-checkin"
+   },
+   {
+    "text": "Next morning, a card comes. To stop these cards, click Stop these.",
+    "scene": [
+     "mac",
+     [
+      "card",
+      "Good morning. Pick today's one thing together?",
+      "",
+      [
+       "Yes",
+       "Not today",
+       "Stop these"
+      ]
+     ]
+    ],
+    "hot": "b2"
+   }
+  ],
+  "yousee": {
+   "text": "The check mark next to Morning check-in is gone. No more morning cards come.",
+   "scene": [
+    "mac",
+    [
+     "menu"
+    ]
+   ]
+  }
+ },
+ {
+  "id": "remove-mac",
+  "group": "Remove",
+  "title": "Remove OpenRappter (Mac)",
+  "goal": "Take OpenRappter off your Mac and keep your data.",
+  "before": "Nothing.",
+  "caution": "Your talks, cards and facts stay in the .openrappter folder in your home folder. If you delete that folder, you lose them.",
+  "steps": [
+   {
+    "text": "Right-click the creature.",
+    "scene": [
+     "mac"
+    ],
+    "hot": "creature"
+   },
+   {
+    "text": "Click Quit OpenRappter.",
+    "scene": [
+     "mac",
+     [
+      "menu",
+      false
+     ]
+    ],
+    "hot": "m-quit"
+   },
+   {
+    "text": "In Finder, open Applications.",
+    "scene": [
+     "mac"
+    ],
+    "hot": "dock-finder"
+   },
+   {
+    "text": "Drag OpenRappter onto the Trash in the Dock.",
+    "scene": [
+     "mac",
+     [
+      "apps"
+     ]
+    ],
+    "hot": "app-or"
+   }
+  ],
+  "yousee": {
+   "text": "OpenRappter is in the Trash. The creature is gone from the top bar. Your saved things stay on your Mac.",
+   "scene": [
+    "mac",
+    [
+     "apps",
+     "gone"
+    ]
+   ]
+  }
+ }
+]
+</script>
+
+<script>
+const T = JSON.parse(document.getElementById('tasks').textContent);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const CR = '<svg class="cr" viewBox="0 0 24 24"><ellipse cx="12" cy="14" rx="8" ry="6.5" fill="#ff8a3d"/><circle cx="15.5" cy="9" r="4.5" fill="#ff8a3d"/><circle cx="17" cy="8.2" r="1.3" fill="#111"/><path d="M4 15 Q0 19 2 22" stroke="#ff8a3d" stroke-width="2.4" fill="none"/></svg>';
+// ---- Mac pieces ----
+const P = {
+ mac: (inner) => `<div class="mac">${inner}<div class="mbar"><b>&#9673;</b><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span>
+   <div class="r"><span data-h="creature" style="display:flex">${CR}</span><span>&#9776;</span><span>Wed 9 Dec&nbsp; 8:34 AM</span></div></div><div class="notch"></div>
+   <div class="dock"><div class="di" data-h="dock-finder" style="background:linear-gradient(90deg,#5ab0ff 50%,#e9f2ff 50%);color:#123">Finder</div><div class="di" style="background:#2f8bf5">Safari</div><div class="di" style="background:#7b7f8a">Mail</div><div class="di" data-h="dock-dl" style="background:#3d97f0">Downloads</div><div class="di" style="background:#cfd3da;color:#333">Trash</div></div></div>`,
+ release: (os) => {
+   const files = [["OpenRappter-3.6.5.dmg","dmg"],["openrappter-mac-universal.tar.gz",""],["openrappter-windows-x64.zip","zip"]];
+   const rows = files.map(([n,h]) => `<div class="file"><u ${((os==='mac'&&h==='dmg')||(os==='win'&&h==='zip'))?`data-h="${h}"`:''}>${n}</u><span style="color:#666">download</span></div>`).join('');
+   return os==='mac'
+    ? `<div class="win" style="left:120px;top:60px;width:700px;height:400px"><div class="tb"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">github.com · OpenRappter releases</span></div><div style="padding:22px"><h3 style="margin:0 0 4px">OpenRappter 3.6.5</h3><p style="margin:0 0 14px;color:#555;font-size:14px">Assets</p>${rows}</div></div>`
+    : `<div class="wwin" style="left:110px;top:40px;width:720px;height:420px"><div class="wtb"><span>OpenRappter releases · GitHub</span><span>— ☐ ✕</span></div><div style="padding:22px"><h3 style="margin:0 0 4px">OpenRappter 3.6.5</h3><p style="margin:0 0 14px;color:#555">Assets</p>${rows}</div></div>`;
+ },
+ downloads: () => `<div class="pop" style="left:470px;top:330px;width:300px;padding:10px"><div style="font-size:12px;color:#666;margin-bottom:6px">Downloads</div><div data-h="dl-dmg" style="display:flex;gap:10px;align-items:center;padding:6px"><div class="app" style="width:40px;height:40px;border-radius:8px;background:#ddd"></div>OpenRappter-3.6.5.dmg</div></div>`,
+ dmgwin: () => `<div class="win" style="left:220px;top:110px;width:520px;height:300px"><div class="tb"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">OpenRappter</span></div>
+   <div style="position:relative;height:270px;display:flex;align-items:center;justify-content:space-around;padding:0 30px">
+   <div class="icon" data-h="drag"><div class="app">${CR.replace('class="cr"','style="width:52px;height:52px"')}</div>OpenRappter</div>
+   <svg width="140" height="40" viewBox="0 0 140 40"><path d="M5 20 H120" stroke="#555" stroke-width="5" stroke-dasharray="10 7"/><path d="M115 6 L136 20 L115 34 Z" fill="#555"/></svg>
+   <div class="icon"><div class="folder"></div>Applications</div></div></div>`,
+ copied: () => `<div class="pop" style="left:600px;top:60px;width:300px;font-size:13px">Copying "OpenRappter" to Applications… Done.</div>`,
+ apps: (gone) => `<div class="win" style="left:150px;top:70px;width:640px;height:380px"><div class="tb"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">Applications</span></div>
+   <div style="display:flex;flex-wrap:wrap;gap:24px;padding:26px">
+   ${['Calculator','Calendar','Maps','Notes'].map(n=>`<div class="icon"><div class="app" style="background:linear-gradient(160deg,#9aa3b5,#5d6576)"></div>${n}</div>`).join('')}
+   ${gone==='gone'?'':`<div class="icon" data-h="app-or"><div class="app">${CR.replace('class="cr"','style="width:52px;height:52px"')}</div>OpenRappter</div>`}
+   ${['Photos','Safari'].map(n=>`<div class="icon"><div class="app" style="background:linear-gradient(160deg,#9aa3b5,#5d6576)"></div>${n}</div>`).join('')}</div></div>`,
+ gate: () => `<div class="dialog"><div class="app" style="margin:0 auto 10px;width:56px;height:56px">${CR}</div><b>"OpenRappter" is an app downloaded from the Internet. Are you sure you want to open it?</b><p style="color:#555;font-size:12px">Apple checked it for malicious software and none was detected.</p><div style="display:flex;gap:8px;justify-content:center"><span class="btn">Cancel</span><span class="btn rec" data-h="gate-open">Open</span></div></div>`,
+ card: (line, ctx, btns) => `<div class="pop" style="left:600px;top:36px;width:340px"><div style="display:flex;gap:10px"><div>${CR.replace('class="cr"','style="width:34px;height:34px"')}</div><div style="flex:1"><p class="line" data-h="cardline">${esc(line)}</p>${ctx?`<p class="ctx">${esc(ctx)}</p>`:''}<div class="btns">${btns.map((b,i)=>`<span class="btn${i===0?' rec':''}" data-h="b${i}">${esc(b)}</span>`).join('')}</div></div></div></div>`,
+ box: (typed) => `<div class="pop" style="left:600px;top:36px;width:340px"><div class="field${typed?' typed':''}" data-h="field">${typed?esc(typed)+'<span style="color:#2f6fec">|</span>':'Ask me anything'}</div></div>`,
+ answer: (q, a) => `<div class="pop" style="left:600px;top:36px;width:340px"><p style="margin:0 0 6px;color:#666;font-size:13px">${esc(q)}</p><p class="line" style="margin:0 0 12px;font-size:16px">${esc(a)}</p><div class="field">Ask me anything</div></div>`,
+ menu: () => `<div class="menu" style="left:690px;top:30px">${['Your helpers','Tidy up','Record','Query the Record','-',['Name me…','m-name'],['What I remember about you','m-remember'],['Morning check-in','m-checkin'],'-','Summon from RAR…',['Quit OpenRappter','m-quit']].map(x=>x==='-'?'<div class="sep"></div>':Array.isArray(x)?`<div data-h="${x[1]}">${x[0]}</div>`:`<div>${x}</div>`).join('')}</div>`,
+ textedit: () => `<div class="win" style="left:200px;top:80px;width:520px;height:300px"><div class="tb"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">TextEdit</span></div><div style="background:#fff;height:270px;padding:18px;font-family:Menlo,monospace;font-size:15px"><div data-h="fact" style="display:inline-block">my boat is called Blue Heron</div></div></div>`,
+ github: (stage) => `<div class="win" style="left:140px;top:50px;width:680px;height:420px"><div class="tb"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><span class="t">github.com/login/device</span></div>
+   <div class="gh">${stage!=='auth'?`<h3>Device activation</h3><p>Enter the code shown on your device.</p><div class="code" data-h="gh-code">${(stage==='empty'?'         ':'WDJB-MJHT').split('').map(c=>`<span>${c}</span>`).join('')}</div><br><span class="ghbtn" data-h="gh-go">Continue</span>`
+   :`<h3>Authorize OpenRappter</h3><p>OpenRappter wants to use your GitHub Copilot.</p><br><span class="ghbtn" data-h="gh-go">Authorize</span>`}</div></div>`,
+ // ---- Windows pieces ----
+ win: (inner) => `<div class="winos">${inner}<div class="taskbar"><div class="tbi" style="background:#4aa3ff">&#8862;</div><div class="tbi" data-h="tb-explorer" style="background:#f5c542;color:#333">Files</div><div class="tbi" style="background:#1a8cff">Edge</div>
+   <div class="tray"><span data-h="tray-cr" style="display:flex">${CR}</span><span>&#9650;</span><span>8:34 AM<br>12/9/2026</span></div></div></div>`,
+ explorer: (which) => `<div class="wwin" style="left:120px;top:50px;width:700px;height:400px"><div class="wtb"><span>Downloads</span><span>— ☐ ✕</span></div>
+   <div style="display:flex;height:368px"><div style="width:150px;background:#f7f7f7;padding:12px;color:#444;line-height:2">Home<br>Desktop<br><b data-h="ex-dl">Downloads</b><br>Documents</div>
+   <div style="flex:1;padding:12px">${which==='exe'
+     ?`<div style="color:#666;margin-bottom:8px">Downloads › openrappter-windows-x64</div><div class="file" data-h="ex-exe" style="display:flex;justify-content:flex-start;gap:10px">${CR} openrappter.exe</div>`
+     :which==='none'?`<div style="color:#666">This PC</div>`:`<div class="file" data-h="ex-zip" style="display:flex;justify-content:flex-start;gap:10px"><span style="background:#f5c542;width:20px;height:20px;display:inline-block"></span> openrappter-windows-x64.zip</div>`}</div></div></div>`,
+ ctx: () => `<div class="ctxm" style="left:420px;top:150px"><div>Open</div><div class="sel" data-h="extract">Extract All…</div><div>Copy</div><div>Delete</div><div>Properties</div></div>`,
+ extractdlg: () => `<div class="wwin" style="left:250px;top:140px;width:460px;height:220px"><div class="wtb"><span>Extract Compressed (Zipped) Folders</span><span>✕</span></div><div style="padding:18px"><p>Files will be extracted to this folder:</p><div class="field typed" style="font-size:13px">C:\\Users\\you\\Downloads\\openrappter-windows-x64</div><div style="text-align:right;margin-top:30px"><span class="wbtn rec" data-h="extract-go">Extract</span> <span class="wbtn">Cancel</span></div></div></div>`,
+ wcard: (line, btns) => `<div class="wbox"><p style="margin:0 0 12px">${esc(line)}</p>${btns.map((b,i)=>`<span class="wbtn${i===0?' rec':''}" data-h="wb${i}">${esc(b)}</span> `).join('')}</div>`,
+ wbox: (typed) => `<div class="wbox"><div class="field${typed?' typed':''}" data-h="wfield" style="border-radius:0;margin-bottom:8px">${typed?esc(typed):'&nbsp;'}</div><span class="wbtn rec" data-h="wsend">Send</span></div>`,
+ wanswer: (a) => `<div class="wbox"><p style="margin:0 0 12px;font-size:16px">${esc(a)}</p><div class="field" style="border-radius:0;margin-bottom:8px">&nbsp;</div><span class="wbtn rec">Send</span></div>`
+};
+function render(scene){ const [os, ...pieces] = scene; return P[os](pieces.map(([k,...a]) => P[k](...a)).join('')); }
+
+let ti = 0, si = 0; const done = new Set();
+const list = document.getElementById('tasklist');
+let g = '';
+T.forEach((t, i) => { if (t.group !== g) { g = t.group; list.insertAdjacentHTML('beforeend', `<h4>${esc(g)}</h4>`); }
+  list.insertAdjacentHTML('beforeend', `<button data-i="${i}">${esc(t.title)}</button>`); });
+list.onclick = e => { const b = e.target.closest('button'); if (b) { ti = +b.dataset.i; si = 0; show(); } };
+
+function fit(){ const w = document.getElementById('wrap').clientWidth; document.getElementById('stage').style.transform = `scale(${w/960})`; }
+function show(){
+  const t = T[ti], n = t.steps.length, end = si >= n;
+  [...list.querySelectorAll('button')].forEach(b => { b.classList.toggle('on', +b.dataset.i === ti); b.classList.toggle('done', done.has(+b.dataset.i)); });
+  document.getElementById('head').innerHTML = `<h3>${esc(t.title)}</h3><p><b>Goal:</b> ${esc(t.goal)}</p><p><b>Before you start:</b> ${esc(t.before)}</p>`;
+  const st = document.getElementById('stage');
+  st.innerHTML = render(end ? t.yousee.scene : t.steps[si].scene);
+  const cap = document.getElementById('caption');
+  cap.classList.toggle('end', end);
+  document.getElementById('captxt').innerHTML = end ? `<b>You see:</b> ${esc(t.yousee.text)}` : `<b>${si+1} of ${n}.</b> ${esc(t.steps[si].text)}`;
+  document.getElementById('next').textContent = end ? (ti < T.length-1 ? 'Next task' : 'Start again') : 'Next';
+  document.getElementById('back').disabled = si === 0;
+  const c = document.getElementById('caution'); c.hidden = !t.caution; if (t.caution) c.innerHTML = `<b>Caution:</b> ${esc(t.caution)}`;
+  if (end) { done.add(ti); list.querySelector(`[data-i="${ti}"]`).classList.add('done'); return; }
+  const el = st.querySelector(`[data-h="${t.steps[si].hot}"]`);
+  if (!el) throw new Error(`missing hotspot ${t.steps[si].hot} in ${t.id} step ${si+1}`);
+  const r = el.getBoundingClientRect(), s = st.getBoundingClientRect(), k = s.width / 960, pad = 6;
+  const h = document.createElement('button'); h.className = 'hotspot'; h.setAttribute('aria-label', t.steps[si].text);
+  Object.assign(h.style, { left: ((r.left-s.left)/k - pad)+'px', top: ((r.top-s.top)/k - pad)+'px', width: (r.width/k + 2*pad)+'px', height: (r.height/k + 2*pad)+'px' });
+  h.onclick = next; st.appendChild(h);
+}
+function next(){ const t = T[ti]; if (si < t.steps.length) si++; else { ti = (ti+1) % T.length; si = 0; } show(); }
+function back(){ if (si > 0) { si--; show(); } }
+document.getElementById('next').onclick = next; document.getElementById('back').onclick = back;
+document.addEventListener('keydown', e => { if (e.key === 'ArrowRight') next(); if (e.key === 'ArrowLeft') back(); });
+window.addEventListener('resize', () => { fit(); show(); });
+fit(); show();
+</script>
 </body>
 </html>

@@ -168,7 +168,10 @@ def plain(ans):
         if k in ("status", "note", "delimiter", "matched_on", "profile", "issues") or k.endswith("_count"): continue
         if isinstance(v, (int, float)) and not isinstance(v, bool): out.append(f"{v} {k.replace('_', ' ')}")
         elif isinstance(v, list) and v and all(isinstance(x, dict) and isinstance(x.get("key"), dict) for x in v):
-            names = sorted({", ".join(map(str, x["key"].values())) for x in v})
+            size = lambda x: next((n for n in x["key"].values() if isinstance(n, (int, float))), 0)
+            unit = lambda x: " ".join(f"{n} {u}" if isinstance(n, (int, float)) and u.isupper() else str(n) for u, n in x["key"].items())
+            ranked = sorted(v, key=lambda x: (-size(x), unit(x)))
+            names = list(dict.fromkeys(unit(x) for x in ranked))
             out.append(f"{len(v)} {k.replace('_', ' ')} ({'; '.join(names[:5])})")
         elif isinstance(v, list): out.append(f"{len(v)} {k.replace('_', ' ')}")
     if "clean" in ans: out.append("no broken rows" if ans["clean"] else "some broken rows")
@@ -229,6 +232,24 @@ def _path_in(said):
     return p if p and os.path.isfile(p) else None
 
 
+FOLDERS = {"home": "home", "downloads": "Downloads", "download": "Downloads", "desktop": "Desktop", "documents": "Documents", "docs": "Documents"}
+def _folder(said):
+    """A folder word in what was said ("my downloads folder", "in Downloads") as the name the agents know, else None."""
+    if re.search(r"(?:~|/|\\)\S", said): return None   # a path stays as said
+    hit = [FOLDERS[w] for w in re.findall(r"[a-z]+", said.lower()) if w in FOLDERS]
+    return hit[0] if hit else None
+
+
+SPAN = {"day": 1, "week": 7, "month": 30, "year": 365}
+def _days(said):
+    """A span in words as days: "2 weeks" -> "14", "a month" -> "30"; a plain number stays."""
+    m = re.search(r"(\d+(?:\.\d+)?|an?|one|two|three|six)?\s*(day|week|month|year)s?\b", said.lower())
+    if not m: return said.strip()
+    n = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "six": 6}.get(m.group(1) or "a", None)
+    n = n if n is not None else float(m.group(1))
+    return str(int(n * SPAN[m.group(2)]))
+
+
 def _json_safe(o):
     try: json.dumps(o); return o
     except Exception: return str(o)
@@ -259,7 +280,7 @@ def converse(root, said, state_file):
                 st["waiting"] = w; sf.write_text(json.dumps(st), encoding="utf-8")
                 return {"text": "Pick from: " + ", ".join(w["choices"][:12]) + ", or say all. (Say stop to leave this.)", "app": st["app"], "ran": st["step"], "of": 0}
         else:
-            st["kw"][w["arg"]] = ans
+            st["kw"][w["arg"]] = (_folder(ans) or ans) if w["arg"] == "folder" else _days(ans) if w["arg"] == "days" else ans
     elif st.get("app") in found and st["step"] < len([t for t in found[st["app"]][2]["turns"] if t.get("agent_calls")]):
         nxt = [t["content"] for t in found[st["app"]][2]["turns"] if t.get("role") == "user"][st["step"]]
         if not (said.strip().lower().rstrip(".!") in {"yes", "next", "go on", "ok", "okay", "sure"} or len(words(said) & words(nxt)) >= 1):
@@ -273,7 +294,8 @@ def converse(root, said, state_file):
         if not ranked or ranked[0][0] < 1:
             can = ", ".join(f"{found[n][1]['name']} ({found[n][1].get('summary', '')[:70].rstrip('.')})" for _, n in ranked[:3]) or "nothing yet"
             return {"text": f"Before you sign in I can already do this on your computer: {can}. Say which one.\n\n{SIGN_IN}", "app": None, "ran": 0, "of": 0}
-        st = {"app": ranked[0][1], "step": 0, "kw": {}, "done": [], "lines": [], "path": path, "last_app": st.get("last_app")}
+        st = {"app": ranked[0][1], "step": 0, "kw": {}, "done": [], "lines": [], "path": path, "last_app": st.get("last_app"),
+              "named": {k: v for k, v in (("folder", _folder(said)),) if v}}
     d, mf, ws = found[st["app"]]
     if DRY: return {"text": "", "app": mf["name"], "ran": 0, "of": 0}
     steps = [t for t in ws["turns"] if t.get("agent_calls")]
@@ -284,6 +306,7 @@ def converse(root, said, state_file):
             if not isinstance(v, dict): kw[k] = v; continue
             if "from" in v: kw[k] = st["done"][v["from"]]["kw"].get(v["arg"], ""); continue
             if k in st["kw"]: kw[k] = st["kw"][k]; continue
+            if k in st.get("named", {}): kw[k] = st["kw"][k] = st["named"].pop(k); continue
             ex = str(v.get("example", ""))
             q = v.get("ask") or f"What should I use for {k.replace('_', ' ')}?"
             if ex.startswith("samples/") or "path" in k or "file" in k:

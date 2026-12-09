@@ -493,6 +493,7 @@ pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include
 fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {
     // Its own log, never the caller's output: a started mind outlives a one-off ask and must not hold its terminal.
     let logs = kernel_home.join("logs"); let _ = fs::create_dir_all(&logs);
+    crate::logcap::cap(&logs.join("kernel.log"), crate::logcap::LIMIT);
     let log = fs::OpenOptions::new().create(true).append(true).open(logs.join("kernel.log"))?;
     Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }).arg(run_sh)
         .env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())

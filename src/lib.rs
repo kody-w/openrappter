@@ -4,6 +4,7 @@ pub mod needs;
 pub mod doors;
 pub mod creature;
 pub mod line;
+pub mod logcap;
 pub mod mind;
 pub mod words;
 pub mod driver;

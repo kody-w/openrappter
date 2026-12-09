@@ -1,6 +1,6 @@
 [package]
 name = "openrappter"
-version = "3.5.1"
+version = "3.5.2"
 edition = "2021"
 description = "OpenRappter, the open home for Brainstems and AI companions."
 publish = false
@@ -25,3 +25,4 @@ uds_windows = "1"
 objc2 = "=0.6.4"
 objc2-foundation = "=0.3.2"
 objc2-app-kit = "=0.3.2"
+block2 = "=0.6.2"

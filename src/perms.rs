@@ -56,9 +56,12 @@ pub enum Show {
 }
 
 /// The whole rule: before opening, the one screen; after, never ask again, except one card for the first thing lost.
-pub fn what_to_show(opened: bool, g: Granted) -> Option<Show> {
-    if !opened { return Some(Show::Open); }
-    ALL.iter().copied().find(|p| !g.has(*p)).map(Show::Fix)
+pub fn what_to_show(opened: bool, g: Granted) -> Option<Show> { what_to_show_unless(opened, g, &[]) }
+
+/// The same, leaving out what the person put off with "Later" (until the app next starts). Every card has a Later.
+pub fn what_to_show_unless(opened: bool, g: Granted, later: &[Show]) -> Option<Show> {
+    let s = if !opened { Some(Show::Open) } else { ALL.iter().copied().find(|p| !g.has(*p)).map(Show::Fix) };
+    s.filter(|s| !later.contains(s))
 }
 
 /// The fix card's title and line.

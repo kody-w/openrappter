@@ -40,6 +40,7 @@ const SWITCH_OFF: isize = 57;
 const UNDO: isize = 58;
 const EXPORT: isize = 59;
 const OPEN_GITHUB: isize = 60;
+const LATER: isize = 61;
 const TICK: isize = 200;
 const ITEM_WIDTH: f64 = 44.0;
 const PERCH_W: f64 = 60.0;
@@ -55,7 +56,7 @@ fn worth_showing(line: &str) -> bool { !line.is_empty() && !line.contains("Optio
 struct Proof { ask: Option<String>, press: Option<String>, steer: Option<String>, exit: bool, hold: f64, sent: bool, saw_thinking: bool, done_at: Option<Instant>, card_at: Option<Instant>, pressed: bool, last: String, told: bool }
 
 struct App {
-    creature: Driver, open: bool, shown: String, item: Option<Retained<NSStatusItem>>, dino: Retained<NSButton>, _perch: Option<Retained<NSPanel>>, root: PathBuf, perm: Option<Show>, perms_fake: Option<Granted>, perms_at: Option<Instant>, ids_told: String,   // held so its window stays up
+    creature: Driver, open: bool, shown: String, item: Option<Retained<NSStatusItem>>, dino: Retained<NSButton>, _perch: Option<Retained<NSPanel>>, root: PathBuf, perm: Option<Show>, perms_fake: Option<Granted>, perms_at: Option<Instant>, perms_later: Vec<Show>, ids_told: String,   // held so its window stays up
     panel: Retained<Panel>,
     input: Option<Retained<NSTextField>>, shown_title: String, steer_field: Option<Retained<NSTextField>>, proud_since: Option<Instant>, idle_since: Instant, pokes: u32, poked_at: Option<Instant>, seed: u64, face: Retained<Face>, started: Instant, proof: Proof, asked: String, shot: std::collections::HashSet<&'static str>,
     /// The Your AIs or Tidy card while it is open: None inside until the look finishes.
@@ -129,7 +130,7 @@ define_class!(
             // The save panel waits for the person, so it runs outside the app's borrow.
             if tag == EXPORT { export_record(); return; }
             if tag == OPEN_GITHUB { with_app(open_github); return; }
-            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
+            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
         }
     }
 
@@ -300,6 +301,7 @@ fn refresh(a: &mut App, focus: bool) {
                 parts.push(label("macOS will ask you once for three things. After that I won't ask again.", 13.0, false, 3));
                 for p in perms::ALL { parts.push(label(&format!("{}: lets me {}.", p.name(), p.lets_me()), 13.0, false, 3)); }
                 parts.push(button(a, "Open the rappter", OPEN, true));
+                parts.push(button(a, "Later", LATER, false));
             }
             Show::Fix(p) => {
                 let (t, line) = perms::fix_words(p);
@@ -307,6 +309,7 @@ fn refresh(a: &mut App, focus: bool) {
                 parts.push(label(&t, 15.0, true, 2));
                 parts.push(label(&line, 13.0, false, 4));
                 parts.push(button(a, "Turn it back on", FIX, true));
+                parts.push(button(a, "Later", LATER, false));
             }
         }
     } else if let Some(n) = &v.need {
@@ -679,7 +682,7 @@ fn granted(a: &App) -> Granted {
 fn check_perms(a: &mut App) {
     if a.perms_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false) { return; }
     a.perms_at = Some(Instant::now());
-    let show = perms::what_to_show(perms::opened(&a.root), granted(a));
+    let show = perms::what_to_show_unless(perms::opened(&a.root), granted(a), &a.perms_later);
     if show != a.perm { println!("perms: {:?}", show); a.perm = show; }
 }
 
@@ -696,15 +699,35 @@ fn open_rappter(a: &mut App) {
             let opts = objc2_foundation::NSDictionary::from_slices(&[&*NSString::from_str("AXTrustedCheckOptionPrompt")], &[&*Retained::into_super(Retained::into_super(objc2_foundation::NSNumber::new_bool(true)))]);
             unsafe { AXIsProcessTrustedWithOptions(Retained::as_ptr(&opts) as *const AnyObject); }
         }
-        if !g.mic { open_url(Perm::Microphone.settings_url()); }
+        if !g.mic { if mic_never_asked() { ask_mic() } else { open_url(Perm::Microphone.settings_url()); } }
     }
     a.perms_at = None; check_perms(a);
 }
 
-/// The one fix card's button: straight to the right place in System Settings.
+/// "Later": the card goes away until the app next starts.
+fn perm_later(a: &mut App) {
+    if let Some(s) = a.perm { a.perms_later.push(s); println!("perms: later {:?}", s); }
+    a.perm = None; close(a);
+}
+
+/// Has macOS never been asked about the microphone? (Then only asking puts OpenRappter in the Microphone list.)
+fn mic_never_asked() -> bool {
+    objc2::runtime::AnyClass::get(c"AVCaptureDevice").map(|c| { let n: isize = unsafe { msg_send![c, authorizationStatusForMediaType: &*NSString::from_str("soun")] }; n == 0 }).unwrap_or(false)
+}
+/// Ask macOS for the microphone: its own "allow" box, which also adds OpenRappter to the Microphone list.
+fn ask_mic() {
+    if let Some(c) = objc2::runtime::AnyClass::get(c"AVCaptureDevice") {
+        let done = block2::RcBlock::new(|ok: objc2::runtime::Bool| { println!("mic asked: {}", if ok.as_bool() { "allowed" } else { "not allowed" }); });
+        unsafe { let _: () = msg_send![c, requestAccessForMediaType: &*NSString::from_str("soun"), completionHandler: &*done]; }
+    }
+}
+
+/// The one fix card's button: macOS's own question if it was never asked, else straight to System Settings.
 fn fix_perm(a: &mut App) {
     if let Some(Show::Fix(p)) = a.perm {
-        if a.perms_fake.is_some() { println!("fix: would open {}", p.settings_url()); } else { open_url(p.settings_url()); }
+        if a.perms_fake.is_some() { println!("fix: would open {}", p.settings_url()); }
+        else if p == Perm::Microphone && mic_never_asked() { ask_mic(); }
+        else { open_url(p.settings_url()); }
     }
 }
 fn open_url(u: &str) { let _ = std::process::Command::new("/usr/bin/open").arg(u).spawn(); }
@@ -865,7 +888,7 @@ pub fn run() {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let proof = Proof { ask: env("OPENRAPPTER_TYPE"), press: env("OPENRAPPTER_PRESS"), steer: env("OPENRAPPTER_STEER"), exit: env("OPENRAPPTER_DEMO_EXIT").is_some(), hold: env("OPENRAPPTER_DEMO_HOLD").and_then(|s| s.parse().ok()).unwrap_or(2.0), ..Default::default() };
     let timer_target = face.clone();
-    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false }));
+    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false }));
     unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.25, &timer_target, sel!(tick:), None, true); }
     app.run();
 }

@@ -36,3 +36,11 @@ fn opened_is_remembered() {
 fn every_permission_says_what_it_lets_the_creature_do() {
     for p in ALL { assert!(!p.lets_me().is_empty()); assert!(fix_words(p).1.contains(p.name())); }
 }
+
+#[test]
+fn later_puts_a_card_away_and_only_that_card() {
+    let g = Granted::parse("screen,ax");
+    assert_eq!(what_to_show_unless(true, g, &[Show::Fix(Perm::Microphone)]), None);
+    assert_eq!(what_to_show_unless(true, g, &[Show::Fix(Perm::Screen)]), Some(Show::Fix(Perm::Microphone)));
+    assert_eq!(what_to_show_unless(false, g, &[Show::Open]), None);
+}

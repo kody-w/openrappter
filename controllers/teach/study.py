@@ -274,10 +274,14 @@ def _build(patch):
     """The native build of one lesson: their idea in our code, as a patch on our own source. Returns the program."""
     c = config(); src = c.get("src")
     if not src or not os.path.isdir(src): return None, None
+    os.makedirs(home("scratch"), exist_ok=True)
     t = tempfile.mkdtemp(prefix="act-", dir=home("scratch")); w = os.path.join(t, "src")
     if git("worktree", "add", "--detach", w, "HEAD", cwd=src).returncode != 0: return None, t
     if git("apply", os.path.abspath(patch), cwd=w).returncode != 0: return None, t
     env = dict(os.environ, CARGO_TARGET_DIR=c.get("target", os.path.join(src, "target")))
+    for k in ("cargo_home", "rustup_home"):   # the study home is not the person's home: name where the tools live
+        if c.get(k): env[k.upper()] = c[k]
+    if c.get("cargo_home"): env["PATH"] = os.path.join(c["cargo_home"], "bin") + os.pathsep + env.get("PATH", "")
     p = subprocess.run(["nice", "-n", "15", "cargo", "build", "--release", "-q"], cwd=w, env=env, capture_output=True, text=True, timeout=5400)
     b = os.path.join(env["CARGO_TARGET_DIR"], "release", "openrappter")
     return (b if p.returncode == 0 else None), t
@@ -385,7 +389,7 @@ def study(name="", heads=None, mind=None, fetch=None):
             why = "over tonight's limit of %d; it waits for another night" % CAP
             l["stopped"] = {"stage": "decide", "why": why}; frame("decide", repo, lesson=l["key"], carried=False, why=why)
             out.append(l); continue
-        hyp = decide(repo, l); l["hypothesis"] = hyp; decided.append({"key": l["key"], "idea": l["idea"]})
+        hyp = decide(repo, l); l["hypothesis"] = hyp; decided.append({"key": l["key"], "idea": l["idea"], "license": l.get("license")})
         frame("decide", repo, lesson=l["key"], carried=True, seal=hyp["seal"]); l["stages"].append("act"); out.append(l)
     _save(home("night.json"), {"repo": repo, "at": start, "decided": decided, "baselines": []})
     queue[repo] = {"head": h, "at": now()}; _save(home("queue.json"), queue)

@@ -247,9 +247,20 @@ fn uninstall() -> bool {
     if !std::env::args().any(|a| a == "--uninstall") { return false; }
     #[cfg(windows)]
     { let _ = std::process::Command::new("reg").args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "OpenRappter", "/f"]).output(); }
+    let dry = std::env::args().any(|a| a == "--dry");   // tests: no launchctl, and the program stays
+    #[cfg(not(windows))]
+    {
+        // Both start-at-sign-in entries: the app's own and its Brainstem's. Stop each, then remove its file.
+        let dir = openrappter::needs::home().join("Library").join("LaunchAgents");
+        let domain = format!("gui/{}", unsafe { getuid() });
+        for label in ["com.airaptr.openrappter", openrappter::mind::SERVICE_LABEL] {
+            if !dry { let _ = std::process::Command::new("launchctl").args(["bootout", &format!("{domain}/{label}")]).output(); }
+            let _ = std::fs::remove_file(dir.join(format!("{label}.plist")));
+        }
+    }
     let me = std::env::current_exe().ok();
     #[cfg(not(windows))]
-    let gone = me.as_ref().map(|p| std::fs::remove_file(p).is_ok()).unwrap_or(false);
+    let gone = !dry && me.as_ref().map(|p| std::fs::remove_file(p).is_ok()).unwrap_or(false);
     #[cfg(windows)]
     let gone = false;   // Windows cannot delete a running program; the line below says which file to delete.
     let kept = openrappter::needs::home().join(".openrappter");
@@ -332,7 +343,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         mac::run();
     }
-    else { println!("This face is for Windows. On a Mac, the OpenRappter app is the face. `--serve` runs the front door with no face; `--say '<words>'` talks to its Brainstem once."); }
+    else { println!("{}", openrappter::unknown::plain_start(std::env::consts::OS)); }
 }
 
 /// The front door with no face, for a desktop that has none yet: the doors answer on the socket file, a knock from a

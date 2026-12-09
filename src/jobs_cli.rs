@@ -30,6 +30,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
     if let Some(code) = crate::record::cli(&home, args) { return Some(code); }
     if args.iter().any(|a| a == "--skills") {
         let all = crate::skills::list(&home);
+        if all.is_empty() { println!("No skills yet. Put one in {}, or run: openrappter --add <github link>", home.join("skills").display()); }
         for a in &all {
             println!("{:<10} {:<6} {}{}", a.kind.word(), if a.usable { "ready" } else { "no" }, a.name,
                 if a.note.is_empty() { String::new() } else { format!("  ({})", a.note) });

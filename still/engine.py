@@ -79,9 +79,9 @@ def apps(root):
     root = Path(root)
     for d in sorted(root.iterdir()) if root.is_dir() else []:
         if d.is_dir() and all((d / f).exists() for f in ("working_set.json", "agent.py", "manifest.json")):
-            yield d, json.loads((d / "manifest.json").read_text()), json.loads((d / "working_set.json").read_text())
+            yield d, json.loads((d / "manifest.json").read_text(encoding="utf-8")), json.loads((d / "working_set.json").read_text(encoding="utf-8"))
         elif d.name.endswith(".brainstem.json"):
-            t = json.loads(d.read_text())
+            t = json.loads(d.read_text(encoding="utf-8"))
             yield Saved(d), t.get("manifest", {}), t
 
 
@@ -90,12 +90,12 @@ def pin(app_dir, out_root):
     app_dir = Path(app_dir); h = sha(app_dir / "agent.py")
     st = store(out_root); st.mkdir(parents=True, exist_ok=True)
     (st / f"{h[:16]}.py").write_bytes((app_dir / "agent.py").read_bytes())
-    ws = json.loads((app_dir / "working_set.json").read_text())
+    ws = json.loads((app_dir / "working_set.json").read_text(encoding="utf-8"))
     for t in ws["turns"]:
         for c in t.get("agent_calls", []): c["agent_sha256"] = h
-    t = {"brainstem_version": "openrappter", "session_id": app_dir.name, "manifest": json.loads((app_dir / "manifest.json").read_text()), "turns": ws["turns"]}
+    t = {"brainstem_version": "openrappter", "session_id": app_dir.name, "manifest": json.loads((app_dir / "manifest.json").read_text(encoding="utf-8")), "turns": ws["turns"]}
     out = Path(out_root) / f"{app_dir.name}.brainstem.json"
-    out.write_text(json.dumps(t, indent=1)); return out
+    out.write_text(json.dumps(t, indent=1), encoding="utf-8"); return out
 
 
 COMMON = set("the and are you your what how much many have has can for with this that there here from into about any all some me my our its was were will would could should please tell show give get make let just one ones now then".split())
@@ -223,17 +223,17 @@ def converse(root, said, state_file):
     """Fill the saved chat's details by asking the person, one at a time, then run the agent.py with their answers.
     The saved chat decides WHICH agent runs and in what order (on rails); the person supplies the details."""
     sf = Path(state_file)
-    st = json.loads(sf.read_text()) if sf.exists() else {}
+    st = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
     if st.get("app") and said.strip().lower().rstrip(".!") in STOP:
-        sf.write_text(json.dumps({"last_app": st.get("app")})); return {"text": "Okay, I stopped that one.", "app": None, "ran": 0, "of": 0}
+        sf.write_text(json.dumps({"last_app": st.get("app")}), encoding="utf-8"); return {"text": "Okay, I stopped that one.", "app": None, "ran": 0, "of": 0}
     found = {d.name: (d, mf, ws) for d, mf, ws in apps(root)}
     if st.get("app") in found and st.get("waiting") and _new_ask(said):
-        st = {}; sf.write_text("{}")   # a fresh question, not the answer: let the wait go (no pull back to it) and answer it
+        st = {}; sf.write_text("{}", encoding="utf-8")   # a fresh question, not the answer: let the wait go (no pull back to it) and answer it
     if st.get("app") in found and st.get("waiting"):
         w = st.pop("waiting"); ans = said.strip()
         if w["kind"] == "file":
             p = _path_in(said)
-            if not p: st["waiting"] = w; sf.write_text(json.dumps(st)); return {"text": "I couldn't find that file. Drag it here or type where it is, like ~/Downloads/list.csv." + LEAVE, "app": st["app"], "ran": 0, "of": 0}
+            if not p: st["waiting"] = w; sf.write_text(json.dumps(st), encoding="utf-8"); return {"text": "I couldn't find that file. Drag it here or type where it is, like ~/Downloads/list.csv." + LEAVE, "app": st["app"], "ran": 0, "of": 0}
             st["kw"][w["arg"]] = p
         elif w["kind"] == "pick":
             low = ans.lower()
@@ -241,7 +241,7 @@ def converse(root, said, state_file):
             if low.rstrip(".!") in ALL: st["kw"][w["arg"]] = ""
             elif got or not w["choices"]: st["kw"][w["arg"]] = ",".join(got) if got else ans
             else:
-                st["waiting"] = w; sf.write_text(json.dumps(st))
+                st["waiting"] = w; sf.write_text(json.dumps(st), encoding="utf-8")
                 return {"text": "Pick from: " + ", ".join(w["choices"][:12]) + ", or say all. (Say stop to leave this.)", "app": st["app"], "ran": st["step"], "of": 0}
         else:
             st["kw"][w["arg"]] = ans
@@ -273,15 +273,15 @@ def converse(root, said, state_file):
             q = v.get("ask") or f"What should I use for {k.replace('_', ' ')}?"
             if ex.startswith("samples/") or "path" in k or "file" in k:
                 if st.get("path"): kw[k] = st["kw"][k] = st["path"]; continue
-                st["waiting"] = {"arg": k, "kind": "file"}; sf.write_text(json.dumps(st))
+                st["waiting"] = {"arg": k, "kind": "file"}; sf.write_text(json.dumps(st), encoding="utf-8")
                 return {"text": f"{mf['name']}: {q} Drag the file here or type where it is." + LEAVE, "app": st["app"], "ran": st["step"], "of": len(steps)}
             if "pick" in v:
                 prev = st["done"][v["pick"]]["ans"] if v["pick"] < len(st["done"]) else {}
                 choices = [str(x) for x in (dig(prev, v["at"]) or []) if x is not None] if isinstance(prev, dict) else []
-                st["waiting"] = {"arg": k, "kind": "pick", "choices": choices}; sf.write_text(json.dumps(st))
+                st["waiting"] = {"arg": k, "kind": "pick", "choices": choices}; sf.write_text(json.dumps(st), encoding="utf-8")
                 opts = (" Choose: " + ", ".join(choices[:12]) + ", or say all.") if choices else ""
                 return {"text": f"{q}{opts}" + LEAVE, "app": st["app"], "ran": st["step"], "of": len(steps)}
-            st["waiting"] = {"arg": k, "kind": "text"}; sf.write_text(json.dumps(st))
+            st["waiting"] = {"arg": k, "kind": "text"}; sf.write_text(json.dumps(st), encoding="utf-8")
             return {"text": q + LEAVE, "app": st["app"], "ran": st["step"], "of": len(steps)}
         kw = {k: x for k, x in kw.items() if x != ""}
         agent = load_agent(d, call)   # only the agent this turn names
@@ -293,14 +293,14 @@ def converse(root, said, state_file):
         st["lines"].append(f"- {asks[st['step']] if st['step'] < len(asks) else call['name']}: {plain(ans)}")
         st["step"] += 1; st["kw"] = {}
         if st["step"] < len(steps):
-            sf.write_text(json.dumps(st))
+            sf.write_text(json.dumps(st), encoding="utf-8")
             return {"text": f"{mf['name']}: {plain(ans)}.\nNext I can: {asks[st['step']]}.", "app": st["app"], "ran": st["step"], "of": len(steps)}
     want = [t["agent_calls"][0]["name"] for t in steps]; ran = [x["agent"] for x in st["done"]]
     same = ran == want and all(x["ok"] for x in st["done"])
     fp = st.get("path") or (st["done"][0]["kw"].get("path") if st["done"] else None)
     lines = [f"{mf['name']}" + (f" on {Path(fp).name}:" if fp else ":")] + st["lines"]
     lines.append(f"The same {len(steps)} steps ran as in the saved chat." if same else "A step did not run as saved, so look again before trusting this.")
-    sf.write_text(json.dumps({"last_app": st["app"]}))
+    sf.write_text(json.dumps({"last_app": st["app"]}), encoding="utf-8")
     return {"text": "\n".join(lines + ["", SIGN_IN]), "app": mf["name"], "ran": sum(1 for x in st["done"] if x["ok"]), "of": len(steps)}
 
 
@@ -311,7 +311,7 @@ def main(root, said, state_file=None):
 if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "--check":
     # Replay one saved chat with its own examples: {"ran": n, "of": m}. Used before a summoned chat is accepted.
     try:
-        t = Path(sys.argv[2]); ws = json.loads(t.read_text())
+        t = Path(sys.argv[2]); ws = json.loads(t.read_text(encoding="utf-8"))
         _, _, ran = replay(Saved(t), ws, None)
         print(json.dumps({"ran": ran, "of": len([x for x in ws["turns"] if x.get("agent_calls")])}))
     except Exception as e:

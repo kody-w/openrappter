@@ -90,7 +90,7 @@ pub fn compile(home: &Path, skill_dir: &Path, name: &str) -> Result<PathBuf, Str
     let py = python().ok_or("Python 3 is not on this computer.")?;
     let out = dir(home).join(".compiled").join(name);
     let _ = std::fs::create_dir_all(&out);
-    let r = std::process::Command::new(py).arg("-I").arg(&conv).arg("to-agent").arg(skill_dir).arg("--out").arg(&out)
+    let r = crate::layers::py_cmd(py).arg(&conv).arg("to-agent").arg(skill_dir).arg("--out").arg(&out)
         .output().map_err(|e| e.to_string())?;
     let said = String::from_utf8_lossy(&r.stdout).to_string() + &String::from_utf8_lossy(&r.stderr);
     if !r.status.success() {

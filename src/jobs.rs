@@ -337,7 +337,7 @@ pub fn run_agent_file(path: &Path, args: &Value) -> Result<Value, String> { run_
 /// The same with a chosen limit; past it the error is "it took too long".
 pub fn run_agent_file_within(path: &Path, args: &Value, limit: std::time::Duration) -> Result<Value, String> {
     let py = python().ok_or("Python 3 is not on this computer")?;
-    let out = crate::procs::run_within(std::process::Command::new(py).arg("-I").arg("-c").arg(with_shim(RUNNER)).arg(path).arg(args.to_string()), limit)
+    let out = crate::procs::run_within(crate::layers::py_cmd(py).arg("-c").arg(with_shim(RUNNER)).arg(path).arg(args.to_string()), limit)
         .ok_or("it took too long")?;
     if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("it stopped").to_string()); }
     let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -376,7 +376,7 @@ pub fn agents_on_offer(home: &Path) -> Vec<Value> {
 /// Each agent file's name, description and parameters, read by loading it alone. Files that do not load are left out.
 pub fn defs_of(files: &[PathBuf]) -> Vec<Value> {
     let Some(py) = python() else { return vec![] };
-    let out = std::process::Command::new(py).arg("-I").arg("-c").arg(with_shim(DEFS)).args(files).output();
+    let out = crate::layers::py_cmd(py).arg("-c").arg(with_shim(DEFS)).args(files).output();
     let mut seen = std::collections::HashSet::new();
     out.ok().and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok()).unwrap_or_default()
         .into_iter().filter(|d| seen.insert(d["name"].as_str().unwrap_or("").to_string())).collect()

@@ -75,10 +75,18 @@ pub fn find_python() -> Option<PathBuf> {
 /// The Python a layer runs with: the one finder's answer, else a plain name to try.
 pub fn python() -> PathBuf { find_python().unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "python" } else { "python3" })) }
 
+/// Every Python child starts here: UTF-8 mode (`-X utf8`, which `-I` does not ignore, unlike the env) then isolated
+/// (`-I`). The env is set too for any grandchild. Without it Windows reads and prints in cp1252 and 'Café' or '✓' fail.
+pub fn py_cmd(python: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut c = Command::new(python);
+    c.args(["-X", "utf8", "-I"]).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
+    c
+}
+
 /// Ask one layer about one moment. None when it is not there for that moment, fails, is late, or answers nonsense.
 pub fn ask(layer: &Layer, moment: &str, input: &Value, limit: Duration) -> Option<Value> {
     if !layer.moments.iter().any(|m| m == moment) { return None; }
-    let mut child = crate::procs::own_group(Command::new(python()).arg("-I").arg(&layer.run).arg(moment).current_dir(&layer.dir))
+    let mut child = crate::procs::own_group(py_cmd(python()).arg(&layer.run).arg(moment).current_dir(&layer.dir))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     // Write and read on threads so a layer that never reads, or answers more than a pipe holds, cannot outlast the limit.
     let mut stdin = child.stdin.take()?;

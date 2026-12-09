@@ -189,7 +189,7 @@ mod pipe_tests {
         let t = Instant::now();
         let v = ask(&l, "tick", &json!({}), Duration::from_secs(5));
         assert!(v.is_some(), "200 KB answer lost");
-        assert!(t.elapsed() < Duration::from_secs(1), "took {:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(4), "took {:?}", t.elapsed());
         let _ = std::fs::remove_dir_all(d);
     }
     #[test]

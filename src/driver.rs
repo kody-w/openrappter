@@ -103,7 +103,7 @@ fn start_jobs(link: Arc<dyn MindLink>, needs: PathBuf, tx: Sender<CreatureEvent>
             // The morning check-in, only when the owner turned it on: looked at once a minute.
             if crate::jobs::now() - checked_in >= 60.0 { checked_in = crate::jobs::now(); crate::checkin::tick(&home);
                 // Layers, if any are on: their once-a-minute moment. None on: nothing happens.
-                for said in crate::layers::tick(&home, &crate::needs::home(), crate::nightly::local_now().1) { let _ = tx.send(CreatureEvent::Mood(Some((crate::creature::Mood::Proud, said)))); }
+                for said in crate::layers::tick(&home, &crate::needs::home(), crate::nightly::local_now().1) { crate::needs::NeedsQueue::new(Some(home.join("needs"))).add(&crate::layers::suggestion(&said, crate::jobs::now())); }
             }
             let busy = |w: &str| { let _ = tx.send(CreatureEvent::Mood(Some((crate::creature::Mood::Busy, w.to_string())))); };
             if crate::nightly::tick(&home, &*link, &busy) { last = Some((crate::creature::Mood::Busy, String::new())); }

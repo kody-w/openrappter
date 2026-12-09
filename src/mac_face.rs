@@ -640,6 +640,17 @@ fn paid_recheck() {
     if last != 0 && now.saturating_sub(last) < 3600 { return; }
     LAST.store(now, Ordering::Relaxed);
     let first = last == 0;
+    // A paid layer that wants something not yet allowed: one card each (the card's id names what it asks).
+    {
+        let home = openrappter::record::default_home();
+        let dir = home.join("needs");
+        let mut q = openrappter::needs::NeedsQueue::new(Some(dir.clone()));
+        for (name, want) in openrappter::layers::waiting(&home) {
+            let c = openrappter::layers::allow_card(&name, &want);
+            // Asked once: an answered card ("Not now" too) is not asked again until the layer wants something new.
+            if !dir.join(format!("{}.json", c.id)).exists() && !dir.join(format!("{}.answer.json", c.id)).exists() { q.add(&c); }
+        }
+    }
     // A newer OpenRappter: one card, at most one look a day (OPENRAPPTER_UPDATE_FROM acts as an older version in proofs).
     std::thread::spawn(|| {
         let home = openrappter::record::default_home();
@@ -720,6 +731,10 @@ fn choose(a: &mut App, i: isize) {
         println!("pressed: {} on {}", o.label, n.id);
         a.creature.send(CreatureEvent::Answer(n.clone(), o.clone()));
         if let Some(tag) = o.action.as_deref().and_then(|x| x.strip_prefix("update:")) { update_now(tag); }
+        if let Some((name, ms)) = o.action.as_deref().and_then(|x| x.strip_prefix("layer-allow:")).and_then(|x| x.split_once(':')) {
+            let ms: Vec<String> = ms.split(',').map(str::to_string).collect();
+            if openrappter::layers::allow(&creature_home(), name, &ms).is_ok() { super::log_line(&format!("layer allowed: {name} {}", ms.join(","))); }
+        }
     } }
 }
 

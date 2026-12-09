@@ -38,8 +38,11 @@ pub fn found(home: &Path) -> Vec<Layer> {
         if v["contract"].as_u64() != Some(CONTRACT as u64) { continue; }
         let Some(run) = v["run"].as_str().filter(|r| !r.contains("..") && !r.starts_with('/')).map(|r| d.join(r)) else { continue };
         if !run.exists() { continue; }
-        let moments = v["moments"].as_array().map(|a| a.iter().filter_map(|m| m.as_str()).filter(|m| MOMENTS.contains(m)).map(str::to_string).collect()).unwrap_or_default();
-        out.push(Layer { name: v["name"].as_str().unwrap_or("layer").to_string(), dir: d, run, moments });
+        let mut moments: Vec<String> = v["moments"].as_array().map(|a| a.iter().filter_map(|m| m.as_str()).filter(|m| MOMENTS.contains(m)).map(str::to_string).collect()).unwrap_or_default();
+        // A paid layer joins only the moments the person allowed (your own layers are yours: always allowed).
+        let name = v["name"].as_str().unwrap_or("layer").to_string();
+        if d.starts_with(home.join("paid-layers")) { let ok = allowed(home, &name); moments.retain(|m| ok.contains(m)); }
+        out.push(Layer { name, dir: d, run, moments });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
@@ -97,4 +100,64 @@ pub fn after_reply(home: &Path, words: &str, reply: &str) -> String {
 pub fn hungry(home: &Path, words: &str) -> Option<String> {
     found(home).iter().find_map(|l| ask(l, "hungry", &json!({"home": home, "words": words}), Duration::from_secs(30))
         .and_then(|v| v["text"].as_str().map(str::to_string)))
+}
+
+
+// ── What each paid layer is allowed to do ────────────────────────────────────────────────────────────────────
+// Like a phone asking before an app reads your photos: a paid layer names the moments it wants; it joins only the
+// ones you allowed, once. A later version that wants more asks again; until then it keeps what was allowed.
+
+fn allowed_file(home: &Path) -> PathBuf { home.join("layers-allowed.json") }
+
+/// The moments the person allowed for one paid layer.
+pub fn allowed(home: &Path, name: &str) -> Vec<String> {
+    std::fs::read(allowed_file(home)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v[name].as_array().cloned()).unwrap_or_default().iter().filter_map(|m| m.as_str().map(str::to_string)).collect()
+}
+
+/// Allow these moments for one paid layer (adds to what was allowed).
+pub fn allow(home: &Path, name: &str, moments: &[String]) -> std::io::Result<()> {
+    let mut v = std::fs::read(allowed_file(home)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let mut have = allowed(home, name);
+    for m in moments { if MOMENTS.contains(&m.as_str()) && !have.contains(m) { have.push(m.clone()); } }
+    v[name] = json!(have);
+    let f = allowed_file(home); let tmp = f.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default())?; std::fs::rename(tmp, f)
+}
+
+/// Paid layers that want something not yet allowed: (name, the moments still to ask about).
+pub fn waiting(home: &Path) -> Vec<(String, Vec<String>)> {
+    let kids = std::fs::read_dir(home.join("paid-layers")).map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+    let mut out = vec![];
+    for l in kids {
+        let Some(d) = std::fs::read_to_string(l.join("current")).ok().map(|v| l.join(v.trim())) else { continue };
+        let Some(v) = std::fs::read_to_string(d.join("layer.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { continue };
+        if v["contract"].as_u64() != Some(CONTRACT as u64) { continue; }
+        let name = v["name"].as_str().unwrap_or("layer").to_string();
+        let have = allowed(home, &name);
+        let want: Vec<String> = v["moments"].as_array().map(|a| a.iter().filter_map(|m| m.as_str()).filter(|m| MOMENTS.contains(m) && !have.iter().any(|h| h == m)).map(str::to_string).collect()).unwrap_or_default();
+        if !want.is_empty() { out.push((name, want)); }
+    }
+    out.sort();
+    out
+}
+
+/// One moment in plain words: what allowing it lets the layer do.
+pub fn plain(moment: &str) -> &'static str {
+    match moment {
+        "tick" => "speak up on its own now and then",
+        "before_ask" => "read and change what you ask before it's sent",
+        "after_reply" => "read and change my answers before you see them",
+        "hungry" => "answer for me when I'm not signed in",
+        _ => "something new",
+    }
+}
+
+/// The "allow" card: one per layer, naming each thing in plain words. Its id names what it asks, so a later
+/// version that wants more asks again.
+pub fn allow_card(name: &str, want: &[String]) -> crate::needs::Need {
+    let mut n = crate::needs::Need::new(&format!("layer-allow-{name}-{}", want.join("+")), &format!("The {name} add-on would like to"),
+        vec![crate::needs::NeedOption::new("Allow").action(&format!("layer-allow:{name}:{}", want.join(","))), crate::needs::NeedOption::new("Not now")]);
+    n.ctx = Some(want.iter().map(|m| format!("\u{2022} {}", plain(m))).collect::<Vec<_>>().join("\n") + "\nIt can't do anything else, and you can take it off any time.");
+    n
 }

@@ -123,4 +123,18 @@ fn fixed_details_in_a_learned_chat_never_cross_into_a_shared_distro() {
     let s = std::fs::read_to_string(dir.join("saved/send.brainstem.json")).unwrap();
     for gone in ["/Users/", "@", "jane", "acme"] { assert!(!s.contains(gone), "{gone} crossed: {s}"); }
     for kept in ["\"Downloads\"", "\"30\"", "\"report\""] { assert!(s.contains(kept), "{kept} should stay: {s}"); }
+fn a_chant_that_slips_still_finds_its_stack_and_never_the_wrong_one() {
+    let reg = serde_json::json!({"stack_packs": [
+        {"name": "agent-team", "_incantation": "forge chisel panther bereft shriek command blade"},
+        {"name": "night-shift", "_incantation": "lantern harbor quiet ember river stone owl"}
+    ]});
+    let c = |s: &str| distro::chant_to_stack(&reg, s);
+    assert_eq!(c("lantern harbor quiet ember river stone owl").as_deref(), Some("night-shift"));
+    assert_eq!(c("forge chisel panther bereft shriek comand blade").as_deref(), Some("agent-team"), "one letter off");
+    assert_eq!(c("lantern harbour quiet ember river stone owl").as_deref(), Some("night-shift"), "one letter added");
+    assert_eq!(c("summon forge chisel panther bereft shriek command blade").as_deref(), Some("agent-team"));
+    assert_eq!(c("lantern harbor quiet ember river stone owl please").as_deref(), Some("night-shift"));
+    assert_eq!(c("Summon, lantern harbor quiet ember river stone owl, please.").as_deref(), Some("night-shift"));
+    assert_eq!(c("forge chisel panther bereft shriek comand blode"), None, "two words off");
+    assert_eq!(c("lantern harbor quiet ember river stone forge"), None);
 }

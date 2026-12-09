@@ -71,3 +71,37 @@ fn a_chant_names_its_stack_whatever_the_case_and_commas() {
     assert_eq!(distro::chant_to_stack(&reg, "forge chisel panther"), None, "seven words or nothing");
     assert_eq!(distro::chant_to_stack(&reg, "forge chisel panther bereft shriek command sword"), None);
 }
+
+#[test]
+fn a_distro_summoned_into_a_brand_new_home_answers_its_saved_chat_with_no_model_and_twice_is_safe() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() { return; }
+    let t = std::env::temp_dir().join(format!("distro-fresh-{}", std::process::id()));
+    let (a, out) = (t.join("first"), t.join("rar"));
+    for d in [&a, &out] { std::fs::create_dir_all(d).unwrap(); }
+    let k = key_with_space_check(&a);
+    let dir = distro::export(&a, &k, "space-check", "Space check", "How much room is left.", &out).unwrap();
+    let base = format!("file://{}", dir.display());
+    let fresh = t.join("never-made").join("home"); // does not exist yet: nothing set up at all
+    let mut checks: Vec<(&str, bool)> = vec![];
+    let s1 = distro::summon(&fresh, &base);
+    checks.push(("first summon works", s1.is_ok()));
+    let s1 = s1.unwrap_or(distro::Summoned { rappid: String::new(), kept: 0, refused: vec![] });
+    checks.push(("keeps the saved chat", (s1.kept, s1.refused.len()) == (1, 0)));
+    let first = openrappter::still::engine_for(&fresh, &s1.rappid, "how much space do I have left");
+    checks.push(("asks for the detail", first.as_deref().unwrap_or("").contains("Which folder")));
+    let second = openrappter::still::engine_for(&fresh, &s1.rappid, "~").unwrap_or_default();
+    checks.push(("gives a real answer", !second.is_empty() && !second.contains("Which folder") && !second.to_lowercase().contains("error")));
+    let s2 = distro::summon(&fresh, &base);
+    checks.push(("second summon works", s2.is_ok()));
+    let s2 = s2.unwrap_or(distro::Summoned { rappid: String::new(), kept: 0, refused: vec![] });
+    checks.push(("same key and result", s2.rappid == s1.rappid && (s2.kept, s2.refused.len()) == (1, 0)));
+    let n = |p: &std::path::Path| std::fs::read_dir(p).map(|r| r.count()).unwrap_or(0);
+    let keyed = rappid::folder(&fresh, &s1.rappid).unwrap();
+    checks.push(("no duplicate saved chats", n(&keyed) == 1));
+    checks.push(("no duplicate helpers", std::fs::read_dir(fresh.join("still/agents")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".py")).count() == 2));
+    let again = openrappter::still::engine_for(&fresh, &s1.rappid, "how much space do I have left").unwrap_or_default();
+    checks.push(("still answers after twice", again.contains("Which folder") || !again.is_empty()));
+    let passed = checks.iter().filter(|c| c.1).count();
+    eprintln!("SCORE {passed}/{} {:?}", checks.len(), checks.iter().filter(|c| !c.1).map(|c| c.0).collect::<Vec<_>>());
+    assert_eq!(passed, checks.len());
+}

@@ -36,8 +36,8 @@ def steps_from(source, kind):
     if kind == "chat":
         p = part("teach_me").parse(source)
         return ([{"step": p["job"], "source": "your chat, line 1", "checked": False}], p) if p["name"] else ([], p)
-    out = []
-    for i, l in enumerate((source or "").splitlines(), 1):
+    out = []; source = re.sub(r"\s+(\d+[.)])\s", lambda m: "\n" + m.group(1) + " ", source or "")   # "1. a. 2. b." on one line
+    for i, l in enumerate(source.splitlines(), 1):
         m = STEP.match(l)
         if m and m.group(1).split()[0].lower() in VERBS and not SECRET.search(l):
             out.append({"step": m.group(1).strip(), "source": "line %d" % i, "checked": False})

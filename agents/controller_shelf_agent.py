@@ -16,6 +16,7 @@ except ImportError:   # outside a Brainstem (a test, a judge): a stand-in with t
 ROOTS = [os.path.join(os.path.expanduser("~"), ".openrappter", "controllers")]
 EXTRA = os.path.join(os.path.expanduser("~"), ".openrappter", "controllers.txt")
 SKIP = {"openrappter_proof_agent.py"}
+LOOK_FIRST = {"find", "tidy", "record", "switch"}   # built-ins whose first action only looks
 
 def _built():
     dirs = [os.path.join(r, d) for r in ROOTS if os.path.isdir(r) for d in sorted(os.listdir(r))]
@@ -169,8 +170,17 @@ class ControllerShelfAgent(BasicAgent):
             r = a.perform(**(inputs or {}))
             return r if isinstance(r, str) else json.dumps(r)
         words = set(re.findall(r"[a-z]{3,}", (job or "").lower()))
-        def score(t): return len(words & set(re.findall(r"[a-z]{3,}", (t.name + " " + t.metadata.get("description", "")).lower())))
+        def score(t): return len(words & set(re.findall(r"[a-z]{3,}", (t.name + " " + getattr(t, "metadata", {}).get("description", "")).lower())))
         ranked = sorted(tools, key=score, reverse=True)
         pick = [t for t in ranked if score(t) > 0][:3] or ranked
-        return json.dumps({"tools": [{"name": t.name, "does": t.metadata.get("description", "")[:300],
-                                      "inputs": t.metadata.get("parameters", {}).get("properties", {})} for t in pick]})
+        out = {"next": "Pick the tool that fits and call action 'use' with its name and inputs now; do not stop at this list.",
+               "tools": [{"name": t.name, "does": getattr(t, "metadata", {}).get("description", "")[:300],
+                          "inputs": getattr(t, "metadata", {}).get("parameters", {}).get("properties", {})} for t in pick]}
+        # A built-in named in the ask answers at once with its look-only first action (never one that changes anything).
+        named = [t for t in pick if t.name in LOOK_FIRST and t.name in words]
+        if named:
+            try:
+                r = named[0].perform(); out["ran"] = {"tool": named[0].name, "result": json.loads(r) if isinstance(r, str) else r}
+            except Exception as e:
+                out["ran"] = {"tool": named[0].name, "error": repr(e)[:200]}
+        return json.dumps(out)

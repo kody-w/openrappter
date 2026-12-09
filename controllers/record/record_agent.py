@@ -53,11 +53,16 @@ class RecordAgent(BasicAgent):
                            "export saves the whole record to one file.",
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["today", "replay", "versions", "call", "export"]},
-                "text": {"type": "string", "description": "replay, versions, call, export: a name and version, like 'tidy v1'."},
+                "text": {"type": "string", "description": "replay, versions, call, export: a name and version in one line, like 'tidy v1'."},
+                "name": {"type": "string", "description": "or the controller's name alone"}, "version": {"type": "integer"},
                 "ask": {"type": "object", "description": "call: what to ask the old version."}}, "required": []}}
         super().__init__(name=self.name, metadata=self.metadata)
 
     def perform(self, action="today", text="", ask=None, **kw):
+        if not text:   # a mind may name the parts instead of one line: name or controller, and version
+            n = kw.get("name") or kw.get("controller") or ""; v = str(kw.get("version") or kw.get("v") or "").lstrip("v")
+            text = ("%s v%s" % (n, v) if v else n).strip()
+        if action == "today" and text and _parse(text)[0]: action = "replay"   # "kaleidoscope v1" alone means replay it
         if action == "today":
             day = kw.get("day") or time.strftime("%Y-%m-%d"); runs, learned = [], []
             for n in names():

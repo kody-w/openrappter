@@ -75,6 +75,8 @@ pub fn generic(v: &mut serde_json::Value) {
         }
         for c in t["agent_calls"].as_array_mut().into_iter().flatten() {
             for (_, a) in c["args"].as_object_mut().into_iter().flatten() {
+                // A fixed value travels as is only when it is plain: paths, emails, long numbers and names go.
+                if let Some(fixed) = a.as_str() { *a = serde_json::json!(plain_ask(fixed)); continue; }
                 let Some(ex) = a.get("example").and_then(|e| e.as_str()).map(str::to_string) else { continue };
                 let small_number = !ex.is_empty() && ex.len() <= 4 && ex.chars().all(|c| c.is_ascii_digit());
                 let keep = small_number || NEUTRAL.contains(&ex.to_lowercase().as_str()) || ex.starts_with("samples/");
@@ -114,9 +116,10 @@ pub fn export(home: &Path, rappid: &str, name: &str, display: &str, purpose: &st
         let n = f.file_name().to_string_lossy().to_string();
         if !n.ends_with(".brainstem.json") { continue; }
         let raw = std::fs::read_to_string(f.path()).map_err(|e| e.to_string())?;
-        let clean = strip(&raw, &home_dir, &user).ok_or(format!("{n} still has personal details in it, so it isn't shared"))?;
-        let mut v: serde_json::Value = serde_json::from_str(&clean).map_err(|e| e.to_string())?;
+        let mut v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         generic(&mut v);
+        let clean = strip(&v.to_string(), &home_dir, &user).ok_or(format!("{n} still has personal details in it, so it isn't shared"))?;
+        let v: serde_json::Value = serde_json::from_str(&clean).map_err(|e| e.to_string())?;
         put(format!("saved/{n}"), serde_json::to_string_pretty(&v).unwrap().as_bytes());
         chats += 1;
     }

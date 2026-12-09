@@ -105,3 +105,22 @@ fn a_distro_summoned_into_a_brand_new_home_answers_its_saved_chat_with_no_model_
     eprintln!("SCORE {passed}/{} {:?}", checks.len(), checks.iter().filter(|c| !c.1).map(|c| c.0).collect::<Vec<_>>());
     assert_eq!(passed, checks.len());
 }
+
+#[test]
+fn fixed_details_in_a_learned_chat_never_cross_into_a_shared_distro() {
+    let t = std::env::temp_dir().join(format!("distro-fixed-{}", std::process::id()));
+    let (h, out) = (t.join("home"), t.join("rar"));
+    for d in [&h, &out] { std::fs::create_dir_all(d).unwrap(); }
+    let k = rappid::child(&("rappid:@kody-w/openrappter:".to_string() + &"d".repeat(64)), &rappid::device_key(&h), "fixed");
+    let d = rappid::folder(&h, &k).unwrap(); std::fs::create_dir_all(&d).unwrap();
+    let chat = serde_json::json!({"manifest": {"name": "Send"}, "turns": [
+        {"role": "user", "content": "send the report"},
+        {"role": "assistant", "content": "", "agent_calls": [{"name": "X", "args": {
+            "file": "/Users/jane/Documents/client-acme.pdf", "to": "jane@example.com",
+            "folder": "Downloads", "days": "30", "kind": "report"}}]}]});
+    std::fs::write(d.join("send.brainstem.json"), chat.to_string()).unwrap();
+    let dir = distro::export(&h, &k, "send", "Send", "Send a file.", &out).expect("the chat is shared with the details taken out");
+    let s = std::fs::read_to_string(dir.join("saved/send.brainstem.json")).unwrap();
+    for gone in ["/Users/", "@", "jane", "acme"] { assert!(!s.contains(gone), "{gone} crossed: {s}"); }
+    for kept in ["\"Downloads\"", "\"30\"", "\"report\""] { assert!(s.contains(kept), "{kept} should stay: {s}"); }
+}

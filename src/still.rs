@@ -20,21 +20,35 @@ pub fn alike(a: &str, b: &str) -> f64 {
 }
 
 /// The saved-chat engine and the free saved apps, shipped inside the app (written out once per version).
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 12] = [
     ("engine.py", include_str!("../still/engine.py")),
-    ("apps/space_check/agent.py", include_str!("../still/apps/space_check/agent.py")),
-    ("apps/space_check/manifest.json", include_str!("../still/apps/space_check/manifest.json")),
-    ("apps/space_check/working_set.json", include_str!("../still/apps/space_check/working_set.json")),
-    ("apps/big_files/agent.py", include_str!("../still/apps/big_files/agent.py")),
-    ("apps/big_files/manifest.json", include_str!("../still/apps/big_files/manifest.json")),
-    ("apps/big_files/working_set.json", include_str!("../still/apps/big_files/working_set.json")),
+    ("teach.py", include_str!("../still/teach.py")),
+    ("saved/big_files.brainstem.json", include_str!("../still/saved/big_files.brainstem.json")),
+    ("saved/space_check.brainstem.json", include_str!("../still/saved/space_check.brainstem.json")),
+    ("agents/0ce6f01bd461066d.py", include_str!("../still/agents/0ce6f01bd461066d.py")),
+    ("agents/124a64640e3a9b89.py", include_str!("../still/agents/124a64640e3a9b89.py")),
+    ("lab.py", include_str!("../still/lab.py")),
+    ("labs/privacy/program.md", include_str!("../still/labs/privacy/program.md")),
+    ("labs/privacy/lab.json", include_str!("../still/labs/privacy/lab.json")),
+    ("labs/privacy/rules.json", include_str!("../still/labs/privacy/rules.json")),
+    ("habits/layer.py", include_str!("../still/habits/layer.py")),
+    ("habits/layer.json", include_str!("../still/habits/layer.json")),
 ];
+
+/// The files shipped inside the app (engine, free saved chats, free agents).
+pub fn shipped() -> &'static [(&'static str, &'static str)] { &FILES }
 
 fn install(home: &Path) -> Option<std::path::PathBuf> {
     let dir = home.join("still");
     let stamp = dir.join("version");
     if std::fs::read_to_string(&stamp).ok().as_deref() != Some(env!("CARGO_PKG_VERSION")) {
         for (f, body) in FILES { let p = dir.join(f); std::fs::create_dir_all(p.parent()?).ok()?; std::fs::write(&p, body).ok()?; }
+        // Habits are open machinery and run as one of your own layers; a file layers/habits.off keeps them off.
+        if !home.join("layers").join("habits.off").exists() {
+            let to = home.join("layers").join("habits");
+            std::fs::create_dir_all(&to).ok()?;
+            for f in ["layer.py", "layer.json"] { std::fs::copy(dir.join("habits").join(f), to.join(f)).ok()?; }
+        }
         std::fs::write(&stamp, env!("CARGO_PKG_VERSION")).ok()?;
     }
     Some(dir)
@@ -44,8 +58,19 @@ fn install(home: &Path) -> Option<std::path::PathBuf> {
 /// then the agent.py runs with their answers. Empty when no saved app fits.
 pub fn engine(home: &Path, asked: &str) -> Option<String> {
     let dir = install(home)?;
-    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("apps")).arg(asked)
+    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
         .arg(home.join("still-chat.json")).env("STILL_QUIET_MISS", "1").current_dir(&dir).output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+
+/// The saved-chat engine for one key (a rappid): only that key's saved chats, so only the agents they name can load.
+pub fn engine_for(home: &Path, rappid: &str, asked: &str) -> Option<String> {
+    let dir = install(home)?;
+    let keyed = crate::rappid::folder(home, rappid)?;
+    let state = home.join(format!("still-chat-{}.json", crate::rappid::hash_of(rappid)?));
+    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(&keyed).arg(asked)
+        .arg(state).env("STILL_QUIET_MISS", "1").current_dir(&dir).output().ok()?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
 }
@@ -55,12 +80,19 @@ pub fn answer(home: &Path, asked: &str, now: (&str, &str)) -> String {
     if let Some(t) = crate::layers::hungry(home, asked) { return t; }
     let q = asked.to_lowercase();
     if let Some(t) = engine(home, asked) { return t; }
+    answer_without_engine(home, asked, now, None)
+}
+
+/// The basics, past answers and reflexes: everything the offline path has except running a saved app.
+/// `skip_said`: a reply never to replay (the shadow run passes the model's fresh answer, so it can't copy it).
+pub fn answer_without_engine(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>) -> String {
+    let q = asked.to_lowercase();
     if q.contains("time") && (q.contains("what") || q.contains("whats")) { return format!("It's {}.", now.0); }
     if (q.contains("date") || q.contains("day")) && (q.contains("what") || q.contains("today")) { return format!("Today is {}.", now.1); }
     // The person's own past asks, then the saved chats that ship with the app (so it survives the basics from day one).
     let mut past = crate::past::starter();
     past.extend(crate::past::read(&home.join("chats"), 60));
-    if let Some(t) = past.iter().rev().filter(|t| !t.said.trim().is_empty()).map(|t| (alike(asked, &t.asked), t)).filter(|(s, _)| *s >= 0.6)
+    if let Some(t) = past.iter().rev().filter(|t| !t.said.trim().is_empty() && Some(t.said.trim()) != skip_said.map(str::trim)).map(|t| (alike(asked, &t.asked), t)).filter(|(s, _)| *s >= 0.6)
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).map(|(_, t)| t) {
         return if t.at.starts_with("2026-12-08T00:00:00") && t.asked.len() < 60 && STARTER_PLAIN { t.said.trim().to_string() }
             else { format!("I can't think right now, so here is what I said when you asked this before: {}", t.said.trim()) };

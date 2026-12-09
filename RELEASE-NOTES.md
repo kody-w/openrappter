@@ -1,3 +1,9 @@
+**OpenRappter 3.5.6.** Gets better on its own, and shares what it learned.
+
+- **Habits.** Small habits run between your asks with no model: new files in Downloads, a time of day, a long stretch without a break. Ask it to add or change one. Turn them off any time.
+- **Learns from your asks.** When the mind answers something a saved chat could do, OpenRappter keeps it as a new saved chat, so next time it works with no model.
+- **Share and summon.** Share what it learned as a distro anyone can summon by its seven-word chant; every helper is checked by its fingerprint and nothing you typed is shared.
+
 **OpenRappter 3.5.5.** Useful before you sign in.
 
 - **Works with no model.** "Find my mind" is gone. Before you sign in, or when the mind can't be reached, OpenRappter still helps: saved chats run real helpers on your computer and ask you for each detail they need. Two come free: Space check and Big files. It also answers the basics, from chats that ship with it.

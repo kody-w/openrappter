@@ -1,4 +1,0 @@
-{"turns": [
- {"role": "user", "content": "How much space do I have left?"},
- {"role": "assistant", "content": "", "agent_calls": [{"name": "SpaceCheckAgent", "args": {"folder": {"ask": "Which folder's disk should I check? Say home if you're not sure.", "example": "home"}}}]}
-]}

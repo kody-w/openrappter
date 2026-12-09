@@ -1,0 +1,1 @@
+{"edit": "rules.json", "judge": ["{openrappter}", "--privacy-score", "{edit}"], "score": "sealed", "tiebreak": "shown", "budget_s": 60}

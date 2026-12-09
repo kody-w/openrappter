@@ -88,6 +88,78 @@ fn update_app(repo: &str, tag: &str, app: &std::path::Path) -> Result<(), String
     out
 }
 
+/// `--shadow-check <n> [home]`: the match score on the last n real asks: each past model answer against what the
+/// offline path would have said without it (never copying that answer). Writes shadow lines to that home's Record.
+fn shadow_check() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(i) = args.iter().position(|a| a == "--shadow-check") else { return false };
+    let n: usize = args.get(i + 1).and_then(|x| x.parse().ok()).unwrap_or(50);
+    let home = args.get(i + 2).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
+    let _ = openrappter::still::engine(&home, "");   // makes sure the engine and free apps are written out
+    let turns = openrappter::past::read(&home.join("chats"), 60);
+    for t in turns.iter().rev().take(n) { openrappter::shadow::record(&home, &t.asked, &t.said); }
+    let (m, of) = openrappter::shadow::score(&home, "2000-01-01");
+    println!("offline matched the model on {m} of {of} asks");
+    true
+}
+
+/// `--teach-round <mind url> [home] [cap] [more agent folders...]`: one teaching round with a model; prints one line.
+fn teach_round() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(i) = args.iter().position(|a| a == "--teach-round") else { return false };
+    let mind = args.get(i + 1).cloned().unwrap_or_else(|| "http://127.0.0.1:7071".into());
+    let home = args.get(i + 2).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
+    let cap = args.get(i + 3).and_then(|x| x.parse().ok()).unwrap_or(5);
+    let extra: Vec<std::path::PathBuf> = args.iter().skip(i + 4).map(std::path::PathBuf::from).collect();
+    let r = openrappter::shadow::teach_round(&home, &mind, cap, &extra);
+    println!("sealed {} -> {} of {} (the score that counts); shown {} -> {} of {}; new {}, merged {}, undone {}, refused {}",
+        r.sealed_before, r.sealed_after, r.sealed_of, r.shown_before, r.shown_after, r.shown_of, r.kept, r.merged, r.undone, r.refused);
+    true
+}
+
+/// `--distro-out <rappid> <name> <out folder> [home]`: write a key as a RAR stack folder (details stripped).
+/// `--summon-distro <stack name or base address> [home]`: fetch, check fingerprints, replay, keep what passes.
+fn distro_cmd() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--distro-out") {
+        let (Some(r), Some(n), Some(out)) = (args.get(i + 1), args.get(i + 2), args.get(i + 3)) else { eprintln!("--distro-out <rappid> <name> <out folder> [home]"); return true };
+        let home = args.get(i + 4).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
+        match openrappter::distro::export(&home, r, n, &n.replace('-', " "), "Saved chats that work with no model.", std::path::Path::new(out)) {
+            Ok(d) => println!("{}", d.display()), Err(e) => println!("Not shared: {e}") }
+        return true;
+    }
+    if args.iter().any(|a| a == "--privacy-score") {
+        let file = args.iter().position(|a| a == "--privacy-score").and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with("--"));
+        let rules = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_else(|| serde_json::from_str(openrappter::distro::PRIVACY_RULES).unwrap_or_default());
+        let ((s, sn), (z, zn)) = openrappter::distro::privacy_score_with(&rules);
+        let cases: serde_json::Value = serde_json::from_str(openrappter::distro::PRIVACY_CASES).unwrap_or_default();
+        let missed: Vec<String> = cases["shown"].as_array().into_iter().flatten().filter_map(|c| {
+            let out = openrappter::distro::plain_ask_with(c["text"].as_str()?, &rules);
+            let ok = c["must_remove"].as_array()?.iter().all(|r| !out.contains(r.as_str().unwrap_or("\u{0}")))
+                && c["must_keep"].as_array()?.iter().all(|k| out.contains(k.as_str().unwrap_or("")));
+            (!ok).then(|| format!("{} -> {}", c["text"].as_str().unwrap_or(""), out))
+        }).collect();
+        println!("{}", serde_json::json!({"shown": s, "shown_of": sn, "sealed": z, "sealed_of": zn, "shown_missed": missed}));
+        return true;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--distro-key") {
+        let (Some(n), chats) = (args.get(i + 1), args.iter().skip(i + 2).map(String::as_str).collect::<Vec<_>>()) else { eprintln!("--distro-key <name> <saved chat>..."); return true };
+        match openrappter::distro::new_key(&openrappter::record::default_home(), "kody-w", n, &chats) { Ok(r) => println!("{r}"), Err(e) => println!("No key: {e}") }
+        return true;
+    }
+    let Some(i) = args.iter().position(|a| a == "--summon-distro") else { return false };
+    let Some(what) = args.get(i + 1) else { eprintln!("--summon-distro <name or address> [home]"); return true };
+    let home = args.get(i + 2).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
+    let reg = std::env::var("OPENRAPPTER_RAR").unwrap_or_else(|_| "https://kody-w.github.io/RAR".into());
+    let Some(base) = openrappter::distro::resolve(what, &reg) else { println!("Not summoned: I don't know that chant"); return true };
+    match openrappter::distro::summon(&home, &base) {
+        Ok(s) => println!("kept {} of {} saved chats as {}{}", s.kept, s.kept + s.refused.len(), s.rappid,
+            if s.refused.is_empty() { String::new() } else { format!(" (refused: {})", s.refused.join(", ")) }),
+        Err(e) => println!("Not summoned: {e}") }
+    true
+}
+
 fn update() -> bool {
     let args: Vec<String> = std::env::args().collect();
     if !args.iter().any(|a| a == "--update") { return false; }
@@ -256,7 +328,7 @@ fn main() {
     if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if knock() || say() || uninstall() || logs() || update() || at_sign_in() { return; }
+    if knock() || say() || uninstall() || logs() || shadow_check() || teach_round() || distro_cmd() || update() || at_sign_in() { return; }
     if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     if std::env::args().any(|a| a == "--serve") { serve(); }
     else if cfg!(target_os = "macos") {
@@ -316,7 +388,7 @@ fn main() {
     if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if knock() || say() || uninstall() || logs() || update() || at_sign_in() { return; }
+    if knock() || say() || uninstall() || logs() || shadow_check() || teach_round() || distro_cmd() || update() || at_sign_in() { return; }
     if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     win::run();
 }

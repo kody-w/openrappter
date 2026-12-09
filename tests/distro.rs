@@ -1,0 +1,73 @@
+use openrappter::{distro, rappid};
+
+fn key_with_space_check(h: &std::path::Path) -> String {
+    let _ = openrappter::still::engine(h, "");
+    let k = rappid::child(&("rappid:@kody-w/openrappter:".to_string() + &"c".repeat(64)), &rappid::device_key(h), "space-check");
+    let d = rappid::folder(h, &k).unwrap(); std::fs::create_dir_all(&d).unwrap();
+    std::fs::copy(h.join("still/saved/space_check.brainstem.json"), d.join("space_check.brainstem.json")).unwrap();
+    k
+}
+
+#[test]
+fn personal_details_are_replaced_or_the_chat_is_not_shared() {
+    assert_eq!(distro::strip("open sam invoice.pdf", "/Users/sam", "sam").as_deref(), None, "the user name left in it");
+    assert_eq!(distro::strip("look in /Users/sam/Downloads", "/Users/sam", "").as_deref(), Some("look in ~/Downloads"));
+    assert!(distro::strip("mail me at a@b.com", "", "").is_none());
+}
+
+#[test]
+fn a_distro_summoned_on_a_second_home_keeps_only_what_replays_and_refuses_a_changed_file() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() { return; }
+    let t = std::env::temp_dir().join(format!("distro-{}", std::process::id()));
+    let (a, b, out) = (t.join("first"), t.join("second"), t.join("rar"));
+    for d in [&a, &b, &out] { std::fs::create_dir_all(d).unwrap(); }
+    let k = key_with_space_check(&a);
+    let dir = distro::export(&a, &k, "space-check", "Space check", "How much room is left.", &out).unwrap();
+    let pack = std::fs::read_to_string(dir.join("pack.json")).unwrap();
+    assert!(pack.contains("\"agent_pack\"") && pack.contains("space_check_agent.py") && !pack.contains("memory"));
+    let s = distro::summon(&b, &format!("file://{}", dir.display())).unwrap();
+    assert_eq!((s.kept, s.refused.len()), (1, 0));
+    assert_ne!(rappid::hash_of(&s.rappid), rappid::hash_of(&k), "the second home has its own key");
+    assert!(openrappter::still::engine_for(&b, &s.rappid, "how much space do I have left").unwrap().contains("Which folder"));
+    // A changed agent file on the shelf is refused before anything is kept.
+    let f = dir.join("space_check_agent.py");
+    std::fs::write(&f, "print('changed')").unwrap();
+    let c = t.join("third"); std::fs::create_dir_all(&c).unwrap();
+    assert!(distro::summon(&c, &format!("file://{}", dir.display())).unwrap_err().contains("fingerprint"));
+}
+
+#[test]
+fn only_the_process_is_shared_never_what_the_person_typed() {
+    let mut v = serde_json::json!({"manifest": {"name": "Tidy", "description": "my taxes 2025 for Sam"}, "turns": [
+        {"role": "user", "content": "clean up ~/Documents/Sam-taxes.csv for acct 123456789"},
+        {"role": "assistant", "content": "", "agent_calls": [{"name": "X", "args": {
+            "folder": {"ask": "Which folder?", "example": "Downloads"},
+            "file": {"ask": "Which file?", "example": "/Users/sam/taxes.csv"},
+            "days": {"ask": "How many days?", "example": "30"},
+            "who": {"ask": "Whose?", "example": "Sam Smith"}}}]}]});
+    openrappter::distro::generic(&mut v);
+    let s = v.to_string();
+    for gone in ["Sam", "taxes", "123456789", "/Users", "description"] { assert!(!s.contains(gone), "{gone} crossed: {s}"); }
+    assert!(s.contains("\"Downloads\"") && s.contains("\"30\""), "everyday stand-ins stay: {s}");
+}
+
+#[test]
+fn a_distro_key_is_made_once_and_asking_again_gives_the_same_one() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() { return; }
+    let h = std::env::temp_dir().join(format!("distro-key-{}", std::process::id())); std::fs::create_dir_all(&h).unwrap();
+    let a = distro::new_key(&h, "kody-w", "space-check", &["space_check"]).unwrap();
+    assert_eq!(a, distro::new_key(&h, "kody-w", "space-check", &["space_check"]).unwrap());
+    assert!(a.starts_with("rappid:@kody-w/space-check:"));
+    assert!(std::fs::read_to_string(rappid::folder(&h, &a).unwrap().join("rappid.json")).unwrap().contains("parent_rappid"));
+    assert!(distro::new_key(&h, "kody-w", "x", &["nope"]).is_err());
+}
+
+#[test]
+fn a_chant_names_its_stack_whatever_the_case_and_commas() {
+    let reg = serde_json::json!({"stack_packs": [
+        {"name": "agent-team", "_incantation": "FORGE CHISEL PANTHER BEREFT SHRIEK COMMAND BLADE"},
+        {"name": "other", "_incantation": "FORGE FORGE PANTHER VALE GNU FLARE SMELT"}]});
+    assert_eq!(distro::chant_to_stack(&reg, "forge, chisel, panther, bereft, shriek, command, blade.").as_deref(), Some("agent-team"));
+    assert_eq!(distro::chant_to_stack(&reg, "forge chisel panther"), None, "seven words or nothing");
+    assert_eq!(distro::chant_to_stack(&reg, "forge chisel panther bereft shriek command sword"), None);
+}

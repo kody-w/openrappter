@@ -14,6 +14,8 @@ pub enum Turn {
 /// `message` is what the creature would send; the person's own words are the part before the note on answer length.
 pub fn before_ask(home: &Path, message: &str) -> Turn {
     let asked = message.split("\n\nAnswer in under").next().unwrap_or(message);
+    // The time and the date come from this device's clock, never a model (it has none and would guess).
+    if let Some(t) = crate::still::clock(asked, crate::driver::clock_words()) { return Turn::Local(t); }
     if let Some(n) = crate::name::from_words(asked) {
         let kept = crate::name::set(home, &n).is_ok();
         return Turn::Local(match crate::name::get(home) { Some(n) if kept => format!("I'm {n} now."), _ => "I couldn't keep that name.".into() });

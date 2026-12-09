@@ -395,7 +395,8 @@ pub fn offline_reply(message: &str, signed_in: bool) -> MindReply {
     MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }
 }
 
-fn clock_words() -> (&'static str, &'static str) {
+/// The local time and date in plain words, from this device's clock.
+pub fn clock_words() -> (&'static str, &'static str) {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let off = crate::record::offset();
     let t = crate::record::at(secs, off);   // YYYY-MM-DDTHH:MM:SS±HH:MM

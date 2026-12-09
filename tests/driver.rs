@@ -203,8 +203,8 @@ fn an_ask_while_signing_in_gets_an_offline_answer() {
     let creature = hungry_creature(Hungry::new(true, true));
     creature.send(CreatureEvent::SignIn);
     until("the code card shows", || creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
-    creature.send(CreatureEvent::Submit(TalkMode::Ask, "what time is it".into()));
-    until("an offline answer, not a refusal", || creature.view().line.contains("Offline answer: what time is it"));
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "plan my week".into()));
+    until("an offline answer, not a refusal", || creature.view().line.contains("Offline answer: plan my week"));
     assert!(!creature.view().line.contains("Finish signing in"));
 }
 
@@ -240,4 +240,49 @@ fn signing_in_elsewhere_clears_the_hungry_card_with_no_ask() {
     let creature = Driver::start_with_recheck(Arc::new(SignsInLater(AtomicUsize::new(0))), needs, chats, Arc::new(|| {}), 0.3);
     until("the can't-think card shows", || hungry_card(&creature.view()));
     until("the can't-think card goes away by itself", || !hungry_card(&creature.view()) && !creature.view().hungry);
+}
+
+/// A mind with no clock: it would guess "9:43 PM" and counts every time it is asked.
+struct Guesser(Arc<AtomicUsize>);
+impl MindLink for Guesser {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
+    fn chat(&self, _: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(MindReply { text: "It's 9:43 PM.".into(), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
+    }
+}
+
+#[test]
+fn the_time_comes_from_the_clock_even_with_a_mind() {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() % 1_000_000_000;
+    let d = std::env::temp_dir().join(format!("dr-clock-{n}")); let (needs, chats) = (d.join("needs"), d.join("chats")); std::fs::create_dir_all(&needs).unwrap();
+    let (calls, changes) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))); let c2 = changes.clone();
+    let creature = Driver::start(Arc::new(Guesser(calls.clone())), needs, chats, Arc::new(move || { c2.fetch_add(1, Ordering::Relaxed); }));
+    until("the mind is found", || changes.load(Ordering::Relaxed) >= 2 && creature.view().posture == Posture::Idle);
+    let before = clock_words().0.to_string();
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "what time is it?".into()));
+    until("the time shows", || creature.view().line.starts_with("It's "));
+    let after = clock_words().0.to_string();
+    let line = creature.view().line;
+    assert!(line == format!("It's {before}.") || line == format!("It's {after}."), "the device clock, not the guess: {line}");
+    assert!(!line.contains("9:43 PM") || before == "9:43 PM", "never the mind's guess");
+    assert_eq!(calls.load(Ordering::Relaxed), 0, "the mind is never asked the time");
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "what is the date today".into()));
+    until("the date shows", || creature.view().line.starts_with("Today is "));
+    assert_eq!(calls.load(Ordering::Relaxed), 0, "nor the date");
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "plan my week".into()));
+    until("the mind answers", || calls.load(Ordering::Relaxed) == 1);
+    until("its answer shows", || creature.view().line.contains("9:43 PM"));
+}
+
+#[test]
+fn the_clock_answers_only_whole_time_asks() {
+    let now = ("8:22 AM", "Wednesday, December 9");
+    assert_eq!(openrappter::still::clock("What time is it?", now).as_deref(), Some("It's 8:22 AM."));
+    assert_eq!(openrappter::still::clock("what's the date", now).as_deref(), Some("Today is Wednesday, December 9."));
+    assert_eq!(openrappter::still::clock("what time is the meeting", now), None);
+    assert_eq!(openrappter::still::clock("is today a good day to ship", now), None);
+    let home = std::env::temp_dir().join(format!("dr-clock-home-{}", std::process::id()));
+    assert!(matches!(openrappter::companion::before_ask(&home, "what time is it?\n\nAnswer in under 100 words."), openrappter::companion::Turn::Local(t) if t.starts_with("It's ")));
+    assert!(matches!(openrappter::companion::before_ask(&home, "plan my week"), openrappter::companion::Turn::Mind(_)));
 }

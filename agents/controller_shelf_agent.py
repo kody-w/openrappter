@@ -149,10 +149,12 @@ class ControllerShelfAgent(BasicAgent):
                            "plain words; it lists matching tools and the inputs each takes. Then call action 'use' with the "
                            "tool's name and its inputs.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["find", "use", "teach", "undo", "new", "resolve", "shape_check"],
+                "action": {"type": "string", "enum": ["find", "use", "teach", "adapt", "keep", "undo", "new", "resolve", "shape_check"],
                            "description": "teach: the person wants a new job learned (\"teach me\", \"every Friday...\"): pass their words in text, and yes only when they said yes. "
+                                          "adapt: fit an existing controller (name, like tidy) to the person's wish (text), e.g. 'I am a photographer'; yes only after they said yes to the checks. "
+                                          "keep: keep the adapted way of a controller (name) after the person says yes. "
                                           "undo: put a controller (name) back the way it came. new: builders only, makes an empty controller."},
-                "yes": {"type": "string", "description": "teach: the person's own 'yes' to the plan. Never fill this in for them."},
+                "yes": {"type": "string", "description": "teach, adapt, keep: set to 'yes' when the person's own latest message says yes (\"yes\", \"I say yes\", \"keep it\"). Leave it empty if they did not say it."},
                 "name": {"type": "string", "description": "new: one plain lowercase word for the new controller. new makes an empty one for builders; when the person asks you to learn, teach or remember a job, use the tool named teach instead (action learn)."},
                 "line": {"type": "string", "description": "new: one line saying what it does."},
                 "text": {"type": "string", "description": "resolve: a name, 'name 3' for run 3, or 'name @v2'. find: the job."},
@@ -163,10 +165,14 @@ class ControllerShelfAgent(BasicAgent):
         super().__init__(name=self.name, metadata=self.metadata)
 
     def perform(self, action="find", job="", tool="", inputs=None, name="", line="", text="", **kw):
-        if action in ("teach", "undo"):
+        if action in ("teach", "adapt", "keep", "undo"):
             t = _teach()
             if not t: return json.dumps({"ok": False, "why": "the teach controller is not on this computer"})
-            r = t.perform("learn", source=text or job or line, yes=kw.get("yes", "")) if action == "teach" else t.perform("undo", controller=name or text or "tidy")
+            y = kw.get("yes", "")
+            if action == "teach": r = t.perform("learn", source=text or job or line, yes=y)
+            elif action == "adapt": r = t.perform("adapt", controller=name or "tidy", wish=text or job or line, yes=y)
+            elif action == "keep": r = t.perform("keep", controller=name or "tidy", yes=y)
+            else: r = t.perform("undo", controller=name or text or "tidy")
             return json.dumps(r)
         if action == "new": return json.dumps(_new(name, line))
         if action == "resolve": return json.dumps(_resolve(text or name))

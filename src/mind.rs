@@ -482,9 +482,15 @@ pub fn own_mind_url() -> String { format!("http://127.0.0.1:{}", std::env::var("
 /// The kernel folder this app carries: `OPENRAPPTER_KERNEL_DIR`, else `Contents/Resources/kernel` beside the program.
 pub fn app_kernel_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("OPENRAPPTER_KERNEL_DIR").map(PathBuf::from) { return d.join("run.sh").exists().then_some(d); }
-    let exe = std::env::current_exe().ok()?;
-    let d = exe.parent()?.parent()?.join("Resources").join("kernel");
-    d.join("run.sh").exists().then_some(d)
+    kernel_dir_for(&std::env::current_exe().ok()?)
+}
+
+/// Where a program's own kernel sits: `Contents/Resources/kernel` in a Mac app, or `kernel` beside the program
+/// (the Windows zip and the Linux folder). The first one with a run.sh wins.
+pub fn kernel_dir_for(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    [dir.parent().map(|p| p.join("Resources").join("kernel")), Some(dir.join("kernel"))]
+        .into_iter().flatten().find(|d| d.join("run.sh").exists())
 }
 
 /// The one tool a new creature's mind gets beyond the kernel's own and the Shelf: the controller shelf.
@@ -549,12 +555,23 @@ pub fn seed_aliases(dir: &Path, aliases: &[(&str, &str)]) -> bool {
     fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() && fs::rename(&tmp, &reg).is_ok()
 }
 
+/// How the kernel's launcher runs here: on Windows the PowerShell one beside run.sh (no sh needed), else run.sh.
+pub fn launcher(run_sh: &Path) -> Command {
+    let ps1 = run_sh.with_file_name("run.ps1");
+    if cfg!(windows) && ps1.is_file() {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(ps1); c
+    } else {
+        let mut c = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }); c.arg(run_sh); c
+    }
+}
+
 fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {
     // Its own log, never the caller's output: a started mind outlives a one-off ask and must not hold its terminal.
     let logs = kernel_home.join("logs"); let _ = fs::create_dir_all(&logs);
     crate::logcap::cap(&logs.join("kernel.log"), crate::logcap::LIMIT);
     let log = fs::OpenOptions::new().create(true).append(true).open(logs.join("kernel.log"))?;
-    Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }).arg(run_sh)
+    launcher(run_sh)
         .env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())
         .stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).spawn()
 }

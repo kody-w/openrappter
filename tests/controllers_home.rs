@@ -76,6 +76,8 @@ fn every_openrappter_comes_with_the_five_built_ins_and_their_tests_pass() {
     let route = format!("import importlib.util as u,json,os;s=u.spec_from_file_location('s',r'{shelf0}');m=u.module_from_spec(s);s.loader.exec_module(m);a=m.ControllerShelfAgent()\n\
 p=json.loads(a.perform(action='teach',text='every Friday, sum my receipts'));assert p['state']=='plan',p\n\
 y=json.loads(a.perform(action='teach',text='every Friday, sum my receipts',yes='yes'));assert y['ok'] and y['badge'].startswith('Checked by running it'),y\n\
+w=json.loads(a.perform(action='adapt',name='tidy',text='I am a photographer'));assert w['state']=='tests_for_yes',w\n\
+k=json.loads(a.perform(action='keep',name='tidy'));assert not k['ok'],k\n\
 z=json.loads(a.perform(action='undo',name='tidy'));assert z['ok'],z\n\
 d=json.dumps(a.metadata);assert 'teach' in d and 'builders only' in d\nprint('route ok')");
     let rh = home.join("route-home"); let _ = fs::create_dir_all(&rh);

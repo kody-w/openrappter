@@ -1,0 +1,28 @@
+//! The program finds the kernel it carries in both shapes it ships in, and Windows starts it without sh.
+use openrappter::mind::{kernel_dir_for, launcher};
+use std::fs;
+
+#[test]
+fn finds_the_kernel_in_a_mac_app_and_beside_a_zipped_program() {
+    let root = std::env::temp_dir().join(format!("or-kbeside-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let mac = root.join("OpenRappter.app/Contents");
+    fs::create_dir_all(mac.join("MacOS")).unwrap(); fs::create_dir_all(mac.join("Resources/kernel")).unwrap();
+    fs::write(mac.join("Resources/kernel/run.sh"), "").unwrap();
+    assert_eq!(kernel_dir_for(&mac.join("MacOS/openrappter")).unwrap(), mac.join("Resources/kernel"));
+    let zip = root.join("unzipped");
+    fs::create_dir_all(zip.join("kernel")).unwrap(); fs::write(zip.join("kernel/run.sh"), "").unwrap();
+    assert_eq!(kernel_dir_for(&zip.join("openrappter.exe")).unwrap(), zip.join("kernel"));
+    assert!(kernel_dir_for(&root.join("nothing/openrappter.exe")).is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_repo_ships_a_windows_launcher_and_windows_uses_it() {
+    let k = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kernel");
+    let ps1 = fs::read_to_string(k.join("run.ps1")).expect("kernel/run.ps1");
+    assert!(ps1.contains("kernel.json") && ps1.contains("checkout") && ps1.contains("brainstem.py"));
+    let c = launcher(&k.join("run.sh"));
+    let prog = c.get_program().to_string_lossy().to_string();
+    if cfg!(windows) { assert_eq!(prog, "powershell"); } else { assert_eq!(prog, "/bin/sh"); }
+}

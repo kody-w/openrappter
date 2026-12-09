@@ -10,3 +10,12 @@ jobs:
       - name: first-run walkthrough (empty home, no Brainstem)
         run: cargo test --release --test first_run
       - run: cargo test --all-features # PRIVATE
+      - name: the Windows download carries the pinned kernel (pack it as the release does, unzip it, look)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --release -q
+          mkdir -p pack/kernel && cp target/release/openrappter.exe pack/ && cp kernel/kernel.json kernel/run.sh kernel/run-with-system-python.sh kernel/run.ps1 pack/kernel/
+          (cd pack && 7z a ../openrappter-windows-x64.zip openrappter.exe kernel >/dev/null)
+          mkdir check && (cd check && 7z x -y ../openrappter-windows-x64.zip >/dev/null)
+          test -f check/openrappter.exe && test -f check/kernel/kernel.json && test -f check/kernel/run.ps1

@@ -16,3 +16,21 @@ pub fn is_newer(latest: &str, mine: &str) -> bool {
     let n = |t: &str| t.trim_start_matches('v').split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).take(3).map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     n(latest) > n(mine)
 }
+
+
+/// The "a newer OpenRappter is ready" card, when `latest` is newer than `mine` and a day has passed since the last
+/// look. Its id names the version, so "Later" puts away that version only; the next one is offered again.
+pub fn update_offer(latest: &str, mine: &str) -> Option<crate::needs::Need> {
+    if !is_newer(latest, mine) { return None; }
+    let v = latest.trim_start_matches('v');
+    let mut n = crate::needs::Need::new(&format!("update-{v}"), "A newer OpenRappter is ready",
+        vec![crate::needs::NeedOption::new("Update").action(&format!("update:{latest}")), crate::needs::NeedOption::new("Later")]);
+    n.ctx = Some(format!("Version {v}. Your set-ups and everything you've saved stay as they are."));
+    Some(n)
+}
+
+/// Look for a newer version at most once a day (the time of the last look is kept in `stamp`).
+pub fn update_check_due(stamp: &std::path::Path, now: f64) -> bool {
+    let last = std::fs::read_to_string(stamp).ok().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(0.0);
+    now - last >= 86_400.0
+}

@@ -33,3 +33,18 @@ fn update_never_offers_a_step_back() {
     assert!(!is_newer("v3.1.0", "v3.1.1"));
     assert!(!is_newer("v3.1.1", "v3.1.1"));
 }
+
+#[test]
+fn a_newer_version_is_offered_once_per_version_with_update_and_later() {
+    use openrappter::version::*;
+    assert!(update_offer("v3.5.1", "v3.5.2").is_none() && update_offer("v3.5.2", "v3.5.2").is_none());
+    let n = update_offer("v3.5.3", "v3.5.2").unwrap();
+    assert_eq!(n.id, "update-3.5.3");
+    assert_eq!(n.opts.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(), vec!["Update", "Later"]);
+    assert_eq!(n.opts[0].action.as_deref(), Some("update:v3.5.3"));
+    let d = std::env::temp_dir().join(format!("upd-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
+    let st = d.join("stamp");
+    assert!(update_check_due(&st, 100_000.0));
+    std::fs::write(&st, "100000").unwrap();
+    assert!(!update_check_due(&st, 150_000.0) && update_check_due(&st, 186_400.0));
+}

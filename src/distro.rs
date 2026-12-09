@@ -166,6 +166,14 @@ pub fn new_key(home: &Path, owner: &str, name: &str, chats: &[&str]) -> Result<S
     Ok(r)
 }
 
+/// A file name from a distro may only be a plain relative name that stays in its own folder: no leading slash,
+/// no "..", no backslash or NUL, no empty or "." parts.
+pub fn safe_name(rel: &str) -> bool {
+    !rel.is_empty() && !rel.starts_with('/') && !rel.contains('\\') && !rel.contains('\0')
+        && rel.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+        && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
 #[derive(Debug)]
 pub struct Summoned { pub rappid: String, pub kept: usize, pub refused: Vec<String> }
 
@@ -174,6 +182,8 @@ pub struct Summoned { pub rappid: String, pub kept: usize, pub refused: Vec<Stri
 pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
     let pack: serde_json::Value = serde_json::from_slice(&fetch(base, "pack.json").ok_or("couldn't reach it")?).map_err(|_| "that isn't a distro")?;
     if pack["install"]["type"] != "agent_pack" || !pack["install"]["saved_chats"].is_array() { return Err("that distro has no saved chats for OpenRappter".into()); }
+    let files = pack["files"].as_object().ok_or("the distro lists no files")?;
+    if let Some(bad) = files.keys().find(|k| !safe_name(k)) { return Err(format!("the distro names a file in a place it can't go ({bad:?}), so nothing was kept")); }
     let parent = pack["install"]["rappid"].as_str().ok_or("the distro has no rappid")?.to_string();
     crate::rappid::hash_of(&parent).ok_or("the distro's rappid isn't valid")?;
     let name = pack["name"].as_str().unwrap_or("distro");
@@ -185,7 +195,7 @@ pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
     // A fresh summon starts the key's chat over, so summoning twice gives the same first answer.
     if let Some(h) = crate::rappid::hash_of(&mine) { let _ = std::fs::remove_file(home.join(format!("still-chat-{h}.json"))); }
     let mut got = vec![];
-    for (rel, meta) in pack["files"].as_object().ok_or("the distro lists no files")? {
+    for (rel, meta) in files {
         let body = fetch(base, rel).ok_or(format!("couldn't fetch {rel}"))?;
         if Some(crate::premium::sha256_hex(&body).as_str()) != meta["sha256"].as_str() { return Err(format!("{rel} doesn't match its fingerprint, so nothing was kept")); }
         got.push((rel.clone(), body));

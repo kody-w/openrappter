@@ -9,7 +9,7 @@ PAGE = Path(__file__).with_name("index.html")
 MAX_WORDS = 30
 FORBIDDEN = ["contractor", "synapse", "premium", "paid", "unlock", "private repo", "keeper"]
 NO_COMMANDS = [r"\bterminal\b", r"\bcommand line\b", r"--[a-z]", r"\bopenrappter\s+--", r"\btype (a|the) command\b", r"\bcd\b", r"\./"]
-CREDIT = "Made by AI agents for RapterBox LLC, on behalf of K. Wildfeuer"
+CREDIT = "KodySI"
 
 
 class Static(HTMLParser):

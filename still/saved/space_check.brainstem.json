@@ -4,7 +4,7 @@
  "manifest": {
   "name": "Space check",
   "summary": "How much free space is left on your disk.",
-  "description": "disk storage free space room full"
+  "description": "disk storage free space room full running out hard drive gigabytes enough"
  },
  "turns": [
   {

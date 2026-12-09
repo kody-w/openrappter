@@ -20,13 +20,17 @@ pub fn alike(a: &str, b: &str) -> f64 {
 }
 
 /// The saved-chat engine and the free saved apps, shipped inside the app (written out once per version).
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 10] = [
     ("engine.py", include_str!("../still/engine.py")),
     ("teach.py", include_str!("../still/teach.py")),
     ("saved/big_files.brainstem.json", include_str!("../still/saved/big_files.brainstem.json")),
     ("saved/space_check.brainstem.json", include_str!("../still/saved/space_check.brainstem.json")),
     ("agents/0ce6f01bd461066d.py", include_str!("../still/agents/0ce6f01bd461066d.py")),
     ("agents/124a64640e3a9b89.py", include_str!("../still/agents/124a64640e3a9b89.py")),
+    ("lab.py", include_str!("../still/lab.py")),
+    ("labs/privacy/program.md", include_str!("../still/labs/privacy/program.md")),
+    ("labs/privacy/lab.json", include_str!("../still/labs/privacy/lab.json")),
+    ("labs/privacy/rules.json", include_str!("../still/labs/privacy/rules.json")),
 ];
 
 /// The files shipped inside the app (engine, free saved chats, free agents).

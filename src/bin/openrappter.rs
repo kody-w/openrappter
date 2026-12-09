@@ -128,6 +128,21 @@ fn distro_cmd() -> bool {
             Ok(d) => println!("{}", d.display()), Err(e) => println!("Not shared: {e}") }
         return true;
     }
+    if args.iter().any(|a| a == "--privacy-score") {
+        let file = args.iter().position(|a| a == "--privacy-score").and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with("--"));
+        let rules = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_else(|| serde_json::from_str(openrappter::distro::PRIVACY_RULES).unwrap_or_default());
+        let ((s, sn), (z, zn)) = openrappter::distro::privacy_score_with(&rules);
+        let cases: serde_json::Value = serde_json::from_str(openrappter::distro::PRIVACY_CASES).unwrap_or_default();
+        let missed: Vec<String> = cases["shown"].as_array().into_iter().flatten().filter_map(|c| {
+            let out = openrappter::distro::plain_ask_with(c["text"].as_str()?, &rules);
+            let ok = c["must_remove"].as_array()?.iter().all(|r| !out.contains(r.as_str().unwrap_or("\u{0}")))
+                && c["must_keep"].as_array()?.iter().all(|k| out.contains(k.as_str().unwrap_or("")));
+            (!ok).then(|| format!("{} -> {}", c["text"].as_str().unwrap_or(""), out))
+        }).collect();
+        println!("{}", serde_json::json!({"shown": s, "shown_of": sn, "sealed": z, "sealed_of": zn, "shown_missed": missed}));
+        return true;
+    }
     if let Some(i) = args.iter().position(|a| a == "--distro-key") {
         let (Some(n), chats) = (args.get(i + 1), args.iter().skip(i + 2).map(String::as_str).collect::<Vec<_>>()) else { eprintln!("--distro-key <name> <saved chat>..."); return true };
         match openrappter::distro::new_key(&openrappter::record::default_home(), "kody-w", n, &chats) { Ok(r) => println!("{r}"), Err(e) => println!("No key: {e}") }

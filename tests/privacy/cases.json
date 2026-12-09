@@ -232,6 +232,27 @@
     "repeated",
     "rows"
    ]
+  },
+  {
+   "text": "ask lee to check the disk",
+   "must_remove": [
+    "lee"
+   ],
+   "must_keep": [
+    "check",
+    "disk"
+   ]
+  },
+  {
+   "text": "Ana wants the big files listed",
+   "must_remove": [
+    "Ana"
+   ],
+   "must_keep": [
+    "big",
+    "files",
+    "listed"
+   ]
   }
  ]
 }

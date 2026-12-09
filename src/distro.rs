@@ -15,15 +15,23 @@ pub fn strip(text: &str, home_dir: &str, user: &str) -> Option<String> {
     Some(t)
 }
 
-/// Everyday capitalised words that are not anybody: folders, months, days, file kinds, question words.
-const EVERYDAY: &[&str] = &["i", "downloads", "desktop", "documents", "pictures", "music", "movies", "home", "applications", "library",
-    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
-    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "csv", "pdf", "excel", "mac", "openrappter"];
-const STREET: &[&str] = &["street", "st", "avenue", "ave", "road", "rd", "lane", "ln", "drive", "dr", "court", "ct", "way", "boulevard", "blvd"];
+/// The privacy rules: the one thing the privacy lab may change (still/labs/privacy/rules.json).
+pub const PRIVACY_RULES: &str = include_str!("../still/labs/privacy/rules.json");
+
+fn rules_list(r: &serde_json::Value, k: &str) -> Vec<String> {
+    r[k].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(str::to_lowercase).collect()
+}
 
 /// An ask with the person taken out: paths, emails, long numbers, street addresses and names (a capitalised word that
 /// does not start the sentence and is not an everyday word) become "someone" or go; the job words stay.
 pub fn plain_ask(text: &str) -> String {
+    plain_ask_with(text, &serde_json::from_str(PRIVACY_RULES).unwrap_or_default())
+}
+
+/// The same, with a given set of rules (how the lab tries a changed rules file).
+pub fn plain_ask_with(text: &str, rules: &serde_json::Value) -> String {
+    let (everyday, street, names) = (rules_list(rules, "everyday"), rules_list(rules, "street"), rules_list(rules, "names"));
+    let max_digits = rules["max_digits"].as_u64().unwrap_or(4) as usize;
     let words: Vec<&str> = text.split_whitespace().collect();
     let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
     let mut out: Vec<String> = vec![];
@@ -33,15 +41,17 @@ pub fn plain_ask(text: &str) -> String {
         let b = bare(w);
         // A street address: a number, then capitalised words, ending in a street word.
         if b.chars().all(|c| c.is_ascii_digit()) && !b.is_empty() {
-            if let Some(end) = (i + 1..words.len().min(i + 5)).find(|&j| STREET.contains(&bare(words[j]).to_lowercase().as_str())) {
+            if let Some(end) = (i + 1..words.len().min(i + 5)).find(|&j| street.contains(&bare(words[j]).to_lowercase())) {
                 if (i + 1..end).all(|j| bare(words[j]).chars().next().map_or(false, char::is_uppercase)) { i = end + 1; continue; }
             }
         }
         let digits = w.chars().filter(|c| c.is_ascii_digit()).count();
-        if w.contains('/') || w.contains('~') || w.contains('@') || digits > 4 { i += 1; continue; }
+        if w.contains('/') || w.contains('~') || w.contains('@') || digits > max_digits { i += 1; continue; }
         let starts_sentence = i == 0 || words[i - 1].ends_with(['.', '?', '!']);
-        let name = b.chars().next().map_or(false, char::is_uppercase) && !starts_sentence
-            && !EVERYDAY.contains(&b.to_lowercase().as_str()) && !b.chars().all(|c| c.is_uppercase());
+        let lower = b.to_lowercase();
+        let known_name = names.iter().any(|n| *n == lower || lower.strip_suffix("s").map_or(false, |x| x == n));
+        let name = known_name || (b.chars().next().map_or(false, char::is_uppercase) && !starts_sentence
+            && !everyday.contains(&lower) && !b.chars().all(|c| c.is_uppercase()));
         if name {
             if out.last().map(String::as_str) != Some("someone") { out.push("someone".into()); }
         } else { out.push(w.to_string()); }
@@ -213,4 +223,25 @@ pub fn resolve(what: &str, registry_base: &str) -> Option<String> {
         return chant_to_stack(&reg, what).map(|n| format!("{base}/stacks/{n}"));
     }
     Some(format!("{raw}/stacks/{what}"))
+}
+
+/// The privacy judge's cases (shown and sealed), shipped in the app so it can score itself anywhere.
+pub const PRIVACY_CASES: &str = include_str!("../tests/privacy/cases.json");
+
+/// Score the stripper: ((shown passed, shown), (sealed passed, sealed)). A case passes only if every must_remove is
+/// gone AND every must_keep stays, so wiping everything scores nothing.
+pub fn privacy_score() -> ((usize, usize), (usize, usize)) { privacy_score_with(&serde_json::from_str(PRIVACY_RULES).unwrap_or_default()) }
+
+pub fn privacy_score_with(rules: &serde_json::Value) -> ((usize, usize), (usize, usize)) {
+    let cases: serde_json::Value = serde_json::from_str(PRIVACY_CASES).unwrap_or_default();
+    let score = |set: &serde_json::Value| {
+        let all = set.as_array().cloned().unwrap_or_default();
+        let ok = all.iter().filter(|c| {
+            let out = plain_ask_with(c["text"].as_str().unwrap_or(""), rules);
+            c["must_remove"].as_array().into_iter().flatten().all(|r| !out.contains(r.as_str().unwrap_or("\u{0}")))
+                && c["must_keep"].as_array().into_iter().flatten().all(|k| out.contains(k.as_str().unwrap_or("")))
+        }).count();
+        (ok, all.len())
+    };
+    (score(&cases["shown"]), score(&cases["sealed"]))
 }

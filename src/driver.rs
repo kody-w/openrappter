@@ -37,15 +37,18 @@ impl MindLink for Brainstems {
         Err(CreatureFailure::Unavailable)
     }
     fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
-        let Some(a) = self.found.lock().unwrap().clone() else { return Err(CreatureFailure::Unavailable) };
         // Layers, if any are on, may add to the words, change the reply, or answer while the mind is not signed in.
         let home = crate::needs::home().join(".openrappter");
+        // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
+        let still = || { let t = crate::still::answer(&home, message, clock_words()); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }) };
+        let found = self.found.lock().unwrap().clone();
+        let Some(a) = found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone())) else { return still() };
         let words = crate::layers::before_ask(&home, message);
         let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(&words, session, history)
             .map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
-        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) {
-            if let Some(text) = crate::layers::hungry(&home, message) { return Ok(MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text }); }
-        }
+        // Not signed in: answer with no model (paid layers first, then the saved-chat engine and the basics).
+        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) { return still(); }
+        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot) | Err(MindError::ToolsMissing)) == false && r.is_err() { return still(); }
         r.map_err(|e| match e {
             MindError::Hungry(_) => CreatureFailure::Hungry, MindError::NoCopilot => CreatureFailure::NoCopilot,
             MindError::ToolsMissing => CreatureFailure::ToolsMissing, _ => CreatureFailure::Unavailable,
@@ -333,4 +336,19 @@ pub fn perch_origin(screen: (f64, f64, f64, f64), notch: Option<(f64, f64)>, bar
     let x = (centre - size.0 / 2.0).max(sx).min(sx + sw - size.0);
     let y = sy + sh - bar_height - size.1;
     (x, y)
+}
+
+
+/// The local time and date in plain words ("2:14 PM", "Tuesday, December 8"), with no calendar library.
+fn clock_words() -> (&'static str, &'static str) {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let off = crate::record::offset();
+    let t = crate::record::at(secs, off);   // YYYY-MM-DDTHH:MM:SS±HH:MM
+    let (h, m) = (t[11..13].parse::<u32>().unwrap_or(0), &t[14..16]);
+    let time = format!("{}:{m} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" });
+    const MON: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const DAY: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
+    let days = ((secs as i64 + off).div_euclid(86400)) as usize;
+    let date = format!("{}, {} {}", DAY[days % 7], MON[t[5..7].parse::<usize>().unwrap_or(1) - 1], t[8..10].trim_start_matches('0'));
+    (Box::leak(time.into_boxed_str()), Box::leak(date.into_boxed_str()))
 }

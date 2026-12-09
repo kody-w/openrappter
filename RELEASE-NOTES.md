@@ -1,3 +1,9 @@
+**OpenRappter 3.5.5.** Useful before you sign in.
+
+- **Works with no model.** "Find my mind" is gone. Before you sign in, or when the mind can't be reached, OpenRappter still helps: saved chats run real helpers on your computer and ask you for each detail they need. Two come free: Space check and Big files. It also answers the basics, from chats that ship with it.
+- **Earlier asks.** Step Back and Forward through what you asked before, and Ask again.
+- **Add-ons ask first.** A paid add-on does only what you allowed, shown in plain words, once per version.
+
 **OpenRappter 3.5.4.** One question at a time.
 
 - **Permissions ask one at a time, with macOS's own box**, the way the first OpenRappter did: screen first, then typing, each its own card with Later. Nothing piles up, and the microphone is never asked unless you choose to talk.

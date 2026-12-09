@@ -46,5 +46,31 @@ fn a_paid_layer_is_found_at_its_current_version() {
     layer(&h, "paid-layers/holo/1.0.0", "holo", "\"hungry\"", ECHO);
     assert!(layers::found(&h).is_empty(), "no current pointer, not on");
     fs::write(h.join("paid-layers/holo/current"), "1.0.0").unwrap();
+    assert_eq!(layers::hungry(&h, "x"), None, "found, but nothing allowed yet");
+    layers::allow(&h, "holo", &["hungry".into()]).unwrap();
     assert_eq!(layers::hungry(&h, "x").as_deref(), Some("offline answer"));
+}
+
+#[test]
+fn a_paid_layer_joins_only_what_was_allowed_and_asks_again_for_more() {
+    use openrappter::layers::*;
+    let h = std::env::temp_dir().join(format!("allow-{}", std::process::id()));
+    let v = h.join("paid-layers").join("holo").join("1.0.0"); std::fs::create_dir_all(&v).unwrap();
+    std::fs::write(h.join("paid-layers").join("holo").join("current"), "1.0.0").unwrap();
+    std::fs::write(v.join("run.py"), "").unwrap();
+    std::fs::write(v.join("layer.json"), r#"{"contract":1,"name":"holo","run":"run.py","moments":["tick","after_reply"]}"#).unwrap();
+    let mine = h.join("layers").join("own"); std::fs::create_dir_all(&mine).unwrap(); std::fs::write(mine.join("run.py"), "").unwrap();
+    std::fs::write(mine.join("layer.json"), r#"{"contract":1,"name":"own","run":"run.py","moments":["tick"]}"#).unwrap();
+    let m = |n: &str| found(&h).into_iter().find(|l| l.name == n).unwrap().moments;
+    assert!(m("holo").is_empty(), "nothing allowed yet");
+    assert_eq!(m("own"), vec!["tick"], "your own layer is always allowed");
+    assert_eq!(waiting(&h), vec![("holo".to_string(), vec!["tick".to_string(), "after_reply".to_string()])]);
+    let c = allow_card("holo", &waiting(&h)[0].1);
+    assert_eq!(c.opts[0].action.as_deref(), Some("layer-allow:holo:tick,after_reply"));
+    allow(&h, "holo", &["tick".into()]).unwrap();
+    assert_eq!(m("holo"), vec!["tick"]);
+    assert_eq!(waiting(&h)[0].1, vec!["after_reply"], "asks only about what is new");
+    allow(&h, "holo", &["after_reply".into(), "made_up".into()]).unwrap();
+    assert!(waiting(&h).is_empty());
+    assert_eq!(allowed(&h, "holo"), vec!["tick", "after_reply"]);
 }

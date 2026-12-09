@@ -481,7 +481,8 @@ impl CreatureStateMachine {
                         match error {
                             CreatureFailure::NoCopilot => { self.mind = M::NoCopilot; self.blocked = None; }
                             CreatureFailure::Hungry => { self.mind = M::Hungry; self.blocked = None; }
-                            _ => self.blocked = Some(card("retry-mind", "I couldn't reach my mind. Choose Find my mind to try again.", "Find my mind", "creature:find", true, None)),
+                            // No card: with no mind it answers without one (still.rs), and keeps looking quietly.
+                            _ => self.blocked = None,
                         }
                         vec![]
                     }
@@ -707,7 +708,8 @@ impl CreatureStateMachine {
     }
 
     fn ask(&mut self, id: i64, question: &str, screen: Option<&str>) -> Vec<CreatureEffect> {
-        if self.mind != M::Ready {
+        // No mind found yet (or still looking): ask anyway; the driver answers without a model until one is back.
+        if self.mind != M::Ready && !matches!(self.mind, M::Missing | M::Finding) {
             self.turn = None; self.quiet = false;
             if let Some(l) = self.login.as_mut() {
                 l.question_waiting = true;
@@ -772,7 +774,6 @@ impl CreatureStateMachine {
                     }
                 } else if !self.quiet {
                     match self.mind {
-                        M::Missing => Some(card("mind", "I can't find my mind. Choose Find my mind to try again.", "Find my mind", "creature:find", true, None)),
                         M::Hungry | M::NoCopilot => Some(card("mind", if self.mind == M::NoCopilot { COPILOT_WORDS } else { "I can't think yet. Choose Sign me in to feed me." },
                             "Sign me in", "creature:sign-in", true, None)),
                         M::ToolsMissing => Some(tools_card()),

@@ -1,0 +1,147 @@
+{
+ "brainstem_version": "openrappter",
+ "session_id": "openrappter-starter",
+ "model": "saved",
+ "turns": [
+  {
+   "role": "user",
+   "content": "What are you?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "I'm OpenRappter, a little creature that lives in your menu bar. Ask me things, and I'll help with what's on this computer. Your things stay here, on your Mac.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "What can you do?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "I can answer questions, look at what's running on this computer, tidy up helpers you don't need, keep a record of what I did, and show your earlier asks. Signed in, I can think through anything you ask.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "How do I ask you something?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "Click me in the menu bar and type in the box, then press Return. If you've allowed the microphone, you can also hold the talk key and speak.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "Why can't you think right now?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "I can't reach my mind at the moment, or I'm not signed in yet. Until then I answer from what I already know, like this. Choose Sign me in from my menu to let me think again.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "How do I sign in?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "Open my menu in the menu bar and choose Sign me in. A GitHub page opens with a code already on your clipboard; paste it there, and I can think again.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "Do I need to turn on the microphone?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "No. The microphone is optional. Everything works by typing; allow it only if you want to talk to me.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "Where are my things kept?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "On this Mac, in the .openrappter folder in your home folder. Nothing leaves this computer unless you ask me to send it.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "How do I see what I asked before?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "Open me and choose Earlier asks. Back and Forward step through them, and Ask again asks one of them again now.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "How do I update you?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "I look for a newer version once a day and show a card when one is ready. Choose Update; your set-ups and saved things stay as they are.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "What is an add-on?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "An add-on gives me extra abilities. Before it can do anything, I show you what it would like to do and you choose Allow or Not now. You can take it off any time.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "How do I set you up for something?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "Choose Summon from RAR in my menu. Pick a set-up on the page that opens and press Summon it; I bring in what it needs.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "How do I stop you?",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "Open my menu and choose Quit. Nothing is lost; open me again whenever you like.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "Hello",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "Hi! I'm here. Ask me anything, or ask what I can do.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "user",
+   "content": "Thank you",
+   "timestamp": "2026-12-08T00:00:00Z"
+  },
+  {
+   "role": "assistant",
+   "content": "You're welcome. I'm here whenever you need me.",
+   "timestamp": "2026-12-08T00:00:00Z"
+  }
+ ]
+}

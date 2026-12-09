@@ -1,3 +1,8 @@
+**OpenRappter 3.5.3.** The microphone is optional, and updates come to you.
+
+- **No microphone, no fuss.** OpenRappter works fully without the microphone and never shows a card asking for it. Type instead; allow it any time from the first screen if you want to talk.
+- **"A newer OpenRappter is ready."** Once a day it looks for a new version and shows one card: Update or Later.
+
 **OpenRappter 3.5.2.** Hears you, and steps aside when asked.
 
 **Fixed**

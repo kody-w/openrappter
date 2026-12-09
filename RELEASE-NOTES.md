@@ -1,3 +1,10 @@
+**OpenRappter 3.6.6.** The stable one.
+
+- **Sign me in works.** You get your sign-in code, or plain steps if it can't be done from here, and the waiting card always clears. Questions still get answers while you sign in.
+- **It notices when you sign in elsewhere.** The "I can't think yet" card goes away by itself.
+- **Nothing is ever written past a lock.** Chats and counts wait their turn, even on a very busy computer.
+- **Every release now proves a brand-new person's first minutes** on Mac and Windows before it ships.
+
 **OpenRappter 3.6.5.** Fewer wrong answers, and Windows works.
 
 - **It says "I don't know" instead of guessing.** Questions that only look like a saved chat ("how much battery do I have left") no longer get its answer.

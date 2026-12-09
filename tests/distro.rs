@@ -166,3 +166,28 @@ fn a_distro_bringing_a_helper_this_app_does_not_know_is_left_out_and_never_run()
     assert_eq!(s.kept, 0, "a chat needing the unknown helper was kept");
     assert!(s.refused.iter().any(|r| r.contains("doesn't know")), "no plain reason: {:?}", s.refused);
 }
+
+#[test]
+fn every_text_that_leaves_in_a_distro_has_the_person_taken_out() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() { return; }
+    let t = std::env::temp_dir().join(format!("distro-every-{}", std::process::id()));
+    let (a, out) = (t.join("first"), t.join("rar"));
+    for d in [&a, &out] { std::fs::create_dir_all(d).unwrap(); }
+    let k = key_with_space_check(&a);
+    let f = rappid::folder(&a, &k).unwrap().join("space_check.brainstem.json");
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    v["manifest"]["summary"] = serde_json::json!("Check the room left, then tell Maria how much.");
+    let turns = v["turns"].as_array_mut().unwrap();
+    turns.push(serde_json::json!({"role": "assistant", "content": "Sent to Maria Lopez at 42 Elm Street, acct 99887766"}));
+    for c in turns.iter_mut().flat_map(|t| t["agent_calls"].as_array_mut().into_iter().flatten()) {
+        c["args"]["who"] = serde_json::json!({"ask": "Which file for Maria Lopez?", "example": "x"});
+    }
+    std::fs::write(&f, v.to_string()).unwrap();
+    let dir = distro::export(&a, &k, "space-check", "Notes for Maria", "Tell Maria Lopez how much room is left.", &out).unwrap();
+    let mut all = String::new();
+    for e in std::fs::read_dir(&dir).unwrap().chain(std::fs::read_dir(dir.join("saved")).unwrap()).flatten() {
+        if e.path().is_file() { all += &std::fs::read_to_string(e.path()).unwrap_or_default(); }
+    }
+    for gone in ["Maria", "Lopez", "Elm", "99887766"] { assert!(!all.contains(gone), "{gone} left in the export"); }
+    for kept in ["Sent to", "Which file for", "how much room is left", "Check the room left", "agent_sha256"] { assert!(all.contains(kept), "{kept} was lost"); }
+}

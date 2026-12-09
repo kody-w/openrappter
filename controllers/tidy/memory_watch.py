@@ -31,6 +31,9 @@ def parse_ps(text):
     return rows
 
 def plain_name(args):
+    return _raw_name(args).replace("_", " ")   # mds_stores reads as "mds stores": a job's name, not a term to define
+
+def _raw_name(args):
     exe = args.split(" --")[0].strip()
     m = re.search(r"/([^/]+)\.app/", exe)
     if m: return m.group(1)

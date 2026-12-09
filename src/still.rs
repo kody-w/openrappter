@@ -74,7 +74,7 @@ pub(crate) fn timed(cmd: &mut std::process::Command) -> Option<std::process::Out
 /// then the agent.py runs with their answers. Empty when no saved app fits.
 pub fn engine(home: &Path, asked: &str) -> Option<String> {
     let dir = install(home)?;
-    let out = timed(std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
+    let out = timed(crate::layers::py_cmd(crate::layers::python()).arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
         .arg(home.join("still-chat.json")).env("STILL_QUIET_MISS", "1").current_dir(&dir))?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
@@ -85,7 +85,7 @@ pub fn engine_for(home: &Path, rappid: &str, asked: &str) -> Option<String> {
     let dir = install(home)?;
     let keyed = crate::rappid::folder(home, rappid)?;
     let state = home.join(format!("still-chat-{}.json", crate::rappid::hash_of(rappid)?));
-    let out = timed(std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(&keyed).arg(asked)
+    let out = timed(crate::layers::py_cmd(crate::layers::python()).arg(dir.join("engine.py")).arg(&keyed).arg(asked)
         .arg(state).env("STILL_QUIET_MISS", "1").current_dir(&dir))?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)

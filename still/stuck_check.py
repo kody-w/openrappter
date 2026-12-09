@@ -12,7 +12,7 @@ def ask(said, sf, dry=False):
 ok = 0; checks = []
 with tempfile.TemporaryDirectory() as t:
     sf = Path(t) / "s.json"
-    a = ask("find large files in Downloads", sf)
+    a = ask("find large files", sf)   # no folder named, so it must ask (a named folder is taken: tests/still_folders.rs)
     checks.append(("asks a question and waits", bool(json.loads(sf.read_text()).get("waiting"))))
     checks.append(("says how to step out", "stop" in a["text"].lower()))
     b = ask("what time is it", sf)

@@ -245,7 +245,7 @@ pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
         if needs.iter().any(|h| !known(h)) { s.refused.push(format!("{f}: {LEFT_OUT}")); continue; }
         let p = keyed.join(f);
         std::fs::write(&p, body).map_err(|e| e.to_string())?;
-        let o = std::process::Command::new(crate::layers::python()).arg("-I").arg(&engine).arg("--check").arg(&p).current_dir(home.join("still")).output();
+        let o = crate::layers::py_cmd(crate::layers::python()).arg(&engine).arg("--check").arg(&p).current_dir(home.join("still")).output();
         let v: serde_json::Value = o.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
         if v["ran"].as_i64().unwrap_or(-1) == v["of"].as_i64().unwrap_or(0) && v["of"].as_i64().unwrap_or(0) > 0 { s.kept += 1; }
         else { let _ = std::fs::remove_file(&p); s.refused.push(f.to_string()); }

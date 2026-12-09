@@ -48,19 +48,45 @@ pub fn found(home: &Path) -> Vec<Layer> {
     out
 }
 
-/// The Python a layer runs with: the app's own, else the computer's.
-pub fn python() -> PathBuf {
-    if let Some(dir) = crate::mind::app_kernel_dir() {
-        let p = dir.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })).join("python").join("bin").join("python3");
-        if p.exists() { return p; }
-    }
-    PathBuf::from("python3")
+/// The bundled Python inside one kernel bundle dir, if it is there (Windows bundles carry python\\python.exe).
+pub fn bundle_python(bundle: &Path) -> Option<PathBuf> {
+    let p = if cfg!(windows) { bundle.join("python").join("python.exe") } else { bundle.join("python").join("bin").join("python3") };
+    p.exists().then_some(p)
+}
+
+/// The names tried on the computer, in order (OPENRAPPTER_PYTHON first). Windows adds the `py` launcher and `python`.
+pub fn candidates() -> Vec<String> {
+    let mut c: Vec<String> = std::env::var("OPENRAPPTER_PYTHON").ok().into_iter().collect();
+    if cfg!(windows) { c.extend(["py", "python", "python3"].map(String::from)); }
+    else { c.extend(["python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "python"].map(String::from)); }
+    c
+}
+
+/// The one Python finder: the app's own bundle, else the first candidate that runs as Python 3.8+. Probed once, cached.
+pub fn find_python() -> Option<PathBuf> {
+    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        if let Some(p) = crate::mind::app_kernel_dir().and_then(|d| bundle_python(&d.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })))) { return Some(p); }
+        candidates().into_iter().find(|p| Command::new(p).arg("-c").arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")
+            .stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)).map(PathBuf::from)
+    }).clone()
+}
+
+/// The Python a layer runs with: the one finder's answer, else a plain name to try.
+pub fn python() -> PathBuf { find_python().unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "python" } else { "python3" })) }
+
+/// Every Python child starts here: UTF-8 mode (`-X utf8`, which `-I` does not ignore, unlike the env) then isolated
+/// (`-I`). The env is set too for any grandchild. Without it Windows reads and prints in cp1252 and 'Café' or '✓' fail.
+pub fn py_cmd(python: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut c = Command::new(python);
+    c.args(["-X", "utf8", "-I"]).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
+    c
 }
 
 /// Ask one layer about one moment. None when it is not there for that moment, fails, is late, or answers nonsense.
 pub fn ask(layer: &Layer, moment: &str, input: &Value, limit: Duration) -> Option<Value> {
     if !layer.moments.iter().any(|m| m == moment) { return None; }
-    let mut child = crate::procs::own_group(Command::new(python()).arg("-I").arg(&layer.run).arg(moment).current_dir(&layer.dir))
+    let mut child = crate::procs::own_group(py_cmd(python()).arg(&layer.run).arg(moment).current_dir(&layer.dir))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     // Write and read on threads so a layer that never reads, or answers more than a pipe holds, cannot outlast the limit.
     let mut stdin = child.stdin.take()?;
@@ -199,6 +225,30 @@ mod pipe_tests {
         let v = ask(&l, "tick", &json!({"w": "y".repeat(300_000)}), Duration::from_secs(1));
         assert!(v.is_none());
         assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn one_python_finder_for_layers_and_jobs() {
+        let j = crate::jobs::python().map(PathBuf::from);
+        match j { Some(p) => assert_eq!(python(), p), None => assert_eq!(python(), PathBuf::from(if cfg!(windows) { "python" } else { "python3" })) }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_candidates_include_py_and_python() {
+        let c = candidates();
+        assert!(c.iter().any(|x| x == "py") && c.iter().any(|x| x == "python"), "{c:?}");
+    }
+
+    #[test]
+    fn bundle_python_path_per_os() {
+        let d = std::env::temp_dir().join(format!("or-pybundle-{}", std::process::id()));
+        let want = if cfg!(windows) { d.join("python").join("python.exe") } else { d.join("python").join("bin").join("python3") };
+        assert_eq!(bundle_python(&d), None);
+        std::fs::create_dir_all(want.parent().unwrap()).unwrap();
+        std::fs::write(&want, b"").unwrap();
+        assert_eq!(bundle_python(&d), Some(want));
         let _ = std::fs::remove_dir_all(d);
     }
 }

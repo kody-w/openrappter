@@ -17,7 +17,7 @@ pub fn offline(home: &Path, asked: &str, model: &str) -> (String, String) {
 
 fn dry_engine(home: &Path, asked: &str) -> Option<String> {
     let dir = home.join("still"); if !dir.join("engine.py").exists() { return None; }
-    let out = crate::still::timed(std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
+    let out = crate::still::timed(crate::layers::py_cmd(crate::layers::python()).arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
         .arg(std::env::temp_dir().join(format!("shadow-{}.json", std::process::id()))).env("STILL_QUIET_MISS", "1").env("STILL_DRY", "1").current_dir(&dir))?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     v["app"].as_str().map(str::to_string)
@@ -78,7 +78,7 @@ pub fn teach_round(home: &Path, mind: &str, cap: usize, extra_apps: &[std::path:
         let snap = std::env::temp_dir().join(format!("still-snap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&snap);
         let _ = std::process::Command::new("cp").arg("-R").arg(&apps).arg(&snap).status();
-        let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(&teach).arg(&apps).arg(mind).arg(a).arg(m).args(extra_apps).output();
+        let out = crate::layers::py_cmd(crate::layers::python()).arg(&teach).arg(&apps).arg(mind).arg(a).arg(m).args(extra_apps).output();
         let v: serde_json::Value = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
         if v["kept"] != true { r.refused += 1; continue; }
         if tape.iter().all(|(a2, m2)| check(home, a2, m2)) {

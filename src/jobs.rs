@@ -318,12 +318,8 @@ m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n\
 cls = [c for c in vars(m).values() if inspect.isclass(c) and c.__module__ == 'agent_alone' and 'perform' in vars(c)]\n\
 print(cls[0]().perform(**json.loads(sys.argv[2])))\n";
 
-pub fn python() -> Option<String> {
-    let mut tries: Vec<String> = std::env::var("OPENRAPPTER_PYTHON").ok().into_iter().collect();
-    tries.extend(["python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "python"].map(String::from));
-    tries.into_iter().find(|p| std::process::Command::new(p).arg("-c").arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")
-        .output().map(|o| o.status.success()).unwrap_or(false))
-}
+/// The same Python the layers use (one finder, probed once).
+pub fn python() -> Option<String> { crate::layers::find_python().map(|p| p.to_string_lossy().into_owned()) }
 
 /// Run one of the carried agent files alone (`python -I`, no Brainstem, no other files) and read its JSON answer.
 pub fn run_agent(home: &Path, file: &str, args: &Value) -> Result<Value, String> {
@@ -341,7 +337,7 @@ pub fn run_agent_file(path: &Path, args: &Value) -> Result<Value, String> { run_
 /// The same with a chosen limit; past it the error is "it took too long".
 pub fn run_agent_file_within(path: &Path, args: &Value, limit: std::time::Duration) -> Result<Value, String> {
     let py = python().ok_or("Python 3 is not on this computer")?;
-    let out = crate::procs::run_within(std::process::Command::new(py).arg("-I").arg("-c").arg(with_shim(RUNNER)).arg(path).arg(args.to_string()), limit)
+    let out = crate::procs::run_within(crate::layers::py_cmd(py).arg("-c").arg(with_shim(RUNNER)).arg(path).arg(args.to_string()), limit)
         .ok_or("it took too long")?;
     if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("it stopped").to_string()); }
     let text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -380,7 +376,7 @@ pub fn agents_on_offer(home: &Path) -> Vec<Value> {
 /// Each agent file's name, description and parameters, read by loading it alone. Files that do not load are left out.
 pub fn defs_of(files: &[PathBuf]) -> Vec<Value> {
     let Some(py) = python() else { return vec![] };
-    let out = std::process::Command::new(py).arg("-I").arg("-c").arg(with_shim(DEFS)).args(files).output();
+    let out = crate::layers::py_cmd(py).arg("-c").arg(with_shim(DEFS)).args(files).output();
     let mut seen = std::collections::HashSet::new();
     out.ok().and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok()).unwrap_or_default()
         .into_iter().filter(|d| seen.insert(d["name"].as_str().unwrap_or("").to_string())).collect()

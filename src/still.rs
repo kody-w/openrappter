@@ -49,6 +49,17 @@ pub fn engine(home: &Path, asked: &str) -> Option<String> {
     v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
 }
 
+/// The saved-chat engine for one key (a rappid): only that key's saved chats, so only the agents they name can load.
+pub fn engine_for(home: &Path, rappid: &str, asked: &str) -> Option<String> {
+    let dir = install(home)?;
+    let keyed = crate::rappid::folder(home, rappid)?;
+    let state = home.join(format!("still-chat-{}.json", crate::rappid::hash_of(rappid)?));
+    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(&keyed).arg(asked)
+        .arg(state).env("STILL_QUIET_MISS", "1").current_dir(&dir).output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+
 /// The answer, with no model. `now` is (local "h:mm AM", local date words) so tests can fix the clock.
 pub fn answer(home: &Path, asked: &str, now: (&str, &str)) -> String {
     if let Some(t) = crate::layers::hungry(home, asked) { return t; }

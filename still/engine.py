@@ -35,6 +35,9 @@ class Saved:
 
 
 def store(root):
+    """The shared agents folder: the nearest "agents" folder above a saved-chats folder (still/agents)."""
+    for d in Path(root).resolve().parents:
+        if (d / "agents").is_dir(): return d / "agents"
     return Path(root).resolve().parent / "agents"
 
 

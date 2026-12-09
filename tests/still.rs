@@ -98,3 +98,16 @@ fn an_earlier_i_cant_think_reply_is_never_replayed_as_an_answer() {
     let a = answer_without_engine(&h, "How tall is Mount Everest?", ("2:14 PM", "Tuesday, December 8"), None);
     assert_eq!(a.matches("I can't think right now").count(), 1, "{a}");
 }
+
+#[test]
+fn a_no_match_gives_one_plain_next_step() {
+    let h = std::env::temp_dir().join(format!("still-nomatch-{}", std::process::id())); std::fs::create_dir_all(&h).unwrap();
+    let now = ("9:00 AM", "Monday, December 7");
+    let out = answer_offline(&h, "write me a poem about rivers", now, false);
+    assert!(out.contains("open my menu and choose Sign me in") && out.contains("space") && out.contains("big files"), "{out}");
+    assert!(!out.contains("in a little while"), "{out}");
+    let in_ = answer_offline(&h, "write me a poem about rivers", now, true);
+    assert!(in_.contains("in a little while") && !in_.contains("Sign me in"), "{in_}");
+    let help = answer_offline(&h, "help", now, true);
+    assert!(help.contains("space") && help.contains("big files") && help.contains("time"), "{help}");
+}

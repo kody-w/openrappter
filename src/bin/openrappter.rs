@@ -56,11 +56,44 @@ fn fetch(repo: &str, tag: &str, asset: &str, dir: &std::path::Path) -> bool {
         .status().map(|s| s.success()).unwrap_or(false)
 }
 
+/// Replace OpenRappter.app with the one in release `tag`'s .dmg, only if Gatekeeper accepts it as notarized.
+#[cfg(target_os = "macos")]
+fn update_app(repo: &str, tag: &str, app: &std::path::Path) -> Result<(), String> {
+    use std::process::Command;
+    let run = |c: &mut Command| c.status().map(|s| s.success()).unwrap_or(false);
+    let v = tag.trim_start_matches('v');
+    let dir = std::env::temp_dir().join(format!("openrappter-update-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let dmg = format!("OpenRappter-{v}.dmg");
+    let out = (|| {
+        if !fetch(repo, tag, &dmg, &dir) { return Err("couldn't download it".to_string()); }
+        let ok = Command::new("spctl").args(["-a", "-t", "open", "--context", "context:primary-signature", "-vv"]).arg(dir.join(&dmg)).output()
+            .map(|o| String::from_utf8_lossy(&o.stderr).contains("source=Notarized Developer ID")).unwrap_or(false);
+        if !ok { return Err("the download isn't notarized by Apple".into()); }
+        let mnt = dir.join("mnt");
+        if !run(Command::new("hdiutil").args(["attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint"]).arg(&mnt).arg(dir.join(&dmg))) { return Err("couldn't open the download".into()); }
+        let staged = app.with_extension("new.app");
+        let _ = std::fs::remove_dir_all(&staged);
+        let copied = run(Command::new("ditto").arg(mnt.join("OpenRappter.app")).arg(&staged));
+        let _ = run(Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt));
+        if !copied { let _ = std::fs::remove_dir_all(&staged); return Err("couldn't copy the new app".into()); }
+        let old = app.with_extension("before-update.app");
+        let _ = std::fs::remove_dir_all(&old);
+        std::fs::rename(app, &old).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::rename(&staged, app) { let _ = std::fs::rename(&old, app); return Err(e.to_string()); }
+        let _ = std::fs::remove_dir_all(&old);
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
 fn update() -> bool {
     let args: Vec<String> = std::env::args().collect();
     if !args.iter().any(|a| a == "--update") { return false; }
     const REPO: &str = "kody-w/openrappter";
-    let mine = format!("v{}", env!("CARGO_PKG_VERSION"));
+    // Proofs: OPENRAPPTER_UPDATE_FROM=<version> acts as that older version; OPENRAPPTER_UPDATE_APP=<path> updates that app.
+    let mine = std::env::var("OPENRAPPTER_UPDATE_FROM").map(|v| format!("v{}", v.trim_start_matches('v'))).unwrap_or_else(|_| format!("v{}", env!("CARGO_PKG_VERSION")));
     // Public: plain web downloads (no sign-in, no extra tools; curl ships with macOS and Windows 10+).
     let latest = latest_tag(REPO);
     let Some(latest) = latest else { eprintln!("Could not reach the downloads. Check the internet connection and try again."); std::process::exit(1) };
@@ -70,6 +103,19 @@ fn update() -> bool {
     #[cfg(not(windows))]
     {
         let Ok(me) = std::env::current_exe() else { std::process::exit(1) };
+        // Inside OpenRappter.app: replace the whole notarized app from the release's .dmg (swapping only the program
+        // would break its signature, and with it the microphone permission). The old app is kept beside it until the
+        // new one is in place; your saved things and set-ups (~/.openrappter) are never touched.
+        #[cfg(target_os = "macos")]
+        let app = std::env::var("OPENRAPPTER_UPDATE_APP").ok().map(std::path::PathBuf::from)
+            .or_else(|| me.ancestors().find(|p| p.extension().map(|e| e == "app").unwrap_or(false)).map(|p| p.to_path_buf()));
+        if let Some(app) = app {
+            match update_app(REPO, &latest, &app) {
+                Ok(()) => { log_line(&format!("updated to {latest}")); println!("Updated to {latest}. Open OpenRappter again to use it."); }
+                Err(e) => { eprintln!("The update did not finish; nothing was changed. ({e})"); std::process::exit(1); }
+            }
+            return true;
+        }
         let dir = std::env::temp_dir().join(format!("openrappter-update-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let ok = fetch(REPO, &latest, "openrappter-mac-universal.tar.gz", &dir)

@@ -1,3 +1,12 @@
+**OpenRappter 3.5.2.** Hears you, and steps aside when asked.
+
+**Fixed**
+- **The microphone.** OpenRappter now asks macOS for the microphone itself, so it shows up in the list and you can allow it.
+- **Every "needs you" card has a Later button.** It goes away until you next open OpenRappter.
+- **Updating keeps it whole.** Updating replaces the whole app with Apple's approved copy, so nothing you allowed is lost, and your set-ups stay as they were.
+
+**Get it** Mac: open `OpenRappter-3.5.2.dmg` and drag it to Applications. Windows: unzip `openrappter-windows-x64.zip`.
+
 **OpenRappter 3.5.1.** Set-ups you summon.
 
 **New**

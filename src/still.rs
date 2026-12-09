@@ -20,7 +20,7 @@ pub fn alike(a: &str, b: &str) -> f64 {
 }
 
 /// The saved-chat engine and the free saved apps, shipped inside the app (written out once per version).
-const FILES: [(&str, &str); 10] = [
+const FILES: [(&str, &str); 12] = [
     ("engine.py", include_str!("../still/engine.py")),
     ("teach.py", include_str!("../still/teach.py")),
     ("saved/big_files.brainstem.json", include_str!("../still/saved/big_files.brainstem.json")),
@@ -31,6 +31,8 @@ const FILES: [(&str, &str); 10] = [
     ("labs/privacy/program.md", include_str!("../still/labs/privacy/program.md")),
     ("labs/privacy/lab.json", include_str!("../still/labs/privacy/lab.json")),
     ("labs/privacy/rules.json", include_str!("../still/labs/privacy/rules.json")),
+    ("habits/layer.py", include_str!("../still/habits/layer.py")),
+    ("habits/layer.json", include_str!("../still/habits/layer.json")),
 ];
 
 /// The files shipped inside the app (engine, free saved chats, free agents).
@@ -41,6 +43,12 @@ fn install(home: &Path) -> Option<std::path::PathBuf> {
     let stamp = dir.join("version");
     if std::fs::read_to_string(&stamp).ok().as_deref() != Some(env!("CARGO_PKG_VERSION")) {
         for (f, body) in FILES { let p = dir.join(f); std::fs::create_dir_all(p.parent()?).ok()?; std::fs::write(&p, body).ok()?; }
+        // Habits are open machinery and run as one of your own layers; a file layers/habits.off keeps them off.
+        if !home.join("layers").join("habits.off").exists() {
+            let to = home.join("layers").join("habits");
+            std::fs::create_dir_all(&to).ok()?;
+            for f in ["layer.py", "layer.json"] { std::fs::copy(dir.join("habits").join(f), to.join(f)).ok()?; }
+        }
         std::fs::write(&stamp, env!("CARGO_PKG_VERSION")).ok()?;
     }
     Some(dir)

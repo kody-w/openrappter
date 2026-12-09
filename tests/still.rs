@@ -47,3 +47,15 @@ fn a_saved_chat_whose_agent_was_changed_is_refused_not_run() {
     let a = engine(&h, "home").unwrap();
     assert!(a.contains("missing or was changed") && !a.contains("GB free"), "{a}");
 }
+
+#[test]
+fn habits_ship_open_and_join_as_your_own_layer_unless_switched_off() {
+    let h = std::env::temp_dir().join(format!("still-habits-{}", std::process::id())); std::fs::create_dir_all(&h).unwrap();
+    let _ = engine(&h, "");
+    let l = openrappter::layers::found(&h);
+    assert!(l.iter().any(|x| x.name == "habits" && x.moments.contains(&"tick".to_string())), "habits are a layer");
+    let off = std::env::temp_dir().join(format!("still-habits-off-{}", std::process::id())); std::fs::create_dir_all(off.join("layers")).unwrap();
+    std::fs::write(off.join("layers/habits.off"), "").unwrap();
+    let _ = engine(&off, "");
+    assert!(!openrappter::layers::found(&off).iter().any(|x| x.name == "habits"), "off means off");
+}

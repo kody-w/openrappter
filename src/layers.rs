@@ -49,7 +49,7 @@ pub fn found(home: &Path) -> Vec<Layer> {
 }
 
 /// The Python a layer runs with: the app's own, else the computer's.
-fn python() -> PathBuf {
+pub fn python() -> PathBuf {
     if let Some(dir) = crate::mind::app_kernel_dir() {
         let p = dir.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })).join("python").join("bin").join("python3");
         if p.exists() { return p; }

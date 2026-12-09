@@ -42,3 +42,11 @@ pub fn heading(i: usize, n: usize, at: &str) -> String {
         (Some(m), Some(d)) if (1..=12).contains(&m) => format!(", {} {d}", M[m - 1]), _ => String::new() };
     format!("Ask {} of {n}{when}", i + 1)
 }
+
+/// The saved chats that ship inside the app: the basics, answered with no model (Shared Presents).
+pub fn starter() -> Vec<Turn> {
+    let v: serde_json::Value = serde_json::from_str(include_str!("../starter/openrappter-starter.json")).unwrap_or_default();
+    let t = v["turns"].as_array().cloned().unwrap_or_default();
+    t.chunks(2).filter_map(|p| match p { [u, a] if u["role"] == "user" && a["role"] == "assistant" =>
+        Some(Turn { asked: u["content"].as_str()?.into(), said: a["content"].as_str()?.into(), at: u["timestamp"].as_str().unwrap_or("").into() }), _ => None }).collect()
+}

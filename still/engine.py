@@ -1,0 +1,227 @@
+"""OpenRappter with no model (open source, RAPP paper part 4, Shared Presents). The creature before sign-in: no model, only saved chats (working sets, RAPP paper part 4).
+A saved chat records which agent ran on each turn and with what; replaying it runs the same agent files again on the
+person's own file, with no model choosing anything. Signing in lights up the real mind; this stays as the floor.
+
+    python3 static_mind.py <apps folder> "<the person's words>"   -> one JSON line: {"text", "app", "ran", "of"}
+"""
+import importlib.util, json, os, re, sys, types
+from pathlib import Path
+
+SIGN_IN = "Sign in once and I can understand anything you say, not just these."
+QUIET = os.environ.get("STILL_QUIET_MISS") == "1"   # say nothing when no saved app fits (the app then answers its own way)
+
+
+class BasicAgent:
+    def __init__(self, name=None, metadata=None):
+        self.name, self.metadata = name, metadata or {}
+
+
+def shims():
+    """Agent files import their base by one of a few names; answer to all of them, as a Brainstem does."""
+    for n in ("basic_agent", "agents", "agents.basic_agent", "openrappter", "openrappter.agents", "openrappter.agents.basic_agent"):
+        if n not in sys.modules:
+            m = types.ModuleType(n); m.BasicAgent = BasicAgent; m.__path__ = []; sys.modules[n] = m
+
+
+def load_agent(d):
+    shims()
+    spec = importlib.util.spec_from_file_location(f"app_{d.name}", d / "agent.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    found = [v for v in vars(m).values() if isinstance(v, type) and v.__module__ == m.__name__ and hasattr(v, "perform")
+             and v.__name__.endswith("Agent") and v.__name__ != "BasicAgent"]
+    return found[-1]()
+
+
+def apps(root):
+    root = Path(root)
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        if all((d / f).exists() for f in ("working_set.json", "agent.py", "manifest.json")):
+            yield d, json.loads((d / "manifest.json").read_text()), json.loads((d / "working_set.json").read_text())
+
+
+COMMON = set("the and are you your what how much many have has can for with this that there here from into about any all some me my our its was were will would could should please tell show give get make let just one ones now then".split())
+
+
+def words(s):
+    return set(re.findall(r"[a-z]{3,}", s.lower())) - COMMON
+
+
+# Everyday words a person uses, mapped to the words store apps use about themselves.
+SAME = {"spreadsheet": "csv", "sheet": "csv", "excel": "csv", "rows": "csv", "journal": "thought", "diary": "thought",
+        "private": "secrets", "secret": "secrets", "password": "secrets", "passwords": "secrets"}
+
+
+def score(said, m, ws, path):
+    w = words(said); w |= {SAME[x] for x in w if x in SAME}
+    about = words(" ".join([m.get("name", ""), m.get("summary", ""), m.get("description", "")]
+                           + [t["content"] for t in ws["turns"] if t.get("role") == "user"]))
+    s = len(w & about)
+    if path and Path(path).suffix.lstrip(".").lower() in about: s += 3
+    return s
+
+
+def dig(o, path):
+    for part in path.split("."):
+        if part.endswith("[]"): o = list(o.get(part[:-2], []))
+        elif isinstance(o, list): o = [x.get(part) for x in o]
+        else: o = o.get(part)
+    return o
+
+
+def plain(ans):
+    if not isinstance(ans, dict): return str(ans)
+    if ans.get("status") == "error": return "couldn't: " + str(ans.get("error") or ans.get("message") or "it failed")
+    out = []
+    for k, v in ans.items():
+        if k in ("status", "note", "delimiter", "matched_on", "profile", "issues") or k.endswith("_count"): continue
+        if isinstance(v, (int, float)) and not isinstance(v, bool): out.append(f"{v} {k.replace('_', ' ')}")
+        elif isinstance(v, list) and v and all(isinstance(x, dict) and isinstance(x.get("key"), dict) for x in v):
+            names = sorted({", ".join(map(str, x["key"].values())) for x in v})
+            out.append(f"{len(v)} {k.replace('_', ' ')} ({'; '.join(names[:5])})")
+        elif isinstance(v, list): out.append(f"{len(v)} {k.replace('_', ' ')}")
+    if "clean" in ans: out.append("no broken rows" if ans["clean"] else "some broken rows")
+    return ", ".join(out[:5]) or "done"
+
+
+def replay(d, ws, path):
+    """Run every recorded step again. Files come from the person (else the shipped sample), wired values from earlier
+    steps, the rest as recorded. Returns the lines, whether the sample was used, and how many steps ran."""
+    agent = load_agent(d)
+    steps = [t for t in ws["turns"] if t.get("agent_calls")]
+    asks = [t["content"] for t in ws["turns"] if t.get("role") == "user"]
+    done, lines, used_sample = [], [], False
+    for i, turn in enumerate(steps):
+        call = turn["agent_calls"][0]; kw = {}
+        for k, v in call["args"].items():
+            if isinstance(v, dict) and "from" in v:
+                kw[k] = done[v["from"]].get(v["arg"], "")
+            elif isinstance(v, dict):
+                ex = str(v.get("example", ""))
+                if ex.startswith("samples/") or os.path.isfile(ex):
+                    if path: kw[k] = path
+                    else: kw[k] = str(d / ex) if ex.startswith("samples/") else ex; used_sample = True
+                elif "pick" in v:
+                    choices = [str(x) for x in (dig(done[v["pick"]]["_ans"], v["at"]) or [])] if v["pick"] < len(done) else []
+                    kw[k] = ex if ex in choices else ""
+                else:
+                    kw[k] = ex
+            else:
+                kw[k] = v
+        kw = {k: x for k, x in kw.items() if x != ""}
+        out = agent.perform(**kw)
+        try: ans = json.loads(out) if isinstance(out, str) else out
+        except Exception: ans = out
+        done.append(dict(kw, _ans=ans, _agent=agent.__class__.__name__, _ok=not (isinstance(ans, dict) and ans.get("status") == "error")))
+        lines.append(f"- {asks[i] if i < len(asks) else call['name']}: {plain(ans)}")
+    # The check (paper part 4): the same agents ran, in the same order, as in the saved chat, and none failed.
+    want = [t["agent_calls"][0]["name"] for t in steps]; ran = [x["_agent"] for x in done]
+    same = ran == want and all(x["_ok"] for x in done)
+    lines.append(f"The same {len(steps)} steps ran as in the saved chat." if same else "A step did not run as saved, so look again before trusting this.")
+    return lines, used_sample, sum(1 for x, w in zip(done, want) if x["_agent"] == w and x["_ok"])
+
+
+STOP = {"stop", "cancel", "never mind", "nevermind", "forget it"}
+ALL = {"all", "whole row", "everything", "any", "default", "skip"}
+
+
+def _path_in(said):
+    m = re.search(r"((?:~|/)[^\s'\"]+\.[A-Za-z0-9]+)", said)
+    p = os.path.expanduser(m.group(1)) if m else None
+    return p if p and os.path.isfile(p) else None
+
+
+def _json_safe(o):
+    try: json.dumps(o); return o
+    except Exception: return str(o)
+
+
+def converse(root, said, state_file):
+    """Fill the saved chat's details by asking the person, one at a time, then run the agent.py with their answers.
+    The saved chat decides WHICH agent runs and in what order (on rails); the person supplies the details."""
+    sf = Path(state_file)
+    st = json.loads(sf.read_text()) if sf.exists() else {}
+    if st.get("app") and said.strip().lower().rstrip(".!") in STOP:
+        sf.write_text(json.dumps({"last_app": st.get("app")})); return {"text": "Okay, I stopped that one.", "app": None, "ran": 0, "of": 0}
+    found = {d.name: (d, mf, ws) for d, mf, ws in apps(root)}
+    if st.get("app") in found and st.get("waiting"):
+        w = st.pop("waiting"); ans = said.strip()
+        if w["kind"] == "file":
+            p = _path_in(said)
+            if not p: st["waiting"] = w; sf.write_text(json.dumps(st)); return {"text": "I couldn't find that file. Drag it here or type where it is, like ~/Downloads/list.csv.", "app": st["app"], "ran": 0, "of": 0}
+            st["kw"][w["arg"]] = p
+        elif w["kind"] == "pick":
+            low = ans.lower()
+            got = [c for c in w["choices"] if re.search(r"\b" + re.escape(c.lower()) + r"\b", low)]
+            if low.rstrip(".!") in ALL: st["kw"][w["arg"]] = ""
+            elif got or not w["choices"]: st["kw"][w["arg"]] = ",".join(got) if got else ans
+            else:
+                st["waiting"] = w; sf.write_text(json.dumps(st))
+                return {"text": "Pick from: " + ", ".join(w["choices"][:12]) + ", or say all. (Say stop to leave this.)", "app": st["app"], "ran": st["step"], "of": 0}
+        else:
+            st["kw"][w["arg"]] = ans
+    elif st.get("app") in found and st["step"] < len([t for t in found[st["app"]][2]["turns"] if t.get("agent_calls")]):
+        nxt = [t["content"] for t in found[st["app"]][2]["turns"] if t.get("role") == "user"][st["step"]]
+        if not (said.strip().lower().rstrip(".!") in {"yes", "next", "go on", "ok", "okay", "sure"} or len(words(said) & words(nxt)) >= 1):
+            st = {"last_app": st["app"]}
+    if not st.get("app"):
+        path = _path_in(said)
+        sc = lambda d, mf, ws: (lambda b: b + (2 if b >= 1 and d.name == st.get("last_app") else 0))(score(said, mf, ws, path))
+        ranked = sorted(((sc(d, mf, ws), d.name) for d, mf, ws in found.values()), reverse=True)
+        if (not ranked or ranked[0][0] < 2) and QUIET: return {"text": "", "app": None, "ran": 0, "of": 0}
+        if not ranked or ranked[0][0] < 1:
+            can = ", ".join(f"{found[n][1]['name']} ({found[n][1].get('summary', '')[:70].rstrip('.')})" for _, n in ranked[:3]) or "nothing yet"
+            return {"text": f"Before you sign in I can already do this on your computer: {can}. Say which one.\n\n{SIGN_IN}", "app": None, "ran": 0, "of": 0}
+        st = {"app": ranked[0][1], "step": 0, "kw": {}, "done": [], "lines": [], "path": path, "last_app": st.get("last_app")}
+    d, mf, ws = found[st["app"]]
+    agent = load_agent(d)
+    steps = [t for t in ws["turns"] if t.get("agent_calls")]
+    asks = [t["content"] for t in ws["turns"] if t.get("role") == "user"]
+    while st["step"] < len(steps):
+        call = steps[st["step"]]["agent_calls"][0]; kw = {}
+        for k, v in call["args"].items():
+            if not isinstance(v, dict): kw[k] = v; continue
+            if "from" in v: kw[k] = st["done"][v["from"]]["kw"].get(v["arg"], ""); continue
+            if k in st["kw"]: kw[k] = st["kw"][k]; continue
+            ex = str(v.get("example", ""))
+            q = v.get("ask") or f"What should I use for {k.replace('_', ' ')}?"
+            if ex.startswith("samples/") or "path" in k or "file" in k:
+                if st.get("path"): kw[k] = st["kw"][k] = st["path"]; continue
+                st["waiting"] = {"arg": k, "kind": "file"}; sf.write_text(json.dumps(st))
+                return {"text": f"{mf['name']}: {q} Drag the file here or type where it is.", "app": st["app"], "ran": st["step"], "of": len(steps)}
+            if "pick" in v:
+                prev = st["done"][v["pick"]]["ans"] if v["pick"] < len(st["done"]) else {}
+                choices = [str(x) for x in (dig(prev, v["at"]) or []) if x is not None] if isinstance(prev, dict) else []
+                st["waiting"] = {"arg": k, "kind": "pick", "choices": choices}; sf.write_text(json.dumps(st))
+                opts = (" Choose: " + ", ".join(choices[:12]) + ", or say all.") if choices else ""
+                return {"text": f"{q}{opts}", "app": st["app"], "ran": st["step"], "of": len(steps)}
+            st["waiting"] = {"arg": k, "kind": "text"}; sf.write_text(json.dumps(st))
+            return {"text": q, "app": st["app"], "ran": st["step"], "of": len(steps)}
+        kw = {k: x for k, x in kw.items() if x != ""}
+        out = agent.perform(**kw)
+        try: ans = json.loads(out) if isinstance(out, str) else out
+        except Exception: ans = out
+        ok = not (isinstance(ans, dict) and ans.get("status") == "error")
+        st["done"].append({"kw": kw, "ans": _json_safe(ans), "agent": agent.__class__.__name__, "ok": ok})
+        st["lines"].append(f"- {asks[st['step']] if st['step'] < len(asks) else call['name']}: {plain(ans)}")
+        st["step"] += 1; st["kw"] = {}
+        if st["step"] < len(steps):
+            sf.write_text(json.dumps(st))
+            return {"text": f"{mf['name']}: {plain(ans)}.\nNext I can: {asks[st['step']]}.", "app": st["app"], "ran": st["step"], "of": len(steps)}
+    want = [t["agent_calls"][0]["name"] for t in steps]; ran = [x["agent"] for x in st["done"]]
+    same = ran == want and all(x["ok"] for x in st["done"])
+    fp = st.get("path") or (st["done"][0]["kw"].get("path") if st["done"] else None)
+    lines = [f"{mf['name']}" + (f" on {Path(fp).name}:" if fp else ":")] + st["lines"]
+    lines.append(f"The same {len(steps)} steps ran as in the saved chat." if same else "A step did not run as saved, so look again before trusting this.")
+    sf.write_text(json.dumps({"last_app": st["app"]}))
+    return {"text": "\n".join(lines + ["", SIGN_IN]), "app": mf["name"], "ran": sum(1 for x in st["done"] if x["ok"]), "of": len(steps)}
+
+
+def main(root, said, state_file=None):
+    return converse(root, said, state_file or os.path.join(os.path.expanduser("~"), ".openrappter", "hologram-chat.json"))
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)))
+    except Exception as e:
+        print(json.dumps({"text": f"I couldn't do that one before sign-in ({type(e).__name__}). {SIGN_IN}", "app": None, "ran": 0, "of": 0}))

@@ -277,7 +277,7 @@ fn failed_lookup_retries_with_clock_and_still_has_working_button() {
     let id = effect_id(&state.send(Ev::FindMind));
     let failed = state.send(Ev::Found(id, Err(CreatureFailure::Unavailable)));
     assert_eq!(failed, vec![E::Wait(30.0, W::Retry(id))]);
-    assert_eq!(state.presentation.need.as_ref().and_then(|n| n.opts.first()).map(|o| o.label.as_str()), Some("Find my mind"));
+    assert!(state.presentation.need.is_none(), "no 'find my mind' card: it keeps looking quietly");
     let retry = effect_id(&state.send(Ev::Wake(W::Retry(id))));
     assert!(retry > id);
     state.send(Ev::Found(retry, Ok(fed())));
@@ -286,31 +286,23 @@ fn failed_lookup_retries_with_clock_and_still_has_working_button() {
 }
 
 #[test]
-fn dismissing_missing_mind_keeps_automatic_retries_quiet() {
+fn a_missing_mind_shows_no_card_and_asking_still_goes_through() {
     let mut state = CreatureStateMachine::new();
     let id = effect_id(&state.send(Ev::FindMind));
     state.send(Ev::Found(id, Err(CreatureFailure::Unavailable)));
-    let card = state.presentation.need.clone().unwrap();
-    state.send(Ev::Answer(card.clone(), card.opts.last().unwrap().clone()));
+    assert!(state.presentation.need.is_none());
     assert_eq!(state.presentation.posture, Posture::Idle);
-    let retry = effect_id(&state.send(Ev::Wake(W::Retry(id))));
-    assert_eq!(state.presentation.posture, Posture::Idle);
-    assert!(!state.presentation.expanded);
-    state.send(Ev::Found(retry, Err(CreatureFailure::Unavailable)));
-    assert_eq!(state.presentation.posture, Posture::Idle);
-    assert!(!state.presentation.expanded);
+    // The ask is sent anyway; with no mind the driver answers without a model.
+    let sent = state.send(Ev::Submit(TalkMode::Ask, "What time is it?".into()));
+    assert!(sent.iter().any(|e| matches!(e, E::Chat(..))), "{sent:?}");
+    assert!(state.presentation.need.is_none());
 }
 
 #[test]
-fn unreachable_mind_offers_working_retry() {
+fn unreachable_mind_mid_ask_leaves_no_card() {
     let mut state = ready();
     let id = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "Question".into())));
     state.send(Ev::Replied(id, Err(CreatureFailure::Unavailable)));
-    let card = state.presentation.need.clone().unwrap();
-    assert!(card.title.contains("Choose Find my mind"));
-    let retry = effect_id(&state.send(Ev::Answer(card.clone(), card.opts[0].clone())));
-    state.send(Ev::Found(retry, Ok(fed())));
-    assert_eq!(state.presentation.posture, Posture::Idle);
     assert!(state.presentation.need.is_none());
 }
 
@@ -407,9 +399,6 @@ fn history_stays_ordered_and_bounded_across_eleven_questions() {
 #[test]
 fn needs_you_always_has_action_and_no_machine_words() {
     let mut cases: Vec<CreatureStateMachine> = vec![];
-    let mut missing = CreatureStateMachine::new();
-    let find = effect_id(&missing.send(Ev::FindMind));
-    missing.send(Ev::Found(find, Err(CreatureFailure::Unavailable))); cases.push(missing);
     cases.push(ready_with(hungry())); cases.push(signing_in().0);
     let mut help = ready(); help.send(Ev::ShowHelp); cases.push(help);
     for connected in [true, false] {

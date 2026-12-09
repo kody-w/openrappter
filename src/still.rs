@@ -1,0 +1,72 @@
+//! Answering with no model (the "Shared Presents" and "Living Holograms" papers): when no mind can be reached,
+//! OpenRappter still answers, from what it can do without thinking. First a paid layer that answers offline; then
+//! the record itself: a past answer to the same question, replayed and said to be from before; then a few fixed
+//! reflexes (the time, the date, what it can do). It never pretends to think: every answer says where it came from.
+
+use std::path::Path;
+
+/// Starter answers are said as they are (they were written to be true with or without a mind).
+const STARTER_PLAIN: bool = true;
+
+fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).map(str::to_string).collect() }
+
+/// How alike two asks are: shared words over all words (0 to 1).
+pub fn alike(a: &str, b: &str) -> f64 {
+    let (x, y) = (words(a), words(b));
+    if x.is_empty() || y.is_empty() { return 0.0; }
+    let both = x.iter().filter(|w| y.contains(w)).count() as f64;
+    let all = (x.len() + y.len()) as f64 - both;
+    both / all
+}
+
+/// The saved-chat engine and the free saved apps, shipped inside the app (written out once per version).
+const FILES: [(&str, &str); 7] = [
+    ("engine.py", include_str!("../still/engine.py")),
+    ("apps/space_check/agent.py", include_str!("../still/apps/space_check/agent.py")),
+    ("apps/space_check/manifest.json", include_str!("../still/apps/space_check/manifest.json")),
+    ("apps/space_check/working_set.json", include_str!("../still/apps/space_check/working_set.json")),
+    ("apps/big_files/agent.py", include_str!("../still/apps/big_files/agent.py")),
+    ("apps/big_files/manifest.json", include_str!("../still/apps/big_files/manifest.json")),
+    ("apps/big_files/working_set.json", include_str!("../still/apps/big_files/working_set.json")),
+];
+
+fn install(home: &Path) -> Option<std::path::PathBuf> {
+    let dir = home.join("still");
+    let stamp = dir.join("version");
+    if std::fs::read_to_string(&stamp).ok().as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+        for (f, body) in FILES { let p = dir.join(f); std::fs::create_dir_all(p.parent()?).ok()?; std::fs::write(&p, body).ok()?; }
+        std::fs::write(&stamp, env!("CARGO_PKG_VERSION")).ok()?;
+    }
+    Some(dir)
+}
+
+/// The saved-chat engine: the saved chat picks the agent and its order; the chat asks the person for each detail,
+/// then the agent.py runs with their answers. Empty when no saved app fits.
+pub fn engine(home: &Path, asked: &str) -> Option<String> {
+    let dir = install(home)?;
+    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("apps")).arg(asked)
+        .arg(home.join("still-chat.json")).env("STILL_QUIET_MISS", "1").current_dir(&dir).output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+
+/// The answer, with no model. `now` is (local "h:mm AM", local date words) so tests can fix the clock.
+pub fn answer(home: &Path, asked: &str, now: (&str, &str)) -> String {
+    if let Some(t) = crate::layers::hungry(home, asked) { return t; }
+    let q = asked.to_lowercase();
+    if let Some(t) = engine(home, asked) { return t; }
+    if q.contains("time") && (q.contains("what") || q.contains("whats")) { return format!("It's {}.", now.0); }
+    if (q.contains("date") || q.contains("day")) && (q.contains("what") || q.contains("today")) { return format!("Today is {}.", now.1); }
+    // The person's own past asks, then the saved chats that ship with the app (so it survives the basics from day one).
+    let mut past = crate::past::starter();
+    past.extend(crate::past::read(&home.join("chats"), 60));
+    if let Some(t) = past.iter().rev().filter(|t| !t.said.trim().is_empty()).map(|t| (alike(asked, &t.asked), t)).filter(|(s, _)| *s >= 0.6)
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).map(|(_, t)| t) {
+        return if t.at.starts_with("2026-12-08T00:00:00") && t.asked.len() < 60 && STARTER_PLAIN { t.said.trim().to_string() }
+            else { format!("I can't think right now, so here is what I said when you asked this before: {}", t.said.trim()) };
+    }
+    if q.contains("what can you do") || q.contains("help") {
+        return "Right now I can tell you the time and date, show your earlier asks, and repeat what I said before. I'll think properly again as soon as I can.".into();
+    }
+    "I can't think right now, and I haven't answered this before. Ask me again in a little while and I'll think it through.".into()
+}

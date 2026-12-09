@@ -709,7 +709,9 @@ impl CreatureStateMachine {
 
     fn ask(&mut self, id: i64, question: &str, screen: Option<&str>) -> Vec<CreatureEffect> {
         // No mind found yet (or still looking): ask anyway; the driver answers without a model until one is back.
-        if self.mind != M::Ready && !matches!(self.mind, M::Missing | M::Finding) {
+        // Not signed in (and no sign-in under way): also ask; the driver answers offline, the sign-in card stays.
+        let offline = matches!(self.mind, M::Hungry | M::NoCopilot) && self.login.is_none();
+        if self.mind != M::Ready && !matches!(self.mind, M::Missing | M::Finding) && !offline {
             self.turn = None; self.quiet = false;
             if let Some(l) = self.login.as_mut() {
                 l.question_waiting = true;

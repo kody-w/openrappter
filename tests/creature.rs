@@ -458,3 +458,13 @@ fn the_final_reply_is_spoken_when_the_ask_started_by_voice() {
     state.send(Ev::Replied(typed, Ok(hello())));
     assert!(!state.asked_by_voice(typed), "a typed ask stays quiet unless the voice is on");
 }
+
+// Never signed in: an ask still goes out (the driver answers offline), and the sign-in card stays one quiet way in.
+#[test]
+fn an_ask_before_signing_in_goes_to_the_offline_answers() {
+    let mut state = ready_with(hungry());
+    let effects = state.send(Ev::Submit(TalkMode::Ask, "what is taking up space on my drive".into()));
+    assert!(effects.iter().any(|e| matches!(e, E::Chat(_, m, ..) if m.starts_with("what is taking up space on my drive"))), "{effects:?}");
+    assert!(!effects.iter().any(|e| matches!(e, E::Speak(_, w) if w.contains("hasn't been sent"))), "{effects:?}");
+    assert!(!state.presentation.line.contains("hasn't been sent"));
+}

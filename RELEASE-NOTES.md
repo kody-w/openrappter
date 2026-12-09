@@ -1,3 +1,9 @@
+**OpenRappter 3.6.2.** Steady for the long run.
+
+- **Habits stay in your home folder** and keep working when a folder can't be read yet; changing one habit no longer makes another repeat itself.
+- **Nothing can freeze it.** A helper that hangs or talks too much is stopped on time, and you still get an answer.
+- **Logs stay small.** Its notes about itself no longer grow forever on your disk.
+
 **OpenRappter 3.6.1.** Every word you share is cleaned, and a miss tells you what to do.
 
 - **Nothing personal in what you share.** Names, addresses and long numbers are taken out of everything a distro carries: replies, questions, names and descriptions, not only what you typed.

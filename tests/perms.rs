@@ -15,10 +15,10 @@ fn after_opening_it_never_asks_again_when_all_is_well() {
 #[test]
 fn a_lost_permission_is_exactly_one_card() {
     assert_eq!(what_to_show(true, Granted::parse("mic,ax")), Some(Show::Fix(Perm::Screen)));
-    assert_eq!(what_to_show(true, Granted::parse("screen,ax")), Some(Show::Fix(Perm::Microphone)));
+    assert_eq!(what_to_show(true, Granted::parse("screen,ax")), None, "the microphone is optional: no card");
     assert_eq!(what_to_show(true, Granted::parse("mic,screen")), Some(Show::Fix(Perm::Accessibility)));
     // Several lost: still one card, the first; the next shows only after that one is fixed.
-    assert_eq!(what_to_show(true, Granted::parse("none")), Some(Show::Fix(Perm::Microphone)));
+    assert_eq!(what_to_show(true, Granted::parse("none")), Some(Show::Fix(Perm::Screen)));
     assert_eq!(what_to_show(true, Granted::parse("mic")), Some(Show::Fix(Perm::Screen)));
 }
 
@@ -40,7 +40,8 @@ fn every_permission_says_what_it_lets_the_creature_do() {
 #[test]
 fn later_puts_a_card_away_and_only_that_card() {
     let g = Granted::parse("screen,ax");
-    assert_eq!(what_to_show_unless(true, g, &[Show::Fix(Perm::Microphone)]), None);
-    assert_eq!(what_to_show_unless(true, g, &[Show::Fix(Perm::Screen)]), Some(Show::Fix(Perm::Microphone)));
+    let g = Granted::parse("mic,ax");
+    assert_eq!(what_to_show_unless(true, g, &[Show::Fix(Perm::Screen)]), None);
+    assert_eq!(what_to_show_unless(true, g, &[Show::Fix(Perm::Accessibility)]), Some(Show::Fix(Perm::Screen)));
     assert_eq!(what_to_show_unless(false, g, &[Show::Open]), None);
 }

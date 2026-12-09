@@ -299,7 +299,7 @@ fn refresh(a: &mut App, focus: bool) {
             Show::Open => {
                 parts.push(label("Open the rappter", 17.0, true, 1));
                 parts.push(label("macOS will ask you once for three things. After that I won't ask again.", 13.0, false, 3));
-                for p in perms::ALL { parts.push(label(&format!("{}: lets me {}.", p.name(), p.lets_me()), 13.0, false, 3)); }
+                for p in perms::ALL { parts.push(label(&format!("{}: lets me {}.{}", p.name(), p.lets_me(), if p == Perm::Microphone { " Optional; everything else works without it." } else { "" }), 13.0, false, 3)); }
                 parts.push(button(a, "Open the rappter", OPEN, true));
                 parts.push(button(a, "Later", LATER, false));
             }

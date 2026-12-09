@@ -60,7 +60,8 @@ pub fn what_to_show(opened: bool, g: Granted) -> Option<Show> { what_to_show_unl
 
 /// The same, leaving out what the person put off with "Later" (until the app next starts). Every card has a Later.
 pub fn what_to_show_unless(opened: bool, g: Granted, later: &[Show]) -> Option<Show> {
-    let s = if !opened { Some(Show::Open) } else { ALL.iter().copied().find(|p| !g.has(*p)).map(Show::Fix) };
+    // The microphone is optional: OpenRappter works fully without it, so a missing microphone never brings a card.
+    let s = if !opened { Some(Show::Open) } else { ALL.iter().copied().filter(|p| *p != Perm::Microphone).find(|p| !g.has(*p)).map(Show::Fix) };
     s.filter(|s| !later.contains(s))
 }
 

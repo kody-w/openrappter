@@ -74,6 +74,8 @@ fn stamp() -> (String, String) {
 pub fn save_turn(chats: &Path, session: Option<&str>, asked: &str, said: &str) {
     let (day, at) = stamp(); let _ = std::fs::create_dir_all(chats);
     let path = chats.join(format!("openrappter-{day}.json"));
+    // One writer at a time, across threads and processes: a lock file next to the day's file.
+    let _held = DayLock::take(path.with_extension("lock"));
     let mut doc = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object)
         .unwrap_or_else(|| json!({"brainstem_version": "openrappter", "model": "brainstem", "session_id": session.unwrap_or(""), "turns": []}));
     if !doc["turns"].is_array() { doc["turns"] = json!([]); }
@@ -81,9 +83,28 @@ pub fn save_turn(chats: &Path, session: Option<&str>, asked: &str, said: &str) {
     turns.push(json!({"role": "user", "content": asked, "timestamp": at}));
     turns.push(json!({"role": "assistant", "content": said, "timestamp": at}));
     doc["exported_at"] = json!(at);
-    let tmp = path.with_extension("tmp");
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = path.with_extension(format!("{}-{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     if std::fs::write(&tmp, serde_json::to_vec_pretty(&doc).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, &path); }
 }
+
+/// A lock file held while one writer changes a saved chat. Older than 10 s means its writer died: taken over.
+/// After 15 s of waiting the write goes ahead anyway, so a stuck lock never loses a talk for good.
+struct DayLock(Option<PathBuf>);
+impl DayLock {
+    fn take(lock: PathBuf) -> Self {
+        let start = std::time::Instant::now();
+        loop {
+            if std::fs::OpenOptions::new().write(true).create_new(true).open(&lock).is_ok() { return Self(Some(lock)); }
+            let stale = std::fs::metadata(&lock).and_then(|m| m.modified()).ok()
+                .and_then(|t| t.elapsed().ok()).map_or(false, |a| a > Duration::from_secs(10));
+            if stale { let _ = std::fs::remove_file(&lock); continue; }
+            if start.elapsed() > Duration::from_secs(15) { return Self(None); }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+impl Drop for DayLock { fn drop(&mut self) { if let Some(l) = &self.0 { let _ = std::fs::remove_file(l); } } }
 
 /// The creature's own work, on a thread of its own: errands one at a time, the night shift when it
 /// is on and due, and its mood (busy, proud) sent to the creature whenever it changes.
@@ -353,4 +374,19 @@ fn clock_words() -> (&'static str, &'static str) {
     let days = ((secs as i64 + off).div_euclid(86400)) as usize;
     let date = format!("{}, {} {}", DAY[days % 7], MON[t[5..7].parse::<usize>().unwrap_or(1) - 1], t[8..10].trim_start_matches('0'));
     (Box::leak(time.into_boxed_str()), Box::leak(date.into_boxed_str()))
+}
+#[cfg(test)]
+mod save_turn_race {
+    #[test]
+    fn many_writers_keep_every_turn() {
+        let dir = std::env::temp_dir().join(format!("or-save-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hs: Vec<_> = (0..8).map(|t| { let d = dir.clone(); std::thread::spawn(move || {
+            for i in 0..25 { super::save_turn(&d, None, &format!("q{t}-{i}"), "a"); } }) }).collect();
+        for h in hs { h.join().unwrap(); }
+        let f = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).find(|e| e.path().extension().map_or(false, |x| x == "json")).unwrap().path();
+        let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).expect("valid JSON");
+        assert_eq!(doc["turns"].as_array().unwrap().len(), 400);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

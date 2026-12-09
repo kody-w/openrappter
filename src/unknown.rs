@@ -34,7 +34,9 @@ const SAY_HOW: &str = "Put what you want to ask after --say, like: openrappter -
 pub fn help() -> String {
     ["OpenRappter is a creature on your screen: open the app and ask it in plain words.", "A few things it can also do from here:",
      "  --find       every helper on this computer", "  --tidy       what is left running, with an Undo", "  --record     what happened",
-     "  --shelf      the skills it keeps", "  --doing      what each helper is doing now", "  --say \"...\"  ask it once, from here", "  --version    which build this is"].join("\n")
+     "  --shelf      the skills it keeps", "  --doing      what each helper is doing now", "  --say \"...\"  ask it once, from here", "  --skills     the skills it has", "  --add <link> learn a skill from a file or GitHub link",
+     "  --next-job   the oldest job waiting for a helper", "  --job-answer <id> '<words>'  finish that job",
+     "  --uninstall  take it off this computer (keeps what it saved)", "  --version    which build this is"].join("\n")
 }
 
 #[cfg(test)]
@@ -50,4 +52,10 @@ mod say_words {
         assert!(check(&a(&["openrappter", "--say", "hello"])).is_none());
         assert!(help().contains("--say"));
     }
+}
+
+/// What a plain start (no command) says on a system with no face built in.
+pub fn plain_start(os: &str) -> String {
+    let first = match os { "windows" => "This face is for Windows.", "macos" => "On a Mac, the OpenRappter app is the face.", _ => "There is no face for this system yet; on a Mac the OpenRappter app is the face." };
+    format!("{first} `--serve` runs the front door with no face; `--say '<words>'` talks to its Brainstem once.")
 }

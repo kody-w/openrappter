@@ -173,3 +173,21 @@ fn a_list_that_could_not_be_read_is_never_told_as_already_finished() {
     assert_eq!(openrappter::doing::still_running(None, 7, "grep", 86400), None);
     assert_eq!(openrappter::doing::still_running(Some(""), 7, "grep", 86400), Some(false));
 }
+
+#[test]
+fn helpers_started_together_are_all_counted() {
+    // Claude Code runs one hook process per event, and helpers start together: no count may be lost.
+    let home = temp("together");
+    for round in 0..10 {
+        let s = format!("w{round}");
+        for hook in ["SubagentStart", "SubagentStop"] {
+            let hs: Vec<_> = (0..16).map(|_| { let (h, m) = (home.clone(), msg(hook, &s, "")); std::thread::spawn(move || { intake(&h, "claude", "main", &m, NOW); }) }).collect();
+            for h in hs { h.join().unwrap(); }
+            let d = std::fs::read_to_string(home.join("doing").join(format!("claude-{s}.json"))).unwrap();
+            let n = serde_json::from_str::<serde_json::Value>(&d).unwrap()["helpers"].as_i64().unwrap();
+            assert_eq!(n, if hook == "SubagentStart" { 16 } else { 0 }, "round {round} after 16 {hook}");
+        }
+    }
+    let left: Vec<_> = std::fs::read_dir(home.join("doing")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| !n.ends_with(".json")).collect();
+    assert!(left.is_empty(), "nothing but window files is left behind: {left:?}");
+}

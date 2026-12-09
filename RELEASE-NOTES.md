@@ -1,3 +1,9 @@
+**OpenRappter 3.6.4.** Many hands at once, and every word true.
+
+- **Nothing lost when many things talk at once.** Chats saved at the same moment keep every turn; an errand is only ever taken once; helper counts stay right when many start together.
+- **Remove means removed.** On a Mac it also stops OpenRappter and its Brainstem from starting at sign-in.
+- **Help tells the truth.** Every command the guide teaches is in help, an empty skills list says how to add one, and each system gets its own start line.
+
 **OpenRappter 3.6.3.** Hard to break.
 
 - **Updates can't leave you empty-handed.** If an update is cut off, your OpenRappter and your own agents come back on the next start, and old copies are cleaned up.

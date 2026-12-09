@@ -1,0 +1,57 @@
+{
+ "brainstem_version": "openrappter",
+ "session_id": "big_files",
+ "manifest": {
+  "name": "Big files",
+  "summary": "Find the biggest files in a folder, and the old ones you could clear out.",
+  "description": "big large files biggest folder clean clear out space old"
+ },
+ "turns": [
+  {
+   "role": "user",
+   "content": "What are the biggest files in my folder?"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "agent_calls": [
+    {
+     "name": "BigFilesAgent",
+     "args": {
+      "action": "largest",
+      "folder": {
+       "ask": "Which folder should I look in? For example Downloads or Desktop.",
+       "example": "Downloads"
+      }
+     },
+     "agent_sha256": "0ce6f01bd461066de4263fc4616afd007e5a8d91f773a78496734c4b0ea1c2e7"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": "Only the old ones I haven't opened"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "agent_calls": [
+    {
+     "name": "BigFilesAgent",
+     "args": {
+      "action": "older",
+      "folder": {
+       "from": 0,
+       "arg": "folder"
+      },
+      "days": {
+       "ask": "Not opened for how many days? For example 30.",
+       "example": "30"
+      }
+     },
+     "agent_sha256": "0ce6f01bd461066de4263fc4616afd007e5a8d91f773a78496734c4b0ea1c2e7"
+    }
+   ]
+  }
+ ]
+}

@@ -24,20 +24,70 @@ def shims():
             m = types.ModuleType(n); m.BasicAgent = BasicAgent; m.__path__ = []; sys.modules[n] = m
 
 
-def load_agent(d):
+import hashlib
+
+
+class Saved:
+    """A saved chat as one brainstem.json transcript: each turn names its agent by fingerprint (agent_sha256).
+    Its agent files live once, by fingerprint, in the agents folder beside the apps folder."""
+    def __init__(self, path):
+        self.path = Path(path); self.name = self.path.name[:-len(".brainstem.json")]
+
+
+def store(root):
+    return Path(root).resolve().parent / "agents"
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def agent_file(d, call=None):
+    """The agent file a turn names. A transcript names it by fingerprint and the file must match exactly."""
+    if isinstance(d, Saved):
+        want = (call or {}).get("agent_sha256", "")
+        p = store(d.path.parent) / f"{want[:16]}.py"
+        if not want or not p.exists() or sha(p) != want:
+            raise ValueError(f"the agent this chat names is missing or changed ({(call or {}).get('name')})")
+        return p
+    return d / "agent.py"
+
+
+def load_agent(d, call=None):
+    """Hotload only the agent this turn names (nothing else is loaded)."""
     shims()
-    spec = importlib.util.spec_from_file_location(f"app_{d.name}", d / "agent.py")
+    p = agent_file(d, call)
+    spec = importlib.util.spec_from_file_location(f"agent_{p.stem}_{d.name}".replace("-", "_"), p)
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     found = [v for v in vars(m).values() if isinstance(v, type) and v.__module__ == m.__name__ and hasattr(v, "perform")
              and v.__name__.endswith("Agent") and v.__name__ != "BasicAgent"]
+    if call and call.get("name") and any(v.__name__ == call["name"] for v in found):
+        return next(v for v in found if v.__name__ == call["name"])()
     return found[-1]()
 
 
 def apps(root):
+    """Every saved chat: brainstem.json transcripts, and (still working) the older app folders."""
     root = Path(root)
     for d in sorted(root.iterdir()) if root.is_dir() else []:
-        if all((d / f).exists() for f in ("working_set.json", "agent.py", "manifest.json")):
+        if d.is_dir() and all((d / f).exists() for f in ("working_set.json", "agent.py", "manifest.json")):
             yield d, json.loads((d / "manifest.json").read_text()), json.loads((d / "working_set.json").read_text())
+        elif d.name.endswith(".brainstem.json"):
+            t = json.loads(d.read_text())
+            yield Saved(d), t.get("manifest", {}), t
+
+
+def pin(app_dir, out_root):
+    """Turn an older app folder into a brainstem.json transcript plus its agent file stored by fingerprint."""
+    app_dir = Path(app_dir); h = sha(app_dir / "agent.py")
+    st = store(out_root); st.mkdir(parents=True, exist_ok=True)
+    (st / f"{h[:16]}.py").write_bytes((app_dir / "agent.py").read_bytes())
+    ws = json.loads((app_dir / "working_set.json").read_text())
+    for t in ws["turns"]:
+        for c in t.get("agent_calls", []): c["agent_sha256"] = h
+    t = {"brainstem_version": "openrappter", "session_id": app_dir.name, "manifest": json.loads((app_dir / "manifest.json").read_text()), "turns": ws["turns"]}
+    out = Path(out_root) / f"{app_dir.name}.brainstem.json"
+    out.write_text(json.dumps(t, indent=1)); return out
 
 
 COMMON = set("the and are you your what how much many have has can for with this that there here from into about any all some me my our its was were will would could should please tell show give get make let just one ones now then".split())
@@ -87,7 +137,6 @@ def plain(ans):
 def replay(d, ws, path):
     """Run every recorded step again. Files come from the person (else the shipped sample), wired values from earlier
     steps, the rest as recorded. Returns the lines, whether the sample was used, and how many steps ran."""
-    agent = load_agent(d)
     steps = [t for t in ws["turns"] if t.get("agent_calls")]
     asks = [t["content"] for t in ws["turns"] if t.get("role") == "user"]
     done, lines, used_sample = [], [], False
@@ -109,6 +158,7 @@ def replay(d, ws, path):
             else:
                 kw[k] = v
         kw = {k: x for k, x in kw.items() if x != ""}
+        agent = load_agent(d, call)   # only the agent this turn names
         out = agent.perform(**kw)
         try: ans = json.loads(out) if isinstance(out, str) else out
         except Exception: ans = out
@@ -175,7 +225,6 @@ def converse(root, said, state_file):
         st = {"app": ranked[0][1], "step": 0, "kw": {}, "done": [], "lines": [], "path": path, "last_app": st.get("last_app")}
     d, mf, ws = found[st["app"]]
     if DRY: return {"text": "", "app": mf["name"], "ran": 0, "of": 0}
-    agent = load_agent(d)
     steps = [t for t in ws["turns"] if t.get("agent_calls")]
     asks = [t["content"] for t in ws["turns"] if t.get("role") == "user"]
     while st["step"] < len(steps):
@@ -199,6 +248,7 @@ def converse(root, said, state_file):
             st["waiting"] = {"arg": k, "kind": "text"}; sf.write_text(json.dumps(st))
             return {"text": q, "app": st["app"], "ran": st["step"], "of": len(steps)}
         kw = {k: x for k, x in kw.items() if x != ""}
+        agent = load_agent(d, call)   # only the agent this turn names
         out = agent.perform(**kw)
         try: ans = json.loads(out) if isinstance(out, str) else out
         except Exception: ans = out
@@ -222,8 +272,13 @@ def main(root, said, state_file=None):
     return converse(root, said, state_file or os.path.join(os.path.expanduser("~"), ".openrappter", "hologram-chat.json"))
 
 
+if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "--pin":
+    for a in sys.argv[3:]: print(pin(a, sys.argv[2]))
+    sys.exit(0)
+
 if __name__ == "__main__":
     try:
         print(json.dumps(main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)))
     except Exception as e:
-        print(json.dumps({"text": f"I couldn't do that one before sign-in ({type(e).__name__}). {SIGN_IN}", "app": None, "ran": 0, "of": 0}))
+        why = "the helper this saved chat needs is missing or was changed, so I won't run it" if isinstance(e, ValueError) else f"something went wrong ({type(e).__name__})"
+        print(json.dumps({"text": f"I couldn't do that one: {why}.", "app": None, "ran": 0, "of": 0}))

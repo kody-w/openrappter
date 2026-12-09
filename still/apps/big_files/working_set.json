@@ -1,6 +1,0 @@
-{"turns": [
- {"role": "user", "content": "What are the biggest files in my folder?"},
- {"role": "assistant", "content": "", "agent_calls": [{"name": "BigFilesAgent", "args": {"action": "largest", "folder": {"ask": "Which folder should I look in? For example Downloads or Desktop.", "example": "Downloads"}}}]},
- {"role": "user", "content": "Only the old ones I haven't opened"},
- {"role": "assistant", "content": "", "agent_calls": [{"name": "BigFilesAgent", "args": {"action": "older", "folder": {"from": 0, "arg": "folder"}, "days": {"ask": "Not opened for how many days? For example 30.", "example": "30"}}}]}
-]}

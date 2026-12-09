@@ -20,15 +20,13 @@ pub fn alike(a: &str, b: &str) -> f64 {
 }
 
 /// The saved-chat engine and the free saved apps, shipped inside the app (written out once per version).
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 6] = [
     ("engine.py", include_str!("../still/engine.py")),
     ("teach.py", include_str!("../still/teach.py")),
-    ("apps/space_check/agent.py", include_str!("../still/apps/space_check/agent.py")),
-    ("apps/space_check/manifest.json", include_str!("../still/apps/space_check/manifest.json")),
-    ("apps/space_check/working_set.json", include_str!("../still/apps/space_check/working_set.json")),
-    ("apps/big_files/agent.py", include_str!("../still/apps/big_files/agent.py")),
-    ("apps/big_files/manifest.json", include_str!("../still/apps/big_files/manifest.json")),
-    ("apps/big_files/working_set.json", include_str!("../still/apps/big_files/working_set.json")),
+    ("saved/big_files.brainstem.json", include_str!("../still/saved/big_files.brainstem.json")),
+    ("saved/space_check.brainstem.json", include_str!("../still/saved/space_check.brainstem.json")),
+    ("agents/0ce6f01bd461066d.py", include_str!("../still/agents/0ce6f01bd461066d.py")),
+    ("agents/124a64640e3a9b89.py", include_str!("../still/agents/124a64640e3a9b89.py")),
 ];
 
 fn install(home: &Path) -> Option<std::path::PathBuf> {
@@ -45,7 +43,7 @@ fn install(home: &Path) -> Option<std::path::PathBuf> {
 /// then the agent.py runs with their answers. Empty when no saved app fits.
 pub fn engine(home: &Path, asked: &str) -> Option<String> {
     let dir = install(home)?;
-    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("apps")).arg(asked)
+    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
         .arg(home.join("still-chat.json")).env("STILL_QUIET_MISS", "1").current_dir(&dir).output().ok()?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     v["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)

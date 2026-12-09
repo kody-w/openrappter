@@ -15,8 +15,10 @@ def agents(roots):
     for root in roots:
         for d, mf, ws in engine.apps(root):
             if d.name.startswith("taught-"): continue
-            a = engine.load_agent(d)
-            out[a.__class__.__name__] = (d, mf, a.metadata or {})
+            for t in ws["turns"]:
+                for c in t.get("agent_calls", [])[:1]:
+                    a = engine.load_agent(d, c)
+                    out[a.__class__.__name__] = (engine.agent_file(d, c), mf, a.metadata or {})
     return out
 
 
@@ -56,23 +58,27 @@ def main(apps_root, url, ask, answer, *more):
     for dd, mf, w in engine.apps(apps_root):
         if dd.name.startswith("taught-") and shape(w["turns"]) == shape(ws["turns"]):
             mf["description"] = (mf.get("description", "") + " | " + ask)[-2000:]
-            (dd / "manifest.json").write_text(json.dumps(mf))
+            if isinstance(dd, engine.Saved): w["manifest"] = mf; dd.path.write_text(json.dumps(w, indent=1))
+            else: (dd / "manifest.json").write_text(json.dumps(mf))
             return {"kept": True, "app": dd.name, "merged": True, "steps": len(calls)}
     slug = "taught-" + (re.sub(r"[^a-z0-9]+", "-", ws.get("name", "chat").lower()).strip("-")[:40] or "chat")
-    d = Path(apps_root) / slug
-    if d.exists(): shutil.rmtree(d)
-    d.mkdir(parents=True)
-    shutil.copy(src / "agent.py", d / "agent.py")
-    (d / "manifest.json").write_text(json.dumps({"name": ws.get("name", "Saved chat"), "summary": ws.get("summary", ""), "description": ask, "taught": True}))
-    (d / "working_set.json").write_text(json.dumps({"turns": ws["turns"]}, indent=1))
+    h = engine.sha(src)
+    st = engine.store(apps_root); st.mkdir(parents=True, exist_ok=True)
+    (st / f"{h[:16]}.py").write_bytes(Path(src).read_bytes())
+    for t in ws["turns"]:
+        for c in t.get("agent_calls", []): c["agent_sha256"] = h
+    out = Path(apps_root) / f"{slug}.brainstem.json"
+    out.write_text(json.dumps({"brainstem_version": "openrappter", "session_id": slug, "manifest": {"name": ws.get("name", "Saved chat"),
+        "summary": ws.get("summary", ""), "description": ask, "taught": True}, "turns": ws["turns"]}, indent=1))
+    d = engine.Saved(out)
     # Check 1: the offline path now picks it for this ask.
     path = engine._path_in(ask)
     best = max(((engine.score(ask, mf, w, path), dd.name) for dd, mf, w in engine.apps(apps_root)), default=(0, ""))
     # Check 2: a real replay runs every step as saved (examples stand in for the person's answers).
-    try: lines, _, ran = engine.replay(d, json.loads((d / "working_set.json").read_text()), path)
+    try: lines, _, ran = engine.replay(d, json.loads(out.read_text()), path)
     except Exception as e: lines, ran = [str(e)], -1
     if best[1] != slug or ran != len(calls):
-        shutil.rmtree(d); return {"kept": False, "why": f"failed its check (picked: {best[1] == slug}, steps ran: {ran} of {len(calls)})"}
+        out.unlink(); return {"kept": False, "why": f"failed its check (picked: {best[1] == slug}, steps ran: {ran} of {len(calls)})"}
     return {"kept": True, "app": slug, "steps": len(calls)}
 
 

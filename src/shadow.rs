@@ -17,7 +17,7 @@ pub fn offline(home: &Path, asked: &str, model: &str) -> (String, String) {
 
 fn dry_engine(home: &Path, asked: &str) -> Option<String> {
     let dir = home.join("still"); if !dir.join("engine.py").exists() { return None; }
-    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("apps")).arg(asked)
+    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
         .arg(std::env::temp_dir().join(format!("shadow-{}.json", std::process::id()))).env("STILL_QUIET_MISS", "1").env("STILL_DRY", "1").current_dir(&dir).output().ok()?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     v["app"].as_str().map(str::to_string)
@@ -70,7 +70,7 @@ pub fn teach_round(home: &Path, mind: &str, cap: usize, extra_apps: &[std::path:
     let (seal, shown): (Vec<_>, Vec<_>) = cases.iter().partition(|(a, _)| sealed(a));
     let n = |cs: &[&(String, String)]| cs.iter().filter(|(a, m)| check(home, a, m)).count();
     let (sealed_before, shown_before) = (n(&seal), n(&shown));
-    let apps = home.join("still").join("apps");
+    let apps = home.join("still").join("saved");
     let teach = home.join("still").join("teach.py");
     let mut r = Round { sealed_before, sealed_after: 0, sealed_of: seal.len(), shown_before, shown_after: 0, shown_of: shown.len(), kept: 0, merged: 0, undone: 0, refused: 0 };
     let mut tape: Vec<&(String, String)> = shown.iter().copied().filter(|(a, m)| check(home, a, m)).collect();

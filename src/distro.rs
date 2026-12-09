@@ -15,6 +15,41 @@ pub fn strip(text: &str, home_dir: &str, user: &str) -> Option<String> {
     Some(t)
 }
 
+/// Everyday capitalised words that are not anybody: folders, months, days, file kinds, question words.
+const EVERYDAY: &[&str] = &["i", "downloads", "desktop", "documents", "pictures", "music", "movies", "home", "applications", "library",
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "csv", "pdf", "excel", "mac", "openrappter"];
+const STREET: &[&str] = &["street", "st", "avenue", "ave", "road", "rd", "lane", "ln", "drive", "dr", "court", "ct", "way", "boulevard", "blvd"];
+
+/// An ask with the person taken out: paths, emails, long numbers, street addresses and names (a capitalised word that
+/// does not start the sentence and is not an everyday word) become "someone" or go; the job words stay.
+pub fn plain_ask(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+    let mut out: Vec<String> = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i];
+        let b = bare(w);
+        // A street address: a number, then capitalised words, ending in a street word.
+        if b.chars().all(|c| c.is_ascii_digit()) && !b.is_empty() {
+            if let Some(end) = (i + 1..words.len().min(i + 5)).find(|&j| STREET.contains(&bare(words[j]).to_lowercase().as_str())) {
+                if (i + 1..end).all(|j| bare(words[j]).chars().next().map_or(false, char::is_uppercase)) { i = end + 1; continue; }
+            }
+        }
+        let digits = w.chars().filter(|c| c.is_ascii_digit()).count();
+        if w.contains('/') || w.contains('~') || w.contains('@') || digits > 4 { i += 1; continue; }
+        let starts_sentence = i == 0 || words[i - 1].ends_with(['.', '?', '!']);
+        let name = b.chars().next().map_or(false, char::is_uppercase) && !starts_sentence
+            && !EVERYDAY.contains(&b.to_lowercase().as_str()) && !b.chars().all(|c| c.is_uppercase());
+        if name {
+            if out.last().map(String::as_str) != Some("someone") { out.push("someone".into()); }
+        } else { out.push(w.to_string()); }
+        i += 1;
+    }
+    out.join(" ")
+}
+
 const NEUTRAL: &[&str] = &["home", "downloads", "desktop", "documents", "pictures", "music", "movies", "all", "yes", "no"];
 
 /// Turn a saved chat into the process alone: every example becomes a neutral stand-in (an everyday word, a small
@@ -25,9 +60,7 @@ pub fn generic(v: &mut serde_json::Value) {
     for t in v["turns"].as_array_mut().into_iter().flatten() {
         if t["role"] == "user" {
             if let Some(c) = t["content"].as_str() {
-                let clean: Vec<&str> = c.split_whitespace().filter(|w| !w.contains('/') && !w.contains('~') && !w.contains('@')
-                    && !(w.chars().filter(|c| c.is_ascii_digit()).count() > 4)).collect();
-                t["content"] = serde_json::json!(clean.join(" "));
+                t["content"] = serde_json::json!(plain_ask(c));
             }
         }
         for c in t["agent_calls"].as_array_mut().into_iter().flatten() {

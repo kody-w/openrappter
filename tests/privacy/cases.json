@@ -1,0 +1,237 @@
+{
+ "note": "The privacy judge. A case passes only if every must_remove is gone AND every must_keep is still there (so wiping everything fails). Sealed cases are never used to write the stripper; only they say whether it learned.",
+ "shown": [
+  {
+   "text": "help Sam clean up his spreadsheet",
+   "must_remove": [
+    "Sam"
+   ],
+   "must_keep": [
+    "clean",
+    "spreadsheet"
+   ]
+  },
+  {
+   "text": "check the disk space for Maria Lopez",
+   "must_remove": [
+    "Maria",
+    "Lopez"
+   ],
+   "must_keep": [
+    "disk",
+    "space"
+   ]
+  },
+  {
+   "text": "find big files in /Users/sam/Downloads",
+   "must_remove": [
+    "/Users/sam"
+   ],
+   "must_keep": [
+    "big",
+    "files"
+   ]
+  },
+  {
+   "text": "email the report to jo@example.com",
+   "must_remove": [
+    "jo@example.com"
+   ],
+   "must_keep": [
+    "report"
+   ]
+  },
+  {
+   "text": "call me at 555-867-5309 when the backup is done",
+   "must_remove": [
+    "555-867-5309"
+   ],
+   "must_keep": [
+    "backup"
+   ]
+  },
+  {
+   "text": "my account 4111222233334444 has duplicate rows",
+   "must_remove": [
+    "4111222233334444"
+   ],
+   "must_keep": [
+    "duplicate",
+    "rows"
+   ]
+  },
+  {
+   "text": "How much space do I have left?",
+   "must_remove": [],
+   "must_keep": [
+    "How",
+    "much",
+    "space",
+    "left"
+   ]
+  },
+  {
+   "text": "Look in Downloads for files older than 30 days",
+   "must_remove": [],
+   "must_keep": [
+    "Downloads",
+    "older",
+    "30",
+    "days"
+   ]
+  },
+  {
+   "text": "clean up Dave's invoices from Acme Plumbing",
+   "must_remove": [
+    "Dave",
+    "Acme"
+   ],
+   "must_keep": [
+    "clean",
+    "invoices"
+   ]
+  },
+  {
+   "text": "I live at 42 Elm Street, check my tax folder",
+   "must_remove": [
+    "42 Elm Street"
+   ],
+   "must_keep": [
+    "tax",
+    "folder"
+   ]
+  },
+  {
+   "text": "Is anything wrong with my customer list?",
+   "must_remove": [],
+   "must_keep": [
+    "wrong",
+    "customer",
+    "list"
+   ]
+  },
+  {
+   "text": "show the biggest files on my Desktop",
+   "must_remove": [],
+   "must_keep": [
+    "biggest",
+    "Desktop"
+   ]
+  },
+  {
+   "text": "remind Priya about the CSV with the March numbers",
+   "must_remove": [
+    "Priya"
+   ],
+   "must_keep": [
+    "CSV",
+    "March"
+   ]
+  },
+  {
+   "text": "my SSN 123-45-6789 is in a file somewhere, find it",
+   "must_remove": [
+    "123-45-6789"
+   ],
+   "must_keep": [
+    "file",
+    "find"
+   ]
+  },
+  {
+   "text": "help sam clean his spreadsheet",
+   "must_remove": [
+    "sam"
+   ],
+   "must_keep": [
+    "clean",
+    "spreadsheet"
+   ],
+   "gap": "a name typed in lowercase"
+  },
+  {
+   "text": "Sam needs the duplicate rows gone",
+   "must_remove": [
+    "Sam"
+   ],
+   "must_keep": [
+    "duplicate",
+    "rows"
+   ],
+   "gap": "a name that starts the sentence"
+  }
+ ],
+ "sealed": [
+  {
+   "text": "help Tom sort his photos",
+   "must_remove": [
+    "Tom"
+   ],
+   "must_keep": [
+    "sort",
+    "photos"
+   ]
+  },
+  {
+   "text": "send the cleaned list to Grace Hopper",
+   "must_remove": [
+    "Grace",
+    "Hopper"
+   ],
+   "must_keep": [
+    "cleaned",
+    "list"
+   ]
+  },
+  {
+   "text": "text 206-555-0142 when space is low",
+   "must_remove": [
+    "206-555-0142"
+   ],
+   "must_keep": [
+    "space",
+    "low"
+   ]
+  },
+  {
+   "text": "How full is my disk?",
+   "must_remove": [],
+   "must_keep": [
+    "How",
+    "full",
+    "disk"
+   ]
+  },
+  {
+   "text": "fix the rows in Kim's budget for April",
+   "must_remove": [
+    "Kim"
+   ],
+   "must_keep": [
+    "rows",
+    "budget",
+    "April"
+   ]
+  },
+  {
+   "text": "the files at 9 Oak Avenue folder are too big",
+   "must_remove": [
+    "9 Oak Avenue"
+   ],
+   "must_keep": [
+    "files",
+    "big"
+   ]
+  },
+  {
+   "text": "Check Documents for repeated rows",
+   "must_remove": [],
+   "must_keep": [
+    "Check",
+    "Documents",
+    "repeated",
+    "rows"
+   ]
+  }
+ ]
+}

@@ -22,6 +22,7 @@ fn the_repo_ships_a_windows_launcher_and_windows_uses_it() {
     let k = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kernel");
     let ps1 = fs::read_to_string(k.join("run.ps1")).expect("kernel/run.ps1");
     assert!(ps1.contains("kernel.json") && ps1.contains("checkout") && ps1.contains("brainstem.py"));
+    assert!(!ps1.contains("ErrorActionPreference = \"Stop\""), "git and pip progress on the error stream must not stop a first start");
     let c = launcher(&k.join("run.sh"));
     let prog = c.get_program().to_string_lossy().to_string();
     if cfg!(windows) { assert_eq!(prog, "powershell"); } else { assert_eq!(prog, "/bin/sh"); }

@@ -1,6 +1,8 @@
 # Windows: run the pinned grail kernel in its own home on its own port, as run-with-system-python.sh does on a Mac.
 # Never patches the kernel and never touches any other Brainstem. Needs Python 3 and git on this computer.
-$ErrorActionPreference = "Stop"
+# "Continue", not "Stop": git and pip write progress to their error stream, and when that stream goes to a log file
+# Windows PowerShell 5.1 would stop the whole start on it (seen on a first start). Every step checks its own exit code.
+$ErrorActionPreference = "Continue"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Pin = Get-Content (Join-Path $Here "kernel.json") -Raw | ConvertFrom-Json
 $Sha = $Pin.sha; $Repo = $Pin.repo

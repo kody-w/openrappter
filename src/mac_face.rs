@@ -601,6 +601,21 @@ fn paid_recheck() {
     if last != 0 && now.saturating_sub(last) < 3600 { return; }
     LAST.store(now, Ordering::Relaxed);
     let first = last == 0;
+    // A newer OpenRappter: one card, at most one look a day (OPENRAPPTER_UPDATE_FROM acts as an older version in proofs).
+    std::thread::spawn(|| {
+        let home = openrappter::record::default_home();
+        let stamp = home.join("update-checked");
+        let now = openrappter::jobs::now();
+        if !openrappter::version::update_check_due(&stamp, now) { return; }
+        let _ = std::fs::write(&stamp, format!("{now}"));
+        let out = std::process::Command::new("curl").args(["-sI", "-o", "/dev/null", "-w", "%{redirect_url}", "https://github.com/kody-w/openrappter/releases/latest"]).output();
+        let Some(latest) = out.ok().and_then(|o| openrappter::version::tag_from_redirect(&String::from_utf8_lossy(&o.stdout))) else { return };
+        let mine = std::env::var("OPENRAPPTER_UPDATE_FROM").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
+        if let Some(n) = openrappter::version::update_offer(&latest, &format!("v{}", mine.trim_start_matches('v'))) {
+            super::log_line(&format!("update offered: {latest}"));
+            openrappter::needs::NeedsQueue::new(Some(home.join("needs"))).add(&n);
+        }
+    });
     std::thread::spawn(move || {
         use openrappter::premium as p;
         let home = p::PaidHome::of_this_device();
@@ -665,7 +680,23 @@ fn choose(a: &mut App, i: isize) {
     if let Some(n) = a.creature.view().need { if let Some(o) = n.opts.get(i.max(0) as usize) {
         println!("pressed: {} on {}", o.label, n.id);
         a.creature.send(CreatureEvent::Answer(n.clone(), o.clone()));
+        if let Some(tag) = o.action.as_deref().and_then(|x| x.strip_prefix("update:")) { update_now(tag); }
     } }
+}
+
+/// "Update": the same updater as `--update` (the whole notarized app), then open the new one and step aside.
+fn update_now(tag: &str) {
+    let tag = tag.to_string();
+    std::thread::spawn(move || {
+        let Ok(me) = std::env::current_exe() else { return };
+        super::log_line(&format!("updating to {tag}"));
+        let ok = std::process::Command::new(&me).arg("--update").status().map(|s| s.success()).unwrap_or(false);
+        if !ok { super::log_line("update did not finish; nothing changed"); return; }
+        if let Some(app) = me.ancestors().find(|p| p.extension().map(|e| e == "app").unwrap_or(false)) {
+            let _ = std::process::Command::new("/bin/sh").arg("-c").arg(format!("sleep 2; /usr/bin/open '{}'", app.display())).spawn();
+            std::process::exit(0);
+        }
+    });
 }
 
 /// What the creature has right now: faked for proofs, else read without ever prompting.

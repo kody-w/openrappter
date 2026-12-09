@@ -318,12 +318,8 @@ m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n\
 cls = [c for c in vars(m).values() if inspect.isclass(c) and c.__module__ == 'agent_alone' and 'perform' in vars(c)]\n\
 print(cls[0]().perform(**json.loads(sys.argv[2])))\n";
 
-pub fn python() -> Option<String> {
-    let mut tries: Vec<String> = std::env::var("OPENRAPPTER_PYTHON").ok().into_iter().collect();
-    tries.extend(["python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "python"].map(String::from));
-    tries.into_iter().find(|p| std::process::Command::new(p).arg("-c").arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")
-        .output().map(|o| o.status.success()).unwrap_or(false))
-}
+/// The same Python the layers use (one finder, probed once).
+pub fn python() -> Option<String> { crate::layers::find_python().map(|p| p.to_string_lossy().into_owned()) }
 
 /// Run one of the carried agent files alone (`python -I`, no Brainstem, no other files) and read its JSON answer.
 pub fn run_agent(home: &Path, file: &str, args: &Value) -> Result<Value, String> {

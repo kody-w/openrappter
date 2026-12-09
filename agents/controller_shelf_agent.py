@@ -137,13 +137,13 @@ class ControllerShelfAgent(BasicAgent):
     def __init__(self):
         self.name = "ControllerShelf"
         self.metadata = {"name": self.name,
-            "description": "Ready-made tools on this Mac for jobs none of your other tools can do (whatever controllers the owner has "
+            "description": "Ready-made tools on this Mac for jobs none of your other tools can do. To learn a new job from the person, use the teach tool through use, never new (whatever controllers the owner has "
                            "built on this Mac: music, pictures, films, reports and more). Use ONLY when no other tool fits. First call action 'find' with the job in "
                            "plain words; it lists matching tools and the inputs each takes. Then call action 'use' with the "
                            "tool's name and its inputs.",
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["find", "use", "new", "resolve", "shape_check"]},
-                "name": {"type": "string", "description": "new: one plain lowercase word for the new controller."},
+                "name": {"type": "string", "description": "new: one plain lowercase word for the new controller. new makes an empty one for builders; when the person asks you to learn, teach or remember a job, use the tool named teach instead (action learn)."},
                 "line": {"type": "string", "description": "new: one line saying what it does."},
                 "text": {"type": "string", "description": "resolve: a name, 'name 3' for run 3, or 'name @v2'. find: the job."},
                 "job": {"type": "string", "description": "find: the job in plain words."},
@@ -177,7 +177,8 @@ class ControllerShelfAgent(BasicAgent):
                "tools": [{"name": t.name, "does": getattr(t, "metadata", {}).get("description", "")[:300],
                           "inputs": getattr(t, "metadata", {}).get("parameters", {}).get("properties", {})} for t in pick]}
         # A built-in named in the ask answers at once with its look-only first action (never one that changes anything).
-        named = [t for t in pick if t.name in LOOK_FIRST and t.name in words]
+        named = [t for t in pick if t.name in LOOK_FIRST and t.name in words] or \
+                [t for t in pick[:1] if t.name in LOOK_FIRST and score(t) >= 3]
         if named:
             try:
                 r = named[0].perform(); out["ran"] = {"tool": named[0].name, "result": json.loads(r) if isinstance(r, str) else r}

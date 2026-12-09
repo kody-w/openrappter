@@ -1,7 +1,7 @@
 """Switch: picks which assistant answers (Copilot, Claude, or a helper on this computer), and falls back on its own when
 the free monthly help runs out. On the Free plan it never switches between Copilot's own helpers; it only falls back to
 the helper on this computer. Part: on_device.py (sets up that helper with Ollama). Standard library only."""
-import importlib.util, json, os, shutil, subprocess, time, urllib.request
+import importlib.util, json, os, shutil, subprocess, sys, time, urllib.request
 try:
     from agents.basic_agent import BasicAgent
 except ImportError:
@@ -26,6 +26,10 @@ def _usage():
         d = m.fetch_github(); return float((d.get("chat") or {}).get("percent_used") or 0), str(d.get("plan") or "")
     except Exception: return None, ""
 
+def inside_mind():
+    """True when this runs inside a mind's own process: then that mind is Copilot, and asking it again would loop."""
+    return bool(os.environ.get("PORT")) and os.path.basename(sys.argv[0] if sys.argv else "") == "brainstem.py"
+
 def _mind():
     for url in [os.environ.get("OPENRAPPTER_MIND", ""), "http://127.0.0.1:%s" % os.environ.get("OPENRAPPTER_OWN_PORT", "18790")]:
         if not url: continue
@@ -39,7 +43,7 @@ def chosen():
 
 def here():
     od = part("on_device")
-    return {"copilot": bool(_mind()), "claude": bool(shutil.which("claude")), "on-device": bool(od.ollama_path() and od.serving())}
+    return {"copilot": inside_mind() or bool(_mind()), "claude": bool(shutil.which("claude")), "on-device": bool(od.ollama_path() and od.serving())}
 
 def ask_copilot(text):
     m = _mind()
@@ -70,6 +74,7 @@ class SwitchAgent(BasicAgent):
                 "assistant": {"type": "string", "enum": list(NAMES)},
                 "copilot_helper": {"type": "string", "description": "pick: one of Copilot's own helpers (paid plans only)."},
                 "text": {"type": "string", "description": "ask: the ask."},
+                "on_device": {"type": "boolean", "description": "ask: true sends it to the helper on this computer."},
                 "yes": {"type": "string", "description": "setup, remove: the person's own 'yes'. Never fill this in for them."}},
                 "required": []}}
         super().__init__(name=self.name, metadata=self.metadata)
@@ -94,13 +99,18 @@ class SwitchAgent(BasicAgent):
         if action == "ask":
             first = chosen(); order = [first] + [x for x in ("on-device",) if x != first]
             used, plan = _usage() if first == "copilot" else (None, "")
-            if used is not None and used >= 100: order = ["on-device"]
+            ran_out = used is not None and used >= 100
+            if kw.get("on_device"): order = ["on-device"]
+            elif ran_out: order = ["on-device"]
+            elif first == "copilot" and inside_mind():
+                return {"ok": True, "answered_by": "copilot", "answer": None, "line": "Copilot answers you in this chat. Ask me again here."}
             for who in order:
                 try: ans = ASK[who](text)
                 except Exception: ans = None
                 if ans and not (who == "copilot" and any(w in ans.lower() for w in OUT_WORDS)):
-                    fell = who != first
-                    return {"ok": True, "answered_by": who, "fell_back": fell, "answer": ans,
-                            "line": ("Your free help ran out, so the helper on this computer answered. " if fell else "") + ans}
+                    fell = who != first and not kw.get("on_device")
+                    why = ("Your free help ran out, so the helper on this computer answered. " if ran_out else
+                           "%s did not answer, so the helper on this computer answered. " % NAMES[first].capitalize()) if fell else ""
+                    return {"ok": True, "answered_by": who, "fell_back": fell, "answer": ans, "line": why + ans}
             return {"ok": False, "line": "Nobody could answer right now. Ask me to set up the helper on this computer."}
         return {"ok": False, "line": "Ask me who answers, or pick Copilot, Claude, or the helper on this computer."}

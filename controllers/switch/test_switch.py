@@ -19,10 +19,11 @@ r = keep(a.perform("ask", text="hi"))
 res["4 asks go to the chosen one"] = r["answered_by"] == "copilot" and not r["fell_back"]
 m._usage = lambda: (100.0, "free_limited_copilot")
 r = keep(a.perform("ask", text="hi"))
-res["5 free help used up: it falls back to this computer on its own"] = r["answered_by"] == "on-device" and r["fell_back"]
+res["5 free help used up: it falls back to this computer on its own"] = r["answered_by"] == "on-device" and r["fell_back"] and "ran out" in r["line"]
+r = keep(a.perform("ask", text="hi", on_device=True)); res["5b on_device sends it straight to this computer"] = r["answered_by"] == "on-device" and not r["fell_back"]
 m._usage = lambda: (50.0, ""); m.ASK["copilot"] = lambda t: "Sorry, you have exceeded your quota."
 r = keep(a.perform("ask", text="hi"))
-res["6 a limit reply also falls back"] = r["answered_by"] == "on-device"
+res["6 a limit reply also falls back, and the line says why truthfully"] = r["answered_by"] == "on-device" and "did not answer" in r["line"]
 r = keep(a.perform("pick", assistant="on-device"))
 res["7 pick sticks"] = r["ok"] and a.perform("which")["assistant"] == "on-device"
 bad = [l for l in lines if l and not erg.check(l)["ok"]]

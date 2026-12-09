@@ -82,14 +82,17 @@ pub const SWITCH: &[(&str, &[u8])] = &[
 ];
 pub const TEACH: &[(&str, &[u8])] = &[
     ("ERGONOMICS.md", include_bytes!("../controllers/teach/ERGONOMICS.md")),
+    ("enemies.json", include_bytes!("../controllers/teach/enemies.json")),
     ("chain.jsonl", include_bytes!("../controllers/teach/chain.jsonl")),
     ("controller.json", include_bytes!("../controllers/teach/controller.json")),
     ("ergonomics.py", include_bytes!("../controllers/teach/ergonomics.py")),
     ("index.html", include_bytes!("../controllers/teach/index.html")),
     ("proof/self-check.json", include_bytes!("../controllers/teach/proof/self-check.json")),
     ("teach_agent.py", include_bytes!("../controllers/teach/teach_agent.py")),
+    ("study.py", include_bytes!("../controllers/teach/study.py")),
     ("teach_me.py", include_bytes!("../controllers/teach/teach_me.py")),
     ("test_ergonomics.py", include_bytes!("../controllers/teach/test_ergonomics.py")),
+    ("test_study.py", include_bytes!("../controllers/teach/test_study.py")),
     ("test_teach.py", include_bytes!("../controllers/teach/test_teach.py")),
     ("test_teach_me.py", include_bytes!("../controllers/teach/test_teach_me.py")),
     ("tests.json", include_bytes!("../controllers/teach/tests.json")),

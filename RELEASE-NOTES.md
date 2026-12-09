@@ -1,3 +1,8 @@
+**OpenRappter 3.5.8.** Understands more everyday words with no model.
+
+- **More asks answered offline.** "Running out of drive", "what's eating my storage", "tidy my downloads": more of how people really ask now reaches the right helper without signing in, and it still says nothing rather than guess.
+- **Summoning twice is safe.** A distro summoned again starts its chat fresh instead of mixing up your answers.
+
 **OpenRappter 3.5.7.** Quieter habits, safer sharing.
 
 - **Habits wait quietly.** What a habit notices is a quiet suggestion you can put away; it never speaks or pops open, and it goes away after an hour.

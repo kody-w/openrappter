@@ -206,6 +206,8 @@ fn an_ask_while_signing_in_gets_an_offline_answer() {
     creature.send(CreatureEvent::Submit(TalkMode::Ask, "what time is it".into()));
     until("an offline answer, not a refusal", || creature.view().line.contains("Offline answer: what time is it"));
     assert!(!creature.view().line.contains("Finish signing in"));
+}
+
 /// Signed out at start, signed in elsewhere later: the first look says unauthenticated, every later look says ok.
 struct SignsInLater(AtomicUsize);
 impl MindLink for SignsInLater {

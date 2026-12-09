@@ -18,3 +18,11 @@ fn the_shadow_run_scores_offline_against_the_model_and_changes_nothing() {
     assert!(!h.join("still-chat.json").exists(), "the shadow never touches the person's chat state");
     assert!(matched("saved app", "", "x") && !matched("nothing", "", "x"));
 }
+
+#[test]
+fn about_three_in_ten_asks_are_sealed_and_it_never_changes() {
+    let asks: Vec<String> = (0..1000).map(|i| format!("ask number {i}")).collect();
+    let n = asks.iter().filter(|a| sealed(a)).count();
+    assert!((230..370).contains(&n), "{n}");
+    assert_eq!(sealed("Is my spreadsheet ok?"), sealed("  is my SPREADSHEET ok? "));
+}

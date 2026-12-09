@@ -50,6 +50,14 @@ def main(apps_root, url, ask, answer, *more):
     src, _, meta = catalog[calls[0]["name"]]
     allowed = set(meta.get("parameters", {}).get("properties", {}))
     if any(set(c.get("args", {})) - allowed for c in calls): return {"kept": False, "why": "uses a detail the agent doesn't have"}
+    # Merge: a taught chat already doing the same job (same agent, same steps, same details) just learns this
+    # new way of asking, instead of a near-copy being added beside it.
+    shape = lambda turns: [(c["name"], sorted(c.get("args", {}))) for t in turns if t.get("agent_calls") for c in t["agent_calls"][:1]]
+    for dd, mf, w in engine.apps(apps_root):
+        if dd.name.startswith("taught-") and shape(w["turns"]) == shape(ws["turns"]):
+            mf["description"] = (mf.get("description", "") + " | " + ask)[-2000:]
+            (dd / "manifest.json").write_text(json.dumps(mf))
+            return {"kept": True, "app": dd.name, "merged": True, "steps": len(calls)}
     slug = "taught-" + (re.sub(r"[^a-z0-9]+", "-", ws.get("name", "chat").lower()).strip("-")[:40] or "chat")
     d = Path(apps_root) / slug
     if d.exists(): shutil.rmtree(d)

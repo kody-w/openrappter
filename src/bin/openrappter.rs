@@ -103,6 +103,20 @@ fn shadow_check() -> bool {
     true
 }
 
+/// `--teach-round <mind url> [home] [cap] [more agent folders...]`: one teaching round with a model; prints one line.
+fn teach_round() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(i) = args.iter().position(|a| a == "--teach-round") else { return false };
+    let mind = args.get(i + 1).cloned().unwrap_or_else(|| "http://127.0.0.1:7071".into());
+    let home = args.get(i + 2).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
+    let cap = args.get(i + 3).and_then(|x| x.parse().ok()).unwrap_or(5);
+    let extra: Vec<std::path::PathBuf> = args.iter().skip(i + 4).map(std::path::PathBuf::from).collect();
+    let r = openrappter::shadow::teach_round(&home, &mind, cap, &extra);
+    println!("sealed {} -> {} of {} (the score that counts); shown {} -> {} of {}; new {}, merged {}, undone {}, refused {}",
+        r.sealed_before, r.sealed_after, r.sealed_of, r.shown_before, r.shown_after, r.shown_of, r.kept, r.merged, r.undone, r.refused);
+    true
+}
+
 fn update() -> bool {
     let args: Vec<String> = std::env::args().collect();
     if !args.iter().any(|a| a == "--update") { return false; }
@@ -271,7 +285,7 @@ fn main() {
     if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if knock() || say() || uninstall() || logs() || shadow_check() || update() || at_sign_in() { return; }
+    if knock() || say() || uninstall() || logs() || shadow_check() || teach_round() || update() || at_sign_in() { return; }
     if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     if std::env::args().any(|a| a == "--serve") { serve(); }
     else if cfg!(target_os = "macos") {
@@ -331,7 +345,7 @@ fn main() {
     if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if knock() || say() || uninstall() || logs() || shadow_check() || update() || at_sign_in() { return; }
+    if knock() || say() || uninstall() || logs() || shadow_check() || teach_round() || update() || at_sign_in() { return; }
     if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     win::run();
 }

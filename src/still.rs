@@ -20,8 +20,9 @@ pub fn alike(a: &str, b: &str) -> f64 {
 }
 
 /// The saved-chat engine and the free saved apps, shipped inside the app (written out once per version).
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 8] = [
     ("engine.py", include_str!("../still/engine.py")),
+    ("teach.py", include_str!("../still/teach.py")),
     ("apps/space_check/agent.py", include_str!("../still/apps/space_check/agent.py")),
     ("apps/space_check/manifest.json", include_str!("../still/apps/space_check/manifest.json")),
     ("apps/space_check/working_set.json", include_str!("../still/apps/space_check/working_set.json")),

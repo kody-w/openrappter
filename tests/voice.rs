@@ -67,6 +67,6 @@ fn doubling_is_on_unless_turned_off() {
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let h = std::env::temp_dir().join(format!("voice-double-{n}"));
     assert!(doubled(&h));
-    openrappter::settings::set(&h, "voiceDouble", Some(serde_json::json!(false)));
+    openrappter::settings::set(&h, "voiceDouble", Some(serde_json::json!(false))).unwrap();
     assert!(!doubled(&h));
 }

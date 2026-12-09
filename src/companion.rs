@@ -15,8 +15,8 @@ pub enum Turn {
 pub fn before_ask(home: &Path, message: &str) -> Turn {
     let asked = message.split("\n\nAnswer in under").next().unwrap_or(message);
     if let Some(n) = crate::name::from_words(asked) {
-        crate::name::set(home, &n);
-        return Turn::Local(match crate::name::get(home) { Some(n) => format!("I'm {n} now."), None => "I couldn't keep that name.".into() });
+        let kept = crate::name::set(home, &n).is_ok();
+        return Turn::Local(match crate::name::get(home) { Some(n) if kept => format!("I'm {n} now."), _ => "I couldn't keep that name.".into() });
     }
     let book = FactBook::for_this_mind(home);
     if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); }

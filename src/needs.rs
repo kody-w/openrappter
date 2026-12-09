@@ -104,7 +104,8 @@ pub struct NeedsQueue {
     /// for cards that wait on the clock), and a card file is read once, not on every look.
     seen_stamp: Option<SystemTime>,
     looked: Option<std::time::Instant>,
-    read: HashMap<String, Option<Need>>,
+    /// Each card read once per version: keyed by name, re-read when its modified time or size changes.
+    read: HashMap<String, ((Option<SystemTime>, u64), Option<Need>)>,
     /// How many times the whole folder was read (a look that found nothing changed does not count).
     pub scans: u64,
     /// On Windows, the folder's modified time is not a safe sign of change (a virus scanner or the indexer can move
@@ -163,6 +164,9 @@ impl NeedsQueue {
 
     pub fn top(&self) -> Option<&Need> { self.needs.first() }
 
+    /// Look at the folder now, even if it looked unchanged a moment ago.
+    pub fn reload_now(&mut self) { self.seen_stamp = None; self.reload(); }
+
     pub fn reload(&mut self) {
         let fresh = self.looked.map(|t| t.elapsed() < Duration::from_secs(30)).unwrap_or(false);
         #[cfg(not(windows))]
@@ -200,7 +204,22 @@ impl NeedsQueue {
                 if older(f, 600) { shelve(f); shelve(&self.dir.join(format!("{stem}.answer.json"))); }
                 continue;
             }
-            let n: Need = match self.read.entry(name(f)).or_insert_with(|| fs::read(f).ok().and_then(|b| serde_json::from_slice(&b).ok())) { Some(n) => n.clone(), None => continue };
+            let ver = fs::metadata(f).map(|m| (m.modified().ok(), m.len())).unwrap_or((None, 0));
+            let parse = || fs::read(f).ok().and_then(|b| serde_json::from_slice::<Need>(&b).ok());
+            let slot = self.read.entry(name(f)).or_insert_with(|| (ver, parse()));
+            if slot.0 != ver { *slot = (ver, parse()); }
+            let n: Need = match &slot.1 {
+                Some(n) => n.clone(),
+                // Unreadable: maybe still being written. Left alone over a minute, it moves to needs/broken.
+                None => {
+                    if older(f, 60) {
+                        let broken = self.dir.join("broken");
+                        let _ = fs::create_dir_all(&broken);
+                        if let Some(n) = f.file_name() { let to = broken.join(n); let _ = fs::remove_file(&to); let _ = fs::rename(f, to); }
+                    }
+                    continue;
+                }
+            };
             if answered.contains(&n.id) {
                 if older(f, 600) { shelve(f); shelve(&self.dir.join(format!("{}.answer.json", n.id))); }
                 continue;

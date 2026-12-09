@@ -178,7 +178,7 @@ impl Driver {
                                     cards.answer(&need, &option);
                                     // Undo, Keep, Try again and steer lines on job and night cards are carried out here.
                                     if let (Some(action), Some(home)) = (option.action.clone(), job_home.clone()) {
-                                        if action == crate::checkin::OFF { crate::checkin::turn_off(&home); }
+                                        if action == crate::checkin::OFF { if let Err(e) = crate::checkin::turn_off(&home) { eprintln!("openrappter: could not turn the morning check-in off: {e}"); } }
                                         if crate::nightly::is_own_card(&action) {
                                             let label = option.label.clone();
                                             std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::nightly::apply(&home, &action)); });

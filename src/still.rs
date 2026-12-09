@@ -68,20 +68,7 @@ fn engine_limit() -> std::time::Duration {
 }
 
 /// Run the engine with a time limit: past it the engine is killed and it is a plain miss (no answer).
-fn timed(cmd: &mut std::process::Command) -> Option<std::process::Output> {
-    use std::io::Read;
-    let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
-    let mut so = child.stdout.take()?;
-    let reader = std::thread::spawn(move || { let mut b = vec![]; let _ = so.read_to_end(&mut b); b });
-    let end = std::time::Instant::now() + engine_limit();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(std::process::Output { status, stdout: reader.join().ok()?, stderr: vec![] }),
-            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(20)),
-            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
-        }
-    }
-}
+pub(crate) fn timed(cmd: &mut std::process::Command) -> Option<std::process::Output> { crate::procs::run_within(cmd, engine_limit()) }
 
 /// The saved-chat engine: the saved chat picks the agent and its order; the chat asks the person for each detail,
 /// then the agent.py runs with their answers. Empty when no saved app fits.

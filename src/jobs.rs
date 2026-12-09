@@ -308,10 +308,14 @@ pub fn run_agent(home: &Path, file: &str, args: &Value) -> Result<Value, String>
 }
 
 /// Run any agent file alone and read its answer (JSON when it is JSON, else the words as a string).
-pub fn run_agent_file(path: &Path, args: &Value) -> Result<Value, String> {
+/// An agent file gets two minutes; past that it (and anything it started) is stopped.
+pub fn run_agent_file(path: &Path, args: &Value) -> Result<Value, String> { run_agent_file_within(path, args, std::time::Duration::from_secs(120)) }
+
+/// The same with a chosen limit; past it the error is "it took too long".
+pub fn run_agent_file_within(path: &Path, args: &Value, limit: std::time::Duration) -> Result<Value, String> {
     let py = python().ok_or("Python 3 is not on this computer")?;
-    let out = std::process::Command::new(py).arg("-I").arg("-c").arg(with_shim(RUNNER)).arg(path).arg(args.to_string())
-        .output().map_err(|e| e.to_string())?;
+    let out = crate::procs::run_within(std::process::Command::new(py).arg("-I").arg("-c").arg(with_shim(RUNNER)).arg(path).arg(args.to_string()), limit)
+        .ok_or("it took too long")?;
     if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("it stopped").to_string()); }
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     Ok(serde_json::from_str(text.trim()).unwrap_or_else(|_| Value::String(text.trim().to_string())))

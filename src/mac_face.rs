@@ -115,8 +115,11 @@ define_class!(
         #[unsafe(method(checkIn:))]
         fn check_in(&self, _s: &AnyObject) {
             let h = openrappter::record::default_home();
-            if openrappter::checkin::on(&h) { openrappter::checkin::turn_off(&h) } else { openrappter::checkin::turn_on(&h) }
-            super::log_line(&format!("morning check-in {} by the owner", if openrappter::checkin::on(&h) { "on" } else { "off" }));
+            let r = if openrappter::checkin::on(&h) { openrappter::checkin::turn_off(&h) } else { openrappter::checkin::turn_on(&h) };
+            match r {
+                Ok(()) => super::log_line(&format!("morning check-in {} by the owner", if openrappter::checkin::on(&h) { "on" } else { "off" })),
+                Err(e) => super::log_line(&format!("could not change the morning check-in: {e}")),
+            }
         }
         #[unsafe(method(summonFromRar:))]
         fn summon_from_rar(&self, _s: &AnyObject) {

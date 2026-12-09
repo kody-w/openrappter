@@ -27,6 +27,6 @@ fn the_card_has_one_primary_and_a_stop() {
 #[test]
 fn off_until_the_owner_turns_it_on() {
     let h = temp();
-    assert!(!on(&h)); turn_on(&h); assert!(on(&h)); turn_off(&h); assert!(!on(&h));
+    assert!(!on(&h)); turn_on(&h).unwrap(); assert!(on(&h)); turn_off(&h).unwrap(); assert!(!on(&h));
     assert!(!tick(&h), "off: no card");
 }

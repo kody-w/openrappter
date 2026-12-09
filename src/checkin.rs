@@ -9,8 +9,8 @@ pub const OFF: &str = "setting:checkin-off";
 
 /// Off until the owner turns it on: nothing is scheduled that they did not ask for.
 pub fn on(home: &Path) -> bool { crate::settings::get(home, "checkinOn").and_then(|v| v.as_bool()).unwrap_or(false) }
-pub fn turn_on(home: &Path) { crate::settings::set(home, "checkinOn", Some(json!(true))); }
-pub fn turn_off(home: &Path) { crate::settings::set(home, "checkinOn", Some(json!(false))); }
+pub fn turn_on(home: &Path) -> std::io::Result<()> { crate::settings::set(home, "checkinOn", Some(json!(true))) }
+pub fn turn_off(home: &Path) -> std::io::Result<()> { crate::settings::set(home, "checkinOn", Some(json!(false))) }
 
 /// Due from 9 to 11 in the morning, once a day, when on.
 pub fn due(on: bool, last_day: Option<&str>, today: &str, hour: u32) -> bool { on && (9..12).contains(&hour) && last_day != Some(today) }
@@ -29,7 +29,7 @@ pub fn tick(home: &Path) -> bool {
     let (today, hour) = crate::nightly::local_now();
     let last = crate::settings::get(home, "checkinDay").and_then(|v| v.as_str().map(String::from));
     if !due(on(home), last.as_deref(), &today, hour) { return false; }
-    crate::settings::set(home, "checkinDay", Some(json!(today)));
+    let _ = crate::settings::set(home, "checkinDay", Some(json!(today)));
     NeedsQueue::new(Some(home.join("needs"))).add(&card(&today, crate::jobs::now(), crate::name::get(home).as_deref()));
     true
 }

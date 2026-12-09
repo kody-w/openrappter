@@ -75,12 +75,7 @@ fn update_app(repo: &str, tag: &str, app: &std::path::Path) -> Result<(), String
         let copied = run(Command::new("ditto").arg(mnt.join("OpenRappter.app")).arg(&staged));
         let _ = run(Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt));
         if !copied { let _ = std::fs::remove_dir_all(&staged); return Err("couldn't copy the new app".into()); }
-        let old = app.with_extension("before-update.app");
-        let _ = std::fs::remove_dir_all(&old);
-        std::fs::rename(app, &old).map_err(|e| e.to_string())?;
-        if let Err(e) = std::fs::rename(&staged, app) { let _ = std::fs::rename(&old, app); return Err(e.to_string()); }
-        let _ = std::fs::remove_dir_all(&old);
-        Ok(())
+        openrappter::swap::swap_in(&staged, app)
     })();
     let _ = std::fs::remove_dir_all(&dir);
     out
@@ -316,7 +311,11 @@ fn main() {
     if std::env::args().any(|a| a == "--summon-serve") { let _ = openrappter::summon::serve(openrappter::record::default_home(), openrappter::summon::port()); return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
-    if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }
+    if let Ok(me) = std::env::current_exe() {
+        // An update cut short: put the set-aside app back, or clear a leftover copy.
+        if let Some(app) = openrappter::swap::app_of(&me) { if openrappter::swap::recover(&app) { log_line("put the app back after an update was cut short"); } }
+        std::env::set_var("OPENRAPPTER_BIN", me);
+    }
     if let Some(code) = openrappter::tidy::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::accounts::cli(&openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::quotes::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }

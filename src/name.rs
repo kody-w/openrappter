@@ -13,9 +13,9 @@ pub fn get(home: &Path) -> Option<String> {
 }
 
 /// Keep the name (one line, 40 letters at most). An empty name takes it away.
-pub fn set(home: &Path, name: &str) {
+pub fn set(home: &Path, name: &str) -> std::io::Result<()> {
     let n: String = name.trim().replace('\n', " ").chars().take(40).collect();
-    crate::settings::set(home, KEY, (!n.is_empty()).then(|| json!(n)));
+    crate::settings::set(home, KEY, (!n.is_empty()).then(|| json!(n)))
 }
 
 /// The line put before an ask: empty until the owner names it.

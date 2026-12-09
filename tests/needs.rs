@@ -109,3 +109,29 @@ fn a_suggestion_is_never_answered_for_the_person() {
     assert_eq!(q.top().map(|n| n.id.as_str()), Some("checkin-x"), "twenty minutes on, still waiting, not pressed Yes by itself");
     assert!(!q.dir.join("checkin-x.answer.json").exists());
 }
+
+#[test]
+fn half_written_card_shows_once_it_is_whole() {
+    let d = temp_dir("half");
+    std::fs::write(d.join("x.json"), "{").unwrap();
+    let mut q = NeedsQueue::new(Some(d.clone()));
+    assert!(q.needs.is_empty());
+    let x = Need::new("x", "Pick one", vec![NeedOption::new("Yes").rec().action("allow"), NeedOption::new("No").action("deny")]).created(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64());
+    std::fs::write(d.join("x.json"), serde_json::to_vec(&x).unwrap()).unwrap();
+    q.reload_now();
+    assert_eq!(ids(&q.needs), ["x"]);
+}
+
+#[test]
+fn old_broken_card_moves_to_broken() {
+    let d = temp_dir("broken");
+    let f = d.join("y.json");
+    std::fs::write(&f, "{").unwrap();
+    let mut q = NeedsQueue::new(Some(d.clone()));
+    assert!(f.exists(), "a fresh broken card may still be being written");
+    std::fs::File::options().write(true).open(&f).unwrap().set_modified(SystemTime::now() - std::time::Duration::from_secs(120)).unwrap();
+    q.reload_now();
+    assert!(!f.exists());
+    assert!(d.join("broken").join("y.json").exists());
+    assert!(q.needs.is_empty());
+}

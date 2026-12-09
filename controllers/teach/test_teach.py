@@ -36,7 +36,8 @@ res["10 nothing is kept before a yes"] = not os.path.exists(os.path.join(ctl, "t
 res["11 the others stay as versions"] = len(m._versions("tidy")) == 1 + len(r["tried"])
 res["12 keep needs a yes"] = keep(a.perform("keep", controller="tidy"))["state"] == "needs_yes"
 keep(a.perform("keep", controller="tidy", yes="yes"))
-res["13 kept: tidy now watches the photo folders"] = json.load(open(os.path.join(ctl, "tidy", "fit.json")))["label"] == "photo"
+fj = json.load(open(os.path.join(ctl, "tidy", "fit.json")))
+res["13 kept: tidy watches photo folders, never the whole home"] = fj["label"] == "photo" and "~" not in fj["watch"] and any("Pictures" in w for w in fj["watch"])
 keep(a.perform("undo", controller="tidy"))
 res["14 one step undo brings the factory version back"] = not os.path.exists(os.path.join(ctl, "tidy", "fit.json")) and \
     open(os.path.join(ctl, "tidy", "tidy_agent.py")).read() == open(os.path.join(HERE, "..", "tidy", "tidy_agent.py")).read()

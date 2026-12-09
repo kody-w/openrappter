@@ -118,6 +118,7 @@ USES = {
           "line": "You build software, so I set Tidy to watch your project folders. Keep it?"},
 }
 MIN_FILES, MIN_BYTES, MIN_WITH_APP = 200, 1_000_000_000, 20
+LIBRARY = "~/Pictures/Photos Library.photoslibrary"   # the Mac Photos library
 
 def look(limit_seconds=60, roots=None):
     """Metadata only: installed apps and assistants, file counts and sizes by kind, what runs. Never opens a file."""
@@ -178,8 +179,10 @@ def _note(lesson):
 
 def variants(use, folders):
     """A few ways to fit tidy, from the evidence. Craft notes from earlier climbs drop ways that lost before."""
-    d = USES[use]; fs = folders or ["~/" + x for x in d["home"]]
-    ways = [("the one folder that holds the most", fs[:1]), ("the top folders", fs[:3]), ("the whole home folder", ["~"])]
+    d = USES[use]; std = ["~/" + x for x in d["home"]] + ([LIBRARY] if use == "photos" else [])
+    seen = [f for f in (folders or []) if f not in ("~", "~/")][:3]   # where the look found them; never the whole home
+    ways = [("the usual %s folders" % d["label"], std)]
+    if seen: ways += [("the folders where your %s files are" % d["label"], seen), ("both", list(dict.fromkeys(std + seen)))]
     slow = {n["way"] for n in craft() if n.get("lesson") == "too slow"}
     out = [{"why": w, "fit": {"label": d["label"], "kinds": d["exts"], "watch": f, "use": use}} for w, f in ways if w not in slow]
     m = _mind()
@@ -257,6 +260,9 @@ def adapt(controller, wish="", yes="", use=None, evidence=None, folders=None, li
     if not use:
         return {"ok": False, "state": "question", "line": "Tell me what kind of files fill your disk, like photos, video, music or code. What fills it?"}
     ev = evidence or ["you said: %s" % wish]; tests = wish_tests(use, ev)
+    if folders is None and _yes(yes):   # a wish names the kind; a quick look (names and sizes only) finds where they are
+        t = look(15)["tally"][use]
+        folders = [f for f, b in sorted(t["folders"].items(), key=lambda x: -x[1])]
     if not _yes(yes):
         return {"ok": False, "state": "tests_for_yes", "tests": tests,
                 "line": "I will check %d things, like this one: %s Say yes, and I try a few ways." % (len(tests), tests[0]["say"])}

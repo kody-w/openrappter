@@ -1,3 +1,9 @@
+**OpenRappter 3.5.7.** Quieter habits, safer sharing.
+
+- **Habits wait quietly.** What a habit notices is a quiet suggestion you can put away; it never speaks or pops open, and it goes away after an hour.
+- **Names stay home.** When you share what OpenRappter learned, first names are taken out even typed in lowercase or at the start of a sentence, and ordinary words stay.
+- **Updates land fully.** Offline helpers are put back whenever the shipped ones change, not only when the version number does.
+
 **OpenRappter 3.5.6.** Gets better on its own, and shares what it learned.
 
 - **Habits.** Small habits run between your asks with no model: new files in Downloads, a time of day, a long stretch without a break. Ask it to add or change one. Turn them off any time.

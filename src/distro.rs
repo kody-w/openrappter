@@ -179,6 +179,8 @@ pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
     let agents = home.join("still").join("agents");
     let keyed = crate::rappid::folder(home, &mine).ok_or("bad rappid")?;
     std::fs::create_dir_all(&keyed).map_err(|e| e.to_string())?;
+    // A fresh summon starts the key's chat over, so summoning twice gives the same first answer.
+    if let Some(h) = crate::rappid::hash_of(&mine) { let _ = std::fs::remove_file(home.join(format!("still-chat-{h}.json"))); }
     let mut got = vec![];
     for (rel, meta) in pack["files"].as_object().ok_or("the distro lists no files")? {
         let body = fetch(base, rel).ok_or(format!("couldn't fetch {rel}"))?;

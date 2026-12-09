@@ -65,8 +65,12 @@ pub enum TalkMode { Ask, Dictate, Screen }
 pub enum CreatureFailure { Unavailable, Hungry, NoCopilot, ToolsMissing, NothingToRead }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CreatureLane { Lookup, Retry, Login, Turn, Notice, Other }
+/// How long a sign-in may wait before its card is cleared, in seconds.
+pub const LOGIN_LIMIT_SECONDS: f64 = 600.0;
+/// Said when this mind cannot give out a sign-in code.
+pub const SIGN_IN_HOW_TO: &str = "I can't get a sign-in code here. To sign in, open your Brainstem's page, choose Sign in with GitHub, then come back. Choose Sign me in to try again; I'll still answer what I can until then.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CreatureWake { Rest(i64), Poll(i64), Retry(i64), Notice(i64) }
+pub enum CreatureWake { Rest(i64), Poll(i64), Retry(i64), Notice(i64), GiveUp(i64) }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HearingPermission { Allowed, Microphone, Speech }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +134,7 @@ impl CreatureEffect {
             StartLogin(_) | PollLogin(_) | ConfirmLogin(_) => CreatureLane::Login,
             Authorize(_) | StartEars(_) | StopEars(_) | Chat(..) | ReadScreen(..) | Dictate(..) | Speak(..) => CreatureLane::Turn,
             Wait(_, CreatureWake::Rest(_)) => CreatureLane::Turn,
-            Wait(_, CreatureWake::Poll(_)) => CreatureLane::Login,
+            Wait(_, CreatureWake::Poll(_)) | Wait(_, CreatureWake::GiveUp(_)) => CreatureLane::Login,
             Wait(_, CreatureWake::Retry(_)) => CreatureLane::Retry,
             Wait(_, CreatureWake::Notice(_)) => CreatureLane::Notice,
             _ => CreatureLane::Other,
@@ -312,6 +316,8 @@ impl CreatureStateMachine {
                         vec![E::ShowCode(code), E::Wait(2.0, CreatureWake::Poll(id))]
                     }
                     Err(CreatureFailure::NoCopilot) => { self.mind = M::NoCopilot; self.fail_login(COPILOT_WORDS) }
+                    // This mind cannot hand out a code: say plainly how to sign in instead of waiting forever.
+                    Err(CreatureFailure::Unavailable) => self.fail_login(SIGN_IN_HOW_TO),
                     Err(_) => self.fail_login("I couldn't start the sign-in. Choose Sign me in to try again; if it keeps happening, choose Restart OpenRappter."),
                 }
             }
@@ -501,6 +507,8 @@ impl CreatureStateMachine {
                 vec![]
             }
             Wake(CreatureWake::Poll(id)) => if self.login_is(id) { vec![E::PollLogin(id)] } else { vec![] },
+            // Ten minutes after Sign me in, the waiting card goes, whatever happened.
+            Wake(CreatureWake::GiveUp(id)) => if self.login_is(id) { self.fail_login("I stopped waiting. Choose Sign me in to try again.") } else { vec![] },
             Wake(CreatureWake::Retry(id)) => {
                 if self.lookup_id != id || self.mind != M::Missing { return vec![]; }
                 if self.turn.is_some() || self.login.is_some() || self.blocked.is_some()
@@ -652,7 +660,7 @@ impl CreatureStateMachine {
         let id = self.next_id();
         self.login = Some(Login { id, code: None, polls: 0, failures: 0, restarts: 0, confirming: false, hidden: false, question_waiting: false });
         self.blocked = None; self.notice = None;
-        vec![E::Cancel(CreatureLane::Login), E::RestoreClipboard, E::StartLogin(id)]
+        vec![E::Cancel(CreatureLane::Login), E::RestoreClipboard, E::StartLogin(id), E::Wait(LOGIN_LIMIT_SECONDS, CreatureWake::GiveUp(id))]
     }
 
     fn fail_login(&mut self, words: &str) -> Vec<CreatureEffect> {
@@ -710,7 +718,8 @@ impl CreatureStateMachine {
     fn ask(&mut self, id: i64, question: &str, screen: Option<&str>) -> Vec<CreatureEffect> {
         // No mind found yet (or still looking): ask anyway; the driver answers without a model until one is back.
         // Not signed in (and no sign-in under way): also ask; the driver answers offline, the sign-in card stays.
-        let offline = matches!(self.mind, M::Hungry | M::NoCopilot) && self.login.is_none();
+        // A sign-in under way does not stop the offline answer.
+        let offline = matches!(self.mind, M::Hungry | M::NoCopilot);
         if self.mind != M::Ready && !matches!(self.mind, M::Missing | M::Finding) && !offline {
             self.turn = None; self.quiet = false;
             if let Some(l) = self.login.as_mut() {

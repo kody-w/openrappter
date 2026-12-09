@@ -152,3 +152,58 @@ fn the_creature_shows_what_the_controllers_did() {
     println!("NOTE: {note}");
     assert!(note.contains("Your controllers right now"));
 }
+
+/// A mind that is up but not signed in. `device` = it can do the GitHub device sign-in; `pending` = the sign-in never finishes.
+struct Hungry { device: bool, pending: bool, signed: std::sync::atomic::AtomicBool }
+impl Hungry { fn new(device: bool, pending: bool) -> Self { Self { device, pending, signed: Default::default() } } }
+impl MindLink for Hungry {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> {
+        Ok(MindHealth::new(if self.signed.load(Ordering::Relaxed) { "ok" } else { "unauthenticated" }, "1", "pretend", 3))
+    }
+    fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        Ok(MindReply { text: format!("Offline answer: {message}"), senses: BTreeMap::new(), session_id: None, raw: String::new() })
+    }
+    fn start_login(&self) -> Result<LoginCode, CreatureFailure> {
+        if self.device { Ok(LoginCode::new("ABCD-1234", "https://github.com/login/device")) } else { Err(CreatureFailure::Unavailable) }
+    }
+    fn login_progress(&self) -> Result<LoginProgress, CreatureFailure> {
+        if !self.device { return Err(CreatureFailure::Unavailable); }
+        if self.pending { return Ok(LoginProgress { status: "pending".into(), error: None }); }
+        self.signed.store(true, Ordering::Relaxed);
+        Ok(LoginProgress { status: "success".into(), error: None })
+    }
+}
+fn hungry_creature(link: Hungry) -> Driver {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("drl-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
+    let creature = Driver::start(Arc::new(link), needs, d.join("chats"), Arc::new(|| {}));
+    until("the mind is found hungry", || creature.view().hungry);
+    creature
+}
+fn card_id(c: &Driver) -> String { c.view().need.map(|n| n.id).unwrap_or_default() }
+
+#[test]
+fn sign_in_shows_the_code_then_the_mind_is_ready() {
+    let creature = hungry_creature(Hungry::new(true, false));
+    creature.send(CreatureEvent::SignIn);
+    until("the code card shows the code", || creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
+    until("signed in and ready", || !creature.view().hungry && card_id(&creature) != "creature:signing-in");
+}
+
+#[test]
+fn sign_in_the_mind_cannot_do_clears_to_a_plain_how_to() {
+    let creature = hungry_creature(Hungry::new(false, false));
+    creature.send(CreatureEvent::SignIn);
+    until("the waiting card clears to a how-to", || { let v = creature.view();
+        v.need.map(|n| n.id != "creature:signing-in" && n.title.contains("sign in")).unwrap_or(false) });
+}
+
+#[test]
+fn an_ask_while_signing_in_gets_an_offline_answer() {
+    let creature = hungry_creature(Hungry::new(true, true));
+    creature.send(CreatureEvent::SignIn);
+    until("the code card shows", || creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "what time is it".into()));
+    until("an offline answer, not a refusal", || creature.view().line.contains("Offline answer: what time is it"));
+    assert!(!creature.view().line.contains("Finish signing in"));
+}

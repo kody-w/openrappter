@@ -15,6 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub trait MindLink: Send + Sync {
     fn find(&self) -> Result<MindHealth, CreatureFailure>;
     fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure>;
+    /// The GitHub sign-in, when the mind can do it: a code to paste, then "is it done yet?". A mind that cannot says Unavailable.
+    fn start_login(&self) -> Result<crate::creature::LoginCode, CreatureFailure> { Err(CreatureFailure::Unavailable) }
+    fn login_progress(&self) -> Result<crate::creature::LoginProgress, CreatureFailure> { Err(CreatureFailure::Unavailable) }
 }
 
 /// Brainstems to try, in order. If none answers and there is a way to start one, it is started and waited for.
@@ -51,10 +54,22 @@ impl MindLink for Brainstems {
         // Not signed in: answer with no model (paid layers first, then the saved-chat engine and the basics).
         if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) { return still(false); }
         if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot) | Err(MindError::ToolsMissing)) == false && r.is_err() { return still(true); }
-        r.map_err(|e| match e {
+        r.map_err(failure)
+    }
+    fn start_login(&self) -> Result<crate::creature::LoginCode, CreatureFailure> {
+        let a = self.found.lock().unwrap().clone().ok_or(CreatureFailure::Unavailable)?;
+        MindClient::with_timeout(&a, Duration::from_secs(30)).start_login().map_err(failure)
+    }
+    fn login_progress(&self) -> Result<crate::creature::LoginProgress, CreatureFailure> {
+        let a = self.found.lock().unwrap().clone().ok_or(CreatureFailure::Unavailable)?;
+        MindClient::with_timeout(&a, Duration::from_secs(30)).login_progress().map_err(failure)
+    }
+}
+
+fn failure(e: MindError) -> CreatureFailure {
+    match e {
             MindError::Hungry(_) => CreatureFailure::Hungry, MindError::NoCopilot => CreatureFailure::NoCopilot,
             MindError::ToolsMissing => CreatureFailure::ToolsMissing, _ => CreatureFailure::Unavailable,
-        })
     }
 }
 
@@ -210,7 +225,11 @@ impl Driver {
                                     }
                                 }
                                 E::Later(need) => cards.later(&need),
-                                _ => {}   // ears, screen reading, sign-in and start-at-sign-in are not built on this runner yet
+                                // Sign-in, through the mind: the code, "done yet?", then one more look to be sure.
+                                E::StartLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginStarted(id, l.start_login())); }); }
+                                E::PollLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginPolled(id, l.login_progress())); }); }
+                                E::ConfirmLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginConfirmed(id, l.find())); }); }
+                                _ => {}   // ears, screen reading and start-at-sign-in are not built on this runner yet
                             }
                         }
                     }

@@ -60,6 +60,28 @@ pub fn plain_ask_with(text: &str, rules: &serde_json::Value) -> String {
     out.join(" ")
 }
 
+/// Machine fields that are never personal and must travel exactly (fingerprints, roles, helper names, examples
+/// already reduced to a stand-in by `generic`).
+const MACHINE: &[&str] = &["agent_sha256", "role", "name", "example", "arg", "action", "session_id", "brainstem_version", "schema"];
+
+/// Every piece of text in a saved chat, whatever field it sits in, goes through the same rules as an ask; only
+/// machine fields keep their exact value. Nothing new a chat carries can slip past a field-by-field list.
+pub fn plain_all(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => *s = plain_ask(s),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(plain_all),
+        serde_json::Value::Object(o) => {
+            // A helper's name stays; a chat's own name (in its manifest) is text like any other.
+            let helper = o.contains_key("agent_sha256");
+            for (k, x) in o.iter_mut() {
+                if MACHINE.contains(&k.as_str()) && (k != "name" || helper) { continue; }
+                plain_all(x);
+            }
+        }
+        _ => {}
+    }
+}
+
 const NEUTRAL: &[&str] = &["home", "downloads", "desktop", "documents", "pictures", "music", "movies", "all", "yes", "no"];
 
 /// Turn a saved chat into the process alone: every example becomes a neutral stand-in (an everyday word, a small
@@ -118,6 +140,7 @@ pub fn export(home: &Path, rappid: &str, name: &str, display: &str, purpose: &st
         let raw = std::fs::read_to_string(f.path()).map_err(|e| e.to_string())?;
         let mut v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         generic(&mut v);
+        plain_all(&mut v);
         let clean = strip(&v.to_string(), &home_dir, &user).ok_or(format!("{n} still has personal details in it, so it isn't shared"))?;
         let v: serde_json::Value = serde_json::from_str(&clean).map_err(|e| e.to_string())?;
         put(format!("saved/{n}"), serde_json::to_string_pretty(&v).unwrap().as_bytes());
@@ -132,6 +155,7 @@ pub fn export(home: &Path, rappid: &str, name: &str, display: &str, purpose: &st
         put(file.clone(), &body);
         agent_names.push(file);
     }
+    let (display, purpose) = (&plain_ask(display), &plain_ask(purpose));
     let readme = format!("# {display}\n\n{purpose}\n\nThe helpers here are ordinary agent files: any Brainstem can drop them into agents/. The saved chats in saved/ name exactly which helper runs at each step (by fingerprint) and ask you only for the details, so OpenRappter can run them with no model. Summon it and OpenRappter checks every file and replays each chat before keeping it.\n");
     put("README.md".into(), readme.as_bytes());
     let chats: Vec<String> = files.keys().filter(|k| k.starts_with("saved/")).cloned().collect();

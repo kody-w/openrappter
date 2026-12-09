@@ -1,3 +1,8 @@
+**OpenRappter 3.6.1.** Every word you share is cleaned, and a miss tells you what to do.
+
+- **Nothing personal in what you share.** Names, addresses and long numbers are taken out of everything a distro carries: replies, questions, names and descriptions, not only what you typed.
+- **One clear next step.** If OpenRappter can't answer and you haven't signed in, it tells you how (open my menu and choose Sign me in) and what it can do right now. "Help" lists what works without signing in.
+
 **OpenRappter 3.6.0.** Safe to summon, useful before you sign in.
 
 - **Summon only brings helpers OpenRappter knows.** A distro can't bring a new helper with it; anything unknown is left out and never runs.

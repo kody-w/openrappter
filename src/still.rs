@@ -84,16 +84,27 @@ pub fn engine_for(home: &Path, rappid: &str, asked: &str) -> Option<String> {
 }
 
 /// The answer, with no model. `now` is (local "h:mm AM", local date words) so tests can fix the clock.
-pub fn answer(home: &Path, asked: &str, now: (&str, &str)) -> String {
+pub fn answer(home: &Path, asked: &str, now: (&str, &str)) -> String { answer_as(home, asked, now, true) }
+
+/// The same, knowing whether the person has signed in, so a miss can name the one next step that helps.
+pub fn answer_as(home: &Path, asked: &str, now: (&str, &str), signed_in: bool) -> String {
     if let Some(t) = crate::layers::hungry(home, asked) { return t; }
-    let q = asked.to_lowercase();
     if let Some(t) = engine(home, asked) { return t; }
-    answer_without_engine(home, asked, now, None)
+    answer_offline(home, asked, now, signed_in)
 }
 
 /// The basics, past answers and reflexes: everything the offline path has except running a saved app.
 /// `skip_said`: a reply never to replay (the shadow run passes the model's fresh answer, so it can't copy it).
 pub fn answer_without_engine(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>) -> String {
+    offline(home, asked, now, skip_said, true)
+}
+
+/// The same, knowing whether the person has signed in: a no-match then gives the one next step that is true for them.
+pub fn answer_offline(home: &Path, asked: &str, now: (&str, &str), signed_in: bool) -> String {
+    offline(home, asked, now, None, signed_in)
+}
+
+fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>, signed_in: bool) -> String {
     let q = asked.to_lowercase();
     let w: Vec<&str> = q.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
     let whole = |asks: &[&str]| asks.iter().any(|a| w.join(" ") == *a);
@@ -109,7 +120,8 @@ pub fn answer_without_engine(home: &Path, asked: &str, now: (&str, &str), skip_s
             else { format!("I can't think right now, so here is what I said when you asked this before: {}", t.said.trim()) };
     }
     if q.contains("what can you do") || q.contains("help") {
-        return "Right now I can tell you the time and date, show your earlier asks, and repeat what I said before. I'll think properly again as soon as I can.".into();
+        return "Right now I can tell you the time and date, check your free space, find big files, and repeat what I said before.".into();
     }
+    if !signed_in { return "I can't think until you sign in: open my menu and choose Sign me in. Until then I can check your free space or find big files.".into(); }
     "I can't think right now, and I haven't answered this before. Ask me again in a little while and I'll think it through.".into()
 }

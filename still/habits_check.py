@@ -1,0 +1,41 @@
+"""Checks for still/habits/layer.py: folder rule, unreadable folder, seen keyed by habit. Prints N/M; exit 1 on any miss."""
+import json, os, subprocess, sys, tempfile
+from pathlib import Path
+L = str(Path(__file__).resolve().parent / "habits" / "layer.py")
+def run(m, d):
+    p = subprocess.run([sys.executable, "-I", L, m], input=json.dumps(d), capture_output=True, text=True)
+    return p.returncode, (json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else p.stderr)
+res = []
+def check(name, ok): res.append(ok); print(("ok  " if ok else "MISS") + " " + name)
+t = Path(tempfile.mkdtemp())
+# (a) folder rule
+for bad in ["C:\\Windows", "\\\\server\\share", "~root", "/etc", "a/../..", "C:stuff"]:
+    h = t / f"a{len(res)}"; _, o = run("set", {"home": str(h), "watch": "new_files", "at": bad, "say": "x"})
+    check(f"a: rejects {bad!r}", isinstance(o, dict) and not o["ok"])
+h = t / "aok"; _, o = run("set", {"home": str(h), "watch": "new_files", "at": "Documents/Inbox", "say": "x"})
+check("a: accepts Documents/Inbox", isinstance(o, dict) and o["ok"])
+# (b) unreadable folder
+h, u = t / "bh", t / "bu"; (u / "Locked").mkdir(parents=True); (u / "Open").mkdir()
+(h / "habits").mkdir(parents=True)
+(h / "habits" / "habits.json").write_text(json.dumps([
+    {"watch": "new_files", "at": "Locked", "say": "L {n}"}, {"watch": "new_files", "at": "Open", "say": "O {n}"}]))
+os.chmod(u / "Locked", 0)
+run("tick", {"home": str(h), "user_home": str(u), "hour": 9})
+(u / "Open" / "f1").write_text("x")
+rc, o = run("tick", {"home": str(h), "user_home": str(u), "hour": 9})
+os.chmod(u / "Locked", 0o755)
+check("b: unreadable folder skipped, other habit fires", rc == 0 and isinstance(o, dict) and o["say"] == ["O 1"])
+# (c) seen keyed by habit
+h = t / "ch"; (h / "habits").mkdir(parents=True)
+hab = lambda rs: (h / "habits" / "habits.json").write_text(json.dumps(rs))
+A = {"watch": "idle_minutes", "at": "50", "say": "stretch"}; B = {"watch": "hour", "at": "9", "say": "morning"}
+hab([A, B]); run("tick", {"home": str(h), "user_home": str(t), "hour": 9, "idle_minutes": 0})
+hab([B])  # A removed: B moves to position 0
+_, o = run("tick", {"home": str(h), "user_home": str(t), "hour": 9, "idle_minutes": 0})
+check("c: after an edit the hour habit does not repeat", isinstance(o, dict) and o["say"] == [])
+# old list-form seen is read safely
+h = t / "co"; (h / "habits").mkdir(parents=True); hab2 = h / "habits"
+(hab2 / "habits.json").write_text(json.dumps([B])); (hab2 / "seen.json").write_text(json.dumps(["9"]))
+rc, o = run("tick", {"home": str(h), "user_home": str(t), "hour": 9})
+check("c: old list seen read safely (no repeat)", rc == 0 and isinstance(o, dict) and o["say"] == [])
+print(f"{sum(res)}/{len(res)}"); sys.exit(0 if all(res) else 1)

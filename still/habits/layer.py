@@ -42,13 +42,26 @@ def hour_of(at):
     return str(h) if 0 <= h < 24 else None
 
 
+def plain_folder(at):
+    """A plain relative folder under the person's home: no drive, share, ~, leading /, backslash or '..'."""
+    a = str(at)
+    return bool(a.strip()) and not a.startswith(("/", "~")) and "\\" not in a and ":" not in a \
+        and ".." not in a.split("/")
+
+
+def key(r): return f'{r["watch"]}|{r["at"]}'
+
+
 def fire(rules, world, seen):
-    """Pure: which habits fire, given the world and what each last saw."""
-    said, now = [], []
-    for i, r in enumerate(rules):
-        before = seen[i] if i < len(seen) else ""
+    """Pure: which habits fire, given the world and what each last saw (seen: {watch|at: value}; old list form = by position)."""
+    if isinstance(seen, list): seen = {key(r): str(v) for r, v in zip(rules, seen)}
+    elif not isinstance(seen, dict): seen = {}
+    said, now = [], {}
+    for r in rules:
+        before = str(seen.get(key(r), ""))
         value, fires, n = before, False, 0
-        if r["watch"] == "new_files":
+        if r["watch"] == "new_files" and r["at"] not in world["files"]: pass  # folder unread: keep what it last saw
+        elif r["watch"] == "new_files":
             c = world["files"].get(r["at"], 0)
             was = int(before) if before.isdigit() else c
             value, fires, n = str(c), c > was, max(0, c - was)
@@ -58,7 +71,7 @@ def fire(rules, world, seen):
             over = str(world.get("idle_minutes", 0) >= int(r["at"]) if str(r["at"]).isdigit() else False).lower()
             value, fires = over, over == "true" and before != "true"
         if fires: said.append(r["say"].replace("{n}", str(n)))
-        now.append(value)
+        now[key(r)] = value
     return said, now
 
 
@@ -69,7 +82,8 @@ def tick(i):
     for r in rules:
         if r["watch"] == "new_files":
             d = user_home / r["at"]
-            files[r["at"]] = sum(1 for x in d.iterdir() if not x.name.startswith(".")) if d.is_dir() else 0
+            try: files[r["at"]] = sum(1 for x in d.iterdir() if not x.name.startswith(".")) if d.is_dir() else 0
+            except OSError: continue  # not readable yet (e.g. no access granted): skip quietly
     sp = store(home) / "seen.json"
     try: seen = json.loads(sp.read_text())
     except Exception: seen = []
@@ -108,6 +122,7 @@ def after_reply(i):
             except Exception: r = None
             ok = (isinstance(r, dict) and r.get("watch") in WATCHES and str(r.get("say", "")).strip() and len(r["say"]) <= 160
                   and len(str(r.get("at", ""))) <= 40 and ".." not in str(r.get("at", "")) and not str(r.get("at", "")).startswith("/"))
+            if ok and r["watch"] == "new_files": ok = plain_folder(r["at"])
             if ok and r["watch"] == "hour":
                 h = hour_of(r["at"]); ok = h is not None; r["at"] = h
             if ok:

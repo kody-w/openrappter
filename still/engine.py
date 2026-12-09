@@ -8,7 +8,8 @@ import importlib.util, json, os, re, sys, types
 from pathlib import Path
 
 SIGN_IN = "Sign in once and I can understand anything you say, not just these."
-QUIET = os.environ.get("STILL_QUIET_MISS") == "1"   # say nothing when no saved app fits (the app then answers its own way)
+QUIET = os.environ.get("STILL_QUIET_MISS") == "1"
+DRY = os.environ.get("STILL_DRY") == "1"   # shadow run: say which saved app and step would answer; run nothing   # say nothing when no saved app fits (the app then answers its own way)
 
 
 class BasicAgent:
@@ -173,6 +174,7 @@ def converse(root, said, state_file):
             return {"text": f"Before you sign in I can already do this on your computer: {can}. Say which one.\n\n{SIGN_IN}", "app": None, "ran": 0, "of": 0}
         st = {"app": ranked[0][1], "step": 0, "kw": {}, "done": [], "lines": [], "path": path, "last_app": st.get("last_app")}
     d, mf, ws = found[st["app"]]
+    if DRY: return {"text": "", "app": mf["name"], "ran": 0, "of": 0}
     agent = load_agent(d)
     steps = [t for t in ws["turns"] if t.get("agent_calls")]
     asks = [t["content"] for t in ws["turns"] if t.get("role") == "user"]

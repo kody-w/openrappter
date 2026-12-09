@@ -88,6 +88,21 @@ fn update_app(repo: &str, tag: &str, app: &std::path::Path) -> Result<(), String
     out
 }
 
+/// `--shadow-check <n> [home]`: the match score on the last n real asks: each past model answer against what the
+/// offline path would have said without it (never copying that answer). Writes shadow lines to that home's Record.
+fn shadow_check() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(i) = args.iter().position(|a| a == "--shadow-check") else { return false };
+    let n: usize = args.get(i + 1).and_then(|x| x.parse().ok()).unwrap_or(50);
+    let home = args.get(i + 2).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
+    let _ = openrappter::still::engine(&home, "");   // makes sure the engine and free apps are written out
+    let turns = openrappter::past::read(&home.join("chats"), 60);
+    for t in turns.iter().rev().take(n) { openrappter::shadow::record(&home, &t.asked, &t.said); }
+    let (m, of) = openrappter::shadow::score(&home, "2000-01-01");
+    println!("offline matched the model on {m} of {of} asks");
+    true
+}
+
 fn update() -> bool {
     let args: Vec<String> = std::env::args().collect();
     if !args.iter().any(|a| a == "--update") { return false; }
@@ -256,7 +271,7 @@ fn main() {
     if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if knock() || say() || uninstall() || logs() || update() || at_sign_in() { return; }
+    if knock() || say() || uninstall() || logs() || shadow_check() || update() || at_sign_in() { return; }
     if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     if std::env::args().any(|a| a == "--serve") { serve(); }
     else if cfg!(target_os = "macos") {
@@ -316,7 +331,7 @@ fn main() {
     if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if knock() || say() || uninstall() || logs() || update() || at_sign_in() { return; }
+    if knock() || say() || uninstall() || logs() || shadow_check() || update() || at_sign_in() { return; }
     if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     win::run();
 }

@@ -46,6 +46,8 @@ impl MindLink for Brainstems {
         let words = crate::layers::before_ask(&home, message);
         let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(&words, session, history)
             .map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
+        // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).
+        if let Ok(reply) = &r { let (h, m, t) = (home.clone(), message.to_string(), reply.text.clone()); std::thread::spawn(move || crate::shadow::record(&h, &m, &t)); }
         // Not signed in: answer with no model (paid layers first, then the saved-chat engine and the basics).
         if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) { return still(); }
         if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot) | Err(MindError::ToolsMissing)) == false && r.is_err() { return still(); }

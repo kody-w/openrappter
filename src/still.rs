@@ -55,12 +55,19 @@ pub fn answer(home: &Path, asked: &str, now: (&str, &str)) -> String {
     if let Some(t) = crate::layers::hungry(home, asked) { return t; }
     let q = asked.to_lowercase();
     if let Some(t) = engine(home, asked) { return t; }
+    answer_without_engine(home, asked, now, None)
+}
+
+/// The basics, past answers and reflexes: everything the offline path has except running a saved app.
+/// `skip_said`: a reply never to replay (the shadow run passes the model's fresh answer, so it can't copy it).
+pub fn answer_without_engine(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>) -> String {
+    let q = asked.to_lowercase();
     if q.contains("time") && (q.contains("what") || q.contains("whats")) { return format!("It's {}.", now.0); }
     if (q.contains("date") || q.contains("day")) && (q.contains("what") || q.contains("today")) { return format!("Today is {}.", now.1); }
     // The person's own past asks, then the saved chats that ship with the app (so it survives the basics from day one).
     let mut past = crate::past::starter();
     past.extend(crate::past::read(&home.join("chats"), 60));
-    if let Some(t) = past.iter().rev().filter(|t| !t.said.trim().is_empty()).map(|t| (alike(asked, &t.asked), t)).filter(|(s, _)| *s >= 0.6)
+    if let Some(t) = past.iter().rev().filter(|t| !t.said.trim().is_empty() && Some(t.said.trim()) != skip_said.map(str::trim)).map(|t| (alike(asked, &t.asked), t)).filter(|(s, _)| *s >= 0.6)
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).map(|(_, t)| t) {
         return if t.at.starts_with("2026-12-08T00:00:00") && t.asked.len() < 60 && STARTER_PLAIN { t.said.trim().to_string() }
             else { format!("I can't think right now, so here is what I said when you asked this before: {}", t.said.trim()) };

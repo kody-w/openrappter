@@ -40,3 +40,4 @@ pub mod layers;
 pub mod summon;
 pub mod past;
 pub mod still;
+pub mod shadow;

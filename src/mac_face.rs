@@ -41,6 +41,10 @@ const UNDO: isize = 58;
 const EXPORT: isize = 59;
 const OPEN_GITHUB: isize = 60;
 const LATER: isize = 61;
+const BACK: isize = 62;
+const FORWARD: isize = 63;
+const AGAIN: isize = 64;
+const EARLIER: isize = 65;
 const TICK: isize = 200;
 const ITEM_WIDTH: f64 = 44.0;
 const PERCH_W: f64 = 60.0;
@@ -130,7 +134,7 @@ define_class!(
             // The save panel waits for the person, so it runs outside the app's borrow.
             if tag == EXPORT { export_record(); return; }
             if tag == OPEN_GITHUB { with_app(open_github); return; }
-            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
+            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { step_past(a, false) } else if tag == FORWARD { step_past(a, true) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
         }
     }
 
@@ -286,6 +290,17 @@ fn refresh(a: &mut App, focus: bool) {
                 if url.is_some() { parts.push(button(a, "Open GitHub", OPEN_GITHUB, true)); parts.push(button(a, "Not now", DONE, false)); }
                 else { parts.push(button(a, "Done", DONE, true)); }
             }
+            Some(Sheet::Past(turns, i)) => {
+                if let Some(t) = turns.get(*i) {
+                    parts.push(label(&openrappter::past::heading(*i, turns.len(), &t.at), 12.0, false, 1));
+                    parts.push(label(&t.asked, 15.0, true, 3));
+                    parts.push(label(&plain(&for_this_device(&t.said)), 13.0, false, 12));
+                    parts.push(button(a, "Ask again", AGAIN, true));
+                    if openrappter::past::back(*i).is_some() { parts.push(button(a, "Back", BACK, false)); }
+                    if openrappter::past::forward(*i, turns.len()).is_some() { parts.push(button(a, "Forward", FORWARD, false)); }
+                } else { parts.push(label("Nothing asked yet. Ask me anything and it will be here.", 15.0, true, 3)); }
+                parts.push(button(a, "Done", DONE, false));
+            }
             Some(Sheet::Tidied(items, said)) => {
                 parts.push(label(&said, 15.0, true, 3));
                 parts.push(button(a, "Done", DONE, true));
@@ -351,6 +366,7 @@ fn refresh(a: &mut App, focus: bool) {
         }
         if v.posture == Posture::Thinking { parts.push(label("Thinking\u{2026}", 13.0, false, 1)); }
         else if worth_showing(&line) { parts.push(label(&line, 14.0, false, 10)); }
+        if v.posture != Posture::Thinking { parts.push(button(a, "Earlier asks", EARLIER, false)); }
     }
     let views = NSArray::from_retained_slice(&parts);
     let stack = NSStackView::stackViewWithViews(&views, mtm());
@@ -411,9 +427,32 @@ enum Sheet {
     Record(String),
     /// Unlock more: a headline, one line, and the page "Open GitHub" opens while a code is waiting.
     Unlock(String, String, Option<String>),
+    /// Back and Forward through past asks: all of them, and which one is shown.
+    Past(Vec<openrappter::past::Turn>, usize),
 }
 impl Sheet {
-    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()), Sheet::Unlock(t, l, u) => format!("unlock{t}{l}{}", u.is_some()) } }
+    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()), Sheet::Unlock(t, l, u) => format!("unlock{t}{l}{}", u.is_some()), Sheet::Past(t, i) => format!("past{}/{i}", t.len()) } }
+}
+
+/// "Earlier asks": the newest past ask, with Back and Forward (the last 30 days of chat files).
+fn show_past(a: &mut App) { show_sheet(a, || { let t = openrappter::past::read(&creature_home().join("chats"), 30); let i = t.len().saturating_sub(1); Sheet::Past(t, i) }); }
+fn past_now(a: &App) -> Option<(Vec<openrappter::past::Turn>, usize)> {
+    a.ais.as_ref().and_then(|s| s.lock().ok().and_then(|g| match &*g { Some(Sheet::Past(t, i)) => Some((t.clone(), *i)), _ => None }))
+}
+fn step_past(a: &mut App, fwd: bool) {
+    let Some((t, i)) = past_now(a) else { return };
+    let to = if fwd { openrappter::past::forward(i, t.len()) } else { openrappter::past::back(i) };
+    if let (Some(to), Some(slot)) = (to, a.ais.as_ref()) { if let Ok(mut g) = slot.lock() { *g = Some(Sheet::Past(t, to)); } }
+    refresh(a, true);
+}
+/// "Ask again": the same words, asked now, as if typed.
+fn ask_again(a: &mut App) {
+    let Some((t, i)) = past_now(a) else { return };
+    let Some(q) = t.get(i).map(|x| x.asked.clone()) else { return };
+    println!("asked again: {q}");
+    a.ais = None; a.asked = q.clone(); a.open = true;
+    a.creature.send(CreatureEvent::Submit(TalkMode::Ask, q));
+    refresh(a, true);
 }
 
 /// Look at this computer off the main thread, then show what `work` made of it.
@@ -798,6 +837,17 @@ fn prove(a: &mut App) {
     if a.proof.press.as_deref() == Some("Open the rappter") {
         if a.perm == Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) { open_rappter(a); }
         else if a.perm != Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) && a.proof.exit { println!("after opening: {:?}", a.perm); std::process::exit(0); }
+        return;
+    }
+    // `OPENRAPPTER_PRESS="Earlier asks"`: open past asks, press Back, then Forward, saying what each shows; then quit.
+    if a.proof.press.as_deref() == Some("Earlier asks") {
+        use std::sync::atomic::{AtomicU8, Ordering}; static STAGE: AtomicU8 = AtomicU8::new(0);
+        let t = a.started.elapsed().as_secs_f64(); let st = STAGE.load(Ordering::Relaxed);
+        let say = |a: &App, what: &str| if let Some((t, i)) = past_now(a) { println!("{what}: {} | {}", openrappter::past::heading(i, t.len(), &t[i].at), t[i].asked.chars().take(60).collect::<String>()); };
+        if st == 0 && t > 2.0 { show_past(a); STAGE.store(1, Ordering::Relaxed); }
+        else if st == 1 && t > 4.0 { say(a, "shown"); step_past(a, false); say(a, "back"); STAGE.store(2, Ordering::Relaxed); }
+        else if st == 2 && t > 6.0 { step_past(a, true); say(a, "forward"); STAGE.store(3, Ordering::Relaxed); }
+        else if st == 3 && t > 8.0 && a.proof.exit { std::process::exit(0); }
         return;
     }
     let v = a.creature.view();

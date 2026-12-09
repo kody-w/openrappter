@@ -169,11 +169,15 @@ pub struct Driver { tx: Sender<CreatureEvent>, view: Arc<Mutex<CreaturePresentat
 impl Driver {
     /// Start the creature. `changed` is called every time what the person should see may have changed.
     pub fn start(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self::start_with_recheck(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY)
+    }
+    /// The same, with how often (seconds) a signed-out mind is looked at again. Tests make it short.
+    pub fn start_with_recheck(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, recheck_every: f64) -> Self {
         let (tx, rx) = channel::<CreatureEvent>(); let view = Arc::new(Mutex::new(CreaturePresentation::default()));
         let (back, shown) = (tx.clone(), view.clone());
         start_jobs(link.clone(), needs_dir.clone(), tx.clone());
         std::thread::spawn(move || {
-            let mut creature = CreatureStateMachine::new(); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
+            let mut creature = CreatureStateMachine::new(); creature.set_recheck_every(recheck_every); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
             let mut first = Some(CreatureEvent::FindMind);
             let (mut narrator, mut looked) = (crate::narrate::Narrator::new(), 0.0_f64);
             let speaker = Arc::new(Mutex::new(crate::narrate::Speaker::new()));

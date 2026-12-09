@@ -206,4 +206,36 @@ fn an_ask_while_signing_in_gets_an_offline_answer() {
     creature.send(CreatureEvent::Submit(TalkMode::Ask, "what time is it".into()));
     until("an offline answer, not a refusal", || creature.view().line.contains("Offline answer: what time is it"));
     assert!(!creature.view().line.contains("Finish signing in"));
+/// Signed out at start, signed in elsewhere later: the first look says unauthenticated, every later look says ok.
+struct SignsInLater(AtomicUsize);
+impl MindLink for SignsInLater {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> {
+        if self.0.fetch_add(1, Ordering::SeqCst) == 0 { Ok(MindHealth::new("unauthenticated", "1", "pretend", 3)) } else { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
+    }
+    fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        Ok(MindReply { text: format!("You said: {message}"), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
+    }
+}
+fn hungry_card(v: &CreaturePresentation) -> bool { v.need.as_ref().map(|n| n.id == "creature:mind").unwrap_or(false) }
+fn scratch(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() % 1_000_000_000;
+    let d = std::env::temp_dir().join(format!("dr-{tag}-{n}")); let (needs, chats) = (d.join("needs"), d.join("chats")); std::fs::create_dir_all(&needs).unwrap(); (needs, chats)
+}
+
+#[test]
+fn signing_in_elsewhere_clears_the_hungry_card_after_an_ask() {
+    let (needs, chats) = scratch("hungry-ask");
+    let creature = Driver::start_with_recheck(Arc::new(SignsInLater(AtomicUsize::new(0))), needs, chats, Arc::new(|| {}), 3600.0);
+    until("the can't-think card shows", || hungry_card(&creature.view()));
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "hello there".into()));
+    until("the answer shows", || creature.view().line.contains("You said: hello there"));
+    until("the can't-think card goes away", || !hungry_card(&creature.view()) && !creature.view().hungry);
+}
+
+#[test]
+fn signing_in_elsewhere_clears_the_hungry_card_with_no_ask() {
+    let (needs, chats) = scratch("hungry-wait");
+    let creature = Driver::start_with_recheck(Arc::new(SignsInLater(AtomicUsize::new(0))), needs, chats, Arc::new(|| {}), 0.3);
+    until("the can't-think card shows", || hungry_card(&creature.view()));
+    until("the can't-think card goes away by itself", || !hungry_card(&creature.view()) && !creature.view().hungry);
 }

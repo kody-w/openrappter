@@ -205,6 +205,8 @@ pub fn intake(home: &Path, tool: &str, account: &str, text: &str, now: f64) -> T
     let (hook, session) = (s("hook_event_name"), safe(s("session_id")));
     if hook.is_empty() || session.is_empty() { return Told::default() }
     let file = dir(home).join(format!("{}-{session}.json", safe(tool)));
+    // One hook process per event, and helpers start together: only one may read and write a window's file at a time.
+    let _lock = Lock::take(&file);
     let mut d: Doing = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     d.tool = tool.into(); d.account = account.into(); d.seen = now;
     let mut told = Told::default();
@@ -236,11 +238,36 @@ pub fn intake(home: &Path, tool: &str, account: &str, text: &str, now: f64) -> T
             told.card = Some(format!("{} hit a serious problem: {}", who(&d), if line.is_empty() { "it stopped with an error".into() } else { line }));
         }
     }
-    let _ = std::fs::create_dir_all(dir(home));
-    let tmp = file.with_extension("tmp");
+    let tmp = file.with_extension(format!("tmp-{}-{}", std::process::id(), UNIQUE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     if std::fs::write(&tmp, serde_json::to_string(&d).unwrap_or_default()).is_ok() { let _ = std::fs::rename(tmp, &file); }
     told
 }
+
+static UNIQUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A lock file beside a window's file, made only if absent, so separate processes take turns. Let go when dropped.
+/// One left by a process that died is cleared after ten seconds; after five seconds of waiting we go on without it.
+struct Lock(Option<PathBuf>);
+impl Lock {
+    fn take(file: &Path) -> Lock {
+        let p = file.with_extension("lock");
+        if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
+        let start = std::time::Instant::now();
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+                Ok(_) => return Lock(Some(p)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let old = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() >= 10);
+                    if old { let _ = std::fs::remove_file(&p); continue; }
+                    if start.elapsed().as_secs() >= 5 { return Lock(None); }
+                    std::thread::sleep(std::time::Duration::from_micros(300));
+                }
+                Err(_) => return Lock(None),
+            }
+        }
+    }
+}
+impl Drop for Lock { fn drop(&mut self) { if let Some(p) = &self.0 { let _ = std::fs::remove_file(p); } } }
 
 fn last_line(e: &str) -> String { e.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect() }
 

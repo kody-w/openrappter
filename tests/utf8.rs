@@ -18,7 +18,7 @@ fn every_python_child_goes_through_the_utf8_helper() {
     assert!(bad.is_empty(), "python run without openrappter::layers::py_cmd: {bad:?}");
     let c = openrappter::layers::py_cmd("python3");
     let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
-    assert_eq!(args, ["-X", "utf8", "-I"]);
+    assert_eq!(args, ["-X", "utf8", "-I", "-B"]);   // -B: no bytecode cache left in the person's home (Apple's Python puts one in ~/Library/Caches)
     let env: Vec<(String, String)> = c.get_envs().map(|(k, v)| (k.to_string_lossy().to_string(), v.map(|v| v.to_string_lossy().to_string()).unwrap_or_default())).collect();
     assert!(env.contains(&("PYTHONUTF8".into(), "1".into())) && env.contains(&("PYTHONIOENCODING".into(), "utf-8".into())), "{env:?}");
 }

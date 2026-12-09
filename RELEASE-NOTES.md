@@ -1,3 +1,10 @@
+**OpenRappter 3.6.0.** Safe to summon, useful before you sign in.
+
+- **Summon only brings helpers OpenRappter knows.** A distro can't bring a new helper with it; anything unknown is left out and never runs.
+- **A distro stays in its own folder.** One that names a file anywhere else is refused, and nothing is kept.
+- **Answers before you sign in.** Space check, Big files and the basics answer right away, even if you've never signed in.
+- **No more wrong times and dates.** "What did I update?" no longer gets today's date, and an "I can't think right now" is never repeated back to you.
+
 **OpenRappter 3.5.9.** Never stuck, never leaks, forgives a slip.
 
 - **Never stuck mid-chat.** If a helper is waiting for an answer and you ask something else, it lets go and answers your new question. Every question it asks tells you how to step out.

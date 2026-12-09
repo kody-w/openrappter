@@ -75,6 +75,8 @@ pub fn generic(v: &mut serde_json::Value) {
         }
         for c in t["agent_calls"].as_array_mut().into_iter().flatten() {
             for (_, a) in c["args"].as_object_mut().into_iter().flatten() {
+                // A fixed value travels as is only when it is plain: paths, emails, long numbers and names go.
+                if let Some(fixed) = a.as_str() { *a = serde_json::json!(plain_ask(fixed)); continue; }
                 let Some(ex) = a.get("example").and_then(|e| e.as_str()).map(str::to_string) else { continue };
                 let small_number = !ex.is_empty() && ex.len() <= 4 && ex.chars().all(|c| c.is_ascii_digit());
                 let keep = small_number || NEUTRAL.contains(&ex.to_lowercase().as_str()) || ex.starts_with("samples/");
@@ -114,9 +116,10 @@ pub fn export(home: &Path, rappid: &str, name: &str, display: &str, purpose: &st
         let n = f.file_name().to_string_lossy().to_string();
         if !n.ends_with(".brainstem.json") { continue; }
         let raw = std::fs::read_to_string(f.path()).map_err(|e| e.to_string())?;
-        let clean = strip(&raw, &home_dir, &user).ok_or(format!("{n} still has personal details in it, so it isn't shared"))?;
-        let mut v: serde_json::Value = serde_json::from_str(&clean).map_err(|e| e.to_string())?;
+        let mut v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         generic(&mut v);
+        let clean = strip(&v.to_string(), &home_dir, &user).ok_or(format!("{n} still has personal details in it, so it isn't shared"))?;
+        let v: serde_json::Value = serde_json::from_str(&clean).map_err(|e| e.to_string())?;
         put(format!("saved/{n}"), serde_json::to_string_pretty(&v).unwrap().as_bytes());
         chats += 1;
     }
@@ -206,13 +209,31 @@ pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
 }
 
 /// The stack a spoken chant names, from RAR's registry (its `stack_packs`, each with a 7-word `_incantation`).
-/// Spelling, case and commas don't matter. Returns the stack's name.
+/// Spelling, case and commas don't matter; a leading "summon", a trailing "please" and one word off by one letter
+/// are forgiven. If a slip could mean two stacks, it means none.
 pub fn chant_to_stack(registry: &serde_json::Value, said: &str) -> Option<String> {
     let norm = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
-    let want = norm(said);
+    let mut want = norm(said);
+    if want.first().map(String::as_str) == Some("summon") { want.remove(0); }
+    if want.last().map(String::as_str) == Some("please") { want.pop(); }
     if want.len() != 7 { return None; }
-    registry["stack_packs"].as_array()?.iter().find(|e| e["_incantation"].as_str().map(norm).as_ref() == Some(&want))
-        .and_then(|e| e["name"].as_str()).map(str::to_string)
+    // At most one letter changed, added or dropped.
+    let near = |a: &str, b: &str| {
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        let (s, l) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+        if l.len() - s.len() > 1 { return false; }
+        let i = s.iter().zip(&l).take_while(|(x, y)| x == y).count();
+        if s.len() == l.len() { s[i..].len() <= 1 || s[i + 1..] == l[i + 1..] } else { s[i..] == l[i + 1..] }
+    };
+    let stacks = registry["stack_packs"].as_array()?;
+    let words = |e: &serde_json::Value| e["_incantation"].as_str().map(norm).unwrap_or_default();
+    let name = |e: &serde_json::Value| e["name"].as_str().map(str::to_string);
+    if let Some(e) = stacks.iter().find(|e| words(e) == want) { return name(e); }
+    let close: Vec<_> = stacks.iter().filter(|e| {
+        let w = words(e);
+        w.len() == 7 && w.iter().zip(&want).filter(|(x, y)| x != y).count() == 1 && w.iter().zip(&want).all(|(x, y)| near(x, y))
+    }).collect();
+    if close.len() == 1 { name(close[0]) } else { None }
 }
 
 /// Where to summon from: an address as given, a stack name, or a 7-word chant looked up in RAR's registry.

@@ -111,11 +111,28 @@ SAME = {"spreadsheet": "csv", "sheet": "csv", "excel": "csv", "rows": "csv", "jo
         "drive": "disk", "gigabytes": "space", "tidy": "clean", "stuff": "files", "largest": "biggest"}
 
 
+# An ask that hands the job to another helper by name ("ask your team room ...", "use X to ...", "... using the Y helper")
+# belongs to that helper, so no saved chat should speak. "tell me", "let us", "have you" stay ordinary asks.
+NAMED = re.compile(r"^(?:(?:please|can|could|would|will)\s+)*(?:you\s+)?(?:ask|use|tell|have|let)\s+(?!(?:me|us|you|it|i)\b)\w"
+                   r"|\b(?:using|via|through)\s+(?:the|your|our)\s+\w+", re.I)
+
+
+# A second shape of the same thing: "have X tell...", "get X to...", "using X, ..." (from the other climber).
+ELSEWHERE = re.compile(r"\b(?:(?:ask|use|have|get|let)\s+(?!me\b|us\b|you\b|it\b|rid\b)\w[\w' ]{0,40}?\s+"
+                       r"(?:to|how|what|whether|if|about|tell|check|find|say)\b|(?:using|via|through)\s+(?:the\s+|my\s+|your\s+)?\w[\w' ]{0,40}?,)", re.I)
+
+
+def names_helper(said):
+    return bool(NAMED.search(said.strip()))
+
+
 def score(said, m, ws, path):
     w = words(said); w |= {SAME[x] for x in w if x in SAME}
     about = words(" ".join([m.get("name", ""), m.get("summary", ""), m.get("description", "")]
                            + [t["content"] for t in ws["turns"] if t.get("role") == "user"]))
     s = len(w & about)
+    raw = lambda x: set(re.findall(r"[a-z]{3,}", x.lower()))
+    if any(len(raw(said) & raw(t["content"])) >= 0.8 * max(1, len(raw(t["content"]))) for t in ws["turns"][:1] if t.get("role") == "user"): s += 1   # nearly the saved ask itself
     if path and Path(path).suffix.lstrip(".").lower() in about: s += 3
     return s
 
@@ -181,6 +198,13 @@ def replay(d, ws, path):
 
 
 STOP = {"stop", "cancel", "never mind", "nevermind", "forget it"}
+LEAVE = " (Or say stop to leave this.)"
+ASKS = {"what", "whats", "what's", "how", "when", "who", "why", "where", "is", "are", "can", "could", "do", "does", "will", "should", "tell", "show", "open", "play", "send", "remind"}
+def _new_ask(said):
+    """True when a reply to a waiting question is really a new question (no path in it)."""
+    t = said.strip().lower()
+    if not t or _path_in(said): return False
+    return t.endswith("?") or t.split()[0].rstrip(",") in ASKS
 ALL = {"all", "whole row", "everything", "any", "default", "skip"}
 
 
@@ -203,11 +227,13 @@ def converse(root, said, state_file):
     if st.get("app") and said.strip().lower().rstrip(".!") in STOP:
         sf.write_text(json.dumps({"last_app": st.get("app")})); return {"text": "Okay, I stopped that one.", "app": None, "ran": 0, "of": 0}
     found = {d.name: (d, mf, ws) for d, mf, ws in apps(root)}
+    if st.get("app") in found and st.get("waiting") and _new_ask(said):
+        st = {}; sf.write_text("{}")   # a fresh question, not the answer: let the wait go (no pull back to it) and answer it
     if st.get("app") in found and st.get("waiting"):
         w = st.pop("waiting"); ans = said.strip()
         if w["kind"] == "file":
             p = _path_in(said)
-            if not p: st["waiting"] = w; sf.write_text(json.dumps(st)); return {"text": "I couldn't find that file. Drag it here or type where it is, like ~/Downloads/list.csv.", "app": st["app"], "ran": 0, "of": 0}
+            if not p: st["waiting"] = w; sf.write_text(json.dumps(st)); return {"text": "I couldn't find that file. Drag it here or type where it is, like ~/Downloads/list.csv." + LEAVE, "app": st["app"], "ran": 0, "of": 0}
             st["kw"][w["arg"]] = p
         elif w["kind"] == "pick":
             low = ans.lower()
@@ -223,6 +249,7 @@ def converse(root, said, state_file):
         nxt = [t["content"] for t in found[st["app"]][2]["turns"] if t.get("role") == "user"][st["step"]]
         if not (said.strip().lower().rstrip(".!") in {"yes", "next", "go on", "ok", "okay", "sure"} or len(words(said) & words(nxt)) >= 1):
             st = {"last_app": st["app"]}
+    if not st.get("app") and (names_helper(said) or ELSEWHERE.search(said)): return {"text": "", "app": None, "ran": 0, "of": 0}
     if not st.get("app"):
         path = _path_in(said)
         sc = lambda d, mf, ws: (lambda b: b + (2 if b >= 1 and d.name == st.get("last_app") else 0))(score(said, mf, ws, path))
@@ -247,15 +274,15 @@ def converse(root, said, state_file):
             if ex.startswith("samples/") or "path" in k or "file" in k:
                 if st.get("path"): kw[k] = st["kw"][k] = st["path"]; continue
                 st["waiting"] = {"arg": k, "kind": "file"}; sf.write_text(json.dumps(st))
-                return {"text": f"{mf['name']}: {q} Drag the file here or type where it is.", "app": st["app"], "ran": st["step"], "of": len(steps)}
+                return {"text": f"{mf['name']}: {q} Drag the file here or type where it is." + LEAVE, "app": st["app"], "ran": st["step"], "of": len(steps)}
             if "pick" in v:
                 prev = st["done"][v["pick"]]["ans"] if v["pick"] < len(st["done"]) else {}
                 choices = [str(x) for x in (dig(prev, v["at"]) or []) if x is not None] if isinstance(prev, dict) else []
                 st["waiting"] = {"arg": k, "kind": "pick", "choices": choices}; sf.write_text(json.dumps(st))
                 opts = (" Choose: " + ", ".join(choices[:12]) + ", or say all.") if choices else ""
-                return {"text": f"{q}{opts}", "app": st["app"], "ran": st["step"], "of": len(steps)}
+                return {"text": f"{q}{opts}" + LEAVE, "app": st["app"], "ran": st["step"], "of": len(steps)}
             st["waiting"] = {"arg": k, "kind": "text"}; sf.write_text(json.dumps(st))
-            return {"text": q, "app": st["app"], "ran": st["step"], "of": len(steps)}
+            return {"text": q + LEAVE, "app": st["app"], "ran": st["step"], "of": len(steps)}
         kw = {k: x for k, x in kw.items() if x != ""}
         agent = load_agent(d, call)   # only the agent this turn names
         out = agent.perform(**kw)

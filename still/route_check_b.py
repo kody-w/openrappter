@@ -40,6 +40,24 @@ ASKS = [
     ("play some music", "none"),
 ]
 
+# Asks that name another helper: the named helper should answer, so no saved chat speaks.
+NAMED = [
+    ("ask your team room how full the disk is", "none"),
+    ("use the cleaner app to check my disk space", "none"),
+    ("tell Finder to show how much storage is left", "none"),
+    ("have the night shift check how much space I have left", "none"),
+    ("please ask Pulse whether my drive is almost full", "none"),
+    ("check my disk space using the storage helper", "none"),
+    ("can you ask the house keeper how many gigabytes are free", "none"),
+    ("let Lungs see if my hard drive is full", "none"),
+    # Ordinary disk asks still go to Space check.
+    ("tell me how much space I have left", "Space check"),
+    ("let me know if my disk is almost full", "Space check"),
+    ("how full is my disk", "Space check"),
+    ("show me how much free storage I have", "Space check"),
+]
+ASKS = ASKS + NAMED
+
 def main():
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "saved"); total = 0; rows = []
     for said, want in ASKS:

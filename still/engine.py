@@ -111,6 +111,16 @@ SAME = {"spreadsheet": "csv", "sheet": "csv", "excel": "csv", "rows": "csv", "jo
         "drive": "disk", "gigabytes": "space", "tidy": "clean", "stuff": "files", "largest": "biggest"}
 
 
+# An ask that hands the job to another helper by name ("ask your team room ...", "use X to ...", "... using the Y helper")
+# belongs to that helper, so no saved chat should speak. "tell me", "let us", "have you" stay ordinary asks.
+NAMED = re.compile(r"^(?:(?:please|can|could|would|will)\s+)*(?:you\s+)?(?:ask|use|tell|have|let)\s+(?!(?:me|us|you|it|i)\b)\w"
+                   r"|\b(?:using|via|through)\s+(?:the|your|our)\s+\w+", re.I)
+
+
+def names_helper(said):
+    return bool(NAMED.search(said.strip()))
+
+
 def score(said, m, ws, path):
     w = words(said); w |= {SAME[x] for x in w if x in SAME}
     about = words(" ".join([m.get("name", ""), m.get("summary", ""), m.get("description", "")]
@@ -234,6 +244,7 @@ def converse(root, said, state_file):
         nxt = [t["content"] for t in found[st["app"]][2]["turns"] if t.get("role") == "user"][st["step"]]
         if not (said.strip().lower().rstrip(".!") in {"yes", "next", "go on", "ok", "okay", "sure"} or len(words(said) & words(nxt)) >= 1):
             st = {"last_app": st["app"]}
+    if not st.get("app") and names_helper(said): return {"text": "", "app": None, "ran": 0, "of": 0}
     if not st.get("app"):
         path = _path_in(said)
         sc = lambda d, mf, ws: (lambda b: b + (2 if b >= 1 and d.name == st.get("last_app") else 0))(score(said, mf, ws, path))

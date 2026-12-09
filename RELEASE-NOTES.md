@@ -1,3 +1,7 @@
+**OpenRappter 3.5.4.** One question at a time.
+
+- **Permissions ask one at a time, with macOS's own box**, the way the first OpenRappter did: screen first, then typing, each its own card with Later. Nothing piles up, and the microphone is never asked unless you choose to talk.
+
 **OpenRappter 3.5.3.** The microphone is optional, and updates come to you.
 
 - **No microphone, no fuss.** OpenRappter works fully without the microphone and never shows a card asking for it. Type instead; allow it any time from the first screen if you want to talk.

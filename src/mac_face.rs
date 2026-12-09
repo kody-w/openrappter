@@ -717,22 +717,31 @@ fn check_perms(a: &mut App) {
     if show != a.perm { println!("perms: {:?}", show); a.perm = show; }
 }
 
-/// The one button: ask macOS for all three at once, remember it was opened, never show this screen again.
+/// The one button (the old Swift Setup pattern): ask macOS for ONE thing at a time, its own box first. The next
+/// missing one comes as its own card, so boxes never pile up. The microphone is optional and never asked here.
 fn open_rappter(a: &mut App) {
     let _ = perms::mark_opened(&a.root);
     let g = granted(a);
-    if a.perms_fake.is_some() { println!("opened (fake: macOS not asked)"); }
-    else {
-        #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" { fn CGRequestScreenCaptureAccess() -> bool; }
-        #[link(name = "ApplicationServices", kind = "framework")] unsafe extern "C" { fn AXIsProcessTrustedWithOptions(o: *const AnyObject) -> bool; }
-        if !g.screen { unsafe { CGRequestScreenCaptureAccess(); } }
-        if !g.ax {
+    if let Some(p) = [Perm::Screen, Perm::Accessibility].into_iter().find(|p| !g.has(*p)) { ask_for(a, p); }
+    a.perms_at = None; check_perms(a);
+}
+
+/// Ask for one thing, as Setup.swift did: microphone = macOS's box the first time; typing = macOS's box and its
+/// Settings pane; screen = macOS's box, Settings only if that didn't take; anything else = its Settings pane.
+fn ask_for(a: &App, p: Perm) {
+    if a.perms_fake.is_some() { println!("ask: {:?} (fake: macOS not asked)", p); return; }
+    #[link(name = "CoreGraphics", kind = "framework")] unsafe extern "C" { fn CGRequestScreenCaptureAccess() -> bool; }
+    #[link(name = "ApplicationServices", kind = "framework")] unsafe extern "C" { fn AXIsProcessTrustedWithOptions(o: *const AnyObject) -> bool; }
+    match p {
+        Perm::Microphone if mic_never_asked() => ask_mic(),
+        Perm::Accessibility => {
             let opts = objc2_foundation::NSDictionary::from_slices(&[&*NSString::from_str("AXTrustedCheckOptionPrompt")], &[&*Retained::into_super(Retained::into_super(objc2_foundation::NSNumber::new_bool(true)))]);
             unsafe { AXIsProcessTrustedWithOptions(Retained::as_ptr(&opts) as *const AnyObject); }
+            open_url(p.settings_url());
         }
-        if !g.mic { if mic_never_asked() { ask_mic() } else { open_url(Perm::Microphone.settings_url()); } }
+        Perm::Screen => { if !unsafe { CGRequestScreenCaptureAccess() } { open_url(p.settings_url()); } }
+        _ => open_url(p.settings_url()),
     }
-    a.perms_at = None; check_perms(a);
 }
 
 /// "Later": the card goes away until the app next starts.
@@ -753,14 +762,8 @@ fn ask_mic() {
     }
 }
 
-/// The one fix card's button: macOS's own question if it was never asked, else straight to System Settings.
-fn fix_perm(a: &mut App) {
-    if let Some(Show::Fix(p)) = a.perm {
-        if a.perms_fake.is_some() { println!("fix: would open {}", p.settings_url()); }
-        else if p == Perm::Microphone && mic_never_asked() { ask_mic(); }
-        else { open_url(p.settings_url()); }
-    }
-}
+/// The one fix card's button: ask for that one thing (ask_for).
+fn fix_perm(a: &mut App) { if let Some(Show::Fix(p)) = a.perm { ask_for(a, p); } }
 fn open_url(u: &str) { let _ = std::process::Command::new("/usr/bin/open").arg(u).spawn(); }
 
 /// Proof: `OPENRAPPTER_WINDOW_IDS=1` prints the creature's own window numbers when what is shown changes, so a

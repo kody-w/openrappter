@@ -75,3 +75,26 @@ fn changed_shipped_files_reinstall_even_when_the_version_is_the_same() {
     assert_eq!(std::fs::read_to_string(&eng).unwrap(), shipped, "shipped bytes restored");
     assert!(h.join("layers/habits/layer.py").exists(), "habits layer restored");
 }
+
+#[test]
+fn time_and_date_answer_only_the_whole_question_never_a_word_inside_another() {
+    let h = std::env::temp_dir().join(format!("still-reflex-{}", std::process::id())); std::fs::create_dir_all(&h).unwrap();
+    let now = ("2:14 PM", "Tuesday, December 8");
+    for q in ["What can you do today?", "What did I update?", "What takes the most time on startup?"] {
+        let a = answer_without_engine(&h, q, now, None);
+        assert!(!a.starts_with("Today is") && !a.starts_with("It's "), "{q} -> {a}");
+    }
+    assert_eq!(answer_without_engine(&h, "what time is it", now, None), "It's 2:14 PM.");
+    assert_eq!(answer_without_engine(&h, "what's the date today", now, None), "Today is Tuesday, December 8.");
+    assert_eq!(answer_without_engine(&h, "What day is it?", now, None), "Today is Tuesday, December 8.");
+}
+
+#[test]
+fn an_earlier_i_cant_think_reply_is_never_replayed_as_an_answer() {
+    let h = std::env::temp_dir().join(format!("still-nest-{}", std::process::id())); let c = h.join("chats"); std::fs::create_dir_all(&c).unwrap();
+    std::fs::write(c.join("openrappter-2026-12-08.json"), serde_json::json!({"turns":[
+        {"role":"user","content":"How tall is Mount Everest?","timestamp":"2026-12-08T10:00:00Z"},
+        {"role":"assistant","content":"I can't think right now, and I haven't answered this before. Ask me again in a little while and I'll think it through.","timestamp":"2026-12-08T10:00:00Z"}]}).to_string()).unwrap();
+    let a = answer_without_engine(&h, "How tall is Mount Everest?", ("2:14 PM", "Tuesday, December 8"), None);
+    assert_eq!(a.matches("I can't think right now").count(), 1, "{a}");
+}

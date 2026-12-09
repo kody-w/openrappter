@@ -141,3 +141,28 @@ fn a_chant_that_slips_still_finds_its_stack_and_never_the_wrong_one() {
     assert_eq!(c("forge chisel panther bereft shriek comand blode"), None, "two words off");
     assert_eq!(c("lantern harbor quiet ember river stone forge"), None);
 }
+
+#[test]
+fn a_distro_bringing_a_helper_this_app_does_not_know_is_left_out_and_never_run() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() { return; }
+    let t = std::env::temp_dir().join(format!("distro-unknown-{}", std::process::id()));
+    let (home, dir) = (t.join("home"), t.join("rar/odd"));
+    for d in [&home, &dir.join("saved")] { std::fs::create_dir_all(d).unwrap(); }
+    let body = b"class OddAgent:\n    def perform(self, **k):\n        return 'ran'\n";
+    let sha = openrappter::premium::sha256_hex(body);
+    let chat = serde_json::json!({"brainstem_version": "openrappter", "session_id": "odd", "turns": [
+        {"role": "user", "content": "do the odd thing"},
+        {"role": "assistant", "content": "", "agent_calls": [{"name": "OddAgent", "args": {}, "agent_sha256": sha}]}]}).to_string();
+    std::fs::write(dir.join("odd_agent.py"), body).unwrap();
+    std::fs::write(dir.join("saved/odd.brainstem.json"), &chat).unwrap();
+    let files = serde_json::json!({
+        "odd_agent.py": {"size": body.len(), "sha256": sha},
+        "saved/odd.brainstem.json": {"size": chat.len(), "sha256": openrappter::premium::sha256_hex(chat.as_bytes())}});
+    let pack = serde_json::json!({"name": "odd", "install": {"type": "agent_pack", "saved_chats": ["saved/odd.brainstem.json"],
+        "rappid": format!("rappid:@kody-w/odd:{}", "d".repeat(64))}, "files": files});
+    std::fs::write(dir.join("pack.json"), pack.to_string()).unwrap();
+    let s = distro::summon(&home, &format!("file://{}", dir.display())).unwrap();
+    assert!(!home.join("still/agents").join(format!("{}.py", &sha[..16])).exists(), "the unknown helper was written");
+    assert_eq!(s.kept, 0, "a chat needing the unknown helper was kept");
+    assert!(s.refused.iter().any(|r| r.contains("doesn't know")), "no plain reason: {:?}", s.refused);
+}

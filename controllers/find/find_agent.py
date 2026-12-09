@@ -1,7 +1,7 @@
 """Find: finds every assistant, tool and account on this computer, takes each one in as a controller, and tells every
 assistant it found about your controllers, so a job learned once works in all of them. It reads no secrets: it only
 checks that a sign-in exists. It writes into another app's folder only with the person's yes. Standard library only."""
-import importlib.util, json, os, shutil, subprocess, sys, urllib.request
+import glob, importlib.util, json, os, re, shutil, subprocess, sys, urllib.request
 try:
     from agents.basic_agent import BasicAgent
 except ImportError:
@@ -103,6 +103,39 @@ def register(found):
     if any(f["controller"] == "copilot" for f in found): done.append("Copilot")   # this app's own mind: the shelf is already one of its tools
     return done
 
+def signed_in():
+    """Sign-ins already on this computer, by name only. Looks at each tool's own folder; never reads out or copies a token."""
+    out = []
+    try:   # GitHub CLI: hosts.yml names the user next to its token; only the user line is read
+        for l in open(H(".config", "gh", "hosts.yml"), encoding="utf-8"):
+            m = re.match(r"\s*user:\s*(\S+)", l)
+            if m: out.append({"tool": "github", "name": m.group(1), "own_folder": H(".config", "gh")})
+    except OSError: pass
+    for cfg in [H(".claude.json")] + sorted(glob.glob(H(".claude-*", ".claude.json"))):   # Claude Code: one settings folder per account
+        try:
+            e = (json.load(open(cfg, encoding="utf-8")).get("oauthAccount") or {}).get("emailAddress")
+            if e: out.append({"tool": "claude-code", "name": e, "own_folder": os.path.dirname(cfg) if cfg != H(".claude.json") else H(".claude")})
+        except (OSError, ValueError): pass
+    pool = H(".openrappter", "accounts")
+    for tool in sorted(os.listdir(pool)) if os.path.isdir(pool) else []:
+        for name in sorted(os.listdir(os.path.join(pool, tool))):
+            if not any(a["tool"] == tool and a["name"] == name for a in out):
+                out.append({"tool": tool, "name": name, "own_folder": os.path.join(pool, tool, name)})
+    return out
+
+def take_in_accounts(found):
+    """Each sign-in gets a folder in the account pool that points at the tool's own folder. No token is copied."""
+    made = []
+    for a in found:
+        safe = re.sub(r"[^A-Za-z0-9@._-]", "-", a["name"])
+        d = H(".openrappter", "accounts", a["tool"], safe)
+        if os.path.isfile(os.path.join(d, "account.json")): continue
+        os.makedirs(d, exist_ok=True)
+        json.dump({"tool": a["tool"], "name": a["name"], "own_folder": a["own_folder"], "limit_feed": None},
+                  open(os.path.join(d, "account.json"), "w", encoding="utf-8"), indent=1)
+        made.append("%s/%s" % (a["tool"], safe))
+    return made
+
 class FindAgent(BasicAgent):
     def __init__(self):
         self.name = "find"
@@ -111,7 +144,7 @@ class FindAgent(BasicAgent):
                            "scan lists them; take_in makes each one a controller; register tells each assistant about your "
                            "controllers after the person says yes, so a job learned once works in all of them.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["scan", "take_in", "register"]},
+                "action": {"type": "string", "enum": ["scan", "accounts", "take_in", "register"]},
                 "yes": {"type": "string", "description": "register: the person's own 'yes'. Never fill this in for them."}}, "required": []}}
         super().__init__(name=self.name, metadata=self.metadata)
 
@@ -121,6 +154,13 @@ class FindAgent(BasicAgent):
             if not helpers: line = "I found no assistants on this computer yet."
             else: line = "I found %d assistants here: %s." % (len(helpers), ", ".join(helpers[:-1]) + (" and " if len(helpers) > 1 else "") + helpers[-1])
             return {"ok": True, "found": found, "line": line}
+        if action == "accounts":
+            acc = signed_in(); made = take_in_accounts(acc)
+            names = ["%s (%s)" % (a["name"], a["tool"]) for a in acc]
+            line = ("I found %d sign-ins already here: %s. You do not need to sign in again." % (len(acc), ", ".join(names[:4])) if acc
+                    else "I found no sign-ins here yet. You can sign in with GitHub when you want more help.")
+            return {"ok": True, "accounts": [{k: a[k] for k in ("tool", "name")} for a in acc], "added": made,
+                    "needs_sign_in": not acc, "line": line}
         if action == "take_in":
             made = take_in(found)
             return {"ok": True, "made": made, "line": "I made %d new controllers from what I found." % len(made) if made else "Everything I found is a controller already."}

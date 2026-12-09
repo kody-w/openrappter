@@ -62,6 +62,54 @@ def ask_on_device(text):
 
 ASK = {"copilot": ask_copilot, "claude": ask_claude, "on-device": ask_on_device}
 
+# ---- the device layout (like Docker: throwaway container, lasting volume; like browser/AWS profiles: one folder per account) ----
+# ~/.openrappter/accounts/<tool>/<name>/   one sign-in home each, with account.json (tool, name, limit feed); never a token elsewhere
+# ~/.openrappter/companions/<name>/        chat.jsonl (every turn, which account answered), companion.json; it never moves
+# ~/.openrappter/minds/                    throwaway: which mind answers for which account right now; deleting it loses nothing
+def _oh(*p): return os.path.join(os.path.expanduser("~"), ".openrappter", *p)
+
+def pool():
+    """Every account folder on this device: tool, name, folder. Read from account.json; never a token."""
+    out = []; root = _oh("accounts")
+    for tool in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        for name in sorted(os.listdir(os.path.join(root, tool))) if os.path.isdir(os.path.join(root, tool)) else []:
+            d = os.path.join(root, tool, name)
+            try: a = json.load(open(os.path.join(d, "account.json"), encoding="utf-8"))
+            except (OSError, ValueError): a = {}
+            out.append({"id": "%s/%s" % (tool, name), "tool": tool, "name": name, "folder": d, "mind_url": a.get("mind_url"),
+                        "used_up": bool(a.get("used_up"))})
+    return out
+
+def _companion(c):
+    d = _oh("companions", c or "default"); os.makedirs(d, exist_ok=True); return d
+
+def _comp_state(c):
+    try: return json.load(open(os.path.join(_companion(c), "companion.json"), encoding="utf-8"))
+    except (OSError, ValueError): return {}
+
+def _turns(c):
+    try: return [json.loads(l) for l in open(os.path.join(_companion(c), "chat.jsonl"), encoding="utf-8") if l.strip()]
+    except OSError: return []
+
+def _keep_turn(c, role, text, account=None):
+    with open(os.path.join(_companion(c), "chat.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"role": role, "text": text, "account": account, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}) + "\n")
+
+def _mind_for(acct):
+    """A mind for this account: its own address if it names one, else the one minds/ says is running for it."""
+    if acct.get("mind_url"): return acct["mind_url"].rstrip("/")
+    try:
+        m = json.load(open(_oh("minds", acct["id"].replace("/", "-") + ".json"), encoding="utf-8"))
+        urllib.request.urlopen(m["url"] + "/health", timeout=3); return m["url"]
+    except Exception: return None
+
+def ask_account(acct, text, history):
+    m = _mind_for(acct)
+    if not m: return None
+    body = {"user_input": text, "conversation_history": history}
+    req = urllib.request.Request(m + "/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=300)).get("response")
+
 class SwitchAgent(BasicAgent):
     def __init__(self):
         self.name = "switch"
@@ -70,7 +118,9 @@ class SwitchAgent(BasicAgent):
                            "setup and check set up the helper on this computer (Ollama) after the person says yes; ask sends an ask and falls back "
                            "to the helper on this computer when the free monthly help runs out.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["which", "pick", "check", "setup", "ask", "stop", "remove"]},
+                "action": {"type": "string", "enum": ["which", "pick", "check", "setup", "ask", "accounts", "swap", "stop", "remove"]},
+                "account": {"type": "string", "description": "ask, swap: an account from 'accounts', like copilot/me."},
+                "companion": {"type": "string", "description": "ask, swap: which companion is talking (its own chat and record)."},
                 "assistant": {"type": "string", "enum": list(NAMES)},
                 "copilot_helper": {"type": "string", "description": "pick: one of Copilot's own helpers (paid plans only)."},
                 "text": {"type": "string", "description": "ask: the ask."},
@@ -96,6 +146,38 @@ class SwitchAgent(BasicAgent):
             return {"ok": True, "assistant": assistant, "line": "%s answers you from now on." % NAMES[assistant].capitalize()}
         if action in ("check", "setup", "stop", "remove"):
             return od.perform({"setup": "start"}.get(action, action), yes=yes, **kw)
+        if action == "swap":
+            ids = [a["id"] for a in pool()]
+            if assistant and not kw.get("account"): kw["account"] = assistant
+            if kw.get("account") not in ids: return {"ok": False, "line": "I do not know that account. Ask me to list your accounts."}
+            c = kw.get("companion") or "default"; st = _comp_state(c); st["account"] = kw["account"]
+            json.dump(st, open(os.path.join(_companion(c), "companion.json"), "w"), indent=1)
+            return {"ok": True, "account": kw["account"], "line": "I switched to your other account so I can keep going."}
+        if action == "accounts":
+            p = pool(); return {"ok": True, "accounts": [{k: a[k] for k in ("id", "tool", "name")} for a in p],
+                                "line": "You have %d accounts here." % len(p) if p else "No accounts are here yet."}
+        if action == "ask" and (pool() or kw.get("companion")):
+            c = kw.get("companion") or "default"; p = pool(); st = _comp_state(c)
+            want = kw.get("account") or st.get("account")
+            order = [a for a in p if a["id"] == want] + [a for a in p if a["id"] != want and not a["used_up"]]
+            hist = [{"role": t["role"], "content": t["text"]} for t in _turns(c)][-40:]
+            _keep_turn(c, "user", text)
+            for a in order:
+                try: ans = ask_account(a, text, hist)
+                except Exception: ans = None
+                if ans and not any(w in ans.lower() for w in OUT_WORDS):
+                    moved = bool(want) and a["id"] != want
+                    if a["id"] != st.get("account"):
+                        st["account"] = a["id"]; json.dump(st, open(os.path.join(_companion(c), "companion.json"), "w"), indent=1)
+                    _keep_turn(c, "assistant", ans, a["id"])
+                    return {"ok": True, "answered_by": a["id"], "answer": ans,
+                            "line": ("I switched to your other account so I can keep going. " if moved else "") + ans}
+            try: ans = ask_on_device(text)
+            except Exception: ans = None
+            if ans:
+                _keep_turn(c, "assistant", ans, "on-device")
+                return {"ok": True, "answered_by": "on-device", "answer": ans, "line": "Your accounts have no free help left, so the helper on this computer answered. " + ans}
+            return {"ok": False, "answered_by": None, "line": "Your accounts have no free help left, and no helper is on this computer. I can still tell the time and keep notes."}
         if action == "ask":
             first = chosen(); order = [first] + [x for x in ("on-device",) if x != first]
             used, plan = _usage() if first == "copilot" else (None, "")

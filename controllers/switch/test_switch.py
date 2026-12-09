@@ -26,6 +26,31 @@ r = keep(a.perform("ask", text="hi"))
 res["6 a limit reply also falls back, and the line says why truthfully"] = r["answered_by"] == "on-device" and "did not answer" in r["line"]
 r = keep(a.perform("pick", assistant="on-device"))
 res["7 pick sticks"] = r["ok"] and a.perform("which")["assistant"] == "on-device"
+import http.server, threading
+class Mind(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers["Content-Length"]))); self.server.got.append(b)
+        out = json.dumps({"response": "Sorry, you have exceeded your quota." if self.server.out else "from " + self.server.tag}).encode()
+        self.send_response(200); self.end_headers(); self.wfile.write(out)
+def mind(tag, out=False):
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Mind); s.tag, s.got, s.out = tag, [], out
+    threading.Thread(target=s.serve_forever, daemon=True).start(); return s
+A, B = mind("a"), mind("b")
+for n, srv in (("a", A), ("b", B)):
+    d = os.path.join(home, ".openrappter", "accounts", "copilot", n); os.makedirs(d)
+    json.dump({"tool": "copilot", "name": n, "mind_url": "http://127.0.0.1:%d" % srv.server_address[1]}, open(os.path.join(d, "account.json"), "w"))
+r = a.perform("ask", text="one", companion="me", account="copilot/a")
+res["9 an account in the pool answers and the turn is kept"] = r["answered_by"] == "copilot/a"
+A.out = True; r = keep(a.perform("ask", text="two", companion="me"))
+res["10 used up: it moves to the next account with no lost turn and says so"] = r["answered_by"] == "copilot/b" and r["line"].startswith("I switched to your other account") and "one" in json.dumps(B.got[-1])
+B.out = True; m.ask_on_device = lambda t: "from this computer"
+r = keep(a.perform("ask", text="three", companion="me"))
+res["11 both used up: the helper on this computer answers"] = r["answered_by"] == "on-device"
+chat = open(os.path.join(home, ".openrappter", "companions", "me", "chat.jsonl")).read()
+res["12 the companion's chat names which account answered each turn"] = all(w in chat for w in ('"copilot/a"', '"copilot/b"', '"on-device"'))
+A.shutdown(); B.shutdown()
 bad = [l for l in lines if l and not erg.check(l)["ok"]]
 res["8 every line people read is plain"] = not bad and all(lines)
 n = sum(bool(v) for v in res.values()); print(json.dumps({"score": n, "of": len(res), "checks": res, "bad_lines": bad}, indent=1)); sys.exit(0 if n == len(res) else 1)

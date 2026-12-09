@@ -389,6 +389,12 @@ pub fn perch_origin(screen: (f64, f64, f64, f64), notch: Option<(f64, f64)>, bar
 
 
 /// The local time and date in plain words ("2:14 PM", "Tuesday, December 8"), with no calendar library.
+/// An answer with no model at all (still.rs), for when no Brainstem can be reached.
+pub fn offline_reply(message: &str, signed_in: bool) -> MindReply {
+    let t = crate::still::answer_as(&crate::needs::home().join(".openrappter"), message, clock_words(), signed_in);
+    MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }
+}
+
 fn clock_words() -> (&'static str, &'static str) {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let off = crate::record::offset();

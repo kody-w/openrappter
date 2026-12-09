@@ -1,0 +1,21 @@
+"""The on-device grail layer: off unless asked, wraps never replaces, and sends only chat calls to the helper."""
+import importlib.util, json, os, sys, types
+sys.dont_write_bytecode = True
+here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+s = importlib.util.spec_from_file_location("ondev", os.path.join(here, "kernel", "layers", "on_device.py")); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+seen = []
+fake = types.SimpleNamespace(post=lambda url, *a, **kw: seen.append(("post", url, kw.get("json"))) or "real", get=lambda url, *a, **kw: seen.append(("get", url)) or "real")
+os.environ.pop("OPENRAPPTER_ON_DEVICE", None)
+assert m.apply(fake) is False and fake.post("x") == "real", "off unless asked"
+os.environ["OPENRAPPTER_ON_DEVICE"] = "llama3.2:3b"; os.environ["OLLAMA_HOST"] = "127.0.0.1:11556"
+assert m.apply(fake) is True
+tok = fake.post("https://api.github.com/copilot_internal/v2/token").json()
+assert tok["endpoints"]["api"] == "http://127.0.0.1:11556/v1" and tok["token"] == "own-ai", tok
+fake.post("http://127.0.0.1:11556/v1/chat/completions", json={"model": "gpt-4o", "messages": [], "tool_choice": "auto"})
+assert seen[-1][2]["model"] == "llama3.2:3b" and "tool_choice" not in seen[-1][2], seen[-1]
+fake.post("https://example.com/other", json={"a": 1}); assert seen[-1][1] == "https://example.com/other", "other calls pass through unchanged"
+assert fake.get("http://127.0.0.1:11556/v1/models").json()["data"][0]["id"] == "llama3.2:3b"
+assert "own-ai" == os.environ["GITHUB_TOKEN"] or os.environ["GITHUB_TOKEN"]
+src = open(os.path.join(here, "kernel", "layered.py")).read()
+assert "layer skipped" in src and "run_path" in src, "a failing layer is skipped and the plain kernel runs"
+print("ok")

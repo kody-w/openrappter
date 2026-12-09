@@ -26,3 +26,10 @@ fn the_repo_ships_a_windows_launcher_and_windows_uses_it() {
     let prog = c.get_program().to_string_lossy().to_string();
     if cfg!(windows) { assert_eq!(prog, "powershell"); } else { assert_eq!(prog, "/bin/sh"); }
 }
+
+#[test]
+fn the_on_device_grail_layer_wraps_and_never_replaces() {
+    let t = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/grail_layer_test.py");
+    let out = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).arg(t).env_remove("OPENRAPPTER_ON_DEVICE").output().expect("python");
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}

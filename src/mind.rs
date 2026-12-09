@@ -490,6 +490,17 @@ pub fn app_kernel_dir() -> Option<PathBuf> {
 /// The one tool a new creature's mind gets beyond the kernel's own and the Shelf: the controller shelf.
 pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include_str!("../agents/controller_shelf_agent.py"));
 
+/// The standard home for this computer's controllers: `<openrappter home>/controllers` with its `registry.json`,
+/// the one list of every controller by name. Made on first start when missing; what is there is never touched.
+pub fn controllers_home(openrappter_home: &Path) -> bool {
+    let dir = openrappter_home.join("controllers"); let reg = dir.join("registry.json");
+    if reg.is_file() { return true; }
+    let _ = fs::create_dir_all(&dir);
+    let made = fs::OpenOptions::new().write(true).create_new(true).open(&reg)
+        .and_then(|mut f| f.write_all(b"{\n \"controllers\": {},\n \"schema\": \"rapp-controllers/1\"\n}\n"));
+    made.is_ok() || reg.is_file()
+}
+
 fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {
     // Its own log, never the caller's output: a started mind outlives a one-off ask and must not hold its terminal.
     let logs = kernel_home.join("logs"); let _ = fs::create_dir_all(&logs);

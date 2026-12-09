@@ -25,3 +25,4 @@ pass 5 · --say with no Brainstem answering now prints a plain line saying what 
 Judge: sealed judge.py (sha256 bc6a9b8838b7b669), N of 7, fresh HOME.
 pass 0 · baseline · 1 of 7 (the shelf would not load outside a Brainstem: no agents.basic_agent)
 pass 1 · ControllerShelf gains new / resolve / shape_check and registry.json in ~/.openrappter/controllers; loads outside a Brainstem; find takes text · 1 → 6 of 7 · tests/controller_shelf_test.py · kept
+pass 2 · first start (every run of the app, both Mac and Windows paths) makes ~/.openrappter/controllers/registry.json when missing; never overwrites · 6 → 7 of 7 · tests/controllers_home.rs (also runs the Python test) · kept

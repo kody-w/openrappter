@@ -221,6 +221,7 @@ def orient(lesson, past):
     o = {"they": "they %s (%s: %s)" % (they, lesson["label"], lesson["evidence"][0]["path"]),
          "we": ("we " + ours) if ours else "we do not do this yet", "judged": bool(t.get("judged"))}
     p = past.get(lesson["key"])
+    if p and p["fate"] == "parked" and p.get("stage") == "act": p = None   # parked only for want of a build: try again
     if p and p["fate"] in ("rejected", "already better", "kept", "parked"):
         return dict(o, gap="none: decided on %s (%s)" % (p["at"][:10], p["fate"]), stop="decided before", fate=None)
     if t.get("rule"): return dict(o, gap="none we want", stop=t["rule"], fate="rejected")
@@ -251,10 +252,15 @@ def sealed_ok(h):
 def gate(baselines, candidate):
     """Kept only when the score rises beyond the noise margin and nothing that passed in every baseline fails."""
     scores = [b["score"] for b in baselines]; margin = max(1, 2 * (max(scores) - min(scores)))
+    names = set(baselines[0]["checks"])
+    if any(set(b["checks"]) != names for b in baselines) or set(candidate["checks"]) != names:   # a run that skipped checks proves nothing
+        return {"keep": False, "margin": margin, "base": scores, "candidate": candidate["score"], "broke": ["a judge run skipped checks"],
+                "checks_ran": len(candidate["checks"]), "of": len(names)}
     always = set.intersection(*[{k for k, v in b["checks"].items() if v} for b in baselines])
     broke = sorted(k for k in always if not candidate["checks"].get(k))
     keep = candidate["score"] >= max(scores) + margin and not broke
-    return {"keep": keep, "margin": margin, "base": scores, "candidate": candidate["score"], "broke": broke}
+    return {"keep": keep, "margin": margin, "base": scores, "candidate": candidate["score"], "broke": broke,
+            "checks_ran": len(candidate["checks"]), "of": len(names)}
 
 def config(): return _load(home("study.json"), {})
 
@@ -264,10 +270,10 @@ def _judge(binary):
     if not j or not os.path.isfile(j): return None
     want = c.get("judge_sha256")
     if want and hashlib.sha256(open(j, "rb").read()).hexdigest() != want: return None
-    env = dict(os.environ); env.pop("OPENRAPPTER_MIND", None)
+    env = dict(os.environ, **c.get("judge_env", {})); env.pop("OPENRAPPTER_MIND", None)
     p = subprocess.run(["nice", "-n", "15", "python3", j, binary, c.get("signed", "-")], capture_output=True, text=True, timeout=3600, env=env)
     m = re.search(r"\{.*\}", p.stdout, re.S)
-    try: r = json.loads(m.group(0)); return {"score": r["score"], "of": r["of"], "checks": r["checks"]}
+    try: r = json.loads(m.group(0)); return {"score": r["score"], "of": r["of"], "checks": r["checks"], "ran": len(r["checks"])}
     except Exception: return None
 
 def _build(patch):
@@ -291,7 +297,47 @@ def _undo(t):
     if src and t: git("worktree", "remove", "--force", os.path.join(t, "src"), cwd=src)
     if t: shutil.rmtree(t, ignore_errors=True)
 
-def act_one(judge=None, build=None, undo=None):
+# ---------- the builder: the mind drafts the native build, through the app ----------
+ALLOWED = re.compile(r"^(tests/[a-z0-9_]+\.rs|controllers/(find|tidy|record|switch|teach)/[a-z0-9_]+\.py)$")
+def _ask_app(words):
+    c = config(); b = c.get("app")
+    if not b or not os.path.isfile(b): return ""
+    env = dict(os.environ); env.pop("OPENRAPPTER_MIND", None)
+    try: return subprocess.run(["nice", "-n", "15", b, "--say", words], capture_output=True, text=True, timeout=600, env=env).stdout
+    except Exception: return ""
+
+def draft(repo, lesson, hyp, patch, ask=None):
+    """One new file, OpenRappter's own code, written by the mind from the frozen hypothesis. New files only, in a
+    test folder or a built-in controller, never changing what is there. Made on its own branch; saved as the patch."""
+    if not config().get("builder"): return False
+    ask = ask or _ask_app
+    words = ("Write one new file for the OpenRappter app, in its own code, for this idea: %s. The plan: %s Rules: plain words, "
+             "local only, standard library only, copy no code from anyone. The file must be a Rust test under tests/ or a Python file in a "
+             "built-in controller folder (controllers/teach/ for example). Answer only with JSON like "
+             "{\"path\": \"tests/name.rs\", \"content\": \"...\"}." % (lesson["idea"], hyp.get("proposal", "")))
+    out = ask(words); m = re.search(r"\{.*\}", out or "", re.S)
+    try: f = json.loads(m.group(0))
+    except Exception: return False
+    path, body = str(f.get("path", "")), f.get("content")
+    src = config().get("src")
+    if not ALLOWED.match(path) or not isinstance(body, str) or not body.strip() or not src or os.path.exists(os.path.join(src, path)): return False
+    br = "study/%s-%s-%s" % (repo, lesson["key"], time.strftime("%Y%m%d%H%M"))
+    os.makedirs(home("scratch"), exist_ok=True); t = tempfile.mkdtemp(prefix="draft-", dir=home("scratch")); w = os.path.join(t, "src")
+    try:
+        if git("worktree", "add", "-b", br, w, "HEAD", cwd=src).returncode != 0: return False
+        os.makedirs(os.path.dirname(os.path.join(w, path)), exist_ok=True)
+        open(os.path.join(w, path), "w", encoding="utf-8").write(body)
+        git("add", path, cwd=w)
+        git("-c", "user.name=KodySI", "-c", "user.email=agents@rapterbox.invalid", "commit", "-qm", "Study draft: " + lesson["idea"], cwd=w)
+        d = git("diff", "HEAD~1", "HEAD", cwd=w).stdout
+        if not d.strip(): return False
+        open(patch, "w", encoding="utf-8").write(d)
+        frame("act", repo, step="drafted by the mind", lesson=lesson["key"], branch=br, file=path)
+        return True
+    finally:
+        git("worktree", "remove", "--force", w, cwd=src); shutil.rmtree(t, ignore_errors=True)
+
+def act_one(judge=None, build=None, undo=None, ask=None):
     """One step of tonight's act, small enough for one ask: a baseline run, or one lesson built and judged."""
     judge, build, undo = judge or _judge, build or _build, undo or _undo
     n = _load(home("night.json"), {})
@@ -305,11 +351,13 @@ def act_one(judge=None, build=None, undo=None):
             n["decided"] = [dict(x, done=True) for x in n["decided"]]; _save(home("night.json"), n)
             return {"ok": False, "state": "no_judge", "line": "I could not run the judge, so I kept nothing and parked it for you."}
         base.append(r); _save(home("night.json"), n)
+        frame("act", n["repo"], step="baseline", score=r["score"], checks_ran=len(r["checks"]), of=r.get("of", len(r["checks"])))
         return {"ok": True, "state": "baseline", "line": "I measured how I do today, run %d of 2." % len(base)}
     x = todo[0]; patch = os.path.join(home("lessons", n["repo"], x["key"]), "candidate.patch")
     h = _load(os.path.join(home("lessons", n["repo"], x["key"]), "hypothesis.json"), {})
     if not sealed_ok(h): verdict, why = "rejected", "its sealed check was changed after it was written"
-    elif not os.path.isfile(patch): verdict, why = "parked", "no native build was made for it yet"
+    elif not os.path.isfile(patch) and not draft(n["repo"], x, h, patch, ask=ask):
+        verdict, why = "parked", "no native build was made for it yet"
     else:
         binary, t = build(patch)
         if not binary: verdict, why = "rejected", "the native build did not build"; undo(t)

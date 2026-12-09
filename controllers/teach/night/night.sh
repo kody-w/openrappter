@@ -9,7 +9,7 @@ B=$R/enemy-src/target/release/openrappter; LOG=$HOME/.openrappter/study/night.lo
 mkdir -p "$(dirname "$LOG")"
 # A folder already in the home is never replaced by the app; bring the newest study part in from the source copy.
 T=$HOME/.openrappter/controllers/teach; S=$R/enemy-src/controllers/teach
-[ -d "$T" ] && cp "$S/study.py" "$S/teach_agent.py" "$T/"
+[ -d "$T" ] && cp "$S/study.py" "$S/teach_agent.py" "$S/enemies.json" "$T/"
 say() { echo "== $(date +%FT%T) $1" >> "$LOG"; nice -n 15 "$B" --say "$1" >> "$LOG" 2>&1; }
 say "study the next repo"
 for i in 1 2 3 4 5 6; do

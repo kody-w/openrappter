@@ -1,3 +1,6 @@
 [
- {"name": "ruflo", "url": "https://github.com/ruvnet/ruflo", "stars": 83784, "why": "a large agent-orchestration project for Claude Code: many ideas about memory, hooks, swarms and checks to weigh against ours"}
+ {"name": "ruflo", "url": "https://github.com/ruvnet/ruflo", "stars": 83784, "why": "a large agent-orchestration project for Claude Code: many ideas about memory, hooks, swarms and checks to weigh against ours"},
+ {"name": "openclaw", "url": "https://github.com/openclaw/openclaw", "stars": 395937, "why": "the most-starred personal AI assistant: the closest thing to what OpenRappter is for one person"},
+ {"name": "mem0", "url": "https://github.com/mem0ai/mem0", "stars": 70277, "why": "a memory layer for assistants: ideas for the notebook of what the creature remembers"},
+ {"name": "goose", "url": "https://github.com/aaif-goose/goose", "stars": 57488, "why": "a local, on-device agent with extensions: ideas for controllers and doing work on this computer"}
 ]

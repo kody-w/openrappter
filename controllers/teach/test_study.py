@@ -101,8 +101,8 @@ res["14 orient uses past fates: an idea decided before is not proposed again"] =
     and st.orient({"key": "swarm", "idea": "x", "label": "claim", "evidence": [{"path": "README.md"}]}, st.past_fates())["stop"] == "decided before"
 # act: the keep-or-undo gate, then one night with a fake judge and build
 base = [{"score": 20, "checks": {"a": True, "b": True}}, {"score": 21, "checks": {"a": True, "b": False}}]
-res["15 kept only past the noise margin, with nothing broken"] = st.gate(base, {"score": 24, "checks": {"a": True}})["keep"] \
-    and not st.gate(base, {"score": 22, "checks": {"a": True}})["keep"] and not st.gate(base, {"score": 30, "checks": {"a": False}})["keep"]
+res["15 kept only past the noise margin, with nothing broken"] = st.gate(base, {"score": 24, "checks": {"a": True, "b": False}})["keep"] \
+    and not st.gate(base, {"score": 22, "checks": {"a": True, "b": True}})["keep"] and not st.gate(base, {"score": 30, "checks": {"a": False, "b": True}})["keep"]
 st.gather = lambda root, files: many[:2]
 study("beta", heads=dict(heads, beta="zzz"))
 n = json.load(open(st.home("night.json")))
@@ -118,6 +118,21 @@ res["17 the morning line says it plainly"] = m["line"].startswith("Tonight I stu
 rec = os.path.join(home, ".openrappter", "controllers", "record"); os.makedirs(rec)
 st._fate("beta", {"key": "k", "idea": "i"}, "rejected", "act", "no gain")
 res["18 the record keeps the fate and the reason"] = json.loads(open(os.path.join(rec, "chain.jsonl")).readline())["why"] == "no gain"
+res["23 a judge run that skipped checks proves nothing"] = st.gate(base, {"score": 40, "checks": {"a": True}})["broke"] == ["a judge run skipped checks"] \
+    and st.gate(base, {"score": 40, "checks": {"a": True, "b": True}})["keep"]
+st.subprocess.run = real_run
+srcd = make_repo("ours", {"README.md": "ours\n"})
+json.dump({"builder": "app", "src": srcd}, open(st.home("study.json"), "w"))
+hy = {"proposal": "p"}; les = {"key": "hooks", "idea": "run small checks"}
+pp = os.path.join(home, "cand.patch")
+ok = st.draft("beta", les, hy, pp, ask=lambda w: 'Here: {"path": "tests/study_hooks.rs", "content": "#[test]\\nfn t() {}\\n"}')
+br = REAL(["git", "-C", srcd, "branch", "--list", "study/*"], capture_output=True, text=True).stdout
+res["24 the builder drafts one new file on its own branch, saved as the patch"] = ok and "tests/study_hooks.rs" in open(pp).read() and "study/beta-hooks-" in br \
+    and not os.path.exists(os.path.join(srcd, "tests", "study_hooks.rs"))
+res["25 the builder never writes outside a test or a built-in controller, and never changes a file"] = \
+    not st.draft("beta", les, hy, pp + "2", ask=lambda w: '{"path": "src/main.rs", "content": "x"}') \
+    and not st.draft("beta", les, hy, pp + "3", ask=lambda w: '{"path": "README.md", "content": "x"}') \
+    and not st.draft("beta", les, hy, pp + "4", ask=lambda w: '{"path": "tests/../src/x.rs", "content": "x"}')
 clones = [i for i, c in enumerate(calls) if c[0] == "git" and " clone " in c[1]]
 firsts = [i for i, c in enumerate(calls) if c[0] == "api" and "/git/trees/" in c[1]]
 res["19 the API-only first look happens before any copy"] = bool(clones) and firsts[0] < clones[0]

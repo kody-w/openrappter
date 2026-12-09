@@ -128,6 +128,11 @@ fn distro_cmd() -> bool {
             Ok(d) => println!("{}", d.display()), Err(e) => println!("Not shared: {e}") }
         return true;
     }
+    if let Some(i) = args.iter().position(|a| a == "--distro-key") {
+        let (Some(n), chats) = (args.get(i + 1), args.iter().skip(i + 2).map(String::as_str).collect::<Vec<_>>()) else { eprintln!("--distro-key <name> <saved chat>..."); return true };
+        match openrappter::distro::new_key(&openrappter::record::default_home(), "kody-w", n, &chats) { Ok(r) => println!("{r}"), Err(e) => println!("No key: {e}") }
+        return true;
+    }
     let Some(i) = args.iter().position(|a| a == "--summon-distro") else { return false };
     let Some(what) = args.get(i + 1) else { eprintln!("--summon-distro <name or address> [home]"); return true };
     let home = args.get(i + 2).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);

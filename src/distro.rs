@@ -15,6 +15,43 @@ pub fn strip(text: &str, home_dir: &str, user: &str) -> Option<String> {
     Some(t)
 }
 
+const NEUTRAL: &[&str] = &["home", "downloads", "desktop", "documents", "pictures", "music", "movies", "all", "yes", "no"];
+
+/// Turn a saved chat into the process alone: every example becomes a neutral stand-in (an everyday word, a small
+/// number, the shipped sample file, or nothing), and paths are taken out of the asks. Nothing the person typed
+/// crosses unless it is one of those everyday words.
+pub fn generic(v: &mut serde_json::Value) {
+    if let Some(m) = v.get_mut("manifest").and_then(|m| m.as_object_mut()) { m.remove("description"); }
+    for t in v["turns"].as_array_mut().into_iter().flatten() {
+        if t["role"] == "user" {
+            if let Some(c) = t["content"].as_str() {
+                let clean: Vec<&str> = c.split_whitespace().filter(|w| !w.contains('/') && !w.contains('~') && !w.contains('@')
+                    && !(w.chars().filter(|c| c.is_ascii_digit()).count() > 4)).collect();
+                t["content"] = serde_json::json!(clean.join(" "));
+            }
+        }
+        for c in t["agent_calls"].as_array_mut().into_iter().flatten() {
+            for (_, a) in c["args"].as_object_mut().into_iter().flatten() {
+                let Some(ex) = a.get("example").and_then(|e| e.as_str()).map(str::to_string) else { continue };
+                let small_number = !ex.is_empty() && ex.len() <= 4 && ex.chars().all(|c| c.is_ascii_digit());
+                let keep = small_number || NEUTRAL.contains(&ex.to_lowercase().as_str()) || ex.starts_with("samples/");
+                a["example"] = serde_json::json!(if keep { ex } else { String::new() });
+            }
+        }
+    }
+}
+
+fn class_in(body: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(body).lines().find_map(|l| l.strip_prefix("class ").and_then(|r| r.split(|c| c == '(' || c == ':').next())
+        .filter(|n| n.ends_with("Agent") && *n != "BasicAgent").map(|n| n.trim_end_matches("Agent").to_string()))
+}
+
+fn snake(s: &str) -> String {
+    let mut o = String::new();
+    for (i, c) in s.chars().enumerate() { if c.is_uppercase() && i > 0 { o.push('_'); } o.extend(c.to_lowercase()); }
+    o
+}
+
 fn free_fingerprints() -> Vec<String> {
     crate::still::shipped().iter().filter(|(f, _)| f.starts_with("agents/")).map(|(_, b)| crate::premium::sha256_hex(b.as_bytes())).collect()
 }
@@ -24,7 +61,6 @@ pub fn export(home: &Path, rappid: &str, name: &str, display: &str, purpose: &st
     let keyed = crate::rappid::folder(home, rappid).ok_or("that isn't a rappid")?;
     let dir = out.join(name);
     std::fs::create_dir_all(dir.join("saved")).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir.join("agents")).map_err(|e| e.to_string())?;
     let free = free_fingerprints();
     let home_dir = std::env::var("HOME").unwrap_or_default();
     let user = std::env::var("USER").unwrap_or_default();
@@ -37,20 +73,25 @@ pub fn export(home: &Path, rappid: &str, name: &str, display: &str, purpose: &st
         let raw = std::fs::read_to_string(f.path()).map_err(|e| e.to_string())?;
         let clean = strip(&raw, &home_dir, &user).ok_or(format!("{n} still has personal details in it, so it isn't shared"))?;
         let mut v: serde_json::Value = serde_json::from_str(&clean).map_err(|e| e.to_string())?;
-        if let Some(m) = v.get_mut("manifest").and_then(|m| m.as_object_mut()) { m.remove("description"); }   // the asks people typed
+        generic(&mut v);
         put(format!("saved/{n}"), serde_json::to_string_pretty(&v).unwrap().as_bytes());
         chats += 1;
     }
     if chats == 0 { return Err("this key has no saved chats".into()); }
+    let mut agent_names = vec![];
     for h in crate::rappid::named_agents(&keyed) {
         if !free.contains(&h) { return Err("one of its helpers is not free to share, so it stays on this Mac".into()); }
         let body = std::fs::read(home.join("still").join("agents").join(format!("{}.py", &h[..16]))).map_err(|_| "a helper it names is missing")?;
-        put(format!("agents/{}.py", &h[..16]), &body);
+        let file = format!("{}_agent.py", snake(&class_in(&body).unwrap_or_else(|| h[..16].to_string())));
+        put(file.clone(), &body);
+        agent_names.push(file);
     }
-    let readme = format!("# {display}\n\n{purpose}\n\nSaved chats for OpenRappter that work with no model: each one names exactly which helper runs at each step, and asks you only for the details. Summon it and OpenRappter checks every file and replays each chat before keeping it.\n");
+    let readme = format!("# {display}\n\n{purpose}\n\nThe helpers here are ordinary agent files: any Brainstem can drop them into agents/. The saved chats in saved/ name exactly which helper runs at each step (by fingerprint) and ask you only for the details, so OpenRappter can run them with no model. Summon it and OpenRappter checks every file and replays each chat before keeping it.\n");
     put("README.md".into(), readme.as_bytes());
+    let chats: Vec<String> = files.keys().filter(|k| k.starts_with("saved/")).cloned().collect();
     let pack = serde_json::json!({"schema": "rapp-rar-stack/1.2", "name": name, "display_name": display, "version": "0.1.0", "maturity": "staging",
-        "purpose": purpose, "install": {"type": "openrappter_saved_chats", "rappid": rappid, "choose": format!("openrappter --summon-distro {name}")}, "files": files});
+        "purpose": purpose, "install": {"type": "agent_pack", "agents": agent_names, "destination": "agents/", "saved_chats": chats, "rappid": rappid,
+        "one_liner": format!("openrappter --summon-distro {name}")}, "files": files});
     std::fs::write(dir.join("pack.json"), serde_json::to_string_pretty(&pack).unwrap() + "\n").map_err(|e| e.to_string())?;
     Ok(dir)
 }
@@ -61,6 +102,24 @@ fn fetch(base: &str, rel: &str) -> Option<Vec<u8>> {
     o.status.success().then_some(o.stdout)
 }
 
+/// Make (once) a lasting key for a distro: a child of this Mac's genesis rappid, holding copies of the named saved
+/// chats, with its identity recorded in rappid.json beside them. Asking again returns the same key.
+pub fn new_key(home: &Path, owner: &str, name: &str, chats: &[&str]) -> Result<String, String> {
+    let key = crate::rappid::device_key(home);
+    let genesis = crate::rappid::compose(owner, "openrappter", &crate::premium::sha256_hex(&[b"rapp-genesis\0".as_slice(), &key].concat()));
+    let r = crate::rappid::child(&genesis, &key, name);
+    let dir = crate::rappid::folder(home, &r).ok_or("bad name")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let _ = crate::still::engine(home, "");
+    for c in chats {
+        let from = home.join("still").join("saved").join(format!("{c}.brainstem.json"));
+        std::fs::copy(&from, dir.join(format!("{c}.brainstem.json"))).map_err(|_| format!("there is no saved chat called {c}"))?;
+    }
+    let rec = serde_json::json!({"schema": "rapp-rappid/3.0", "rappid": r, "parent_rappid": genesis, "name": name});
+    if !dir.join("rappid.json").exists() { std::fs::write(dir.join("rappid.json"), serde_json::to_string_pretty(&rec).unwrap()).map_err(|e| e.to_string())?; }
+    Ok(r)
+}
+
 #[derive(Debug)]
 pub struct Summoned { pub rappid: String, pub kept: usize, pub refused: Vec<String> }
 
@@ -68,7 +127,7 @@ pub struct Summoned { pub rappid: String, pub kept: usize, pub refused: Vec<Stri
 /// its fingerprint; each saved chat is kept only if replaying it here runs every step.
 pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
     let pack: serde_json::Value = serde_json::from_slice(&fetch(base, "pack.json").ok_or("couldn't reach it")?).map_err(|_| "that isn't a distro")?;
-    if pack["install"]["type"] != "openrappter_saved_chats" { return Err("that distro isn't saved chats for OpenRappter".into()); }
+    if pack["install"]["type"] != "agent_pack" || !pack["install"]["saved_chats"].is_array() { return Err("that distro has no saved chats for OpenRappter".into()); }
     let parent = pack["install"]["rappid"].as_str().ok_or("the distro has no rappid")?.to_string();
     crate::rappid::hash_of(&parent).ok_or("the distro's rappid isn't valid")?;
     let name = pack["name"].as_str().unwrap_or("distro");
@@ -83,7 +142,8 @@ pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
         if Some(crate::premium::sha256_hex(&body).as_str()) != meta["sha256"].as_str() { return Err(format!("{rel} doesn't match its fingerprint, so nothing was kept")); }
         got.push((rel.clone(), body));
     }
-    for (rel, body) in &got { if let Some(f) = rel.strip_prefix("agents/") { std::fs::write(agents.join(f), body).map_err(|e| e.to_string())?; } }
+    // Agent files are kept once, by fingerprint, whatever they are called on the shelf.
+    for (rel, body) in &got { if rel.ends_with(".py") { std::fs::write(agents.join(format!("{}.py", &crate::premium::sha256_hex(body)[..16])), body).map_err(|e| e.to_string())?; } }
     let mut s = Summoned { rappid: mine, kept: 0, refused: vec![] };
     let engine = home.join("still").join("engine.py");
     for (rel, body) in &got {

@@ -24,14 +24,40 @@ fn a_distro_summoned_on_a_second_home_keeps_only_what_replays_and_refuses_a_chan
     let k = key_with_space_check(&a);
     let dir = distro::export(&a, &k, "space-check", "Space check", "How much room is left.", &out).unwrap();
     let pack = std::fs::read_to_string(dir.join("pack.json")).unwrap();
-    assert!(pack.contains("openrappter_saved_chats") && !pack.contains("memory"));
+    assert!(pack.contains("\"agent_pack\"") && pack.contains("space_check_agent.py") && !pack.contains("memory"));
     let s = distro::summon(&b, &format!("file://{}", dir.display())).unwrap();
     assert_eq!((s.kept, s.refused.len()), (1, 0));
     assert_ne!(rappid::hash_of(&s.rappid), rappid::hash_of(&k), "the second home has its own key");
     assert!(openrappter::still::engine_for(&b, &s.rappid, "how much space do I have left").unwrap().contains("Which folder"));
     // A changed agent file on the shelf is refused before anything is kept.
-    let f = std::fs::read_dir(dir.join("agents")).unwrap().next().unwrap().unwrap().path();
+    let f = dir.join("space_check_agent.py");
     std::fs::write(&f, "print('changed')").unwrap();
     let c = t.join("third"); std::fs::create_dir_all(&c).unwrap();
     assert!(distro::summon(&c, &format!("file://{}", dir.display())).unwrap_err().contains("fingerprint"));
+}
+
+#[test]
+fn only_the_process_is_shared_never_what_the_person_typed() {
+    let mut v = serde_json::json!({"manifest": {"name": "Tidy", "description": "my taxes 2025 for Sam"}, "turns": [
+        {"role": "user", "content": "clean up ~/Documents/Sam-taxes.csv for acct 123456789"},
+        {"role": "assistant", "content": "", "agent_calls": [{"name": "X", "args": {
+            "folder": {"ask": "Which folder?", "example": "Downloads"},
+            "file": {"ask": "Which file?", "example": "/Users/sam/taxes.csv"},
+            "days": {"ask": "How many days?", "example": "30"},
+            "who": {"ask": "Whose?", "example": "Sam Smith"}}}]}]});
+    openrappter::distro::generic(&mut v);
+    let s = v.to_string();
+    for gone in ["Sam", "taxes", "123456789", "/Users", "description"] { assert!(!s.contains(gone), "{gone} crossed: {s}"); }
+    assert!(s.contains("\"Downloads\"") && s.contains("\"30\""), "everyday stand-ins stay: {s}");
+}
+
+#[test]
+fn a_distro_key_is_made_once_and_asking_again_gives_the_same_one() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() { return; }
+    let h = std::env::temp_dir().join(format!("distro-key-{}", std::process::id())); std::fs::create_dir_all(&h).unwrap();
+    let a = distro::new_key(&h, "kody-w", "space-check", &["space_check"]).unwrap();
+    assert_eq!(a, distro::new_key(&h, "kody-w", "space-check", &["space_check"]).unwrap());
+    assert!(a.starts_with("rappid:@kody-w/space-check:"));
+    assert!(std::fs::read_to_string(rappid::folder(&h, &a).unwrap().join("rappid.json")).unwrap().contains("parent_rappid"));
+    assert!(distro::new_key(&h, "kody-w", "x", &["nope"]).is_err());
 }

@@ -70,41 +70,44 @@ fn stamp() -> (String, String) {
     (date.clone(), format!("{date}T{:02}:{:02}:{:02}.{ms:03}Z", rest / 3600, rest % 3600 / 60, rest % 60))
 }
 
+/// The day stamp `save_turn` files under, for tests.
+pub fn stamp_for_tests() -> (String, String) { stamp() }
+
 /// Add one question and its answer to today's saved chat, in the same file and shape the Mac's saved chats use.
+/// One writer at a time, across threads and processes, through the shared lock beside the day's file. If the lock
+/// cannot be had, the talk waits in a side file and is added by the next writer: it is never written without the lock.
 pub fn save_turn(chats: &Path, session: Option<&str>, asked: &str, said: &str) {
     let (day, at) = stamp(); let _ = std::fs::create_dir_all(chats);
     let path = chats.join(format!("openrappter-{day}.json"));
-    // One writer at a time, across threads and processes: a lock file next to the day's file.
-    let _held = DayLock::take(path.with_extension("lock"));
+    let waiting = path.with_extension("wait");
+    let pair = json!([{"role": "user", "content": asked, "timestamp": at}, {"role": "assistant", "content": said, "timestamp": at}]);
+    let Ok(_held) = crate::file_lock::FileLock::take(&path.with_extension("lock"), Duration::from_secs(60)) else {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&waiting) { let _ = f.write_all(format!("{pair}\n").as_bytes()); }
+        return;
+    };
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Talks that waited earlier: moved aside first, so one added meanwhile starts a new side file.
+    let drained = path.with_extension(format!("wait-{}-{n}", std::process::id()));
+    let queued: Vec<Value> = if std::fs::rename(&waiting, &drained).is_ok() {
+        std::fs::read_to_string(&drained).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect()
+    } else { vec![] };
     let mut doc = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object)
         .unwrap_or_else(|| json!({"brainstem_version": "openrappter", "model": "brainstem", "session_id": session.unwrap_or(""), "turns": []}));
     if !doc["turns"].is_array() { doc["turns"] = json!([]); }
     let turns = doc["turns"].as_array_mut().unwrap();
-    turns.push(json!({"role": "user", "content": asked, "timestamp": at}));
-    turns.push(json!({"role": "assistant", "content": said, "timestamp": at}));
+    for p in queued.iter().chain(std::iter::once(&pair)) { if let Some(a) = p.as_array() { turns.extend(a.iter().cloned()); } }
     doc["exported_at"] = json!(at);
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let tmp = path.with_extension(format!("{}-{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    if std::fs::write(&tmp, serde_json::to_vec_pretty(&doc).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, &path); }
-}
-
-/// A lock file held while one writer changes a saved chat. Older than 10 s means its writer died: taken over.
-/// After 15 s of waiting the write goes ahead anyway, so a stuck lock never loses a talk for good.
-struct DayLock(Option<PathBuf>);
-impl DayLock {
-    fn take(lock: PathBuf) -> Self {
-        let start = std::time::Instant::now();
-        loop {
-            if std::fs::OpenOptions::new().write(true).create_new(true).open(&lock).is_ok() { return Self(Some(lock)); }
-            let stale = std::fs::metadata(&lock).and_then(|m| m.modified()).ok()
-                .and_then(|t| t.elapsed().ok()).map_or(false, |a| a > Duration::from_secs(10));
-            if stale { let _ = std::fs::remove_file(&lock); continue; }
-            if start.elapsed() > Duration::from_secs(15) { return Self(None); }
-            std::thread::sleep(Duration::from_millis(1));
-        }
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(&doc).unwrap_or_default()).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        let _ = std::fs::remove_file(&drained);
+    } else if let Ok(back) = std::fs::read(&drained) {
+        // Not saved: the waiting talks go back to the side file (appended, never over a newer one).
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&waiting) { if f.write_all(&back).is_ok() { let _ = std::fs::remove_file(&drained); } }
     }
 }
-impl Drop for DayLock { fn drop(&mut self) { if let Some(l) = &self.0 { let _ = std::fs::remove_file(l); } } }
 
 /// The creature's own work, on a thread of its own: errands one at a time, the night shift when it
 /// is on and due, and its mood (busy, proud) sent to the creature whenever it changes.

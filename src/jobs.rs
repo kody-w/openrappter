@@ -53,7 +53,10 @@ pub fn now() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(p) = path.parent() { std::fs::create_dir_all(p)?; }
-    let tmp = path.with_extension("tmp");
+    // A temp name of its own per write, so two writers never share one half-written file.
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
 }
@@ -68,8 +71,13 @@ impl JobBox {
     /// Queue a job and hand back its id.
     pub fn add(&self, words: &str, session: Option<String>) -> Job {
         let t = now();
+        let _ = std::fs::create_dir_all(&self.dir);
+        // The id is reserved by creating its file with create_new: only one caller can make it, others try the next.
         let mut id = format!("{}", (t * 1000.0) as u64);
-        while self.path(&id).exists() { id.push('a'); }
+        while std::fs::OpenOptions::new().write(true).create_new(true).open(self.path(&id)).is_err() {
+            if !self.dir.is_dir() { break; }
+            id.push('a');
+        }
         let job = Job { id, words: words.trim().into(), state: JobState::Queued, made: t, started: None, finished: None, line: String::new(), outputs: vec![], session, undone: false, kind: None, meta: Value::Null, turns: vec![] };
         self.save(&job);
         job
@@ -82,7 +90,26 @@ impl JobBox {
         v
     }
     /// The next errand for the Brainstem mind (a draft waits for a borrowed mind).
-    pub fn next_queued(&self) -> Option<Job> { self.all().into_iter().find(|j| j.state == JobState::Queued && j.line != WAITING && j.kind.as_deref() != Some("draft")) }
+    /// Claimed: it comes back already working, and no other caller (thread or process) gets it.
+    pub fn next_queued(&self) -> Option<Job> {
+        self.all().into_iter().filter(|j| j.state == JobState::Queued && j.line != WAITING && j.kind.as_deref() != Some("draft")).find_map(|j| self.claim(&j.id))
+    }
+    /// Move one queued job to working. Only the caller holding `<id>.claim` (made with create_new) reads and moves it,
+    /// so of two callers at once exactly one gets Some. A claim file left by a stopped creature is cleared after a minute.
+    pub fn claim(&self, id: &str) -> Option<Job> {
+        let lock = self.dir.join(format!("{id}.claim"));
+        if std::fs::OpenOptions::new().write(true).create_new(true).open(&lock).is_err() {
+            let old = std::fs::metadata(&lock).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs() > 60).unwrap_or(false);
+            if !old { return None; }
+            let _ = std::fs::remove_file(&lock);
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&lock).ok()?;
+        }
+        let got = self.get(id).filter(|j| j.state == JobState::Queued).map(|mut j| {
+            j.state = JobState::Working; j.started = Some(now()); j.line.clear(); self.save(&j); j
+        });
+        let _ = std::fs::remove_file(&lock);
+        got
+    }
     /// The oldest job waiting for a borrowed mind, or one it is in the middle of.
     pub fn waiting(&self) -> Option<Job> { self.all().into_iter().find(|j| j.state == JobState::Queued || (j.state == JobState::Working && !j.turns.is_empty())) }
     /// A job left "working" when the creature stopped goes back in the queue.
@@ -362,8 +389,9 @@ pub fn defs_of(files: &[PathBuf]) -> Vec<Value> {
 /// What `--next-job` prints: the oldest waiting job, the note, what was already called, and the agents on offer.
 pub fn next_for_mind(home: &Path) -> Option<Value> {
     let boxed = JobBox::new(home);
-    let mut job = boxed.waiting()?;
-    if job.state == JobState::Queued { job.state = JobState::Working; job.started = Some(now()); job.line.clear(); boxed.save(&job); }
+    // A queued job is claimed (only one caller gets it); one already working with turns is picked up again.
+    let job = boxed.all().into_iter().filter(|j| j.state == JobState::Queued || (j.state == JobState::Working && !j.turns.is_empty()))
+        .find_map(|j| if j.state == JobState::Queued { boxed.claim(&j.id) } else { Some(j) })?;
     let draft = job.kind.as_deref() == Some("draft");
     Some(serde_json::json!({
         "id": job.id, "kind": job.kind.clone().unwrap_or_else(|| "errand".into()),

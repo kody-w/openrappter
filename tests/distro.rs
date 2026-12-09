@@ -61,3 +61,13 @@ fn a_distro_key_is_made_once_and_asking_again_gives_the_same_one() {
     assert!(std::fs::read_to_string(rappid::folder(&h, &a).unwrap().join("rappid.json")).unwrap().contains("parent_rappid"));
     assert!(distro::new_key(&h, "kody-w", "x", &["nope"]).is_err());
 }
+
+#[test]
+fn a_chant_names_its_stack_whatever_the_case_and_commas() {
+    let reg = serde_json::json!({"stack_packs": [
+        {"name": "agent-team", "_incantation": "FORGE CHISEL PANTHER BEREFT SHRIEK COMMAND BLADE"},
+        {"name": "other", "_incantation": "FORGE FORGE PANTHER VALE GNU FLARE SMELT"}]});
+    assert_eq!(distro::chant_to_stack(&reg, "forge, chisel, panther, bereft, shriek, command, blade.").as_deref(), Some("agent-team"));
+    assert_eq!(distro::chant_to_stack(&reg, "forge chisel panther"), None, "seven words or nothing");
+    assert_eq!(distro::chant_to_stack(&reg, "forge chisel panther bereft shriek command sword"), None);
+}

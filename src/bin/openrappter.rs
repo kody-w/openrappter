@@ -136,7 +136,8 @@ fn distro_cmd() -> bool {
     let Some(i) = args.iter().position(|a| a == "--summon-distro") else { return false };
     let Some(what) = args.get(i + 1) else { eprintln!("--summon-distro <name or address> [home]"); return true };
     let home = args.get(i + 2).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
-    let base = if what.contains("://") { what.clone() } else { format!("https://raw.githubusercontent.com/kody-w/RAR/main/stacks/{what}") };
+    let reg = std::env::var("OPENRAPPTER_RAR").unwrap_or_else(|_| "https://kody-w.github.io/RAR".into());
+    let Some(base) = openrappter::distro::resolve(what, &reg) else { println!("Not summoned: I don't know that chant"); return true };
     match openrappter::distro::summon(&home, &base) {
         Ok(s) => println!("kept {} of {} saved chats as {}{}", s.kept, s.kept + s.refused.len(), s.rappid,
             if s.refused.is_empty() { String::new() } else { format!(" (refused: {})", s.refused.join(", ")) }),

@@ -159,3 +159,25 @@ pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
     let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "summon", &what));
     Ok(s)
 }
+
+/// The stack a spoken chant names, from RAR's registry (its `stack_packs`, each with a 7-word `_incantation`).
+/// Spelling, case and commas don't matter. Returns the stack's name.
+pub fn chant_to_stack(registry: &serde_json::Value, said: &str) -> Option<String> {
+    let norm = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+    let want = norm(said);
+    if want.len() != 7 { return None; }
+    registry["stack_packs"].as_array()?.iter().find(|e| e["_incantation"].as_str().map(norm).as_ref() == Some(&want))
+        .and_then(|e| e["name"].as_str()).map(str::to_string)
+}
+
+/// Where to summon from: an address as given, a stack name, or a 7-word chant looked up in RAR's registry.
+pub fn resolve(what: &str, registry_base: &str) -> Option<String> {
+    if what.contains("://") { return Some(what.to_string()); }
+    let raw = "https://raw.githubusercontent.com/kody-w/RAR/main";
+    if what.split_whitespace().count() > 1 || what.contains(',') {
+        let reg: serde_json::Value = serde_json::from_slice(&fetch(registry_base, "registry.json")?).ok()?;
+        let base = reg["raw_base"].as_str().unwrap_or(raw).to_string();
+        return chant_to_stack(&reg, what).map(|n| format!("{base}/stacks/{n}"));
+    }
+    Some(format!("{raw}/stacks/{what}"))
+}

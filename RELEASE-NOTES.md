@@ -1,3 +1,9 @@
+**OpenRappter 3.6.5.** Fewer wrong answers, and Windows works.
+
+- **It says "I don't know" instead of guessing.** Questions that only look like a saved chat ("how much battery do I have left") no longer get its answer.
+- **Everyday words.** "My downloads folder", "find large files in Downloads", "two weeks" and "a month" all work, and big files are listed biggest first with sizes.
+- **Windows.** Offline answers find Python however it was installed, and names with accents or symbols like ✓ work.
+
 **OpenRappter 3.6.4.** Many hands at once, and every word true.
 
 - **Nothing lost when many things talk at once.** Chats saved at the same moment keep every turn; an errand is only ever taken once; helper counts stay right when many start together.

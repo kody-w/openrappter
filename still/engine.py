@@ -107,7 +107,8 @@ def words(s):
 
 # Everyday words a person uses, mapped to the words store apps use about themselves.
 SAME = {"spreadsheet": "csv", "sheet": "csv", "excel": "csv", "rows": "csv", "journal": "thought", "diary": "thought",
-        "private": "secrets", "secret": "secrets", "password": "secrets", "passwords": "secrets"}
+        "private": "secrets", "secret": "secrets", "password": "secrets", "passwords": "secrets",
+        "drive": "disk", "gigabytes": "space", "tidy": "clean", "stuff": "files", "largest": "biggest"}
 
 
 def score(said, m, ws, path):

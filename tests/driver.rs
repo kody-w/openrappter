@@ -152,3 +152,137 @@ fn the_creature_shows_what_the_controllers_did() {
     println!("NOTE: {note}");
     assert!(note.contains("Your controllers right now"));
 }
+
+/// A mind that is up but not signed in. `device` = it can do the GitHub device sign-in; `pending` = the sign-in never finishes.
+struct Hungry { device: bool, pending: bool, signed: std::sync::atomic::AtomicBool }
+impl Hungry { fn new(device: bool, pending: bool) -> Self { Self { device, pending, signed: Default::default() } } }
+impl MindLink for Hungry {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> {
+        Ok(MindHealth::new(if self.signed.load(Ordering::Relaxed) { "ok" } else { "unauthenticated" }, "1", "pretend", 3))
+    }
+    fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        Ok(MindReply { text: format!("Offline answer: {message}"), senses: BTreeMap::new(), session_id: None, raw: String::new() })
+    }
+    fn start_login(&self) -> Result<LoginCode, CreatureFailure> {
+        if self.device { Ok(LoginCode::new("ABCD-1234", "https://github.com/login/device")) } else { Err(CreatureFailure::Unavailable) }
+    }
+    fn login_progress(&self) -> Result<LoginProgress, CreatureFailure> {
+        if !self.device { return Err(CreatureFailure::Unavailable); }
+        if self.pending { return Ok(LoginProgress { status: "pending".into(), error: None }); }
+        self.signed.store(true, Ordering::Relaxed);
+        Ok(LoginProgress { status: "success".into(), error: None })
+    }
+}
+fn hungry_creature(link: Hungry) -> Driver {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("drl-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
+    let creature = Driver::start(Arc::new(link), needs, d.join("chats"), Arc::new(|| {}));
+    until("the mind is found hungry", || creature.view().hungry);
+    creature
+}
+fn card_id(c: &Driver) -> String { c.view().need.map(|n| n.id).unwrap_or_default() }
+
+#[test]
+fn sign_in_shows_the_code_then_the_mind_is_ready() {
+    let creature = hungry_creature(Hungry::new(true, false));
+    creature.send(CreatureEvent::SignIn);
+    until("the code card shows the code", || creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
+    until("signed in and ready", || !creature.view().hungry && card_id(&creature) != "creature:signing-in");
+}
+
+#[test]
+fn sign_in_the_mind_cannot_do_clears_to_a_plain_how_to() {
+    let creature = hungry_creature(Hungry::new(false, false));
+    creature.send(CreatureEvent::SignIn);
+    until("the waiting card clears to a how-to", || { let v = creature.view();
+        v.need.map(|n| n.id != "creature:signing-in" && n.title.contains("sign in")).unwrap_or(false) });
+}
+
+#[test]
+fn an_ask_while_signing_in_gets_an_offline_answer() {
+    let creature = hungry_creature(Hungry::new(true, true));
+    creature.send(CreatureEvent::SignIn);
+    until("the code card shows", || creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "plan my week".into()));
+    until("an offline answer, not a refusal", || creature.view().line.contains("Offline answer: plan my week"));
+    assert!(!creature.view().line.contains("Finish signing in"));
+}
+
+/// Signed out at start, signed in elsewhere later: the first look says unauthenticated, every later look says ok.
+struct SignsInLater(AtomicUsize);
+impl MindLink for SignsInLater {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> {
+        if self.0.fetch_add(1, Ordering::SeqCst) == 0 { Ok(MindHealth::new("unauthenticated", "1", "pretend", 3)) } else { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
+    }
+    fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        Ok(MindReply { text: format!("You said: {message}"), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
+    }
+}
+fn hungry_card(v: &CreaturePresentation) -> bool { v.need.as_ref().map(|n| n.id == "creature:mind").unwrap_or(false) }
+fn scratch(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() % 1_000_000_000;
+    let d = std::env::temp_dir().join(format!("dr-{tag}-{n}")); let (needs, chats) = (d.join("needs"), d.join("chats")); std::fs::create_dir_all(&needs).unwrap(); (needs, chats)
+}
+
+#[test]
+fn signing_in_elsewhere_clears_the_hungry_card_after_an_ask() {
+    let (needs, chats) = scratch("hungry-ask");
+    let creature = Driver::start_with_recheck(Arc::new(SignsInLater(AtomicUsize::new(0))), needs, chats, Arc::new(|| {}), 3600.0);
+    until("the can't-think card shows", || hungry_card(&creature.view()));
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "hello there".into()));
+    until("the answer shows", || creature.view().line.contains("You said: hello there"));
+    until("the can't-think card goes away", || !hungry_card(&creature.view()) && !creature.view().hungry);
+}
+
+#[test]
+fn signing_in_elsewhere_clears_the_hungry_card_with_no_ask() {
+    let (needs, chats) = scratch("hungry-wait");
+    let creature = Driver::start_with_recheck(Arc::new(SignsInLater(AtomicUsize::new(0))), needs, chats, Arc::new(|| {}), 0.3);
+    until("the can't-think card shows", || hungry_card(&creature.view()));
+    until("the can't-think card goes away by itself", || !hungry_card(&creature.view()) && !creature.view().hungry);
+}
+
+/// A mind with no clock: it would guess "9:43 PM" and counts every time it is asked.
+struct Guesser(Arc<AtomicUsize>);
+impl MindLink for Guesser {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
+    fn chat(&self, _: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(MindReply { text: "It's 9:43 PM.".into(), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
+    }
+}
+
+#[test]
+fn the_time_comes_from_the_clock_even_with_a_mind() {
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() % 1_000_000_000;
+    let d = std::env::temp_dir().join(format!("dr-clock-{n}")); let (needs, chats) = (d.join("needs"), d.join("chats")); std::fs::create_dir_all(&needs).unwrap();
+    let (calls, changes) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))); let c2 = changes.clone();
+    let creature = Driver::start(Arc::new(Guesser(calls.clone())), needs, chats, Arc::new(move || { c2.fetch_add(1, Ordering::Relaxed); }));
+    until("the mind is found", || changes.load(Ordering::Relaxed) >= 2 && creature.view().posture == Posture::Idle);
+    let before = clock_words().0.to_string();
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "what time is it?".into()));
+    until("the time shows", || creature.view().line.starts_with("It's "));
+    let after = clock_words().0.to_string();
+    let line = creature.view().line;
+    assert!(line == format!("It's {before}.") || line == format!("It's {after}."), "the device clock, not the guess: {line}");
+    assert!(!line.contains("9:43 PM") || before == "9:43 PM", "never the mind's guess");
+    assert_eq!(calls.load(Ordering::Relaxed), 0, "the mind is never asked the time");
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "what is the date today".into()));
+    until("the date shows", || creature.view().line.starts_with("Today is "));
+    assert_eq!(calls.load(Ordering::Relaxed), 0, "nor the date");
+    creature.send(CreatureEvent::Submit(TalkMode::Ask, "plan my week".into()));
+    until("the mind answers", || calls.load(Ordering::Relaxed) == 1);
+    until("its answer shows", || creature.view().line.contains("9:43 PM"));
+}
+
+#[test]
+fn the_clock_answers_only_whole_time_asks() {
+    let now = ("8:22 AM", "Wednesday, December 9");
+    assert_eq!(openrappter::still::clock("What time is it?", now).as_deref(), Some("It's 8:22 AM."));
+    assert_eq!(openrappter::still::clock("what's the date", now).as_deref(), Some("Today is Wednesday, December 9."));
+    assert_eq!(openrappter::still::clock("what time is the meeting", now), None);
+    assert_eq!(openrappter::still::clock("is today a good day to ship", now), None);
+    let home = std::env::temp_dir().join(format!("dr-clock-home-{}", std::process::id()));
+    assert!(matches!(openrappter::companion::before_ask(&home, "what time is it?\n\nAnswer in under 100 words."), openrappter::companion::Turn::Local(t) if t.starts_with("It's ")));
+    assert!(matches!(openrappter::companion::before_ask(&home, "plan my week"), openrappter::companion::Turn::Mind(_)));
+}

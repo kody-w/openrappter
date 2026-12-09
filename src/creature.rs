@@ -65,8 +65,12 @@ pub enum TalkMode { Ask, Dictate, Screen }
 pub enum CreatureFailure { Unavailable, Hungry, NoCopilot, ToolsMissing, NothingToRead }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CreatureLane { Lookup, Retry, Login, Turn, Notice, Other }
+/// How long a sign-in may wait before its card is cleared, in seconds.
+pub const LOGIN_LIMIT_SECONDS: f64 = 600.0;
+/// Said when this mind cannot give out a sign-in code.
+pub const SIGN_IN_HOW_TO: &str = "I can't get a sign-in code here. To sign in, open your Brainstem's page, choose Sign in with GitHub, then come back. Choose Sign me in to try again; I'll still answer what I can until then.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CreatureWake { Rest(i64), Poll(i64), Retry(i64), Notice(i64) }
+pub enum CreatureWake { Rest(i64), Poll(i64), Retry(i64), Notice(i64), GiveUp(i64) }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HearingPermission { Allowed, Microphone, Speech }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +134,7 @@ impl CreatureEffect {
             StartLogin(_) | PollLogin(_) | ConfirmLogin(_) => CreatureLane::Login,
             Authorize(_) | StartEars(_) | StopEars(_) | Chat(..) | ReadScreen(..) | Dictate(..) | Speak(..) => CreatureLane::Turn,
             Wait(_, CreatureWake::Rest(_)) => CreatureLane::Turn,
-            Wait(_, CreatureWake::Poll(_)) => CreatureLane::Login,
+            Wait(_, CreatureWake::Poll(_)) | Wait(_, CreatureWake::GiveUp(_)) => CreatureLane::Login,
             Wait(_, CreatureWake::Retry(_)) => CreatureLane::Retry,
             Wait(_, CreatureWake::Notice(_)) => CreatureLane::Notice,
             _ => CreatureLane::Other,
@@ -179,6 +183,9 @@ use CreatureEffect as E;
 use MindState as M;
 use TurnStage as S;
 
+/// While signed out, the mind is looked at again this often (seconds), so signing in elsewhere is noticed.
+pub const RECHECK_EVERY: f64 = 60.0;
+
 const COPILOT_WORDS: &str = "This GitHub account has no Copilot. Enable Copilot for it, then choose Sign me in.";
 
 /// A value-only reducer. All waiting and device work is returned as effects, never performed here.
@@ -209,6 +216,8 @@ pub struct CreatureStateMachine {
     sleeping: bool,
     stopped: bool,
     mood: Option<(Mood, String)>,
+    recheck_every: f64,
+    rechecking: bool,
 }
 
 impl Default for CreatureStateMachine { fn default() -> Self { Self::new() } }
@@ -221,8 +230,12 @@ impl CreatureStateMachine {
             blocked: None, deferred_startup: None, quiet: true, sign_in_after_finding: false, reattach_before_login: false,
             login_setup_id: None, notice: None, notice_target: None, notice_id: 0, hidden_permissions: HashSet::new(),
             resume_startup_after_tools: false, has_draft: false, sleeping: false, stopped: false, mood: None,
+            recheck_every: RECHECK_EVERY, rechecking: false,
         }
     }
+
+    /// How often (seconds) a signed-out mind is looked at again.
+    pub fn set_recheck_every(&mut self, seconds: f64) { self.recheck_every = seconds.max(0.05); }
 
     /// True when this turn's ask was spoken (heard through the microphone), so its answer is spoken too.
     pub fn asked_by_voice(&self, id: i64) -> bool { self.turn.as_ref().is_some_and(|t| t.id == id && t.by_voice) }
@@ -267,10 +280,18 @@ impl CreatureStateMachine {
                 vec![]
             }
             Found(id, result) => {
-                if id != self.lookup_id || self.mind != M::Finding { return vec![]; }
+                let recheck = self.rechecking && matches!(self.mind, M::Hungry | M::NoCopilot);
+                if id != self.lookup_id || (self.mind != M::Finding && !recheck) { return vec![]; }
+                self.rechecking = false;
+                if recheck {
+                    // A quiet look while signed out: only a signed-in answer changes anything.
+                    if let Ok(health) = &result { if !health.is_hungry() { self.mind = M::Ready; return vec![]; } }
+                    return self.schedule_recheck();
+                }
                 match result {
                     Ok(health) => {
                         self.mind = if health.copilot == "no_access" { M::NoCopilot } else if health.is_hungry() { M::Hungry } else { M::Ready };
+                        if self.mind != M::Ready && !self.sign_in_after_finding { return self.schedule_recheck(); }
                         if self.blocked_is("creature:question-waiting") {
                             self.blocked = None;
                             if self.mind == M::Ready { self.notice = Some("I'm ready now. Please ask your question again.".into()); }
@@ -312,6 +333,8 @@ impl CreatureStateMachine {
                         vec![E::ShowCode(code), E::Wait(2.0, CreatureWake::Poll(id))]
                     }
                     Err(CreatureFailure::NoCopilot) => { self.mind = M::NoCopilot; self.fail_login(COPILOT_WORDS) }
+                    // This mind cannot hand out a code: say plainly how to sign in instead of waiting forever.
+                    Err(CreatureFailure::Unavailable) => self.fail_login(SIGN_IN_HOW_TO),
                     Err(_) => self.fail_login("I couldn't start the sign-in. Choose Sign me in to try again; if it keeps happening, choose Restart OpenRappter."),
                 }
             }
@@ -474,13 +497,16 @@ impl CreatureStateMachine {
                         self.history.push(row("assistant", &reply.text));
                         if self.history.len() > 20 { let extra = self.history.len() - 20; self.history.drain(..extra); }
                         if let Some(t) = self.turn.as_mut() { t.stage = S::Speaking; t.line = reply.text.clone(); }
-                        vec![E::Speak(id, if reply.voice().is_empty() { reply.text.clone() } else { reply.voice().to_string() })]
+                        let mut effects = vec![E::Speak(id, if reply.voice().is_empty() { reply.text.clone() } else { reply.voice().to_string() })];
+                        // An answer while signed out may come from the mind (signed in elsewhere) or without it: look again.
+                        if matches!(self.mind, M::Hungry | M::NoCopilot) && !self.rechecking { effects.extend(self.recheck_now()); }
+                        effects
                     }
                     Err(error) => {
                         self.turn = None; self.quiet = false;
                         match error {
-                            CreatureFailure::NoCopilot => { self.mind = M::NoCopilot; self.blocked = None; }
-                            CreatureFailure::Hungry => { self.mind = M::Hungry; self.blocked = None; }
+                            CreatureFailure::NoCopilot => { self.mind = M::NoCopilot; self.blocked = None; return self.schedule_recheck(); }
+                            CreatureFailure::Hungry => { self.mind = M::Hungry; self.blocked = None; return self.schedule_recheck(); }
                             // No card: with no mind it answers without one (still.rs), and keeps looking quietly.
                             _ => self.blocked = None,
                         }
@@ -501,6 +527,13 @@ impl CreatureStateMachine {
                 vec![]
             }
             Wake(CreatureWake::Poll(id)) => if self.login_is(id) { vec![E::PollLogin(id)] } else { vec![] },
+            // Ten minutes after Sign me in, the waiting card goes, whatever happened.
+            Wake(CreatureWake::GiveUp(id)) => if self.login_is(id) { self.fail_login("I stopped waiting. Choose Sign me in to try again.") } else { vec![] },
+            Wake(CreatureWake::Retry(id)) if matches!(self.mind, M::Hungry | M::NoCopilot) => {
+                if self.lookup_id != id || self.rechecking { return vec![]; }
+                if self.turn.is_some() || self.login.is_some() || self.login_setup_id.is_some() { return self.schedule_recheck(); }
+                self.recheck_now()
+            }
             Wake(CreatureWake::Retry(id)) => {
                 if self.lookup_id != id || self.mind != M::Missing { return vec![]; }
                 if self.turn.is_some() || self.login.is_some() || self.blocked.is_some()
@@ -640,7 +673,20 @@ impl CreatureStateMachine {
         queued
     }
 
+    /// Signed out: look at the mind again later. A fresh id makes any older wait do nothing.
+    fn schedule_recheck(&mut self) -> Vec<CreatureEffect> {
+        self.lookup_id = self.next_id();
+        vec![E::Wait(self.recheck_every, CreatureWake::Retry(self.lookup_id))]
+    }
+
+    /// Signed out: look at the mind now, quietly, without leaving the hungry state or touching cards.
+    fn recheck_now(&mut self) -> Vec<CreatureEffect> {
+        self.lookup_id = self.next_id(); self.rechecking = true;
+        vec![E::FindMind(self.lookup_id)]
+    }
+
     fn begin_finding(&mut self) -> Vec<CreatureEffect> {
+        self.rechecking = false;
         let id = self.next_id();
         self.lookup_id = id; self.lookup_taking_time = false; self.mind = M::Finding; self.blocked = None; self.quiet = false; self.notice = None;
         self.turn = None; self.login = None;
@@ -652,7 +698,7 @@ impl CreatureStateMachine {
         let id = self.next_id();
         self.login = Some(Login { id, code: None, polls: 0, failures: 0, restarts: 0, confirming: false, hidden: false, question_waiting: false });
         self.blocked = None; self.notice = None;
-        vec![E::Cancel(CreatureLane::Login), E::RestoreClipboard, E::StartLogin(id)]
+        vec![E::Cancel(CreatureLane::Login), E::RestoreClipboard, E::StartLogin(id), E::Wait(LOGIN_LIMIT_SECONDS, CreatureWake::GiveUp(id))]
     }
 
     fn fail_login(&mut self, words: &str) -> Vec<CreatureEffect> {
@@ -710,7 +756,8 @@ impl CreatureStateMachine {
     fn ask(&mut self, id: i64, question: &str, screen: Option<&str>) -> Vec<CreatureEffect> {
         // No mind found yet (or still looking): ask anyway; the driver answers without a model until one is back.
         // Not signed in (and no sign-in under way): also ask; the driver answers offline, the sign-in card stays.
-        let offline = matches!(self.mind, M::Hungry | M::NoCopilot) && self.login.is_none();
+        // A sign-in under way does not stop the offline answer.
+        let offline = matches!(self.mind, M::Hungry | M::NoCopilot);
         if self.mind != M::Ready && !matches!(self.mind, M::Missing | M::Finding) && !offline {
             self.turn = None; self.quiet = false;
             if let Some(l) = self.login.as_mut() {

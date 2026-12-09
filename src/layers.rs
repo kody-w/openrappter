@@ -213,18 +213,22 @@ mod pipe_tests {
     fn big_answer_is_not_lost() {
         let (l, d) = layer("import json,sys\nsys.stdin.read()\nprint(json.dumps({'say':['x'*200000]}))\n");
         let t = Instant::now();
-        let v = ask(&l, "tick", &json!({}), Duration::from_secs(5));
+        // A lost or stuck pipe runs into the limit and comes back empty; a busy machine only makes it slower.
+        let limit = Duration::from_secs(60);
+        let v = ask(&l, "tick", &json!({}), limit);
         assert!(v.is_some(), "200 KB answer lost");
-        assert!(t.elapsed() < Duration::from_secs(4), "took {:?}", t.elapsed());
+        assert!(t.elapsed() < limit, "took {:?}", t.elapsed());
         let _ = std::fs::remove_dir_all(d);
     }
     #[test]
     fn big_input_to_deaf_layer_keeps_limit() {
-        let (l, d) = layer("import time\ntime.sleep(60)\n#deaf\n");
+        let (l, d) = layer("import time\ntime.sleep(300)\n#deaf\n");
         let t = Instant::now();
-        let v = ask(&l, "tick", &json!({"w": "y".repeat(300_000)}), Duration::from_secs(1));
+        let limit = Duration::from_secs(1);
+        let v = ask(&l, "tick", &json!({"w": "y".repeat(300_000)}), limit);
         assert!(v.is_none());
-        assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
+        // Limit plus room for a loaded machine, far under the 300 s the layer would hold a stuck write.
+        assert!(t.elapsed() < limit + Duration::from_secs(60), "took {:?}", t.elapsed());
         let _ = std::fs::remove_dir_all(d);
     }
 

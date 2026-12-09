@@ -245,9 +245,9 @@ extern "C" { fn getuid() -> u32; }
 /// doors, its Brainstem). Removes the start-at-sign-in entry on Windows and, where the system allows, this program.
 fn uninstall() -> bool {
     if !std::env::args().any(|a| a == "--uninstall") { return false; }
+    let dry = std::env::args().any(|a| a == "--dry");   // tests: no launchctl, no registry, and the program stays
     #[cfg(windows)]
-    { let _ = std::process::Command::new("reg").args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "OpenRappter", "/f"]).output(); }
-    let dry = std::env::args().any(|a| a == "--dry");   // tests: no launchctl, and the program stays
+    if !dry { let _ = std::process::Command::new("reg").args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "OpenRappter", "/f"]).output(); }
     #[cfg(not(windows))]
     {
         // Both start-at-sign-in entries: the app's own and its Brainstem's. Stop each, then remove its file.
@@ -304,7 +304,12 @@ fn say() -> bool {
     let home = openrappter::needs::home().join(".openrappter");
     let reply = match openrappter::companion::before_ask(&home, words) {
         openrappter::companion::Turn::Local(said) => Ok(openrappter::creature::MindReply { text: said.clone(), senses: Default::default(), session_id: None, raw: said }),
-        openrappter::companion::Turn::Mind(m) => minds.find().and_then(|_| minds.chat(&m, None, &[])),
+        // No Brainstem anywhere: answer with no model, as the app does (the time, the date, past answers), and a
+        // miss names the first step a new person takes: Sign me in.
+        openrappter::companion::Turn::Mind(m) => match minds.find() {
+            Err(openrappter::creature::CreatureFailure::Unavailable) => Ok(openrappter::driver::offline_reply(words, false)),
+            found => found.and_then(|_| minds.chat(&m, None, &[])),
+        },
     };
     match reply {
         Ok(r) => { log_line("talked to its Brainstem"); save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &r.text); println!("{}", r.text); }

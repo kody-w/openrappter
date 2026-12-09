@@ -168,8 +168,13 @@ fn needs_appear_without_mind_and_immediately_after_sign_in() {
 #[test]
 fn repeat_sign_in_restores_code_and_can_cancel() {
     let (mut state, id) = signing_in();
-    state.send(Ev::Submit(TalkMode::Ask, "Hello".into()));
-    assert!(state.presentation.line.contains(&code().code), "Hunger must not erase the active code");
+    // An ask while signing in goes out for an offline answer; the code card stays.
+    let asked = state.send(Ev::Submit(TalkMode::Ask, "Hello".into()));
+    let chat = asked.iter().find_map(|e| if let E::Chat(i, ..) = e { Some(*i) } else { None }).expect("asks still get an answer while signing in");
+    state.send(Ev::Replied(chat, Ok(MindReply { text: "Offline hello".into(), senses: Default::default(), session_id: None, raw: String::new() })));
+    assert!(state.presentation.line.contains("Offline hello"));
+    state.send(Ev::Spoken(chat)); state.send(Ev::Wake(W::Rest(chat))); state.send(Ev::DismissLine);
+    assert!(state.presentation.need.as_ref().map(|n| n.title.contains(&code().code)).unwrap_or(false), "Hunger must not erase the active code");
     assert_eq!(state.send(Ev::SignIn), vec![E::ShowCode(code())]);
     let card = state.presentation.need.clone().unwrap();
     let effects = state.send(Ev::Answer(card.clone(), card.opts.last().unwrap().clone()));
@@ -467,4 +472,16 @@ fn an_ask_before_signing_in_goes_to_the_offline_answers() {
     assert!(effects.iter().any(|e| matches!(e, E::Chat(_, m, ..) if m.starts_with("what is taking up space on my drive"))), "{effects:?}");
     assert!(!effects.iter().any(|e| matches!(e, E::Speak(_, w) if w.contains("hasn't been sent"))), "{effects:?}");
     assert!(!state.presentation.line.contains("hasn't been sent"));
+}
+
+#[test]
+fn a_sign_in_waits_at_most_ten_minutes() {
+    let mut state = ready_with(hungry());
+    let effects = state.send(Ev::SignIn);
+    let id = effect_id(&effects);
+    assert!(effects.contains(&E::Wait(LOGIN_LIMIT_SECONDS, W::GiveUp(id))), "a wall-clock limit starts with the sign-in");
+    assert!(LOGIN_LIMIT_SECONDS <= 600.0);
+    state.send(Ev::Wake(W::GiveUp(id)));
+    assert_ne!(need_id(&state), Some("creature:signing-in"), "the waiting card is cleared");
+    assert!(state.presentation.line.contains("Choose Sign me in"));
 }

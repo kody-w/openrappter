@@ -7,4 +7,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test
+      - name: first-run walkthrough (empty home, no Brainstem)
+        run: cargo test --release --test first_run
       - run: cargo test --all-features # PRIVATE

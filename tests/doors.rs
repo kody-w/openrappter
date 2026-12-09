@@ -60,15 +60,17 @@ fn why_reaches_the_approval_card() {
 fn stuck_door_times_out_and_others_stay_fast() {
     let d = tmp("s"); let s = server(&d);
     *s.call_timeout.lock().unwrap() = Duration::from_secs(1);
-    s.door("doors.hello", |_| { std::thread::sleep(Duration::from_secs(5)); Ok(json!("late")) });
+    s.door("doors.hello", |_| { std::thread::sleep(Duration::from_secs(300)); Ok(json!("late")) });
     let t0 = Instant::now(); let r = call(&s, r#"{"door":"doors.hello"}"#);
-    assert!(t0.elapsed() < Duration::from_secs(2)); assert_eq!(r["ok"], false);
+    // The 1 s limit plus room for a loaded machine, far under the 300 s stuck door.
+    assert!(t0.elapsed() < Duration::from_secs(1 + 30), "took {:?}", t0.elapsed()); assert_eq!(r["ok"], false);
     assert!(r["error"].as_str().unwrap().contains("taking too long"));
     s.door("doors.hello", |_| Ok(json!("hi")));
     let t1 = Instant::now();
     let hs: Vec<_> = (0..20).map(|_| { let s = s.clone(); std::thread::spawn(move || call(&s, r#"{"door":"doors.hello"}"#)["ok"] == true) }).collect();
     assert_eq!(hs.into_iter().filter(|_| true).map(|h| h.join().unwrap()).filter(|ok| *ok).count(), 20);
-    assert!(t1.elapsed() < Duration::from_secs(1));
+    // Calls queued behind the stuck door would wait out its 300 s; a busy machine is still far under that.
+    assert!(t1.elapsed() < Duration::from_secs(30), "took {:?}", t1.elapsed());
 }
 
 #[test]

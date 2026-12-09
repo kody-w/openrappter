@@ -206,7 +206,28 @@ pub fn intake(home: &Path, tool: &str, account: &str, text: &str, now: f64) -> T
     if hook.is_empty() || session.is_empty() { return Told::default() }
     let file = dir(home).join(format!("{}-{session}.json", safe(tool)));
     // One hook process per event, and helpers start together: only one may read and write a window's file at a time.
-    let _lock = Lock::take(&file);
+    // If the lock cannot be had, the message waits in a side file and the next writer counts it: never written without the lock.
+    let waiting = file.with_extension("wait");
+    let Ok(_lock) = crate::file_lock::FileLock::take(&file.with_extension("lock"), std::time::Duration::from_secs(60)) else {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&waiting) { let _ = f.write_all(format!("{}\n", v).as_bytes()); }
+        return Told::default();
+    };
+    let drained = file.with_extension(format!("wait-{}-{}", std::process::id(), UNIQUE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    if std::fs::rename(&waiting, &drained).is_ok() {
+        for line in std::fs::read_to_string(&drained).unwrap_or_default().lines() {
+            if let Ok(q) = serde_json::from_str::<Value>(line) { apply(home, tool, account, &file, &q, now); }
+        }
+        let _ = std::fs::remove_file(&drained);
+    }
+    apply(home, tool, account, &file, &v, now)
+}
+
+/// One message applied to its window's file, with the window's lock held.
+fn apply(home: &Path, tool: &str, account: &str, file: &Path, v: &Value, now: f64) -> Told {
+    let file = file.to_path_buf();
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
+    let hook = s("hook_event_name");
     let mut d: Doing = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     d.tool = tool.into(); d.account = account.into(); d.seen = now;
     let mut told = Told::default();
@@ -245,30 +266,6 @@ pub fn intake(home: &Path, tool: &str, account: &str, text: &str, now: f64) -> T
 
 static UNIQUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// A lock file beside a window's file, made only if absent, so separate processes take turns. Let go when dropped.
-/// One left by a process that died is cleared after ten seconds; after five seconds of waiting we go on without it.
-struct Lock(Option<PathBuf>);
-impl Lock {
-    fn take(file: &Path) -> Lock {
-        let p = file.with_extension("lock");
-        if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
-        let start = std::time::Instant::now();
-        loop {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
-                Ok(_) => return Lock(Some(p)),
-                // On Windows a lock being removed answers "access denied" for a moment: wait, as for one that exists.
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied) => {
-                    let old = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() >= 10);
-                    if old { let _ = std::fs::remove_file(&p); continue; }
-                    if start.elapsed().as_secs() >= 5 { return Lock(None); }
-                    std::thread::sleep(std::time::Duration::from_micros(300));
-                }
-                Err(_) => return Lock(None),
-            }
-        }
-    }
-}
-impl Drop for Lock { fn drop(&mut self) { if let Some(p) = &self.0 { let _ = std::fs::remove_file(p); } } }
 
 fn last_line(e: &str) -> String { e.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect() }
 

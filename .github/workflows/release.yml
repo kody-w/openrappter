@@ -11,6 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - name: first-run walkthrough (a red one stops the release)
+        run: cargo test --release --test first_run
       - run: |
           F=""; bins=openrappter
           cargo build --release --target aarch64-apple-darwin $F
@@ -28,6 +30,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: first-run walkthrough (a red one stops the release)
+        run: cargo test --release --test first_run
       - shell: bash
         run: |
           F=""; bins=openrappter.exe

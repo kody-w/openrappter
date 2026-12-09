@@ -112,13 +112,21 @@ pub fn answer_offline(home: &Path, asked: &str, now: (&str, &str), signed_in: bo
     offline(home, asked, now, None, signed_in)
 }
 
-fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>, signed_in: bool) -> String {
+/// The time or the date, from this device's clock, when that is the whole ask (whole words only). Always answered
+/// here, mind or no mind: a model has no clock and would refuse or guess.
+pub fn clock(asked: &str, now: (&str, &str)) -> Option<String> {
     let q = asked.to_lowercase();
     let w: Vec<&str> = q.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
     let whole = |asks: &[&str]| asks.iter().any(|a| w.join(" ") == *a);
-    if whole(&["what time is it", "what's the time", "whats the time", "what time is it now", "what's the time now", "time"]) { return format!("It's {}.", now.0); }
+    if whole(&["what time is it", "what's the time", "whats the time", "what time is it now", "what's the time now", "time"]) { return Some(format!("It's {}.", now.0)); }
     if whole(&["what's the date", "whats the date", "what's the date today", "whats the date today", "what is the date", "what is the date today",
-        "what day is it", "what day is it today", "what's today", "whats today", "what is today", "what's today's date", "whats todays date", "date", "today"]) { return format!("Today is {}.", now.1); }
+        "what day is it", "what day is it today", "what's today", "whats today", "what is today", "what's today's date", "whats todays date", "date", "today"]) { return Some(format!("Today is {}.", now.1)); }
+    None
+}
+
+fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>, signed_in: bool) -> String {
+    let q = asked.to_lowercase();
+    if let Some(t) = clock(asked, now) { return t; }
     // The person's own past asks, then the saved chats that ship with the app (so it survives the basics from day one).
     let mut past = crate::past::starter();
     past.extend(crate::past::read(&home.join("chats"), 60));

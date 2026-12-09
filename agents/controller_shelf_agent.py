@@ -3,9 +3,16 @@ already built Brainstem controller on this Mac (buy from the warehouse before
 building, simple is better). The controllers are never loaded into normal chats; this one tool finds one and runs it.
 Like Linux loadable modules: a small always-on core, the rest loaded on need.
 Built = a folder under ~/.openrappter/controllers (or the owner's controllers folder, or listed in ~/.openrappter/controllers.txt) with its *_agent.py,
-tests.json and a non-empty proof/. OpenRappterProof is left out (it drives OpenRappter itself)."""
-import glob, importlib.util, json, os, re, sys
-from agents.basic_agent import BasicAgent
+tests.json and a non-empty proof/. OpenRappterProof is left out (it drives OpenRappter itself).
+Every OpenRappter makes its controllers the same way: action 'new' builds the standard shape, registry.json in the
+home lists every name (a name once used never changes meaning), 'resolve' turns "name", "name 3" or "name @v2" into
+a folder, and 'shape_check' lists folders that lost part of the shape. Standard library only."""
+import glob, importlib.util, json, os, re, sys, time
+try:
+    from agents.basic_agent import BasicAgent
+except ImportError:   # outside a Brainstem (a test, a judge): a stand-in with the same shape
+    class BasicAgent:
+        def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata or {}
 ROOTS = [os.path.expanduser("~/.openrappter/controllers")]
 EXTRA = os.path.expanduser("~/.openrappter/controllers.txt")
 SKIP = {"openrappter_proof_agent.py"}
@@ -28,9 +35,102 @@ def _load(path):
     spec = importlib.util.spec_from_file_location("shelf_" + os.path.basename(path)[:-3], path)
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     for v in vars(m).values():
-        if isinstance(v, type) and issubclass(v, BasicAgent) and v is not BasicAgent:
+        if isinstance(v, type) and v.__module__ == m.__name__ and v.__name__.endswith("Agent") and callable(getattr(v, "perform", None)):
             return v()
     return None
+
+# The standard shape: every controller, every OpenRappter. proof/ holds at least one self-check.
+SHAPE = ["controller.json", "chain.jsonl", "index.html", "tests.json", "proof"]
+NAME = re.compile(r"[a-z][a-z0-9-]{1,39}")
+
+def _home(): return ROOTS[0]
+def _reg_path(): return os.path.join(_home(), "registry.json")
+
+def _registry():
+    try:
+        r = json.load(open(_reg_path(), encoding="utf-8"))
+        if isinstance(r.get("controllers"), dict): return r
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"schema": "rapp-controllers/1", "controllers": {}}
+
+def _save(r):
+    os.makedirs(_home(), exist_ok=True)
+    tmp = _reg_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f: json.dump(r, f, indent=1, sort_keys=True)
+    os.replace(tmp, _reg_path())
+
+def _agent_file(name): return name.replace("-", "_") + "_agent.py"
+
+def _new(name, line):
+    """Make a controller the one standard way. Never overwrites: a used name is refused."""
+    name, line = (name or "").strip(), (line or "").strip()
+    if not NAME.fullmatch(name) or not line:
+        return {"ok": False, "why": "give a name (one plain lowercase word, dashes allowed) and one line saying what it does"}
+    r = _registry(); root = os.path.join(_home(), name)
+    if name in r["controllers"] or os.path.exists(root):
+        return {"ok": False, "why": "%s is already used; a name never changes meaning, so pick another" % name}
+    cls = "".join(p.title() for p in name.split("-")) + "Agent"
+    os.makedirs(os.path.join(root, "proof"))
+    w = lambda f, t: open(os.path.join(root, f), "w", encoding="utf-8").write(t)
+    w("controller.json", json.dumps({"name": name, "line": line, "status": "staging", "public": False}, indent=1) + "\n")
+    w(_agent_file(name), (
+        "try:\n    from agents.basic_agent import BasicAgent\nexcept ImportError:\n"
+        "    class BasicAgent:\n        def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata or {}\n\n\n"
+        "class %s(BasicAgent):\n    def __init__(self):\n        self.name = %r\n"
+        "        self.metadata = {\"name\": self.name, \"description\": %r,\n"
+        "                         \"parameters\": {\"type\": \"object\", \"properties\": {}, \"required\": []}}\n"
+        "        super().__init__(name=self.name, metadata=self.metadata)\n\n"
+        "    def perform(self, **kw):\n        return {\"ok\": True, \"line\": %r}\n") % (cls, name, line, line))
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    w("chain.jsonl", json.dumps({"kind": "born", "at": now, "name": name, "line": line}) + "\n")
+    w("index.html", "<!doctype html><meta charset=utf-8><title>%s</title><h1>%s</h1><p>%s</p>\n" % (name, name, line))
+    w("tests.json", json.dumps([{"ask": {}, "expect": {"ok": True}}], indent=1) + "\n")
+    try:
+        a = _load(os.path.join(root, _agent_file(name))); got = a.perform()
+        passed = isinstance(got, dict) and got.get("ok") is True
+    except Exception as e:
+        got, passed = repr(e)[:200], False
+    w(os.path.join("proof", "self-check.json"), json.dumps({"at": now, "passed": passed, "got": got}, indent=1) + "\n")
+    r["controllers"][name] = {"line": line, "status": "staging", "public": False, "alias_of": None}
+    _save(r)
+    return {"ok": True, "made": name, "path": root, "shape": SHAPE + [_agent_file(name)], "self_check": passed}
+
+def _resolve(text):
+    """Like an address bar: "name" is its folder, "name 3" its run 3, "name @v2" version 2 in its chain."""
+    m = re.fullmatch(r"\s*([a-z][a-z0-9-]*)\s*(?:(\d+)|@v(\d+))?\s*", (text or "").lower())
+    r = _registry(); known = sorted(r["controllers"])
+    if not m or m.group(1) not in r["controllers"]:
+        return {"ok": False, "why": "no controller named %r" % (text,), "known": known}
+    n, run, ver = m.group(1), m.group(2), m.group(3)
+    entry = r["controllers"][n]
+    if entry.get("alias_of"):
+        out = _resolve(re.sub(r"^\s*" + re.escape(n), entry["alias_of"], text.lower(), count=1))
+        return dict(out, note="%s is now %s" % (n, entry["alias_of"]))
+    root = os.path.join(_home(), n)
+    if run:
+        p = os.path.join(root, str(int(run)))
+        if not os.path.isdir(p):
+            have = sorted(int(d) for d in os.listdir(root) if d.isdigit()) if os.path.isdir(root) else []
+            return {"ok": False, "why": "%s has no run %s yet" % (n, run), "runs": have}
+        return {"ok": True, "name": n, "run": int(run), "path": p, "page": os.path.join(p, "index.html")}
+    if ver:
+        return {"ok": True, "name": n, "version": int(ver), "chain": os.path.join(root, "chain.jsonl")}
+    return {"ok": True, "name": n, "path": root, "page": os.path.join(root, "index.html")}
+
+def _shape_check():
+    """The drift check: every folder the registry knows, and every folder with a controller.json, has the whole shape."""
+    home = _home(); r = _registry(); missing = {}
+    names = set(r["controllers"]) | {d for d in (os.listdir(home) if os.path.isdir(home) else [])
+                                     if os.path.isfile(os.path.join(home, d, "controller.json"))}
+    for n in sorted(names):
+        p = os.path.join(home, n)
+        if r["controllers"].get(n, {}).get("alias_of") or not os.path.isdir(p): continue
+        miss = [f for f in SHAPE if not os.path.exists(os.path.join(p, f))]
+        if "proof" not in miss and not os.listdir(os.path.join(p, "proof")): miss.append("proof (empty)")
+        if not os.path.isfile(os.path.join(p, _agent_file(n))): miss.append(_agent_file(n))
+        if miss: missing[n] = miss
+    return {"ok": True, "same_shape": not missing, "missing": missing, "checked": len(names)}
 
 class ControllerShelfAgent(BasicAgent):
     def __init__(self):
@@ -41,14 +141,21 @@ class ControllerShelfAgent(BasicAgent):
                            "plain words; it lists matching tools and the inputs each takes. Then call action 'use' with the "
                            "tool's name and its inputs.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["find", "use"]},
+                "action": {"type": "string", "enum": ["find", "use", "new", "resolve", "shape_check"]},
+                "name": {"type": "string", "description": "new: one plain lowercase word for the new controller."},
+                "line": {"type": "string", "description": "new: one line saying what it does."},
+                "text": {"type": "string", "description": "resolve: a name, 'name 3' for run 3, or 'name @v2'. find: the job."},
                 "job": {"type": "string", "description": "find: the job in plain words."},
                 "tool": {"type": "string", "description": "use: the tool's name from find."},
                 "inputs": {"type": "object", "description": "use: the tool's own inputs, as find listed them."}},
                 "required": ["action"]}}
         super().__init__(name=self.name, metadata=self.metadata)
 
-    def perform(self, action="find", job="", tool="", inputs=None, **kw):
+    def perform(self, action="find", job="", tool="", inputs=None, name="", line="", text="", **kw):
+        if action == "new": return json.dumps(_new(name, line))
+        if action == "resolve": return json.dumps(_resolve(text or name))
+        if action == "shape_check": return json.dumps(_shape_check())
+        job = job or text
         tools = []
         for f in _built():
             try:

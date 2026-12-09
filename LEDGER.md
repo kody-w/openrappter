@@ -20,3 +20,8 @@ pass 5 · --say with no Brainstem answering now prints a plain line saying what 
 - "helper" now replaces "AI" on every card, line, menu and --help (pass 9, 14). It is the word the app already used ("Your coding helper"), so no new noun; say if you want a different one.
 - "What do you remember about me" reads back the fact book only. The Brainstem's own hidden memory (its memory.json, which src/notebook.rs can edit) is not shown or fixed from --say: --say only knows the Brainstem's address, not its folder, and editing a Brainstem's own files is off limits for me tonight. Your call: allow the notebook to open the creature's own Brainstem folder (:18790 home) so its memories show and can be fixed too.
 - Voice items 1–4 are built into the shared runner, but the Rust face has no hold key or ears yet, so nothing real listens or starts a spoken ask. Building the ears (Mac speech) is the next real step and a bigger job: your call on when.
+
+# Climb: every OpenRappter builds its controllers the same way (rule 3660, branch controllers-same-shape)
+Judge: sealed judge.py (sha256 bc6a9b8838b7b669), N of 7, fresh HOME.
+pass 0 · baseline · 1 of 7 (the shelf would not load outside a Brainstem: no agents.basic_agent)
+pass 1 · ControllerShelf gains new / resolve / shape_check and registry.json in ~/.openrappter/controllers; loads outside a Brainstem; find takes text · 1 → 6 of 7 · tests/controller_shelf_test.py · kept

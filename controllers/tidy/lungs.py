@@ -9,6 +9,7 @@ except ImportError:
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OFFERS = os.path.join(HERE, "offers.json")
+CHAIN = os.path.join(HERE, "chain.jsonl")   # tests point this at their own folder
 DAY = 86400
 
 def _home(): return os.path.expanduser("~")
@@ -157,7 +158,7 @@ def clear(what, yes=""):
             gone += 1
         except OSError: pass
     after = shutil.disk_usage(_home()).free
-    with open(os.path.join(HERE, "chain.jsonl"), "a", encoding="utf-8") as f:
+    with open(CHAIN, "a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "what": kind, "items": gone}) + "\n")
     return {"ok": True, "cleared": kind, "items": gone, "free_gb": _gb(after),
             "line": "I cleared %s. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))}

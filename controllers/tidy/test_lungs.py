@@ -6,6 +6,7 @@ home = tempfile.mkdtemp(prefix="lungs-home-"); os.environ["HOME"] = home; os.env
 def load(n, p):
     s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 m = load("lungs_t", os.path.join(HERE, "lungs.py")); m.OFFERS = os.path.join(home, "offers.json")
+m.CHAIN = os.path.join(home, "chain.jsonl")
 erg = load("erg_t", os.path.join(HERE, "..", "teach", "ergonomics.py"))
 a = m.LungsAgent(); res = {}; lines = []
 def keep(r): lines.append(r.get("line", "")); return r

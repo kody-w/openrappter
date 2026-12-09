@@ -5,6 +5,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def load(n, p):
     s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 m = load("mw_t", os.path.join(HERE, "memory_watch.py"))
+m.CHAIN = os.path.join(tempfile.mkdtemp(), "chain.jsonl")
 erg = load("erg_m", os.path.join(HERE, "..", "teach", "ergonomics.py"))
 a = m.MemoryWatchAgent(); res = {}; lines = []
 def keep(r): lines.append(r.get("line", "")); return r

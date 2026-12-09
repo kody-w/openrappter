@@ -9,6 +9,7 @@ except ImportError:
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = re.compile(r"openrappter", re.I)
+CHAIN = os.path.join(HERE, "chain.jsonl")   # tests point this at their own folder
 
 def _ps():
     return subprocess.run(["ps", "-axo", "pid=,ppid=,state=,%cpu=,rss=,user=,args="], capture_output=True, text=True, timeout=20).stdout
@@ -125,6 +126,6 @@ class MemoryWatchAgent(BasicAgent):
 
     def _note(self, kind, pid, name):
         try:
-            with open(os.path.join(HERE, "chain.jsonl"), "a", encoding="utf-8") as f:
+            with open(CHAIN, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"kind": kind, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "job": pid, "name": name}) + "\n")
         except OSError: pass

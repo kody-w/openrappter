@@ -196,7 +196,7 @@ class SetOneUpAgent(BasicAgent):
         mem = memory_gb(); fit = pick(mem); have = models_here(); b = ollama_path()
         names = [n for n, _, _ in HELPERS]
         mine = _state().get("helper") or (fit and fit["name"] in have and fit["name"]) or next((h for h in have if h in names), None) or (fit and fit["name"])
-        ready = bool(b and mine and mine in have)
+        ready = bool(mine and mine in have)   # an Ollama that already serves this helper is ready: nothing to install
         dl = (0 if b else APP_GB) + (0 if (fit and fit["name"] in have) else (fit["gb"] if fit else 0))
         return mem, fit, have, b, mine, ready, dl
 

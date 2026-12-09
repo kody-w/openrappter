@@ -312,7 +312,12 @@ fn say() -> bool {
         },
     };
     match reply {
-        Ok(r) => { log_line("talked to its Brainstem"); save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &r.text); println!("{}", r.text); }
+        Ok(r) => {
+            log_line("talked to its Brainstem");
+            // A new install with no Copilot sign-in offers it once, beside its first answer, as the regular Brainstem does.
+            let text = match openrappter::builtins::first_offer(&home, &r.text) { Some(o) => format!("{} {o}", r.text), None => r.text.clone() };
+            save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text); println!("{text}");
+        }
         Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("{}", openrappter::jobs::say_failure(&e)); std::process::exit(1); }
     }
     true

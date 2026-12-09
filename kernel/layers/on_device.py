@@ -24,6 +24,17 @@ class _Resp:
 PLAIN = ("Answer the person directly in plain words. Never mention agents, tools, functions, memory systems or JSON. "
          "If a tool gave you the answer, just say the answer.")
 
+def _clean(r):
+    """Some helpers put their role name in front of the answer ("assistant\n\nOK."). Take it off."""
+    try:
+        d = r.json(); m = (d.get("choices") or [{}])[0].get("message") or {}
+        t = m.get("content") or ""
+        if t.lstrip().lower().startswith("assistant\n"):
+            m["content"] = t.lstrip()[len("assistant"):].lstrip()
+            return _Resp(200, d)
+    except Exception: pass
+    return r
+
 def _wrote_a_call(r):
     try:
         m = (r.json().get("choices") or [{}])[0].get("message") or {}
@@ -56,7 +67,7 @@ def apply(requests_module=None):
                 # more with no tools, so the person gets an answer ("4"), never a block of code.
                 kw["json"] = {k: v for k, v in body.items() if k != "tools"}
                 r = real_post(url, *a, **kw)
-            return r
+            return _clean(r)
         return real_post(url, *a, **kw)
 
     def get(url, *a, **kw):

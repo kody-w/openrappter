@@ -128,7 +128,7 @@ def signed_in():
     pool = H(".openrappter", "accounts")
     for tool in sorted(os.listdir(pool)) if os.path.isdir(pool) else []:
         for name in sorted(os.listdir(os.path.join(pool, tool))):
-            if not any(a["tool"] == tool and a["name"] == name for a in out):
+            if not any(_same(a, {"tool": tool, "name": name}) for a in out):
                 out.append({"tool": tool, "name": name, "own_folder": os.path.join(pool, tool, name)})
     return out
 
@@ -140,6 +140,8 @@ def plain_account(a):
     if t == "copilot": return {"this-computer": "your GitHub Copilot sign-in is ready", "brainstem": "your Brainstem's GitHub Copilot sign-in is ready"}.get(n, "a GitHub Copilot sign-in is ready")
     if t == "ollama": return "the helper on this computer is %s" % n.replace(":", " ").replace("-", " ")
     return "%s (%s)" % (n, t)
+
+def _same(a, b): return a["tool"] == b["tool"] and re.sub(r"[^a-z0-9]", "", a["name"].lower()) == re.sub(r"[^a-z0-9]", "", b["name"].lower())
 
 def take_in_accounts(found):
     """Each sign-in gets a folder in the account pool that points at the tool's own folder. No token is copied."""

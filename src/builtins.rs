@@ -57,12 +57,12 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     let l = t.to_lowercase();
     let has = |w: &[&str]| w.iter().any(|x| l.contains(x));
     let after = |key: &str| -> String { l.find(key).map(|i| t[i + key.len()..].trim().trim_start_matches(':').trim().to_string()).unwrap_or_default() };
-    if has(&["sign me in", "sign in to copilot", "sign in with github", "log me in"]) { return Some(("switch", "sign_in", json!({}))); }
-    if has(&["fit yourself", "how i use this"]) { return Some(("teach", "first_look", json!({}))); }
-    if has(&["is this plain", "check plain words", "check this line"]) {
+    if l.starts_with("is this plain") || l.starts_with("check plain words") || l.starts_with("check this line") {
         let text = t.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
         return Some(("teach", "check", json!({"text": text})));
     }
+    if has(&["sign me in", "sign in to copilot", "sign in with github", "log me in"]) { return Some(("switch", "sign_in", json!({}))); }
+    if has(&["fit yourself", "how i use this"]) { return Some(("teach", "first_look", json!({}))); }
     if l.starts_with("teach me") || l.contains("teach yourself") || l.contains("learn this job") {
         let src = ["teach me a new job", "teach me", "teach yourself", "learn this job"].iter().map(|k| after(k)).find(|s| !s.is_empty()).unwrap_or_default();
         return Some(("teach", "learn", json!({"source": src})));
@@ -129,9 +129,10 @@ fn waits(controller: &str, action: &str, args: &Value, r: &Value) -> Option<(&'s
 }
 
 /// Once, on the first answer of a new install with no Copilot sign-in: offer it, the regular Brainstem's first step.
-pub fn first_offer(home: &Path) -> Option<String> {
+pub fn first_offer(home: &Path, reply: &str) -> Option<String> {
     let mark = home.join("offered-sign-in");
     if mark.exists() { return None; }
+    if reply.contains("github.com/login/device") || reply.to_lowercase().contains("copilot sign-in") { let _ = std::fs::write(&mark, "1"); return None; }
     let _ = std::fs::create_dir_all(home); let _ = std::fs::write(&mark, "1");
     let signed = [home.join("kernel/src/rapp_brainstem/.copilot_token"), crate::needs::home().join(".brainstem/src/rapp_brainstem/.copilot_token")].iter().any(|p| p.is_file());
     (!signed).then(|| "For full help, sign in with your GitHub Copilot: say sign me in. Until then I still tell the time, keep notes and look after this computer.".into())

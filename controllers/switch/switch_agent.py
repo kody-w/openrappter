@@ -80,6 +80,14 @@ def pool():
                         "used_up": bool(a.get("used_up"))})
     return out
 
+def askable(a):
+    """An account a mind can think with: a Brainstem sign-in home (Copilot) or the helper on this computer (Ollama).
+    Other sign-ins (the GitHub CLI, Claude Code) are listed by find but are not asked through a mind."""
+    if a.get("mind_url"): return True
+    try: j = json.load(open(os.path.join(a["folder"], "account.json"), encoding="utf-8"))
+    except (OSError, ValueError): j = {}
+    return a["tool"] == "ollama" or (a["tool"] == "copilot" and bool(j.get("kernel_home")))
+
 def _companion(c):
     d = _oh("companions", c or "default"); os.makedirs(d, exist_ok=True); return d
 
@@ -185,10 +193,20 @@ class SwitchAgent(BasicAgent):
             json.dump({"assistant": assistant, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, open(CHOICE, "w"), indent=1)
             return {"ok": True, "assistant": assistant, "line": "%s answers you from now on." % NAMES[assistant].capitalize()}
         if action in ("check", "setup", "stop", "remove"):
-            return od.perform({"setup": "start"}.get(action, action), yes=yes, **kw)
+            r = od.perform({"setup": "start"}.get(action, action), yes=yes, **kw)
+            helper = r.get("helper") or (r.get("ready") and r.get("fits"))
+            if action in ("setup", "check") and helper and r.get("ok"):   # a helper that is set up joins the account pool
+                d = _oh("accounts", "ollama", str(helper).replace(":", "-"))
+                if not os.path.isfile(os.path.join(d, "account.json")):
+                    os.makedirs(d, exist_ok=True)
+                    json.dump({"tool": "ollama", "name": helper, "helper": helper}, open(os.path.join(d, "account.json"), "w"), indent=1)
+            return r
         if action == "swap":
-            ids = [a["id"] for a in pool()]
+            ids = [a["id"] for a in pool() if askable(a)]
             if assistant and not kw.get("account"): kw["account"] = assistant
+            if not kw.get("account") and ids:   # "my other account": the next one after the one in use
+                cur = _comp_state(kw.get("companion") or "default").get("account")
+                kw["account"] = ids[(ids.index(cur) + 1) % len(ids)] if cur in ids else (ids[1] if len(ids) > 1 else ids[0])
             if kw.get("account") not in ids: return {"ok": False, "line": "I do not know that account. Ask me to list your accounts."}
             c = kw.get("companion") or "default"; st = _comp_state(c); st["account"] = kw["account"]
             json.dump(st, open(os.path.join(_companion(c), "companion.json"), "w"), indent=1)
@@ -199,6 +217,7 @@ class SwitchAgent(BasicAgent):
         if action == "ask" and (pool() or kw.get("companion")):
             c = kw.get("companion") or "default"; p = pool(); st = _comp_state(c)
             want = kw.get("account") or st.get("account")
+            p = [a for a in p if askable(a)]
             order = [a for a in p if a["id"] == want and not a["used_up"]] + [a for a in p if a["id"] != want and not a["used_up"]]
             hist = [{"role": t["role"], "content": t["text"]} for t in _turns(c)][-40:]
             _keep_turn(c, "user", text)

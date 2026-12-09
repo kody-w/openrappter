@@ -20,6 +20,8 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
         let kept = crate::name::set(home, &n).is_ok();
         return Turn::Local(match crate::name::get(home) { Some(n) if kept => format!("I'm {n} now."), _ => "I couldn't keep that name.".into() });
     }
+    // The five built-ins answer here, with no account and no mind; with an account pool, every ask goes through switch.
+    if let Some(said) = crate::builtins::answer(home, asked) { return Turn::Local(said); }
     let book = FactBook::for_this_mind(home);
     if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); }
     Turn::Mind(format!("{}{}{message}", crate::name::line(home), book.preamble()))

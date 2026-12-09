@@ -74,7 +74,7 @@ def learn(source, kind="chat", yes=""):
     plan = {"name": p["name"], "job": p["job"], "when": p["when"], "steps": steps, "downloads": []}
     if not _yes(yes):
         return {"ok": False, "state": "plan", "plan": plan,
-                "line": "Here is my plan: a new job with %d steps, from %s. It downloads nothing. Say yes, and I make it." % (len(steps), steps[0]["source"])}
+                "line": "Here is my plan: a new job with %d %s, from %s. It downloads nothing. Say yes, and I make it." % (len(steps), "step" if len(steps) == 1 else "steps", steps[0]["source"])}
     r = part("teach_me").TeachMeAgent().perform("learn", chat=source if kind == "chat" else p["job"])
     if not r.get("ok"): return r
     passed, skipped, of = _run_tests(r["name"])
@@ -320,7 +320,7 @@ def undo(controller):
         f.write(json.dumps({"kind": "undone", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "to": 1}) + "\n")
     return {"ok": True, "line": "%s is back the way it came." % controller.capitalize()}
 
-LOOK_ASK = "Can I look around this Mac to fit myself to how you use it? Nothing leaves this Mac."
+LOOK_ASK = "Can I look around this computer to fit myself to how you use it? Nothing leaves this computer."
 
 def first_look(yes="", limit_seconds=60, roots=None):
     if not _yes(yes): return {"ok": False, "state": "needs_yes", "line": LOOK_ASK}

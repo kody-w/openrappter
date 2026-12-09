@@ -50,6 +50,7 @@ r = keep(a.perform("ask", text="three", companion="me"))
 res["11 both used up: the helper on this computer answers"] = r["answered_by"] == "on-device"
 chat = open(os.path.join(home, ".openrappter", "companions", "me", "chat.jsonl")).read()
 res["12 the companion's chat names which account answered each turn"] = all(w in chat for w in ('"copilot/a"', '"copilot/b"', '"on-device"'))
+r = keep(a.perform("swap", companion="me")); res["13 'my other account' picks the next one"] = r["ok"] and r["account"] in ("copilot/a", "copilot/b")
 A.shutdown(); B.shutdown()
 bad = [l for l in lines if l and not erg.check(l)["ok"]]
 res["8 every line people read is plain"] = not bad and all(lines)

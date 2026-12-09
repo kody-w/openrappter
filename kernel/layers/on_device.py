@@ -20,6 +20,14 @@ class _Resp:
         if self.status_code >= 400:
             import requests; raise requests.HTTPError("%s" % self.status_code, response=self)
 
+def _wrote_a_call(r):
+    try:
+        m = (r.json().get("choices") or [{}])[0].get("message") or {}
+        t = (m.get("content") or "").strip()
+        return not m.get("tool_calls") and t.startswith("{") and '"name"' in t
+    except Exception:
+        return False
+
 def apply(requests_module=None):
     helper = os.environ.get("OPENRAPPTER_ON_DEVICE", "").strip()
     if not helper: return False
@@ -37,6 +45,13 @@ def apply(requests_module=None):
             body = dict(kw.get("json") or {}); body["model"] = helper; body.pop("tool_choice", None)
             kw = dict(kw, json=body, headers={"Content-Type": "application/json"})
             kw["timeout"] = (10, 600)
+            r = real_post(url, *a, **kw)
+            if not body.get("stream") and body.get("tools") and _wrote_a_call(r):
+                # A small helper sometimes writes a made-up tool call as plain text instead of answering. Ask once
+                # more with no tools, so the person gets an answer ("4"), never a block of code.
+                kw["json"] = {k: v for k, v in body.items() if k != "tools"}
+                r = real_post(url, *a, **kw)
+            return r
         return real_post(url, *a, **kw)
 
     def get(url, *a, **kw):

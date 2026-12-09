@@ -13,6 +13,15 @@ tok = fake.post("https://api.github.com/copilot_internal/v2/token").json()
 assert tok["endpoints"]["api"] == "http://127.0.0.1:11556/v1" and tok["token"] == "own-ai", tok
 fake.post("http://127.0.0.1:11556/v1/chat/completions", json={"model": "gpt-4o", "messages": [], "tool_choice": "auto"})
 assert seen[-1][2]["model"] == "llama3.2:3b" and "tool_choice" not in seen[-1][2], seen[-1]
+class R:
+    def __init__(self, c): self.c = c
+    def json(self): return {"choices": [{"message": {"content": self.c}}]}
+calls = []
+def fp(url, *a, **kw):
+    calls.append(kw.get("json")); return R('{"name": "MathOperations", "parameters": {"a": 2}}' if "tools" in (kw.get("json") or {}) else "4")
+fake2 = types.SimpleNamespace(post=fp, get=lambda *a, **k: None); m.apply(fake2)
+r = fake2.post("http://127.0.0.1:11556/v1/chat/completions", json={"model": "x", "messages": [], "tools": [{"type": "function"}]})
+assert r.json()["choices"][0]["message"]["content"] == "4" and "tools" not in calls[-1], "a tool call written as text is asked again without tools"
 fake.post("https://example.com/other", json={"a": 1}); assert seen[-1][1] == "https://example.com/other", "other calls pass through unchanged"
 assert fake.get("http://127.0.0.1:11556/v1/models").json()["data"][0]["id"] == "llama3.2:3b"
 assert "own-ai" == os.environ["GITHUB_TOKEN"] or os.environ["GITHUB_TOKEN"]

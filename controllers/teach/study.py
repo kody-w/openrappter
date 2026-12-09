@@ -118,7 +118,7 @@ def _get(url, as_json=True):
     if tok and url.startswith("https://api.github.com/"): req.add_header("Authorization", "Bearer " + tok)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
-            b = r.read(3_000_000).decode("utf-8", errors="replace")
+            b = r.read(60_000_000)   # a big project's file tree runs to tens of megabytes.decode("utf-8", errors="replace")
         return json.loads(b) if as_json else b
     except Exception: return None
 
@@ -134,7 +134,8 @@ def first_look(e, get=None):
     api = "https://api.github.com/repos/%s/%s" % m.groups()
     meta = get(api) or {}
     if not meta.get("default_branch"): return None
-    tree = get("%s/git/trees/%s?recursive=1" % (api, meta["default_branch"])) or {}
+    tree = get("%s/git/trees/%s?recursive=1" % (api, meta["default_branch"]))
+    if not tree: return None   # the file list did not come: say so, never "no files"
     readme = get("https://raw.githubusercontent.com/%s/%s/%s/README.md" % (m.group(1), m.group(2), meta["default_branch"]), False) or ""
     paths = [t["path"] for t in tree.get("tree", []) if t.get("type") == "blob"]
     return {"stars": meta.get("stargazers_count"), "topics": meta.get("topics", []), "pushed": meta.get("pushed_at"),
@@ -143,7 +144,7 @@ def first_look(e, get=None):
 
 def drop_early(look):
     """A reason to stop before any copy, or None."""
-    if not look: return "I could not take a first look"
+    if not look: return "I could not read its file list tonight"
     if look.get("archived"): return "it is archived: no one works on it now"
     if not look["tree"]: return "it has no files to learn from"
     if not look.get("web") and not look["built_with"] and not any(os.path.splitext(p)[1].lower() in CODE for p in look["tree"]):
@@ -394,7 +395,7 @@ def study(name="", heads=None, mind=None, fetch=None):
     frame("observe", repo, step="first look", license=(look or {}).get("license"), built_with=(look or {}).get("built_with"),
           files=len((look or {}).get("tree", [])), dropped=why)
     if why:
-        queue[repo] = {"head": h, "at": now(), "dropped": why}; _save(home("queue.json"), queue)
+        if look: queue[repo] = {"head": h, "at": now(), "dropped": why}; _save(home("queue.json"), queue)   # a failed look is tried again
         _save(home("night.json"), {"repo": repo, "at": start, "decided": [], "baselines": [], "dropped": why})
         return {"ok": True, "state": "dropped", "repo": repo, "cloned": False, "lessons": [], "carried": 0,
                 "line": "I took a first look at %s and stopped: %s." % (repo, why)}
@@ -449,6 +450,9 @@ def studied():
     """The one quiet morning line, from the record."""
     n = _load(home("night.json"), {})
     if not n: return {"ok": True, "line": "I have not studied anything yet."}
+    if n.get("dropped"):
+        line = "Tonight I took a first look at %s and stopped: %s." % (n["repo"], n["dropped"])
+        _save(home("morning.json"), {"line": line, "at": now()}); return {"ok": True, "line": line, "fates": [], "waiting": 0}
     rows = [r for r in _rows(home("fates.jsonl")) if r["repo"] == n["repo"] and r["at"] >= n["at"]]
     c = lambda f: sum(1 for r in rows if r["fate"] == f)
     waiting = sum(1 for x in n.get("decided", []) if not x.get("done"))

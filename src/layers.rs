@@ -60,7 +60,7 @@ pub fn python() -> PathBuf {
 /// Ask one layer about one moment. None when it is not there for that moment, fails, is late, or answers nonsense.
 pub fn ask(layer: &Layer, moment: &str, input: &Value, limit: Duration) -> Option<Value> {
     if !layer.moments.iter().any(|m| m == moment) { return None; }
-    let mut child = Command::new(python()).arg("-I").arg(&layer.run).arg(moment).current_dir(&layer.dir)
+    let mut child = crate::procs::own_group(Command::new(python()).arg("-I").arg(&layer.run).arg(moment).current_dir(&layer.dir))
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     // Write and read on threads so a layer that never reads, or answers more than a pipe holds, cannot outlast the limit.
     let mut stdin = child.stdin.take()?;
@@ -71,9 +71,9 @@ pub fn ask(layer: &Layer, moment: &str, input: &Value, limit: Duration) -> Optio
     let start = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(s)) if s.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if start.elapsed() > limit => { let _ = child.kill(); let _ = child.wait(); return None; }
+            Ok(Some(s)) if s.success() => { crate::procs::stop(&mut child); break }
+            Ok(Some(_)) | Err(_) => { crate::procs::stop(&mut child); return None }
+            Ok(None) if start.elapsed() > limit => { crate::procs::stop(&mut child); return None; }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
         }
     }

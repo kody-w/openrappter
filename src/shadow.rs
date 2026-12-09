@@ -17,8 +17,8 @@ pub fn offline(home: &Path, asked: &str, model: &str) -> (String, String) {
 
 fn dry_engine(home: &Path, asked: &str) -> Option<String> {
     let dir = home.join("still"); if !dir.join("engine.py").exists() { return None; }
-    let out = std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
-        .arg(std::env::temp_dir().join(format!("shadow-{}.json", std::process::id()))).env("STILL_QUIET_MISS", "1").env("STILL_DRY", "1").current_dir(&dir).output().ok()?;
+    let out = crate::still::timed(std::process::Command::new(crate::layers::python()).arg("-I").arg(dir.join("engine.py")).arg(dir.join("saved")).arg(asked)
+        .arg(std::env::temp_dir().join(format!("shadow-{}.json", std::process::id()))).env("STILL_QUIET_MISS", "1").env("STILL_DRY", "1").current_dir(&dir))?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     v["app"].as_str().map(str::to_string)
 }

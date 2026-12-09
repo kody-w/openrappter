@@ -38,6 +38,7 @@ pub mod companion;
 pub mod premium;
 pub mod store;
 pub mod layers;
+pub mod procs;
 pub mod summon;
 pub mod past;
 pub mod still;

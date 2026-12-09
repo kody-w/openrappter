@@ -1,0 +1,34 @@
+//! Runs with a time limit stop everything they started. Each run gets its own process group (Unix), so a limit,
+//! or the run ending while something it started still holds the pipe, stops the whole group, not only the python.
+use std::io::Read;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// Start the command as the head of its own group (Unix). Elsewhere a no-op.
+pub fn own_group(cmd: &mut Command) -> &mut Command {
+    #[cfg(unix)] { use std::os::unix::process::CommandExt; cmd.process_group(0); }
+    cmd
+}
+
+/// Stop whatever is left of this run's group (Unix: the whole group; elsewhere the run itself). Safe to call twice.
+pub fn stop(child: &mut Child) {
+    #[cfg(unix)] { let _ = Command::new("kill").arg("-KILL").arg("--").arg(format!("-{}", child.id())).stdout(Stdio::null()).stderr(Stdio::null()).status(); }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Run with a limit: Some(output) when it ended in time, None when it was stopped. Stdin is closed.
+pub fn run_within(cmd: &mut Command, limit: Duration) -> Option<Output> {
+    let mut child = own_group(cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    let (mut so, mut se) = (child.stdout.take()?, child.stderr.take()?);
+    let out = std::thread::spawn(move || { let mut b = vec![]; let _ = so.read_to_end(&mut b); b });
+    let err = std::thread::spawn(move || { let mut b = vec![]; let _ = se.read_to_end(&mut b); b });
+    let end = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => { stop(&mut child); return Some(Output { status, stdout: out.join().ok()?, stderr: err.join().ok()? }); }
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => { stop(&mut child); return None; }
+        }
+    }
+}

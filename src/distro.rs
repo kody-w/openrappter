@@ -191,11 +191,24 @@ pub fn summon(home: &Path, base: &str) -> Result<Summoned, String> {
         got.push((rel.clone(), body));
     }
     // Agent files are kept once, by fingerprint, whatever they are called on the shelf.
-    for (rel, body) in &got { if rel.ends_with(".py") { std::fs::write(agents.join(format!("{}.py", &crate::premium::sha256_hex(body)[..16])), body).map_err(|e| e.to_string())?; } }
+    // Only helpers this app ships, or ones already in this home, are accepted; anything else is never written or run.
+    let free = free_fingerprints();
+    let known = |h: &str| free.iter().any(|f| f == h) || std::fs::read(agents.join(format!("{}.py", &h[..16.min(h.len())]))).map(|b| crate::premium::sha256_hex(&b) == h).unwrap_or(false);
+    let mut unknown: Vec<String> = vec![];
+    for (rel, body) in &got {
+        if !rel.ends_with(".py") { continue; }
+        let h = crate::premium::sha256_hex(body);
+        if known(&h) { std::fs::write(agents.join(format!("{}.py", &h[..16])), body).map_err(|e| e.to_string())?; } else { unknown.push(h); }
+    }
     let mut s = Summoned { rappid: mine, kept: 0, refused: vec![] };
+    const LEFT_OUT: &str = "this distro brings a helper this OpenRappter doesn't know, so I left it out";
+    if !unknown.is_empty() { s.refused.push(LEFT_OUT.to_string()); }
     let engine = home.join("still").join("engine.py");
     for (rel, body) in &got {
         let Some(f) = rel.strip_prefix("saved/") else { continue };
+        let needs: Vec<String> = serde_json::from_slice::<serde_json::Value>(body).ok().map(|v| v["turns"].as_array().into_iter().flatten()
+            .flat_map(|t| t["agent_calls"].as_array().into_iter().flatten().filter_map(|c| c["agent_sha256"].as_str().map(str::to_string)).collect::<Vec<_>>()).collect()).unwrap_or_default();
+        if needs.iter().any(|h| !known(h)) { s.refused.push(format!("{f}: {LEFT_OUT}")); continue; }
         let p = keyed.join(f);
         std::fs::write(&p, body).map_err(|e| e.to_string())?;
         let o = std::process::Command::new(crate::layers::python()).arg("-I").arg(&engine).arg("--check").arg(&p).current_dir(home.join("still")).output();

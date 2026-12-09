@@ -494,11 +494,35 @@ pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include
 /// the one list of every controller by name. Made on first start when missing; what is there is never touched.
 pub fn controllers_home(openrappter_home: &Path) -> bool {
     let dir = openrappter_home.join("controllers"); let reg = dir.join("registry.json");
-    if reg.is_file() { return true; }
-    let _ = fs::create_dir_all(&dir);
-    let made = fs::OpenOptions::new().write(true).create_new(true).open(&reg)
-        .and_then(|mut f| f.write_all(b"{\n \"controllers\": {},\n \"schema\": \"rapp-controllers/1\"\n}\n"));
-    made.is_ok() || reg.is_file()
+    if !reg.is_file() {
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::OpenOptions::new().write(true).create_new(true).open(&reg)
+            .and_then(|mut f| f.write_all(b"{\n \"controllers\": {},\n \"schema\": \"rapp-controllers/1\"\n}\n"));
+    }
+    seed_controller(&dir, "kaleidoscope", "Makes moving kaleidoscope pictures and gets better each time.", crate::seed::KALEIDOSCOPE);
+    reg.is_file()
+}
+
+/// Lays down one controller that comes with the app, once: a folder already there is never touched, and the
+/// registry only gains the name if it does not have it (a name once used never changes meaning).
+pub fn seed_controller(dir: &Path, name: &str, line: &str, files: &[(&str, &[u8])]) -> bool {
+    let root = dir.join(name);
+    if !root.exists() {
+        let tmp = dir.join(format!(".{name}.seeding"));
+        let _ = fs::remove_dir_all(&tmp);
+        let ok = files.iter().all(|(rel, bytes)| {
+            let to = tmp.join(rel);
+            to.parent().map(|p| fs::create_dir_all(p).is_ok()).unwrap_or(true) && fs::write(&to, bytes).is_ok()
+        });
+        if !ok || fs::rename(&tmp, &root).is_err() { let _ = fs::remove_dir_all(&tmp); return false; }
+    }
+    let reg = dir.join("registry.json");
+    let Ok(mut v) = fs::read_to_string(&reg).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else { return false };
+    let Some(cs) = v.get_mut("controllers").and_then(|c| c.as_object_mut()) else { return false };
+    if cs.contains_key(name) { return true; }
+    cs.insert(name.into(), json!({"line": line, "status": "staging", "public": false, "alias_of": null}));
+    let tmp = reg.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() && fs::rename(&tmp, &reg).is_ok()
 }
 
 fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {

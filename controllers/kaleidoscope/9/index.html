@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Glass</title>
+<style>html,body{margin:0;height:100%;background:#0a0504;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+try{
+var c=document.getElementById('c'),g=c.getContext('webgl');
+var vs='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+var fs=`precision highp float;uniform vec2 R;uniform float T;
+const float TAU=6.2831853;
+vec3 hsv(float h,float s,float v){vec3 k=clamp(abs(mod(h*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.);return v*mix(vec3(1.),k,s);}
+void main(){
+vec2 uv=(gl_FragCoord.xy-.5*R)/min(R.x,R.y)*2.;
+float r=length(uv);
+float a=atan(uv.y,uv.x)+T*0.03+0.18*sin(TAU*T/24.)+0.12*sin(T*0.17);
+float seg=TAU/6.;
+a=mod(a,seg);a=abs(a-seg*.5);
+vec2 p=r*vec2(cos(a),sin(a));
+float br=1.+0.12*sin(TAU*T/12.);
+vec3 col=vec3(0.);
+for(int i=0;i<9;i++){
+float f=float(i);
+float side=mod(f,2.)*2.-1.;
+float rad=(0.3+0.08*f)*br+0.012*sin(T*0.5+f*2.1);
+rad=clamp(rad,0.22,0.95);
+float ang=0.26+side*0.14*(0.7+0.3*sin(T*0.4*side+f));
+ang=clamp(ang,0.08,0.44);
+vec2 c0=rad*vec2(cos(ang),sin(ang));
+float s=0.08+0.07*fract(f*0.618);
+vec2 q=p-c0;
+float sp=(0.4+0.5*fract(f*0.37))*side*T+f;
+float cs=cos(sp),sn=sin(sp);
+q=vec2(cs*q.x-sn*q.y,sn*q.x+cs*q.y);
+q.x*=1.+0.35*cos(T*(0.7+0.1*f));
+float n=(mod(f,3.)==0.)?3.:4.;
+if(i==0){q.y*=0.45;n=4.;}
+float ap=atan(q.x,q.y)+3.14159;
+float rr=TAU/n;
+float d=cos(floor(.5+ap/rr)*rr-ap)*length(q)-s;
+float m=smoothstep(0.035,-0.035,d);
+float edge=exp(-abs(d)/0.04);
+float shade=0.45+0.75*edge+0.18*(q.y/s);
+float hh=0.;
+float k=mod(f,4.);
+hh=k<1.?0.99:(k<2.?0.07:(k<3.?0.12:0.92));
+hh+=0.02*sin(T*0.3+f);
+col+=hsv(hh,0.7,shade)*m*0.5;
+}
+col=1.-exp(-col*1.5);
+float v=smoothstep(0.06,0.3,r)*smoothstep(1.7,0.6,r);
+col=col*v*0.9+vec3(0.03,0.012,0.008)*(1.-r*0.4);
+gl_FragColor=vec4(col,1.);
+}`;
+function sh(t,s){var o=g.createShader(t);g.shaderSource(o,s);g.compileShader(o);return o}
+var pr=g.createProgram();g.attachShader(pr,sh(g.VERTEX_SHADER,vs));g.attachShader(pr,sh(g.FRAGMENT_SHADER,fs));g.linkProgram(pr);g.useProgram(pr);
+var b=g.createBuffer();g.bindBuffer(g.ARRAY_BUFFER,b);
+g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),g.STATIC_DRAW);
+var l=g.getAttribLocation(pr,'p');g.enableVertexAttribArray(l);g.vertexAttribPointer(l,2,g.FLOAT,false,0,0);
+var uR=g.getUniformLocation(pr,'R'),uT=g.getUniformLocation(pr,'T');
+var sc=0.8,acc=0,cnt=0,last=performance.now(),t0=last;
+function size(){c.width=Math.max(2,Math.floor(innerWidth*sc));c.height=Math.max(2,Math.floor(innerHeight*sc));g.viewport(0,0,c.width,c.height)}
+size();addEventListener('resize',size);
+function frame(now){
+var dt=now-last;last=now;acc+=dt;cnt++;
+if(cnt>=30){var av=acc/cnt;acc=0;cnt=0;
+if(av>14&&sc>0.4){sc-=0.1;size()}else if(av<9&&sc<1){sc+=0.1;size()}}
+g.uniform2f(uR,c.width,c.height);
+g.uniform1f(uT,(now-t0)/1000+20);
+g.drawArrays(g.TRIANGLE_STRIP,0,4);
+requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}catch(e){}
+</script></body></html>

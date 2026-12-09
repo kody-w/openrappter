@@ -26,3 +26,5 @@ Judge: sealed judge.py (sha256 bc6a9b8838b7b669), N of 7, fresh HOME.
 pass 0 · baseline · 1 of 7 (the shelf would not load outside a Brainstem: no agents.basic_agent)
 pass 1 · ControllerShelf gains new / resolve / shape_check and registry.json in ~/.openrappter/controllers; loads outside a Brainstem; find takes text · 1 → 6 of 7 · tests/controller_shelf_test.py · kept
 pass 2 · first start (every run of the app, both Mac and Windows paths) makes ~/.openrappter/controllers/registry.json when missing; never overwrites · 6 → 7 of 7 · tests/controllers_home.rs (also runs the Python test) · kept
+confirm · judge again on a clean HOME · 7 of 7 (second in a row) · stop rule met
+pass 3 · the kaleidoscope comes with every OpenRappter: laid down on first start in the standard shape (7 best-of-each-cell pictures, chain of 93 frames kept whole, 344 KB), registry gains its name, never overwrites; gallery and replay need no model or browser driver; run needs a mind and says so plainly; no browser = not judged yet · kaleidoscope checks 10 of 10 (tests/kaleidoscope_test.py via tests/controllers_home.rs)

@@ -1,0 +1,156 @@
+{
+ "judge_version": 4,
+ "gates": {
+  "loads_with_no_input": true,
+  "visible_by_2s": true,
+  "keeps_moving": true,
+  "no_console_errors": true,
+  "no_network_but_three_cdn": true,
+  "size_limit": true
+ },
+ "gates_pass": true,
+ "score": 72.4,
+ "metrics": {
+  "symmetry": 0.6697,
+  "fold": 12,
+  "color": 0.5934,
+  "hue_bins": 21,
+  "fps_median": 61.0,
+  "smooth": 1.0,
+  "liveliness": 1.0,
+  "novelty": 1.0,
+  "palette": 0.9833,
+  "glass": 0.506,
+  "fold_class": "other",
+  "warmth": "cool",
+  "fidelity": 0.5
+ },
+ "weights": {
+  "fidelity": 0.25,
+  "glass": 0.2,
+  "symmetry": 0.15,
+  "palette": 0.15,
+  "novelty": 0.1,
+  "smooth": 0.1,
+  "liveliness": 0.05
+ },
+ "detail": {
+  "std_at_2s": 27.0,
+  "motion_diffs": [
+   21.06,
+   21.44,
+   26.71,
+   30.05,
+   29.23,
+   24.47,
+   25.98,
+   23.57,
+   26.02,
+   25.72
+  ],
+  "console_errors": [],
+  "blocked_requests": [],
+  "cdn_requests": [],
+  "bytes": 6002,
+  "raf_frames": 548,
+  "palette_detail": [
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0223,
+    "mean_saturation": 0.376,
+    "dominant_hues": 5
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0181,
+    "mean_saturation": 0.351,
+    "dominant_hues": 5
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0165,
+    "mean_saturation": 0.37,
+    "dominant_hues": 5
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0495,
+    "mean_saturation": 0.428,
+    "dominant_hues": 3
+   }
+  ],
+  "glass_detail": [
+   {
+    "mid_pieces": 21,
+    "tiny_clutter": 0.265,
+    "soft_edge_ratio": 0.924
+   },
+   {
+    "mid_pieces": 51,
+    "tiny_clutter": 0.256,
+    "soft_edge_ratio": 0.949
+   },
+   {
+    "mid_pieces": 19,
+    "tiny_clutter": 0.23,
+    "soft_edge_ratio": 0.907
+   },
+   {
+    "mid_pieces": 39,
+    "tiny_clutter": 0.323,
+    "soft_edge_ratio": 0.953
+   },
+   {
+    "mid_pieces": 26,
+    "tiny_clutter": 0.327,
+    "soft_edge_ratio": 0.922
+   },
+   {
+    "mid_pieces": 31,
+    "tiny_clutter": 0.372,
+    "soft_edge_ratio": 0.955
+   }
+  ],
+  "fidelity": {
+   "yes": false,
+   "score": 5,
+   "why": "At 2 s there are sharp-edged, semi-translucent triangles mirrored radially, but they are sparse and barely overlap or blend; at 6 s they have become soft glowing leaf and petal shapes. That is closer to the blurry-petal 'no' example than to the dense overlapping glass of the 'yes' example."
+  },
+  "symmetry_per_sample": [
+   0.806,
+   0.7425,
+   0.8111,
+   0.825,
+   0.4948,
+   0.6997,
+   0.6095,
+   0.6426,
+   0.4846,
+   0.3463,
+   0.9051
+  ],
+  "hue_bins_per_sample": [
+   13,
+   17,
+   20,
+   21,
+   25,
+   18,
+   26,
+   25,
+   26,
+   23,
+   21
+  ]
+ },
+ "phash": [
+  "1000111100101010011101011011111100000001000000010011001010111111",
+  "1001000101010110010101001111011101010101101001111010000001010011",
+  "1101000100100010010111111000100001011101001001100111110100110110"
+ ],
+ "thresholds": {
+  "visible_std": 12.0,
+  "motion_diff": 0.6,
+  "size_limit": 100000
+ }
+}

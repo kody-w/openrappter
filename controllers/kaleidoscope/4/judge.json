@@ -1,0 +1,156 @@
+{
+ "judge_version": 4,
+ "gates": {
+  "loads_with_no_input": true,
+  "visible_by_2s": true,
+  "keeps_moving": true,
+  "no_console_errors": true,
+  "no_network_but_three_cdn": true,
+  "size_limit": true
+ },
+ "gates_pass": true,
+ "score": 85.1,
+ "metrics": {
+  "symmetry": 0.9999,
+  "fold": 4,
+  "color": 0.2702,
+  "hue_bins": 9,
+  "fps_median": 120.5,
+  "smooth": 1.0,
+  "liveliness": 1.0,
+  "novelty": 0.8125,
+  "palette": 0.9529,
+  "glass": 0.6336,
+  "fold_class": "12",
+  "warmth": "cool",
+  "fidelity": 0.8
+ },
+ "weights": {
+  "fidelity": 0.25,
+  "glass": 0.2,
+  "symmetry": 0.15,
+  "palette": 0.15,
+  "novelty": 0.1,
+  "smooth": 0.1,
+  "liveliness": 0.05
+ },
+ "detail": {
+  "std_at_2s": 57.89,
+  "motion_diffs": [
+   40.35,
+   38.32,
+   33.92,
+   24.57,
+   18.01,
+   34.15,
+   35.89,
+   37.4,
+   41.98,
+   31.24
+  ],
+  "console_errors": [],
+  "blocked_requests": [],
+  "cdn_requests": [],
+  "bytes": 3025,
+  "raf_frames": 1178,
+  "palette_detail": [
+   {
+    "near_white": 0.003,
+    "edge_density": 0.0168,
+    "mean_saturation": 0.332,
+    "dominant_hues": 2
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.033,
+    "mean_saturation": 0.348,
+    "dominant_hues": 4
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0252,
+    "mean_saturation": 0.342,
+    "dominant_hues": 4
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0103,
+    "mean_saturation": 0.414,
+    "dominant_hues": 2
+   }
+  ],
+  "glass_detail": [
+   {
+    "mid_pieces": 54,
+    "tiny_clutter": 0.3,
+    "soft_edge_ratio": 0.959
+   },
+   {
+    "mid_pieces": 50,
+    "tiny_clutter": 0.194,
+    "soft_edge_ratio": 0.916
+   },
+   {
+    "mid_pieces": 39,
+    "tiny_clutter": 0.211,
+    "soft_edge_ratio": 0.864
+   },
+   {
+    "mid_pieces": 41,
+    "tiny_clutter": 0.221,
+    "soft_edge_ratio": 0.917
+   },
+   {
+    "mid_pieces": 57,
+    "tiny_clutter": 0.252,
+    "soft_edge_ratio": 0.952
+   },
+   {
+    "mid_pieces": 62,
+    "tiny_clutter": 0.236,
+    "soft_edge_ratio": 0.975
+   }
+  ],
+  "fidelity": {
+   "yes": true,
+   "score": 8,
+   "why": "Both frames show sharp-edged, translucent faceted pieces that blend where they overlap, in a mirrored radial pattern, and the arrangement changes clearly between 2 s and 6 s (a dense bloom becomes an open, folded ring), so the pieces are visibly tumbling, like the yes example."
+  },
+  "symmetry_per_sample": [
+   0.9999,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   0.9999,
+   0.9999,
+   0.9998,
+   0.9999,
+   0.9999
+  ],
+  "hue_bins_per_sample": [
+   10,
+   5,
+   10,
+   10,
+   9,
+   9,
+   8,
+   8,
+   8,
+   13,
+   17
+  ]
+ },
+ "phash": [
+  "1100011001100010000010011101100000110100111101110011001110011101",
+  "1101000001010010011110101111101001100010010111001100110100010101",
+  "1000010010110101001101011011011100010110101010001101100000111011"
+ ],
+ "thresholds": {
+  "visible_std": 12.0,
+  "motion_diff": 0.6,
+  "size_limit": 100000
+ }
+}

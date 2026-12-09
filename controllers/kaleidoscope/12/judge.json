@@ -1,0 +1,156 @@
+{
+ "judge_version": 4,
+ "gates": {
+  "loads_with_no_input": true,
+  "visible_by_2s": true,
+  "keeps_moving": true,
+  "no_console_errors": true,
+  "no_network_but_three_cdn": true,
+  "size_limit": true
+ },
+ "gates_pass": true,
+ "score": 76.8,
+ "metrics": {
+  "symmetry": 0.9999,
+  "fold": 4,
+  "color": 0.2374,
+  "hue_bins": 9,
+  "fps_median": 120.5,
+  "smooth": 1.0,
+  "liveliness": 1.0,
+  "novelty": 0.5833,
+  "palette": 1.0,
+  "glass": 0.4249,
+  "fold_class": "8",
+  "warmth": "cool",
+  "fidelity": 0.7
+ },
+ "weights": {
+  "fidelity": 0.25,
+  "glass": 0.2,
+  "symmetry": 0.15,
+  "palette": 0.15,
+  "novelty": 0.1,
+  "smooth": 0.1,
+  "liveliness": 0.05
+ },
+ "detail": {
+  "std_at_2s": 63.43,
+  "motion_diffs": [
+   28.23,
+   27.95,
+   28.05,
+   28.17,
+   29.9,
+   28.01,
+   24.84,
+   22.5,
+   26.05,
+   27.31
+  ],
+  "console_errors": [],
+  "blocked_requests": [],
+  "cdn_requests": [],
+  "bytes": 3109,
+  "raf_frames": 1199,
+  "palette_detail": [
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0552,
+    "mean_saturation": 0.447,
+    "dominant_hues": 3
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0623,
+    "mean_saturation": 0.452,
+    "dominant_hues": 3
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0512,
+    "mean_saturation": 0.445,
+    "dominant_hues": 3
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0576,
+    "mean_saturation": 0.434,
+    "dominant_hues": 3
+   }
+  ],
+  "glass_detail": [
+   {
+    "mid_pieces": 8,
+    "tiny_clutter": 0.312,
+    "soft_edge_ratio": 0.829
+   },
+   {
+    "mid_pieces": 36,
+    "tiny_clutter": 0.274,
+    "soft_edge_ratio": 0.823
+   },
+   {
+    "mid_pieces": 13,
+    "tiny_clutter": 0.329,
+    "soft_edge_ratio": 0.841
+   },
+   {
+    "mid_pieces": 1,
+    "tiny_clutter": 0.363,
+    "soft_edge_ratio": 0.837
+   },
+   {
+    "mid_pieces": 21,
+    "tiny_clutter": 0.338,
+    "soft_edge_ratio": 0.839
+   },
+   {
+    "mid_pieces": 13,
+    "tiny_clutter": 0.346,
+    "soft_edge_ratio": 0.816
+   }
+  ],
+  "fidelity": {
+   "yes": true,
+   "score": 7,
+   "why": "Sharp-edged translucent glass shards overlap with blended tints, are mirrored into a symmetric star pattern, and change shape and arrangement between 2 s and 6 s (the outer shards fold in and the center shifts), though it is a bit flatter and less richly colored than the yes example."
+  },
+  "symmetry_per_sample": [
+   0.9998,
+   0.9998,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9997,
+   0.9998,
+   0.9999,
+   0.9999
+  ],
+  "hue_bins_per_sample": [
+   9,
+   9,
+   8,
+   8,
+   8,
+   8,
+   9,
+   8,
+   9,
+   9,
+   9
+  ]
+ },
+ "phash": [
+  "1100001110110011001011000011100100111100010110110011110010010001",
+  "1100001111000100001011010110110000100111110010101101100001110110",
+  "1101001001001111001111000110010100101100111000010010010110011110"
+ ],
+ "thresholds": {
+  "visible_std": 12.0,
+  "motion_diff": 0.6,
+  "size_limit": 100000
+ }
+}

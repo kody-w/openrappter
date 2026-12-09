@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kaleidoscope</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;background:#05040a;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl', {antialias:false, alpha:false});
+if (!gl) { document.body.style.background = '#201030'; return; }
+
+const vs = `attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`;
+
+const fs = `
+precision highp float;
+uniform vec2 R;
+uniform float T;
+
+#define PI 3.14159265359
+#define TAU 6.28318530718
+
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
+
+float hash(vec2 p){
+  p = fract(p*vec2(123.34,456.21));
+  p += dot(p,p+45.32);
+  return fract(p.x*p.y);
+}
+vec2 hash2(vec2 p){
+  float h = hash(p);
+  return vec2(h, hash(p+h+7.7));
+}
+
+vec3 pal(float t){
+  return 0.55 + 0.45*cos(TAU*(vec3(1.0,1.0,1.0)*t + vec3(0.0,0.33,0.67)));
+}
+
+// Glass pieces field: tumbling shards in a plane, evaluated in the kaleidoscope wedge
+vec3 shards(vec2 uv, float t){
+  vec3 col = vec3(0.0);
+  float acc = 0.0;
+  // 3 layers at different scales
+  for (int L=0; L<3; L++){
+    float fl = float(L);
+    float sc = 2.2 + fl*1.7;
+    vec2 q = uv*sc;
+    // drifting / tumbling field
+    q = rot(t*0.13*(1.0+fl*0.4) * (mod(fl,2.0)<1.0?1.0:-1.0)) * q;
+    q += vec2(t*0.35*(1.0+fl*0.3), sin(t*0.21+fl)*1.5);
+    vec2 id = floor(q);
+    vec2 f = fract(q)-0.5;
+    for (int j=-1;j<=1;j++){
+      for (int i=-1;i<=1;i++){
+        vec2 o = vec2(float(i),float(j));
+        vec2 cid = id+o;
+        vec2 h = hash2(cid+fl*31.0);
+        vec2 h2 = hash2(cid*1.37+fl*13.0+5.0);
+        vec2 c = o + (h-0.5)*0.7 - f;   // vector from point to piece center
+        // tumble
+        float ang = t*(0.3+h2.x*1.2)*(h2.y>0.5?1.:-1.) + h.x*TAU;
+        vec2 d = rot(ang)*(-c);
+        // pulsing size
+        float s = (0.22+0.18*h2.y) * (0.75+0.25*sin(t*0.8+h.y*TAU));
+        // shape: triangle / diamond / rect by hash
+        float sh;
+        float k = hash(cid+fl*3.3);
+        if (k<0.33){
+          // triangle
+          vec2 a = d; a.y += s*0.3;
+          sh = max(abs(a.x)*0.866+a.y*0.5, -a.y) - s*0.6;
+        } else if (k<0.66){
+          sh = (abs(d.x)+abs(d.y)) - s*0.9;           // diamond
+        } else {
+          sh = max(abs(d.x)*1.0-s*0.45, abs(d.y)-s*0.9); // shard bar
+        }
+        float m = smoothstep(0.015,-0.015,sh);
+        // glass tint, with internal gradient and bright edge
+        float hue = fract(h.x + t*0.03 + fl*0.17 + d.y*0.6);
+        vec3 gcol = pal(hue);
+        gcol *= 0.65 + 0.7*smoothstep(-0.2,0.2,d.x+d.y*0.5);
+        float edge = smoothstep(0.05,0.0,abs(sh))*0.8;
+        vec3 piece = gcol + edge*vec3(1.0,0.95,0.9);
+        float alpha = m*(0.7-0.12*fl);
+        col = mix(col, piece, alpha);
+        acc += m;
+      }
+    }
+  }
+  // luminous backdrop glow so it never looks empty
+  vec3 bg = pal(length(uv)*0.35 - t*0.04)*0.18;
+  bg += 0.05/(0.2+length(uv));
+  return col + bg*(1.0-clamp(acc,0.,1.));
+}
+
+void main(){
+  vec2 uv = (gl_FragCoord.xy - 0.5*R)/min(R.x,R.y);
+  float t = T;
+
+  // slow global rotation & breathing zoom
+  uv *= rot(t*0.07);
+  float zoom = 1.0 + 0.25*sin(t*0.23);
+  uv *= zoom;
+
+  // Kaleidoscope fold: number of segments breathes between 6 and 12 (bloom & fold)
+  float seg = 6.0 + 2.0*floor(1.5+1.5*sin(t*0.11)); // 6,8,10,12 stepped
+  float segSmooth = seg;
+  float r = length(uv);
+  float a = atan(uv.y, uv.x);
+  float w = TAU/segSmooth;
+  a = mod(a, w);
+  a = abs(a - 0.5*w);       // mirror
+  // radial mirroring ripple for bloom/fold
+  float r2 = r;
+  float pulse = 0.5+0.5*sin(t*0.4);
+  r2 = abs(fract(r*0.9 - t*0.05) *2.0 - 1.0) * (0.6+0.4*pulse) + r*0.25;
+  vec2 k = vec2(cos(a), sin(a)) * r2;
+  // fold twist
+  k = rot(sin(t*0.17)*0.8 + r*0.6*sin(t*0.13)) * k;
+
+  vec3 col = shards(k + vec2(0.3,0.0), t);
+
+  // second pass offset for depth / chromatic glass feel
+  vec3 col2 = shards(rot(0.4)*k*1.35 + vec2(0.0,0.5), t*0.8+10.0);
+  col = mix(col, col2, 0.3);
+
+  // center jewel glow and vignette
+  col += pal(t*0.05)*0.25*exp(-r*5.0);
+  float vig = smoothstep(1.35,0.25,length((gl_FragCoord.xy-0.5*R)/R.y));
+  col *= 0.35+0.9*vig;
+
+  // soft tone map
+  col = col/(1.0+col*0.35);
+  col = pow(col, vec3(0.9));
+  gl_FragColor = vec4(col,1.0);
+}`;
+
+function sh(type, src){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'p');
+gl.enableVertexAttribArray(loc);
+gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+const uR = gl.getUniformLocation(prog, 'R');
+const uT = gl.getUniformLocation(prog, 'T');
+
+// adaptive resolution for smooth laptop performance
+let scale = Math.min(window.devicePixelRatio || 1, 1.5) * 0.75;
+let last = performance.now(), avg = 16, frames = 0;
+
+function resize(){
+  const w = Math.max(2, Math.floor(innerWidth*scale));
+  const h = Math.max(2, Math.floor(innerHeight*scale));
+  cv.width = w; cv.height = h;
+  gl.viewport(0,0,w,h);
+}
+addEventListener('resize', resize);
+resize();
+
+const t0 = performance.now();
+function frame(now){
+  const dt = now - last; last = now;
+  avg = avg*0.95 + dt*0.05;
+  if (++frames % 45 === 0){
+    if (avg > 24 && scale > 0.4){ scale *= 0.85; resize(); }
+    else if (avg < 14 && scale < 1.0){ scale *= 1.08; resize(); }
+  }
+  gl.uniform2f(uR, cv.width, cv.height);
+  gl.uniform1f(uT, (now - t0)/1000 + 12.0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

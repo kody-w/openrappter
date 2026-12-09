@@ -1,0 +1,5 @@
+[
+ {"ask": {"action": "check"}, "expect": {"ok": true}},
+ {"ask": {"action": "gallery"}, "expect": {"ok": true}},
+ {"ask": {"action": "replay", "gen": 4}, "expect": {"ok": true}}
+]

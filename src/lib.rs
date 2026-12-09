@@ -6,6 +6,7 @@ pub mod creature;
 pub mod line;
 pub mod logcap;
 pub mod mind;
+pub mod seed;
 pub mod words;
 pub mod driver;
 pub mod device;

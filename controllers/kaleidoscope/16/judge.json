@@ -1,0 +1,156 @@
+{
+ "judge_version": 4,
+ "gates": {
+  "loads_with_no_input": true,
+  "visible_by_2s": true,
+  "keeps_moving": true,
+  "no_console_errors": true,
+  "no_network_but_three_cdn": true,
+  "size_limit": true
+ },
+ "gates_pass": true,
+ "score": 75.1,
+ "metrics": {
+  "symmetry": 0.9999,
+  "fold": 4,
+  "color": 0.1515,
+  "hue_bins": 5,
+  "fps_median": 100.0,
+  "smooth": 1.0,
+  "liveliness": 1.0,
+  "novelty": 0.625,
+  "palette": 0.8262,
+  "glass": 0.5749,
+  "fold_class": "other",
+  "warmth": "warm",
+  "fidelity": 0.6
+ },
+ "weights": {
+  "fidelity": 0.25,
+  "glass": 0.2,
+  "symmetry": 0.15,
+  "palette": 0.15,
+  "novelty": 0.1,
+  "smooth": 0.1,
+  "liveliness": 0.05
+ },
+ "detail": {
+  "std_at_2s": 85.89,
+  "motion_diffs": [
+   13.81,
+   43.34,
+   42.13,
+   16.6,
+   15.15,
+   19.4,
+   20.48,
+   23.0,
+   13.69,
+   11.13
+  ],
+  "console_errors": [],
+  "blocked_requests": [],
+  "cdn_requests": [],
+  "bytes": 3353,
+  "raf_frames": 959,
+  "palette_detail": [
+   {
+    "near_white": 0.111,
+    "edge_density": 0.0179,
+    "mean_saturation": 0.211,
+    "dominant_hues": 2
+   },
+   {
+    "near_white": 0.117,
+    "edge_density": 0.0304,
+    "mean_saturation": 0.297,
+    "dominant_hues": 4
+   },
+   {
+    "near_white": 0.218,
+    "edge_density": 0.0273,
+    "mean_saturation": 0.25,
+    "dominant_hues": 4
+   },
+   {
+    "near_white": 0.143,
+    "edge_density": 0.0214,
+    "mean_saturation": 0.313,
+    "dominant_hues": 2
+   }
+  ],
+  "glass_detail": [
+   {
+    "mid_pieces": 10,
+    "tiny_clutter": 0.075,
+    "soft_edge_ratio": 0.806
+   },
+   {
+    "mid_pieces": 34,
+    "tiny_clutter": 0.129,
+    "soft_edge_ratio": 0.789
+   },
+   {
+    "mid_pieces": 9,
+    "tiny_clutter": 0.089,
+    "soft_edge_ratio": 0.805
+   },
+   {
+    "mid_pieces": 30,
+    "tiny_clutter": 0.114,
+    "soft_edge_ratio": 0.814
+   },
+   {
+    "mid_pieces": 1,
+    "tiny_clutter": 0.086,
+    "soft_edge_ratio": 0.854
+   },
+   {
+    "mid_pieces": 11,
+    "tiny_clutter": 0.112,
+    "soft_edge_ratio": 0.818
+   }
+  ],
+  "fidelity": {
+   "yes": true,
+   "score": 6,
+   "why": "Sharp-edged, translucent pink, cream and purple facets overlap and blend in a mirrored pattern, and the 2 s to 6 s frames change from a compact disc to a larger star-shaped bloom, so it reads as pieces moving and folding. The palette is narrow and washed out, and the pieces are less distinct than in the yes example."
+  },
+  "symmetry_per_sample": [
+   1.0,
+   1.0,
+   0.9999,
+   1.0,
+   0.9999,
+   0.9999,
+   0.9997,
+   0.9999,
+   0.9999,
+   0.9999,
+   1.0
+  ],
+  "hue_bins_per_sample": [
+   4,
+   5,
+   5,
+   8,
+   4,
+   4,
+   7,
+   6,
+   6,
+   5,
+   6
+  ]
+ },
+ "phash": [
+  "1100111110010010001100000110110001100111100101101001101001101001",
+  "1100101111001001001111000010100100110110110010011011001010010110",
+  "1001111011000011011010010010100101100001011010010011111010010110"
+ ],
+ "thresholds": {
+  "visible_std": 12.0,
+  "motion_diff": 0.6,
+  "size_limit": 100000
+ }
+}

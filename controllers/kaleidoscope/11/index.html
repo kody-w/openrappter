@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Kaleidoscope</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+const cv=document.getElementById('c'),gl=cv.getContext('webgl',{antialias:false});
+const vs='attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
+const fs=`precision highp float;
+uniform vec2 R;uniform float t;
+const float S=.3927;
+vec3 hsv(float h,float s,float v){vec3 k=clamp(abs(fract(h+vec3(0.,.6667,.3333))*6.-3.)-1.,0.,1.);return v*mix(vec3(1.),k,s);}
+float hueOf(int k){if(k==0)return .02;if(k==1)return .07;if(k==2)return .12;return .95;}
+void main(){
+ float T=t+20.;
+ vec2 p=(gl_FragCoord.xy*2.-R)/R.y;
+ float r=length(p);
+ float a=atan(p.y,p.x)+.15*sin(T*.1)+T*.04;
+ a=mod(a,2.*S);a=abs(a-S);
+ p=r*vec2(cos(a),sin(a));
+ float breath=1.+.08*sin(6.2832*T/12.);
+ vec3 col=vec3(.11,.05,.03)*smoothstep(.12,.55,r)*(1.-.4*r);
+ for(int i=0;i<9;i++){
+  float fi=float(i);
+  int kind=2;int n=3;
+  if(i==1||i==4||i==7){kind=1;n=4;}
+  else if(i==2||i==6){kind=2;n=4;}
+  else {kind=0;n=3;}
+  float rad=(.42+.115*fi)*breath;
+  float dir=(kind==2)?-1.:1.;
+  float ang=S*(.5+.2*sin(T*.3*dir*(.8+.05*fi)+fi*1.7));
+  vec2 c=rad*vec2(cos(ang),sin(ang));
+  float sc=.09+.05*(.5+.5*sin(fi*2.3+T*.2));
+  float w=(.5+.4*fract(fi*.37))*((mod(fi,2.)<.5)?1.:-1.);
+  float sp=T*w+fi;
+  vec2 q=p-c;
+  float cs=cos(sp),sn=sin(sp);
+  q=vec2(cs*q.x+sn*q.y,-sn*q.x+cs*q.y)/sc;
+  if(kind==1)q.y*=.3*(1.+.15*cos(T*.9+fi));
+  else if(kind==2){q.y+=.35*q.x;q.x*=1.+.12*cos(T*.8+fi);}
+  else q.x*=1.+.1*cos(T*.7+fi);
+  float d=-10.;
+  for(int k=0;k<4;k++){
+   if(k<n){float ak=6.2832*float(k)/float(n);d=max(d,dot(q,vec2(cos(ak),sin(ak))));}
+  }
+  d-=1.;
+  float m=smoothstep(.03,-.03,d);
+  float gr=mix(.55,1.,smoothstep(-1.,-.1,d));
+  float rim=smoothstep(-.3,-.05,d)*.3;
+  float h=hueOf(int(mod(fi,4.)))+.02*sin(T*.1+fi);
+  vec3 pc=hsv(h,.65,.9)*gr+rim;
+  col+=pc*m*.5;
+ }
+ col=1.-exp(-1.5*col);
+ gl_FragColor=vec4(col,1.);
+}`;
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o}
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
+const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+const al=gl.getAttribLocation(pr,'a');gl.enableVertexAttribArray(al);gl.vertexAttribPointer(al,2,gl.FLOAT,false,0,0);
+const uR=gl.getUniformLocation(pr,'R'),uT=gl.getUniformLocation(pr,'t');
+let scale=Math.min(devicePixelRatio||1,1.5),avg=16,last=performance.now(),t0=last;
+function size(){cv.width=Math.max(2,innerWidth*scale|0);cv.height=Math.max(2,innerHeight*scale|0);gl.viewport(0,0,cv.width,cv.height)}
+addEventListener('resize',size);size();
+function f(n){
+ const dt=n-last;last=n;avg=avg*.95+dt*.05;
+ if(avg>20&&scale>.5){scale*=.9;avg=16;size()}
+ else if(avg<9&&scale<1.5){scale=Math.min(1.5,scale*1.05);avg=12;size()}
+ gl.uniform2f(uR,cv.width,cv.height);gl.uniform1f(uT,(n-t0)/1000);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ requestAnimationFrame(f);
+}
+requestAnimationFrame(f);
+</script></body></html>

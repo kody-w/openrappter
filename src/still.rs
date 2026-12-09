@@ -29,6 +29,9 @@ const FILES: [(&str, &str); 6] = [
     ("agents/124a64640e3a9b89.py", include_str!("../still/agents/124a64640e3a9b89.py")),
 ];
 
+/// The files shipped inside the app (engine, free saved chats, free agents).
+pub fn shipped() -> &'static [(&'static str, &'static str)] { &FILES }
+
 fn install(home: &Path) -> Option<std::path::PathBuf> {
     let dir = home.join("still");
     let stamp = dir.join("version");

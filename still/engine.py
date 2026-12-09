@@ -275,6 +275,16 @@ def main(root, said, state_file=None):
     return converse(root, said, state_file or os.path.join(os.path.expanduser("~"), ".openrappter", "hologram-chat.json"))
 
 
+if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "--check":
+    # Replay one saved chat with its own examples: {"ran": n, "of": m}. Used before a summoned chat is accepted.
+    try:
+        t = Path(sys.argv[2]); ws = json.loads(t.read_text())
+        _, _, ran = replay(Saved(t), ws, None)
+        print(json.dumps({"ran": ran, "of": len([x for x in ws["turns"] if x.get("agent_calls")])}))
+    except Exception as e:
+        print(json.dumps({"ran": -1, "of": 0, "why": f"{type(e).__name__}: {e}"}))
+    sys.exit(0)
+
 if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "--pin":
     for a in sys.argv[3:]: print(pin(a, sys.argv[2]))
     sys.exit(0)

@@ -117,6 +117,28 @@ fn teach_round() -> bool {
     true
 }
 
+/// `--distro-out <rappid> <name> <out folder> [home]`: write a key as a RAR stack folder (details stripped).
+/// `--summon-distro <stack name or base address> [home]`: fetch, check fingerprints, replay, keep what passes.
+fn distro_cmd() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--distro-out") {
+        let (Some(r), Some(n), Some(out)) = (args.get(i + 1), args.get(i + 2), args.get(i + 3)) else { eprintln!("--distro-out <rappid> <name> <out folder> [home]"); return true };
+        let home = args.get(i + 4).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
+        match openrappter::distro::export(&home, r, n, &n.replace('-', " "), "Saved chats that work with no model.", std::path::Path::new(out)) {
+            Ok(d) => println!("{}", d.display()), Err(e) => println!("Not shared: {e}") }
+        return true;
+    }
+    let Some(i) = args.iter().position(|a| a == "--summon-distro") else { return false };
+    let Some(what) = args.get(i + 1) else { eprintln!("--summon-distro <name or address> [home]"); return true };
+    let home = args.get(i + 2).map(std::path::PathBuf::from).unwrap_or_else(openrappter::record::default_home);
+    let base = if what.contains("://") { what.clone() } else { format!("https://raw.githubusercontent.com/kody-w/RAR/main/stacks/{what}") };
+    match openrappter::distro::summon(&home, &base) {
+        Ok(s) => println!("kept {} of {} saved chats as {}{}", s.kept, s.kept + s.refused.len(), s.rappid,
+            if s.refused.is_empty() { String::new() } else { format!(" (refused: {})", s.refused.join(", ")) }),
+        Err(e) => println!("Not summoned: {e}") }
+    true
+}
+
 fn update() -> bool {
     let args: Vec<String> = std::env::args().collect();
     if !args.iter().any(|a| a == "--update") { return false; }
@@ -285,7 +307,7 @@ fn main() {
     if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if knock() || say() || uninstall() || logs() || shadow_check() || teach_round() || update() || at_sign_in() { return; }
+    if knock() || say() || uninstall() || logs() || shadow_check() || teach_round() || distro_cmd() || update() || at_sign_in() { return; }
     if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     if std::env::args().any(|a| a == "--serve") { serve(); }
     else if cfg!(target_os = "macos") {
@@ -345,7 +367,7 @@ fn main() {
     if let Some(code) = openrappter::shelf::cli(&openrappter::record::default_home(), &openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::find::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::jobs_cli::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
-    if knock() || say() || uninstall() || logs() || shadow_check() || teach_round() || update() || at_sign_in() { return; }
+    if knock() || say() || uninstall() || logs() || shadow_check() || teach_round() || distro_cmd() || update() || at_sign_in() { return; }
     if let Some(words) = openrappter::unknown::stray(&std::env::args().collect::<Vec<_>>()) { eprintln!("{words}"); std::process::exit(2); }
     win::run();
 }

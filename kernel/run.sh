@@ -12,6 +12,11 @@ mkdir -p "$KHOME"
 if [ -n "$BUNDLE" ]; then
     SHA=$(cat "$BUNDLE/sha")
     # The kernel writes beside itself (settings, agents), so it runs from a copy in its home, made once per pin.
+    # A swap cut short (src moved aside, new one not in yet): bring back the newest set-aside copy first.
+    if [ ! -d "$KHOME/src" ]; then
+        LAST=$(ls -dt "$KHOME"/src.old-* 2>/dev/null | head -n 1)
+        [ -n "$LAST" ] && mv "$LAST" "$KHOME/src"
+    fi
     if [ "$(cat "$KHOME/src/.bundled-sha" 2>/dev/null)" != "$SHA" ]; then
         rm -rf "$KHOME/src.new" && cp -R "$BUNDLE/src" "$KHOME/src.new" && echo "$SHA" > "$KHOME/src.new/.bundled-sha" || exit 1
         if [ -d "$KHOME/src" ]; then
@@ -19,7 +24,9 @@ if [ -n "$BUNDLE" ]; then
             for d in agents .brainstem_data; do [ -d "$KHOME/src/rapp_brainstem/$d" ] && cp -Rn "$KHOME/src/rapp_brainstem/$d/." "$KHOME/src.new/rapp_brainstem/$d/" 2>/dev/null; done
             mv "$KHOME/src" "$KHOME/src.old-$$"
         fi
-        mv "$KHOME/src.new" "$KHOME/src"
+        mv "$KHOME/src.new" "$KHOME/src" || exit 1
+        # A good swap: the set-aside copies are no longer needed.
+        rm -rf "$KHOME"/src.old-*
     fi
     SRC="$KHOME/src/rapp_brainstem"
     [ -f "$SRC/.env" ] || sed "s/^PORT=.*/PORT=$PORT/" "$SRC/.env.example" > "$SRC/.env"

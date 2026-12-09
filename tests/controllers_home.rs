@@ -71,6 +71,17 @@ fn every_openrappter_comes_with_the_five_built_ins_and_their_tests_pass() {
             if !out.status.success() { failed.push(format!("{name}/{t}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))); }
         }
     }
+    // the chat route: a mind asked to teach a job goes through teach (plan first, then yes), and undo goes to teach
+    let shelf0 = concat!(env!("CARGO_MANIFEST_DIR"), "/agents/controller_shelf_agent.py");
+    let route = format!("import importlib.util as u,json,os;s=u.spec_from_file_location('s',r'{shelf0}');m=u.module_from_spec(s);s.loader.exec_module(m);a=m.ControllerShelfAgent()\n\
+p=json.loads(a.perform(action='teach',text='every Friday, sum my receipts'));assert p['state']=='plan',p\n\
+y=json.loads(a.perform(action='teach',text='every Friday, sum my receipts',yes='yes'));assert y['ok'] and y['badge'].startswith('Checked by running it'),y\n\
+z=json.loads(a.perform(action='undo',name='tidy'));assert z['ok'],z\n\
+d=json.dumps(a.metadata);assert 'teach' in d and 'builders only' in d\nprint('route ok')");
+    let rh = home.join("route-home"); let _ = fs::create_dir_all(&rh);
+    assert!(controllers_home(&rh.join(".openrappter")));
+    let out = std::process::Command::new("python3").arg("-c").arg(route).env("HOME", &rh).env("USERPROFILE", &rh).env("PYTHONDONTWRITEBYTECODE", "1").env_remove("OPENRAPPTER_MIND").env("OPENRAPPTER_OWN_PORT", "1").output().expect("python3");
+    assert!(out.status.success(), "route: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     // the shelf sees all five in the standard shape
     let shelf = concat!(env!("CARGO_MANIFEST_DIR"), "/agents/controller_shelf_agent.py");
     let code = format!("import importlib.util as u,json;s=u.spec_from_file_location('s',r'{shelf}');m=u.module_from_spec(s);s.loader.exec_module(m);r=json.loads(m.ControllerShelfAgent().perform(action='shape_check'));print(r);assert r['same_shape']");

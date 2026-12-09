@@ -23,7 +23,8 @@ def host(): return "http://" + os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").
 def memory_gb():
     try:
         if sys.platform == "darwin":
-            return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5).stdout) / 2**30
+            sc = shutil.which("sysctl") or "/usr/sbin/sysctl"   # a short PATH (a service, a test) may lack /usr/sbin
+            return int(subprocess.run([sc, "-n", "hw.memsize"], capture_output=True, text=True, timeout=5).stdout) / 2**30
         if os.path.exists("/proc/meminfo"):
             return int(open("/proc/meminfo").read().split("MemTotal:")[1].split()[0]) / 2**20
         if os.name == "nt":
@@ -115,6 +116,69 @@ def stop_server():
 
 def _gb(x): return ("%.1f" % x)
 
+# The helper's own small tools, so it answers right and not only replies: the clock, a notebook kept on this
+# computer, and the controller shelf. Ollama's chat call takes tools in the same shape as the cloud ones.
+NOTES = os.path.join(HERE, "notebook.json")
+TOOLS = [
+    {"type": "function", "function": {"name": "now", "description": "The date and time on this computer right now.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "remember", "description": "Keep a note or a fact the person asked you to remember.",
+        "parameters": {"type": "object", "properties": {"fact": {"type": "string"}}, "required": ["fact"]}}},
+    {"type": "function", "function": {"name": "recall", "description": "Read every note and fact the person asked you to remember.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "controllers", "description": "Find the ready-made tools (controllers) on this computer for a job, like making pictures or a kaleidoscope.",
+        "parameters": {"type": "object", "properties": {"job": {"type": "string"}}, "required": ["job"]}}},
+]
+SYSTEM = ("You are a helpful assistant running on this computer. Use the tools: now for any time or date question; remember "
+          "when the person asks you to note or remember something; recall when they ask what you know about them; controllers "
+          "when they ask for a tool, a controller, or name one (like kaleidoscope). Answer in a few plain sentences.")
+
+def _notes():
+    try: return json.load(open(NOTES, encoding="utf-8"))
+    except (OSError, ValueError): return []
+
+def run_tool(name, args):
+    if name == "now": return time.strftime("%A %d %B %Y, %H:%M")
+    if name == "remember":
+        n = _notes() + [{"fact": str(args.get("fact", ""))[:500], "at": time.strftime("%Y-%m-%dT%H:%M:%S")}]
+        json.dump(n, open(NOTES, "w", encoding="utf-8"), indent=1); return "kept"
+    if name == "recall":   # plain sentences: small helpers read these more surely than a JSON list
+        n = [x["fact"] for x in _notes()]
+        return ("The person asked you to remember these: " + "; ".join(n) + ".") if n else "Nothing is kept yet."
+    if name == "controllers":
+        p = os.path.join(HERE, "..", "teach", "shelf.py")
+        if not os.path.isfile(p): p = os.path.join(HERE, "..", "..", "agents", "controller_shelf_agent.py")
+        try:
+            import importlib.util as u
+            sp = u.spec_from_file_location("od_shelf", p); m = u.module_from_spec(sp); sp.loader.exec_module(m)
+            m.ROOTS[0] = os.path.join(os.path.expanduser("~"), ".openrappter", "controllers")
+            return m.ControllerShelfAgent().perform(action="find", text=str(args.get("job", "")))[:2000]
+        except Exception as e: return "no shelf here: %s" % str(e)[:80]
+    return "unknown tool"
+
+def answer(model, text, timeout=300, rounds=4):
+    """One ask with tools: the helper may call a tool, sees the result, then answers."""
+    # Notes are read by the recall tool only: putting them in every ask made the small helper repeat them (measured).
+    msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}]; used = []
+    for _ in range(rounds):
+        r = _post("/api/chat", {"model": model, "messages": msgs, "tools": TOOLS, "stream": False}, timeout=timeout)
+        m = r.get("message") or {}; calls = m.get("tool_calls") or []
+        if not calls:
+            out = (m.get("content") or "").strip()
+            if out.startswith("{") and '"name"' in out:   # a small helper sometimes writes a tool call as text: ask once more with no tools
+                r = _post("/api/chat", {"model": model, "messages": msgs, "stream": False}, timeout=timeout)
+                out = ((r.get("message") or {}).get("content") or "").strip()
+            return out, used
+        msgs.append(m)
+        for c in calls:
+            f = c.get("function") or {}; args = f.get("arguments") or {}
+            if isinstance(args, str):
+                try: args = json.loads(args)
+                except ValueError: args = {}
+            out = run_tool(f.get("name", ""), args); used.append(f.get("name"))
+            msgs.append({"role": "tool", "content": out})
+    return "", used
+
 class SetOneUpAgent(BasicAgent):
     def __init__(self):
         self.name = "set-one-up"
@@ -130,7 +194,8 @@ class SetOneUpAgent(BasicAgent):
 
     def _look(self):
         mem = memory_gb(); fit = pick(mem); have = models_here(); b = ollama_path()
-        mine = _state().get("helper") or (fit and fit["name"])
+        names = [n for n, _, _ in HELPERS]
+        mine = _state().get("helper") or (fit and fit["name"] in have and fit["name"]) or next((h for h in have if h in names), None) or (fit and fit["name"])
         ready = bool(b and mine and mine in have)
         dl = (0 if b else APP_GB) + (0 if (fit and fit["name"] in have) else (fit["gb"] if fit else 0))
         return mem, fit, have, b, mine, ready, dl
@@ -168,11 +233,10 @@ class SetOneUpAgent(BasicAgent):
         if action == "use":
             if not ready: return {"ok": False, "line": "No helper is ready on this computer yet. Ask me to check first."}
             t0 = time.time()
-            try: r = _post("/api/generate", {"model": mine, "prompt": text, "stream": False}, timeout=int(kw.get("timeout") or 300))
+            try: ans, used = answer(mine, text, timeout=int(kw.get("timeout") or 300))
             except Exception as e:
                 return {"ok": False, "line": "The helper did not answer. Try again in a minute.", "why": str(e)[:120]}
-            ans = (r.get("response") or "").strip()
-            return {"ok": bool(ans), "answer": ans, "seconds": round(time.time() - t0, 1), "helper": mine}
+            return {"ok": bool(ans), "answer": ans, "tools_used": used, "seconds": round(time.time() - t0, 1), "helper": mine}
         if action == "stop":
             stopped = stop_server()
             return {"ok": True, "line": "I stopped the helper. It starts again when you ask for it." if stopped else "The helper was not running."}

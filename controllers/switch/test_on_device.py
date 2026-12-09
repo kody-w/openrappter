@@ -1,6 +1,6 @@
 """Set-one-up checks, with no download and no network: the parts that touch the outside are stand-ins.
 The real install is proven separately on a spare computer. Prints N of M; exits 1 unless all pass."""
-import importlib.util, json, os, sys, tempfile
+import importlib.util, json, os, sys, tempfile, time
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 home = tempfile.mkdtemp(prefix="sou-home-"); os.environ["HOME"] = home; os.environ["USERPROFILE"] = home
@@ -25,9 +25,19 @@ res["5 with a yes it installs, starts and gets the helper"] = r["ok"] and did ==
 m.ollama_path = lambda: "/x/ollama"; m.serving = lambda: True; m.models_here = lambda: ["llama3.2:3b"]
 r = keep(a.perform("check"))
 res["6 check sees it ready"] = r["ready"] and r["fits"] == "llama3.2:3b"
-m._post = lambda path, body, timeout=300: {"response": "Green.", "done": True}
+calls = []
+def fake_post(path, body, timeout=300):
+    calls.append(body)
+    if len(calls) == 1: return {"message": {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "recall", "arguments": {}}}]}}
+    return {"message": {"role": "assistant", "content": "Green."}}
+m._post = fake_post; m.NOTES = os.path.join(home, "notes.json"); m.run_tool("remember", {"fact": "favorite color is green"})
 r = a.perform("use", text="What is my favorite color?")
 res["7 use sends the ask and returns the answer with seconds"] = r["ok"] and r["answer"] == "Green." and r["seconds"] >= 0
+res["7b the helper uses its own tools: it read the notebook before answering"] = r["tools_used"] == ["recall"] and "green" in calls[1]["messages"][-1]["content"]
+res["7c the clock tool tells the real time"] = time.strftime("%H:") in m.run_tool("now", {})
+json.dump({}, open(m.STATE, "w")); m.memory_gb = lambda: 0.0
+res["7d a helper already here is used even when memory cannot be read and the notes were lost"] = a._look()[5] is True
+m.memory_gb = lambda: 16.0; m._save(helper="llama3.2:3b")
 r = keep(a.perform("remove"))
 res["8 remove needs a yes"] = r["state"] == "needs_yes"
 m._delete = lambda name: did.append("rm " + name) or True; m.stop_server = lambda: did.append("stop") or True

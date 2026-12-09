@@ -126,11 +126,26 @@ def names_helper(said):
     return bool(NAMED.search(said.strip()))
 
 
+def _about(m, ws):
+    return words(" ".join([m.get("name", ""), m.get("summary", ""), m.get("description", "")]
+                          + [t["content"] for t in ws["turns"] if t.get("role") == "user"]))
+
+
+def new_subject(said, m, ws):
+    """A word the saved chat never speaks of ('battery', 'calendar', 'tax'): the ask is about something else."""
+    w = words(said); w |= {SAME[x] for x in w if x in SAME}
+    return bool({x for x in w if SAME.get(x, x) not in _about(m, ws)} - set(SAME.values()) - PLACES)
+
+
+# Where a thing is, or how sure the ask sounds, not what it is about: "on my computer", "almost", "says" never make a new subject.
+PLACES = set("computer mac laptop machine documents pictures music videos photos right almost nearly says know list".split())
+
+
 def score(said, m, ws, path):
     w = words(said); w |= {SAME[x] for x in w if x in SAME}
-    about = words(" ".join([m.get("name", ""), m.get("summary", ""), m.get("description", "")]
-                           + [t["content"] for t in ws["turns"] if t.get("role") == "user"]))
+    about = _about(m, ws)
     s = len(w & about)
+    if new_subject(said, m, ws): return len(w & _about(dict(m, summary=""), ws)) - 1 + (3 if path and Path(path).suffix.lstrip(".").lower() in about else 0)   # a new subject: no near-match help, the summary's verbs ('find') do not count, and one point less
     raw = lambda x: set(re.findall(r"[a-z]{3,}", x.lower()))
     if any(len(raw(said) & raw(t["content"])) >= 0.8 * max(1, len(raw(t["content"]))) for t in ws["turns"][:1] if t.get("role") == "user"): s += 1   # nearly the saved ask itself
     if path and Path(path).suffix.lstrip(".").lower() in about: s += 3
@@ -252,7 +267,7 @@ def converse(root, said, state_file):
     if not st.get("app") and (names_helper(said) or ELSEWHERE.search(said)): return {"text": "", "app": None, "ran": 0, "of": 0}
     if not st.get("app"):
         path = _path_in(said)
-        sc = lambda d, mf, ws: (lambda b: b + (2 if b >= 1 and d.name == st.get("last_app") else 0))(score(said, mf, ws, path))
+        sc = lambda d, mf, ws: (lambda b: b + (2 if b >= 1 and not new_subject(said, mf, ws) and d.name == st.get("last_app") else 0))(score(said, mf, ws, path))
         ranked = sorted(((sc(d, mf, ws), d.name) for d, mf, ws in found.values()), reverse=True)
         if (not ranked or ranked[0][0] < 2) and QUIET: return {"text": "", "app": None, "ran": 0, "of": 0}
         if not ranked or ranked[0][0] < 1:

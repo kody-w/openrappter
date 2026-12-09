@@ -37,7 +37,12 @@ X
 SIGN=(--force --sign "${ID:--}"); [ -n "$ID" ] && SIGN+=(--options runtime --timestamp)
 find "$APP/Contents/Resources/kernel" -type f \( -name '*.so' -o -name '*.dylib' \) -print0 | xargs -0 -n 50 codesign "${SIGN[@]}"
 find "$APP/Contents/Resources/kernel" -type f -path '*/python/bin/*' -perm -u+x -print0 | while IFS= read -r -d '' f; do file -b "$f" | grep -q Mach-O && codesign "${SIGN[@]}" --entitlements "$ENT" "$f"; done
-codesign "${SIGN[@]}" "$APP"; rm -f "$ENT"
+# The app itself: hardened runtime blocks the microphone unless asked for here (without it macOS never even asks).
+APPENT=$(mktemp); cat > "$APPENT" <<'X'
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>
+X
+codesign "${SIGN[@]}" --entitlements "$APPENT" "$APP"; rm -f "$ENT" "$APPENT"
 codesign --verify --deep --strict "$APP"
 STAGE=$(mktemp -d); cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "OpenRappter" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null; rm -rf "$STAGE"
@@ -45,5 +50,7 @@ if [ -n "$ID" ]; then codesign --force --timestamp --sign "$ID" "$DMG"; fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$DMG"
+  # Fail the build unless Gatekeeper itself accepts it as notarized.
+  spctl -a -t open --context context:primary-signature -vv "$DMG" 2>&1 | grep -q "source=Notarized Developer ID" || { echo "Gatekeeper did not accept $DMG as notarized" >&2; exit 1; }
 fi
 echo "$DMG"

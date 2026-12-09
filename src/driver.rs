@@ -40,17 +40,17 @@ impl MindLink for Brainstems {
         // Layers, if any are on, may add to the words, change the reply, or answer while the mind is not signed in.
         let home = crate::needs::home().join(".openrappter");
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
-        let still = || { let t = crate::still::answer(&home, message, clock_words()); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }) };
+        let still = |signed_in: bool| { let t = crate::still::answer_as(&home, message, clock_words(), signed_in); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }) };
         let found = self.found.lock().unwrap().clone();
-        let Some(a) = found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone())) else { return still() };
+        let Some(a) = found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone())) else { return still(true) };
         let words = crate::layers::before_ask(&home, message);
         let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(&words, session, history)
             .map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
         // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).
         if let Ok(reply) = &r { let (h, m, t) = (home.clone(), message.to_string(), reply.text.clone()); std::thread::spawn(move || crate::shadow::record(&h, &m, &t)); }
         // Not signed in: answer with no model (paid layers first, then the saved-chat engine and the basics).
-        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) { return still(); }
-        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot) | Err(MindError::ToolsMissing)) == false && r.is_err() { return still(); }
+        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) { return still(false); }
+        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot) | Err(MindError::ToolsMissing)) == false && r.is_err() { return still(true); }
         r.map_err(|e| match e {
             MindError::Hungry(_) => CreatureFailure::Hungry, MindError::NoCopilot => CreatureFailure::NoCopilot,
             MindError::ToolsMissing => CreatureFailure::ToolsMissing, _ => CreatureFailure::Unavailable,

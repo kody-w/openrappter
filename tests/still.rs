@@ -111,3 +111,12 @@ fn a_no_match_gives_one_plain_next_step() {
     let help = answer_offline(&h, "help", now, true);
     assert!(help.contains("space") && help.contains("big files") && help.contains("time"), "{help}");
 }
+
+#[test]
+fn not_signed_in_the_app_path_names_sign_in_on_a_miss() {
+    let h = std::env::temp_dir().join(format!("still-signin-{}", std::process::id())); std::fs::create_dir_all(&h).unwrap();
+    let off = openrappter::still::answer_as(&h, "who won the game last night", ("1:00 PM", "Monday"), false);
+    assert!(off.contains("Sign me in") && !off.contains("a little while"), "{off}");
+    let on = openrappter::still::answer_as(&h, "who won the game last night", ("1:00 PM", "Monday"), true);
+    assert!(!on.contains("Sign me in"), "{on}");
+}

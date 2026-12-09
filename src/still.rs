@@ -84,11 +84,13 @@ pub fn engine_for(home: &Path, rappid: &str, asked: &str) -> Option<String> {
 }
 
 /// The answer, with no model. `now` is (local "h:mm AM", local date words) so tests can fix the clock.
-pub fn answer(home: &Path, asked: &str, now: (&str, &str)) -> String {
+pub fn answer(home: &Path, asked: &str, now: (&str, &str)) -> String { answer_as(home, asked, now, true) }
+
+/// The same, knowing whether the person has signed in, so a miss can name the one next step that helps.
+pub fn answer_as(home: &Path, asked: &str, now: (&str, &str), signed_in: bool) -> String {
     if let Some(t) = crate::layers::hungry(home, asked) { return t; }
-    let q = asked.to_lowercase();
     if let Some(t) = engine(home, asked) { return t; }
-    answer_without_engine(home, asked, now, None)
+    answer_offline(home, asked, now, signed_in)
 }
 
 /// The basics, past answers and reflexes: everything the offline path has except running a saved app.

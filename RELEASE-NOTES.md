@@ -1,3 +1,10 @@
+**OpenRappter 3.6.3.** Hard to break.
+
+- **Updates can't leave you empty-handed.** If an update is cut off, your OpenRappter and your own agents come back on the next start, and old copies are cleaned up.
+- **Stopping means stopping.** When something takes too long, everything it started is stopped too.
+- **Cards always show.** A card caught mid-write shows once it's whole; broken ones are moved aside.
+- **It tells you when it couldn't save.** A name or setting that couldn't be kept is said plainly, and a damaged settings file is kept as a copy.
+
 **OpenRappter 3.6.2.** Steady for the long run.
 
 - **Habits stay in your home folder** and keep working when a folder can't be read yet; changing one habit no longer makes another repeat itself.

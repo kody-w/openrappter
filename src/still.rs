@@ -38,10 +38,18 @@ const FILES: [(&str, &str); 12] = [
 /// The files shipped inside the app (engine, free saved chats, free agents).
 pub fn shipped() -> &'static [(&'static str, &'static str)] { &FILES }
 
+/// The stamp: the version plus a fingerprint of every shipped file, so any change to them reinstalls.
+fn stamp() -> String {
+    let mut h: u64 = 0xcbf29ce484222325; // FNV-1a: stable across builds and Rust versions.
+    for (f, body) in FILES { for b in f.bytes().chain([0]).chain(body.bytes()).chain([0]) { h ^= b as u64; h = h.wrapping_mul(0x100000001b3); } }
+    format!("{} {:016x}", env!("CARGO_PKG_VERSION"), h)
+}
+
 fn install(home: &Path) -> Option<std::path::PathBuf> {
     let dir = home.join("still");
-    let stamp = dir.join("version");
-    if std::fs::read_to_string(&stamp).ok().as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+    let stamp_file = dir.join("version");
+    let want = stamp();
+    if std::fs::read_to_string(&stamp_file).ok().as_deref() != Some(want.as_str()) {
         for (f, body) in FILES { let p = dir.join(f); std::fs::create_dir_all(p.parent()?).ok()?; std::fs::write(&p, body).ok()?; }
         // Habits are open machinery and run as one of your own layers; a file layers/habits.off keeps them off.
         if !home.join("layers").join("habits.off").exists() {
@@ -49,7 +57,7 @@ fn install(home: &Path) -> Option<std::path::PathBuf> {
             std::fs::create_dir_all(&to).ok()?;
             for f in ["layer.py", "layer.json"] { std::fs::copy(dir.join("habits").join(f), to.join(f)).ok()?; }
         }
-        std::fs::write(&stamp, env!("CARGO_PKG_VERSION")).ok()?;
+        std::fs::write(&stamp_file, &want).ok()?;
     }
     Some(dir)
 }

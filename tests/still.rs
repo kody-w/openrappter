@@ -59,3 +59,19 @@ fn habits_ship_open_and_join_as_your_own_layer_unless_switched_off() {
     let _ = engine(&off, "");
     assert!(!openrappter::layers::found(&off).iter().any(|x| x.name == "habits"), "off means off");
 }
+
+#[test]
+fn changed_shipped_files_reinstall_even_when_the_version_is_the_same() {
+    let h = std::env::temp_dir().join(format!("still-stamp-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(&h).unwrap();
+    let _ = engine(&h, "write me a poem about rivers");
+    let eng = h.join("still/engine.py");
+    let shipped = shipped().iter().find(|(f, _)| *f == "engine.py").unwrap().1;
+    assert_eq!(std::fs::read_to_string(&eng).unwrap(), shipped);
+    // An older build of the same version: stale file, no habits layer, plain version stamp.
+    std::fs::write(&eng, "# old").unwrap();
+    std::fs::remove_dir_all(h.join("layers/habits")).unwrap();
+    std::fs::write(h.join("still/version"), env!("CARGO_PKG_VERSION")).unwrap();
+    let _ = engine(&h, "write me a poem about rivers");
+    assert_eq!(std::fs::read_to_string(&eng).unwrap(), shipped, "shipped bytes restored");
+    assert!(h.join("layers/habits/layer.py").exists(), "habits layer restored");
+}

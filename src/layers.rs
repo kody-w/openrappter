@@ -84,6 +84,14 @@ pub fn tick(home: &Path, user_home: &Path, hour: u32) -> Vec<String> {
         .flat_map(|v| v["say"].as_array().cloned().unwrap_or_default()).filter_map(|s| s.as_str().map(str::to_string)).collect()
 }
 
+/// A layer's tick line as a quiet suggestion: it waits in the box, never pops open or speaks, and goes stale in an
+/// hour. The same words keep one card, so a line said every minute does not pile up, and "Later" puts it away.
+pub fn suggestion(line: &str, created: f64) -> crate::needs::Need {
+    let slug: String = line.chars().filter(|c| c.is_ascii_alphanumeric()).take(40).collect::<String>().to_lowercase();
+    crate::needs::Need::new(&format!("habit-{slug}"), line, vec![crate::needs::NeedOption::new("OK"), crate::needs::NeedOption::new("Later")])
+        .source("habit").created(created)
+}
+
 /// Before words go to a mind: each layer may rewrite them, in turn.
 pub fn before_ask(home: &Path, words: &str) -> String {
     found(home).iter().fold(words.to_string(), |w, l| ask(l, "before_ask", &json!({"home": home, "words": w}), Duration::from_secs(10))

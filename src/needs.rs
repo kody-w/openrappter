@@ -58,7 +58,7 @@ impl Need {
         self.source.as_deref() == Some("openrappter") && (self.id == "permission-texts" || self.id.starts_with("creature:permission-"))
     }
     fn is_door(&self) -> bool { self.source.as_deref() == Some("doors") }
-    /// A suggestion nobody is waiting on (a follow-up, a sense, the morning check-in). It never pops open or speaks
+    /// A suggestion nobody is waiting on (a follow-up, a sense, a habit, the morning check-in). It never pops open or speaks
     /// by itself, it goes stale after an hour, and "Later" puts it away for good.
     pub fn is_quiet(&self) -> bool { QUIET_SOURCES.contains(&self.source.as_deref().unwrap_or("")) }
     pub fn is_stale(&self, now: f64) -> bool { self.is_quiet() && now - self.created.unwrap_or(0.0) > QUIET_LIFE }
@@ -68,7 +68,7 @@ impl Need {
 }
 
 /// Where suggestions come from, and how long one lasts (seconds).
-pub const QUIET_SOURCES: [&str; 3] = ["follow-up", "sense", "checkin"];
+pub const QUIET_SOURCES: [&str; 4] = ["follow-up", "sense", "checkin", "habit"];
 pub const QUIET_LIFE: f64 = 3600.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

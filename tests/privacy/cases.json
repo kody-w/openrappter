@@ -159,6 +159,23 @@
     "rows"
    ],
    "gap": "a name that starts the sentence"
+  },
+  {
+   "text": "turn the amber warning into a red one",
+   "must_remove": [],
+   "must_keep": [
+    "amber",
+    "warning"
+   ]
+  },
+  {
+   "text": "copy the art folder and rob it of the old drafts",
+   "must_remove": [],
+   "must_keep": [
+    "art",
+    "rob",
+    "drafts"
+   ]
   }
  ],
  "sealed": [

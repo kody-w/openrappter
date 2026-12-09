@@ -1,6 +1,6 @@
 [package]
 name = "openrappter"
-version = "3.5.3"
+version = "3.5.4"
 edition = "2021"
 description = "OpenRappter, the open home for Brainstems and AI companions."
 publish = false

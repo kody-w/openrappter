@@ -45,7 +45,7 @@ TOPICS = {
                   "direction": "a swarm of agents changes what OpenRappter is: one creature you talk to"},
     "mcp":       {"idea": "expose its tools as an MCP server", "find": [r"\bmcp\b|mcp[-_]server"], "ours": "", "judged": False,
                   "rule": "product, not a wrapper: we do not run outside tools under the covers"},
-    "cloud":     {"idea": "keep state in a cloud service", "find": [r"supabase|firebase|dynamodb|cosmos|cloud[-_ ]?sync"],
+    "cloud":     {"idea": "keep state in a cloud service", "find": [r"supabase|firebase|dynamodb|cosmosdb|cloud[-_ ]?sync"],
                   "ours": "", "judged": False, "rule": "local-first: your things stay on this computer"},
     "plugins":   {"idea": "load extra parts as plugins", "find": [r"(^|/)plugins?/"],
                   "ours": "controllers and senses dropped in a folder are picked up", "judged": False},
@@ -174,7 +174,7 @@ def _read(root, rel, cap=200_000):
 
 def gather(root, files):
     """Candidate lessons, each with file evidence (a path and a line from it)."""
-    out = []
+    out = []; files = sorted(files, key=lambda f: (os.path.splitext(f)[1].lower() not in CODE, f))   # real code first
     for key, t in TOPICS.items():
         ev = []
         for pat in t["find"]:
@@ -338,12 +338,12 @@ def study(name="", heads=None, mind=None, fetch=None):
         e = pick(queue, heads)
         if not e: return {"ok": True, "state": "nothing_new", "line": "Nothing new to study tonight. No one on my list has changed."}
         h = heads.get(e["name"])
-    repo = e["name"]; look = first_look(e, get=fetch); why = drop_early(look)
+    start = now(); repo = e["name"]; look = first_look(e, get=fetch); why = drop_early(look)
     frame("observe", repo, step="first look", license=(look or {}).get("license"), built_with=(look or {}).get("built_with"),
           files=len((look or {}).get("tree", [])), dropped=why)
     if why:
         queue[repo] = {"head": h, "at": now(), "dropped": why}; _save(home("queue.json"), queue)
-        _save(home("night.json"), {"repo": repo, "at": now(), "decided": [], "baselines": [], "dropped": why})
+        _save(home("night.json"), {"repo": repo, "at": start, "decided": [], "baselines": [], "dropped": why})
         return {"ok": True, "state": "dropped", "repo": repo, "cloned": False, "lessons": [], "carried": 0,
                 "line": "I took a first look at %s and stopped: %s." % (repo, why)}
     lic = look["license"]; copyleft = bool(COPYLEFT.match(lic))
@@ -352,7 +352,7 @@ def study(name="", heads=None, mind=None, fetch=None):
     if not any(orient(l, past)["stop"] is None for l in first) and not mind:
         why = "nothing in it is new to us"
         frame("orient", repo, step="first look", worth_a_deep_read=False, why=why)
-        _save(home("night.json"), {"repo": repo, "at": now(), "decided": [], "baselines": [], "dropped": why})
+        _save(home("night.json"), {"repo": repo, "at": start, "decided": [], "baselines": [], "dropped": why})
         queue[repo] = {"head": h, "at": now(), "dropped": why}; _save(home("queue.json"), queue)
         return {"ok": True, "state": "dropped", "repo": repo, "cloned": False, "lessons": [], "carried": 0,
                 "line": "I took a first look at %s and stopped: %s." % (repo, why)}
@@ -387,7 +387,7 @@ def study(name="", heads=None, mind=None, fetch=None):
             out.append(l); continue
         hyp = decide(repo, l); l["hypothesis"] = hyp; decided.append({"key": l["key"], "idea": l["idea"]})
         frame("decide", repo, lesson=l["key"], carried=True, seal=hyp["seal"]); l["stages"].append("act"); out.append(l)
-    _save(home("night.json"), {"repo": repo, "at": now(), "decided": decided, "baselines": []})
+    _save(home("night.json"), {"repo": repo, "at": start, "decided": decided, "baselines": []})
     queue[repo] = {"head": h, "at": now()}; _save(home("queue.json"), queue)
     _save(home("lessons", repo, "last.json"), {"commit": seen["commit"], "at": now(), "lessons": out})
     return {"ok": True, "state": "studied", "repo": repo, "lessons": out, "carried": len(decided),

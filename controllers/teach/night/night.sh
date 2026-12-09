@@ -5,6 +5,7 @@ set -u
 R=$HOME/freetier-kodysi
 export HOME=$R/enemy-home PATH=$R/../.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin OPENRAPPTER_OWN_PORT=18811
 unset OPENRAPPTER_MIND
+[ -f "$HOME/.openrappter/study/night.env" ] && . "$HOME/.openrappter/study/night.env"   # this machine's own settings, like OLLAMA_HOST
 B=$R/enemy-src/target/release/openrappter; LOG=$HOME/.openrappter/study/night.log
 mkdir -p "$(dirname "$LOG")"
 # A folder already in the home is never replaced by the app; bring the newest study part in from the source copy.

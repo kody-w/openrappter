@@ -1,3 +1,10 @@
+**OpenRappter 3.5.9.** Never stuck, never leaks, forgives a slip.
+
+- **Never stuck mid-chat.** If a helper is waiting for an answer and you ask something else, it lets go and answers your new question. Every question it asks tells you how to step out.
+- **Leaves other helpers' work alone.** "Ask the team room..." or "use the cleaner to..." goes to that helper, not to a saved chat.
+- **Nothing you typed is shared, even in learned steps.** File paths, emails and names inside a learned step are taken out before a distro is shared.
+- **Chants forgive a slip.** One misheard word, or "summon" and "please" around it, still finds the right distro, and never the wrong one.
+
 **OpenRappter 3.5.8.** Understands more everyday words with no model.
 
 - **More asks answered offline.** "Running out of drive", "what's eating my storage", "tidy my downloads": more of how people really ask now reaches the right helper without signing in, and it still says nothing rather than guess.

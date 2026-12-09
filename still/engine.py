@@ -117,6 +117,11 @@ NAMED = re.compile(r"^(?:(?:please|can|could|would|will)\s+)*(?:you\s+)?(?:ask|u
                    r"|\b(?:using|via|through)\s+(?:the|your|our)\s+\w+", re.I)
 
 
+# A second shape of the same thing: "have X tell...", "get X to...", "using X, ..." (from the other climber).
+ELSEWHERE = re.compile(r"\b(?:(?:ask|use|have|get|let)\s+(?!me\b|us\b|you\b|it\b|rid\b)\w[\w' ]{0,40}?\s+"
+                       r"(?:to|how|what|whether|if|about|tell|check|find|say)\b|(?:using|via|through)\s+(?:the\s+|my\s+|your\s+)?\w[\w' ]{0,40}?,)", re.I)
+
+
 def names_helper(said):
     return bool(NAMED.search(said.strip()))
 
@@ -244,7 +249,7 @@ def converse(root, said, state_file):
         nxt = [t["content"] for t in found[st["app"]][2]["turns"] if t.get("role") == "user"][st["step"]]
         if not (said.strip().lower().rstrip(".!") in {"yes", "next", "go on", "ok", "okay", "sure"} or len(words(said) & words(nxt)) >= 1):
             st = {"last_app": st["app"]}
-    if not st.get("app") and names_helper(said): return {"text": "", "app": None, "ran": 0, "of": 0}
+    if not st.get("app") and (names_helper(said) or ELSEWHERE.search(said)): return {"text": "", "app": None, "ran": 0, "of": 0}
     if not st.get("app"):
         path = _path_in(said)
         sc = lambda d, mf, ws: (lambda b: b + (2 if b >= 1 and d.name == st.get("last_app") else 0))(score(said, mf, ws, path))

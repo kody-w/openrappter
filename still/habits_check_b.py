@@ -24,7 +24,7 @@ def check_folder(tmp):
 
 
 def check_unreadable(tmp):
-    if os.geteuid() == 0: return None
+    if os.name != "posix" or os.geteuid() == 0: return None
     home, user = tmp / "h2", tmp / "u2"
     (user / "Locked").mkdir(parents=True); (user / "Open").mkdir()
     (home / "habits").mkdir(parents=True)

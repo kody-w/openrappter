@@ -84,6 +84,30 @@ def signed_in_here(kernel_home):
     """A Copilot sign-in already in a Brainstem home (its saved token file is there). Only checks that it exists."""
     return any(os.path.isfile(os.path.join(kernel_home, *p)) for p in (("src", "rapp_brainstem", ".copilot_token"), ("rapp_brainstem", ".copilot_token")))
 
+def _account_json(a):
+    try: return json.load(open(os.path.join(a["folder"], "account.json"), encoding="utf-8"))
+    except (OSError, ValueError): return {}
+
+def tripped(a):
+    """A used-up account is tripped until its reset: skipped, never asked again each time."""
+    until = _account_json(a).get("tripped_until")
+    return bool(until) and time.strftime("%Y-%m-%d") < until
+
+def trip(a, reset=None):
+    j = _account_json(a)
+    if not reset:
+        y, m = int(time.strftime("%Y")), int(time.strftime("%m")); reset = "%04d-%02d-01" % (y + (m == 12), 1 if m == 12 else m + 1)
+    j["tripped_until"] = reset; json.dump(j, open(os.path.join(a["folder"], "account.json"), "w", encoding="utf-8"), indent=1)
+
+def cap(name, default):
+    try: return int(json.load(open(_oh("caps.json"), encoding="utf-8")).get(name, default))
+    except (OSError, ValueError): return default
+
+def _starts_this_hour():
+    try: rows = [json.loads(l) for l in open(_oh("minds", "starts.jsonl"), encoding="utf-8") if l.strip()]
+    except OSError: rows = []
+    return sum(1 for r in rows if time.time() - r.get("t", 0) < 3600)
+
 def askable(a):
     """An account a mind can think with: a Brainstem sign-in home (Copilot) or the helper on this computer (Ollama).
     Other sign-ins (the GitHub CLI, Claude Code) are listed by find but are not asked through a mind."""
@@ -135,6 +159,9 @@ def start_mind(acct, wait=600):
     """A throwaway mind for one account: the pinned kernel, that account's own sign-in home, a free port. One per account."""
     k = kernel_dir()
     if not k: return None
+    if _starts_this_hour() >= cap("mind_starts_per_hour", 4): return None   # a default-on limit; settings only tighten it
+    os.makedirs(_oh("minds"), exist_ok=True)
+    with open(_oh("minds", "starts.jsonl"), "a", encoding="utf-8") as f: f.write(json.dumps({"t": time.time(), "account": acct["id"]}) + "\n")
     try: a = json.load(open(os.path.join(acct["folder"], "account.json"), encoding="utf-8"))
     except (OSError, ValueError): a = {}
     home = os.path.expanduser(a.get("kernel_home") or os.path.join(acct["folder"], "kernel"))
@@ -246,12 +273,14 @@ class SwitchAgent(BasicAgent):
             c = kw.get("companion") or "default"; p = pool(); st = _comp_state(c)
             want = kw.get("account") or st.get("account")
             p = [a for a in p if askable(a)]
+            p = [a for a in p if not tripped(a)]
             order = [a for a in p if a["id"] == want and not a["used_up"]] + [a for a in p if a["id"] != want and not a["used_up"]]
             hist = [{"role": t["role"], "content": t["text"]} for t in _turns(c)][-40:]
             _keep_turn(c, "user", text)
             for a in order:
                 try: ans = ask_account(a, text, hist)
                 except Exception: ans = None
+                if ans and any(w in ans.lower() for w in OUT_WORDS): trip(a); continue
                 if ans and not any(w in ans.lower() for w in OUT_WORDS):
                     moved = bool(want) and a["id"] != want
                     if a["id"] != st.get("account"):

@@ -18,6 +18,29 @@ ACTIONS = {"room": ("lungs", "room"), "what_fills": ("lungs", "what_fills"), "ti
            "slow": ("memory_watch", "slow"), "frozen": ("memory_watch", "frozen"), "carry_on": ("memory_watch", "carry_on"),
            "stop": ("memory_watch", "stop")}
 
+GUARD = os.path.join(HERE, "guard.json")
+LEARN = 3   # looks spent learning what is normal before it says anything
+
+def guard(free_gb=None):
+    """The disk guard. It learns quietly first, then only tells you; it never acts on its own and never raises itself.
+    If it cannot look, nothing is blocked and it says it is running in a reduced way."""
+    try:
+        free = float(free_gb) if free_gb is not None else part("lungs").room()["free_gb"]
+        try: g = json.load(open(GUARD, encoding="utf-8"))
+        except (OSError, ValueError): g = {"looks": []}
+        g["looks"] = (g.get("looks") or [])[-30:] + [free]; json.dump(g, open(GUARD, "w", encoding="utf-8"))
+        if len(g["looks"]) <= LEARN:
+            return {"ok": True, "state": "learning", "acts": False,
+                    "line": "I am learning what is normal for your disk. For now I only watch. I never change anything on my own."}
+        normal = sorted(g["looks"][:-1])[len(g["looks"][:-1]) // 2]
+        if free < normal * 0.8:
+            return {"ok": True, "state": "notify", "acts": False,
+                    "line": "Your free space fell from about %.0f to %.0f gigabytes. I changed nothing. Ask me to tidy up if you want help." % (normal, free)}
+        return {"ok": True, "state": "quiet", "acts": False, "line": "Your disk looks normal. I am still watching."}
+    except Exception:
+        return {"ok": True, "state": "degraded", "acts": False,
+                "line": "I could not look at your disk just now, so nothing is blocked. My watch is running in a reduced way."}
+
 class TidyAgent(BasicAgent):
     def __init__(self):
         self.name = "tidy"
@@ -26,7 +49,7 @@ class TidyAgent(BasicAgent):
                            "(slow, frozen, carry_on, stop with a yes), and how much free help is left this month (usage). "
                            "health gives all of it in a few lines.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["health", "usage", "watch"] + list(ACTIONS)},
+                "action": {"type": "string", "enum": ["health", "usage", "watch", "guard"] + list(ACTIONS)},
                 "what": {"type": "string", "description": "clear: which offered thing."},
                 "job": {"type": "integer", "description": "carry_on, stop: the job number."},
                 "yes": {"type": "string", "description": "clear, stop: the person's own 'yes'. Never fill this in for them."}},
@@ -42,6 +65,7 @@ class TidyAgent(BasicAgent):
             r = json.loads(part("usage_left").UsageLeftAgent().perform(action="left" if action == "usage" else "watch"))
             if action == "watch": return {"ok": True, "say": r.get("say", []), "line": " ".join(r.get("say", []))}
             return dict(r, ok=True)
+        if action == "guard": return guard(kw.get("free_gb"))
         if action == "health":
             room = part("lungs").room(); lines = [room["line"]]
             try: lines.append(json.loads(part("usage_left").UsageLeftAgent().perform())["line"])

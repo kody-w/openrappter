@@ -99,6 +99,7 @@ def register(found):
     if any(f["controller"] == "claude-code" for f in found):
         d = H(".claude", "skills", "openrappter-controllers"); os.makedirs(d, exist_ok=True)
         open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8").write(SKILL.format(shelf=shelf, registry=H(".openrappter", "controllers", "registry.json")))
+        with open(H(".openrappter", "installed.jsonl"), "a", encoding="utf-8") as f: f.write(json.dumps({"path": d}) + "\n")   # uninstall removes it
         done.append("Claude")
     if any(f["controller"] == "copilot" for f in found): done.append("Copilot")   # this app's own mind: the shelf is already one of its tools
     return done

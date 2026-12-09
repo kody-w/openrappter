@@ -50,6 +50,12 @@ r = keep(a.perform("ask", text="three", companion="me"))
 res["11 both used up: the helper on this computer answers"] = r["answered_by"] == "on-device"
 chat = open(os.path.join(home, ".openrappter", "companions", "me", "chat.jsonl")).read()
 res["12 the companion's chat names which account answered each turn"] = all(w in chat for w in ('"copilot/a"', '"copilot/b"', '"on-device"'))
+A.out = True; B.out = False; json.dump({"tool": "copilot", "name": "a", "mind_url": "http://127.0.0.1:%d" % A.server_address[1]}, open(os.path.join(home, ".openrappter", "accounts", "copilot", "a", "account.json"), "w"))
+for d in ("a", "b"):
+    j = os.path.join(home, ".openrappter", "accounts", "copilot", d, "account.json"); x = json.load(open(j)); x.pop("tripped_until", None); json.dump(x, open(j, "w"))
+m.ask_on_device = lambda t: None
+n0 = len(A.got); a.perform("ask", text="four", companion="me", account="copilot/a"); n1 = len(A.got); a.perform("ask", text="five", companion="me", account="copilot/a")
+res["12b a used-up account is tripped until its reset and not asked again"] = n1 == n0 + 1 and len(A.got) == n1 and "tripped_until" in json.load(open(os.path.join(home, ".openrappter", "accounts", "copilot", "a", "account.json")))
 r = keep(a.perform("swap", companion="me")); res["13 'my other account' picks the next one"] = r["ok"] and r["account"] in ("copilot/a", "copilot/b")
 A.shutdown(); B.shutdown()
 bad = [l for l in lines if l and not erg.check(l)["ok"]]

@@ -313,6 +313,8 @@ fn say() -> bool {
     };
     match reply {
         Ok(r) => {
+            // After an uninstall the folder is gone: write nothing back (no log, no chat), so nothing is left behind.
+            if !home.exists() { println!("{}", r.text); return true; }
             log_line("talked to its Brainstem");
             // A new install with no Copilot sign-in offers it once, beside its first answer, as the regular Brainstem does.
             let text = match openrappter::builtins::first_offer(&home, &r.text) { Some(o) => format!("{} {o}", r.text), None => r.text.clone() };

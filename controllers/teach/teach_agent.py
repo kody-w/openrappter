@@ -274,7 +274,9 @@ def adapt(controller, wish="", yes="", use=None, evidence=None, folders=None, li
     margin = max(1.0, 2 * (max(noise) - min(noise)))
     base_wish = sum(x["passed"] for x in judge_wish(f0, tests, limit)[0]); shutil.rmtree(t, ignore_errors=True)
     tried = []
-    for v in variants(use, folders):
+    try: tries = int(json.load(open(os.path.join(os.path.expanduser("~"), ".openrappter", "caps.json"))).get("adapt_tries", 3))
+    except (OSError, ValueError): tries = 3
+    for v in variants(use, folders)[:max(1, min(3, tries))]:
         t, f = _sandbox(controller, v["fit"])
         bp, bn = base_tests(f); got, secs, line = judge_wish(f, tests, limit); shutil.rmtree(t, ignore_errors=True)
         tried.append(dict(v, base=[bp, bn], wish=[sum(x["passed"] for x in got), len(got)], seconds=secs, results=got, line_seen=line))

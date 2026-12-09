@@ -82,7 +82,7 @@ def install():
         to = os.path.join(os.path.expanduser("~"), "Applications"); os.makedirs(to, exist_ok=True)
         ok = subprocess.run(["ditto", "-xk", z, to], capture_output=True).returncode == 0 and os.path.isfile(_app_bin())
         shutil.rmtree(d, ignore_errors=True)
-        if ok: _save(installed_by_me=os.path.join(to, "Ollama.app"))
+        if ok: _save(installed_by_me=os.path.join(to, "Ollama.app")); installed(os.path.join(to, "Ollama.app")); installed(os.path.join(os.path.expanduser("~"), ".ollama"))
         return ok
     if sys.platform.startswith("linux"):
         return subprocess.run(["sh", "-c", "curl -fsSL %s | sh" % LINUX_SH], capture_output=True).returncode == 0
@@ -115,6 +115,18 @@ def stop_server():
     _save(serve_pid=None); return True
 
 def _gb(x): return ("%.1f" % x)
+
+def where():
+    """What a set-up writes, and where, in plain words."""
+    app = "" if ollama_path() else ("I put the Ollama app in your own Applications folder. " if sys.platform == "darwin" else "I put the Ollama app in your own programs folder. ")
+    return app + "The helper goes in the .ollama folder in your home."
+
+def installed(path):
+    """Note a file or folder the app added outside its own folder, so uninstall can remove exactly that."""
+    try:
+        with open(os.path.join(os.path.expanduser("~"), ".openrappter", "installed.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"path": path, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}) + "\n")
+    except OSError: pass
 
 # The helper's own small tools, so it answers right and not only replies: the clock, a notebook kept on this
 # computer, and the controller shelf. Ollama's chat call takes tools in the same shape as the cloud ones.
@@ -209,7 +221,8 @@ class SetOneUpAgent(BasicAgent):
                 line = "This computer has %s gigabytes of memory. That is too little for a helper to run well here." % _gb(mem)
             else:
                 line = ("This computer has %s gigabytes of memory. A small helper called %s fits. "
-                        "The download is about %s gigabytes. Say yes, and I set it up." % (_gb(mem), fit["name"], _gb(dl)))
+                        "The download is about %s gigabytes. %s Nothing here needs an account. Say yes, and I set it up."
+                        % (_gb(mem), fit["name"], _gb(dl), where()))
             return {"ok": True, "ollama_here": bool(b), "serving": serving(), "memory_gb": round(mem, 1), "fits": fit and fit["name"],
                     "download_gb": round(dl, 1), "helpers_here": have, "ready": ready, "line": line}
         if action == "start":
@@ -221,8 +234,8 @@ class SetOneUpAgent(BasicAgent):
             if free_gb() < dl + 2:
                 return {"ok": False, "state": "no_room", "line": "This computer needs about %s gigabytes of free room first. I changed nothing." % _gb(dl + 2)}
             if not b and not install():
-                where = WIN_EXE if os.name == "nt" else MAC_ZIP
-                return {"ok": False, "state": "install_failed", "get_it": where,
+                get_it = WIN_EXE if os.name == "nt" else MAC_ZIP
+                return {"ok": False, "state": "install_failed", "get_it": get_it,
                         "line": "I could not install Ollama here. You can get it from the Ollama website."}
             if not serve(): return {"ok": False, "state": "not_serving", "line": "Ollama did not start. Try again in a minute."}
             if not pull(fit["name"], wait=bool(kw.get("wait"))):

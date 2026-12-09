@@ -54,6 +54,12 @@ def kinds_in(folders, exts, stop):
             if time.time() > stop: return n, b
     return n, b
 
+def size_words(n):
+    """Sizes people read: gigabytes when big, megabytes when small, never 0.0."""
+    if n >= 1e8: return "%s gigabytes" % _gb(n)
+    if n >= 1e6: return "%d megabytes" % round(n / 1e6)
+    return "less than 1 megabyte"
+
 def what_fills(limit_seconds=60, top=8):
     """The biggest folders in the home folder, read only. Nothing is cleared."""
     r = _what_fills(limit_seconds, top); f = fit()
@@ -66,7 +72,7 @@ def what_fills(limit_seconds=60, top=8):
 def _what_fills(limit_seconds=60, top=8):
     h = _home(); kids = []
     for root in (h, os.path.join(h, "Library")):
-        try: kids += [os.path.join(root, c) for c in os.listdir(root) if os.path.isdir(os.path.join(root, c))
+        try: kids += [os.path.join(root, c) for c in os.listdir(root) if os.path.isdir(os.path.join(root, c)) and c != ".openrappter"
                       and not os.path.islink(os.path.join(root, c)) and os.path.join(root, c) != os.path.join(h, "Library")]
         except OSError: pass
     end = time.time() + limit_seconds; each = max(1.0, limit_seconds / max(1, len(kids))); rows = []
@@ -76,7 +82,7 @@ def _what_fills(limit_seconds=60, top=8):
         rows.append({"folder": _short(k), "gb": _gb(n), "bytes": n, "partial": part, "days_since_changed": _age_days(k)})
     rows.sort(key=lambda r: -r["bytes"]); rows = rows[:top]
     if rows and rows[0]["bytes"] > 0:
-        names = ", ".join("%s (%s gigabytes)" % (os.path.basename(r["folder"]), r["gb"]) for r in rows[:3])
+        names = ", ".join("%s (%s)" % (os.path.basename(r["folder"]), size_words(r["bytes"])) for r in rows[:3])
         line = "These folders take the most room: %s. I looked only. I cleared nothing." % names
     else:
         line = "I found no big folders. I cleared nothing."

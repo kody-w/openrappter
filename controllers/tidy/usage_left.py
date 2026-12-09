@@ -76,7 +76,7 @@ def plain(used, hist, today, reset):
         if per_day > 0:
             out = today + dt.timedelta(days=int((100 - used) / per_day))
             if not reset or out < reset:
-                pace = " At this pace it lasts until about %s." % _nice(out)
+                pace = " At this pace it runs out in about %d days, around %s." % (max(1, (out - today).days), _nice(out))
     warn = "Almost out: y" if used > 90 else "Y"
     return "%sou've used %s%% of your free AI for this month.%s After that I keep working with limited intelligence until %s." % (warn, _pct(used), pace, until)
 
@@ -101,26 +101,34 @@ def details(s, models, current, costs):
             "per_ask_percent": costs.get(current if in_plan else "gpt-4o"),
             "inline_percent_used": (s.get("completions") or {}).get("percent_used")}
 
+def _days(now):
+    d = now.get("days_left")
+    return (" At this pace it runs out in about %d days." % d) if d else ""
+
 def moments(st, now, current, cheap, until):
     """The quiet habit: returns the lines worth saying now (each moment once per month) and the new state."""
     st = dict(st or {}); said = set(st.get("said", [])); lines = []
     if st.get("month") and st["month"] != now["month"]:
-        if "out" in said or "90" in said or "75" in said:
+        if "out" in said or "90" in said or "75" in said or "50" in said:
             lines.append("You're back to full: your free AI for this month has reset.")
         said = set()
     used = now["used"]
     if used >= 100:
         if "out" not in said:
             lines.append(out_line(until))
-        said |= {"out", "90", "75"}
+        said |= {"out", "90", "75", "50"}
     elif used >= 90:
         if "90" not in said:
-            lines.append("Heads up: you've used 90% of your free AI for this month.")
-        said |= {"90", "75"}
+            lines.append("Heads up: you've used 90% of your free AI for this month." + _days(now))
+        said |= {"90", "75", "50"}
     elif used >= 75:
         if "75" not in said:
-            lines.append("You've used 75% of your free AI for this month.")
-        said.add("75")
+            lines.append("You've used 75% of your free AI for this month." + _days(now))
+        said |= {"75", "50"}
+    elif used >= 50:
+        if "50" not in said:
+            lines.append("You've used half of your free AI for this month." + _days(now))
+        said.add("50")
     if not now.get("model_ok", True) and used < 100 and ("switch:" + current) not in said:
         lines.append("I switched to a lighter helper so your free AI lasts longer.")
         said.add("switch:" + current)
@@ -146,7 +154,10 @@ def _get(url, auth):
 
 
 def fetch_github():
-    """Allowance per pool, plus each model's billing fields. Keeps only non-secret fields."""
+    """Allowance per pool, plus each model's billing fields. Keeps only non-secret fields.
+    OPENRAPPTER_USAGE_FIXTURE names a file that stands in for GitHub's answer (proofs and tests only)."""
+    fx = os.getenv("OPENRAPPTER_USAGE_FIXTURE", "").strip()
+    if fx: return json.load(open(fx, encoding="utf-8"))
     t = _github_sign_in()
     d = _get("https://api.github.com/copilot_internal/user", "token " + t)
     out = {"reset": d.get("quota_reset_date"), "plan": d.get("access_type_sku")}
@@ -218,6 +229,8 @@ class UsageLeftAgent(BasicAgent):
         except Exception:
             s = None
         today = self.today()
+        if s and s.get("history"):
+            st["hist"] = [list(h) for h in s["history"]]
         if s:
             month = today.isoformat()[:7]
             st["hist"] = [h for h in st["hist"] if h[0][:7] == month][-60:] + [[today.isoformat(), s["chat"].get("percent_used") or 0]]
@@ -266,7 +279,11 @@ class UsageLeftAgent(BasicAgent):
             ok = True
         cheap = "gpt-4o"
         reset = _d(s["reset"]) if s.get("reset") else None
-        now = {"used": float((s.get("chat") or {}).get("percent_used") or 0), "month": today.isoformat()[:7], "model_ok": ok}
+        used = float((s.get("chat") or {}).get("percent_used") or 0); days_left = None
+        pts = sorted((_d(h[0]), h[1]) for h in (s.get("history") or st.get("hist") or []) if h[1] <= used)
+        if pts and (today - pts[0][0]).days >= 1 and used > pts[0][1]:
+            days_left = max(1, int((100 - used) / ((used - pts[0][1]) / (today - pts[0][0]).days)))
+        now = {"used": used, "month": today.isoformat()[:7], "model_ok": ok, "days_left": days_left}
         lines, st["watch"] = moments(st.get("watch"), now, cur, cheap, _day(reset) if reset else "next month")
         if self.store:
             try:

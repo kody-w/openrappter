@@ -33,16 +33,68 @@ pub fn run(home: &Path, controller: &str, action: &str, args: &Value) -> Option<
 fn pending_path(home: &Path) -> std::path::PathBuf { home.join("pending-offer.json") }
 
 fn keep_pending(home: &Path, controller: &str, action: &str, args: &Value) {
-    let _ = std::fs::write(pending_path(home), json!({"controller": controller, "action": action, "args": args, "at": now()}).to_string());
+    if let Some(old) = std::fs::read_to_string(pending_path(home)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        if old["action"] != json!(action) || old["controller"] != json!(controller) { fate(home, &old, "replaced"); }
+    }
+    let p = json!({"controller": controller, "action": action, "args": args, "at": now(), "id": format!("{}-{}", now(), action)});
+    let _ = std::fs::write(pending_path(home), p.to_string());
+    fate(home, &p, "offered");
+}
+
+/// The fate of every proposal (offered, kept, declined, undone, expired), one line each, so the record can say how many were kept.
+fn fate(home: &Path, p: &Value, what: &str) {
+    use std::io::Write;
+    let line = json!({"id": p["id"], "controller": p["controller"], "action": p["action"], "fate": what, "at": now()});
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(home.join("offers.jsonl")) { let _ = writeln!(f, "{line}"); }
+}
+
+/// "Of N things I offered, you kept K."
+pub fn fates_line(home: &Path) -> String {
+    let rows: Vec<Value> = std::fs::read_to_string(home.join("offers.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let last: std::collections::BTreeMap<String, String> = rows.iter().map(|r| (r["id"].as_str().unwrap_or("").to_string(), r["fate"].as_str().unwrap_or("").to_string())).collect();
+    let n = last.len(); let count = |f: &str| last.values().filter(|v| v.as_str() == f).count();
+    if n == 0 { return "I have not offered you anything yet.".into(); }
+    format!("Of {n} things I offered, you kept {}. You said no to {}, {} timed out, and you undid {}. {} still wait for your yes.",
+            count("kept"), count("declined"), count("expired"), count("undone"), count("offered"))
+}
+
+/// Default-on limits. Settings can make them tighter, never looser.
+pub const CAPS: &[(&str, u64, &str)] = &[("adapt_tries", 3, "ways I try when I adapt a controller"),
+    ("mind_starts_per_hour", 4, "times an hour I start a thinking part"), ("downloads_without_yes", 0, "downloads without your yes")];
+
+fn caps_path(home: &Path) -> std::path::PathBuf { home.join("caps.json") }
+
+pub fn set_cap(home: &Path, words: &str) -> Option<String> {
+    let l = words.to_lowercase();
+    let (key, _, what) = CAPS.iter().find(|(k, _, w)| l.contains(&k.replace('_', " ")) || l.contains(w))?;
+    let want: u64 = l.split(|c: char| !c.is_ascii_digit()).find(|t| !t.is_empty())?.parse().ok()?;
+    let mut caps: Value = std::fs::read_to_string(caps_path(home)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
+    let now_cap = caps[*key].as_u64().unwrap_or_else(|| CAPS.iter().find(|c| c.0 == *key).map(|c| c.1).unwrap_or(0));
+    if want > now_cap { return Some(format!("I keep the safe limit of {now_cap} {what}. I can only make a limit tighter.")); }
+    caps[*key] = json!(want); let _ = std::fs::write(caps_path(home), caps.to_string());
+    Some(format!("Done. Now I allow at most {want} {what}."))
 }
 
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
-fn take_pending(home: &Path) -> Option<Value> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(pending_path(home)).ok()?).ok()?;
+/// The one offer waiting for a yes. Ok(None): none. Err: it timed out (and is marked so).
+fn take_pending(home: &Path) -> Result<Option<Value>, ()> {
+    let Some(v) = std::fs::read_to_string(pending_path(home)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Ok(None) };
     let _ = std::fs::remove_file(pending_path(home));
-    (now().saturating_sub(v["at"].as_u64().unwrap_or(0)) <= 600).then_some(v)
+    if now().saturating_sub(v["at"].as_u64().unwrap_or(0)) > WAIT_SECS { fate(home, &v, "expired"); return Err(()); }
+    Ok(Some(v))
 }
+
+/// The wait line goes before a closing question, so the question stays the last thing the person reads.
+fn with_wait(out: &str) -> String {
+    if out.ends_with('?') {
+        if let Some(i) = out[..out.len() - 1].rfind(|c| c == '.' || c == '!') { return format!("{} {WAIT_LINE}{}", &out[..=i], &out[i + 1..]); }
+    }
+    format!("{out} {WAIT_LINE}")
+}
+
+const WAIT_SECS: u64 = 600;
+const WAIT_LINE: &str = "I wait 10 minutes for your yes, and nothing happens without it.";
 
 fn says_yes(t: &str) -> bool {
     let w = t.trim().trim_end_matches(['.', '!']).to_lowercase();
@@ -62,6 +114,8 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
         return Some(("teach", "check", json!({"text": text})));
     }
     if has(&["sign me in", "sign in to copilot", "sign in with github", "log me in"]) { return Some(("switch", "sign_in", json!({}))); }
+    if matches!(l.trim().trim_end_matches('.'), "done" | "i'm done" | "i signed in" | "am i signed in") { return Some(("switch", "signed_in", json!({}))); }
+    if has(&["watch my disk", "guard my disk", "protect my disk"]) { return Some(("tidy", "guard", json!({}))); }
     if has(&["fit yourself", "how i use this"]) { return Some(("teach", "first_look", json!({}))); }
     if l.starts_with("teach me") || l.contains("teach yourself") || l.contains("learn this job") {
         let src = ["teach me a new job", "teach me", "teach yourself", "learn this job"].iter().map(|k| after(k)).find(|s| !s.is_empty()).unwrap_or_default();
@@ -128,6 +182,33 @@ fn waits(controller: &str, action: &str, args: &Value, r: &Value) -> Option<(&'s
     }
 }
 
+/// Uninstall, after a yes: stop the minds it started, remove every file it wrote outside its folder (listed in
+/// installed.jsonl), then its own folder. Nothing else on the computer is touched.
+pub fn uninstall(home: &Path, yes: bool) -> String {
+    if !yes {
+        let p = json!({"controller": "openrappter", "action": "uninstall", "args": {}, "at": now(), "id": format!("{}-uninstall", now())});
+        let _ = std::fs::write(pending_path(home), p.to_string()); fate(home, &p, "offered");
+        let outside: Vec<String> = std::fs::read_to_string(home.join("installed.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v["path"].as_str().map(String::from)).collect();
+        let others = match outside.len() { 0 => String::new(), 1 => " and 1 other thing I added".into(), n => format!(" and {n} other things I added") };
+        return format!("I will remove my own folder (.openrappter in your home){others}. Your own files stay. {WAIT_LINE}");
+    }
+    for m in std::fs::read_dir(home.join("minds")).into_iter().flatten().flatten() {
+        if let Some(pid) = std::fs::read_to_string(m.path()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["pid"].as_u64()) {
+            #[cfg(unix)] { let _ = std::process::Command::new("kill").arg("-TERM").arg(format!("-{pid}")).status(); let _ = std::process::Command::new("kill").arg(pid.to_string()).status(); }
+            #[cfg(windows)] { let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status(); }
+        }
+    }
+    for l in std::fs::read_to_string(home.join("installed.jsonl")).unwrap_or_default().lines() {
+        if let Some(p) = serde_json::from_str::<Value>(l).ok().and_then(|v| v["path"].as_str().map(std::path::PathBuf::from)) {
+            if p.is_dir() { let _ = std::fs::remove_dir_all(&p); } else { let _ = std::fs::remove_file(&p); }
+            if let Some(parent) = p.parent() { let _ = std::fs::remove_dir(parent); }   // only if now empty
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let ok = std::fs::remove_dir_all(home).is_ok() || !home.exists();
+    if ok { "I removed everything I added. Your own files stay as they were.".into() } else { "I removed most of what I added, but a file was in use. Ask me again in a minute.".into() }
+}
+
 /// Once, on the first answer of a new install with no Copilot sign-in: offer it, the regular Brainstem's first step.
 pub fn first_offer(home: &Path, reply: &str) -> Option<String> {
     let mark = home.join("offered-sign-in");
@@ -135,24 +216,45 @@ pub fn first_offer(home: &Path, reply: &str) -> Option<String> {
     if reply.contains("github.com/login/device") || reply.to_lowercase().contains("copilot sign-in") { let _ = std::fs::write(&mark, "1"); return None; }
     let _ = std::fs::create_dir_all(home); let _ = std::fs::write(&mark, "1");
     let signed = [home.join("kernel/src/rapp_brainstem/.copilot_token"), crate::needs::home().join(".brainstem/src/rapp_brainstem/.copilot_token")].iter().any(|p| p.is_file());
-    (!signed).then(|| "For full help, sign in with your GitHub Copilot: say sign me in. Until then I still tell the time, keep notes and look after this computer.".into())
+    let first_win = "Try one thing now: say what fills my disk, and I show you the biggest folders.";
+    Some(if signed { first_win.into() } else { format!("For full help, sign in with your GitHub Copilot: say sign me in. Until then I still tell the time, keep notes and look after this computer. {first_win}") })
 }
 
 /// The app's own answer for a built-in ask, or for any ask when the device has an account pool. None: not ours.
 pub fn answer(home: &Path, asked: &str) -> Option<String> {
-    if says_no(asked) && pending_path(home).exists() { let _ = std::fs::remove_file(pending_path(home)); return Some("OK, I left it as it is.".into()); }
+    if says_no(asked) && pending_path(home).exists() {
+        if let Ok(Some(p)) = take_pending(home) { fate(home, &p, "declined"); }
+        return Some("OK, I left it as it is.".into());
+    }
     if says_yes(asked) {
-        if let Some(p) = take_pending(home) {
-            let (c, a, args) = (p["controller"].as_str()?.to_string(), p["action"].as_str()?.to_string(), p["args"].clone());
-            let r = run(home, &c, &a, &args)?;
-            if let Some((c2, a2, args2)) = waits(&c, &a, &args, &r) { if !(c2 == c && a2 == a) { keep_pending(home, c2, a2, &args2); } }
-            return Some(words(&c, &a, &r));
+        match take_pending(home) {
+            Err(()) => return Some("That offer timed out after 10 minutes, so I did nothing. Ask me again.".into()),
+            Ok(Some(p)) if p["controller"] == json!("openrappter") => { fate(home, &p, "kept"); return Some(uninstall(home, true)); }
+            Ok(Some(p)) => {
+                let (c, a, args) = (p["controller"].as_str()?.to_string(), p["action"].as_str()?.to_string(), p["args"].clone());
+                let r = run(home, &c, &a, &args)?;
+                let next = waits(&c, &a, &args, &r).filter(|(c2, a2, _)| !(*c2 == c && *a2 == a));
+                if !(a == "signed_in" && r["state"] == json!("pending")) { fate(home, &p, if next.is_some() { "accepted" } else { "kept" }); }
+                let mut out = words(&c, &a, &r);
+                if let Some((c2, a2, args2)) = next { keep_pending(home, c2, a2, &args2); out = with_wait(&out); }
+                return Some(out);
+            }
+            Ok(None) => {}
         }
     }
+    let l = asked.to_lowercase();
+    if l.contains("uninstall") { return Some(uninstall(home, false)); }
+    if l.contains("how many") && (l.contains("offer") || l.contains("suggest")) || l.contains("what did you offer") { return Some(fates_line(home)); }
+    if (l.starts_with("set ") || l.starts_with("limit ")) && l.chars().any(|c| c.is_ascii_digit()) { if let Some(s) = set_cap(home, asked) { return Some(s); } }
     if let Some((c, a, args)) = route(asked) {
         if let Some(r) = run(home, c, a, &args) {
-            if let Some((c2, a2, args2)) = waits(c, a, &args, &r) { keep_pending(home, c2, a2, &args2); }
-            return Some(words(c, a, &r));
+            if c == "teach" && a == "undo" {   // an undo closes the kept offer it reverses
+                let rows = std::fs::read_to_string(home.join("offers.jsonl")).unwrap_or_default();
+                if let Some(k) = rows.lines().rev().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|r| r["fate"] == json!("kept")) { fate(home, &k, "undone"); }
+            }
+            let mut out = words(c, a, &r);
+            if let Some((c2, a2, args2)) = waits(c, a, &args, &r) { keep_pending(home, c2, a2, &args2); out = with_wait(&out); }
+            return Some(out);
         }
     }
     // With accounts in the pool, every other ask goes through switch: the companion keeps each turn and who answered.

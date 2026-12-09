@@ -223,7 +223,7 @@ def base_tests(folder):
     for f in tests:
         h = tempfile.mkdtemp(prefix="base-home-"); env = dict(os.environ, HOME=h, USERPROFILE=h, PYTHONDONTWRITEBYTECODE="1")
         env.pop("OPENRAPPTER_MIND", None)
-        r = subprocess.run([sys.executable, f], cwd=folder, env=env, capture_output=True, text=True, timeout=600)
+        r = subprocess.run([sys.executable, "-B", f], cwd=folder, env=env, capture_output=True, text=True, timeout=600)
         ok += r.returncode == 0; shutil.rmtree(h, ignore_errors=True)
     return ok, len(tests)
 

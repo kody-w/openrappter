@@ -8,9 +8,15 @@ $Pin = Get-Content (Join-Path $Here "kernel.json") -Raw | ConvertFrom-Json
 $Sha = $Pin.sha; $Repo = $Pin.repo
 $KHome = if ($env:OPENRAPPTER_KERNEL_HOME) { $env:OPENRAPPTER_KERNEL_HOME } else { Join-Path $env:USERPROFILE ".openrappter\kernel" }
 $Port = if ($env:OPENRAPPTER_KERNEL_PORT) { $env:OPENRAPPTER_KERNEL_PORT } else { "18790" }
-$Py = (Get-Command py -ErrorAction SilentlyContinue)
-$PyArgs = @("-3")
-if (-not $Py) { $Py = (Get-Command python -ErrorAction SilentlyContinue); $PyArgs = @() }
+# The first Python that really runs. The py launcher fails (exit 109) when the profile folder is not the usual one,
+# and the Microsoft Store stub only opens the Store, so each is tried, never trusted.
+$Py = $null; $PyArgs = @()
+foreach ($c in @(@("python", @()), @("py", @("-3")), @("python3", @()))) {
+    $cmd = Get-Command $c[0] -ErrorAction SilentlyContinue
+    if (-not $cmd -or $cmd.Source -like "*WindowsApps*") { continue }
+    & $cmd.Source @($c[1]) -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>$null
+    if ($LASTEXITCODE -eq 0) { $Py = $cmd; $PyArgs = $c[1]; break }
+}
 $Git = Get-Command git -ErrorAction SilentlyContinue
 if (-not $Py -or -not $Git) {
     Write-Error "I need Python 3 and git on this computer. Install them, then open OpenRappter again."

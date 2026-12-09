@@ -83,9 +83,9 @@ def _what_fills(limit_seconds=60, top=8):
     rows.sort(key=lambda r: -r["bytes"]); rows = rows[:top]
     if rows and rows[0]["bytes"] > 0:
         names = ", ".join("%s (%s)" % (os.path.basename(r["folder"]), size_words(r["bytes"])) for r in rows[:3])
-        line = "These folders take the most room: %s. I looked only. I cleared nothing." % names
+        line = "These folders take the most room: %s. You have %s gigabytes free. I looked only. I cleared nothing." % (names, _gb(shutil.disk_usage(_home()).free))
     else:
-        line = "I found no big folders. I cleared nothing."
+        line = "I found no big folders. You have %s gigabytes free. I cleared nothing." % _gb(shutil.disk_usage(_home()).free)
     return {"ok": True, "biggest": rows, "line": line}
 
 def _candidates():

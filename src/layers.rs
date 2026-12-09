@@ -67,7 +67,7 @@ pub fn find_python() -> Option<PathBuf> {
     static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
         if let Some(p) = crate::mind::app_kernel_dir().and_then(|d| bundle_python(&d.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })))) { return Some(p); }
-        candidates().into_iter().find(|p| Command::new(p).arg("-c").arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")
+        candidates().into_iter().find(|p| Command::new(p).args(["-B", "-I", "-c"]).arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")   // -B: Apple's Python would leave a cache in the home
             .stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)).map(PathBuf::from)
     }).clone()
 }
@@ -79,7 +79,7 @@ pub fn python() -> PathBuf { find_python().unwrap_or_else(|| PathBuf::from(if cf
 /// (`-I`). The env is set too for any grandchild. Without it Windows reads and prints in cp1252 and 'Café' or '✓' fail.
 pub fn py_cmd(python: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new(python);
-    c.args(["-X", "utf8", "-I"]).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
+    c.args(["-X", "utf8", "-I", "-B"]).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     c
 }
 

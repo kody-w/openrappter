@@ -256,7 +256,8 @@ impl Lock {
         loop {
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
                 Ok(_) => return Lock(Some(p)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // On Windows a lock being removed answers "access denied" for a moment: wait, as for one that exists.
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::PermissionDenied) => {
                     let old = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() >= 10);
                     if old { let _ = std::fs::remove_file(&p); continue; }
                     if start.elapsed().as_secs() >= 5 { return Lock(None); }

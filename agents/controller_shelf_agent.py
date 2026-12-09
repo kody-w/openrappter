@@ -13,13 +13,13 @@ try:
 except ImportError:   # outside a Brainstem (a test, a judge): a stand-in with the same shape
     class BasicAgent:
         def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata or {}
-ROOTS = [os.path.expanduser("~/.openrappter/controllers")]
-EXTRA = os.path.expanduser("~/.openrappter/controllers.txt")
+ROOTS = [os.path.join(os.path.expanduser("~"), ".openrappter", "controllers")]
+EXTRA = os.path.join(os.path.expanduser("~"), ".openrappter", "controllers.txt")
 SKIP = {"openrappter_proof_agent.py"}
 
 def _built():
     dirs = [os.path.join(r, d) for r in ROOTS if os.path.isdir(r) for d in sorted(os.listdir(r))]
-    try: dirs += [os.path.expanduser(l.strip()) for l in open(EXTRA) if l.strip() and not l.startswith("#")]
+    try: dirs += [os.path.expanduser(l.strip()) for l in open(EXTRA, encoding="utf-8") if l.strip() and not l.startswith("#")]
     except OSError: pass
     out = []
     for d in dirs:

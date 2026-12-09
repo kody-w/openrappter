@@ -38,7 +38,7 @@ def generations():
     for d in sorted((d for d in os.listdir(HERE) if d.isdigit()), key=int):
         p = os.path.join(HERE, d)
         if not os.path.isfile(os.path.join(p, "index.html")): continue
-        try: j = json.load(open(os.path.join(p, "judge.json")))
+        try: j = json.load(open(os.path.join(p, "judge.json"), encoding="utf-8"))
         except (OSError, ValueError): j = {}
         out.append({"gen": int(d), "page": os.path.join(p, "index.html"), "score": j.get("score"),
                     "judged": j.get("judged", True) and "score" in j, "kind": "%s-fold %s" % (j.get("metrics", {}).get("fold_class", "?"), j.get("metrics", {}).get("warmth", ""))})
@@ -75,7 +75,7 @@ def judge(gen_dir):
             j = {"judged": True, "status": "looked at", "loads_and_draws": ok, "small_enough": os.path.getsize(page) <= 100_000}
         except Exception as e:
             j = {"judged": False, "status": "not judged yet", "why": "the browser did not answer: %s" % str(e)[:120]}
-    json.dump(j, open(os.path.join(gen_dir, "judge.json"), "w"), indent=1)
+    json.dump(j, open(os.path.join(gen_dir, "judge.json"), "w", encoding="utf-8"), indent=1)
     return j
 
 class KaleidoscopeAgent(BasicAgent):

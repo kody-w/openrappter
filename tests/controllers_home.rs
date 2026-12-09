@@ -20,7 +20,7 @@ fn the_shelf_builds_controllers_the_same_way() {
     let home = std::env::temp_dir().join(format!("or-ctl-shelf-{}", std::process::id()));
     let _ = fs::remove_dir_all(&home); fs::create_dir_all(&home).unwrap();
     let test = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/controller_shelf_test.py");
-    let out = std::process::Command::new("python3").arg(test).env("HOME", &home).output().expect("python3");
+    let out = std::process::Command::new("python3").arg(test).env("HOME", &home).env("USERPROFILE", &home).output().expect("python3");
     let _ = fs::remove_dir_all(&home);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
@@ -41,7 +41,7 @@ fn every_openrappter_comes_with_the_kaleidoscope() {
     assert_eq!(fs::read_to_string(oh.join("controllers/kaleidoscope/index.html")).unwrap(), "edited");
     fs::write(oh.join("controllers/kaleidoscope/index.html"), openrappter::seed::KALEIDOSCOPE.iter().find(|(n, _)| *n == "index.html").unwrap().1).unwrap();
     let test = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/kaleidoscope_test.py");
-    let out = std::process::Command::new("python3").arg(test).env("HOME", &home).output().expect("python3");
+    let out = std::process::Command::new("python3").arg(test).env("HOME", &home).env("USERPROFILE", &home).output().expect("python3");
     let _ = fs::remove_dir_all(&home);
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }

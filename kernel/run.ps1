@@ -40,5 +40,6 @@ if (-not (Test-Path $EnvFile)) { (Get-Content (Join-Path $App ".env.example")) -
 Set-Location $App
 Write-Output "[openrappter] kernel $Sha on 127.0.0.1:$Port home $KHome"
 $env:PORT = $Port
-& $VPy brainstem.py
+$Layered = Join-Path $Here "layered.py"
+if (Test-Path $Layered) { & $VPy $Layered } else { & $VPy brainstem.py }
 exit $LASTEXITCODE

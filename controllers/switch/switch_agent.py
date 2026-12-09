@@ -103,8 +103,48 @@ def _mind_for(acct):
         urllib.request.urlopen(m["url"] + "/health", timeout=3); return m["url"]
     except Exception: return None
 
+def kernel_dir():
+    """The pinned kernel the app carries: OPENRAPPTER_KERNEL_DIR, else beside the program the app noted at first start."""
+    d = os.environ.get("OPENRAPPTER_KERNEL_DIR")
+    if d and os.path.isfile(os.path.join(d, "run.sh")): return d
+    for note in (_oh("kernel", "program"), _oh("program")):
+        try: exe = open(note, encoding="utf-8").read().strip()
+        except OSError: continue
+        here = os.path.dirname(exe)
+        for c in (os.path.join(os.path.dirname(here), "Resources", "kernel"), os.path.join(here, "kernel")):
+            if os.path.isfile(os.path.join(c, "run.sh")): return c
+    return None
+
+def _free_port():
+    import socket
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+
+def start_mind(acct, wait=600):
+    """A throwaway mind for one account: the pinned kernel, that account's own sign-in home, a free port. One per account."""
+    k = kernel_dir()
+    if not k: return None
+    try: a = json.load(open(os.path.join(acct["folder"], "account.json"), encoding="utf-8"))
+    except (OSError, ValueError): a = {}
+    home = os.path.expanduser(a.get("kernel_home") or os.path.join(acct["folder"], "kernel"))
+    port = _free_port(); env = dict(os.environ, OPENRAPPTER_KERNEL_HOME=home, OPENRAPPTER_KERNEL_PORT=str(port))
+    if acct["tool"] == "ollama": env["OPENRAPPTER_ON_DEVICE"] = a.get("helper") or acct["name"]
+    os.makedirs(_oh("minds"), exist_ok=True); log = open(_oh("minds", acct["id"].replace("/", "-") + ".log"), "a")
+    ps1 = os.path.join(k, "run.ps1")
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1] if os.name == "nt" and os.path.isfile(ps1) else ["/bin/sh", os.path.join(k, "run.sh")]
+    p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=(os.name != "nt"))
+    url = "http://127.0.0.1:%d" % port
+    json.dump({"url": url, "pid": p.pid, "account": acct["id"], "started": time.strftime("%Y-%m-%dT%H:%M:%S")},
+              open(_oh("minds", acct["id"].replace("/", "-") + ".json"), "w"), indent=1)
+    end = time.time() + wait
+    while time.time() < end:
+        try: urllib.request.urlopen(url + "/health", timeout=3); return url
+        except Exception:
+            if p.poll() is not None: return None
+            time.sleep(2)
+    return None
+
 def ask_account(acct, text, history):
-    m = _mind_for(acct)
+    m = _mind_for(acct) or start_mind(acct)
     if not m: return None
     body = {"user_input": text, "conversation_history": history}
     req = urllib.request.Request(m + "/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
@@ -159,7 +199,7 @@ class SwitchAgent(BasicAgent):
         if action == "ask" and (pool() or kw.get("companion")):
             c = kw.get("companion") or "default"; p = pool(); st = _comp_state(c)
             want = kw.get("account") or st.get("account")
-            order = [a for a in p if a["id"] == want] + [a for a in p if a["id"] != want and not a["used_up"]]
+            order = [a for a in p if a["id"] == want and not a["used_up"]] + [a for a in p if a["id"] != want and not a["used_up"]]
             hist = [{"role": t["role"], "content": t["text"]} for t in _turns(c)][-40:]
             _keep_turn(c, "user", text)
             for a in order:

@@ -39,6 +39,7 @@ keep(a.perform("keep", controller="tidy", yes="yes"))
 fj = json.load(open(os.path.join(ctl, "tidy", "fit.json")))
 res["13 kept: tidy watches photo folders, never the whole home"] = fj["label"] == "photo" and "~" not in fj["watch"] and any("Pictures" in w for w in fj["watch"])
 keep(a.perform("undo", controller="tidy"))
+res["13b the photo library place fits the system"] = ("photoslibrary" in m.LIBRARY) == (sys.platform == "darwin") and (("OneDrive" in m.LIBRARY) == (os.name == "nt"))
 res["14 one step undo brings the factory version back"] = not os.path.exists(os.path.join(ctl, "tidy", "fit.json")) and \
     open(os.path.join(ctl, "tidy", "tidy_agent.py")).read() == open(os.path.join(HERE, "..", "tidy", "tidy_agent.py")).read()
 res["15 first_look asks first"] = keep(a.perform("first_look"))["line"] == m.LOOK_ASK

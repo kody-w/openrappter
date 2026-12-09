@@ -118,7 +118,8 @@ USES = {
           "line": "You build software, so I set Tidy to watch your project folders. Keep it?"},
 }
 MIN_FILES, MIN_BYTES, MIN_WITH_APP = 200, 1_000_000_000, 20
-LIBRARY = "~/Pictures/Photos Library.photoslibrary"   # the Mac Photos library
+# Where photo libraries live by system: the Mac Photos library; on Windows, Pictures synced by OneDrive.
+LIBRARY = "~/Pictures/Photos Library.photoslibrary" if sys.platform == "darwin" else ("~/OneDrive/Pictures" if os.name == "nt" else "~/Photos")
 
 def look(limit_seconds=60, roots=None):
     """Metadata only: installed apps and assistants, file counts and sizes by kind, what runs. Never opens a file."""

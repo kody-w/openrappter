@@ -56,6 +56,11 @@ def agent_file(d, call=None):
     return d / "agent.py"
 
 
+def _base(d):
+    """The folder a saved chat's own files (like samples/) sit in."""
+    return d.path.parent if isinstance(d, Saved) else d
+
+
 def load_agent(d, call=None):
     """Hotload only the agent this turn names (nothing else is loaded)."""
     shims()
@@ -152,7 +157,7 @@ def replay(d, ws, path):
                 ex = str(v.get("example", ""))
                 if ex.startswith("samples/") or os.path.isfile(ex):
                     if path: kw[k] = path
-                    else: kw[k] = str(d / ex) if ex.startswith("samples/") else ex; used_sample = True
+                    else: kw[k] = str(_base(d) / ex) if ex.startswith("samples/") else ex; used_sample = True
                 elif "pick" in v:
                     choices = [str(x) for x in (dig(done[v["pick"]]["_ans"], v["at"]) or [])] if v["pick"] < len(done) else []
                     kw[k] = ex if ex in choices else ""

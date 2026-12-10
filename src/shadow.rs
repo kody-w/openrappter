@@ -78,7 +78,7 @@ pub fn teach_round(home: &Path, mind: &str, cap: usize, extra_apps: &[std::path:
         let snap = std::env::temp_dir().join(format!("still-snap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&snap);
         let _ = std::process::Command::new("cp").arg("-R").arg(&apps).arg(&snap).status();
-        let out = crate::layers::py_cmd(crate::layers::python()).arg(&teach).arg(&apps).arg(mind).arg(a).arg(m).args(extra_apps).output();
+        let out = crate::procs::output_again(crate::layers::py_cmd(crate::layers::python()).arg(&teach).arg(&apps).arg(mind).arg(a).arg(m).args(extra_apps));
         let v: serde_json::Value = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
         if v["kept"] != true { r.refused += 1; continue; }
         if tape.iter().all(|(a2, m2)| check(home, a2, m2)) {

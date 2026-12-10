@@ -1,0 +1,6 @@
+{
+ "name": "find",
+ "line": "Finds the assistants, tools and accounts on this computer and makes each one a controller.",
+ "status": "staging",
+ "public": true
+}

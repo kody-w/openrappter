@@ -1,0 +1,9 @@
+{
+ "gen": 9,
+ "controller_version": 13,
+ "model": "sonnet",
+ "made": "2026-12-09T09:35:21",
+ "artifact_sha256": "c15694ab94421eb12cde19d073d022a7b23c297b266e6fd59290674e14ead2f0",
+ "bytes": 3030,
+ "niche_target": "6/warm"
+}

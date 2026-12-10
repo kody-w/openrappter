@@ -17,9 +17,51 @@ pub fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Start a command. Windows sometimes refuses to start Store Python under load (error 1920,
+/// "the file cannot be accessed"); that refusal passes, so try again a few times before giving up.
+pub fn spawn_again(cmd: &mut Command) -> Option<std::process::Child> {
+    for n in 0..5u64 {
+        match cmd.spawn() {
+            Ok(c) => return Some(c),
+            Err(e) if e.raw_os_error() == Some(1920) && cfg!(windows) && n < 4 => std::thread::sleep(Duration::from_millis(300 * (n + 1))),
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 /// Run with a limit: Some(output) when it ended in time, None when it was stopped. Stdin is closed.
+/// `output()` that tries again when the Windows Store Python refuses to start under load: the start fails
+/// (error 1920) or the stub starts and cannot start Python (exit 101, "Unable to create process using").
+/// Nothing ran in either case, so running again is safe.
+pub fn output_again(cmd: &mut Command) -> std::io::Result<Output> {
+    let mut n = 0u64;
+    loop {
+        let r = cmd.output();
+        let refused = cfg!(windows) && n < 4 && match &r {
+            Err(e) => e.raw_os_error() == Some(1920),
+            Ok(o) => o.status.code() == Some(101) && o.stdout.is_empty() && o.stderr.starts_with(b"Unable to create process using"),
+        };
+        if !refused { return r; }
+        n += 1; std::thread::sleep(Duration::from_millis(300 * n));
+    }
+}
+
 pub fn run_within(cmd: &mut Command, limit: Duration) -> Option<Output> {
-    let mut child = own_group(cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    // The Windows Store Python stub can start and then fail to start the real Python under load
+    // (exit 101, "Unable to create process using ..."). Nothing ran, so run it again a few times.
+    for n in 0..5u64 {
+        let out = run_once(cmd, limit)?;
+        let refused = cfg!(windows) && out.status.code() == Some(101) && out.stdout.is_empty()
+            && out.stderr.starts_with(b"Unable to create process using");
+        if !refused || n == 4 { return Some(out); }
+        std::thread::sleep(Duration::from_millis(300 * (n + 1)));
+    }
+    None
+}
+
+fn run_once(cmd: &mut Command, limit: Duration) -> Option<Output> {
+    let mut child = spawn_again(own_group(cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
     let (mut so, mut se) = (child.stdout.take()?, child.stderr.take()?);
     let out = std::thread::spawn(move || { let mut b = vec![]; let _ = so.read_to_end(&mut b); b });
     let err = std::thread::spawn(move || { let mut b = vec![]; let _ = se.read_to_end(&mut b); b });

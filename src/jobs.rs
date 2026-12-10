@@ -376,7 +376,7 @@ pub fn agents_on_offer(home: &Path) -> Vec<Value> {
 /// Each agent file's name, description and parameters, read by loading it alone. Files that do not load are left out.
 pub fn defs_of(files: &[PathBuf]) -> Vec<Value> {
     let Some(py) = python() else { return vec![] };
-    let out = crate::layers::py_cmd(py).arg("-c").arg(with_shim(DEFS)).args(files).output();
+    let out = crate::procs::output_again(crate::layers::py_cmd(py).arg("-c").arg(with_shim(DEFS)).args(files));
     let mut seen = std::collections::HashSet::new();
     out.ok().and_then(|o| serde_json::from_slice::<Vec<Value>>(&o.stdout).ok()).unwrap_or_default()
         .into_iter().filter(|d| seen.insert(d["name"].as_str().unwrap_or("").to_string())).collect()

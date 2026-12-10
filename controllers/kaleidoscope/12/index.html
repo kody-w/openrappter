@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Glass Kaleidoscope</title>
+<style>html,body{margin:0;height:100%;background:#050a1c;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script>
+const c=document.getElementById('c');
+const gl=c.getContext('webgl',{antialias:false});
+const vs='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+const fs=`precision highp float;
+uniform float T;uniform vec2 R;
+const float S=0.3927;
+vec3 hsv(float h,float s,float v){
+  vec3 k=clamp(abs(mod(h*6.+vec3(0.,4.,2.),6.)-3.)-1.,0.,1.);
+  return v*mix(vec3(1.),k,s);
+}
+void main(){
+  float t=T+20.;
+  vec2 p=(gl_FragCoord.xy*2.-R)/min(R.x,R.y);
+  float r=length(p);
+  float a=atan(p.y,p.x)+t*.05;
+  a=abs(mod(a,2.*S)-S);
+  vec2 f=r*vec2(cos(a),sin(a));
+  vec3 col=vec3(.04,.06,.11)*(1.3-r*.6);
+  for(int i=0;i<9;i++){
+    float fi=float(i);
+    float dir=mod(fi,2.)<.5?1.:-1.;
+    float orb=fi>6.5?-1.:1.;
+    float rr=.2+.11*fi+.025*sin(6.2832*t/12.+fi);
+    float ca=S*(.5+(mod(fi,2.)-.5)*.5+.1*sin(t*.25*orb+fi*1.7));
+    vec2 c0=rr*vec2(cos(ca),sin(ca));
+    float s=.10+.06*fract(fi*.37+.11);
+    float w=(.5+.4*fract(fi*.618))*dir;
+    float an=w*t+fi;
+    float cs=cos(an),sn=sin(an);
+    vec2 q=f-c0;
+    q=vec2(cs*q.x+sn*q.y,-sn*q.x+cs*q.y)/s;
+    q.x*=1.+.3*cos(t*(.4+.1*fi));
+    float d;
+    if(fi<3.5){
+      d=max(max(-q.y,dot(q,vec2(.866,.5))),dot(q,vec2(-.866,.5)))-.8;
+    }else if(fi<6.5){
+      d=max(abs(q.x)-1.6,abs(q.y)-.5);
+    }else{
+      d=abs(q.x)*1.1+abs(q.y)*(q.y>0.?.5:1.6)-1.1;
+    }
+    float cov=1.-smoothstep(-.08,.08,d);
+    float gr=mix(.55,1.,smoothstep(-.7,0.,d));
+    float edge=exp(-abs(d)*3.)*.25;
+    float k=mod(fi,4.);
+    float h=(k<.5?.5:k<1.5?.56:k<2.5?.62:.72)+.02*sin(t*.2+fi);
+    vec3 pc=hsv(h,.65,.9)*gr+edge*hsv(h,.4,1.);
+    col+=pc*cov*.55;
+  }
+  col=1.-exp(-col*1.5);
+  gl_FragColor=vec4(col,1.);
+}`;
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o}
+const pr=gl.createProgram();
+gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));
+gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));
+gl.linkProgram(pr);gl.useProgram(pr);
+const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+const l=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(l);
+gl.vertexAttribPointer(l,2,gl.FLOAT,false,0,0);
+const uT=gl.getUniformLocation(pr,'T'),uR=gl.getUniformLocation(pr,'R');
+let sc=.75,ema=16,last=performance.now(),t0=last,W=0,H=0;
+function size(){
+  const w=Math.max(2,Math.floor(innerWidth*sc)),h=Math.max(2,Math.floor(innerHeight*sc));
+  if(w!==W||h!==H){W=c.width=w;H=c.height=h;gl.viewport(0,0,w,h)}
+}
+function frame(now){
+  const dt=now-last;last=now;
+  ema=ema*.95+Math.min(dt,50)*.05;
+  if(ema>20&&sc>.5)sc=Math.max(.5,sc-.05);
+  else if(ema<12&&sc<1)sc=Math.min(1,sc+.02);
+  size();
+  gl.uniform1f(uT,(now-t0)/1000);
+  gl.uniform2f(uR,W,H);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  requestAnimationFrame(frame);
+}
+frame(performance.now());
+</script></body></html>

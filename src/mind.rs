@@ -482,20 +482,96 @@ pub fn own_mind_url() -> String { format!("http://127.0.0.1:{}", std::env::var("
 /// The kernel folder this app carries: `OPENRAPPTER_KERNEL_DIR`, else `Contents/Resources/kernel` beside the program.
 pub fn app_kernel_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("OPENRAPPTER_KERNEL_DIR").map(PathBuf::from) { return d.join("run.sh").exists().then_some(d); }
-    let exe = std::env::current_exe().ok()?;
-    let d = exe.parent()?.parent()?.join("Resources").join("kernel");
-    d.join("run.sh").exists().then_some(d)
+    kernel_dir_for(&std::env::current_exe().ok()?)
+}
+
+/// Where a program's own kernel sits: `Contents/Resources/kernel` in a Mac app, or `kernel` beside the program
+/// (the Windows zip and the Linux folder). The first one with a run.sh wins.
+pub fn kernel_dir_for(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    [dir.parent().map(|p| p.join("Resources").join("kernel")), Some(dir.join("kernel"))]
+        .into_iter().flatten().find(|d| d.join("run.sh").exists())
 }
 
 /// The one tool a new creature's mind gets beyond the kernel's own and the Shelf: the controller shelf.
 pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include_str!("../agents/controller_shelf_agent.py"));
+
+/// The standard home for this computer's controllers: `<openrappter home>/controllers` with its `registry.json`,
+/// the one list of every controller by name. Made on first start when missing; what is there is never touched.
+pub fn controllers_home(openrappter_home: &Path) -> bool {
+    let dir = openrappter_home.join("controllers"); let reg = dir.join("registry.json");
+    if !reg.is_file() {
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::OpenOptions::new().write(true).create_new(true).open(&reg)
+            .and_then(|mut f| f.write_all(b"{\n \"controllers\": {},\n \"schema\": \"rapp-controllers/1\"\n}\n"));
+    }
+    seed_controller(&dir, "kaleidoscope", "Makes moving kaleidoscope pictures and gets better each time.", crate::seed::KALEIDOSCOPE);
+    for (name, line, files) in crate::seed::BUILT_INS {
+        let mut all: Vec<(&str, &[u8])> = files.to_vec();
+        // teach makes controllers with the very shelf the app carries, so both make them the same way
+        if *name == "teach" { all.push(("shelf.py", CONTROLLER_SHELF.1.as_bytes())); }
+        seed_controller(&dir, name, line, &all);
+    }
+    seed_aliases(&dir, crate::seed::ALIASES);
+    reg.is_file()
+}
+
+/// Lays down one controller that comes with the app, once: a folder already there is never touched, and the
+/// registry only gains the name if it does not have it (a name once used never changes meaning).
+pub fn seed_controller(dir: &Path, name: &str, line: &str, files: &[(&str, &[u8])]) -> bool {
+    let root = dir.join(name);
+    if !root.exists() {
+        let tmp = dir.join(format!(".{name}.seeding"));
+        let _ = fs::remove_dir_all(&tmp);
+        let ok = files.iter().all(|(rel, bytes)| {
+            let to = tmp.join(rel);
+            to.parent().map(|p| fs::create_dir_all(p).is_ok()).unwrap_or(true) && fs::write(&to, bytes).is_ok()
+        });
+        if !ok || fs::rename(&tmp, &root).is_err() { let _ = fs::remove_dir_all(&tmp); return false; }
+    }
+    let reg = dir.join("registry.json");
+    let Ok(mut v) = fs::read_to_string(&reg).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else { return false };
+    let Some(cs) = v.get_mut("controllers").and_then(|c| c.as_object_mut()) else { return false };
+    if cs.contains_key(name) { return true; }
+    cs.insert(name.into(), json!({"line": line, "status": "staging", "public": false, "alias_of": null}));
+    let tmp = reg.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() && fs::rename(&tmp, &reg).is_ok()
+}
+
+/// Older names keep working: each is listed once as an alias of the built-in that keeps its promise now.
+/// A name the registry already has is never changed.
+pub fn seed_aliases(dir: &Path, aliases: &[(&str, &str)]) -> bool {
+    let reg = dir.join("registry.json");
+    let Ok(mut v) = fs::read_to_string(&reg).map_err(|_| ()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| ())) else { return false };
+    let Some(cs) = v.get_mut("controllers").and_then(|c| c.as_object_mut()) else { return false };
+    let mut changed = false;
+    for (old, now) in aliases {
+        if cs.contains_key(*old) { continue; }
+        cs.insert((*old).into(), json!({"line": format!("This is now {now}."), "status": "alias", "public": true, "alias_of": now}));
+        changed = true;
+    }
+    if !changed { return true; }
+    let tmp = reg.with_extension("json.tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() && fs::rename(&tmp, &reg).is_ok()
+}
+
+/// How the kernel's launcher runs here: on Windows the PowerShell one beside run.sh (no sh needed), else run.sh.
+pub fn launcher(run_sh: &Path) -> Command {
+    let ps1 = run_sh.with_file_name("run.ps1");
+    if cfg!(windows) && ps1.is_file() {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(ps1); c
+    } else {
+        let mut c = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }); c.arg(run_sh); c
+    }
+}
 
 fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {
     // Its own log, never the caller's output: a started mind outlives a one-off ask and must not hold its terminal.
     let logs = kernel_home.join("logs"); let _ = fs::create_dir_all(&logs);
     crate::logcap::cap(&logs.join("kernel.log"), crate::logcap::LIMIT);
     let log = fs::OpenOptions::new().create(true).append(true).open(logs.join("kernel.log"))?;
-    Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }).arg(run_sh)
+    launcher(run_sh)
         .env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())
         .stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).spawn()
 }

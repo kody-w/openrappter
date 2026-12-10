@@ -53,4 +53,6 @@ fi
 [ -f "$SRC/.env" ] || sed "s/^PORT=.*/PORT=$PORT/" "$SRC/.env.example" > "$SRC/.env"
 cd "$SRC"
 echo "[openrappter] kernel $SHA on 127.0.0.1:$PORT home $KHOME"
+# Grail layers beside this file (staging) are applied in memory; with none on, layered.py is plain brainstem.py.
+if [ -f "$HERE/layered.py" ]; then PORT="$PORT" exec "$VENV/bin/python" "$HERE/layered.py"; fi
 PORT="$PORT" exec "$VENV/bin/python" brainstem.py

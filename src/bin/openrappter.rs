@@ -299,9 +299,11 @@ fn say() -> bool {
     let Some(words) = args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1)) else { return false };
     use openrappter::driver::{save_turn, Brainstems, MindLink};
     let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
-    // None answering: start the creature's own from the kernel the app carries, as the Mac face does.
-    if let Some(dir) = openrappter::mind::app_kernel_dir() { minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); })); }
     let home = openrappter::needs::home().join(".openrappter");
+    // None answering: start the creature's own from the kernel the app carries, as the Mac face does. Only when it has
+    // a Copilot sign-in: a mind with no sign-in cannot think, and starting one fetched and left a kernel running.
+    let signed = home.join("kernel/src/rapp_brainstem/.copilot_token").is_file();
+    if let (Some(dir), true) = (openrappter::mind::app_kernel_dir(), signed) { minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); })); }
     let reply = match openrappter::companion::before_ask(&home, words) {
         openrappter::companion::Turn::Local(said) => Ok(openrappter::creature::MindReply { text: said.clone(), senses: Default::default(), session_id: None, raw: said }),
         // No Brainstem anywhere: answer with no model, as the app does (the time, the date, past answers), and a
@@ -312,7 +314,16 @@ fn say() -> bool {
         },
     };
     match reply {
-        Ok(r) => { log_line("talked to its Brainstem"); save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &r.text); println!("{}", r.text); }
+        Ok(r) => {
+            // After an uninstall the folder is gone: write nothing back (no log, no chat), so nothing is left behind.
+            if !home.exists() { println!("{}", r.text); return true; }
+            log_line("talked to its Brainstem");
+            // A new install with no Copilot sign-in offers it once, beside its first answer, as the regular Brainstem does.
+            let mut text = match openrappter::builtins::first_offer(&home, &r.text) { Some(o) => format!("{} {o}", r.text), None => r.text.clone() };
+            // No model answering: every reply says so in one plain line (rule 3741). With a model, none do.
+            if !openrappter::builtins::model_connected(&home) { text = openrappter::builtins::with_marker(&text); }
+            save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text); println!("{text}");
+        }
         Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("{}", openrappter::jobs::say_failure(&e)); std::process::exit(1); }
     }
     true
@@ -322,7 +333,14 @@ fn say() -> bool {
 fn main() {
     quiet_when_cut_short();
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    // Read-only measure for tidy: answered before anything else, so it never makes or touches ~/.openrappter.
+    if let Some(code) = openrappter::space::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::report::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::report::map_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if unlock_check() { return; }
+    // First start: the standard controllers home and its registry, made once, never overwritten.
+    let _ = openrappter::mind::controllers_home(&openrappter::needs::home().join(".openrappter"));
     if std::env::args().any(|a| a == "--pair-link") { println!("{}", openrappter::summon::pair_link(openrappter::summon::port(), &openrappter::summon::key(&openrappter::record::default_home()))); return; }
     if std::env::args().any(|a| a == "--summon-serve") { let _ = openrappter::summon::serve(openrappter::record::default_home(), openrappter::summon::port()); return; }
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
@@ -388,7 +406,14 @@ mod mac;
 #[cfg(windows)]
 fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    // Read-only measure for tidy: answered before anything else, so it never makes or touches ~/.openrappter.
+    if let Some(code) = openrappter::space::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::report::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::report::map_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if unlock_check() { return; }
+    // First start: the standard controllers home and its registry, made once, never overwritten.
+    let _ = openrappter::mind::controllers_home(&openrappter::needs::home().join(".openrappter"));
     if let Some((code, words)) = openrappter::unknown::check(&std::env::args().collect::<Vec<_>>()) { if code == 0 { println!("{words}"); } else { eprintln!("{words}"); } std::process::exit(code); }
     // The creature's own agent files call this same program: tell them where it is.
     if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }

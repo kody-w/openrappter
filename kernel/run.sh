@@ -32,6 +32,7 @@ if [ -n "$BUNDLE" ]; then
     [ -f "$SRC/.env" ] || sed "s/^PORT=.*/PORT=$PORT/" "$SRC/.env.example" > "$SRC/.env"
     cd "$SRC" || exit 1
     echo "[openrappter] kernel $SHA (own Python) on 127.0.0.1:$PORT home $KHOME"
+    if [ -f "$HERE/layered.py" ]; then PYTHONPATH="$BUNDLE/site" PYTHONNOUSERSITE=1 PORT="$PORT" exec "$BUNDLE/python/bin/python3" "$HERE/layered.py"; fi
     PYTHONPATH="$BUNDLE/site" PYTHONNOUSERSITE=1 PORT="$PORT" exec "$BUNDLE/python/bin/python3" brainstem.py
 fi
 exec /bin/sh "$HERE/run-with-system-python.sh"

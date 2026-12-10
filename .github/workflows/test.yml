@@ -10,3 +10,28 @@ jobs:
       - name: first-run walkthrough (empty home, no Brainstem)
         run: cargo test --release --test first_run
       - run: cargo test --all-features # PRIVATE
+      - name: the Windows download carries the pinned kernel (pack it as the release does, unzip it, look)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --release -q
+          mkdir -p pack/kernel && cp target/release/openrappter.exe pack/ && cp kernel/kernel.json kernel/run.sh kernel/run-with-system-python.sh kernel/run.ps1 pack/kernel/
+          (cd pack && 7z a ../openrappter-windows-x64.zip openrappter.exe kernel >/dev/null)
+          mkdir check && (cd check && 7z x -y ../openrappter-windows-x64.zip >/dev/null)
+          test -f check/openrappter.exe && test -f check/kernel/kernel.json && test -f check/kernel/run.ps1
+  linux:
+    # The app itself is built for Mac and Windows only (its window and update code exist for those two); on Linux
+    # CI runs what is shared: the five built-in controllers' own tests, in a fresh home.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: the five built-in controllers' own tests, in a fresh home
+        shell: bash
+        run: |
+          set -e
+          for c in find tidy record switch teach; do
+            for t in controllers/$c/test_*.py; do
+              H=$(mktemp -d)
+              (cd controllers/$c && HOME=$H USERPROFILE=$H PYTHONDONTWRITEBYTECODE=1 python3 "$(basename $t)") || { echo "FAILED $t"; exit 1; }
+            done
+          done

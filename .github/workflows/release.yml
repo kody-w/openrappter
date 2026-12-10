@@ -36,8 +36,11 @@ jobs:
         run: |
           F=""; bins=openrappter.exe
           cargo build --release $F
-          cd target/release && 7z a ../../openrappter-windows-x64.zip $bins
-          cd ../.. && for i in 1 2 3 4 5 6; do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 20; done
+          mkdir -p pack && cp target/release/$bins pack/ && mkdir -p pack/kernel && cp kernel/kernel.json kernel/run.sh kernel/run-with-system-python.sh kernel/run.ps1 pack/kernel/
+          (cd pack && 7z a ../openrappter-windows-x64.zip $bins kernel)
+          # the asset must carry the pinned kernel: unzip it and look (a missing one stops the release)
+          rm -rf check && mkdir check && (cd check && 7z x -y ../openrappter-windows-x64.zip >/dev/null) && test -f check/openrappter.exe && test -f check/kernel/kernel.json && test -f check/kernel/run.ps1
+          for i in 1 2 3 4 5 6; do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 20; done
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "OpenRappter $GITHUB_REF_NAME" --notes-file RELEASE-NOTES.md
           gh release upload "$GITHUB_REF_NAME" openrappter-windows-x64.zip --clobber
         env: { GH_TOKEN: "${{ github.token }}" }

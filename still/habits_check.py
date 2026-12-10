@@ -1,9 +1,29 @@
 """Checks for still/habits/layer.py: folder rule, unreadable folder, seen keyed by habit. Prints N/M; exit 1 on any miss."""
 import json, os, subprocess, sys, tempfile
+import shutil as _sh
+def _py():
+    # Store Python on Windows reports a package path that cannot be started; use the alias on PATH.
+    e = sys.executable
+    if os.name == "nt" and "\\WindowsApps\\PythonSoftwareFoundation" in e:
+        return _sh.which("python3") or _sh.which("python") or e
+    return e
+def _run(*a, **k):
+    # Windows Store Python sometimes refuses a start under load (error 1920); try again a few times.
+    import time
+    for n in range(5):
+        try:
+            p = subprocess.run(*a, **k)
+            err = p.stderr if isinstance(p.stderr, str) else (p.stderr or b"").decode("utf-8", "replace")
+            if os.name == "nt" and p.returncode == 101 and str(err).startswith("Unable to create process") and n < 4:
+                time.sleep(0.3 * (n + 1)); continue
+            return p
+        except OSError as x:
+            if getattr(x, "winerror", None) != 1920 or n == 4: raise
+            time.sleep(0.3 * (n + 1))
 from pathlib import Path
 L = str(Path(__file__).resolve().parent / "habits" / "layer.py")
 def run(m, d):
-    p = subprocess.run([sys.executable, "-I", L, m], input=json.dumps(d), capture_output=True, text=True)
+    p = _run([_py(), "-I", L, m], input=json.dumps(d), capture_output=True, text=True)
     return p.returncode, (json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else p.stderr)
 res = []
 def check(name, ok): res.append(ok); print(("ok  " if ok else "MISS") + " " + name)

@@ -15,7 +15,7 @@ impl MindLink for Pretend {
         Ok(MindReply { text: format!("You said: {message}"), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
     }
 }
-fn until(what: &str, mut ok: impl FnMut() -> bool) { let t = Instant::now(); while !ok() { assert!(t.elapsed() < Duration::from_secs(8), "never happened: {what}"); std::thread::sleep(Duration::from_millis(50)); } }
+fn until(what: &str, mut ok: impl FnMut() -> bool) { let t = Instant::now(); while !ok() { assert!(t.elapsed() < Duration::from_secs(30), "never happened: {what}"); std::thread::sleep(Duration::from_millis(50)); } }
 
 #[test]
 fn the_creature_answers_a_typed_question_and_a_card() {

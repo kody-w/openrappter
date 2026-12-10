@@ -104,12 +104,12 @@ pub fn answer_as(home: &Path, asked: &str, now: (&str, &str), signed_in: bool) -
 /// The basics, past answers and reflexes: everything the offline path has except running a saved app.
 /// `skip_said`: a reply never to replay (the shadow run passes the model's fresh answer, so it can't copy it).
 pub fn answer_without_engine(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>) -> String {
-    offline(home, asked, now, skip_said, true)
+    offline(home, asked, now, skip_said, true, true)
 }
 
 /// The same, knowing whether the person has signed in: a no-match then gives the one next step that is true for them.
 pub fn answer_offline(home: &Path, asked: &str, now: (&str, &str), signed_in: bool) -> String {
-    offline(home, asked, now, None, signed_in)
+    offline(home, asked, now, None, signed_in, false)
 }
 
 /// The time or the date, from this device's clock, when that is the whole ask (whole words only). Always answered
@@ -124,12 +124,15 @@ pub fn clock(asked: &str, now: (&str, &str)) -> Option<String> {
     None
 }
 
-fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>, signed_in: bool) -> String {
+fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>, signed_in: bool, replay: bool) -> String {
     let q = asked.to_lowercase();
     if let Some(t) = clock(asked, now) { return t; }
     // The person's own past asks, then the saved chats that ship with the app (so it survives the basics from day one).
+    // Hard stop (rule 3741): with no model, only answers known to be right are given. The person's own past answers are
+    // never replayed to the person (a past answer to a different or changing ask, like the weather, would be made up);
+    // only the shipped, checked saved chats are. The shadow run (a measurement, never shown) may still compare them.
     let mut past = crate::past::starter();
-    past.extend(crate::past::read(&home.join("chats"), 60));
+    if replay { past.extend(crate::past::read(&home.join("chats"), 60)); }
     if let Some(t) = past.iter().rev().filter(|t| !t.said.trim().is_empty() && !t.said.trim_start().starts_with("I can't think right now") && Some(t.said.trim()) != skip_said.map(str::trim)).map(|t| (alike(asked, &t.asked), t)).filter(|(s, _)| *s >= 0.6)
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).map(|(_, t)| t) {
         return if t.at.starts_with("2026-12-08T00:00:00") && t.asked.len() < 60 && STARTER_PLAIN { t.said.trim().to_string() }

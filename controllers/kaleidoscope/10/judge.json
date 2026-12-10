@@ -1,0 +1,156 @@
+{
+ "judge_version": 4,
+ "gates": {
+  "loads_with_no_input": true,
+  "visible_by_2s": true,
+  "keeps_moving": true,
+  "no_console_errors": true,
+  "no_network_but_three_cdn": true,
+  "size_limit": true
+ },
+ "gates_pass": true,
+ "score": 72.5,
+ "metrics": {
+  "symmetry": 0.9999,
+  "fold": 3,
+  "color": 0.2929,
+  "hue_bins": 10,
+  "fps_median": 120.5,
+  "smooth": 1.0,
+  "liveliness": 1.0,
+  "novelty": 0.5625,
+  "palette": 1.0,
+  "glass": 0.3461,
+  "fold_class": "6",
+  "warmth": "cool",
+  "fidelity": 0.6
+ },
+ "weights": {
+  "fidelity": 0.25,
+  "glass": 0.2,
+  "symmetry": 0.15,
+  "palette": 0.15,
+  "novelty": 0.1,
+  "smooth": 0.1,
+  "liveliness": 0.05
+ },
+ "detail": {
+  "std_at_2s": 38.2,
+  "motion_diffs": [
+   10.04,
+   14.58,
+   17.04,
+   19.38,
+   12.19,
+   8.29,
+   13.22,
+   19.95,
+   15.3,
+   11.19
+  ],
+  "console_errors": [],
+  "blocked_requests": [],
+  "cdn_requests": [],
+  "bytes": 3646,
+  "raf_frames": 1200,
+  "palette_detail": [
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0208,
+    "mean_saturation": 0.559,
+    "dominant_hues": 4
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0148,
+    "mean_saturation": 0.61,
+    "dominant_hues": 5
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0192,
+    "mean_saturation": 0.57,
+    "dominant_hues": 4
+   },
+   {
+    "near_white": 0.0,
+    "edge_density": 0.0231,
+    "mean_saturation": 0.587,
+    "dominant_hues": 4
+   }
+  ],
+  "glass_detail": [
+   {
+    "mid_pieces": 1,
+    "tiny_clutter": 0.164,
+    "soft_edge_ratio": 0.879
+   },
+   {
+    "mid_pieces": 9,
+    "tiny_clutter": 0.168,
+    "soft_edge_ratio": 0.888
+   },
+   {
+    "mid_pieces": 2,
+    "tiny_clutter": 0.164,
+    "soft_edge_ratio": 0.925
+   },
+   {
+    "mid_pieces": 7,
+    "tiny_clutter": 0.138,
+    "soft_edge_ratio": 0.892
+   },
+   {
+    "mid_pieces": 1,
+    "tiny_clutter": 0.207,
+    "soft_edge_ratio": 0.932
+   },
+   {
+    "mid_pieces": 1,
+    "tiny_clutter": 0.164,
+    "soft_edge_ratio": 0.884
+   }
+  ],
+  "fidelity": {
+   "yes": true,
+   "score": 6,
+   "why": "Both frames show sharp-edged translucent triangles, bars and hexagons in 5-fold mirrored symmetry, with colors blending where they overlap (purple over teal, blue over purple), and the arrangement differs clearly between 2 s and 6 s, so the pieces are moving. It is sparser and less richly layered than the yes example."
+  },
+  "symmetry_per_sample": [
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9998,
+   0.9998,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999,
+   0.9999
+  ],
+  "hue_bins_per_sample": [
+   12,
+   13,
+   11,
+   9,
+   9,
+   10,
+   10,
+   10,
+   10,
+   11,
+   11
+  ]
+ },
+ "phash": [
+  "1100101110001110001101000010011000110110111010010110001110011001",
+  "1101111110010001001010010111000101100011100101110001100010011010",
+  "1100101111001110001110000010110001111100110110000010010110000111"
+ ],
+ "thresholds": {
+  "visible_std": 12.0,
+  "motion_diff": 0.6,
+  "size_limit": 100000
+ }
+}

@@ -7,9 +7,8 @@
 
 Not ready yet, and coming soon:
 
-- With no AI connected, the first reply does not always point you to the Copilot sign-in first.
-- The dinosaur at the top of your screen does not yet show a sign when it has no AI to think with.
-- The first look around your computer, and the five things above, need an AI connected to do their full job.
+- With no AI connected, it asks you to sign in, but it does not yet say that this means your GitHub Copilot.
+- With no AI connected, it cannot yet answer "What did I ask you today?" or "Which assistant answers me?".
 - Replies do not yet end with the dinosaur and its mood.
 
 Released by KodySI 🦖💚

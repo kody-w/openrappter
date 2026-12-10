@@ -353,13 +353,14 @@ class TeachAgent(BasicAgent):
             "description": "Teaches OpenRappter new jobs and fits its controllers to the person. learn makes a new controller from a chat "
                            "or a written guide (plan first, then yes); grow adds a second source; adapt fits a controller to a wish, like "
                            "'I am a photographer'; first_look fits everything to how this computer is used, after a yes; keep and undo "
-                           "keep or reverse a change. The kaleidoscope is one run of this climb.",
+                           "keep or reverse a change; study learns from another project (observe, orient, decide, act), study_next "
+                           "takes the next one on the list, study_act tries one carried idea, studied gives the morning line. The kaleidoscope is one run of this climb.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["learn", "grow", "adapt", "first_look", "keep", "undo", "check"]},
+                "action": {"type": "string", "enum": ["learn", "grow", "adapt", "first_look", "keep", "undo", "check", "study", "study_next", "study_act", "studied"]},
                 "source": {"type": "string", "description": "learn, grow: the chat or guide, word for word."},
                 "kind": {"type": "string", "enum": ["chat", "doc", "video"]},
                 "controller": {"type": "string", "description": "adapt, keep, undo: which controller, like tidy."},
-                "name": {"type": "string", "description": "grow: the job's name."},
+                "name": {"type": "string", "description": "grow: the job's name. study: the project's name, like ruflo."},
                 "wish": {"type": "string", "description": "adapt: what the person wants, in their words."},
                 "text": {"type": "string", "description": "check: a line to check for plain words."},
                 "yes": {"type": "string", "description": "the person's own 'yes'. Never fill this in for them."}}, "required": []}}
@@ -373,4 +374,9 @@ class TeachAgent(BasicAgent):
         if action == "keep": return keep(controller, yes)
         if action == "undo": return undo(controller)
         if action == "check": return dict(part("ergonomics").check(text), line="")
+        if action in ("study", "study_next"):
+            st = part("study"); m = _mind()
+            return st.study(name if action == "study" else "", mind=st.mind_lessons(m) if m else None)
+        if action == "study_act": return part("study").act_one()
+        if action == "studied": return part("study").studied()
         return {"ok": False, "line": "Tell me a job in one line, and I learn it."}

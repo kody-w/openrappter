@@ -25,7 +25,9 @@ pub fn run(home: &Path, controller: &str, action: &str, args: &Value) -> Option<
     if !home.join("controllers").join(controller).is_dir() { return None; }
     let mut c = crate::layers::py_cmd(crate::layers::python());
     c.env("PYTHONDONTWRITEBYTECODE", "1").arg("-B").arg("-c").arg(RUN).arg(controller).arg(action).arg(args.to_string()).arg(home);
-    let out = crate::procs::run_within(&mut c, Duration::from_secs(900))?;
+    // One study step builds and judges a change through the app: give it an hour; everything else keeps 15 minutes.
+    let limit = if action == "study_act" { 3600 } else { 900 };
+    let out = crate::procs::run_within(&mut c, Duration::from_secs(limit))?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     text.lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok())
 }
@@ -113,6 +115,10 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
         let text = t.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
         return Some(("teach", "check", json!({"text": text})));
     }
+    if has(&["study the next", "study next"]) { return Some(("teach", "study_next", json!({}))); }
+    if has(&["act on what you studied", "try what you studied"]) { return Some(("teach", "study_act", json!({}))); }
+    if has(&["what did you study", "what have you studied"]) { return Some(("teach", "studied", json!({}))); }
+    if l.starts_with("study ") { return Some(("teach", "study", json!({"name": after("study").trim_end_matches(['.', '!', '?']).to_string()}))); }
     if has(&["sign me in", "sign in to copilot", "sign in with github", "log me in"]) { return Some(("switch", "sign_in", json!({}))); }
     if matches!(l.trim().trim_end_matches('.'), "done" | "i'm done" | "i signed in" | "am i signed in") { return Some(("switch", "signed_in", json!({}))); }
     if has(&["watch my disk", "guard my disk", "protect my disk"]) { return Some(("tidy", "guard", json!({}))); }
@@ -264,4 +270,17 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
         return Some(words("switch", "ask", &r));
     }
     None
+}
+
+#[cfg(test)]
+mod study_routes {
+    use super::route;
+    #[test]
+    fn study_asks_go_to_teach() {
+        assert_eq!(route("Study the next repo").map(|r| r.1), Some("study_next"));
+        assert_eq!(route("act on what you studied").map(|r| r.1), Some("study_act"));
+        assert_eq!(route("What did you study last night?").map(|r| r.1), Some("studied"));
+        let r = route("study ruflo.").unwrap();
+        assert_eq!((r.0, r.1, r.2["name"].as_str()), ("teach", "study", Some("ruflo")));
+    }
 }

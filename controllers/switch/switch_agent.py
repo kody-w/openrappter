@@ -77,8 +77,8 @@ def pool():
             try: a = json.load(open(os.path.join(d, "account.json"), encoding="utf-8"))
             except (OSError, ValueError): a = {}
             out.append({"id": "%s/%s" % (tool, name), "tool": tool, "name": name, "folder": d, "mind_url": a.get("mind_url"),
-                        "used_up": bool(a.get("used_up"))})
-    return out
+                        "used_up": bool(a.get("used_up")), "first": bool(a.get("first"))})
+    return sorted(out, key=lambda a: not a["first"])   # an account marked first is asked first; the rest keep their order
 
 def signed_in_here(kernel_home):
     """A Copilot sign-in already in a Brainstem home (its saved token file is there). Only checks that it exists."""
@@ -114,7 +114,25 @@ def askable(a):
     if a.get("mind_url"): return True
     try: j = json.load(open(os.path.join(a["folder"], "account.json"), encoding="utf-8"))
     except (OSError, ValueError): j = {}
-    return a["tool"] == "ollama" or (a["tool"] == "copilot" and bool(j.get("kernel_home")))
+    return a["tool"] == "ollama" or (a["tool"] == "copilot" and bool(j.get("kernel_home") or j.get("read_in_place")))
+
+def ask_in_place(acct, text, history):
+    """A Copilot sign-in that belongs to another Brainstem on this computer, read in place at the moment of use. Its folder is
+    never written, its token never copied, saved, printed or refreshed (a refresh would sign that Brainstem out). Model calls
+    only. An expired sign-in just does not answer, and the next account in the pool is asked."""
+    j = _account_json(acct); f = j.get("read_in_place", "")
+    try: access = json.load(open(os.path.expanduser(f), encoding="utf-8")).get("access_token")
+    except (OSError, ValueError, AttributeError): return None
+    if not access: return None
+    h = {"Authorization": "token " + access, "Editor-Version": "vscode/1.95.0", "Copilot-Integration-Id": "vscode-chat", "User-Agent": "openrappter"}
+    t = json.load(urllib.request.urlopen(urllib.request.Request("https://api.github.com/copilot_internal/v2/token", headers=h), timeout=30))
+    api = (t.get("endpoints") or {}).get("api", "https://api.githubcopilot.com")
+    msgs = [{"role": m["role"], "content": m["content"]} for m in history if m.get("role") in ("user", "assistant")] + [{"role": "user", "content": text}]
+    body = json.dumps({"model": j.get("model", "gpt-4o"), "messages": msgs}).encode()
+    hh = {"Authorization": "Bearer " + t["token"], "Content-Type": "application/json", "Editor-Version": "vscode/1.95.0",
+          "Copilot-Integration-Id": "vscode-chat", "User-Agent": "openrappter"}
+    r = json.load(urllib.request.urlopen(urllib.request.Request(api + "/chat/completions", data=body, headers=hh), timeout=300))
+    return r["choices"][0]["message"]["content"]
 
 def _companion(c):
     d = _oh("companions", c or "default"); os.makedirs(d, exist_ok=True); return d
@@ -183,6 +201,7 @@ def start_mind(acct, wait=600):
     return None
 
 def ask_account(acct, text, history):
+    if _account_json(acct).get("read_in_place"): return ask_in_place(acct, text, history)
     m = _mind_for(acct) or start_mind(acct)
     if not m: return None
     body = {"user_input": text, "conversation_history": history}
@@ -273,6 +292,7 @@ class SwitchAgent(BasicAgent):
             c = kw.get("companion") or "default"; p = pool(); st = _comp_state(c)
             want = kw.get("account") or st.get("account")
             p = [a for a in p if askable(a)]
+            spent = bool(p) and all(a["used_up"] or tripped(a) for a in p)   # only then is the free help really used up
             p = [a for a in p if not tripped(a)]
             order = [a for a in p if a["id"] == want and not a["used_up"]] + [a for a in p if a["id"] != want and not a["used_up"]]
             hist = [{"role": t["role"], "content": t["text"]} for t in _turns(c)][-40:]
@@ -280,7 +300,7 @@ class SwitchAgent(BasicAgent):
             for a in order:
                 try: ans = ask_account(a, text, hist)
                 except Exception: ans = None
-                if ans and any(w in ans.lower() for w in OUT_WORDS): trip(a); continue
+                if ans and any(w in ans.lower() for w in OUT_WORDS): trip(a); spent = True; continue
                 if ans and not any(w in ans.lower() for w in OUT_WORDS):
                     moved = bool(want) and a["id"] != want
                     if a["id"] != st.get("account"):
@@ -292,8 +312,8 @@ class SwitchAgent(BasicAgent):
             except Exception: ans = None
             if ans:
                 _keep_turn(c, "assistant", ans, "on-device")
-                return {"ok": True, "answered_by": "on-device", "answer": ans, "line": "Your accounts have no free help left, so the helper on this computer answered. " + ans}
-            return {"ok": False, "answered_by": None, "line": "Your accounts have no free help left, and no helper is on this computer. I can still tell the time and keep notes."}
+                return {"ok": True, "answered_by": "on-device", "answer": ans, "line": ("Your accounts have no free help left" if spent else "I could not reach your accounts just now") + ", so the helper on this computer answered. " + ans}
+            return {"ok": False, "answered_by": None, "line": ("Your accounts have no free help left" if spent else "I could not reach your accounts just now") + ", and no helper is on this computer. I can still tell the time and keep notes."}
         if action == "ask":
             first = chosen(); order = [first] + [x for x in ("on-device",) if x != first]
             used, plan = _usage() if first == "copilot" else (None, "")

@@ -313,7 +313,7 @@ def _undo(t):
     if t: shutil.rmtree(t, ignore_errors=True)
 
 # ---------- the builder: the mind drafts the native build, through the app ----------
-ALLOWED = re.compile(r"^(tests/[a-z0-9_]+\.rs|controllers/(find|tidy|record|switch|teach)/[a-z0-9_]+\.py)$")
+ALLOWED = re.compile(r"^controllers/teach/actions/[a-z][a-z0-9_]*\.py$")   # a new teach action: a feature the app can do
 def _ask_app(words):
     c = config(); b = c.get("app")
     if not b or not os.path.isfile(b): return ""
@@ -326,10 +326,11 @@ def draft(repo, lesson, hyp, patch, ask=None):
     test folder or a built-in controller, never changing what is there. Made on its own branch; saved as the patch."""
     if not config().get("builder"): return False
     ask = ask or _ask_app
-    words = ("Write one new file for the OpenRappter app, in its own code, for this idea: %s. The plan: %s Rules: plain words, "
-             "local only, standard library only, copy no code from anyone. The file must be a Rust test under tests/ or a Python file in a "
-             "built-in controller folder (controllers/teach/ for example). Answer only with JSON like "
-             "{\"path\": \"tests/name.rs\", \"content\": \"...\"}." % (lesson["idea"], hyp.get("proposal", "")))
+    words = ("Write one new action for OpenRappter's teach controller, in its own code, for this idea: %s. The plan: %s "
+             "The file is controllers/teach/actions/<short_name>.py and holds def perform(**kw) that returns a dict with "
+             "\"ok\" and \"line\" (what the person reads, plain words, under 25 words). Rules: Python standard library only, "
+             "local only, nothing leaves the computer, copy no code from anyone. Answer only with JSON like "
+             "{\"path\": \"controllers/teach/actions/name.py\", \"content\": \"...\"}." % (lesson["idea"], hyp.get("proposal", "")))
     out = ask(words); m = re.search(r"\{.*\}", out or "", re.S)
     try: f = json.loads(m.group(0))
     except Exception: return False
@@ -342,6 +343,13 @@ def draft(repo, lesson, hyp, patch, ask=None):
         if git("worktree", "add", "-b", br, w, "HEAD", cwd=src).returncode != 0: return False
         os.makedirs(os.path.dirname(os.path.join(w, path)), exist_ok=True)
         open(os.path.join(w, path), "w", encoding="utf-8").write(body)
+        seed = os.path.join(w, "src", "seed.rs")   # the app carries its controllers inside: list the new action there too
+        if os.path.isfile(seed):
+            rel = path.split("controllers/teach/", 1)[1]; t0 = open(seed, encoding="utf-8").read()
+            anchor = '    ("teach_agent.py", include_bytes!("../controllers/teach/teach_agent.py")),\n'
+            if anchor in t0:
+                open(seed, "w", encoding="utf-8").write(t0.replace(anchor, '    ("%s", include_bytes!("../controllers/teach/%s")),\n' % (rel, rel) + anchor))
+                git("add", "src/seed.rs", cwd=w)
         git("add", path, cwd=w)
         git("-c", "user.name=KodySI", "-c", "user.email=agents@rapterbox.invalid", "commit", "-qm", "Study draft: " + lesson["idea"], cwd=w)
         d = git("diff", "HEAD~1", "HEAD", cwd=w).stdout

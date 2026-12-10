@@ -346,6 +346,15 @@ def first_look(yes="", limit_seconds=60, roots=None):
     lines = [o["adapt"]["line"] for o in out if o["adapt"].get("ok")]
     return {"ok": True, "uses": out, "lines": lines, "line": " ".join(lines) or "I looked, but no change did better. I changed nothing."}
 
+ACTIONS = os.path.join(HERE, "actions")
+def own_actions():
+    """Actions a study night added, one plain file each in actions/ (each has perform(**kw) -> dict with a line)."""
+    return {f[:-3] for f in os.listdir(ACTIONS) if re.fullmatch(r"[a-z][a-z0-9_]*\.py", f)} if os.path.isdir(ACTIONS) else set()
+
+def _load_action(name):
+    s = importlib.util.spec_from_file_location("teach_action_" + name, os.path.join(ACTIONS, name + ".py"))
+    m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+
 class TeachAgent(BasicAgent):
     def __init__(self):
         self.name = "teach"
@@ -364,6 +373,10 @@ class TeachAgent(BasicAgent):
                 "wish": {"type": "string", "description": "adapt: what the person wants, in their words."},
                 "text": {"type": "string", "description": "check: a line to check for plain words."},
                 "yes": {"type": "string", "description": "the person's own 'yes'. Never fill this in for them."}}, "required": []}}
+        extra = sorted(own_actions())
+        if extra:
+            self.metadata["parameters"]["properties"]["action"]["enum"] += extra
+            self.metadata["description"] += " Own actions added by study: %s." % ", ".join(extra)
         super().__init__(name=self.name, metadata=self.metadata)
 
     def perform(self, action="learn", source="", kind="chat", controller="tidy", name="", wish="", yes="", text="", **kw):
@@ -379,4 +392,6 @@ class TeachAgent(BasicAgent):
             return st.study(name if action == "study" else "", mind=st.mind_lessons(m) if m else None)
         if action == "study_act": return part("study").act_one()
         if action == "studied": return part("study").studied()
+        if action in own_actions():
+            m = _load_action(action); return m.perform(**dict(kw, source=source, text=text, name=name, wish=wish))
         return {"ok": False, "line": "Tell me a job in one line, and I learn it."}

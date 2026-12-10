@@ -134,14 +134,20 @@ srcd = make_repo("ours", {"README.md": "ours\n"})
 json.dump({"builder": "app", "src": srcd}, open(st.home("study.json"), "w"))
 hy = {"proposal": "p"}; les = {"key": "hooks", "idea": "run small checks"}
 pp = os.path.join(home, "cand.patch")
-ok = st.draft("beta", les, hy, pp, ask=lambda w: 'Here: {"path": "tests/study_hooks.rs", "content": "#[test]\\nfn t() {}\\n"}')
+ok = st.draft("beta", les, hy, pp, ask=lambda w: 'Here: {"path": "controllers/teach/actions/check_first.py", "content": "def perform(**kw):\\n    return {\\"ok\\": True, \\"line\\": \\"I check first.\\"}\\n"}')
 br = REAL(["git", "-C", srcd, "branch", "--list", "study/*"], capture_output=True, text=True).stdout
-res["24 the builder drafts one new file on its own branch, saved as the patch"] = ok and "tests/study_hooks.rs" in open(pp).read() and "study/beta-hooks-" in br \
-    and not os.path.exists(os.path.join(srcd, "tests", "study_hooks.rs"))
-res["25 the builder never writes outside a test or a built-in controller, and never changes a file"] = \
+res["24 the builder drafts one new file on its own branch, saved as the patch"] = ok and "controllers/teach/actions/check_first.py" in open(pp).read() and "study/beta-hooks-" in br \
+    and not os.path.exists(os.path.join(srcd, "controllers", "teach", "actions", "check_first.py"))
+res["25 the builder writes only a new teach action, never anywhere else"] = \
     not st.draft("beta", les, hy, pp + "2", ask=lambda w: '{"path": "src/main.rs", "content": "x"}') \
     and not st.draft("beta", les, hy, pp + "3", ask=lambda w: '{"path": "README.md", "content": "x"}') \
-    and not st.draft("beta", les, hy, pp + "4", ask=lambda w: '{"path": "tests/../src/x.rs", "content": "x"}')
+    and not st.draft("beta", les, hy, pp + "4", ask=lambda w: '{"path": "tests/x.rs", "content": "x"}') \
+    and not st.draft("beta", les, hy, pp + "5", ask=lambda w: '{"path": "controllers/teach/actions/../study.py", "content": "x"}')
+ta = load("teach_t2", os.path.join(HERE, "teach_agent.py")); os.makedirs(os.path.join(home, "acts"))
+open(os.path.join(home, "acts", "check_first.py"), "w").write("def perform(**kw):\n    return {'ok': True, 'line': 'I check first.'}\n")
+ta.ACTIONS = os.path.join(home, "acts"); ag = ta.TeachAgent()
+res["28 a new action file becomes a teach action the mind can see and call"] = "check_first" in ag.metadata["parameters"]["properties"]["action"]["enum"] \
+    and ag.perform(action="check_first")["line"] == "I check first."
 st._append(st.home("fates.jsonl"), {"repo": "zeta", "key": "bench", "idea": "x", "fate": "rejected", "stage": "orient", "why": "w", "at": "2026-01-01"})
 json.dump(["zeta"], open(st.home("out_of_scope.json"), "w"))
 res["27 fates from a project studied out of scope stay as history and never steer orient"] = "bench" not in st.past_fates() \

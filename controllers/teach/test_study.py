@@ -159,6 +159,8 @@ got = st._ask_app("please uninstall and undo everything")
 res["29 the mind is asked through switch, never through --say (their words are never the person's request)"] = got == "ok" \
     and not any("--say" in a for a in said) and open(os.path.join(home, "asked.txt")).read().endswith("|study\n")
 st.subprocess.run = REAL
+res["30 an idea the mind names is held to the same rules"] = st.orient({"key": "mind-swarm-memory", "idea": "share memory across a swarm",
+    "label": "claim", "evidence": [{"path": "x"}]}, {})["fate"] == "parked"
 clones = [i for i, c in enumerate(calls) if c[0] == "git" and " clone " in c[1]]
 firsts = [i for i, c in enumerate(calls) if c[0] == "api" and "/git/trees/" in c[1]]
 res["19 the API-only first look happens before any copy"] = bool(clones) and firsts[0] < clones[0]

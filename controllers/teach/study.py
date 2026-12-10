@@ -229,8 +229,16 @@ def past_fates():
         if r["repo"] not in skip and not r.get("note"): last[r["key"]] = r
     return last
 
+def topic_of(lesson):
+    """A lesson the mind named is held to the same rules: its words are matched to a known topic when they fit one."""
+    if lesson["key"] in TOPICS: return TOPICS[lesson["key"]]
+    words = lesson["key"].replace("-", " ") + " " + lesson.get("idea", "")
+    for k in ("swarm", "mcp", "cloud"):   # the ones that break a rule or change direction come first
+        if any(re.search(p, words, re.I) for p in TOPICS[k]["find"]): return TOPICS[k]
+    return {}
+
 def orient(lesson, past):
-    t = TOPICS.get(lesson["key"], {}); they = lesson["idea"]; ours = t.get("ours", "")
+    t = topic_of(lesson); they = lesson["idea"]; ours = t.get("ours", "")
     o = {"they": "they %s (%s: %s)" % (they, lesson["label"], lesson["evidence"][0]["path"]),
          "we": ("we " + ours) if ours else "we do not do this yet", "judged": bool(t.get("judged"))}
     p = past.get(lesson["key"])

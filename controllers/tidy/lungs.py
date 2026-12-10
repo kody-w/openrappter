@@ -210,8 +210,8 @@ def _rust_offers(limit_seconds):
 def _leftover_temps():
     h = _home()
     if os.name == "nt": return [os.path.join(h, "AppData", "Local", "Temp")]
-    t = os.environ.get("OPENRAPPTER_TIDY_TEMP") or tempfile.gettempdir()
-    return [t] + ([x for x in ("/private/tmp", "/tmp") if os.path.isdir(x)] if not os.environ.get("OPENRAPPTER_TIDY_ROOT") or os.environ.get("OPENRAPPTER_TIDY_TEMP") else [])
+    if os.environ.get("OPENRAPPTER_TIDY_TEMP"): return [os.environ["OPENRAPPTER_TIDY_TEMP"]]   # a proof names its one folder
+    return [tempfile.gettempdir()] + [x for x in ("/private/tmp", "/tmp") if os.path.isdir(x)]
 
 def ai_leftovers():
     """Coding-tool leftovers, checked one by one in the Rust app (in use, recently changed, kept, unsaved git work)."""

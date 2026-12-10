@@ -311,18 +311,42 @@ fn open_now(p: &Path) -> bool {
         }
     }
     #[cfg(windows)] {
-        use std::os::windows::fs::OpenOptionsExt;
-        let mut stack = vec![p.to_path_buf()]; let mut n = 0;
+        // Restart Manager: asks Windows which programs hold these files, without opening them. Read only.
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "rstrtmgr")]
+        extern "system" {
+            fn RmStartSession(h: *mut u32, flags: u32, key: *mut u16) -> u32;
+            fn RmRegisterResources(h: u32, n_files: u32, files: *const *const u16, n_apps: u32, apps: *const u8, n_svc: u32, svc: *const *const u16) -> u32;
+            fn RmGetList(h: u32, needed: *mut u32, n: *mut u32, info: *mut u8, reasons: *mut u32) -> u32;
+            fn RmEndSession(h: u32) -> u32;
+        }
+        let mut files: Vec<Vec<u16>> = vec![]; let mut stack = vec![p.to_path_buf()];
         while let Some(d) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&d) else { return true };
             for e in rd.flatten() {
-                let q = e.path();
-                if q.is_dir() { stack.push(q); continue; }
-                n += 1; if n > 2_000 { return true; }
-                if std::fs::OpenOptions::new().read(true).share_mode(0).open(&q).is_err() { return true; }
+                let Ok(m) = e.metadata() else { return true };
+                if m.is_dir() { stack.push(e.path()); continue; }
+                files.push(e.path().as_os_str().encode_wide().chain(Some(0)).collect());
+                if files.len() > 2_000 { return true; }   // too many to ask about: unsure, so in use
             }
         }
-        false
+        if files.is_empty() { return false; }
+        unsafe {
+            let mut h = 0u32; let mut key = [0u16; 33];
+            if RmStartSession(&mut h, 0, key.as_mut_ptr()) != 0 { return true; }
+            let mut held = false;
+            for chunk in files.chunks(200) {
+                let ptrs: Vec<*const u16> = chunk.iter().map(|f| f.as_ptr()).collect();
+                if RmRegisterResources(h, ptrs.len() as u32, ptrs.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null()) != 0 { held = true; break; }
+            }
+            if !held {
+                let (mut needed, mut n, mut reasons) = (0u32, 0u32, 0u32);
+                let r = RmGetList(h, &mut needed, &mut n, std::ptr::null_mut(), &mut reasons);
+                held = r != 0 || needed > 0;   // 234 (more data) means some program holds a file; any other error: unsure
+            }
+            RmEndSession(h);
+            held
+        }
     }
     #[cfg(not(any(unix, windows)))] { true }
 }
@@ -694,5 +718,16 @@ mod tests {
         let _held = std::fs::OpenOptions::new().read(true).write(true).open(d.join("f")).unwrap();
         assert!(open_now(&d), "an open file is in use");
         drop(_held); let _ = std::fs::remove_dir_all(&t);
+    }
+    #[test]
+    fn the_open_file_check_never_opens_a_target_file() {
+        // The check must only ask (lsof, Restart Manager): never open a target for writing or without sharing,
+        // which would make a running app fail on that file while we hold it.
+        let src = include_str!("report.rs");
+        let a = src.find("fn open_now(").unwrap(); let b = a + src[a..].find("\n}\n").unwrap();
+        let body = &src[a..b];
+        for bad in ["OpenOptions", "share_mode", "write(true)", "File::open", "File::create", "CreateFileW"] {
+            assert!(!body.contains(bad), "open_now must not use {bad}");
+        }
     }
 }

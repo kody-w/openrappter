@@ -165,7 +165,7 @@ type Seen = std::sync::Mutex<std::collections::HashSet<(u64, u64)>>;
 
 fn walk_size(p: &Path, stop: Instant, seen: &Seen) -> (u64, bool) {
     let Ok(m) = p.symlink_metadata() else { return (0, true) };
-    if !m.is_dir() { return (taken(&m), true); }
+    if !m.is_dir() { return (taken(&m, p), true); }
     let dev = device(&m);
     let mut total = 0; let mut stack = vec![p.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -177,20 +177,29 @@ fn walk_size(p: &Path, stop: Instant, seen: &Seen) -> (u64, bool) {
             // On a Mac the person's data volume also shows up inside /System/Volumes (same device number); counted once, under its own places.
             if m.is_dir() { if e.path() != Path::new("/System/Volumes") { stack.push(e.path()); } continue; }
             if let Some(id) = shared_id(&m, &e.path()) { if !seen.lock().map(|mut s| s.insert(id)).unwrap_or(true) { continue; } }
-            total += taken(&m);
+            total += taken(&m, &e.path());
         }
     }
     (total, true)
 }
 
-#[cfg(unix)] fn taken(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.blocks() * 512 }
+#[cfg(unix)] fn taken(m: &std::fs::Metadata, _p: &Path) -> u64 { use std::os::unix::fs::MetadataExt; m.blocks() * 512 }
 // Windows: cloud placeholders (OneDrive, iCloud "online only") report their full size but take nothing on this disk.
-#[cfg(windows)] fn taken(m: &std::fs::Metadata) -> u64 {
-    use std::os::windows::fs::MetadataExt;
+// Sparse and compressed files (virtual disks, compressed folders) take less than their length: ask Windows what they take.
+#[cfg(windows)] fn taken(m: &std::fs::Metadata, p: &Path) -> u64 {
+    use std::os::windows::fs::MetadataExt; use std::os::windows::ffi::OsStrExt;
     const OFFLINE: u32 = 0x1000; const RECALL_ON_OPEN: u32 = 0x40000; const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
-    if m.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0 { 0 } else { m.len() }
+    const SPARSE: u32 = 0x200; const COMPRESSED: u32 = 0x800;
+    let a = m.file_attributes();
+    if a & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0 { return 0; }
+    if a & (SPARSE | COMPRESSED) == 0 { return m.len(); }
+    extern "system" { fn GetCompressedFileSizeW(name: *const u16, high: *mut u32) -> u32; }
+    let w: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut hi = 0u32;
+    let lo = unsafe { GetCompressedFileSizeW(w.as_ptr(), &mut hi) };
+    if lo == u32::MAX { m.len() } else { ((hi as u64) << 32) | lo as u64 }
 }
-#[cfg(not(any(unix, windows)))] fn taken(m: &std::fs::Metadata) -> u64 { m.len() }
+#[cfg(not(any(unix, windows)))] fn taken(m: &std::fs::Metadata, _p: &Path) -> u64 { m.len() }
 #[cfg(unix)] fn device(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.dev() }
 #[cfg(not(unix))] fn device(_m: &std::fs::Metadata) -> u64 { 0 }
 #[cfg(unix)] fn shared_id(m: &std::fs::Metadata, _p: &Path) -> Option<(u64, u64)> { use std::os::unix::fs::MetadataExt; (m.nlink() > 1).then(|| (m.dev(), m.ino())) }

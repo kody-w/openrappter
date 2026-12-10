@@ -3,46 +3,51 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenRappter</title>
-<meta name="description" content="See every AI on your computer. Tidy what's left running. Keep the record. Free and open, for Mac and Windows.">
-<meta property="og:title" content="OpenRappter 3">
-<meta property="og:image" content="https://kody-w.github.io/openrappter/img/tidy-up.png">
-<meta property="og:description" content="A small creature that lives on your computer and does your work.">
-<link rel="icon" href="app/Resources/AppIcon-1024.png">
+<title>OpenRappter: the AI that eats other AIs</title>
+<meta name="description" content="You keep one AI. It keeps up. A small dinosaur at the top of your screen. Free and open, for Mac and Windows.">
+<meta property="og:title" content="OpenRappter: the AI that eats other AIs">
+<meta property="og:image" content="https://kody-w.github.io/openrappter/img/brand/moods.png">
+<meta property="og:description" content="You keep one AI. It keeps up.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦖</text></svg>">
 <style>
-:root{--bg:#0d0d0f;--ink:#f4f4f5;--muted:#a1a1aa;--accent:#ff8a3d;--card:#161618;--line:#26262a}
+:root{--bg:#0d0f0d;--ink:#f3f5f2;--muted:#a3aba1;--accent:#7bd389;--card:#161a16;--line:#263026}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit}
-.wrap{max-width:900px;margin:0 auto;padding:0 20px}
-header{padding:72px 0 40px;text-align:center}
-.notch{display:inline-flex;align-items:center;gap:10px;background:#000;border-radius:0 0 22px 22px;padding:8px 26px 12px;margin:-72px auto 44px;box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:26px}
-.notch .z{color:var(--muted);font-size:14px;animation:z 3s ease-in-out infinite}
-@keyframes z{0%,100%{opacity:.2;transform:translateY(2px)}50%{opacity:1;transform:translateY(-3px)}}
-@media (prefers-reduced-motion:reduce){.notch .z{animation:none}}
-.tag{display:inline-block;color:var(--accent);font-weight:600;font-size:14px;letter-spacing:.04em;text-transform:uppercase;margin-bottom:12px}
-h1{font-size:clamp(36px,7vw,62px);line-height:1.05;letter-spacing:-.02em;margin:0 0 16px;font-weight:700}
-.lead{font-size:clamp(18px,2.6vw,22px);color:var(--muted);max-width:640px;margin:0 auto 32px}
+.wrap{max-width:920px;margin:0 auto;padding:0 20px}
+header{padding:64px 0 40px;text-align:center}
+.mark{font-size:72px;line-height:1;display:inline-block;animation:nod 4s ease-in-out infinite}
+@keyframes nod{0%,100%{transform:rotate(0)}50%{transform:rotate(-6deg)}}
+@media (prefers-reduced-motion:reduce){.mark{animation:none}}
+.tag{display:block;color:var(--accent);font-weight:600;font-size:14px;letter-spacing:.06em;text-transform:uppercase;margin:18px 0 12px}
+h1{font-size:clamp(38px,7.5vw,66px);line-height:1.04;letter-spacing:-.02em;margin:0 0 14px;font-weight:750}
+.promise{font-size:clamp(20px,3vw,26px);margin:0 auto 10px;font-weight:600}
+.lead{font-size:18px;color:var(--muted);max-width:620px;margin:0 auto 30px}
 .btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
-.cta{display:inline-block;background:var(--accent);color:#000;font-weight:700;text-decoration:none;padding:15px 26px;border-radius:14px;font-size:17px}
+.cta{display:inline-block;background:var(--accent);color:#06170a;font-weight:700;text-decoration:none;padding:15px 26px;border-radius:14px}
 .cta.alt{background:var(--card);color:var(--ink);border:1px solid var(--line)}
 .cta:hover{filter:brightness(1.08)}
 .sub{color:var(--muted);font-size:14px;margin-top:14px}
-.shot{display:block;max-width:100%;width:520px;border-radius:14px;margin:44px auto 0;border:1px solid var(--line)}
 section{padding:56px 0;border-top:1px solid var(--line)}
-h2{font-size:28px;letter-spacing:-.01em;margin:0 0 24px}
+h2{font-size:28px;letter-spacing:-.01em;margin:0 0 10px}
+.intro{color:var(--muted);margin:0 0 24px;max-width:640px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px}
 .card h3{margin:0 0 8px;font-size:18px}
 .card p{margin:0;color:var(--muted);font-size:15px}
 .big{font-size:30px;display:block;margin-bottom:8px}
-ol.steps{padding-left:22px;margin:0}
-ol.steps li{margin:0 0 12px}
-code{background:var(--card);border:1px solid var(--line);padding:2px 7px;border-radius:6px;font-size:14px}
+.story{font-size:20px;max-width:640px}
+.story p{margin:0 0 12px}
+.moods{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.mood{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center}
+.mood b{font-size:24px;white-space:nowrap}.mood span{color:var(--muted);font-size:15px}
 .gal{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
 .gal figure{margin:0}
 .gal img{width:100%;border-radius:14px;border:1px solid var(--line);display:block}
 .gal figcaption{color:var(--muted);font-size:14px;margin-top:8px}
+ol.steps{padding-left:22px;margin:0}
+ol.steps li{margin:0 0 12px}
+code{background:var(--card);border:1px solid var(--line);padding:2px 7px;border-radius:6px;font-size:14px}
 footer{padding:40px 0 60px;border-top:1px solid var(--line);color:var(--muted);font-size:14px;text-align:center}
 footer a{color:var(--ink)}
 </style>
@@ -50,42 +55,59 @@ footer a{color:var(--ink)}
 <body>
 <div class="wrap">
 <header>
-  <div><div class="notch" aria-hidden="true">🦖<span class="z">z</span></div></div>
-  <div class="tag">For Mac and Windows</div>
-  <h1>See every AI on your computer. Tidy what's left running. Keep the record.</h1>
-  <p class="lead">A little creature that lives on your computer. It shows you every assistant you have. It switches off the ones left running for nothing. It writes down what happened, and it can tell you out loud what your AIs are doing. It watches a page for you too, and speaks up only when it changes. All on your own computer.</p>
+  <div class="mark" aria-hidden="true">🦖</div>
+  <span class="tag">For Mac and Windows · free and open</span>
+  <h1>The AI that eats other AIs.</h1>
+  <p class="promise">You keep one AI. It keeps up.</p>
+  <p class="lead">A small dinosaur lives at the top of your screen. Ask it anything. It sees every AI on your computer, switches off the ones left running for nothing, and writes down what happened. It asks before it changes anything.</p>
   <div class="btns">
     <a class="cta" href="https://github.com/kody-w/openrappter/releases/latest/download/OpenRappter-mac.dmg">Download for Mac</a>
     <a class="cta alt" href="https://github.com/kody-w/openrappter/releases/latest/download/openrappter-windows-x64.zip">Download for Windows</a>
   </div>
-  <p class="sub">Free and open. <a href="https://github.com/kody-w/openrappter/releases/latest">What's new</a></p>
+  <p class="sub"><a href="https://github.com/kody-w/openrappter/releases/latest">What's new</a> · <a href="skill.md">Let your AI set it up for you</a></p>
 </header>
+
+<section>
+  <h2>A new AI every day. One dinosaur that eats them all.</h2>
+  <div class="story">
+    <p>Every day the world makes a new AI tool. Each one wants you to install it, learn it and remember it. Nobody can keep up.</p>
+    <p>So you keep one. Hand it a new trick, and it learns the trick. Then you just ask, the same way you always do.</p>
+  </div>
+</section>
 
 <section>
   <h2>See it</h2>
   <div class="gal">
-    <figure><img src="img/your-ais.png" alt="I found 9 AIs on this computer: Claude Code, Codex CLI and GitHub Copilot CLI ready, Ollama installed, 5 Brainstems all answering"><figcaption>Your AIs: every assistant on this computer, in one list.</figcaption></figure>
-    <figure><img src="img/tidy-up.png" alt="Tidy up: 1 thing could be switched off. A test Brainstem left running from a temporary folder, ticked, with Switch off the ticked one and Not now"><figcaption>Tidy up: it names what's left running, and only ticks the leftovers.</figcaption></figure>
-    <figure><img src="img/the-record.png" alt="The Record: the last 24 hours, with Done and Export"><figcaption>The Record: what happened, kept on your computer, and yours to export.</figcaption></figure>
-    <figure><img src="img/open-the-rappter.png" alt="Open the rappter: one screen that asks once for microphone, screen and accessibility"><figcaption>Open the rappter once, and it never asks again.</figcaption></figure>
+    <figure><img src="img/brand/answer.png" alt="A box under the menu bar says Ask me anything. Below it, a question about an easy stretch and a short answer."><figcaption>Ask it anything from the top of your screen.</figcaption></figure>
+    <figure><img src="img/brand/errand-card.png" alt="A card says: Octopuses have three hearts and blue blood. I found this fact and shared it. One button: Thanks. Below it: Or say what to do instead."><figcaption>When it does something, it leaves one card with one button.</figcaption></figure>
   </div>
 </section>
 
 <section>
-  <h2>Find, Tidy, Record</h2>
-  <div class="grid">
-    <div class="card"><span class="big">🔎</span><h3>Find</h3><p>One list of every AI on this computer: what it is, and whether it's running.</p></div>
-    <div class="card"><span class="big">🧹</span><h3>Tidy</h3><p>Switch off what's left running and no longer needed. Every switch-off has an Undo, and it never touches what your computer starts by itself.</p></div>
-    <div class="card"><span class="big">📓</span><h3>The Record</h3><p>A plain log of what happened. It stays on your computer, it's yours, and you can save it to one file any time.</p></div>
+  <h2>Its moods</h2>
+  <p class="intro">The dinosaur sits in your menu bar. One look tells you what it is doing.</p>
+  <div class="moods">
+    <div class="mood"><b>🦖💤</b><span>asleep</span></div>
+    <div class="mood"><b>👀🦖</b><span>little life</span></div>
+    <div class="mood"><b>🦖🤔</b><span>thinking</span></div>
+    <div class="mood"><b>🦖💬</b><span>speaking</span></div>
+    <div class="mood"><b>🦖⚙️</b><span>busy</span></div>
+    <div class="mood"><b>🦖💚</b><span>proud</span></div>
+    <div class="mood"><b>🦖❗</b><span>needs you</span></div>
+    <div class="mood"><b>🦖🍽️</b><span>hungry</span></div>
+    <div class="mood"><b>🦖🎉</b><span>poke</span></div>
   </div>
 </section>
 
 <section>
-  <h2>Bring any assistant</h2>
+  <h2>What it does today</h2>
   <div class="grid">
-    <div class="card"><h3>No model of its own</h3><p>Claude, Copilot or any other assistant you already use can step in and become its mind. Nothing new to sign up for.</p></div>
-    <div class="card"><h3>Skills it can learn</h3><p>Drop in an agent file (the default), a signed RAPP skill, or a plain skill file, from a folder or a GitHub link. It refuses a signed skill that someone changed.</p></div>
-    <div class="card"><h3>Yours, on your computer</h3><p>It listens only on your own computer and lets nobody in until you say yes. Removing it keeps your things.</p></div>
+    <div class="card"><span class="big">🔎</span><h3>Find</h3><p>It hunts. One list of every AI on your computer: what it is, and if it is running. It only looks.</p></div>
+    <div class="card"><span class="big">🧹</span><h3>Tidy</h3><p>It keeps a clean nest. It names the AIs left running for nothing and switches off only the ones you tick. It never deletes a file.</p></div>
+    <div class="card"><span class="big">📓</span><h3>Record</h3><p>It remembers every meal. A plain log of what happened, kept on your computer. Save it to one file any time.</p></div>
+    <div class="card"><span class="big">🧠</span><h3>Learns tricks</h3><p>Drop a skill file in its folder, or give it a link. It checks a signed skill first and refuses one that someone changed.</p></div>
+    <div class="card"><span class="big">🍽️</span><h3>Says when it is hungry</h3><p>With no AI connected it says so plainly. It says "I don't know" instead of making an answer up.</p></div>
+    <div class="card"><span class="big">🔒</span><h3>Asks first</h3><p>A new program that wants in becomes a card. Nobody gets in until you say yes. Removing it keeps your things.</p></div>
   </div>
 </section>
 
@@ -93,15 +115,15 @@ footer a{color:var(--ink)}
   <h2>Get started</h2>
   <ol class="steps">
     <li>Download the file for your computer above.</li>
-    <li>On a Mac, open the file and drag OpenRappter into Applications. Then open it. The creature appears in the menu bar.</li>
+    <li>On a Mac, open the file and drag OpenRappter into Applications. Then open it. The dinosaur appears in the menu bar.</li>
     <li>On Windows, open the zip, then open openrappter.exe. Windows may say "Windows protected your PC", because the file is not signed yet. Click More info, then Run anyway.</li>
-    <li>Click the creature to see what's on your computer, tidy up, or read the record.</li>
+    <li>Click the dinosaur and choose Sign me in. It thinks with an AI account you may already have.</li>
   </ol>
-  <p class="sub" style="text-align:left">The Brainstem it runs on is open too: <a href="https://github.com/kody-w/rapp-installer">rapp-installer</a>.</p>
+  <p class="sub" style="text-align:left">Want an AI to do the setup? Give it <a href="skill.md">skill.md</a>. It asks you before it downloads anything.</p>
 </section>
 
 <footer>
-  <p>MIT licensed · <a href="https://github.com/kody-w/openrappter">Source on GitHub</a> · <a href="https://github.com/kody-w/openrappter/blob/main/SECURITY.md">Security</a></p>
+  <p>🦖💚 MIT licensed · <a href="https://github.com/kody-w/openrappter">Source on GitHub</a> · <a href="https://github.com/kody-w/openrappter/blob/main/SECURITY.md">Security</a> · Made by KodySI</p>
   <p>Looking for the older versions? The Swift Mac app is <a href="v2.html">here</a> (tag <code>legacy-v2-swift</code>); the first framework is tag <code>legacy-v1</code>. Old install links keep working.</p>
 </footer>
 </div>

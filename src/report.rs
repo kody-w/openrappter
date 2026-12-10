@@ -163,6 +163,55 @@ pub fn build(root: &Path, temp: &Path, leftover_temps: &[PathBuf], home_bound: b
 /// With a time limit: (bytes, finished?).
 type Seen = std::sync::Mutex<std::collections::HashSet<(u64, u64)>>;
 
+/// One pass over many places at once, on a pool of threads that share the work folder by folder (one big place no
+/// longer holds up the rest). Records the size of each place and of its folders two levels down, so the deeper
+/// labels need no second walk. Each file with several names counts once. Returns (sizes by path, finished in time?).
+fn walk_all(places: &[PathBuf], stop: Instant) -> (std::collections::HashMap<PathBuf, u64>, bool) {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    use std::sync::Mutex;
+    struct Job { dir: PathBuf, dev: u64, keys: Vec<PathBuf> }
+    let sizes: Mutex<std::collections::HashMap<PathBuf, u64>> = Default::default();
+    let seen: Seen = Default::default();
+    let queue: Mutex<Vec<Job>> = Default::default();
+    let pending = AtomicUsize::new(0); let late = AtomicBool::new(false);
+    for p in places {
+        let Ok(m) = p.symlink_metadata() else { continue };
+        if m.file_type().is_symlink() { continue; }
+        if !m.is_dir() { *sizes.lock().unwrap().entry(p.clone()).or_default() += taken(&m, p); continue; }
+        pending.fetch_add(1, SeqCst);
+        queue.lock().unwrap().push(Job { dir: p.clone(), dev: device(&m), keys: vec![p.clone()] });
+    }
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 16);
+    std::thread::scope(|s| for _ in 0..threads { s.spawn(|| loop {
+        let job = queue.lock().unwrap().pop();
+        let Some(job) = job else { if pending.load(SeqCst) == 0 { break } std::thread::sleep(Duration::from_millis(2)); continue };
+        if Instant::now() > stop { late.store(true, SeqCst); pending.fetch_sub(1, SeqCst); continue; }
+        let mut sum = 0u64; let mut more = vec![];
+        if let Ok(rd) = std::fs::read_dir(&job.dir) {
+            for e in rd.flatten() {
+                // DirEntry metadata: on Windows it comes with the folder listing, no extra look at each file.
+                let Ok(m) = e.metadata() else { continue };
+                if m.file_type().is_symlink() || device(&m) != job.dev { continue; }
+                let path = e.path();
+                if m.is_dir() {
+                    // On a Mac the person's data volume also shows up inside /System/Volumes (same device number); counted once, under its own places.
+                    if path == Path::new("/System/Volumes") { continue; }
+                    let mut keys = job.keys.clone(); if keys.len() < 3 { keys.push(path.clone()); }
+                    more.push(Job { dir: path, dev: job.dev, keys }); continue;
+                }
+                if let Some(id) = shared_id(&m, &path) { if !seen.lock().map(|mut s| s.insert(id)).unwrap_or(true) { continue; } }
+                let t = taken(&m, &path);
+                if job.keys.len() < 3 { *sizes.lock().unwrap().entry(path).or_default() += t; }   // a file two levels down is its own row too
+                sum += t;
+            }
+        }
+        if sum > 0 { let mut z = sizes.lock().unwrap(); for k in &job.keys { *z.entry(k.clone()).or_default() += sum; } }
+        if !more.is_empty() { pending.fetch_add(more.len(), SeqCst); queue.lock().unwrap().extend(more); }
+        pending.fetch_sub(1, SeqCst);
+    }); });
+    (sizes.into_inner().unwrap(), !late.load(SeqCst))
+}
+
 fn walk_size(p: &Path, stop: Instant, seen: &Seen) -> (u64, bool) {
     let Ok(m) = p.symlink_metadata() else { return (0, true) };
     if !m.is_dir() { return (taken(&m, p), true); }
@@ -299,14 +348,9 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
             places.push(p);
         }
     }
-    let threads = places.len().clamp(1, 32);
-    let chunks: Vec<Vec<PathBuf>> = (0..threads).map(|t| places.iter().skip(t).step_by(threads).cloned().collect()).collect();
-    // One set for the whole drive: a file with several names is counted once, under the first place that finds it.
-    let seen_all: Seen = Default::default(); let seen = &seen_all;
-    let rows: Vec<(PathBuf, u64, bool)> = std::thread::scope(|s| {
-        let hs: Vec<_> = chunks.into_iter().map(|c| s.spawn(move || c.into_iter().map(|p| { let (b, done) = walk_size(&p, stop, seen); (p, b, done) }).collect::<Vec<_>>())).collect();
-        hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-    });
+    let (sizes, done) = walk_all(&places, stop);
+    let size_of = |p: &Path| sizes.get(p).copied().unwrap_or(0);
+    let rows: Vec<(PathBuf, u64, bool)> = places.iter().map(|p| (p.clone(), size_of(p), done)).collect();
     let mut out: Vec<Value> = rows.into_iter().filter(|(_, b, _)| *b >= 1_000_000).map(|(p, b, done)| {
         let (l, why) = label(&p, home);
         json!({"path": p.to_string_lossy(), "bytes": b, "label": l, "reason": why, "complete": done})
@@ -319,7 +363,7 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
         let parent = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
         let mut kids: Vec<Value> = std::fs::read_dir(&p).into_iter().flatten().flatten().filter_map(|e| {
             let q = e.path(); if q.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { return None; }
-            let (b, _) = walk_size(&q, (Instant::now() + Duration::from_secs(20)).min(stop + Duration::from_secs(60)), &Default::default());
+            let b = size_of(&q);
             (b >= 50_000_000).then(|| { let (l, why) = child_label(&parent, &q); json!({"path": q.to_string_lossy(), "bytes": b, "label": l, "reason": why}) })
         }).collect();
         kids.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
@@ -330,7 +374,7 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
             let kn = kp.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
             let mut g: Vec<Value> = std::fs::read_dir(&kp).into_iter().flatten().flatten().filter_map(|e| {
                 let q = e.path(); if q.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { return None; }
-                let (b, _) = walk_size(&q, (Instant::now() + Duration::from_secs(20)).min(stop + Duration::from_secs(60)), &Default::default());
+                let b = size_of(&q);
                 (b >= 50_000_000).then(|| { let (l, why) = child_label(&kn, &q); json!({"path": q.to_string_lossy(), "bytes": b, "label": l, "reason": why}) })
             }).collect();
             g.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
@@ -423,6 +467,19 @@ mod tests {
         let seen: Seen = Default::default(); let stop = Instant::now() + Duration::from_secs(10);
         let (a, _) = walk_size(&t.join("a"), stop, &seen); let (b, _) = walk_size(&t.join("b"), stop, &seen);
         assert!(a >= 1 << 20 && b == 0, "a={a} b={b}");
+        let _ = std::fs::remove_dir_all(&t);
+    }
+    #[test]
+    fn one_pass_sizes_places_and_two_levels_down_counting_shared_files_once() {
+        let t = std::env::temp_dir().join(format!("map-pool-{}", std::process::id())); let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("a/x/deep")).unwrap(); std::fs::create_dir_all(t.join("b")).unwrap();
+        std::fs::write(t.join("a/x/deep/f"), vec![7u8; 1 << 20]).unwrap();
+        std::fs::hard_link(t.join("a/x/deep/f"), t.join("b/f")).unwrap();
+        let (z, done) = walk_all(&[t.join("a"), t.join("b")], Instant::now() + Duration::from_secs(10));
+        assert!(done);
+        let g = |p: &str| z.get(&t.join(p)).copied().unwrap_or(0);
+        assert!(g("a") + g("b") >= 1 << 20 && g("a").min(g("b")) == 0, "the shared file counts once, in one place: {z:?}");
+        assert!(g("a") == g("a/x") && g("a/x") == g("a/x/deep"), "levels below add up: {z:?}");
         let _ = std::fs::remove_dir_all(&t);
     }
 }

@@ -196,7 +196,7 @@ def _rust_offers(limit_seconds):
     if os.environ.get("OPENRAPPTER_TIDY_PYTHON") == "1": return None
     exe = os.environ.get("OPENRAPPTER_BIN") or shutil.which("openrappter")
     if not exe or not os.path.isfile(exe): return None
-    temp = next((p for k, p, w, d in _candidates() if k == "old-temp"), tempfile.gettempdir())
+    temp = next((p for k, p, w, d in _candidates() if k == "old-temp"), os.path.join(_home(), ".no-temp-folder"))   # none: Rust skips it too
     try:
         out = subprocess.run([exe, "--tidy-offers", _home(), temp, str(int(limit_seconds))], capture_output=True, text=True, timeout=limit_seconds + 30)
         r = json.loads(out.stdout.strip().splitlines()[-1])

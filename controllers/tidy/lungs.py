@@ -185,9 +185,18 @@ def _recycle_bins():
         except OSError: pass
     return out
 
+def _home_bin():
+    return os.path.join(_home(), ".Trash") if os.name != "nt" else os.path.join(_home(), "Recycle Bin (this home)")
+
 def to_trash(p):
-    """Moves one item to the Trash so it can be put back. True when it went there."""
+    """Moves one item to the Trash so it can be put back. True when it went there. In a test home on Windows it goes to
+    that home's own bin folder: the real Recycle Bin is machine-wide and never touched from a test home."""
     h = _home()
+    if os.name == "nt" and home_bound():
+        b = _home_bin(); os.makedirs(b, exist_ok=True); dst = os.path.join(b, os.path.basename(p))
+        if os.path.exists(dst): dst += " %d" % int(time.time())
+        try: shutil.move(p, dst); return True
+        except OSError: return False
     if sys.platform == "darwin":
         t = os.path.join(h, ".Trash"); os.makedirs(t, exist_ok=True)
         dst = os.path.join(t, os.path.basename(p))
@@ -313,7 +322,7 @@ def _offer_reply(offers, only=None):
     if only and not pick:
         return {"ok": True, "offers": offers, "line": "I found nothing to clear there right now."}
     if pick:
-        how = ("move them to %s, so you can put them back" % ("the Recycle Bin" if os.name == "nt" else "the Trash")) if pick["what"] in ("caches", "old-installers", "browser-caches", "ai-leftovers") else ("empty it for good" if pick["what"] in ("trash", "recycle") else "clear them for good")
+        how = ("move them to %s, so you can put them back" % (("this home's Trash folder" if home_bound() else "the Recycle Bin (the Windows Trash)") if os.name == "nt" else "the Trash")) if pick["what"] in ("caches", "old-installers", "browser-caches", "ai-leftovers") else ("empty it for good" if pick["what"] in ("trash", "recycle") else "clear them for good")
         rows = ["  %s (%s) %s" % (os.path.basename(it["path"]), size_words(it["bytes"]), it["why"]) for it in (pick.get("items") or [])[:5]]
         if pick.get("fills_most"): rows.append("  %s leaves the most of these. Its settings can stop it at the source." % pick["fills_most"])
         return {"ok": True, "offers": offers, "line": "%s: about %s.\n" % (pick["words"][0].upper() + pick["words"][1:], size_words(pick["bytes"])) +
@@ -382,7 +391,7 @@ def clear(what, yes=""):
     after = shutil.disk_usage(_home()).free
     with open(CHAIN, "a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "what": kind, "items": gone}) + "\n")
-    bin_ = "the Recycle Bin" if os.name == "nt" else "the Trash"
+    bin_ = ("this home's Trash folder" if home_bound() else "the Recycle Bin (the Windows Trash)") if os.name == "nt" else "the Trash"
     if gone == 0 and failed:
         return {"ok": False, "state": "failed", "left": failed, "line": "I could not clear %s. Nothing changed." % offer["words"].split(" (")[0]}
     note = (" %d items were in use or locked, so I left them." % (failed + skipped)) if failed + skipped else ""

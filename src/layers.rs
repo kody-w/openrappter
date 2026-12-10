@@ -67,8 +67,8 @@ pub fn find_python() -> Option<PathBuf> {
     static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
         if let Some(p) = crate::mind::app_kernel_dir().and_then(|d| bundle_python(&d.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })))) { return Some(p); }
-        candidates().into_iter().find(|p| Command::new(p).args(["-B", "-I", "-c"]).arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")   // -B: Apple's Python would leave a cache in the home
-            .stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)).map(PathBuf::from)
+        candidates().into_iter().find(|p| crate::procs::spawn_again(Command::new(p).args(["-B", "-I", "-c"]).arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")   // -B: Apple's Python would leave a cache in the home
+            .stdout(Stdio::null()).stderr(Stdio::null())).and_then(|mut c| c.wait().ok()).map(|s| s.success()).unwrap_or(false)).map(PathBuf::from)
     }).clone()
 }
 
@@ -86,8 +86,8 @@ pub fn py_cmd(python: impl AsRef<std::ffi::OsStr>) -> Command {
 /// Ask one layer about one moment. None when it is not there for that moment, fails, is late, or answers nonsense.
 pub fn ask(layer: &Layer, moment: &str, input: &Value, limit: Duration) -> Option<Value> {
     if !layer.moments.iter().any(|m| m == moment) { return None; }
-    let mut child = crate::procs::own_group(py_cmd(python()).arg(&layer.run).arg(moment).current_dir(&layer.dir))
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut child = crate::procs::spawn_again(crate::procs::own_group(py_cmd(python()).arg(&layer.run).arg(moment).current_dir(&layer.dir))
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
     // Write and read on threads so a layer that never reads, or answers more than a pipe holds, cannot outlast the limit.
     let mut stdin = child.stdin.take()?;
     let body = input.to_string();

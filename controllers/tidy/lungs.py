@@ -456,7 +456,7 @@ def drive_map():
         else: leaves.append(p)
     by = {}
     for p in leaves: by.setdefault(p["label"], []).append(p)
-    def name(p): return p["reason"].capitalize() if p.get("unreadable") else (os.path.basename(p["path"].rstrip("/\\")) or p["path"])
+    def name(p): return (p["reason"][:1].upper() + p["reason"][1:]) if p.get("unreadable") else (os.path.basename(p["path"].rstrip("/\\")) or p["path"])
     def part(label):
         ps = sorted(by.get(label, []), key=lambda p: -p["bytes"]); tot = sum(p["bytes"] for p in ps)
         top = ", ".join("%s %s" % (name(p), size_words(p["bytes"])) for p in ps[:3])

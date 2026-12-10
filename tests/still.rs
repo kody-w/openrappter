@@ -1,14 +1,14 @@
 use openrappter::still::*;
 
 #[test]
-fn with_no_model_it_replays_a_past_answer_or_a_reflex_and_says_so() {
+fn with_no_model_it_never_replays_a_past_answer_but_keeps_its_reflexes() {   // rule 3741: a replay can be made up
     let h = std::env::temp_dir().join(format!("still-{}", std::process::id())); let c = h.join("chats"); std::fs::create_dir_all(&c).unwrap();
     std::fs::write(c.join("openrappter-2026-12-08.json"), serde_json::json!({"turns":[
         {"role":"user","content":"Who wrote the novel Moby Dick?","timestamp":"2026-12-08T10:00:00Z"},
         {"role":"assistant","content":"Herman Melville.","timestamp":"2026-12-08T10:00:00Z"}]}).to_string()).unwrap();
     let now = ("2:14 PM", "Tuesday, December 8");
     let a = answer(&h, "who wrote the novel moby dick", now);
-    assert!(a.contains("when you asked this before") && a.contains("Melville"), "{a}");
+    assert!(!a.contains("when you asked this before") && !a.contains("Melville") && a.starts_with("I can't think right now"), "{a}");
     assert_eq!(answer(&h, "what time is it", now), "It's 2:14 PM.");
     assert_eq!(answer(&h, "what's the date today", now), "Today is Tuesday, December 8.");
     assert!(answer(&h, "write me a poem about rivers", now).starts_with("I can't think right now"));

@@ -445,15 +445,20 @@ def drive_map():
         return {"ok": False, "line": "I could not finish the map. I changed nothing."}
     m["at"] = time.time(); os.makedirs(os.path.dirname(MAP()), exist_ok=True); json.dump(m, open(MAP(), "w", encoding="utf-8"), indent=1)
     # Leaves: a big "not sure" place counts through its labeled children; the rest of it stays "not sure".
-    leaves = []
-    for p in m["places"]:
+    def leaves_of(p):
         kids = p.get("children") or []
-        if kids:
-            moved = [k for k in kids if k["label"] != "not sure, you decide"]
-            leaves += moved
-            rest = p["bytes"] - sum(k["bytes"] for k in moved)
-            if rest > 0: leaves.append(dict(p, bytes=rest))
-        else: leaves.append(p)
+        if not kids: return [p]
+        out, moved = [], 0
+        for k in kids:
+            if k["label"] != "not sure, you decide": out.append(k); moved += k["bytes"]
+            elif k.get("children"):   # one level deeper: its labeled parts move out, the rest stays with it
+                sub = [x for x in leaves_of(k) if x is not k and x.get("path") != k["path"]]
+                for x in sub:
+                    if x["label"] != "not sure, you decide": out.append(x); moved += x["bytes"]
+        rest = p["bytes"] - moved
+        if rest > 0: out.append(dict(p, bytes=rest))
+        return out
+    leaves = [x for p in m["places"] for x in leaves_of(p)]
     by = {}
     for p in leaves: by.setdefault(p["label"], []).append(p)
     def name(p): return (p["reason"][:1].upper() + p["reason"][1:]) if p.get("unreadable") else (os.path.basename(p["path"].rstrip("/\\")) or p["path"])

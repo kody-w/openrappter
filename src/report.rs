@@ -161,10 +161,12 @@ pub fn build(root: &Path, temp: &Path, leftover_temps: &[PathBuf], home_bound: b
 /// Space a folder really takes on this disk (like du -x): allocated blocks, not file lengths (sparse disk images would
 /// count hundreds of gigabytes they do not use), each hard-linked file once, never crossing into another volume.
 /// With a time limit: (bytes, finished?).
-fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
+type Seen = std::sync::Mutex<std::collections::HashSet<(u64, u64)>>;
+
+fn walk_size(p: &Path, stop: Instant, seen: &Seen) -> (u64, bool) {
     let Ok(m) = p.symlink_metadata() else { return (0, true) };
     if !m.is_dir() { return (taken(&m), true); }
-    let dev = device(&m); let mut seen = std::collections::HashSet::new();
+    let dev = device(&m);
     let mut total = 0; let mut stack = vec![p.to_path_buf()];
     while let Some(d) = stack.pop() {
         if Instant::now() > stop { return (total, false); }
@@ -174,7 +176,7 @@ fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
             if m.file_type().is_symlink() || device(&m) != dev { continue; }
             // On a Mac the person's data volume also shows up inside /System/Volumes (same device number); counted once, under its own places.
             if m.is_dir() { if e.path() != Path::new("/System/Volumes") { stack.push(e.path()); } continue; }
-            if let Some(id) = shared_id(&m, &e.path()) { if !seen.insert(id) { continue; } }
+            if let Some(id) = shared_id(&m, &e.path()) { if !seen.lock().map(|mut s| s.insert(id)).unwrap_or(true) { continue; } }
             total += taken(&m);
         }
     }
@@ -194,9 +196,8 @@ fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
 #[cfg(unix)] fn shared_id(m: &std::fs::Metadata, _p: &Path) -> Option<(u64, u64)> { use std::os::unix::fs::MetadataExt; (m.nlink() > 1).then(|| (m.dev(), m.ino())) }
 
 /// Windows: a file that is one of several names for the same data (hard links: the system folders are full of them)
-/// is counted once. The file is opened for its attributes only (never read), and only under the Windows folder.
+/// is counted once across the whole drive. The file is opened for its attributes only (never read).
 #[cfg(windows)] fn shared_id(_m: &std::fs::Metadata, p: &Path) -> Option<(u64, u64)> {
-    if !p.to_string_lossy().to_lowercase().contains("\\windows\\") { return None; }
     use std::os::windows::ffi::OsStrExt;
     #[repr(C)] #[derive(Default)] struct Info { attrs: u32, c: [u32; 2], a: [u32; 2], w: [u32; 2], serial: u32, size_hi: u32, size_lo: u32, links: u32, idx_hi: u32, idx_lo: u32 }
     extern "system" {
@@ -229,6 +230,11 @@ fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
         ("local", "temp") => ("can go", "temp files (I list the old ones in the report)"),
         ("local", "npm-cache") | ("local", "pip") | ("local", "yarn") => ("can go", "a download cache; tools fetch it again"),
         ("local", "packages") | ("local", "programs") | ("local", "microsoft") => ("should stay", "your apps"),
+        ("local", "crashdumps") | ("local", "d3dscache") | ("local", "nvidia") | ("local", "nvidia corporation") => ("can go", "crash reports and graphics caches; Windows makes them again"),
+        ("local", "google") | ("local", "bravesoftware") | ("local", "mozilla") | ("roaming", "mozilla") => ("should stay", "your browser: logins, history and settings (I list its cache in the report)"),
+        ("local", "docker") | ("local", "wsl") => ("should stay", "your Linux and container disks; remove them from inside that tool"),
+        ("local", "ollama") | ("local", "lm-studio") | ("local", "huggingface") => ("not sure, you decide", "AI models you downloaded; you can get them again, but it takes time"),
+        ("local", "unity") | ("local", "epicgameslauncher") | ("local", "steam") => ("not sure, you decide", "games and game tools; keep them if you still play"),
         _ if n == "node_modules" || n == "target" || n == ".venv" || n == "build" || n == "dist" => ("can go", "build output; the project makes it again"),
         _ if p.join(".git").exists() => match crate::space::git_is_safe(p) {
             // A project is the person's, even when its work is on GitHub: never "can go" on its own say-so.
@@ -286,8 +292,10 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
     }
     let threads = places.len().clamp(1, 32);
     let chunks: Vec<Vec<PathBuf>> = (0..threads).map(|t| places.iter().skip(t).step_by(threads).cloned().collect()).collect();
+    // One set for the whole drive: a file with several names is counted once, under the first place that finds it.
+    let seen_all: Seen = Default::default(); let seen = &seen_all;
     let rows: Vec<(PathBuf, u64, bool)> = std::thread::scope(|s| {
-        let hs: Vec<_> = chunks.into_iter().map(|c| s.spawn(move || c.into_iter().map(|p| { let (b, done) = walk_size(&p, stop); (p, b, done) }).collect::<Vec<_>>())).collect();
+        let hs: Vec<_> = chunks.into_iter().map(|c| s.spawn(move || c.into_iter().map(|p| { let (b, done) = walk_size(&p, stop, seen); (p, b, done) }).collect::<Vec<_>>())).collect();
         hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
     let mut out: Vec<Value> = rows.into_iter().filter(|(_, b, _)| *b >= 1_000_000).map(|(p, b, done)| {
@@ -302,10 +310,23 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
         let parent = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
         let mut kids: Vec<Value> = std::fs::read_dir(&p).into_iter().flatten().flatten().filter_map(|e| {
             let q = e.path(); if q.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { return None; }
-            let (b, _) = walk_size(&q, (Instant::now() + Duration::from_secs(20)).min(stop + Duration::from_secs(60)));
+            let (b, _) = walk_size(&q, (Instant::now() + Duration::from_secs(20)).min(stop + Duration::from_secs(60)), &Default::default());
             (b >= 50_000_000).then(|| { let (l, why) = child_label(&parent, &q); json!({"path": q.to_string_lossy(), "bytes": b, "label": l, "reason": why}) })
         }).collect();
         kids.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
+        // One more level inside a big "not sure" child (AppData\Local): each grandchild labeled too.
+        for k in kids.iter_mut() {
+            if k["label"] != json!("not sure, you decide") || k["bytes"].as_u64().unwrap_or(0) < 2_000_000_000 { continue; }
+            let kp = PathBuf::from(k["path"].as_str().unwrap_or(""));
+            let kn = kp.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let mut g: Vec<Value> = std::fs::read_dir(&kp).into_iter().flatten().flatten().filter_map(|e| {
+                let q = e.path(); if q.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { return None; }
+                let (b, _) = walk_size(&q, (Instant::now() + Duration::from_secs(20)).min(stop + Duration::from_secs(60)), &Default::default());
+                (b >= 50_000_000).then(|| { let (l, why) = child_label(&kn, &q); json!({"path": q.to_string_lossy(), "bytes": b, "label": l, "reason": why}) })
+            }).collect();
+            g.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
+            k["children"] = json!(g);
+        }
         row["children"] = json!(kids);
     }
     let mapped: u64 = out.iter().filter_map(|r| r["bytes"].as_u64()).sum();
@@ -322,7 +343,8 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
     let not_sure: u64 = out.iter().map(|r| {
         if r["label"] != json!("not sure, you decide") { return 0; }
         match r["children"].as_array() {
-            Some(k) => r["bytes"].as_u64().unwrap_or(0) - k.iter().filter(|c| c["label"] != json!("not sure, you decide")).filter_map(|c| c["bytes"].as_u64()).sum::<u64>(),
+            Some(k) => r["bytes"].as_u64().unwrap_or(0).saturating_sub(k.iter().map(|c| if c["label"] != json!("not sure, you decide") { c["bytes"].as_u64().unwrap_or(0) }
+                else { c["children"].as_array().map(|g| g.iter().filter(|x| x["label"] != json!("not sure, you decide")).filter_map(|x| x["bytes"].as_u64()).sum::<u64>()).unwrap_or(0) }).sum::<u64>()),
             None => r["bytes"].as_u64().unwrap_or(0),
         }
     }).sum();
@@ -369,4 +391,29 @@ pub fn cli(args: &[String]) -> Option<i32> {
     let temps: Vec<PathBuf> = args[i + 4..].iter().map(PathBuf::from).collect();
     println!("{}", build(Path::new(root), Path::new(temp), &temps, bound == "1", Duration::from_secs(240)));
     Some(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn appdata_local_is_sorted_one_level_deeper() {
+        let p = |n: &str| PathBuf::from("C:/Users/x/AppData/Local").join(n);
+        assert_eq!(child_label("local", &p("CrashDumps")).0, "can go");
+        assert_eq!(child_label("local", &p("Temp")).0, "can go");
+        assert_eq!(child_label("local", &p("Google")).0, "should stay");
+        assert_eq!(child_label("local", &p("Docker")).0, "should stay");
+        assert_eq!(child_label("local", &p("Ollama")).0, "not sure, you decide");
+    }
+    #[test]
+    fn a_file_with_two_names_counts_once_across_places() {
+        let t = std::env::temp_dir().join(format!("map-link-{}", std::process::id())); let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("a")).unwrap(); std::fs::create_dir_all(t.join("b")).unwrap();
+        std::fs::write(t.join("a/f"), vec![7u8; 1 << 20]).unwrap();
+        std::fs::hard_link(t.join("a/f"), t.join("b/f")).unwrap();
+        let seen: Seen = Default::default(); let stop = Instant::now() + Duration::from_secs(10);
+        let (a, _) = walk_size(&t.join("a"), stop, &seen); let (b, _) = walk_size(&t.join("b"), stop, &seen);
+        assert!(a >= 1 << 20 && b == 0, "a={a} b={b}");
+        let _ = std::fs::remove_dir_all(&t);
+    }
 }

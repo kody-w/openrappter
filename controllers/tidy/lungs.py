@@ -444,16 +444,27 @@ def drive_map():
     except Exception:
         return {"ok": False, "line": "I could not finish the map. I changed nothing."}
     m["at"] = time.time(); os.makedirs(os.path.dirname(MAP()), exist_ok=True); json.dump(m, open(MAP(), "w", encoding="utf-8"), indent=1)
+    # Leaves: a big "not sure" place counts through its labeled children; the rest of it stays "not sure".
+    leaves = []
+    for p in m["places"]:
+        kids = p.get("children") or []
+        if kids:
+            moved = [k for k in kids if k["label"] != "not sure, you decide"]
+            leaves += moved
+            rest = p["bytes"] - sum(k["bytes"] for k in moved)
+            if rest > 0: leaves.append(dict(p, bytes=rest))
+        else: leaves.append(p)
     by = {}
-    for p in m["places"]: by.setdefault(p["label"], []).append(p)
+    for p in leaves: by.setdefault(p["label"], []).append(p)
+    def name(p): return p["reason"].capitalize() if p.get("unreadable") else (os.path.basename(p["path"].rstrip("/\\")) or p["path"])
     def part(label):
-        ps = by.get(label, []); tot = sum(p["bytes"] for p in ps)
-        top = ", ".join("%s %s" % (os.path.basename(p["path"].rstrip("/\\")) or p["path"], size_words(p["bytes"])) for p in ps[:3])
+        ps = sorted(by.get(label, []), key=lambda p: -p["bytes"]); tot = sum(p["bytes"] for p in ps)
+        top = ", ".join("%s %s" % (name(p), size_words(p["bytes"])) for p in ps[:3])
         return "%s: %s (%s)." % (label[0].upper() + label[1:], size_words(tot), top) if ps else None
-    rest = max(0, m["used_bytes"] - m["mapped_bytes"])
     lines = ["Your disk holds %s. I can account for %d%% of it." % (size_words(m["used_bytes"]), round(100 * m["covered"]))]
     lines += [x for x in (part("can go"), part("should stay"), part("not sure, you decide")) if x]
-    if rest > 1e9: lines.append("About %s I could not place: the system keeps some space to itself." % size_words(rest))
+    if m.get("unreadable_bytes", 0) > 1e9:
+        lines.append("%s of it is system space I can't look into without your password." % size_words(m["unreadable_bytes"]))
     lines.append("Nothing is gone. Ask me what you can clear, and I list each thing.")
     return {"ok": True, "map": m, "line": "\n".join(lines)}
 

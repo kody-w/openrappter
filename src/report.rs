@@ -174,7 +174,7 @@ fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
             if m.file_type().is_symlink() || device(&m) != dev { continue; }
             // On a Mac the person's data volume also shows up inside /System/Volumes (same device number); counted once, under its own places.
             if m.is_dir() { if e.path() != Path::new("/System/Volumes") { stack.push(e.path()); } continue; }
-            if let Some(id) = shared_id(&m) { if !seen.insert(id) { continue; } }
+            if let Some(id) = shared_id(&m, &e.path()) { if !seen.insert(id) { continue; } }
             total += taken(&m);
         }
     }
@@ -191,8 +191,53 @@ fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
 #[cfg(not(any(unix, windows)))] fn taken(m: &std::fs::Metadata) -> u64 { m.len() }
 #[cfg(unix)] fn device(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.dev() }
 #[cfg(not(unix))] fn device(_m: &std::fs::Metadata) -> u64 { 0 }
-#[cfg(unix)] fn shared_id(m: &std::fs::Metadata) -> Option<(u64, u64)> { use std::os::unix::fs::MetadataExt; (m.nlink() > 1).then(|| (m.dev(), m.ino())) }
-#[cfg(not(unix))] fn shared_id(_m: &std::fs::Metadata) -> Option<(u64, u64)> { None }
+#[cfg(unix)] fn shared_id(m: &std::fs::Metadata, _p: &Path) -> Option<(u64, u64)> { use std::os::unix::fs::MetadataExt; (m.nlink() > 1).then(|| (m.dev(), m.ino())) }
+
+/// Windows: a file that is one of several names for the same data (hard links: the system folders are full of them)
+/// is counted once. The file is opened for its attributes only (never read), and only under the Windows folder.
+#[cfg(windows)] fn shared_id(_m: &std::fs::Metadata, p: &Path) -> Option<(u64, u64)> {
+    if !p.to_string_lossy().to_lowercase().contains("\\windows\\") { return None; }
+    use std::os::windows::ffi::OsStrExt;
+    #[repr(C)] #[derive(Default)] struct Info { attrs: u32, c: [u32; 2], a: [u32; 2], w: [u32; 2], serial: u32, size_hi: u32, size_lo: u32, links: u32, idx_hi: u32, idx_lo: u32 }
+    extern "system" {
+        fn CreateFileW(name: *const u16, access: u32, share: u32, sec: *const u8, disp: u32, flags: u32, tmpl: isize) -> isize;
+        fn GetFileInformationByHandle(h: isize, info: *mut Info) -> i32;
+        fn CloseHandle(h: isize) -> i32;
+    }
+    let w: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let h = CreateFileW(w.as_ptr(), 0x80 /* read attributes */, 7, std::ptr::null(), 3, 0x02000000, 0);
+        if h == -1 { return None; }
+        let mut i = Info::default(); let ok = GetFileInformationByHandle(h, &mut i) != 0; CloseHandle(h);
+        (ok && i.links > 1).then(|| (i.serial as u64, ((i.idx_hi as u64) << 32) | i.idx_lo as u64))
+    }
+}
+#[cfg(not(any(unix, windows)))] fn shared_id(_m: &std::fs::Metadata, _p: &Path) -> Option<(u64, u64)> { None }
+
+/// One level deeper inside a big "not sure" place (Library, AppData, worktrees, render folders): (label, reason).
+fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
+    let n = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match (parent, n.as_str()) {
+        ("library", "caches") => ("can go", "app caches; apps make them again (I list each in the report)"),
+        ("library", "logs") => ("can go", "old app logs"),
+        ("library", "developer") => ("not sure, you decide", "developer tools; I list the old Xcode build files"),
+        ("library", "mail") | ("library", "messages") | ("library", "photos") | ("library", "mobile documents") => ("should stay", "your mail, messages and synced files"),
+        ("library", "application support") | ("library", "containers") | ("library", "group containers") => ("should stay", "what your apps keep; they need it"),
+        ("appdata", "local") => ("not sure, you decide", "app data on this computer; I list its caches and temp files"),
+        ("appdata", "roaming") => ("should stay", "your app settings"),
+        ("appdata", "locallow") => ("should stay", "app settings"),
+        ("local", "temp") => ("can go", "temp files (I list the old ones in the report)"),
+        ("local", "npm-cache") | ("local", "pip") | ("local", "yarn") => ("can go", "a download cache; tools fetch it again"),
+        ("local", "packages") | ("local", "programs") | ("local", "microsoft") => ("should stay", "your apps"),
+        _ if n == "node_modules" || n == "target" || n == ".venv" || n == "build" || n == "dist" => ("can go", "build output; the project makes it again"),
+        _ if p.join(".git").exists() => match crate::space::git_is_safe(p) {
+            Some(true) => ("can go", "a copy whose work is already on GitHub"),
+            Some(false) => ("should stay", "a project with work not yet on GitHub"),
+            None => ("should stay", "a project with your work in it"),
+        },
+        _ => ("not sure, you decide", "a folder I can't sort"),
+    }
+}
 
 /// What a top-level place is, in plain words: (label, reason).
 fn label(path: &Path, home: &Path) -> (&'static str, &'static str) {
@@ -249,10 +294,40 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
         json!({"path": p.to_string_lossy(), "bytes": b, "label": l, "reason": why, "complete": done})
     }).collect();
     out.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
+    // The big "not sure" places, one level deeper: each child labeled can go / should stay / not sure, with a reason.
+    for row in out.iter_mut() {
+        if row["label"] != json!("not sure, you decide") || row["bytes"].as_u64().unwrap_or(0) < 2_000_000_000 { continue; }
+        let p = PathBuf::from(row["path"].as_str().unwrap_or(""));
+        let parent = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let mut kids: Vec<Value> = std::fs::read_dir(&p).into_iter().flatten().flatten().filter_map(|e| {
+            let q = e.path(); if q.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { return None; }
+            let (b, _) = walk_size(&q, (Instant::now() + Duration::from_secs(20)).min(stop + Duration::from_secs(60)));
+            (b >= 50_000_000).then(|| { let (l, why) = child_label(&parent, &q); json!({"path": q.to_string_lossy(), "bytes": b, "label": l, "reason": why}) })
+        }).collect();
+        kids.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
+        row["children"] = json!(kids);
+    }
     let mapped: u64 = out.iter().filter_map(|r| r["bytes"].as_u64()).sum();
     let used = disk_used(home);
-    json!({"places": out, "mapped_bytes": mapped, "used_bytes": used,
-           "covered": if used > 0 { (mapped as f64 / used as f64).min(1.0) } else { 0.0 }})
+    // What could not be read (no password): named plainly with its raw size, never left unexplained.
+    let unreadable = used.saturating_sub(mapped);
+    let mut labeled = mapped;
+    if unreadable > 0 {
+        out.push(json!({"path": "(system space)", "bytes": unreadable, "label": "should stay",
+                        "reason": "system space I can't look into without your password", "unreadable": true}));
+        labeled += unreadable;
+    }
+    // "Not sure" counted after the breakdown: a big place's labeled children move out of it.
+    let not_sure: u64 = out.iter().map(|r| {
+        if r["label"] != json!("not sure, you decide") { return 0; }
+        match r["children"].as_array() {
+            Some(k) => r["bytes"].as_u64().unwrap_or(0) - k.iter().filter(|c| c["label"] != json!("not sure, you decide")).filter_map(|c| c["bytes"].as_u64()).sum::<u64>(),
+            None => r["bytes"].as_u64().unwrap_or(0),
+        }
+    }).sum();
+    json!({"places": out, "mapped_bytes": mapped, "used_bytes": used, "unreadable_bytes": unreadable, "not_sure_bytes": not_sure,
+           "covered_readable": if used > 0 { (mapped as f64 / used as f64).min(1.0) } else { 0.0 },
+           "covered": if used > 0 { (labeled as f64 / used as f64).min(1.0) } else { 0.0 }})
 }
 
 #[cfg(unix)]

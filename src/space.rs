@@ -131,6 +131,8 @@ pub fn kept(root: &Path, p: &Path) -> bool {
 }
 
 /// For a git folder: Some(true) when everything is committed and already upstream, Some(false) when not, None when not git.
+pub fn git_is_safe(p: &Path) -> Option<bool> { git_safe(p) }
+
 fn git_safe(p: &Path) -> Option<bool> {
     if !p.join(".git").exists() { return None; }
     let git = |a: &[&str]| std::process::Command::new("git").arg("-C").arg(p).args(a).output().ok();

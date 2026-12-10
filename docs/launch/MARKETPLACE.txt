@@ -1,0 +1,3 @@
+GitHub Marketplace: not listed. GitHub's docs allow only GitHub Actions and GitHub Apps/OAuth apps that integrate with GitHub.
+OpenRappter is a desktop app, so it cannot be listed. We do not build a fake Action to get in.
+Source: https://docs.github.com/en/apps/github-marketplace/github-marketplace-overview/about-github-marketplace-for-apps

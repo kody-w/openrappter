@@ -1,52 +1,31 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenRappter relaunch kit</title>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenRappter: Product Hunt kit</title>
 <style>
-:root{--bg:#f6f6f7;--card:#fff;--ink:#111;--muted:#666;--accent:#ff7a2f}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121214;--card:#1c1c1f;--ink:#f2f2f2;--muted:#9a9a9a}}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif;padding:24px 16px}
-main{max-width:760px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}p.sub{color:var(--muted);margin:0 0 20px}
-section{background:var(--card);border-radius:14px;padding:16px;margin:0 0 14px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
-h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 8px;display:flex;justify-content:space-between;align-items:center}
-button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer}
-pre{white-space:pre-wrap;margin:0;font:inherit}.n{color:var(--muted);font-size:13px}
-</style></head><body><main>
-<h1>Product Hunt relaunch kit: OpenRappter 1.0</h1>
-<p class="sub">One copy button per field. Paste into the Product Hunt form. Nothing here is posted automatically.</p>
+body{margin:0;background:#0d0f0d;color:#f3f5f2;font:16px/1.55 -apple-system,system-ui,sans-serif}
+.wrap{max-width:820px;margin:0 auto;padding:32px 20px}
+h1{font-size:30px;margin:0 0 6px}h2{font-size:18px;margin:28px 0 8px;color:#7bd389}
+.muted{color:#a3aba1}.box{background:#161a16;border:1px solid #263026;border-radius:12px;padding:14px 16px}
+.gal{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.gal img{width:100%;border-radius:10px;border:1px solid #263026}
+li{margin:0 0 6px}
+</style></head><body><div class="wrap">
+<h1>🦖 Product Hunt kit</h1>
+<p class="muted">Prepared, not posted. Every line is true for v3.6.6. Post from a personal account; never ask for upvotes.</p>
 
-<section><h2>Name <button data-copy="name">Copy</button></h2><pre id="name">OpenRappter</pre></section>
-<section><h2>Tagline (60 max) <button data-copy="tag">Copy</button></h2><pre id="tag">An open home on your computer that does things for you</pre></section>
-<section><h2>Description (260 max) <button data-copy="desc">Copy</button></h2><pre id="desc">OpenRappter is relaunched as one small open program for Windows and Mac. Say a job; it does it and leaves one card with Undo. It can tidy a folder at night and never deletes. Nothing gets in until you say yes. Bring any AI you already use. MIT.</pre></section>
-<section><h2>Topics</h2><pre>Windows · Mac · AI · Productivity · Open Source</pre></section>
-<section><h2>Links</h2><pre>Website: https://kody-w.github.io/openrappter/
-Download: https://github.com/kody-w/openrappter/releases/latest
-Source: https://github.com/kody-w/openrappter</pre></section>
-<section><h2>First comment (maker) <button data-copy="first">Copy</button></h2><pre id="first">Hi Product Hunt. I'm Kody. OpenRappter is back, rebuilt from scratch.
-
-The first versions tried to do everything. This one does a few things well, on your own computer:
-• Do it for me: say one job, it does it, and leaves one card with Open and Undo.
-• Night shift: if you turn it on, it tidies one folder overnight. It never deletes, and Undo puts everything back.
-• Doors: when another program wants something, you get a card. Nothing gets in until you say yes.
-• Skills: drop a file in a folder, or paste a GitHub link.
-
-What's different from before: one small program instead of a framework, Windows and Mac from the same code, and no AI of its own. It works with a Brainstem signed in with your GitHub Copilot account, or with the AI you already use.
-
-Everything it keeps stays on your computer. MIT licensed.
-
-What job would you hand it first?</pre></section>
-<section><h2>Gallery (in this order)</h2><pre>1. A job card on Windows: one sentence in, the result with Open and Undo   (SHOOT on a clean test account; no personal names on screen)
-2. The morning card from the night shift: "Filed 42 things" with Undo          (SHOOT)
-3. A door card: "A program wants to use your notes on this device"            (SHOOT)
-4. Icon
-Thumbnail: the icon (square)</pre>
-<p class="n">Record a 20-second screen clip of one hold-and-talk round for the first gallery slot if time allows. Narration only, no music.</p></section>
-<section><h2>Pre-launch checklist</h2><pre>☐ Old versions tagged: legacy-v1 and legacy-v2-swift; old downloads still open
-☐ Release v3.0.0 exists with the Windows zip and the Mac tar.gz
-☐ README on GitHub shows the relaunch note and where old versions went
-☐ Website still loads at the same address
-☐ Fresh Windows account: download, unpack, openrappter --version, start, one job, Undo
-☐ Fresh Mac: download, unpack, ./openrappter --version, --serve, --say
-☐ Gallery shot on a clean account, no personal names
-☐ Launch at 12:01 am PT on a weekday</pre></section>
-<script>
-document.querySelectorAll('button[data-copy]').forEach(b=>b.addEventListener('click',async()=>{const t=document.getElementById(b.dataset.copy).textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)}catch(e){b.textContent='Select and copy'}}));
-</script></main></body></html>
+<h2>Name</h2><div class="box">OpenRappter</div>
+<h2>Tagline</h2><div class="box">The AI that eats other AIs.</div>
+<h2>Short description</h2><div class="box">You keep one AI. It keeps up. A small dinosaur at the top of your screen finds every AI on your computer, switches off the ones left running for nothing, and keeps a plain record. It asks before it changes anything. Free and open, for Mac and Windows.</div>
+<h2>Links</h2><div class="box">Website: https://kody-w.github.io/openrappter/<br>Mac: https://github.com/kody-w/openrappter/releases/latest/download/OpenRappter-mac.dmg<br>Windows: https://github.com/kody-w/openrappter/releases/latest/download/openrappter-windows-x64.zip</div>
+<h2>Topics</h2><div class="box">Productivity · Mac · Windows · Open Source · Artificial Intelligence</div>
+<h2>Gallery (current menu-bar dinosaur)</h2>
+<div class="gal"><img src="moods.png" alt="The nine moods of the dinosaur"><img src="answer.png" alt="Ask me anything box with an answer"><img src="errand-card.png" alt="A card with one button"></div>
+<p class="muted">Old lizard pictures in this folder are retired. Do not use them.</p>
+<h2>First comment</h2><div class="box">Copy it from <a href="posts.html" style="color:#7bd389">posts.html</a>.</div>
+<h2>Still needed before launch day</h2>
+<ul>
+<li>A 1270×760 cover image and a 240×240 thumbnail from the released app.</li>
+<li>A short screen video of one real ask, from the released app.</li>
+<li>Check the tagline and image limits in the Product Hunt post form (not confirmed from their help pages).</li>
+</ul>
+<p class="muted">KodySI 🦖💚</p>
+</div></body></html>

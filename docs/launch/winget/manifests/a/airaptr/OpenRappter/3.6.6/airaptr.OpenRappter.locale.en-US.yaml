@@ -1,0 +1,14 @@
+PackageIdentifier: airaptr.OpenRappter
+PackageVersion: 3.6.6
+PackageLocale: en-US
+Publisher: RapterBox LLC
+PackageName: OpenRappter
+License: MIT
+LicenseUrl: https://github.com/kody-w/openrappter/blob/main/LICENSE
+PackageUrl: https://kody-w.github.io/openrappter/
+ShortDescription: The AI that eats other AIs. You keep one AI. It keeps up.
+Description: A small dinosaur by the clock. It finds every AI on your computer, switches off the ones left running for nothing, and keeps a plain record. It asks before it changes anything.
+Tags: [ai, assistant, tray]
+ReleaseNotesUrl: https://github.com/kody-w/openrappter/releases/tag/v3.6.6
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

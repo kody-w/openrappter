@@ -1,0 +1,13 @@
+PackageIdentifier: airaptr.OpenRappter
+PackageVersion: 3.6.6
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: openrappter.exe
+    PortableCommandAlias: openrappter
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/kody-w/openrappter/releases/download/v3.6.6/openrappter-windows-x64.zip
+    InstallerSha256: 7E940300822A64BCAB2A4CFE68984D3059BEECDFE971E9D339689F2393F637EF
+ManifestType: installer
+ManifestVersion: 1.12.0

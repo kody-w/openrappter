@@ -35,3 +35,10 @@ fn the_on_device_grail_layer_wraps_and_never_replaces() {
     let out = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).arg(t).env_remove("OPENRAPPTER_ON_DEVICE").output().expect("python");
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn an_inherited_mind_address_never_leaks_into_a_proof_run() {
+    let t = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run_clean_test.py");
+    let out = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).arg(t).output().expect("python");
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}

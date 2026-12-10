@@ -231,7 +231,8 @@ fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
         ("local", "packages") | ("local", "programs") | ("local", "microsoft") => ("should stay", "your apps"),
         _ if n == "node_modules" || n == "target" || n == ".venv" || n == "build" || n == "dist" => ("can go", "build output; the project makes it again"),
         _ if p.join(".git").exists() => match crate::space::git_is_safe(p) {
-            Some(true) => ("can go", "a copy whose work is already on GitHub"),
+            // A project is the person's, even when its work is on GitHub: never "can go" on its own say-so.
+            Some(true) => ("not sure, you decide", "a project whose work is already on GitHub; you can get it back from there"),
             Some(false) => ("should stay", "a project with work not yet on GitHub"),
             None => ("should stay", "a project with your work in it"),
         },

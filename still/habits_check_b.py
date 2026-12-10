@@ -11,7 +11,12 @@ def _run(*a, **k):
     # Windows Store Python sometimes refuses a start under load (error 1920); try again a few times.
     import time
     for n in range(5):
-        try: return subprocess.run(*a, **k)
+        try:
+            p = subprocess.run(*a, **k)
+            err = p.stderr if isinstance(p.stderr, str) else (p.stderr or b"").decode("utf-8", "replace")
+            if os.name == "nt" and p.returncode == 101 and str(err).startswith("Unable to create process") and n < 4:
+                time.sleep(0.3 * (n + 1)); continue
+            return p
         except OSError as x:
             if getattr(x, "winerror", None) != 1920 or n == 4: raise
             time.sleep(0.3 * (n + 1))

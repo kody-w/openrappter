@@ -275,17 +275,20 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
         let book = crate::factbook::FactBook::for_this_mind(home);
         if let Some(said) = crate::factbook::recall(&book, asked) { return Some(said); }   // kept here: no model needed
     }
-    // Live facts (weather, news, prices, scores) need a model that can look them up: never a guess without one.
-    if !cloud_model(home) && ["weather", "forecast", "news", "stock price", "score of", "headlines"].iter().any(|w| l.contains(w)) {
-        return Some("I can't see live information like that from here. A weather or news app has it.".into());
-    }
-    // A plan needs the person's own tasks: with no cloud model, say so instead of inventing a day.
-    if (l.contains("plan my day") || l.contains("plan my week")) && !cloud_model(home) {
-        return Some("I can't see your calendar from here. Tell me your three most important tasks, and I put them in order.".into());
-    }
+
     // With accounts in the pool, every other ask goes through switch: the companion keeps each turn and who answered.
     let pool = home.join("accounts");
     if std::fs::read_dir(&pool).map(|mut d| d.next().is_some()).unwrap_or(false) {
+        // Hard stop for a pool with no cloud model (only the helper on this computer): it made these up when asked.
+        if !cloud_model(home) {
+            if l.contains("plan my day") || l.contains("plan my week") {
+                return Some("I can't see your calendar from here. Tell me your three most important tasks, and I put them in order.".into());
+            }
+            if ["weather", "forecast", "news", "stock price", "score of", "headlines"].iter().any(|w| l.contains(w)) {
+                return Some("I can't see live information like that from here. A weather or news app has it.".into());
+            }
+            if let Some(v) = arithmetic(&l) { return Some(v); }
+        }
         // The plain-words rule rides on every ask to a model: short sentences, active voice.
         let text = format!("{asked}\n\nAnswer in short, plain sentences of under 20 words each, in active voice.");
         let r = run(home, "switch", "ask", &json!({"text": text, "companion": "default"}))?;
@@ -350,4 +353,16 @@ fn today() -> String {
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153; let day = doy - (153 * mp + 2) / 5 + 1; let m = if mp < 10 { mp + 3 } else { mp - 9 };
     format!("{:04}-{:02}-{:02}", yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, day)
+}
+
+/// Simple arithmetic the app does itself (a small helper said 17 x 23 is 251): "what is 17 times 23", "12 + 30".
+pub fn arithmetic(l: &str) -> Option<String> {
+    let t = l.trim().trim_end_matches(['?', '.']).trim_start_matches("what is ").trim_start_matches("what's ").replace(" times ", " * ")
+        .replace(" multiplied by ", " * ").replace(" plus ", " + ").replace(" minus ", " - ").replace(" divided by ", " / ").replace('x', " * ");
+    let p: Vec<&str> = t.split_whitespace().collect();
+    if p.len() != 3 { return None; }
+    let (a, b) = (p[0].parse::<f64>().ok()?, p[2].parse::<f64>().ok()?);
+    let v = match p[1] { "*" => a * b, "+" => a + b, "-" => a - b, "/" if b != 0.0 => a / b, _ => return None };
+    let n = if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{:.4}", v).trim_end_matches('0').to_string() };
+    Some(format!("{} {} {} is {n}.", p[0], match p[1] { "*" => "times", "+" => "plus", "-" => "minus", _ => "divided by" }, p[2]))
 }

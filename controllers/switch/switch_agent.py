@@ -190,6 +190,24 @@ def start_mind(acct, wait=600):
             time.sleep(2)
     return None
 
+def _plain_ok(text):
+    """The plain-words check from the teach controller beside this one, sentence by sentence."""
+    p = os.path.join(HERE, "..", "teach", "ergonomics.py")
+    try:
+        s = importlib.util.spec_from_file_location("switch_erg", p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+    except Exception: return True
+    import re as _re
+    return all(m.check(x)["ok"] for x in _re.split(r"(?<=[.!?])\s+", text) if x.strip())
+
+def _plainer(acct, ans, hist):
+    """A small helper often writes long or passive sentences. Ask it once to say the same thing plainly; keep the plainer one."""
+    if _plain_ok(ans): return ans
+    try:
+        again = ask_account(acct, "Say this again in short sentences, each under 20 words, in active voice. Keep every fact. "
+                                  "Reply with only the new text:\n\n" + ans, [])
+    except Exception: again = None
+    return again if again and _plain_ok(again) else ans
+
 def ask_account(acct, text, history):
     m = _mind_for(acct) or start_mind(acct)
     if not m: return None
@@ -290,6 +308,7 @@ class SwitchAgent(BasicAgent):
                 try: ans = ask_account(a, text, hist)
                 except Exception: ans = None
                 if ans and any(w in ans.lower() for w in OUT_WORDS): trip(a); continue
+                if ans and a["tool"] == "ollama": ans = _plainer(a, ans, hist)
                 if ans and not any(w in ans.lower() for w in OUT_WORDS):
                     moved = bool(first) and a["id"] != first
                     if a["id"] != st.get("account"):

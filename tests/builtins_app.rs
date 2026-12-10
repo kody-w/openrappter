@@ -48,3 +48,10 @@ fn an_open_port_that_is_not_a_mind_is_not_a_model() {
     assert!(!openrappter::builtins::model_connected(&d), "something listening that is not a mind must not count as a model");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn the_app_does_simple_arithmetic_itself() {
+    assert_eq!(openrappter::builtins::arithmetic("what is 17 times 23?").as_deref(), Some("17 times 23 is 391."));
+    assert_eq!(openrappter::builtins::arithmetic("12 + 30").as_deref(), Some("12 plus 30 is 42."));
+    assert!(openrappter::builtins::arithmetic("what is love").is_none());
+}

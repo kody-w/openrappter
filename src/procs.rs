@@ -31,6 +31,22 @@ pub fn spawn_again(cmd: &mut Command) -> Option<std::process::Child> {
 }
 
 /// Run with a limit: Some(output) when it ended in time, None when it was stopped. Stdin is closed.
+/// `output()` that tries again when the Windows Store Python refuses to start under load: the start fails
+/// (error 1920) or the stub starts and cannot start Python (exit 101, "Unable to create process using").
+/// Nothing ran in either case, so running again is safe.
+pub fn output_again(cmd: &mut Command) -> std::io::Result<Output> {
+    let mut n = 0u64;
+    loop {
+        let r = cmd.output();
+        let refused = cfg!(windows) && n < 4 && match &r {
+            Err(e) => e.raw_os_error() == Some(1920),
+            Ok(o) => o.status.code() == Some(101) && o.stdout.is_empty() && o.stderr.starts_with(b"Unable to create process using"),
+        };
+        if !refused { return r; }
+        n += 1; std::thread::sleep(Duration::from_millis(300 * n));
+    }
+}
+
 pub fn run_within(cmd: &mut Command, limit: Duration) -> Option<Output> {
     // The Windows Store Python stub can start and then fail to start the real Python under load
     // (exit 101, "Unable to create process using ..."). Nothing ran, so run it again a few times.

@@ -16,11 +16,28 @@ def _home(): return os.path.expanduser("~")
 def _gb(n): return round(n / 1e9, 1)
 def _short(p): return p.replace(_home(), "~", 1) if p.startswith(_home()) else p
 
+TIGHT_GB, TIGHT_PCT = 15.0, 10.0   # below either, tidy offers to free space on its own
+
+def _usage():
+    d = shutil.disk_usage(_home()); fake = os.environ.get("OPENRAPPTER_FAKE_FREE_GB")   # proofs only
+    free = float(fake) * 1e9 if fake else d.free
+    return free, d.total
+
+def tight():
+    free, total = _usage()
+    return free / 1e9 < TIGHT_GB or (total and 100 * free / total < TIGHT_PCT)
+
 def room():
-    d = shutil.disk_usage(_home()); pct = round(100 * d.free / d.total, 1) if d.total else 0
-    line = "You have %s gigabytes free of %s gigabytes." % (_gb(d.free), _gb(d.total))
-    if pct < 10: line += " Your disk is almost full. I can help you tidy it."
-    return {"ok": True, "free_gb": _gb(d.free), "total_gb": _gb(d.total), "free_pct": pct, "line": line}
+    free, total = _usage(); pct = round(100 * free / total, 1) if total else 0
+    line = "You have %s gigabytes free of %s gigabytes." % (_gb(free), _gb(total))
+    offers = []
+    if tight():
+        line += " Your disk is almost full."
+        t = tidy(limit_seconds=20); offers = t["offers"]
+        if offers:   # the proactive offer: the big safe wins, by kind and size, nothing done without a yes per group
+            groups = ", ".join("%s %s" % (o["short"], size_words(o["bytes"])) for o in offers[:4])
+            line += " I can free about %s: %s. Say yes, and I clear the first one only." % (size_words(sum(o["bytes"] for o in offers)), groups)
+    return {"ok": True, "free_gb": _gb(free), "total_gb": _gb(total), "free_pct": pct, "offers": offers, "line": line}
 
 def size_of(path, stop):
     """Bytes in a folder, read only. Stops at the time limit and says the count is partial."""
@@ -88,14 +105,42 @@ def _what_fills(limit_seconds=60, top=8):
         line = "I found no big folders. You have %s gigabytes free. I cleared nothing." % _gb(shutil.disk_usage(_home()).free)
     return {"ok": True, "biggest": rows, "line": line}
 
+INSTALLERS = (".dmg", ".pkg", ".msi", ".exe", ".iso", ".msix", ".appinstaller")
+SHORT = {"trash": "Trash", "caches": "app caches", "old-temp": "old temp files", "old-installers": "old installers"}
+
 def _candidates():
-    """Things that are safe to clear with a yes: the Trash, the app caches, and old files in the temp folder."""
+    """The only kinds it ever offers, all safe by kind: the Trash, app caches, old temp files, and installers in
+    Downloads nobody opened in 30 days. Never documents, photos, or anything it cannot place in one of these."""
     h = _home(); out = []
+    caches = os.path.join(h, "Library", "Caches") if sys.platform == "darwin" else os.path.join(h, "AppData", "Local", "Temp") if os.name == "nt" else os.path.join(h, ".cache")
     for kind, path, words in (("trash", os.path.join(h, ".Trash"), "the Trash"),
-                              ("caches", os.path.join(h, "Library", "Caches"), "the app caches (apps make these again when they need them)")):
+                              ("caches", caches, "the app caches (apps make these again when they need them)")):
         if os.path.isdir(path): out.append((kind, path, words, 0))
     out.append(("old-temp", tempfile.gettempdir(), "files in the temp folder that nobody changed in 7 days", 7))
+    dl = os.path.join(h, "Downloads")
+    if os.path.isdir(dl): out.append(("old-installers", dl, "installers in Downloads that nobody opened in 30 days", 30))
     return out
+
+def to_trash(p):
+    """Moves one item to the Trash so it can be put back. True when it went there."""
+    h = _home()
+    if sys.platform == "darwin":
+        t = os.path.join(h, ".Trash"); os.makedirs(t, exist_ok=True)
+        dst = os.path.join(t, os.path.basename(p))
+        if os.path.exists(dst): dst += " %d" % int(time.time())
+        try: shutil.move(p, dst); return True
+        except OSError: return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            class OP(ctypes.Structure):
+                _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                            ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL), ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+            op = OP(None, 3, os.path.abspath(p) + "\0", None, 0x0040 | 0x0010 | 0x0004 | 0x0400, False, None, None)   # delete, allow undo, silent, no confirm
+            return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not os.path.exists(p)
+        except Exception: return False
+    return False
 
 def _old_items(path, days):
     cut = time.time() - days * DAY; items = []
@@ -111,13 +156,18 @@ def _old_items(path, days):
 
 def _items(kind, path, days):
     if kind == "old-temp": return _old_items(path, days)
+    if kind == "old-installers":
+        cut = time.time() - days * DAY
+        return [p for p in (os.path.join(path, n) for n in os.listdir(path)) if p.lower().endswith(INSTALLERS) and os.path.isfile(p)
+                and max(os.path.getmtime(p), os.path.getatime(p)) < cut]
     try: return [os.path.join(path, n) for n in os.listdir(path)]
     except OSError: return []
 
 def tidy(limit_seconds=30):
     """Offer, never do: lists what could be cleared and how much room each would free."""
-    offers = []; end = time.time() + limit_seconds
-    for kind, path, words, days in _candidates():
+    offers = []; cands = _candidates()
+    for i, (kind, path, words, days) in enumerate(cands):
+        end = time.time() + limit_seconds / len(cands)   # each kind gets its share: one big folder never hides the rest
         items = _items(kind, path, days); n = 0
         for p in items:
             if time.time() > end: break
@@ -125,7 +175,8 @@ def tidy(limit_seconds=30):
             else:
                 try: n += os.lstat(p).st_size
                 except OSError: pass
-        if n >= 1_000_000: offers.append({"what": kind, "words": words, "gb": _gb(n), "bytes": n, "folder": path})
+        if n >= 1_000_000: offers.append({"what": kind, "words": words, "short": SHORT[kind], "gb": _gb(n), "bytes": n, "folder": path})
+    offers.sort(key=lambda o: -o["bytes"])
     json.dump({"at": time.time(), "offers": offers}, open(OFFERS, "w", encoding="utf-8"), indent=1)
     if not offers:
         return {"ok": True, "offers": [], "line": "I found nothing safe to clear right now."}
@@ -157,8 +208,10 @@ def clear(what, yes=""):
         return {"ok": False, "state": "in_use", "line": "An app is using that place now. I left it alone."}
     before = shutil.disk_usage(_home()).free; gone = 0
     days = next(d for k, p, w, d in _candidates() if k == kind)
+    moved = 0
     for p in _items(kind, path, days):
         try:
+            if kind in ("old-installers", "caches") and to_trash(p): moved += 1; gone += 1; continue   # can be put back
             if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
             else: os.remove(p)
             gone += 1
@@ -167,7 +220,9 @@ def clear(what, yes=""):
     with open(CHAIN, "a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "what": kind, "items": gone}) + "\n")
     return {"ok": True, "cleared": kind, "items": gone, "free_gb": _gb(after),
-            "line": "I cleared %s. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))}
+            "moved_to_trash": moved,
+            "line": ("I moved %s to the Trash, so you can put them back. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))) if moved
+                    else "I cleared %s. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))}
 
 class LungsAgent(BasicAgent):
     def __init__(self):

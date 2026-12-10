@@ -40,13 +40,11 @@ fn a_kept_fact_is_recalled_with_no_model_and_nothing_else_is_guessed() {
 
 #[test]
 fn an_open_port_that_is_not_a_mind_is_not_a_model() {
+    // Tested on the address itself (never by setting a process-wide variable, which raced the other tests).
     use std::io::{Read, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let port = l.local_addr().unwrap().port();
     std::thread::spawn(move || { for s in l.incoming().flatten().take(1) { let mut s = s; let mut b = [0u8; 256]; let _ = s.read(&mut b); let _ = s.write_all(b"hello"); } });
-    let d = std::env::temp_dir().join(format!("or-notmind-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
-    std::env::set_var("OPENRAPPTER_OWN_PORT", port.to_string()); std::env::remove_var("OPENRAPPTER_MIND");
-    assert!(!openrappter::builtins::model_connected(&d), "something listening that is not a mind must not count as a model");
-    let _ = std::fs::remove_dir_all(&d);
+    assert!(!openrappter::builtins::answers_health(&format!("http://127.0.0.1:{port}")), "something listening that is not a mind must not count as a model");
 }
 
 #[test]

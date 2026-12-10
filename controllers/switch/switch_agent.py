@@ -184,7 +184,12 @@ def start_mind(acct, wait=600):
             except ValueError: tok = raw
             env["GITHUB_TOKEN"] = tok
         except OSError: return None
-    os.makedirs(_oh("minds"), exist_ok=True); log = open(_oh("minds", acct["id"].replace("/", "-") + ".log"), "a")
+    os.makedirs(_oh("minds"), exist_ok=True); lp = _oh("minds", acct["id"].replace("/", "-") + ".log")
+    try:   # a mind's log is capped: over 1 megabyte, the older half goes (a good citizen never grows without end)
+        if os.path.getsize(lp) > 1_000_000:
+            keep = open(lp, "rb").read()[-500_000:]; open(lp, "wb").write(keep)
+    except OSError: pass
+    log = open(lp, "a")
     ps1 = os.path.join(k, "run.ps1")
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1] if os.name == "nt" and os.path.isfile(ps1) else ["/bin/sh", os.path.join(k, "run.sh")]
     p = subprocess.Popen(cmd, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=(os.name != "nt"))

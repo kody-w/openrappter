@@ -183,6 +183,7 @@ fn waits(controller: &str, action: &str, args: &Value, r: &Value) -> Option<(&'s
         ("switch", "check", _) if r["ready"].as_bool() == Some(false) && r["fits"].is_string() => Some(("switch", "setup", json!({"yes": "yes", "wait": true}))),
         ("switch", "sign_in", "code") => Some(("switch", "signed_in", json!({}))),
         ("switch", "signed_in", "pending") => Some(("switch", "signed_in", json!({}))),
+        ("tidy", "health", _) => r["room"]["offers"].as_array().and_then(|o| o.first()).map(|o| ("tidy", "clear", json!({"what": o["what"], "yes": "yes"}))),
         ("tidy", "tidy", _) => r["offers"].as_array().and_then(|o| o.first()).map(|o| ("tidy", "clear", json!({"what": o["what"], "yes": "yes"}))),
         _ => None,
     }
@@ -336,7 +337,7 @@ pub fn model_connected(home: &Path) -> bool {
 
 /// A mind is there only if it answers /health like a mind does. An open port alone proves nothing (on one Windows PC
 /// something else listens on port 1).
-fn answers_health(url: &str) -> bool {
+pub fn answers_health(url: &str) -> bool {
     use std::io::{Read, Write};
     let hp = url.trim_start_matches("http://").trim_end_matches('/');
     let Ok(addr) = hp.parse::<std::net::SocketAddr>() else { return false };

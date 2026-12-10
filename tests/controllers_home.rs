@@ -92,3 +92,23 @@ d=json.dumps(a.metadata);assert 'teach' in d and 'builders only' in d\nprint('ro
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+#[test]
+fn every_file_of_the_five_is_carried_by_the_app() {
+    // A file added to a controller but not to the app's seed list never reaches a new install (it happened: budget.py).
+    let skip = ["offers.json", "state.json", "choice.json", "usage_left.json", "fit.json", "craft.jsonl", "guard.json", "notebook.json"];
+    for (name, _, files) in openrappter::seed::BUILT_INS {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("controllers").join(name);
+        let mut on_disk = vec![];
+        let mut stack = vec![dir.clone()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path(); let n = e.file_name().to_string_lossy().to_string();
+                if p.is_dir() { if n != "__pycache__" { stack.push(p); } continue; }
+                if n.ends_with(".pyc") || n.ends_with(".log") || skip.contains(&n.as_str()) { continue; }
+                on_disk.push(p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"));
+            }
+        }
+        for f in on_disk { assert!(files.iter().any(|(r, _)| *r == f), "{name}/{f} is not carried by the app (add it to src/seed.rs)"); }
+    }
+}

@@ -47,14 +47,18 @@ pub const FIND: &[(&str, &[u8])] = &[
     ("tests.json", include_bytes!("../controllers/find/tests.json")),
 ];
 pub const TIDY: &[(&str, &[u8])] = &[
+    ("budget.py", include_bytes!("../controllers/tidy/budget.py")),
     ("chain.jsonl", include_bytes!("../controllers/tidy/chain.jsonl")),
     ("controller.json", include_bytes!("../controllers/tidy/controller.json")),
     ("index.html", include_bytes!("../controllers/tidy/index.html")),
     ("lungs.py", include_bytes!("../controllers/tidy/lungs.py")),
     ("memory_watch.py", include_bytes!("../controllers/tidy/memory_watch.py")),
     ("proof/self-check.json", include_bytes!("../controllers/tidy/proof/self-check.json")),
+    ("test_budget.py", include_bytes!("../controllers/tidy/test_budget.py")),
+    ("test_guard.py", include_bytes!("../controllers/tidy/test_guard.py")),
     ("test_lungs.py", include_bytes!("../controllers/tidy/test_lungs.py")),
     ("test_memory_watch.py", include_bytes!("../controllers/tidy/test_memory_watch.py")),
+    ("test_offers.py", include_bytes!("../controllers/tidy/test_offers.py")),
     ("test_usage_left.py", include_bytes!("../controllers/tidy/test_usage_left.py")),
     ("tests.json", include_bytes!("../controllers/tidy/tests.json")),
     ("tidy_agent.py", include_bytes!("../controllers/tidy/tidy_agent.py")),

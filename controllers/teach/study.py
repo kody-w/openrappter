@@ -265,14 +265,16 @@ def gate(baselines, candidate):
 
 def config(): return _load(home("study.json"), {})
 
-def _judge(binary):
+def _judge(binary, repo=None):
     """One run of the sealed judge through the app. Its hash must match; else no verdict."""
     c = config(); j = c.get("judge")
     if not j or not os.path.isfile(j): return None
     want = c.get("judge_sha256")
     if want and hashlib.sha256(open(j, "rb").read()).hexdigest() != want: return None
     env = dict(os.environ, **c.get("judge_env", {})); env.pop("OPENRAPPTER_MIND", None)
-    p = subprocess.run(["nice", "-n", "15", "python3", j, binary, c.get("signed", "-")], capture_output=True, text=True, timeout=3600, env=env)
+    args = ["nice", "-n", "15", "python3", j, binary, c.get("signed", "-")]
+    if repo and c.get("judge_cargo_test"): args.append(repo)   # check 09: cargo test on the same source the program was built from
+    p = subprocess.run(args, capture_output=True, text=True, timeout=3600, env=env)
     m = re.search(r"\{.*\}", p.stdout, re.S)
     try: r = json.loads(m.group(0)); return {"score": r["score"], "of": r["of"], "checks": r["checks"], "ran": len(r["checks"])}
     except Exception: return None
@@ -346,7 +348,7 @@ def act_one(judge=None, build=None, undo=None, ask=None):
     if not todo: return {"ok": True, "state": "nothing", "line": "Nothing waits to be tried tonight."}
     base = n.setdefault("baselines", [])
     if len(base) < 2:
-        r = judge(config().get("app", "openrappter"))
+        r = judge(config().get("app", "openrappter"), config().get("src"))
         if r is None:
             for x in todo: _fate(n["repo"], x, "parked", "act", "the judge could not run here, so nothing was tried")
             n["decided"] = [dict(x, done=True) for x in n["decided"]]; _save(home("night.json"), n)
@@ -363,7 +365,7 @@ def act_one(judge=None, build=None, undo=None, ask=None):
         binary, t = build(patch)
         if not binary: verdict, why = "rejected", "the native build did not build"; undo(t)
         else:
-            c = judge(binary); g = gate(base, c) if c else {"keep": False, "margin": None, "base": [b["score"] for b in base], "candidate": None, "broke": []}
+            c = judge(binary, os.path.join(t, "src") if t else None); g = gate(base, c) if c else {"keep": False, "margin": None, "base": [b["score"] for b in base], "candidate": None, "broke": []}
             x["gate"] = g
             if g["keep"]: verdict, why = "kept", "the score rose from %s to %s, past the margin of %s" % (max(g["base"]), g["candidate"], g["margin"])
             else:

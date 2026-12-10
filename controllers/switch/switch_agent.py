@@ -273,6 +273,7 @@ class SwitchAgent(BasicAgent):
             c = kw.get("companion") or "default"; p = pool(); st = _comp_state(c)
             want = kw.get("account") or st.get("account")
             p = [a for a in p if askable(a)]
+            spent = bool(p) and all(a["used_up"] or tripped(a) for a in p)   # only then is the free help really used up
             p = [a for a in p if not tripped(a)]
             order = [a for a in p if a["id"] == want and not a["used_up"]] + [a for a in p if a["id"] != want and not a["used_up"]]
             hist = [{"role": t["role"], "content": t["text"]} for t in _turns(c)][-40:]
@@ -280,7 +281,7 @@ class SwitchAgent(BasicAgent):
             for a in order:
                 try: ans = ask_account(a, text, hist)
                 except Exception: ans = None
-                if ans and any(w in ans.lower() for w in OUT_WORDS): trip(a); continue
+                if ans and any(w in ans.lower() for w in OUT_WORDS): trip(a); spent = True; continue
                 if ans and not any(w in ans.lower() for w in OUT_WORDS):
                     moved = bool(want) and a["id"] != want
                     if a["id"] != st.get("account"):
@@ -292,8 +293,8 @@ class SwitchAgent(BasicAgent):
             except Exception: ans = None
             if ans:
                 _keep_turn(c, "assistant", ans, "on-device")
-                return {"ok": True, "answered_by": "on-device", "answer": ans, "line": "Your accounts have no free help left, so the helper on this computer answered. " + ans}
-            return {"ok": False, "answered_by": None, "line": "Your accounts have no free help left, and no helper is on this computer. I can still tell the time and keep notes."}
+                return {"ok": True, "answered_by": "on-device", "answer": ans, "line": ("Your accounts have no free help left" if spent else "I could not reach your accounts just now") + ", so the helper on this computer answered. " + ans}
+            return {"ok": False, "answered_by": None, "line": ("Your accounts have no free help left" if spent else "I could not reach your accounts just now") + ", and no helper is on this computer. I can still tell the time and keep notes."}
         if action == "ask":
             first = chosen(); order = [first] + [x for x in ("on-device",) if x != first]
             used, plan = _usage() if first == "copilot" else (None, "")

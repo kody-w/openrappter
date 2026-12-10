@@ -109,7 +109,7 @@ n = json.load(open(st.home("night.json")))
 for x in n["decided"][:1]: open(os.path.join(st.home("lessons", "beta", x["key"]), "candidate.patch"), "w").write("p")
 scores = iter([{"score": 20, "checks": {"a": True}}, {"score": 20, "checks": {"a": True}}, {"score": 25, "checks": {"a": True}}])
 undone = []
-steps = [st.act_one(judge=lambda b: next(scores), build=lambda p: ("bin", "t"), undo=lambda t: undone.append(t)) for _ in range(6)]
+steps = [st.act_one(judge=lambda b, r=None: next(scores), build=lambda p: ("bin", "t"), undo=lambda t: undone.append(t)) for _ in range(6)]
 fs = [json.loads(l) for l in open(st.home("fates.jsonl"))]
 res["16 act measures twice, keeps a real gain, parks one with no build, and then rests"] = [s["state"] for s in steps[:2]] == ["baseline", "baseline"] \
     and any(f["fate"] == "kept" and f["stage"] == "act" for f in fs) and any(f["fate"] == "parked" and f["stage"] == "act" for f in fs) and steps[-1]["state"] == "nothing"

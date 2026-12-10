@@ -270,8 +270,14 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
         return Some("Say sign me in. I show you a GitHub code, and you type it at github.com/login/device.".into());
     }
     // Remembering, notes and recall stay on this computer, in its own fact book, in every tier (never a helper's guess).
-    if ["remember ", "remember:", "make a note", "note:", "forget ", "what is my ", "what's my ", "whats my ", "who is my ", "where is my "].iter().any(|p| l.trim_start().starts_with(p)) {
-        return None;
+    if ["remember ", "remember:", "make a note", "note:", "forget "].iter().any(|p| l.trim_start().starts_with(p)) { return None; }
+    if ["what is my ", "what's my ", "whats my ", "who is my ", "where is my "].iter().any(|p| l.trim_start().starts_with(p)) {
+        let book = crate::factbook::FactBook::for_this_mind(home);
+        if let Some(said) = crate::factbook::recall(&book, asked) { return Some(said); }   // kept here: no model needed
+    }
+    // Live facts (weather, news, prices, scores) need a model that can look them up: never a guess without one.
+    if !cloud_model(home) && ["weather", "forecast", "news", "stock price", "score of", "headlines"].iter().any(|w| l.contains(w)) {
+        return Some("I can't see live information like that from here. A weather or news app has it.".into());
     }
     // A plan needs the person's own tasks: with no cloud model, say so instead of inventing a day.
     if (l.contains("plan my day") || l.contains("plan my week")) && !cloud_model(home) {
@@ -280,7 +286,9 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
     // With accounts in the pool, every other ask goes through switch: the companion keeps each turn and who answered.
     let pool = home.join("accounts");
     if std::fs::read_dir(&pool).map(|mut d| d.next().is_some()).unwrap_or(false) {
-        let r = run(home, "switch", "ask", &json!({"text": asked, "companion": "default"}))?;
+        // The plain-words rule rides on every ask to a model: short sentences, active voice.
+        let text = format!("{asked}\n\nAnswer in short, plain sentences of under 20 words each, in active voice.");
+        let r = run(home, "switch", "ask", &json!({"text": text, "companion": "default"}))?;
         return Some(words("switch", "ask", &r));
     }
     None
@@ -319,10 +327,21 @@ pub fn model_connected(home: &Path) -> bool {
     }
     let mut urls = vec![crate::mind::own_mind_url()];
     if let Ok(m) = std::env::var("OPENRAPPTER_MIND") { if !m.is_empty() { urls.push(m); } }
-    urls.iter().any(|u| {
-        let hp = u.trim_start_matches("http://").trim_end_matches('/');
-        hp.parse::<std::net::SocketAddr>().ok().map(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(300)).is_ok()).unwrap_or(false)
-    })
+    urls.iter().any(|u| answers_health(u))
+}
+
+/// A mind is there only if it answers /health like a mind does. An open port alone proves nothing (on one Windows PC
+/// something else listens on port 1).
+fn answers_health(url: &str) -> bool {
+    use std::io::{Read, Write};
+    let hp = url.trim_start_matches("http://").trim_end_matches('/');
+    let Ok(addr) = hp.parse::<std::net::SocketAddr>() else { return false };
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)) else { return false };
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
+    if s.write_all(format!("GET /health HTTP/1.0\r\nHost: {hp}\r\n\r\n").as_bytes()).is_err() { return false; }
+    let mut buf = Vec::new(); let _ = s.take(64 * 1024).read_to_end(&mut buf);
+    let t = String::from_utf8_lossy(&buf);
+    t.starts_with("HTTP/1.") && t.contains(" 200") && t.contains("\"status\"")
 }
 
 fn today() -> String {

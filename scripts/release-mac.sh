@@ -25,4 +25,8 @@ if [ -n "${PRIVATE_REPOS:-}" ]; then
 fi
 gh release upload "v$V" -R "$R" "$DMG" --clobber
 mkdir -p "$W/back"; gh release download "v$V" -R "$R" -p "OpenRappter-$V.dmg" -D "$W/back"
-cmp -s "$DMG" "$W/back/OpenRappter-$V.dmg" && echo "Released and checked: https://github.com/$R/releases/tag/v$V"
+cmp -s "$DMG" "$W/back/OpenRappter-$V.dmg" || { echo "The uploaded .dmg differs from the one built here." >&2; exit 1; }
+# The same file under a name that never changes, so the site's Mac button always gets the newest notarized app.
+cp "$DMG" "$W/dist/OpenRappter-mac.dmg"; gh release upload "v$V" -R "$R" "$W/dist/OpenRappter-mac.dmg" --clobber
+gh release download "v$V" -R "$R" -p "OpenRappter-mac.dmg" -D "$W/back" --clobber
+cmp -s "$DMG" "$W/back/OpenRappter-mac.dmg" && echo "Released and checked: https://github.com/$R/releases/tag/v$V"

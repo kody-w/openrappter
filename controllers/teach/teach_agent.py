@@ -389,7 +389,8 @@ class TeachAgent(BasicAgent):
         if action == "check": return dict(part("ergonomics").check(text), line="")
         if action in ("study", "study_next"):
             st = part("study"); m = _mind()
-            return st.study(name if action == "study" else "", mind=st.mind_lessons(m) if m else None)
+            mind = st.mind_lessons(m) if m else (st.mind_lessons(None, via=st._ask_app) if st.config().get("builder") else None)
+            return st.study(name if action == "study" else "", mind=mind)
         if action == "study_act": return part("study").act_one()
         if action == "studied": return part("study").studied()
         if action in own_actions():

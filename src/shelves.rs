@@ -1,0 +1,275 @@
+//! Ability shelves (rule 3897). The Brainstem loads only the top level of its `agents/` folder on every chat, so a
+//! folder inside `agents/` is a shelf: nothing on it is loaded. OpenRappter keeps the top level to what is in use:
+//! before an ask it brings the agent files that ask needs down from their shelves, and it shelves what has gone
+//! unused for 30 days. The kernel is never changed.
+//!
+//! Safety, by construction:
+//! - A file only ever moves by rename, and only to a place where nothing is (never overwrites, never deletes).
+//! - Two loaded files never share an agent name (the kernel would quarantine the second).
+//! - Every batch of moves is written to a journal first; `undo` puts the last batch back exactly.
+//! - Folders a person made are respected: OpenRappter never renames, empties or reorders them.
+//! - The kernel's own files and OpenRappter's own hands always stay loaded.
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Always loaded: the kernel's own and OpenRappter's own hands.
+pub const CORE: [&str; 5] = ["basic_agent.py", "context_memory_agent.py", "manage_memory_agent.py", "shelf_agent.py", "controller_shelf_agent.py"];
+/// How many abilities may be loaded at once, beyond the core (see `docs/shelves.md` for why this number).
+pub const CAP: usize = 12;
+/// Unused this many days: back on the shelf.
+pub const IDLE_DAYS: u64 = 30;
+/// Where OpenRappter shelves what nobody used lately (a plain name a person can read; they may rename it).
+pub const RESTING: &str = "Not used lately";
+
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+
+/// The agent name the kernel registers for a file: its metadata "name", else the file name without `_agent.py`.
+pub fn agent_name(p: &Path) -> String {
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let re_name = text.find("\"name\"").and_then(|i| {
+        let rest = &text[i + 6..]; let q = rest.find('"')?; let rest = &rest[q + 1..]; let e = rest.find('"')?; Some(rest[..e].to_string())
+    });
+    re_name.filter(|n| !n.is_empty()).unwrap_or_else(|| p.file_name().map(|f| f.to_string_lossy().trim_end_matches("_agent.py").to_string()).unwrap_or_default())
+}
+
+/// One ability: its file, the shelf it lives on (None = loaded), and its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ability { pub file: String, pub shelf: Option<String>, pub name: String }
+
+fn is_agent(p: &Path) -> bool { p.is_file() && p.file_name().map(|f| f.to_string_lossy().ends_with("_agent.py")).unwrap_or(false) }
+fn is_shelf(p: &Path) -> bool {
+    p.is_dir() && p.file_name().map(|f| { let f = f.to_string_lossy(); !f.starts_with('.') && !f.starts_with("__") }).unwrap_or(false)
+}
+
+/// Every ability in `agents/`: loaded ones at the top, shelved ones one folder down.
+pub fn list(agents: &Path) -> Vec<Ability> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(agents).into_iter().flatten().flatten() {
+        let p = e.path();
+        if is_agent(&p) { out.push(Ability { file: fname(&p), shelf: None, name: agent_name(&p) }); }
+        else if is_shelf(&p) {
+            for f in std::fs::read_dir(&p).into_iter().flatten().flatten() {
+                if is_agent(&f.path()) { out.push(Ability { file: fname(&f.path()), shelf: Some(fname(&p)), name: agent_name(&f.path()) }); }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.file.cmp(&b.file).then(a.shelf.cmp(&b.shelf)));
+    out
+}
+fn fname(p: &Path) -> String { p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default() }
+
+/// The index OpenRappter keeps: last use and count per file name.
+fn index_path(home: &Path) -> PathBuf { home.join("shelves.json") }
+fn journal_path(home: &Path) -> PathBuf { home.join("shelves-undo.json") }
+fn read(p: &Path) -> Value { std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({})) }
+fn write(p: &Path, v: &Value) { if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); } let _ = std::fs::write(p, v.to_string()); }
+
+/// Note that these files were used now.
+pub fn used(home: &Path, files: &[String]) {
+    let mut ix = read(&index_path(home));
+    for f in files {
+        let e = &mut ix[f]; let n = e["uses"].as_u64().unwrap_or(0) + 1;
+        *e = json!({"last": now(), "uses": n});
+    }
+    write(&index_path(home), &ix);
+}
+
+/// One move: a file from one folder to another inside `agents/` ("" = the top level).
+#[derive(Debug, Clone)]
+struct Move { file: String, from: String, to: String }
+
+fn path_of(agents: &Path, folder: &str, file: &str) -> PathBuf { if folder.is_empty() { agents.join(file) } else { agents.join(folder).join(file) } }
+
+/// Do a batch of moves, safely: each only when its destination is free, and never two loaded files with one name.
+/// The batch done is written to the journal, so `undo` can put it back. Returns how many moved.
+fn apply(home: &Path, agents: &Path, moves: Vec<Move>) -> usize {
+    let mut loaded: BTreeMap<String, String> = list(agents).into_iter().filter(|a| a.shelf.is_none()).map(|a| (a.name, a.file)).collect();
+    let mut done = vec![];
+    for m in moves {
+        let (src, dst) = (path_of(agents, &m.from, &m.file), path_of(agents, &m.to, &m.file));
+        if !src.is_file() || dst.exists() { continue; }
+        if m.to.is_empty() {   // loading: never a second file with a name already loaded
+            let n = agent_name(&src);
+            if loaded.contains_key(&n) { continue; }
+            loaded.insert(n, m.file.clone());
+        } else if let Some(d) = dst.parent() { if std::fs::create_dir_all(d).is_err() { continue; } }
+        if std::fs::rename(&src, &dst).is_ok() {
+            if m.from.is_empty() { loaded.retain(|_, f| f != &m.file); }
+            done.push(json!({"file": m.file, "from": m.from, "to": m.to}));
+        }
+    }
+    if !done.is_empty() { write(&journal_path(home), &json!({"at": now(), "moves": done})); }
+    done.len()
+}
+
+/// Undo the last batch of moves exactly (in reverse). Returns how many went back.
+pub fn undo(home: &Path, agents: &Path) -> usize {
+    let j = read(&journal_path(home));
+    let Some(moves) = j["moves"].as_array() else { return 0 };
+    let mut n = 0;
+    for m in moves.iter().rev() {
+        let (f, from, to) = (m["file"].as_str().unwrap_or(""), m["from"].as_str().unwrap_or(""), m["to"].as_str().unwrap_or(""));
+        let (src, dst) = (path_of(agents, to, f), path_of(agents, from, f));
+        if src.is_file() && !dst.exists() {
+            if let Some(d) = dst.parent() { let _ = std::fs::create_dir_all(d); }
+            if std::fs::rename(&src, &dst).is_ok() { n += 1; }
+        }
+    }
+    let _ = std::fs::remove_file(journal_path(home));
+    n
+}
+
+/// Tidy the nest: abilities unused for 30 days (or never used and older than 30 days) go to the resting shelf; if
+/// more than the cap are loaded, the least used go too. Core files and anything a person shelved stay where they are.
+pub fn organize(home: &Path, agents: &Path) -> usize {
+    let ix = read(&index_path(home)); let t = now();
+    let mut loaded: Vec<(String, u64, u64)> = list(agents).into_iter().filter(|a| a.shelf.is_none() && !CORE.contains(&a.file.as_str())).map(|a| {
+        let last = ix[&a.file]["last"].as_u64().unwrap_or_else(|| modified(&agents.join(&a.file)));
+        let uses = ix[&a.file]["uses"].as_u64().unwrap_or(0);
+        (a.file, last, uses)
+    }).collect();
+    let mut moves = vec![];
+    loaded.retain(|(f, last, _)| {
+        let idle = t.saturating_sub(*last) > IDLE_DAYS * 86_400;
+        if idle { moves.push(Move { file: f.clone(), from: String::new(), to: RESTING.into() }); }
+        !idle
+    });
+    if loaded.len() > CAP {
+        loaded.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)));   // most used, then most recent, stay
+        for (f, _, _) in loaded.drain(CAP..) { moves.push(Move { file: f, from: String::new(), to: RESTING.into() }); }
+    }
+    apply(home, agents, moves)
+}
+fn modified(p: &Path) -> u64 {
+    p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The words of an ability: its file name and what its file says it does, lowercased.
+fn words_of(p: &Path) -> String {
+    let t = std::fs::read_to_string(p).unwrap_or_default().to_lowercase();
+    let d = t.find("\"description\"").map(|i| t[i..].chars().take(400).collect::<String>()).unwrap_or_default();
+    format!("{} {}", fname(p).replace('_', " "), d)
+}
+
+/// Bring down from their shelves the abilities this ask needs (up to `room`), best match first. A word counts when
+/// it has 4 or more letters and appears in the ability's name or description. Returns the files brought down.
+pub fn bring_for(home: &Path, agents: &Path, ask: &str, room: usize) -> Vec<String> {
+    let words: Vec<String> = ask.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4).map(String::from).collect();
+    if words.is_empty() { return vec![]; }
+    let mut scored: Vec<(usize, Ability)> = list(agents).into_iter().filter_map(|a| {
+        let shelf = a.shelf.clone()?;
+        let text = words_of(&path_of(agents, &shelf, &a.file));
+        let s = words.iter().filter(|w| text.contains(w.as_str())).count();
+        (s > 0).then_some((s, a))
+    }).collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.file.cmp(&b.1.file)));
+    let moves: Vec<Move> = scored.into_iter().take(room).map(|(_, a)| Move { from: a.shelf.unwrap_or_default(), to: String::new(), file: a.file }).collect();
+    let files: Vec<String> = moves.iter().map(|m| m.file.clone()).collect();
+    let n = apply(home, agents, moves);
+    if n > 0 { used(home, &files); }
+    files.into_iter().filter(|f| agents.join(f).is_file()).collect()
+}
+
+/// The creature's own Brainstem's agents folder under an OpenRappter home.
+pub fn agents_dir(home: &Path) -> PathBuf { home.join("kernel").join("src").join("rapp_brainstem").join("agents") }
+
+/// Before an ask goes to the mind: tidy the nest at most once a day, then bring down what this ask needs, within
+/// the cap. Quiet and quick; any trouble leaves the folder as it was.
+pub fn before_ask(home: &Path, ask: &str) -> Vec<String> {
+    let agents = agents_dir(home);
+    if !agents.is_dir() { return vec![]; }
+    let mut ix = read(&index_path(home));
+    if now().saturating_sub(ix["_organized"].as_u64().unwrap_or(0)) > 86_400 {
+        organize(home, &agents);
+        ix = read(&index_path(home)); ix["_organized"] = json!(now()); write(&index_path(home), &ix);
+    }
+    let loaded = list(&agents).iter().filter(|a| a.shelf.is_none() && !CORE.contains(&a.file.as_str())).count();
+    bring_for(home, &agents, ask, CAP.saturating_sub(loaded).max(2))
+}
+
+/// The plain line Find shows: "I have 43 abilities: 6 ready, 37 on the shelf."
+pub fn line(agents: &Path) -> String {
+    let all = list(agents); let ready = all.iter().filter(|a| a.shelf.is_none()).count();
+    format!("I have {} abilities: {} ready, {} on the shelf.", all.len(), ready, all.len() - ready)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn nest(tag: &str) -> (PathBuf, PathBuf) {
+        let t = std::env::temp_dir().join(format!("shelves-{tag}-{}-{}", std::process::id(), now()));
+        let _ = std::fs::remove_dir_all(&t); let a = t.join("agents"); std::fs::create_dir_all(&a).unwrap(); (t, a)
+    }
+    fn agent(dir: &Path, file: &str, name: &str, desc: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join(file), format!("class A:\n    metadata = {{\"name\": \"{name}\", \"description\": \"{desc}\"}}\n")).unwrap();
+    }
+    fn fingerprint(a: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut v = vec![];
+        for x in list(a) { let p = path_of(a, x.shelf.as_deref().unwrap_or(""), &x.file); v.push((x.file.clone(), std::fs::read(p).unwrap())); }
+        v.sort(); v
+    }
+
+    #[test]
+    fn a_shelved_ability_comes_down_for_an_ask_that_needs_it() {
+        let (h, a) = nest("need");
+        agent(&a.join("Money"), "receipts_agent.py", "Receipts", "Adds up receipts from a folder");
+        agent(&a.join("Money"), "budget_agent.py", "Budget", "Plans a monthly budget");
+        assert_eq!(bring_for(&h, &a, "Sum my receipts for Friday", 4), vec!["receipts_agent.py".to_string()]);
+        assert!(a.join("receipts_agent.py").is_file() && !a.join("Money/receipts_agent.py").exists());
+        assert_eq!(line(&a), "I have 2 abilities: 1 ready, 1 on the shelf.");
+    }
+
+    #[test]
+    fn two_loaded_files_never_share_an_agent_name() {
+        let (h, a) = nest("dup");
+        agent(&a, "receipts_agent.py", "Receipts", "Adds up receipts");
+        agent(&a.join("Old"), "receipts2_agent.py", "Receipts", "Adds up receipts, older copy");
+        assert!(bring_for(&h, &a, "add up receipts", 4).iter().all(|f| f != "receipts2_agent.py"));
+        assert!(a.join("Old/receipts2_agent.py").is_file(), "the second one stays on its shelf");
+    }
+
+    #[test]
+    fn nothing_is_lost_after_twenty_reorganizings_and_undo_restores_the_exact_layout() {
+        let (h, a) = nest("twenty");
+        for i in 0..20 { agent(&a, &format!("tool{i:02}_agent.py"), &format!("Tool{i}"), &format!("does job number {i} with files")); }
+        agent(&a.join("John projects"), "site_agent.py", "Site", "Builds a web site");
+        let before = fingerprint(&a);
+        let layout = list(&a);
+        assert!(organize(&h, &a) > 0, "over the cap: the least used go to rest");
+        assert!(list(&a).iter().filter(|x| x.shelf.is_none()).count() <= CAP);
+        assert_eq!(undo(&h, &a), 20 - CAP);
+        assert_eq!(list(&a), layout, "undo puts back the exact layout");
+        for i in 0..20 {
+            organize(&h, &a);
+            bring_for(&h, &a, &format!("please do job number {i} with files"), 3);
+        }
+        assert_eq!(fingerprint(&a), before, "same files, same bytes, after twenty reorganizings");
+    }
+
+    #[test]
+    fn a_folder_a_person_made_is_left_alone_and_core_files_stay_loaded() {
+        let (h, a) = nest("hand");
+        agent(&a.join("John projects"), "site_agent.py", "Site", "Builds a web site");
+        agent(&a, "basic_agent.py", "Basic", "the base");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(90 * 86_400);
+        agent(&a, "stale_agent.py", "Stale", "nobody uses this");
+        let f = std::fs::File::options().write(true).open(a.join("stale_agent.py")).unwrap(); f.set_modified(old).unwrap(); drop(f);
+        let f = std::fs::File::options().write(true).open(a.join("basic_agent.py")).unwrap(); f.set_modified(old).unwrap(); drop(f);
+        organize(&h, &a);
+        assert!(a.join("John projects/site_agent.py").is_file(), "the person's folder is untouched");
+        assert!(a.join("basic_agent.py").is_file(), "core stays loaded");
+        assert!(a.join(RESTING).join("stale_agent.py").is_file(), "unused for 30 days: shelved");
+    }
+
+    #[test]
+    fn a_move_never_overwrites() {
+        let (h, a) = nest("over");
+        agent(&a.join("Money"), "receipts_agent.py", "Receipts", "Adds up receipts");
+        std::fs::write(a.join("receipts_agent.py"), "# the person's own edit\n").unwrap();
+        bring_for(&h, &a, "add up receipts", 4);
+        assert_eq!(std::fs::read_to_string(a.join("receipts_agent.py")).unwrap(), "# the person's own edit\n");
+        assert!(a.join("Money/receipts_agent.py").is_file());
+    }
+}

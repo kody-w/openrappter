@@ -274,6 +274,15 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
     }
     let l = asked.to_lowercase();
     if l.contains("uninstall") { return Some(uninstall(home, false)); }
+    // Ability shelves: how many it has, and one step back.
+    if l.contains("abilities") && !l.contains("undo") {
+        let a = crate::shelves::agents_dir(home);
+        return Some(if a.is_dir() { crate::shelves::line(&a) } else { "I have no abilities yet. Sign me in, and I set up my own.".into() });
+    }
+    if l.contains("undo") && (l.contains("shelves") || l.contains("shelf")) {
+        let n = crate::shelves::undo(home, &crate::shelves::agents_dir(home));
+        return Some(if n == 0 { "There is nothing on the shelves to put back.".into() } else { format!("I put {n} abilities back where they were.") });
+    }
     if l.contains("how many") && (l.contains("offer") || l.contains("suggest")) || l.contains("what did you offer") { return Some(fates_line(home)); }
     if (l.starts_with("set ") || l.starts_with("limit ")) && l.chars().any(|c| c.is_ascii_digit()) { if let Some(s) = set_cap(home, asked) { return Some(s); } }
     if let Some((c, a, args)) = route(asked) {

@@ -14,7 +14,7 @@ def part(name):
     s = importlib.util.spec_from_file_location("tidy_" + name, os.path.join(HERE, name + ".py"))
     m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 
-ACTIONS = {"report": ("lungs", "report"), "choose": ("lungs", "choose"), "clear_items": ("lungs", "clear_items"), "keep_item": ("lungs", "keep_item"), "keep": ("lungs", "keep"), "room": ("lungs", "room"), "what_fills": ("lungs", "what_fills"), "tidy": ("lungs", "tidy"), "clear": ("lungs", "clear"),
+ACTIONS = {"map": ("lungs", "map"), "report": ("lungs", "report"), "choose": ("lungs", "choose"), "clear_items": ("lungs", "clear_items"), "keep_item": ("lungs", "keep_item"), "keep": ("lungs", "keep"), "room": ("lungs", "room"), "what_fills": ("lungs", "what_fills"), "tidy": ("lungs", "tidy"), "clear": ("lungs", "clear"),
            "slow": ("memory_watch", "slow"), "frozen": ("memory_watch", "frozen"), "carry_on": ("memory_watch", "carry_on"),
            "stop": ("memory_watch", "stop")}
 

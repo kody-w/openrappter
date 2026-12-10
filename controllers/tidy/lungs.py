@@ -432,6 +432,31 @@ def report(show=15):
             "\nNothing is gone yet. Say clear and the numbers, like clear 1, 3. Say keep and a number, and I never offer it again.")
     return {"ok": True, "report": r, "line": line}
 
+MAP = lambda: os.path.join(os.path.expanduser("~"), ".openrappter", "tidy-map.json")
+
+def drive_map():
+    """The whole drive, accounted for (rule 3809): each place with its size and a plain label. Names and sizes only."""
+    exe = os.environ.get("OPENRAPPTER_BIN") or shutil.which("openrappter")
+    if not exe or not os.path.isfile(exe): return {"ok": False, "line": "I can't look right now. Ask me again in a minute."}
+    try:
+        out = subprocess.run([exe, "--tidy-map", os.environ.get("OPENRAPPTER_TIDY_ROOT") or _real_home() or _home()], capture_output=True, text=True, timeout=1200)
+        m = json.loads(out.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {"ok": False, "line": "I could not finish the map. I changed nothing."}
+    m["at"] = time.time(); os.makedirs(os.path.dirname(MAP()), exist_ok=True); json.dump(m, open(MAP(), "w", encoding="utf-8"), indent=1)
+    by = {}
+    for p in m["places"]: by.setdefault(p["label"], []).append(p)
+    def part(label):
+        ps = by.get(label, []); tot = sum(p["bytes"] for p in ps)
+        top = ", ".join("%s %s" % (os.path.basename(p["path"].rstrip("/\\")) or p["path"], size_words(p["bytes"])) for p in ps[:3])
+        return "%s: %s (%s)." % (label[0].upper() + label[1:], size_words(tot), top) if ps else None
+    rest = max(0, m["used_bytes"] - m["mapped_bytes"])
+    lines = ["Your disk holds %s. I can account for %d%% of it." % (size_words(m["used_bytes"]), round(100 * m["covered"]))]
+    lines += [x for x in (part("can go"), part("should stay"), part("not sure, you decide")) if x]
+    if rest > 1e9: lines.append("About %s I could not place: the system keeps some space to itself." % size_words(rest))
+    lines.append("Nothing is gone. Ask me what you can clear, and I list each thing.")
+    return {"ok": True, "map": m, "line": "\n".join(lines)}
+
 def _chosen(nums):
     try: r = json.load(open(REPORT(), encoding="utf-8"))
     except (OSError, ValueError): return None, []
@@ -495,6 +520,7 @@ class LungsAgent(BasicAgent):
         if action == "tidy": return tidy(int(kw.get("limit_seconds") or 30), kw.get("only"))
         if action == "keep": return keep(kw.get("path") or kw.get("text") or "")
         if action == "report": return report()
+        if action == "map": return drive_map()
         if action == "choose": return choose(kw.get("nums") or [])
         if action == "clear_items": return clear_items(kw.get("nums") or [], yes)
         if action == "keep_item": return keep_item(kw.get("n"))

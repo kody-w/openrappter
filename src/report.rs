@@ -155,6 +155,114 @@ pub fn build(root: &Path, temp: &Path, leftover_temps: &[PathBuf], home_bound: b
            "complete": Instant::now() <= stop, "held_back_leftovers": lo["held_back"], "fills_most": lo["fills_most"]})
 }
 
+// ---- The whole-drive map (rule 3809): every top-level space user accounted for, each labeled in plain words.
+// Metadata only. "should stay" is never offered; "can go" comes only from the checked candidates above.
+
+/// Bytes under a folder on the same disk, walked in parallel by child folder, with a time limit. (bytes, finished?)
+fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
+    let Ok(m) = p.symlink_metadata() else { return (0, true) };
+    if !m.is_dir() { return (m.len(), true); }
+    let mut total = 0; let mut stack = vec![p.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        if Instant::now() > stop { return (total, false); }
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(m) = e.path().symlink_metadata() else { continue };
+            if m.is_dir() { stack.push(e.path()); } else { total += m.len(); }
+        }
+    }
+    (total, true)
+}
+
+/// What a top-level place is, in plain words: (label, reason).
+fn label(path: &Path, home: &Path) -> (&'static str, &'static str) {
+    let n = path.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let in_home = path.parent() == Some(home);
+    if in_home {
+        return match n.as_str() {
+            "documents" | "desktop" => ("should stay", "your own files"),
+            "pictures" | "photos" | "movies" | "videos" | "music" => ("should stay", "your photos, music and videos"),
+            "onedrive" | "icloud drive" | "dropbox" | "google drive" => ("should stay", "your synced files"),
+            ".trash" => ("can go", "the Trash"),
+            "downloads" => ("not sure, you decide", "your downloads; I list the old installers in them"),
+            "library" | "appdata" => ("not sure, you decide", "app data; I list the caches in it"),
+            _ if path.join(".git").exists() => ("should stay", "a project with your work in it"),
+            _ => ("not sure, you decide", "a folder of yours I can't sort"),
+        };
+    }
+    match n.as_str() {
+        "applications" | "program files" | "program files (x86)" => ("should stay", "your apps"),
+        "system" | "windows" | "library" | "usr" | "bin" | "sbin" | "private" | "programdata" | "cores" | "opt" | "etc" | "var" => ("should stay", "the system"),
+        "users" => ("should stay", "the people who use this computer"),
+        "$recycle.bin" => ("can go", "the Recycle Bin"),
+        _ => ("not sure, you decide", "a place I can't sort"),
+    }
+}
+
+/// The map: the disk's top-level places (the home's own children in detail), each with size and a label.
+pub fn drive_map(home: &Path, limit: Duration) -> Value {
+    let stop = Instant::now() + limit;
+    let vol = home.ancestors().last().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("/"));
+    let mut places: Vec<PathBuf> = vec![];
+    if let Ok(rd) = std::fs::read_dir(&vol) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { continue; }
+            if p == PathBuf::from("/Volumes") || p == PathBuf::from("/dev") || p == PathBuf::from("/System/Volumes") { continue; }
+            if home.starts_with(&p) {   // the folder holding this home: list the home's children, then the rest beside it
+                if let Ok(r2) = std::fs::read_dir(&p) { for e2 in r2.flatten() { if !home.starts_with(e2.path()) { places.push(e2.path()); } } }
+                if let Ok(r3) = std::fs::read_dir(home) { for e3 in r3.flatten() { places.push(e3.path()); } }
+                continue;
+            }
+            places.push(p);
+        }
+    }
+    let threads = places.len().clamp(1, 32);
+    let chunks: Vec<Vec<PathBuf>> = (0..threads).map(|t| places.iter().skip(t).step_by(threads).cloned().collect()).collect();
+    let rows: Vec<(PathBuf, u64, bool)> = std::thread::scope(|s| {
+        let hs: Vec<_> = chunks.into_iter().map(|c| s.spawn(move || c.into_iter().map(|p| { let (b, done) = walk_size(&p, stop); (p, b, done) }).collect::<Vec<_>>())).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let mut out: Vec<Value> = rows.into_iter().filter(|(_, b, _)| *b >= 1_000_000).map(|(p, b, done)| {
+        let (l, why) = label(&p, home);
+        json!({"path": p.to_string_lossy(), "bytes": b, "label": l, "reason": why, "complete": done})
+    }).collect();
+    out.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
+    let mapped: u64 = out.iter().filter_map(|r| r["bytes"].as_u64()).sum();
+    let used = disk_used(home);
+    json!({"places": out, "mapped_bytes": mapped, "used_bytes": used,
+           "covered": if used > 0 { (mapped as f64 / used as f64).min(1.0) } else { 0.0 }})
+}
+
+#[cfg(unix)]
+fn df_used(p: &Path) -> u64 {
+    std::process::Command::new("/bin/df").args(["-k"]).arg(p).output().ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().nth(1).map(|l| l.split_whitespace().map(String::from).collect::<Vec<_>>()))
+        .and_then(|c| c.get(2).and_then(|u| u.parse::<u64>().ok())).map(|k| k * 1024).unwrap_or(0)
+}
+#[cfg(unix)]
+fn disk_used(p: &Path) -> u64 {
+    // On a Mac the system and the person's data sit on two volumes of one disk: the used space is both together.
+    let data = Path::new("/System/Volumes/Data");
+    if data.is_dir() { df_used(Path::new("/")) + df_used(data) } else { df_used(p) }
+}
+#[cfg(not(unix))]
+fn disk_used(p: &Path) -> u64 {
+    let drive = p.ancestors().last().map(|d| d.to_string_lossy().trim_end_matches('\\').to_string()).unwrap_or("C:".into());
+    let ps = format!("$d = Get-PSDrive {}; [uint64]$d.Used", drive.trim_end_matches(':'));
+    std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ps]).output().ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok()).unwrap_or(0)
+}
+
+/// `openrappter --tidy-map <home> [seconds]`: the whole-drive map as one JSON line. Read only.
+pub fn map_cli(args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--tidy-map")?;
+    let Some(home) = args.get(i + 1) else { eprintln!("usage: --tidy-map <home> [seconds]"); return Some(2) };
+    let secs = args.get(i + 2).and_then(|s| s.parse::<u64>().ok()).unwrap_or(900);
+    println!("{}", drive_map(Path::new(home), Duration::from_secs(secs)));
+    Some(0)
+}
+
 /// `openrappter --tidy-report <root> <temp> <home-bound 0|1> [leftover temp folders...]`: one JSON line. Read only.
 pub fn cli(args: &[String]) -> Option<i32> {
     let i = args.iter().position(|a| a == "--tidy-report")?;

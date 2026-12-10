@@ -152,6 +152,7 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     // A named group: "clear the app caches", "free up the old installers", "clear the browser caches".
     // The one-scan report and the person's per-item sort (rule 3808).
     if has(&["what can i clear", "what could i clear", "what can you clear", "tidy report"]) { return Some(("tidy", "report", json!({}))); }
+    if has(&["map my disk", "what is on my disk", "what's on my disk", "where did my space go"]) { return Some(("tidy", "map", json!({}))); }
     let nums: Vec<u64> = l.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect();
     if (l.starts_with("clear ") || l.starts_with("delete ")) && !nums.is_empty() && l.chars().filter(|c| c.is_alphabetic()).count() < 12 {
         return Some(("tidy", "choose", json!({"nums": nums})));

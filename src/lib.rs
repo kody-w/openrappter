@@ -25,6 +25,7 @@ pub mod started;
 pub mod record;
 pub mod accounts;
 pub mod shelf;
+pub mod shelves;
 pub mod doing;
 pub mod file_lock;
 pub mod unknown;

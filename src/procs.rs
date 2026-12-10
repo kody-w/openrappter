@@ -17,7 +17,6 @@ pub fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Run with a limit: Some(output) when it ended in time, None when it was stopped. Stdin is closed.
 /// Start a command. Windows sometimes refuses to start Store Python under load (error 1920,
 /// "the file cannot be accessed"); that refusal passes, so try again a few times before giving up.
 pub fn spawn_again(cmd: &mut Command) -> Option<std::process::Child> {
@@ -31,6 +30,7 @@ pub fn spawn_again(cmd: &mut Command) -> Option<std::process::Child> {
     None
 }
 
+/// Run with a limit: Some(output) when it ended in time, None when it was stopped. Stdin is closed.
 pub fn run_within(cmd: &mut Command, limit: Duration) -> Option<Output> {
     let mut child = spawn_again(own_group(cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
     let (mut so, mut se) = (child.stdout.take()?, child.stderr.take()?);

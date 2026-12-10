@@ -32,6 +32,19 @@ pub fn spawn_again(cmd: &mut Command) -> Option<std::process::Child> {
 
 /// Run with a limit: Some(output) when it ended in time, None when it was stopped. Stdin is closed.
 pub fn run_within(cmd: &mut Command, limit: Duration) -> Option<Output> {
+    // The Windows Store Python stub can start and then fail to start the real Python under load
+    // (exit 101, "Unable to create process using ..."). Nothing ran, so run it again a few times.
+    for n in 0..5u64 {
+        let out = run_once(cmd, limit)?;
+        let refused = cfg!(windows) && out.status.code() == Some(101) && out.stdout.is_empty()
+            && out.stderr.starts_with(b"Unable to create process using");
+        if !refused || n == 4 { return Some(out); }
+        std::thread::sleep(Duration::from_millis(300 * (n + 1)));
+    }
+    None
+}
+
+fn run_once(cmd: &mut Command, limit: Duration) -> Option<Output> {
     let mut child = spawn_again(own_group(cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
     let (mut so, mut se) = (child.stdout.take()?, child.stderr.take()?);
     let out = std::thread::spawn(move || { let mut b = vec![]; let _ = so.read_to_end(&mut b); b });

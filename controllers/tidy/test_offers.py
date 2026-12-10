@@ -15,9 +15,10 @@ os.environ["OPENRAPPTER_FAKE_FREE_GB"] = str(int(__import__("shutil").disk_usage
 r = m.room(); assert not r["offers"] and "I can free" not in r["line"], r["line"]
 os.environ["OPENRAPPTER_FAKE_FREE_GB"] = "5"
 r = m.room(); kinds = [o["what"] for o in r["offers"]]
-assert "I can free about" in r["line"] and "trash" in kinds and "old-installers" in kinds, r["line"]
-assert all(k in ("trash", "caches", "old-temp", "old-installers") for k in kinds)
+assert "I can free about" in r["line"] and "old-installers" in kinds and (os.name == "nt" or "trash" in kinds), r["line"]
+assert all(k in ("trash", "caches", "old-temp", "old-installers", "recycle", "browser-caches") for k in kinds)
 assert all(os.path.exists(p) for p in (os.path.join(dl, "Setup-old.dmg"), os.path.join(home, ".Trash", "a.bin"))), "nothing goes before a yes"
+assert m.clear("old-installers", "no")["state"] == "needs_yes" and os.path.exists(os.path.join(dl, "Setup-old.dmg"))
 c = m.clear("old-installers", "yes")
 assert c["ok"] and not os.path.exists(os.path.join(dl, "Setup-old.dmg")), c
 if sys.platform == "darwin": assert os.path.exists(os.path.join(home, ".Trash", "Setup-old.dmg")) and "Trash" in c["line"], c

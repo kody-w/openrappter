@@ -20,19 +20,18 @@ jobs:
           mkdir check && (cd check && 7z x -y ../openrappter-windows-x64.zip >/dev/null)
           test -f check/openrappter.exe && test -f check/kernel/kernel.json && test -f check/kernel/run.ps1
   linux:
+    # The app itself is built for Mac and Windows only (its window and update code exist for those two); on Linux
+    # CI runs what is shared: the five built-in controllers' own tests, in a fresh home.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libxdo-dev libgtk-3-dev pkg-config >/dev/null || true
-      - run: cargo test
       - name: the five built-in controllers' own tests, in a fresh home
         shell: bash
         run: |
           set -e
           for c in find tidy record switch teach; do
             for t in controllers/$c/test_*.py; do
-              H=$(mktemp -d); mkdir -p "$H/.openrappter/controllers"
-              cp -R controllers/teach "$H/.openrappter/controllers/" 2>/dev/null || true
+              H=$(mktemp -d)
               (cd controllers/$c && HOME=$H USERPROFILE=$H PYTHONDONTWRITEBYTECODE=1 python3 "$(basename $t)") || { echo "FAILED $t"; exit 1; }
             done
           done

@@ -2,6 +2,8 @@
 
 **The open home for Brainstems and AI companions: one creature, on your computer, that does things for you and asks before it does anything new.**
 
+⭐ If OpenRappter helped you, [a star](https://github.com/kody-w/openrappter) helps other people find it.
+
 [![test](https://github.com/kody-w/openrappter/actions/workflows/test.yml/badge.svg)](https://github.com/kody-w/openrappter/actions/workflows/test.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 

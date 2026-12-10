@@ -199,12 +199,12 @@ fn walk_all(places: &[PathBuf], stop: Instant) -> (std::collections::HashMap<Pat
                 if m.is_dir() {
                     // On a Mac the person's data volume also shows up inside /System/Volumes (same device number); counted once, under its own places.
                     if path == Path::new("/System/Volumes") { continue; }
-                    let mut keys = job.keys.clone(); if keys.len() < 3 { keys.push(path.clone()); }
+                    let mut keys = job.keys.clone(); if keys.len() <= DEPTH { keys.push(path.clone()); }
                     more.push(Job { dir: path, dev: job.dev, keys }); continue;
                 }
                 if let Some(id) = shared_id(&m, &path) { if !seen.lock().map(|mut s| s.insert(id)).unwrap_or(true) { continue; } }
                 let t = taken(&m, &path);
-                if job.keys.len() < 3 { *sizes.lock().unwrap().entry(path).or_default() += t; }   // a file two levels down is its own row too
+                if job.keys.len() <= DEPTH { *sizes.lock().unwrap().entry(path).or_default() += t; }   // a file up to three levels down is its own row too
                 sum += t;
             }
         }
@@ -277,9 +277,27 @@ fn walk_size(p: &Path, stop: Instant, seen: &Seen) -> (u64, bool) {
 }
 #[cfg(not(any(unix, windows)))] fn shared_id(_m: &std::fs::Metadata, _p: &Path) -> Option<(u64, u64)> { None }
 
+/// An AI model file: one you used in the last 30 days should stay; an older one is yours to decide.
+fn model_label(p: &Path) -> (&'static str, &'static str) {
+    let used = p.metadata().ok().and_then(|m| m.accessed().ok().max(m.modified().ok()))
+        .and_then(|t| t.elapsed().ok()).map(|d| d.as_secs() / 86_400);
+    match used {
+        Some(d) if d <= 30 => ("should stay", "an AI model you used in the last 30 days"),
+        _ => ("not sure, you decide", "an AI model you have not used in 30 days; you can download it again"),
+    }
+}
+
 /// One level deeper inside a big "not sure" place (Library, AppData, worktrees, render folders): (label, reason).
 fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
     let n = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "vhdx" | "vhd" | "vmdk" | "qcow2" | "vdi" => return ("should stay", "the disk of a virtual computer; remove it from that tool"),
+        "avhdx" | "avhd" => return ("should stay", "a saved point of a virtual computer; remove it from Hyper-V, never by hand"),
+        "iso" | "img" => return ("can go", "an installer disk; you can download it again"),
+        "safetensors" | "gguf" | "ckpt" | "pt" | "pth" | "onnx" => return model_label(p),
+        _ => {}
+    }
     match (parent, n.as_str()) {
         ("library", "caches") => ("can go", "app caches; apps make them again (I list each in the report)"),
         ("library", "logs") => ("can go", "old app logs"),
@@ -343,6 +361,38 @@ fn label(path: &Path, home: &Path) -> (&'static str, &'static str) {
     }
 }
 
+/// How deep the map looks inside a big "not sure" place (place -> part -> part -> part).
+const DEPTH: usize = 3;
+
+/// The parts of a folder, each with size and label; a big part still "not sure" is opened one level more.
+fn label_parts(p: &Path, size_of: &dyn Fn(&Path) -> u64, level: usize) -> Vec<Value> {
+    let parent = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut kids: Vec<Value> = std::fs::read_dir(p).into_iter().flatten().flatten().filter_map(|e| {
+        let q = e.path(); if q.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { return None; }
+        let b = size_of(&q);
+        (b >= 50_000_000).then(|| { let (l, why) = child_label(&parent, &q); json!({"path": q.to_string_lossy(), "bytes": b, "label": l, "reason": why}) })
+    }).collect();
+    kids.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
+    if level < DEPTH {
+        for k in kids.iter_mut() {
+            if k["label"] != json!("not sure, you decide") || k["bytes"].as_u64().unwrap_or(0) < 2_000_000_000 { continue; }
+            let kp = PathBuf::from(k["path"].as_str().unwrap_or(""));
+            if kp.is_dir() { k["children"] = json!(label_parts(&kp, size_of, level + 1)); }
+        }
+    }
+    kids
+}
+
+/// The "not sure" bytes of one row: its own rest plus the "not sure" of its parts; labeled parts count elsewhere.
+fn not_sure_of(r: &Value) -> u64 {
+    if r["label"] != json!("not sure, you decide") { return 0; }
+    let b = r["bytes"].as_u64().unwrap_or(0);
+    match r["children"].as_array() {
+        Some(k) => b.saturating_sub(k.iter().filter_map(|c| c["bytes"].as_u64()).sum::<u64>()) + k.iter().map(not_sure_of).sum::<u64>(),
+        None => b,
+    }
+}
+
 /// The map: the disk's top-level places (the home's own children in detail), each with size and a label.
 pub fn drive_map(home: &Path, limit: Duration) -> Value {
     let stop = Instant::now() + limit;
@@ -369,31 +419,11 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
         json!({"path": p.to_string_lossy(), "bytes": b, "label": l, "reason": why, "complete": done})
     }).collect();
     out.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
-    // The big "not sure" places, one level deeper: each child labeled can go / should stay / not sure, with a reason.
+    // The big "not sure" places, up to three levels deeper: each part labeled can go / should stay / not sure, with a reason.
     for row in out.iter_mut() {
         if row["label"] != json!("not sure, you decide") || row["bytes"].as_u64().unwrap_or(0) < 2_000_000_000 { continue; }
         let p = PathBuf::from(row["path"].as_str().unwrap_or(""));
-        let parent = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let mut kids: Vec<Value> = std::fs::read_dir(&p).into_iter().flatten().flatten().filter_map(|e| {
-            let q = e.path(); if q.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { return None; }
-            let b = size_of(&q);
-            (b >= 50_000_000).then(|| { let (l, why) = child_label(&parent, &q); json!({"path": q.to_string_lossy(), "bytes": b, "label": l, "reason": why}) })
-        }).collect();
-        kids.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
-        // One more level inside a big "not sure" child (AppData\Local): each grandchild labeled too.
-        for k in kids.iter_mut() {
-            if k["label"] != json!("not sure, you decide") || k["bytes"].as_u64().unwrap_or(0) < 2_000_000_000 { continue; }
-            let kp = PathBuf::from(k["path"].as_str().unwrap_or(""));
-            let kn = kp.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
-            let mut g: Vec<Value> = std::fs::read_dir(&kp).into_iter().flatten().flatten().filter_map(|e| {
-                let q = e.path(); if q.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { return None; }
-                let b = size_of(&q);
-                (b >= 50_000_000).then(|| { let (l, why) = child_label(&kn, &q); json!({"path": q.to_string_lossy(), "bytes": b, "label": l, "reason": why}) })
-            }).collect();
-            g.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
-            k["children"] = json!(g);
-        }
-        row["children"] = json!(kids);
+        row["children"] = json!(label_parts(&p, &size_of, 1));
     }
     let mapped: u64 = out.iter().filter_map(|r| r["bytes"].as_u64()).sum();
     let used = disk_used(home);
@@ -406,14 +436,8 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
         labeled += unreadable;
     }
     // "Not sure" counted after the breakdown: a big place's labeled children move out of it.
-    let not_sure: u64 = out.iter().map(|r| {
-        if r["label"] != json!("not sure, you decide") { return 0; }
-        match r["children"].as_array() {
-            Some(k) => r["bytes"].as_u64().unwrap_or(0).saturating_sub(k.iter().map(|c| if c["label"] != json!("not sure, you decide") { c["bytes"].as_u64().unwrap_or(0) }
-                else { c["children"].as_array().map(|g| g.iter().filter(|x| x["label"] != json!("not sure, you decide")).filter_map(|x| x["bytes"].as_u64()).sum::<u64>()).unwrap_or(0) }).sum::<u64>()),
-            None => r["bytes"].as_u64().unwrap_or(0),
-        }
-    }).sum();
+    // "Not sure" counted after the breakdown: labeled parts move out of it, at every level.
+    let not_sure: u64 = out.iter().map(not_sure_of).sum();
     // The folders that would not open for us: named, so the unread space is not a mystery. The shallowest first.
     let mut names: Vec<String> = vec![];
     for r in &refused {
@@ -421,9 +445,45 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
         if names.iter().any(|x| n.starts_with(x.as_str())) { continue; }
         names.push(n); if names.len() == 8 { break; }
     }
-    json!({"refused_places": names, "places": out, "mapped_bytes": mapped, "used_bytes": used, "unreadable_bytes": unreadable, "not_sure_bytes": not_sure,
+    // Name only what fits: never claim more than the space we could not read.
+    let mut parts = vec![]; let mut sum = 0u64;
+    for (n, b) in system_parts(home) { if sum + b <= unreadable + unreadable / 10 { sum += b; parts.push(json!({"name": n, "bytes": b})); } }
+    json!({"system_parts": parts, "refused_places": names, "places": out, "mapped_bytes": mapped, "used_bytes": used, "unreadable_bytes": unreadable, "not_sure_bytes": not_sure,
            "covered_readable": if used > 0 { (mapped as f64 / used as f64).min(1.0) } else { 0.0 },
            "covered": if used > 0 { (labeled as f64 / used as f64).min(1.0) } else { 0.0 }})
+}
+
+/// What fills the space the walk cannot see, from what the system itself reports. Read only: fsutil only queries.
+/// Windows: the disk's file table (MFT) and the space Windows keeps for updates (storage reserve).
+/// Each part is (plain name, bytes). Empty when the system will not say (no admin rights) or elsewhere.
+fn system_parts(home: &Path) -> Vec<(String, u64)> {
+    if !cfg!(windows) { return vec![]; }
+    let drive = home.ancestors().last().map(|d| d.to_string_lossy().trim_end_matches('\\').to_string()).unwrap_or("C:".into());
+    let run = |args: &[&str]| std::process::Command::new("fsutil").args(args).output().ok()
+        .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let mut parts = vec![];
+    if let Some(b) = parse_mft(&run(&["fsinfo", "ntfsinfo", &drive])) { parts.push(("the disk's file table".to_string(), b)); }
+    let r = parse_reserve(&run(&["storagereserve", "query", &drive]));
+    if r > 0 { parts.push(("space Windows keeps for updates".to_string(), r)); }
+    parts
+}
+
+/// "Mft Valid Data Length :            6.10 GB" -> bytes.
+fn parse_mft(t: &str) -> Option<u64> {
+    let l = t.lines().find(|l| l.trim_start().starts_with("Mft Valid Data Length"))?;
+    let v = l.split(':').nth(1)?.trim();
+    let mut w = v.split_whitespace();
+    let n: f64 = w.next()?.replace(',', "").parse().ok()?;
+    let mul = match w.next().unwrap_or("") { "KB" => 1e3, "MB" => 1e6, "GB" => 1e9, "TB" => 1e12, _ => 1.0 };
+    Some((n * mul) as u64)
+}
+
+/// The sum of every "Space Used:  0x...  (N MB)" line.
+fn parse_reserve(t: &str) -> u64 {
+    t.lines().filter(|l| l.trim_start().starts_with("Space Used")).filter_map(|l| {
+        let hex = l.split_whitespace().find(|w| w.starts_with("0x"))?;
+        u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok()
+    }).sum()
 }
 
 #[cfg(unix)]
@@ -501,5 +561,24 @@ mod tests {
         assert!(g("a") + g("b") >= 1 << 20 && g("a").min(g("b")) == 0, "the shared file counts once, in one place: {z:?}");
         assert!(g("a") == g("a/x") && g("a/x") == g("a/x/deep"), "levels below add up: {z:?}");
         let _ = std::fs::remove_dir_all(&t);
+    }
+    #[test]
+    fn system_parts_are_read_from_what_windows_reports() {
+        assert_eq!(parse_mft("Bytes Per Cluster : 4096\nMft Valid Data Length :            6.10 GB\n"), Some(6_100_000_000));
+        assert_eq!(parse_reserve("Reserve ID: 1\nSpace Used:       0x3163f000        (790 MB)\nReserve ID: 2\nSpace Used:       0x1a301d000       (6704 MB)\n"),
+                   0x3163f000 + 0x1a301d000);
+        assert_eq!(parse_mft("nothing"), None);
+    }
+    #[test]
+    fn vm_disks_stay_installer_disks_can_go_and_not_sure_counts_every_level() {
+        let p = |n: &str| PathBuf::from("C:/VMs/one").join(n);
+        assert_eq!(child_label("one", &p("disk.vhdx")).0, "should stay");
+        assert_eq!(child_label("one", &p("snap.avhdx")).0, "should stay");
+        assert_eq!(child_label("one", &p("setup.iso")).0, "can go");
+        assert_eq!(child_label("x", &p("old.safetensors")).0, "not sure, you decide", "a model file that is not there reads as unused");
+        let row = json!({"label": "not sure, you decide", "bytes": 100, "children": [
+            {"label": "should stay", "bytes": 30},
+            {"label": "not sure, you decide", "bytes": 50, "children": [{"label": "can go", "bytes": 20}]}]});
+        assert_eq!(not_sure_of(&row), 20 + 30, "rest 20 + the inner part's rest 30");
     }
 }

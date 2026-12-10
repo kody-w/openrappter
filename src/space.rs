@@ -131,9 +131,9 @@ pub fn kept(root: &Path, p: &Path) -> bool {
 fn git_safe(p: &Path) -> Option<bool> {
     if !p.join(".git").exists() { return None; }
     let git = |a: &[&str]| std::process::Command::new("git").arg("-C").arg(p).args(a).output().ok();
-    let status = git(&["status", "--porcelain"])?;
+    let status = git(&["status", "-s"])?;
     if !status.status.success() || !status.stdout.is_empty() { return Some(false); }
-    let ahead = git(&["log", "--oneline", "@{u}..HEAD"])?;
+    let ahead = git(&["rev-list", "@{u}..HEAD"])?;
     if !ahead.status.success() { return Some(false); }   // no upstream: its work is not on GitHub
     Some(ahead.stdout.is_empty())
 }

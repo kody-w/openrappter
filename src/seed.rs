@@ -56,6 +56,7 @@ pub const TIDY: &[(&str, &[u8])] = &[
     ("proof/self-check.json", include_bytes!("../controllers/tidy/proof/self-check.json")),
     ("test_budget.py", include_bytes!("../controllers/tidy/test_budget.py")),
     ("test_guard.py", include_bytes!("../controllers/tidy/test_guard.py")),
+    ("test_home_bound.py", include_bytes!("../controllers/tidy/test_home_bound.py")),
     ("test_lungs.py", include_bytes!("../controllers/tidy/test_lungs.py")),
     ("test_memory_watch.py", include_bytes!("../controllers/tidy/test_memory_watch.py")),
     ("test_offers.py", include_bytes!("../controllers/tidy/test_offers.py")),

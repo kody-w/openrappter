@@ -16,6 +16,29 @@ def _home():
     """Where tidy looks. OPENRAPPTER_TIDY_ROOT points it at another home (a proof on a real disk from a test home)."""
     return os.environ.get("OPENRAPPTER_TIDY_ROOT") or os.path.expanduser("~")
 
+def _real_home():
+    """The signed-in person's real home, asked of the system (never of HOME)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x0028, None, 0, buf) == 0: return buf.value
+        except Exception: pass
+        return None
+    try:
+        import pwd; return pwd.getpwuid(os.getuid()).pw_dir
+    except Exception: return None
+
+def home_bound():
+    """True when tidy works in a home that is not the person's real one (a test home): then it is fail-closed and only
+    ever looks at or touches paths inside that home. Machine-wide places (the Recycle Bin, shared temp folders) are out."""
+    r = _real_home()
+    return not r or os.path.normcase(os.path.realpath(r)) != os.path.normcase(os.path.realpath(_home()))
+
+def inside_home(p):
+    try: return os.path.commonpath([os.path.realpath(p), os.path.realpath(_home())]) == os.path.realpath(_home())
+    except ValueError: return False
+
 def offer_only():
     """OPENRAPPTER_OFFER_ONLY=1: tidy only offers. Nothing is moved or deleted, even with a yes (proofs on real disks)."""
     return os.environ.get("OPENRAPPTER_OFFER_ONLY") == "1"
@@ -135,6 +158,7 @@ def _candidates():
     if os.path.isdir(temp): out.append(("old-temp", temp, "files in the temp folder that nobody changed in 7 days", 7))
     dl = os.path.join(h, "Downloads")
     if os.path.isdir(dl): out.append(("old-installers", dl, "installers in Downloads that nobody opened in 30 days", 30))
+    if home_bound(): out = [c for c in out if inside_home(c[1])]   # fail-closed: nothing outside a test home
     return out
 
 def _is_real_profile(h):
@@ -197,7 +221,7 @@ def _old_items(path, days):
 def _items(kind, path, days):
     if kind == "ai-leftovers":
         lo = ai_leftovers() or {}
-        return [it["path"] for it in lo.get("items", [])]
+        return [it["path"] for it in lo.get("items", []) if not home_bound() or inside_home(it["path"])]
     if kind == "old-temp": return _old_items(path, days)
     if kind == "old-installers":
         cut = time.time() - days * DAY
@@ -222,8 +246,9 @@ def _rust_offers(limit_seconds):
 def _leftover_temps():
     h = _home()
     if os.name == "nt": return [os.path.join(h, "AppData", "Local", "Temp")]
-    if os.environ.get("OPENRAPPTER_TIDY_TEMP"): return [os.environ["OPENRAPPTER_TIDY_TEMP"]]   # a proof names its one folder
-    return [tempfile.gettempdir()] + [x for x in ("/private/tmp", "/tmp") if os.path.isdir(x)]
+    if os.environ.get("OPENRAPPTER_TIDY_TEMP"): ts = [os.environ["OPENRAPPTER_TIDY_TEMP"]]   # a proof names its one folder
+    else: ts = [tempfile.gettempdir()] + [x for x in ("/private/tmp", "/tmp") if os.path.isdir(x)]
+    return [t for t in ts if not home_bound() or inside_home(t)]
 
 def ai_leftovers():
     """Coding-tool leftovers, checked one by one in the Rust app (in use, recently changed, kept, unsaved git work)."""
@@ -289,7 +314,10 @@ def _offer_reply(offers, only=None):
         return {"ok": True, "offers": offers, "line": "I found nothing to clear there right now."}
     if pick:
         how = ("move them to %s, so you can put them back" % ("the Recycle Bin" if os.name == "nt" else "the Trash")) if pick["what"] in ("caches", "old-installers", "browser-caches", "ai-leftovers") else ("empty it for good" if pick["what"] in ("trash", "recycle") else "clear them for good")
-        return {"ok": True, "offers": offers, "line": "%s: about %s. Say yes, and I %s." % (pick["words"][0].upper() + pick["words"][1:], size_words(pick["bytes"]), how)}
+        rows = ["  %s (%s) %s" % (os.path.basename(it["path"]), size_words(it["bytes"]), it["why"]) for it in (pick.get("items") or [])[:5]]
+        if pick.get("fills_most"): rows.append("  %s leaves the most of these. Its settings can stop it at the source." % pick["fills_most"])
+        return {"ok": True, "offers": offers, "line": "%s: about %s.\n" % (pick["words"][0].upper() + pick["words"][1:], size_words(pick["bytes"])) +
+                ("\n".join(rows) + "\n" if rows else "") + "Say yes, and I %s." % how}
     line = ("I can free about %s.\n" % size_words(sum(o["bytes"] for o in offers)) + "\n".join(rows) +
             "\nSay yes, and I clear the first one only.")
     return {"ok": True, "offers": offers, "line": line}
@@ -328,7 +356,7 @@ def clear(what, yes=""):
     before = shutil.disk_usage(_home()).free; gone = 0
     days = 0 if kind == "ai-leftovers" else next(d for k, p, w, d in _candidates() if k == kind)
     moved = 0; skipped = 0; failed = 0
-    if kind == "recycle" and os.name == "nt" and not _is_real_profile(_home()):
+    if kind == "recycle" and os.name == "nt" and (home_bound() or not _is_real_profile(_home())):
         return {"ok": False, "state": "not_offered", "line": "The Recycle Bin is not part of this folder. I changed nothing."}
     if kind == "recycle" and os.name == "nt":   # the shell empties it the right way (its own items and their records)
         try:
@@ -340,6 +368,7 @@ def clear(what, yes=""):
         with open(CHAIN, "a", encoding="utf-8") as f: f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "what": kind}) + "\n")
         return {"ok": True, "cleared": kind, "free_gb": _gb(after), "line": "I emptied the Recycle Bin. You now have %s gigabytes free." % _gb(after)}
     for p in _items(kind, path, days):
+        if home_bound() and not inside_home(p): skipped += 1; continue   # fail-closed: never outside a test home
         if busy and any(b == p or b.startswith(p + os.sep) for b in busy): skipped += 1; continue
         try:
             if kind in ("old-installers", "caches", "browser-caches", "ai-leftovers"):

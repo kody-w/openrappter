@@ -76,6 +76,7 @@ pub const SWITCH: &[(&str, &[u8])] = &[
     ("on_device.py", include_bytes!("../controllers/switch/on_device.py")),
     ("proof/self-check.json", include_bytes!("../controllers/switch/proof/self-check.json")),
     ("switch_agent.py", include_bytes!("../controllers/switch/switch_agent.py")),
+    ("test_in_place.py", include_bytes!("../controllers/switch/test_in_place.py")),
     ("test_on_device.py", include_bytes!("../controllers/switch/test_on_device.py")),
     ("test_switch.py", include_bytes!("../controllers/switch/test_switch.py")),
     ("tests.json", include_bytes!("../controllers/switch/tests.json")),

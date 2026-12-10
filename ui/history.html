@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Your asks</title>
+<!-- html-anything (clockless-org, MIT-0), ideas only. Source kind: ai-chat-export (a chat log of user/assistant
+     turns). Style system: timeline-story (time is the spine: day chapters, story markers, a memory drawer), kept to
+     one screen: no overview cards, charts or topic atlas here, on purpose (one screen, plain words). -->
+<meta name="frame-source" content="ai-chat-export">
+<meta name="frame-style" content="timeline-story">
+<style>
+  :root { color-scheme: light dark; font: 13px -apple-system, "Segoe UI", sans-serif; --spine: rgba(127,127,127,.35); --accent: #0a84ff; }
+  body { margin: 0; padding: 4px 2px; background: transparent; }
+  .story-shell { position: relative; }
+  .time-lens { font-size: 15px; font-weight: 700; margin: 0 0 6px; }
+  .memory-drawer { border-left: 2px solid var(--spine); margin-left: 6px; padding-left: 12px; }
+  .chapter-panel { font-size: 11px; margin: 10px 0 2px -19px; opacity: .7; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+  .chapter-panel::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); margin-right: 7px; vertical-align: -1px; }
+  .row { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit; font: inherit;
+         padding: 5px 6px; border-radius: 8px; cursor: pointer; transition: background .15s; animation: in .2s ease-out both; }
+  .row:hover { background: rgba(127,127,127,.15); }
+  .ask { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .said { font-size: 11px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .story-marker { font-size: 10px; color: var(--accent); margin-left: 4px; font-weight: 600; }
+  .bar { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .bar button { font: inherit; padding: 3px 10px; border-radius: 8px; border: 1px solid rgba(127,127,127,.4); background: none; color: inherit; cursor: pointer; }
+  .bar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .answer { white-space: pre-wrap; margin: 6px 0; }
+  .note { font-size: 11px; opacity: .6; }
+  @keyframes in { from { opacity: 0; transform: translateY(3px); } }
+  @media (prefers-reduced-motion: reduce) { .row { animation: none; transition: none; } }
+</style></head>
+<body><main id="out" class="story-shell"></main>
+<script>
+// The history page. It only reads the data the app hands it (rapp-cartridge/1.0, context.data) and asks the app to do
+// one of a few things (rapp:invoke). Every ask it shows carries data-item="<n>": the app checks that the page shows
+// exactly the asks in the data, in the same order. Change the look freely; never drop or add an ask.
+var out = document.getElementById('out');
+var seq = 0;
+function invoke(action, extra) {
+  var args = Object.assign({ action: action }, extra || {});
+  window.parent.postMessage({ type: 'rapp:invoke', id: String(++seq), args: args }, '*');
+}
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function button(text, action, extra, primary) { var b = el('button', primary ? 'primary' : '', text); b.onclick = function () { invoke(action, extra); }; return b; }
+function draw(d) {
+  out.textContent = '';
+  if (d.open) {
+    var one = el('section'); one.setAttribute('data-item', String(d.open.n));
+    one.appendChild(el('div', 'note', d.open.day));
+    one.appendChild(el('h1', '', d.open.asked));
+    one.appendChild(el('div', 'answer', d.open.said));
+    out.appendChild(one);
+    var bar = el('div', 'bar');
+    bar.appendChild(button('Ask again', 'ask_again', { n: d.open.n }, true));
+    bar.appendChild(button('Back', 'back'));
+    out.appendChild(bar);
+    return;
+  }
+  if (d.empty) { out.appendChild(el('h1', '', 'Nothing asked yet. Ask me anything and it will be here.')); return; }
+  out.appendChild(el('h1', 'time-lens', d.heading));
+  var drawer = el('div', 'memory-drawer'); out.appendChild(drawer);
+  var last = null;
+  d.rows.forEach(function (r) {
+    if (r.day !== last) { drawer.appendChild(el('div', 'chapter-panel', r.day)); last = r.day; }
+    var b = el('button', 'row'); b.setAttribute('data-item', String(r.n));
+    b.appendChild(el('div', 'ask', r.asked));
+    b.appendChild(el('div', 'said', r.preview));
+    if (r.times > 1) b.querySelector('.ask').appendChild(el('span', 'story-marker', '\u00d7' + r.times));
+    b.onclick = function () { invoke('open_ask', { n: r.n }); };
+    drawer.appendChild(b);
+  });
+  var bar = el('div', 'bar');
+  if (d.older) bar.appendChild(button('Older', 'older'));
+  if (d.newer) bar.appendChild(button('Newer', 'newer'));
+  if (d.hidden > 0 || d.tests) bar.appendChild(button(d.tests ? 'Hide test asks' : 'Show test asks', 'show_test_asks'));
+  out.appendChild(bar);
+  if (d.pages > 1) out.appendChild(el('div', 'note', 'Page ' + d.page + ' of ' + d.pages));
+}
+window.addEventListener('message', function (ev) {
+  if (ev.data && ev.data.type === 'rapp:cartridge') draw(ev.data.context.data);
+});
+window.parent.postMessage({ type: 'rapp:get_cartridge' }, '*');
+</script>
+</body></html>

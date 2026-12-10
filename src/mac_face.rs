@@ -24,6 +24,7 @@ use openrappter::line::DoorLine;
 use openrappter::needs::home;
 use openrappter::perms::{self, Granted, Perm, Show};
 use openrappter::words::{for_this_device, plain};
+use objc2_web_kit::WKScriptMessageHandler;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,7 +43,10 @@ const EXPORT: isize = 59;
 const OPEN_GITHUB: isize = 60;
 const LATER: isize = 61;
 const BACK: isize = 62;
-const FORWARD: isize = 63;
+const OLDER: isize = 63;
+const NEWER: isize = 66;
+const TESTS: isize = 67;
+const ROW: isize = 1000;
 const AGAIN: isize = 64;
 const EARLIER: isize = 65;
 const TICK: isize = 200;
@@ -65,7 +69,11 @@ struct App {
     input: Option<Retained<NSTextField>>, shown_title: String, steer_field: Option<Retained<NSTextField>>, proud_since: Option<Instant>, idle_since: Instant, pokes: u32, poked_at: Option<Instant>, seed: u64, face: Retained<Face>, started: Instant, proof: Proof, asked: String, shot: std::collections::HashSet<&'static str>,
     /// The Your AIs or Tidy card while it is open: None inside until the look finishes.
     ais: Option<Arc<std::sync::Mutex<Option<Sheet>>>>, details: bool,
+    /// The frame's one web view, made the first time a page is shown, and what it holds.
+    web: Option<Retained<objc2_web_kit::WKWebView>>, frame: FrameState,
 }
+#[derive(Default)]
+struct FrameState { name: &'static str, loaded: String, user: bool, factory_only: bool, data: serde_json::Value, expect: Vec<String>, shown: Vec<String>, errors: Vec<String>, reports: usize }
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
 define_class!(
@@ -139,7 +147,7 @@ define_class!(
             // The save panel waits for the person, so it runs outside the app's borrow.
             if tag == EXPORT { export_record(); return; }
             if tag == OPEN_GITHUB { with_app(open_github); return; }
-            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { step_past(a, false) } else if tag == FORWARD { step_past(a, true) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
+            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
         }
     }
 
@@ -151,6 +159,29 @@ define_class!(
         fn did_resign_key(&self, _n: &NSNotification) { with_app(|a| if a.open && a.proof.ask.is_none() && std::env::var("OPENRAPPTER_FIND_CARD").is_err() && a.creature.view().need.is_none() { close(a) }); }
     }
 );
+
+define_class!(
+    /// Takes messages from the frame's page (window.webkit.messageHandlers.rapp) and hands them to frame_msg.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "OpenRappterFrameBridge"]
+    struct FrameBridge;
+
+    unsafe impl NSObjectProtocol for FrameBridge {}
+
+    unsafe impl WKScriptMessageHandler for FrameBridge {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn did_receive(&self, _c: &objc2_web_kit::WKUserContentController, m: &objc2_web_kit::WKScriptMessage) {
+            let body = unsafe { m.body() };
+            let Ok(s) = body.downcast::<NSString>() else { return };
+            let raw = s.to_string();
+            with_app(|a| frame_msg(a, &raw));
+        }
+    }
+);
+impl FrameBridge {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> { let this = Self::alloc(mtm).set_ivars(()); unsafe { msg_send![super(this), init] } }
+}
 
 impl Face {
     fn new(mtm: MainThreadMarker) -> Retained<Self> { let this = Self::alloc(mtm).set_ivars(()); unsafe { msg_send![super(this), init] } }
@@ -295,15 +326,11 @@ fn refresh(a: &mut App, focus: bool) {
                 if url.is_some() { parts.push(button(a, "Open GitHub", OPEN_GITHUB, true)); parts.push(button(a, "Not now", DONE, false)); }
                 else { parts.push(button(a, "Done", DONE, true)); }
             }
-            Some(Sheet::Past(turns, i)) => {
-                if let Some(t) = turns.get(*i) {
-                    parts.push(label(&openrappter::past::heading(*i, turns.len(), &t.at), 12.0, false, 1));
-                    parts.push(label(&t.asked, 15.0, true, 3));
-                    parts.push(label(&plain(&for_this_device(&t.said)), 13.0, false, 12));
-                    parts.push(button(a, "Ask again", AGAIN, true));
-                    if openrappter::past::back(*i).is_some() { parts.push(button(a, "Back", BACK, false)); }
-                    if openrappter::past::forward(*i, turns.len()).is_some() { parts.push(button(a, "Forward", FORWARD, false)); }
-                } else { parts.push(label("Nothing asked yet. Ask me anything and it will be here.", 15.0, true, 3)); }
+            Some(Sheet::Past(pv)) => {
+                // Past asks are drawn by the frame: the history page (ui/history.html, or the person's own copy) and
+                // its data from past.rs. Done stays a real button so the card always closes, whatever the page does.
+                let d = openrappter::past::data(&pv.turns, pv.page, pv.tests, pv.open, &pv.today);
+                parts.push(frame_show(a, "history", d));
                 parts.push(button(a, "Done", DONE, false));
             }
             Some(Sheet::Tidied(items, said)) => {
@@ -432,28 +459,121 @@ enum Sheet {
     Record(String),
     /// Unlock more: a headline, one line, and the page "Open GitHub" opens while a code is waiting.
     Unlock(String, String, Option<String>),
-    /// Back and Forward through past asks: all of them, and which one is shown.
-    Past(Vec<openrappter::past::Turn>, usize),
+    /// Past asks: the list (a page of rows) or one ask opened from it.
+    Past(PastView),
 }
 impl Sheet {
-    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()), Sheet::Unlock(t, l, u) => format!("unlock{t}{l}{}", u.is_some()), Sheet::Past(t, i) => format!("past{}/{i}", t.len()) } }
+    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()), Sheet::Unlock(t, l, u) => format!("unlock{t}{l}{}", u.is_some()), Sheet::Past(p) => format!("past{}/{}/{}/{:?}", p.turns.len(), p.page, p.tests, p.open) } }
 }
 
-/// "Earlier asks": the newest past ask, with Back and Forward (the last 30 days of chat files).
-fn show_past(a: &mut App) { show_sheet(a, || { let t = openrappter::past::read(&creature_home().join("chats"), 30); let i = t.len().saturating_sub(1); Sheet::Past(t, i) }); }
-fn past_now(a: &App) -> Option<(Vec<openrappter::past::Turn>, usize)> {
-    a.ais.as_ref().and_then(|s| s.lock().ok().and_then(|g| match &*g { Some(Sheet::Past(t, i)) => Some((t.clone(), *i)), _ => None }))
+/// What the past-asks card shows: every ask read (read-only), which page, test asks on or off, and the open one.
+#[derive(Clone)]
+struct PastView { turns: Vec<openrappter::past::Turn>, page: usize, tests: bool, open: Option<usize>, today: String }
+impl PastView { fn hidden(&self) -> usize { self.turns.iter().filter(|t| t.check).count() } }
+
+/// The frame (frame.rs): one web view, any page in ui/ with its data. Messages come in through FrameBridge.
+const HISTORY_ACTIONS: &[&str] = &["open_ask", "ask_again", "show_test_asks", "older", "newer", "back"];
+fn frame_show(a: &mut App, name: &'static str, data: serde_json::Value) -> Retained<NSView> {
+    use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration};
+    let web = a.web.get_or_insert_with(|| unsafe {
+        let conf = WKWebViewConfiguration::new(mtm());
+        let ucc = conf.userContentController();
+        ucc.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(WKUserScript::alloc(mtm()), &NSString::from_str(openrappter::frame::BRIDGE), WKUserScriptInjectionTime::AtDocumentStart, true));
+        let bridge = FrameBridge::new(mtm());
+        ucc.addScriptMessageHandler_name(ProtocolObject::from_ref(&*bridge), &NSString::from_str("rapp"));
+        let w = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm()), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, 440.0)), &conf);
+        w.widthAnchor().constraintEqualToConstant(WIDTH).setActive(true);
+        w.heightAnchor().constraintEqualToConstant(440.0).setActive(true);
+        w
+    }).clone();
+    let (mut html, mut user) = if a.frame.factory_only { (openrappter::frame::factory(name).unwrap_or("").to_string(), false) }
+        else { openrappter::frame::page(&creature_home(), name).unwrap_or_default() };
+    // The static check first: a page of the person's that is not one self-contained file is not loaded.
+    if user { if let Err(why) = openrappter::frame::self_contained(&html) {
+        super::log_line(&format!("the {name} page was not used ({why}); using the factory page"));
+        if a.proof.press.is_some() { println!("frame: your page refused before loading: {why}"); }
+        html = openrappter::frame::factory(name).unwrap_or("").to_string(); user = false; a.frame.factory_only = true;
+    } }
+    let which = format!("{name}/{user}/{}", html.len());
+    a.frame.expect = openrappter::past::keys(&data);
+    a.frame.data = data; a.frame.name = name;
+    if a.frame.loaded != which {
+        a.frame.loaded = which; a.frame.user = user; a.frame.errors.clear();
+        web.setHidden(true);   // shown only once the page has passed the check in the view (seal, no errors)
+        unsafe { let _ = web.loadHTMLString_baseURL(&NSString::from_str(&openrappter::frame::wrap(&html)), None); }
+    } else { frame_post(a); }
+    unsafe { Retained::cast_unchecked(web) }
 }
-fn step_past(a: &mut App, fwd: bool) {
-    let Some((t, i)) = past_now(a) else { return };
-    let to = if fwd { openrappter::past::forward(i, t.len()) } else { openrappter::past::back(i) };
-    if let (Some(to), Some(slot)) = (to, a.ais.as_ref()) { if let Ok(mut g) = slot.lock() { *g = Some(Sheet::Past(t, to)); } }
+fn frame_post(a: &App) {
+    let msg = openrappter::frame::cartridge(a.frame.name, &a.frame.data);
+    frame_js(a, &openrappter::frame::post_script(&msg));
+}
+fn frame_js(a: &App, js: &str) { if let Some(w) = &a.web { unsafe { w.evaluateJavaScript_completionHandler(&NSString::from_str(js), None) } } }
+/// One message from the page: hand over the data, run an allowed action, or check the seal.
+fn frame_msg(a: &mut App, raw: &str) {
+    use openrappter::frame::Msg;
+    match openrappter::frame::parse(raw, HISTORY_ACTIONS) {
+        Some(Msg::GetCartridge) => frame_post(a),
+        Some(Msg::Error(m)) => { if a.proof.press.is_some() { println!("frame: script error: {m}"); } a.frame.errors.push(m); }
+        Some(Msg::Refused { id }) => { frame_js(a, &openrappter::frame::post_script(&openrappter::frame::result(&id, false))); }
+        Some(Msg::Invoke { id, action, args }) => {
+            frame_js(a, &openrappter::frame::post_script(&openrappter::frame::result(&id, true)));
+            let n = args["n"].as_u64().map(|n| n as usize);
+            match action.as_str() {
+                "open_ask" => past_set(a, |p| { if n.map(|n| n < p.turns.len()).unwrap_or(false) { p.open = n; } }),
+                "ask_again" => { past_set(a, |p| { if n.is_some() { p.open = n; } }); ask_again(a) }
+                "show_test_asks" => past_tests(a),
+                "older" => past_page(a, true),
+                "newer" => past_page(a, false),
+                "back" => past_back(a),
+                _ => {}
+            }
+        }
+        Some(Msg::Shown(items)) => {
+            let ok = openrappter::frame::sealed(&a.frame.expect, &items) && a.frame.errors.is_empty();
+            a.frame.shown = items; a.frame.reports += 1;
+            if ok { if let Some(w) = &a.web { w.setHidden(false); } }
+            if a.proof.press.is_some() { println!("frame: {} page shows {} of {} asks, sealed: {ok}, errors: {}", if a.frame.user { "your" } else { "factory" }, a.frame.shown.len(), a.frame.expect.len(), a.frame.errors.len()); }
+            if !ok && !a.frame.user { if let Some(w) = &a.web { w.setHidden(false); } }   // the factory page is the floor
+            if !ok && a.frame.user {
+                // The person's page dropped, added or moved an ask: show the factory page instead (their file stays).
+                super::log_line("the history page did not show the same asks as its data; using the factory page");
+                a.frame.factory_only = true; a.frame.loaded.clear();
+                let d = a.frame.data.clone(); let _ = frame_show(a, "history", d);
+            }
+        }
+        None => {}
+    }
+}
+
+/// "Earlier asks": the list of past asks, newest first (the last 30 days of chat files).
+fn show_past(a: &mut App) { show_sheet(a, || Sheet::Past(PastView { turns: openrappter::past::read(&creature_home().join("chats"), 30), page: 0, tests: false, open: None, today: openrappter::driver::stamp_for_tests().0 })); }
+fn past_now(a: &App) -> Option<PastView> {
+    a.ais.as_ref().and_then(|s| s.lock().ok().and_then(|g| match &*g { Some(Sheet::Past(p)) => Some(p.clone()), _ => None }))
+}
+/// Change the past-asks card in place, then draw it again.
+fn past_set(a: &mut App, f: impl FnOnce(&mut PastView)) {
+    let Some(mut p) = past_now(a) else { return };
+    f(&mut p);
+    if let Some(slot) = a.ais.as_ref() { if let Ok(mut g) = slot.lock() { *g = Some(Sheet::Past(p)); } }
     refresh(a, true);
+}
+fn past_page(a: &mut App, older: bool) { past_set(a, |p| { let n = openrappter::past::pages(openrappter::past::rows(&p.turns, p.tests).len()); if older { if p.page + 1 < n { p.page += 1; } } else { p.page = p.page.saturating_sub(1); } }); }
+fn past_open(a: &mut App, k: usize) { past_set(a, |p| { let r = openrappter::past::rows(&p.turns, p.tests); p.open = openrappter::past::page(&r, p.page).get(k).map(|r| r.turn); }); }
+fn past_back(a: &mut App) { past_set(a, |p| p.open = None); }
+fn past_tests(a: &mut App) { past_set(a, |p| { p.tests = !p.tests; p.page = 0; }); }
+/// The card as plain text, for proofs: the list page, or the opened ask.
+fn past_text(p: &PastView) -> String {
+    let rows = openrappter::past::rows(&p.turns, p.tests);
+    match p.open.and_then(|i| p.turns.get(i)) {
+        Some(t) => format!("{} | {}", openrappter::past::day_label(t.at.get(0..10).unwrap_or(""), &p.today), t.asked.chars().take(60).collect::<String>()),
+        None => openrappter::past::render(&rows, p.page, &p.today, if p.tests { 0 } else { p.hidden() }),
+    }
 }
 /// "Ask again": the same words, asked now, as if typed.
 fn ask_again(a: &mut App) {
-    let Some((t, i)) = past_now(a) else { return };
-    let Some(q) = t.get(i).map(|x| x.asked.clone()) else { return };
+    let Some(p) = past_now(a) else { return };
+    let Some(q) = p.open.and_then(|i| p.turns.get(i)).map(|x| x.asked.clone()) else { return };
     println!("asked again: {q}");
     a.ais = None; a.asked = q.clone(); a.open = true;
     a.creature.send(CreatureEvent::Submit(TalkMode::Ask, q));
@@ -858,15 +978,33 @@ fn prove(a: &mut App) {
         else if a.perm != Some(Show::Open) && a.started.elapsed() > Duration::from_secs(1) && a.proof.exit { println!("after opening: {:?}", a.perm); std::process::exit(0); }
         return;
     }
-    // `OPENRAPPTER_PRESS="Earlier asks"`: open past asks, press Back, then Forward, saying what each shows; then quit.
+    // `OPENRAPPTER_PRESS="Earlier asks"`: open past asks and print the list page; press Older and print it; open the
+    // first row and print it; Back; Show test asks and print; then quit. Plumbing for proofs only.
     if a.proof.press.as_deref() == Some("Earlier asks") {
         use std::sync::atomic::{AtomicU8, Ordering}; static STAGE: AtomicU8 = AtomicU8::new(0);
         let t = a.started.elapsed().as_secs_f64(); let st = STAGE.load(Ordering::Relaxed);
-        let say = |a: &App, what: &str| if let Some((t, i)) = past_now(a) { println!("{what}: {} | {}", openrappter::past::heading(i, t.len(), &t[i].at), t[i].asked.chars().take(60).collect::<String>()); };
-        if st == 0 && t > 2.0 { show_past(a); STAGE.store(1, Ordering::Relaxed); }
-        else if st == 1 && t > 4.0 { say(a, "shown"); step_past(a, false); say(a, "back"); STAGE.store(2, Ordering::Relaxed); }
-        else if st == 2 && t > 6.0 { step_past(a, true); say(a, "forward"); STAGE.store(3, Ordering::Relaxed); }
-        else if st == 3 && t > 8.0 && a.proof.exit { std::process::exit(0); }
+        // Each step waits for the page to report what it shows (the seal line), then prints the page's own items.
+        let say = |a: &App, what: &str| if let Some(p) = past_now(a) {
+            let asks: Vec<String> = a.frame.shown.iter().filter_map(|k| k.parse::<usize>().ok()).filter_map(|i| p.turns.get(i)).map(|t| openrappter::past::one_line(&t.asked, 50)).collect();
+            println!("=== {what} ===\n{}\n[page shows: {}]", past_text(&p), asks.join(" | "));
+        };
+        // A step runs once the page has reported what it shows for the step before (and 1.5 s have passed).
+        static SEEN: std::sync::Mutex<(usize, f64)> = std::sync::Mutex::new((0, 0.0));
+        let (seen, at) = *SEEN.lock().unwrap();
+        let fresh = a.frame.reports > seen && t - at > 1.5;
+        let next = |a: &App, n: u8| { *SEEN.lock().unwrap() = (a.frame.reports, t); STAGE.store(n, Ordering::Relaxed); };
+        let steps: [(&str, &str); 6] = [
+            ("shown", "window.postMessage({type:'rapp:invoke',id:'p1',args:{action:'older'}},'*')"),
+            ("older", "window.postMessage({type:'rapp:invoke',id:'p0',args:{action:'delete_everything'}},'*'); window.postMessage({type:'rapp:invoke',id:'p2',args:{action:'newer'}},'*')"),
+            ("newer", "document.querySelector('[data-item]').click()"),
+            ("opened first row", "window.postMessage({type:'rapp:invoke',id:'p3',args:{action:'back'}},'*')"),
+            ("back", "window.postMessage({type:'rapp:invoke',id:'p4',args:{action:'show_test_asks'}},'*')"),
+            ("show test asks", ""),
+        ];
+        if st == 0 && t > 2.0 { show_past(a); next(a, 1); }
+        else if (1..=6).contains(&st) && fresh { let (what, js) = steps[st as usize - 1]; say(a, what); if !js.is_empty() { frame_js(a, js); } next(a, st + 1); }
+        else if st == 7 && a.proof.exit { std::process::exit(0); }
+        else if t > 50.0 { println!("proof timed out at step {st}"); std::process::exit(1); }
         return;
     }
     let v = a.creature.view();
@@ -991,7 +1129,7 @@ pub fn run() {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let proof = Proof { ask: env("OPENRAPPTER_TYPE"), press: env("OPENRAPPTER_PRESS"), steer: env("OPENRAPPTER_STEER"), exit: env("OPENRAPPTER_DEMO_EXIT").is_some(), hold: env("OPENRAPPTER_DEMO_HOLD").and_then(|s| s.parse().ok()).unwrap_or(2.0), ..Default::default() };
     let timer_target = face.clone();
-    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false }));
+    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, web: None, frame: Default::default() }));
     unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.25, &timer_target, sel!(tick:), None, true); }
     app.run();
 }

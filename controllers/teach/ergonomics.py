@@ -8,6 +8,8 @@ LONG_WORDS = {"utilize": "use", "facilitate": "help", "commence": "start", "term
               "in order to": "to", "leverage": "use", "functionality": "feature"}
 TERM = re.compile(r"\b([A-Z]{2,}[a-z]?|[a-z]+_[a-z_]+)\b")
 DEFINED = re.compile(r"\(([^)]{3,})\)|\bmeans\b|\bis a\b|\bis an\b|\bthat is\b", re.I)
+# A raw app ID (reverse-DNS, like "com.apple.Something") means nothing to people: always a fail.
+RAW_ID = re.compile(r"\b(?:com|org|net|io|app|dev|group|co|me)\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\b")
 KNOWN = {"AI", "OK", "PM", "AM", "USB", "PDF", "Mac", "TV", "ID"}
 
 
@@ -30,11 +32,13 @@ def check(text, kind="description"):
             if t in KNOWN or t in seen: continue
             seen.add(t)
             if not DEFINED.search(s): flags.append('define "%s" the first time' % t)
+    raw = RAW_ID.findall(text)
+    for r in raw: flags.append('raw app ID "%s": say what it is in plain words' % r)
     if kind == "steps":
         nums = [int(m) for m in re.findall(r"(?m)^\s*(\d+)[.)]", text)]
         if nums and nums != list(range(1, len(nums) + 1)): flags.append("steps are not in order")
     score = 1 - min(1, len(flags) / max(1, len(ss)))
-    return {"ok": score >= 0.8, "score": round(score, 2), "sentences": len(ss), "flags": flags}
+    return {"ok": score >= 0.8 and not raw, "score": round(score, 2), "sentences": len(ss), "flags": flags}
 
 
 def _texts(root):

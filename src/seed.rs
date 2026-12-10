@@ -60,6 +60,7 @@ pub const TIDY: &[(&str, &[u8])] = &[
     ("test_lungs.py", include_bytes!("../controllers/tidy/test_lungs.py")),
     ("test_memory_watch.py", include_bytes!("../controllers/tidy/test_memory_watch.py")),
     ("test_offers.py", include_bytes!("../controllers/tidy/test_offers.py")),
+    ("test_plain.py", include_bytes!("../controllers/tidy/test_plain.py")),
     ("test_usage_left.py", include_bytes!("../controllers/tidy/test_usage_left.py")),
     ("tests.json", include_bytes!("../controllers/tidy/tests.json")),
     ("tidy_agent.py", include_bytes!("../controllers/tidy/tidy_agent.py")),

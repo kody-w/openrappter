@@ -1,6 +1,6 @@
 """Lungs: says how much room is left on this computer, what fills it, and offers to tidy.
 It never deletes anything without the person's own yes for that one thing. Standard library only."""
-import json, os, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 try:
     from agents.basic_agent import BasicAgent
 except ImportError:
@@ -434,6 +434,14 @@ def report(show=15):
 
 MAP = lambda: os.path.join(os.path.expanduser("~"), ".openrappter", "tidy-map.json")
 
+RAW_ID = re.compile(r"^[a-z][a-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9-]*){2,}$")
+
+def plain_place(name):
+    """A folder name people can read: a raw app ID (com.apple.x) becomes what it is, in plain words."""
+    if RAW_ID.match(name): return "an app's private storage, owned by the system"
+    if re.fullmatch(r"[0-9A-Fa-f-]{16,}", name): return "a folder the system keeps for itself"
+    return name
+
 def drive_map():
     """The whole drive, accounted for (rule 3809): each place with its size and a plain label. Names and sizes only."""
     exe = os.environ.get("OPENRAPPTER_BIN") or shutil.which("openrappter")
@@ -461,7 +469,7 @@ def drive_map():
     leaves = [x for p in m["places"] for x in leaves_of(p)]
     by = {}
     for p in leaves: by.setdefault(p["label"], []).append(p)
-    def name(p): return (p["reason"][:1].upper() + p["reason"][1:]) if p.get("unreadable") else (os.path.basename(p["path"].rstrip("/\\")) or p["path"])
+    def name(p): return (p["reason"][:1].upper() + p["reason"][1:]) if p.get("unreadable") else plain_place(os.path.basename(p["path"].rstrip("/\\")) or p["path"])
     def part(label):
         ps = sorted(by.get(label, []), key=lambda p: -p["bytes"]); tot = sum(p["bytes"] for p in ps)
         top = ", ".join("%s %s" % (name(p), size_words(p["bytes"])) for p in ps[:3])
@@ -470,7 +478,11 @@ def drive_map():
     lines += [x for x in (part("can go"), part("should stay"), part("not sure, you decide")) if x]
     if m.get("unreadable_bytes", 0) > 1e9:
         parts = m.get("system_parts") or []
-        names = [os.path.basename(x.rstrip("/\\")) or x for x in (m.get("refused_places") or [])][:4]
+        names = []
+        for x in (m.get("refused_places") or []):
+            n = plain_place(os.path.basename(x.rstrip("/\\")) or x)
+            if n not in names: names.append(n)
+        names = names[:3]
         lines.append("%s of it is system space I can't look into without your password%s." % (size_words(m["unreadable_bytes"]),
                      (", such as " + ", ".join(names)) if names and not parts else ""))
         if parts:   # what the system itself reports: name each part and its size

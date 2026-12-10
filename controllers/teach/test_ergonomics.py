@@ -14,4 +14,9 @@ json.dump({"text": "You're back to full. Your free AI for this month has reset."
 json.dump({"text": "The request was rejected by the server because the configured premium allowance had been fully utilized for this billing period."}, open(os.path.join(d, "needs", "b.json"), "w"))
 s = a.perform("scan", home=d)
 ok(s["checked"] == 2 and s["passed"] == 1, s)
-print("%d of 8 checks pass" % n)
+import ergonomics as _e
+r = _e.check("28.0 gigabytes of it is system space I can't look into, such as com.apple.mail, group.com.apple.notes.")
+ok(not r["ok"] and any("raw app ID" in f for f in r["flags"]), r)
+ok(_e.check("28.0 gigabytes of it is system space I can't look into, such as an app's private storage, owned by the system.")["ok"], "plain words pass")
+ok(_e.check("Can go: omarchy-4.0.2.iso 6.2 gigabytes.")["ok"], "a file name is not an app ID")
+print("%d of 11 checks pass" % n)

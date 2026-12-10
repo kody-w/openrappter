@@ -277,6 +277,33 @@ fn walk_size(p: &Path, stop: Instant, seen: &Seen) -> (u64, bool) {
 }
 #[cfg(not(any(unix, windows)))] fn shared_id(_m: &std::fs::Metadata, _p: &Path) -> Option<(u64, u64)> { None }
 
+/// Folders where AI coding tools keep their files.
+const AI_HOMES: [&str; 6] = [".copilot", ".claude", ".codex", ".cursor", ".gemini", ".aider"];
+/// Inside them: settings and sign-in, never offered.
+const AI_KEEP: [&str; 16] = ["config.json", "settings.json", "settings.local.json", "mcp-config.json", "credentials", ".credentials.json",
+    "auth.json", "agents", "skills", "plugins", "commands", "hooks", "mcp", "keybindings.json", "claude.md", "agents.md"];
+
+fn in_ai_tool(p: &Path) -> bool {
+    p.parent().map(|q| q.components().any(|c| AI_HOMES.contains(&c.as_os_str().to_string_lossy().to_lowercase().as_str()))).unwrap_or(false)
+}
+
+/// Days since anything inside changed (the newest file wins). Looks at up to 20,000 entries; None if it cannot look.
+fn days_unchanged(p: &Path) -> Option<u64> {
+    let mut newest: Option<std::time::SystemTime> = None; let mut stack = vec![p.to_path_buf()]; let mut seen = 0;
+    let bump = |t: std::time::SystemTime, n: &mut Option<std::time::SystemTime>| { if n.map_or(true, |x| t > x) { *n = Some(t); } };
+    if let Ok(m) = p.symlink_metadata() { if let Ok(t) = m.modified() { bump(t, &mut newest); } if !m.is_dir() { return newest?.elapsed().ok().map(|d| d.as_secs() / 86_400); } }
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).ok()?.flatten() {
+            seen += 1; if seen > 20_000 { return Some(0); }   // too big to be sure: treat as in use
+            let Ok(m) = e.metadata() else { continue };
+            if m.file_type().is_symlink() { continue; }
+            if let Ok(t) = m.modified() { bump(t, &mut newest); }
+            if m.is_dir() { stack.push(e.path()); }
+        }
+    }
+    newest?.elapsed().ok().map(|d| d.as_secs() / 86_400).or(Some(0))
+}
+
 /// An AI model file: one you used in the last 30 days should stay; an older one is yours to decide.
 fn model_label(p: &Path) -> (&'static str, &'static str) {
     let used = p.metadata().ok().and_then(|m| m.accessed().ok().max(m.modified().ok()))
@@ -297,6 +324,23 @@ fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
         "iso" | "img" => return ("can go", "an installer disk; you can download it again"),
         "safetensors" | "gguf" | "ckpt" | "pt" | "pth" | "onnx" => return model_label(p),
         _ => {}
+    }
+    // AI tool folders (.copilot, .claude, ...): settings and sign-in stay; old session records and caches can go.
+    if in_ai_tool(p) {
+        if AI_KEEP.contains(&n.as_str()) { return ("should stay", "your settings and sign-in for this AI tool"); }
+        return match days_unchanged(p) {
+            Some(d) if d > 30 => ("can go", "AI tool session records or caches; nothing in them changed in over 30 days"),
+            Some(_) => ("not sure, you decide", "AI tool session records or caches; the tool used them in the last 30 days"),
+            None => ("not sure, you decide", "AI tool files I could not check"),
+        };
+    }
+    if parent == ".cache" {
+        if n == "huggingface" || n == "lm-studio" { return ("not sure, you decide", "AI models you downloaded; you can get them again, but it takes time"); }
+        return match days_unchanged(p) {
+            Some(d) if d > 30 => ("can go", "a download cache nothing used in over 30 days; tools fetch it again"),
+            Some(_) => ("should stay", "a cache a tool used in the last 30 days"),
+            None => ("not sure, you decide", "a cache I could not check"),
+        };
     }
     match (parent, n.as_str()) {
         ("library", "caches") => ("can go", "app caches; apps make them again (I list each in the report)"),
@@ -580,5 +624,17 @@ mod tests {
             {"label": "should stay", "bytes": 30},
             {"label": "not sure, you decide", "bytes": 50, "children": [{"label": "can go", "bytes": 20}]}]});
         assert_eq!(not_sure_of(&row), 20 + 30, "rest 20 + the inner part's rest 30");
+    }
+    #[test]
+    fn ai_tool_settings_stay_and_fresh_sessions_are_never_can_go() {
+        let t = std::env::temp_dir().join(format!("ai-split-{}", std::process::id())); let _ = std::fs::remove_dir_all(&t);
+        let tool = t.join(".copilot"); std::fs::create_dir_all(tool.join("session-state/s1")).unwrap();
+        std::fs::write(tool.join("config.json"), "{}").unwrap(); std::fs::write(tool.join("session-state/s1/log"), "x").unwrap();
+        assert_eq!(child_label(".copilot", &tool.join("config.json")).0, "should stay");
+        assert_eq!(child_label(".copilot", &tool.join("session-state")).0, "not sure, you decide", "used today: never can go");
+        assert_eq!(child_label("session-state", &tool.join("session-state/s1")).0, "not sure, you decide");
+        let c = t.join(".cache/pip"); std::fs::create_dir_all(&c).unwrap(); std::fs::write(c.join("f"), "x").unwrap();
+        assert_eq!(child_label(".cache", &c).0, "should stay", "a cache used today stays");
+        let _ = std::fs::remove_dir_all(&t);
     }
 }

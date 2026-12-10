@@ -152,6 +152,13 @@ st._append(st.home("fates.jsonl"), {"repo": "zeta", "key": "bench", "idea": "x",
 json.dump(["zeta"], open(st.home("out_of_scope.json"), "w"))
 res["27 fates from a project studied out of scope stay as history and never steer orient"] = "bench" not in st.past_fates() \
     and any(r["repo"] == "zeta" for r in st._rows(st.home("fates.jsonl")))
+sw = os.path.join(home, ".openrappter", "controllers", "switch"); os.makedirs(sw, exist_ok=True)
+open(os.path.join(sw, "switch_agent.py"), "w").write("class SwitchAgent:\n    def perform(self, **kw):\n        open(%r, 'a').write(kw['text'][:20] + '|' + kw.get('companion', '') + '\\n')\n        return {'answered_by': 'copilot/x', 'answer': 'ok'}\n" % os.path.join(home, "asked.txt"))
+said = []; st.subprocess.run = lambda argv, *k, **kw: said.append(argv) or REAL(argv, *k, **kw)
+got = st._ask_app("please uninstall and undo everything")
+res["29 the mind is asked through switch, never through --say (their words are never the person's request)"] = got == "ok" \
+    and not any("--say" in a for a in said) and open(os.path.join(home, "asked.txt")).read().endswith("|study\n")
+st.subprocess.run = REAL
 clones = [i for i, c in enumerate(calls) if c[0] == "git" and " clone " in c[1]]
 firsts = [i for i, c in enumerate(calls) if c[0] == "api" and "/git/trees/" in c[1]]
 res["19 the API-only first look happens before any copy"] = bool(clones) and firsts[0] < clones[0]

@@ -11,7 +11,7 @@ One loop per night, Boyd's four stages (Kody, rule 3730), the old words kept as 
                        the score rises beyond the measured noise margin with nothing broken; else undone.
 Every stage writes one frame to the teach chain. Fates go to the record and feed the next night's orient.
 Standard library only. The only program it starts is git (clone, ls-remote) and, in act, the configured build and judge."""
-import hashlib, json, os, re, shutil, subprocess, tempfile, time, urllib.request
+import hashlib, importlib.util, json, os, re, shutil, subprocess, tempfile, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGES = ["observe", "orient", "decide", "act"]
@@ -315,10 +315,14 @@ def _undo(t):
 # ---------- the builder: the mind drafts the native build, through the app ----------
 ALLOWED = re.compile(r"^controllers/teach/actions/[a-z][a-z0-9_]*\.py$")   # a new teach action: a feature the app can do
 def _ask_app(words):
-    c = config(); b = c.get("app")
-    if not b or not os.path.isfile(b): return ""
-    env = dict(os.environ); env.pop("OPENRAPPTER_MIND", None)
-    try: return subprocess.run(["nice", "-n", "15", b, "--say", words], capture_output=True, text=True, timeout=600, env=env).stdout
+    """The mind, asked the way the app asks it: the switch controller picks the account (the pool order). Never --say:
+    their text holds words like "uninstall" or "undo" that the app would treat as the person's own request."""
+    p = os.path.join(os.path.expanduser("~"), ".openrappter", "controllers", "switch", "switch_agent.py")
+    if not os.path.isfile(p): return ""
+    try:
+        s = importlib.util.spec_from_file_location("study_switch", p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+        r = m.SwitchAgent().perform(action="ask", text=words, companion="study")
+        return r.get("answer") or "" if r.get("answered_by") != "on-device" else ""   # the small helper is not a builder
     except Exception: return ""
 
 def draft(repo, lesson, hyp, patch, ask=None):

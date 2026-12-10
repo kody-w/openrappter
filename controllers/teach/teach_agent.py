@@ -261,6 +261,11 @@ def adapt(controller, wish="", yes="", use=None, evidence=None, folders=None, li
     if not use:
         return {"ok": False, "state": "question", "line": "Tell me what kind of files fill your disk, like photos, video, music or code. What fills it?"}
     ev = evidence or ["you said: %s" % wish]; tests = wish_tests(use, ev)
+    bp = os.path.join(HERE, "..", "tidy", "budget.py")
+    if _yes(yes) and os.path.isfile(bp):   # trying ways runs tests: heavy work, so it asks the budget first
+        s_ = importlib.util.spec_from_file_location("teach_budget", bp); b_ = importlib.util.module_from_spec(s_); s_.loader.exec_module(b_)
+        no = b_.may_do_heavy("that now")
+        if no: return {"ok": False, "state": "refused", "line": no}
     if folders is None and _yes(yes):   # a wish names the kind; a quick look (names and sizes only) finds where they are
         t = look(15)["tally"][use]
         folders = [f for f, b in sorted(t["folders"].items(), key=lambda x: -x[1])]

@@ -140,6 +140,13 @@ def _mind_for(acct):
         urllib.request.urlopen(m["url"] + "/health", timeout=3); return m["url"]
     except Exception: return None
 
+_LAST_REFUSAL = [None]
+
+def _budget():
+    p = os.path.join(HERE, "..", "tidy", "budget.py")
+    if not os.path.isfile(p): return None
+    s = importlib.util.spec_from_file_location("switch_budget", p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+
 def kernel_dir():
     """The pinned kernel the app carries: OPENRAPPTER_KERNEL_DIR, else beside the program the app noted at first start."""
     d = os.environ.get("OPENRAPPTER_KERNEL_DIR")
@@ -160,6 +167,8 @@ def start_mind(acct, wait=600):
     """A throwaway mind for one account: the pinned kernel, that account's own sign-in home, a free port. One per account."""
     k = kernel_dir()
     if not k: return None
+    no = _budget().may_do_heavy("start a thinking part") if _budget() else None
+    if no: _LAST_REFUSAL[0] = no; return None
     if _starts_this_hour() >= cap("mind_starts_per_hour", 4): return None   # a default-on limit; settings only tighten it
     os.makedirs(_oh("minds"), exist_ok=True)
     with open(_oh("minds", "starts.jsonl"), "a", encoding="utf-8") as f: f.write(json.dumps({"t": time.time(), "account": acct["id"]}) + "\n")
@@ -241,7 +250,7 @@ class SwitchAgent(BasicAgent):
         if not os.path.isfile(os.path.join(acct["folder"], "account.json")):
             json.dump({"tool": "copilot", "name": "this-computer", "kernel_home": own}, open(os.path.join(acct["folder"], "account.json"), "w"), indent=1)
         m = _mind_for(acct) or start_mind(acct)
-        if not m: return {"ok": False, "line": "I could not start my thinking part to sign you in. Try again in a minute."}
+        if not m: return {"ok": False, "state": "refused" if _LAST_REFUSAL[0] else "error", "line": _LAST_REFUSAL[0] or "I could not start my thinking part to sign you in. Try again in a minute."}
         def post(path):
             req = urllib.request.Request(m + path, data=b"{}", headers={"Content-Type": "application/json"})
             return json.load(urllib.request.urlopen(req, timeout=60))
@@ -338,5 +347,6 @@ class SwitchAgent(BasicAgent):
                     why = ("Your free help ran out, so the helper on this computer answered. " if ran_out else
                            "%s did not answer, so the helper on this computer answered. " % NAMES[first].capitalize()) if fell else ""
                     return {"ok": True, "answered_by": who, "fell_back": fell, "answer": ans, "line": why + ans}
+            if _LAST_REFUSAL[0]: return {"ok": False, "state": "refused", "line": _LAST_REFUSAL[0]}
             return {"ok": False, "line": "Nobody could answer right now. Ask me to set up the helper on this computer."}
         return {"ok": False, "line": "Ask me who answers, or pick Copilot, Claude, or the helper on this computer."}

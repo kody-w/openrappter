@@ -147,6 +147,7 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     if has(&["set up a helper", "set up the helper", "helper on this computer", "on-device helper", "on device helper"]) && !has(&["ask the helper"]) {
         return Some(("switch", "check", json!({})));
     }
+    if has(&["how much space do you use", "how much disk do you use", "your footprint", "how big are you", "how much room do you use"]) { return Some(("tidy", "footprint", json!({}))); }
     if has(&["what fills", "what is filling", "what takes up"]) { return Some(("tidy", "what_fills", json!({}))); }
     if has(&["tidy up", "clean up", "free up"]) { return Some(("tidy", "tidy", json!({}))); }
     if has(&["free space", "disk space", "space left", "room left", "how much space", "how much room"]) {

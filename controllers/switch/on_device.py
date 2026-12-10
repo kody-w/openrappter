@@ -231,6 +231,12 @@ class SetOneUpAgent(BasicAgent):
             if str(yes).strip().lower() != "yes":
                 return {"ok": False, "state": "needs_yes", "download_gb": round(dl, 1),
                         "line": "The download is about %s gigabytes. Say yes, and I set up %s." % (_gb(dl), fit["name"])}
+            bp = os.path.join(HERE, "..", "tidy", "budget.py")
+            if os.path.isfile(bp):
+                import importlib.util as _u
+                _s = _u.spec_from_file_location("od_budget", bp); _m = _u.module_from_spec(_s); _s.loader.exec_module(_m)
+                no = _m.may_do_heavy("this download")
+                if no: return {"ok": False, "state": "refused", "line": no}
             if free_gb() < dl + 2:
                 return {"ok": False, "state": "no_room", "line": "This computer needs about %s gigabytes of free room first. I changed nothing." % _gb(dl + 2)}
             if not b and not install():

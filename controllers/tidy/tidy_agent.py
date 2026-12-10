@@ -49,7 +49,7 @@ class TidyAgent(BasicAgent):
                            "(slow, frozen, carry_on, stop with a yes), and how much free help is left this month (usage). "
                            "health gives all of it in a few lines.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["health", "usage", "watch", "guard"] + list(ACTIONS)},
+                "action": {"type": "string", "enum": ["health", "usage", "watch", "guard", "footprint"] + list(ACTIONS)},
                 "what": {"type": "string", "description": "clear: which offered thing."},
                 "job": {"type": "integer", "description": "carry_on, stop: the job number."},
                 "yes": {"type": "string", "description": "clear, stop: the person's own 'yes'. Never fill this in for them."}},
@@ -66,8 +66,10 @@ class TidyAgent(BasicAgent):
             if action == "watch": return {"ok": True, "say": r.get("say", []), "line": " ".join(r.get("say", []))}
             return dict(r, ok=True)
         if action == "guard": return guard(kw.get("free_gb"))
+        if action == "footprint":
+            b = part("budget"); return {"ok": True, "bytes": b.footprint_bytes(), "line": b.footprint_line()}
         if action == "health":
-            room = part("lungs").room(); lines = [room["line"]]
+            room = part("lungs").room(); lines = [room["line"], part("budget").footprint_line()]
             try: lines.append(json.loads(part("usage_left").UsageLeftAgent().perform())["line"])
             except Exception: pass
             slow = part("memory_watch").MemoryWatchAgent().perform("slow")

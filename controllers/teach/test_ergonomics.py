@@ -19,4 +19,6 @@ r = _e.check("28.0 gigabytes of it is system space I can't look into, such as co
 ok(not r["ok"] and any("raw app ID" in f for f in r["flags"]), r)
 ok(_e.check("28.0 gigabytes of it is system space I can't look into, such as an app's private storage, owned by the system.")["ok"], "plain words pass")
 ok(_e.check("Can go: omarchy-4.0.2.iso 6.2 gigabytes.")["ok"], "a file name is not an app ID")
-print("%d of 11 checks pass" % n)
+ok(_e.check("I told my cat I was stressed.")["ok"], "a feeling is not passive voice")
+ok(not _e.check("The file was deleted by the tool.")["ok"], "real passive voice still fails")
+print("%d of 13 checks pass" % n)

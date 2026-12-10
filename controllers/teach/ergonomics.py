@@ -10,6 +10,10 @@ TERM = re.compile(r"\b([A-Z]{2,}[a-z]?|[a-z]+_[a-z_]+)\b")
 DEFINED = re.compile(r"\(([^)]{3,})\)|\bmeans\b|\bis a\b|\bis an\b|\bthat is\b", re.I)
 # A raw app ID (reverse-DNS, like "com.apple.Something") means nothing to people: always a fail.
 RAW_ID = re.compile(r"\b(?:com|org|net|io|app|dev|group|co|me)\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\b")
+# Words that end in -ed but tell how someone feels or is ("I was stressed"): a state, not passive voice.
+FEELINGS = {"stressed", "tired", "bored", "excited", "worried", "scared", "interested", "surprised", "pleased", "confused",
+            "relaxed", "annoyed", "amazed", "disappointed", "embarrassed", "frustrated", "overwhelmed", "satisfied",
+            "married", "ashamed", "exhausted", "thrilled", "delighted", "amused", "puzzled", "impressed", "relieved", "convinced"}
 KNOWN = {"AI", "OK", "PM", "AM", "USB", "PDF", "Mac", "TV", "ID"}
 
 
@@ -24,7 +28,7 @@ def check(text, kind="description"):
     for s in ss:
         words = re.findall(r"[A-Za-z0-9'%]+", s)
         if len(words) > limit: flags.append("long sentence (%d words): %s" % (len(words), s[:60]))
-        if PASSIVE.search(s): flags.append("passive voice: %s" % s[:60])
+        if any(m.group(2).lower() not in FEELINGS for m in PASSIVE.finditer(s)): flags.append("passive voice: %s" % s[:60])
         if len(re.findall(r"\b(and|but|so|which|while|because)\b", s, re.I)) >= 3: flags.append("more than one idea: %s" % s[:60])
         for w, plain in LONG_WORDS.items():
             if re.search(r"\b" + w + r"\b", s, re.I): flags.append('say "%s", not "%s"' % (plain, w))

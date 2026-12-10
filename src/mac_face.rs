@@ -123,6 +123,8 @@ define_class!(
         }
         #[unsafe(method(summonFromRar:))]
         fn summon_from_rar(&self, _s: &AnyObject) {
+            // The person asked: only now answer "Summon it" from this Mac's browser (loopback, pairing key).
+            std::thread::spawn(|| { let _ = openrappter::summon::serve(openrappter::record::default_home(), openrappter::summon::port()); });
             let k = openrappter::summon::key(&openrappter::record::default_home());
             open_url(&openrappter::summon::pair_link(openrappter::summon::port(), &k));
             open_url(&format!("{}/distros.html", openrappter::summon::RAR));
@@ -488,8 +490,7 @@ fn look_for_left_running() {
     if now < LAST.load(Ordering::Relaxed) + 600 { return; }
     LAST.store(now, Ordering::Relaxed);
     std::thread::spawn(|| { let _ = openrappter::doing::look_for_left_running(&openrappter::record::default_home()); });
-    // Summon from RAR: answer "Summon it" from this Mac's browser (loopback, pairing key).
-    std::thread::spawn(|| { let _ = openrappter::summon::serve(openrappter::record::default_home(), openrappter::summon::port()); });
+    // Nothing listens for websites on its own (rule 3935): Summon from RAR starts only when the person picks it in the menu.
 }
 
 fn send_waiting() {

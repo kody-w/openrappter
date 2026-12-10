@@ -8,6 +8,14 @@ def _py():
     if os.name == "nt" and "\\WindowsApps\\PythonSoftwareFoundation" in e:
         return _sh.which("python3") or _sh.which("python") or e
     return e
+def _run(*a, **k):
+    # Windows Store Python sometimes refuses a start under load (error 1920); try again a few times.
+    import time
+    for n in range(5):
+        try: return subprocess.run(*a, **k)
+        except OSError as x:
+            if getattr(x, "winerror", None) != 1920 or n == 4: raise
+            time.sleep(0.3 * (n + 1))
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 S, B = "Space check", "Big files"
@@ -27,7 +35,7 @@ CASES = [
 def route(ask):
     with tempfile.TemporaryDirectory() as t:
         env = dict(os.environ, STILL_QUIET_MISS="1", STILL_DRY="1")
-        out = subprocess.run([_py(), "-I", str(HERE / "engine.py"), str(HERE / "saved"), ask, str(Path(t) / "s.json")],
+        out = _run([_py(), "-I", str(HERE / "engine.py"), str(HERE / "saved"), ask, str(Path(t) / "s.json")],
                              capture_output=True, text=True, env=env, cwd=HERE).stdout
         return json.loads(out).get("app")
 score = 0

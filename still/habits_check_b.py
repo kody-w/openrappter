@@ -7,13 +7,21 @@ def _py():
     if os.name == "nt" and "\\WindowsApps\\PythonSoftwareFoundation" in e:
         return _sh.which("python3") or _sh.which("python") or e
     return e
+def _run(*a, **k):
+    # Windows Store Python sometimes refuses a start under load (error 1920); try again a few times.
+    import time
+    for n in range(5):
+        try: return subprocess.run(*a, **k)
+        except OSError as x:
+            if getattr(x, "winerror", None) != 1920 or n == 4: raise
+            time.sleep(0.3 * (n + 1))
 from pathlib import Path
 
 LAYER = Path(__file__).resolve().parent / "habits" / "layer.py"
 
 
 def run(moment, data):
-    p = subprocess.run([_py(), "-I", str(LAYER), moment], input=json.dumps(data), capture_output=True, text=True, timeout=10)
+    p = _run([_py(), "-I", str(LAYER), moment], input=json.dumps(data), capture_output=True, text=True, timeout=10)
     return p.returncode, (json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else p.stderr)
 
 

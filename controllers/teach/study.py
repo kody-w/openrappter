@@ -459,6 +459,8 @@ def studied():
     parts = ["kept %d" % c("kept"), "we already do %d better" % c("already better")]
     if c("rejected"): parts.append("set aside %d" % c("rejected"))
     parts.append("parked %d for you" % c("parked"))
+    before = sum(1 for l in _load(home("lessons", n["repo"], "last.json"), {}).get("lessons", []) if l.get("stopped", {}).get("why") == "decided before")
+    if before: parts.insert(-1, "skipped %d I decided on before" % before)
     line = "Tonight I studied %s: %s." % (n["repo"], ", ".join(parts))
     if waiting: line += " %d still wait to be tried." % waiting
     _save(home("morning.json"), {"line": line, "at": now()})

@@ -723,7 +723,7 @@ mod tests {
     fn the_open_file_check_never_opens_a_target_file() {
         // The check must only ask (lsof, Restart Manager): never open a target for writing or without sharing,
         // which would make a running app fail on that file while we hold it.
-        let src = include_str!("report.rs");
+        let src = include_str!("report.rs").replace("\r\n", "\n");   // Windows checkouts may use CRLF
         let a = src.find("fn open_now(").unwrap(); let b = a + src[a..].find("\n}\n").unwrap();
         let body = &src[a..b];
         for bad in ["OpenOptions", "share_mode", "write(true)", "File::open", "File::create", "CreateFileW"] {

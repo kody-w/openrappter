@@ -39,6 +39,9 @@ pub fn kinds(root: &Path, temp: &Path) -> Vec<Kind> {
     out
 }
 
+/// An installer by its name ending.
+pub fn is_installer(name: &str) -> bool { INSTALLERS.iter().any(|x| name.ends_with(x)) }
+
 fn age_ok(m: &std::fs::Metadata, cut: SystemTime, also_opened: bool) -> bool {
     let changed = m.modified().map(|t| t < cut).unwrap_or(false);
     let opened = !also_opened || m.accessed().map(|t| t < cut).unwrap_or(false);

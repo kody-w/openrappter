@@ -1,0 +1,167 @@
+//! Tidy's groundwork (rule 3808): ONE full scan, done ahead of time, offer-only. Every candidate is listed with its size,
+//! the plain reason it could go, its safety checks (in use, changed recently, work not on GitHub) and whether it can be
+//! put back. Nothing is removed here. The person sorts the report afterwards: clear vs leave alone, per item or group.
+//! Names, sizes and times only: never a file's contents.
+use crate::space::{ai_leftovers_after, kept, kinds};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+const DAY: u64 = 86_400;
+
+fn size_of(p: &Path, stop: Instant) -> u64 {
+    let Ok(m) = p.symlink_metadata() else { return 0 };
+    if !m.is_dir() { return m.len(); }
+    let mut total = 0; let mut stack = vec![p.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        if Instant::now() > stop { break; }
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(m) = e.path().symlink_metadata() else { continue };
+            if m.is_dir() { stack.push(e.path()); } else { total += m.len(); }
+        }
+    }
+    total
+}
+
+fn days_since_change(p: &Path, now: SystemTime) -> u64 {
+    p.symlink_metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| now.duration_since(t).ok()).map(|d| d.as_secs() / DAY).unwrap_or(0)
+}
+
+/// The extra kinds, beyond the everyday ones: build and package caches and old phone backups. Each is safe by kind
+/// (tools fetch or build them again), and each still passes the per-item checks.
+fn extra_kinds(root: &Path) -> Vec<(&'static str, PathBuf, &'static str, bool, u64)> {
+    // (kind, folder, reason, one item per child folder?, older than N days)
+    let mut out = vec![];
+    let j = |rel: &[&str]| rel.iter().fold(root.to_path_buf(), |p, r| p.join(r));
+    let mut add = |k, p: PathBuf, why, per_child, days| if p.is_dir() { out.push((k, p, why, per_child, days)) };
+    add("xcode-build", j(&["Library", "Developer", "Xcode", "DerivedData"]), "Xcode build files. Xcode makes them again on the next build.", true, 14);
+    add("ios-backups", j(&["Library", "Application Support", "MobileSync", "Backup"]), "An old phone backup that nobody changed in 6 months.", true, 180);
+    add("npm-cache", j(&[".npm", "_cacache"]), "The npm download cache. npm fetches what it needs again.", false, 0);
+    add("npm-cache", j(&["AppData", "Local", "npm-cache"]), "The npm download cache. npm fetches what it needs again.", false, 0);
+    add("pip-cache", j(&["Library", "Caches", "pip"]), "The pip download cache. pip fetches what it needs again.", false, 0);
+    add("pip-cache", j(&[".cache", "pip"]), "The pip download cache. pip fetches what it needs again.", false, 0);
+    add("pip-cache", j(&["AppData", "Local", "pip", "Cache"]), "The pip download cache. pip fetches what it needs again.", false, 0);
+    add("cargo-cache", j(&[".cargo", "registry", "cache"]), "The Rust download cache. cargo fetches what it needs again.", false, 0);
+    out
+}
+
+fn reason_for(kind: &str) -> &'static str {
+    match kind {
+        "trash" => "In the Trash already.",
+        "recycle" => "In the Recycle Bin already.",
+        "caches" => "An app cache. The app makes it again when it needs it.",
+        "browser-caches" => "A browser cache. The browser makes it again.",
+        "old-temp" => "A temp file nobody changed in 7 days.",
+        "old-installers" => "An installer nobody opened in 30 days.",
+        _ => "Safe by kind.",
+    }
+}
+
+#[cfg(unix)]
+fn in_use(p: &Path) -> bool {
+    let lsof = if Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "lsof" };
+    let mut c = std::process::Command::new(lsof); c.arg("-t");
+    if p.is_dir() { c.arg("+D"); }
+    c.arg(p).output().map(|o| !o.stdout.is_empty()).unwrap_or(false)
+}
+#[cfg(not(unix))]
+fn in_use(p: &Path) -> bool {
+    let tmp = p.with_extension("openrappter-check");
+    if std::fs::rename(p, &tmp).is_err() { return true; }
+    std::fs::rename(&tmp, p).is_err()
+}
+
+/// Installers in Downloads that are the same file twice ("Setup.dmg" and "Setup (1).dmg", same size): the copy can go.
+fn duplicate_installers(dl: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dl) else { return vec![] };
+    let files: Vec<(PathBuf, u64, String)> = rd.flatten().filter_map(|e| {
+        let p = e.path(); let m = p.symlink_metadata().ok()?;
+        if !m.is_file() { return None; }
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        if !crate::space::is_installer(&n) { return None; }
+        let stem = n.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or(n.clone());
+        let base = stem.trim_end_matches(|c: char| c == ')' || c.is_ascii_digit() || c == '(' || c == ' ').to_string();
+        Some((p, m.len(), base))
+    }).collect();
+    let mut out = vec![];
+    for (p, size, base) in &files {
+        let name = p.file_name().unwrap().to_string_lossy().to_lowercase();
+        let is_copy = name.contains(" (") && name.contains(')');
+        if is_copy && files.iter().any(|(q, s, b)| q != p && s == size && b == base && !q.file_name().unwrap().to_string_lossy().contains(" (")) { out.push(p.clone()); }
+    }
+    out
+}
+
+/// The whole groundwork: every candidate with size, reason, checks and whether it can be put back. Offer-only.
+pub fn build(root: &Path, temp: &Path, leftover_temps: &[PathBuf], home_bound: bool, limit: Duration) -> Value {
+    let started = Instant::now(); let now = SystemTime::now(); let stop = started + limit;
+    let inside = |p: &Path| !home_bound || p.starts_with(root);
+    let mut items: Vec<Value> = vec![];
+    let mut push = |kind: &str, group: &str, p: PathBuf, why: String, put_back: bool, items: &mut Vec<Value>| {
+        if !inside(&p) || kept(root, &p) { return; }
+        let bytes = size_of(&p, (Instant::now() + Duration::from_secs(10)).min(stop + Duration::from_secs(10)));
+        if bytes == 0 { return; }
+        let days = days_since_change(&p, now);
+        let busy = in_use(&p);
+        let safe = !busy;
+        items.push(json!({"kind": kind, "group": group, "path": p.to_string_lossy(), "bytes": bytes, "reason": why,
+            "days_unchanged": days, "in_use": busy, "put_back": put_back, "safe": safe,
+            "advice": if safe { "clear" } else { "leave alone: an app has it open" }}));
+    };
+    for k in kinds(root, temp) {
+        if Instant::now() > stop { break; }
+        let put_back = matches!(k.what, "caches" | "browser-caches" | "old-installers");
+        let Ok(rd) = std::fs::read_dir(&k.path) else { continue };
+        let cut = now - Duration::from_secs(k.days * DAY);
+        for e in rd.flatten() {
+            let p = e.path(); let Ok(m) = p.symlink_metadata() else { continue };
+            let ok_age = |also_opened: bool| m.modified().map(|t| t < cut).unwrap_or(false) && (!also_opened || m.accessed().map(|t| t < cut).unwrap_or(false));
+            let take = match k.what {
+                "old-temp" => ok_age(false),
+                "old-installers" => m.is_file() && crate::space::is_installer(&p.to_string_lossy().to_lowercase()) && ok_age(true),
+                _ => true,
+            };
+            if take { push(k.what, k.words, p, reason_for(k.what).to_string(), put_back, &mut items); }
+        }
+        if k.what == "old-installers" {
+            for p in duplicate_installers(&k.path) {
+                if !items.iter().any(|i| i["path"] == json!(p.to_string_lossy())) {
+                    push("duplicate-installers", "installers you have twice", p, "The same installer twice. This copy can go.".into(), true, &mut items);
+                }
+            }
+        }
+    }
+    for (kind, folder, why, per_child, days) in extra_kinds(root) {
+        if Instant::now() > stop { break; }
+        if per_child {
+            let Ok(rd) = std::fs::read_dir(&folder) else { continue };
+            for e in rd.flatten() {
+                if days_since_change(&e.path(), now) >= days { push(kind, kind, e.path(), why.to_string(), true, &mut items); }
+            }
+        } else { push(kind, kind, folder, why.to_string(), true, &mut items); }
+    }
+    let lo = ai_leftovers_after(root, leftover_temps, 3);
+    for it in lo["items"].as_array().cloned().unwrap_or_default() {
+        let p = PathBuf::from(it["path"].as_str().unwrap_or(""));
+        if !inside(&p) { continue; }
+        items.push(json!({"kind": "ai-leftovers", "group": "coding tool leftovers", "path": it["path"], "bytes": it["bytes"], "reason": it["why"],
+            "days_unchanged": it["days"], "in_use": false, "put_back": true, "safe": true, "advice": "clear"}));
+    }
+    items.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
+    for (n, i) in items.iter_mut().enumerate() { i["n"] = json!(n + 1); }
+    let total: u64 = items.iter().filter(|i| i["safe"] == json!(true)).filter_map(|i| i["bytes"].as_u64()).sum();
+    json!({"schema": "openrappter-tidy-report/1", "items": items, "safe_bytes": total, "seconds": started.elapsed().as_secs_f64(),
+           "complete": Instant::now() <= stop, "held_back_leftovers": lo["held_back"], "fills_most": lo["fills_most"]})
+}
+
+/// `openrappter --tidy-report <root> <temp> <home-bound 0|1> [leftover temp folders...]`: one JSON line. Read only.
+pub fn cli(args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--tidy-report")?;
+    let (Some(root), Some(temp), Some(bound)) = (args.get(i + 1), args.get(i + 2), args.get(i + 3)) else {
+        eprintln!("usage: --tidy-report <root> <temp> <home-bound 0|1> [leftover temp folders...]"); return Some(2)
+    };
+    let temps: Vec<PathBuf> = args[i + 4..].iter().map(PathBuf::from).collect();
+    println!("{}", build(Path::new(root), Path::new(temp), &temps, bound == "1", Duration::from_secs(240)));
+    Some(0)
+}

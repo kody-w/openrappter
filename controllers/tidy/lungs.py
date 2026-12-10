@@ -407,6 +407,75 @@ def clear(what, yes=""):
             "line": (("I moved %s to %s, so you can put them back. You now have %s gigabytes free." % (offer["words"].split(" (")[0], bin_, _gb(after))) if moved
                     else "I cleared %s. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))) + note}
 
+REPORT = lambda: os.path.join(os.path.expanduser("~"), ".openrappter", "tidy-report.json")
+
+def report(show=15):
+    """The groundwork, done once (rule 3808): every candidate with size, reason and checks. Offer-only; nothing goes."""
+    exe = os.environ.get("OPENRAPPTER_BIN") or shutil.which("openrappter")
+    if not exe or not os.path.isfile(exe): return {"ok": False, "line": "I can't look right now. Ask me again in a minute."}
+    temp = next((p for k, p, w, d in _candidates() if k == "old-temp"), os.path.join(_home(), ".no-temp-folder"))
+    try:
+        out = subprocess.run([exe, "--tidy-report", _home(), temp, "1" if home_bound() else "0"] + _leftover_temps(), capture_output=True, text=True, timeout=600)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {"ok": False, "line": "I could not finish looking. I changed nothing."}
+    r["at"] = time.time(); os.makedirs(os.path.dirname(REPORT()), exist_ok=True)
+    json.dump(r, open(REPORT(), "w", encoding="utf-8"), indent=1)
+    with open(CHAIN, "a", encoding="utf-8") as f: f.write(json.dumps({"kind": "scanned", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "items": len(r["items"])}) + "\n")
+    items = r["items"]
+    if not items: return {"ok": True, "report": r, "line": "I looked at everything once. I found nothing to clear."}
+    rows = ["%d. %s (%s). %s%s" % (i["n"], os.path.basename(i["path"].rstrip("/\\")), size_words(i["bytes"]), i["reason"],
+            "" if i["safe"] else " Leave this alone: an app has it open.") for i in items[:show]]
+    more = len(items) - show
+    line = ("I looked at everything once. I found %d things, and %s of them are safe to clear.\n" % (len(items), size_words(r["safe_bytes"])) +
+            "\n".join(rows) + ("\nAnd %d smaller things." % more if more > 0 else "") +
+            "\nNothing is gone yet. Say clear and the numbers, like clear 1, 3. Say keep and a number, and I never offer it again.")
+    return {"ok": True, "report": r, "line": line}
+
+def _chosen(nums):
+    try: r = json.load(open(REPORT(), encoding="utf-8"))
+    except (OSError, ValueError): return None, []
+    if time.time() - r.get("at", 0) > DAY: return None, []
+    want = set(int(n) for n in nums)
+    return r, [i for i in r["items"] if i["n"] in want]
+
+def choose(nums):
+    """The person's pick from the report: say exactly what goes and how, then wait for the yes."""
+    r, picked = _chosen(nums)
+    if r is None: return {"ok": False, "state": "no_report", "line": "Ask me what you can clear first. Then pick by number."}
+    if not picked: return {"ok": False, "state": "none", "line": "Those numbers are not in the list."}
+    unsafe = [i for i in picked if not i["safe"]]
+    if unsafe: return {"ok": False, "state": "unsafe", "line": "Number %d is in use right now, so I leave it alone." % unsafe[0]["n"]}
+    words = ", ".join("%d (%s)" % (i["n"], size_words(i["bytes"])) for i in picked)
+    back = all(i["put_back"] for i in picked)
+    return {"ok": True, "state": "chosen", "nums": [i["n"] for i in picked],
+            "line": "I will clear %s. %s Say yes." % (words, "You can put them back from the Trash." if back else "Some go for good.")}
+
+def clear_items(nums, yes=""):
+    """Clears exactly the chosen report items and nothing else, with the person's yes. Put-back-able ones go to the Trash."""
+    if offer_only(): return {"ok": False, "state": "offer_only", "line": "I only show what I could free here. I changed nothing."}
+    if str(yes).strip().lower() != "yes": return {"ok": False, "state": "needs_yes", "line": "I need your yes first."}
+    r, picked = _chosen(nums)
+    if not picked: return {"ok": False, "state": "none", "line": "Ask me what you can clear first."}
+    gone = failed = 0
+    for i in picked:
+        p = i["path"]
+        if not os.path.exists(p) or (home_bound() and not inside_home(p)) or not i["safe"]: failed += 1; continue
+        try:
+            if i["put_back"] and to_trash(p): gone += 1; continue
+            if i["put_back"]: failed += 1; continue
+            shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p); gone += 1
+        except OSError: failed += 1
+    with open(CHAIN, "a", encoding="utf-8") as f: f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "items": [i["n"] for i in picked], "gone": gone}) + "\n")
+    if not gone: return {"ok": False, "state": "failed", "line": "I could not clear those. Nothing changed."}
+    return {"ok": True, "gone": gone, "line": "I cleared %d of the %d you picked. You now have %s gigabytes free.%s" %
+            (gone, len(picked), _gb(shutil.disk_usage(_home()).free), (" %d could not go, so they stay." % failed) if failed else "")}
+
+def keep_item(n):
+    r, picked = _chosen([n])
+    if not picked: return {"ok": False, "line": "That number is not in the list."}
+    return keep(picked[0]["path"])
+
 class LungsAgent(BasicAgent):
     def __init__(self):
         self.name = "lungs"
@@ -425,5 +494,9 @@ class LungsAgent(BasicAgent):
         if action == "what_fills": return what_fills(int(kw.get("limit_seconds") or 60))
         if action == "tidy": return tidy(int(kw.get("limit_seconds") or 30), kw.get("only"))
         if action == "keep": return keep(kw.get("path") or kw.get("text") or "")
+        if action == "report": return report()
+        if action == "choose": return choose(kw.get("nums") or [])
+        if action == "clear_items": return clear_items(kw.get("nums") or [], yes)
+        if action == "keep_item": return keep_item(kw.get("n"))
         if action == "clear": return clear(what, yes)
         return {"ok": False, "line": "Ask me for room, what fills the disk, or tidy."}

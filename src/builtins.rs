@@ -150,6 +150,13 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     if has(&["how much space do you use", "how much disk do you use", "your footprint", "how big are you", "how much room do you use"]) { return Some(("tidy", "footprint", json!({}))); }
     if has(&["what fills", "what is filling", "what takes up"]) { return Some(("tidy", "what_fills", json!({}))); }
     // A named group: "clear the app caches", "free up the old installers", "clear the browser caches".
+    // The one-scan report and the person's per-item sort (rule 3808).
+    if has(&["what can i clear", "what could i clear", "what can you clear", "tidy report"]) { return Some(("tidy", "report", json!({}))); }
+    let nums: Vec<u64> = l.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect();
+    if (l.starts_with("clear ") || l.starts_with("delete ")) && !nums.is_empty() && l.chars().filter(|c| c.is_alphabetic()).count() < 12 {
+        return Some(("tidy", "choose", json!({"nums": nums})));
+    }
+    if l.starts_with("keep ") && nums.len() == 1 && l.chars().filter(|c| c.is_alphabetic()).count() < 10 { return Some(("tidy", "keep_item", json!({"n": nums[0]}))); }
     if let Some(rest) = l.strip_prefix("keep ").or_else(|| l.strip_prefix("never offer ")) {
         let path = t[t.len() - rest.len()..].trim().trim_end_matches('.').to_string();
         if path.contains('/') || path.contains('\\') || path.starts_with('~') { return Some(("tidy", "keep", json!({"path": path}))); }
@@ -194,6 +201,7 @@ fn waits(controller: &str, action: &str, args: &Value, r: &Value) -> Option<(&'s
         ("switch", "check", _) if r["ready"].as_bool() == Some(false) && r["fits"].is_string() => Some(("switch", "setup", json!({"yes": "yes", "wait": true}))),
         ("switch", "sign_in", "code") => Some(("switch", "signed_in", json!({}))),
         ("switch", "signed_in", "pending") => Some(("switch", "signed_in", json!({}))),
+        ("tidy", "choose", "chosen") => Some(("tidy", "clear_items", json!({"nums": r["nums"], "yes": "yes"}))),
         ("tidy", "health", _) => r["room"]["offers"].as_array().and_then(|o| o.first()).map(|o| ("tidy", "clear", json!({"what": o["what"], "yes": "yes"}))),
         ("tidy", "tidy", _) => r["offers"].as_array().and_then(|o| match args["only"].as_str() {
             Some(k) => o.iter().find(|x| x["what"] == json!(k)),

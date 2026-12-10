@@ -9,6 +9,7 @@ pub mod mind;
 pub mod seed;
 pub mod builtins;
 pub mod space;
+pub mod report;
 pub mod words;
 pub mod driver;
 pub mod device;

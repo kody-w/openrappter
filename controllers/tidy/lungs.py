@@ -12,7 +12,13 @@ OFFERS = os.path.join(HERE, "offers.json")
 CHAIN = os.path.join(HERE, "chain.jsonl")   # tests point this at their own folder
 DAY = 86400
 
-def _home(): return os.path.expanduser("~")
+def _home():
+    """Where tidy looks. OPENRAPPTER_TIDY_ROOT points it at another home (a proof on a real disk from a test home)."""
+    return os.environ.get("OPENRAPPTER_TIDY_ROOT") or os.path.expanduser("~")
+
+def offer_only():
+    """OPENRAPPTER_OFFER_ONLY=1: tidy only offers. Nothing is moved or deleted, even with a yes (proofs on real disks)."""
+    return os.environ.get("OPENRAPPTER_OFFER_ONLY") == "1"
 def _gb(n): return round(n / 1e9, 1)
 def _short(p): return p.replace(_home(), "~", 1) if p.startswith(_home()) else p
 
@@ -106,19 +112,41 @@ def _what_fills(limit_seconds=60, top=8):
     return {"ok": True, "biggest": rows, "line": line}
 
 INSTALLERS = (".dmg", ".pkg", ".msi", ".exe", ".iso", ".msix", ".appinstaller")
-SHORT = {"trash": "Trash", "caches": "app caches", "old-temp": "old temp files", "old-installers": "old installers"}
+SHORT = {"trash": "Trash", "caches": "app caches", "old-temp": "old temp files", "old-installers": "old installers",
+         "recycle": "Recycle Bin", "browser-caches": "browser caches"}
 
 def _candidates():
     """The only kinds it ever offers, all safe by kind: the Trash, app caches, old temp files, and installers in
     Downloads nobody opened in 30 days. Never documents, photos, or anything it cannot place in one of these."""
     h = _home(); out = []
-    caches = os.path.join(h, "Library", "Caches") if sys.platform == "darwin" else os.path.join(h, "AppData", "Local", "Temp") if os.name == "nt" else os.path.join(h, ".cache")
-    for kind, path, words in (("trash", os.path.join(h, ".Trash"), "the Trash"),
-                              ("caches", caches, "the app caches (apps make these again when they need them)")):
-        if os.path.isdir(path): out.append((kind, path, words, 0))
-    out.append(("old-temp", tempfile.gettempdir(), "files in the temp folder that nobody changed in 7 days", 7))
+    if os.name == "nt":
+        out += [("recycle", p, "the Recycle Bin", 0) for p in _recycle_bins()]
+        for name, rel in (("browser-caches", ("AppData", "Local", "Google", "Chrome", "User Data", "Default", "Cache")),
+                          ("browser-caches", ("AppData", "Local", "Microsoft", "Edge", "User Data", "Default", "Cache"))):
+            p = os.path.join(h, *rel)
+            if os.path.isdir(p): out.append((name, p, "browser caches (the browser makes them again)", 0))
+        temp = os.path.join(h, "AppData", "Local", "Temp")
+    else:
+        if os.path.isdir(os.path.join(h, ".Trash")): out.append(("trash", os.path.join(h, ".Trash"), "the Trash", 0))
+        caches = os.path.join(h, "Library", "Caches") if sys.platform == "darwin" else os.path.join(h, ".cache")
+        if os.path.isdir(caches): out.append(("caches", caches, "the app caches (apps make these again when they need them)", 0))
+        temp = tempfile.gettempdir() if not os.environ.get("OPENRAPPTER_TIDY_ROOT") else os.environ.get("OPENRAPPTER_TIDY_TEMP", tempfile.gettempdir())
+    if os.path.isdir(temp): out.append(("old-temp", temp, "files in the temp folder that nobody changed in 7 days", 7))
     dl = os.path.join(h, "Downloads")
     if os.path.isdir(dl): out.append(("old-installers", dl, "installers in Downloads that nobody opened in 30 days", 30))
+    return out
+
+def _recycle_bins():
+    """This person's own Recycle Bin folders (one per drive), only the ones they can read."""
+    out = []
+    for drive in ("C:\\",):
+        root = os.path.join(drive, "$Recycle.Bin")
+        try:
+            for sid in os.listdir(root):
+                p = os.path.join(root, sid)
+                try: os.listdir(p); out.append(p)
+                except OSError: pass
+        except OSError: pass
     return out
 
 def to_trash(p):
@@ -175,15 +203,19 @@ def tidy(limit_seconds=30):
             else:
                 try: n += os.lstat(p).st_size
                 except OSError: pass
-        if n >= 1_000_000: offers.append({"what": kind, "words": words, "short": SHORT[kind], "gb": _gb(n), "bytes": n, "folder": path})
+        prev = next((o for o in offers if o["what"] == kind), None)
+        if prev: prev["bytes"] += n; prev["gb"] = _gb(prev["bytes"]); prev.setdefault("folders", [prev["folder"]]).append(path); continue
+        if n >= 1_000_000: offers.append({"what": kind, "words": words, "short": SHORT[kind], "gb": _gb(n), "bytes": n, "folder": path, "partial": time.time() > end})
     offers.sort(key=lambda o: -o["bytes"])
     json.dump({"at": time.time(), "offers": offers}, open(OFFERS, "w", encoding="utf-8"), indent=1)
     if not offers:
         return {"ok": True, "offers": [], "line": "I found nothing safe to clear right now."}
     total = _gb(sum(o["bytes"] for o in offers))
     first = offers[0]
-    line = ("I can free about %s. The biggest is %s, about %s. Say yes to one thing, and I clear only that thing."
-            % (size_words(sum(o["bytes"] for o in offers)), first["words"], size_words(first["bytes"])))
+    # One line per group, biggest first: what it is and about how big. "At least" when the count ran out of time.
+    rows = ["%s: %s%s." % (o["words"][0].upper() + o["words"][1:], "at least " if o.get("partial") else "about ", size_words(o["bytes"])) for o in offers]
+    line = ("I can free about %s.\n" % size_words(sum(o["bytes"] for o in offers)) + "\n".join(rows) +
+            "\nSay yes, and I clear the first one only.")
     return {"ok": True, "offers": offers, "line": line}
 
 def _in_use(path):
@@ -195,6 +227,8 @@ def _in_use(path):
 
 def clear(what, yes=""):
     """Clears ONE offered thing, only with the person's yes. Old offers (over a day) must be looked at again."""
+    if offer_only():
+        return {"ok": False, "state": "offer_only", "line": "I only show what I could free here. I changed nothing."}
     if str(yes).strip().lower() != "yes":
         return {"ok": False, "state": "needs_yes", "line": "Clearing is for good. I need your yes for this one thing first."}
     try: o = json.load(open(OFFERS, encoding="utf-8"))

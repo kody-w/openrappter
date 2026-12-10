@@ -59,6 +59,15 @@ def study(*a, **k): k.setdefault("fetch", fetch); return _study(*a, **k)
 st.subprocess.run = spy
 heads = {"alpha": st.head_of(a), "beta": st.head_of(b), "gamma": "g1"}
 
+g1 = study(heads=heads); g2 = study(heads=heads); commit(b, "src/late.py", "y = 1\n")
+g3 = study(heads=dict(heads, beta=st.head_of(b)))
+json.dump(["alpha"], open(st.home("stable.json"), "w")); g4 = st.pick({}, dict(heads, beta=st.head_of(b)))
+res["26 the queue never moves past the first project until Kody marks it stable"] = [g1["repo"], g2["repo"], g3["repo"]] == ["alpha"] * 3 \
+    and g4["name"] == "beta"
+for f in ("queue.json", "fates.jsonl", "night.json"):
+    if os.path.exists(st.home(f)): os.remove(st.home(f))
+json.dump(["alpha", "beta", "gamma"], open(st.home("stable.json"), "w"))   # the round robin checks below run as if all were stable
+heads["beta"] = st.head_of(b)
 r1 = study(heads=heads)
 res["1 study picks the first on the list when none were studied"] = r1["repo"] == "alpha"
 r2 = study(heads=heads)
@@ -133,6 +142,10 @@ res["25 the builder never writes outside a test or a built-in controller, and ne
     not st.draft("beta", les, hy, pp + "2", ask=lambda w: '{"path": "src/main.rs", "content": "x"}') \
     and not st.draft("beta", les, hy, pp + "3", ask=lambda w: '{"path": "README.md", "content": "x"}') \
     and not st.draft("beta", les, hy, pp + "4", ask=lambda w: '{"path": "tests/../src/x.rs", "content": "x"}')
+st._append(st.home("fates.jsonl"), {"repo": "zeta", "key": "bench", "idea": "x", "fate": "rejected", "stage": "orient", "why": "w", "at": "2026-01-01"})
+json.dump(["zeta"], open(st.home("out_of_scope.json"), "w"))
+res["27 fates from a project studied out of scope stay as history and never steer orient"] = "bench" not in st.past_fates() \
+    and any(r["repo"] == "zeta" for r in st._rows(st.home("fates.jsonl")))
 clones = [i for i, c in enumerate(calls) if c[0] == "git" and " clone " in c[1]]
 firsts = [i for i, c in enumerate(calls) if c[0] == "api" and "/git/trees/" in c[1]]
 res["19 the API-only first look happens before any copy"] = bool(clones) and firsts[0] < clones[0]

@@ -93,8 +93,19 @@ def head(e):
         t = _get(e["url"], False); return hashlib.sha256(t.encode()).hexdigest()[:12] if t else None
     return head_of(e.get("clone", e["url"]))
 
+def stable():
+    """Projects Kody has marked stable (his word only, in the study home). Until then the queue stays on the first one."""
+    return set(_load(home("stable.json"), []))
+
+def out_of_scope():
+    """Projects studied by mistake: their fates stay as history, marked, and never steer orient."""
+    return set(_load(home("out_of_scope.json"), []))
+
 def pick(queue, heads):
-    """Round robin. A repo is due when it was never studied or its head moved; the longest-waiting goes first."""
+    """One project at a time (rule 3736): the first one not yet marked stable is studied every night, a little deeper
+    each time, and the queue never moves past it. Once all are stable: round robin, due when the head moved."""
+    for e in enemies():
+        if e["name"] not in stable(): return e if heads.get(e["name"]) is not None else None
     due = []
     for i, e in enumerate(enemies()):
         q = queue.get(e["name"], {}); h = heads.get(e["name"])
@@ -213,8 +224,9 @@ def verify(root, lesson, tree=None):
 # ---------- orient (absorb) ----------
 def past_fates():
     """The last fate of each lesson key, from the record (all repos): this closes the loop."""
-    last = {}
-    for r in _rows(home("fates.jsonl")): last[r["key"]] = r
+    last = {}; skip = out_of_scope()
+    for r in _rows(home("fates.jsonl")):
+        if r["repo"] not in skip and not r.get("note"): last[r["key"]] = r
     return last
 
 def orient(lesson, past):

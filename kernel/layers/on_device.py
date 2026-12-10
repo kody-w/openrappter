@@ -33,8 +33,9 @@ def _clean(r):
         d = r.json(); m = (d.get("choices") or [{}])[0].get("message") or {}
         t = (m.get("content") or "").strip()
         if not t or m.get("tool_calls"): return r
-        if t.lower().startswith("assistant\n"): t = t[len("assistant"):].lstrip()
         import re
+        t = re.sub(r"(?s)<think>.*?</think>", "", t).strip()   # some helpers (qwen3) show their thinking first
+        if t.lower().startswith("assistant\n"): t = t[len("assistant"):].lstrip()
         keep = [x for x in re.split(r"(?<=[.!?])\s+", t) if not any(w in x.lower() for w in MACHINE)]
         if keep and " ".join(keep) != t: t = " ".join(keep)
         if t != (m.get("content") or "").strip():

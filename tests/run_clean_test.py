@@ -11,4 +11,9 @@ bad = subprocess.run([sys.executable, rc, "--keep", "OPENRAPPTER_MIND=http://127
 assert bad.returncode != 0 and "ran" not in bad.stdout and "refused" in bad.stderr, (bad.stdout, bad.stderr)
 ok = subprocess.run([sys.executable, rc, "--keep", "OPENRAPPTER_MIND=http://127.0.0.1:18797", "--allow", "18797", "--", sys.executable, "-c", "print('ran')"], capture_output=True, text=True)
 assert ok.returncode == 0 and "ran" in ok.stdout
+low = subprocess.run([sys.executable, rc, "--min-free-gb", "999999", "--", sys.executable, "-c", "print('ran')"], capture_output=True, text=True)
+assert low.returncode == 3 and "ran" not in low.stdout and "Not started" in low.stderr and "GB free" in low.stderr, (low.stdout, low.stderr)
+tmp = subprocess.run([sys.executable, rc, "--", sys.executable, "-c", "import tempfile,os;d=tempfile.mkdtemp(prefix='judge-home-');open(os.path.join(d,'x'),'w').write('x');print(d)"], capture_output=True, text=True)
+left = tmp.stdout.strip().splitlines()[-1]
+assert not os.path.exists(left), "a run's temp homes are removed after it"
 print("ok")

@@ -172,7 +172,8 @@ fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
         for e in rd.flatten() {
             let Ok(m) = e.path().symlink_metadata() else { continue };
             if m.file_type().is_symlink() || device(&m) != dev { continue; }
-            if m.is_dir() { stack.push(e.path()); continue; }
+            // On a Mac the person's data volume also shows up inside /System/Volumes (same device number); counted once, under its own places.
+            if m.is_dir() { if e.path() != Path::new("/System/Volumes") { stack.push(e.path()); } continue; }
             if let Some(id) = shared_id(&m) { if !seen.insert(id) { continue; } }
             total += taken(&m);
         }

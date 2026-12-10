@@ -158,21 +158,34 @@ pub fn build(root: &Path, temp: &Path, leftover_temps: &[PathBuf], home_bound: b
 // ---- The whole-drive map (rule 3809): every top-level space user accounted for, each labeled in plain words.
 // Metadata only. "should stay" is never offered; "can go" comes only from the checked candidates above.
 
-/// Bytes under a folder on the same disk, walked in parallel by child folder, with a time limit. (bytes, finished?)
+/// Space a folder really takes on this disk (like du -x): allocated blocks, not file lengths (sparse disk images would
+/// count hundreds of gigabytes they do not use), each hard-linked file once, never crossing into another volume.
+/// With a time limit: (bytes, finished?).
 fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
     let Ok(m) = p.symlink_metadata() else { return (0, true) };
-    if !m.is_dir() { return (m.len(), true); }
+    if !m.is_dir() { return (taken(&m), true); }
+    let dev = device(&m); let mut seen = std::collections::HashSet::new();
     let mut total = 0; let mut stack = vec![p.to_path_buf()];
     while let Some(d) = stack.pop() {
         if Instant::now() > stop { return (total, false); }
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
             let Ok(m) = e.path().symlink_metadata() else { continue };
-            if m.is_dir() { stack.push(e.path()); } else { total += m.len(); }
+            if m.file_type().is_symlink() || device(&m) != dev { continue; }
+            if m.is_dir() { stack.push(e.path()); continue; }
+            if let Some(id) = shared_id(&m) { if !seen.insert(id) { continue; } }
+            total += taken(&m);
         }
     }
     (total, true)
 }
+
+#[cfg(unix)] fn taken(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.blocks() * 512 }
+#[cfg(not(unix))] fn taken(m: &std::fs::Metadata) -> u64 { m.len() }
+#[cfg(unix)] fn device(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.dev() }
+#[cfg(not(unix))] fn device(_m: &std::fs::Metadata) -> u64 { 0 }
+#[cfg(unix)] fn shared_id(m: &std::fs::Metadata) -> Option<(u64, u64)> { use std::os::unix::fs::MetadataExt; (m.nlink() > 1).then(|| (m.dev(), m.ino())) }
+#[cfg(not(unix))] fn shared_id(_m: &std::fs::Metadata) -> Option<(u64, u64)> { None }
 
 /// What a top-level place is, in plain words: (label, reason).
 fn label(path: &Path, home: &Path) -> (&'static str, &'static str) {
@@ -208,7 +221,7 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
         for e in rd.flatten() {
             let p = e.path();
             if p.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(true) { continue; }
-            if p == PathBuf::from("/Volumes") || p == PathBuf::from("/dev") || p == PathBuf::from("/System/Volumes") { continue; }
+            if p == PathBuf::from("/Volumes") || p == PathBuf::from("/dev") { continue; }
             if home.starts_with(&p) {   // the folder holding this home: list the home's children, then the rest beside it
                 if let Ok(r2) = std::fs::read_dir(&p) { for e2 in r2.flatten() { if !home.starts_with(e2.path()) { places.push(e2.path()); } } }
                 if let Ok(r3) = std::fs::read_dir(home) { for e3 in r3.flatten() { places.push(e3.path()); } }

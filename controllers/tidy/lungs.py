@@ -439,7 +439,7 @@ def drive_map():
     exe = os.environ.get("OPENRAPPTER_BIN") or shutil.which("openrappter")
     if not exe or not os.path.isfile(exe): return {"ok": False, "line": "I can't look right now. Ask me again in a minute."}
     try:
-        out = subprocess.run([exe, "--tidy-map", os.environ.get("OPENRAPPTER_TIDY_ROOT") or _real_home() or _home()], capture_output=True, text=True, timeout=1200)
+        out = subprocess.run([exe, "--tidy-map", os.environ.get("OPENRAPPTER_TIDY_ROOT") or _real_home() or _home(), "420"], capture_output=True, text=True, timeout=600)
         m = json.loads(out.stdout.strip().splitlines()[-1])
     except Exception:
         return {"ok": False, "line": "I could not finish the map. I changed nothing."}

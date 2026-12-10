@@ -113,7 +113,7 @@ def _what_fills(limit_seconds=60, top=8):
 
 INSTALLERS = (".dmg", ".pkg", ".msi", ".exe", ".iso", ".msix", ".appinstaller")
 SHORT = {"trash": "Trash", "caches": "app caches", "old-temp": "old temp files", "old-installers": "old installers",
-         "recycle": "Recycle Bin", "browser-caches": "browser caches"}
+         "recycle": "Recycle Bin", "browser-caches": "browser caches", "ai-leftovers": "coding tool leftovers"}
 
 def _candidates():
     """The only kinds it ever offers, all safe by kind: the Trash, app caches, old temp files, and installers in
@@ -183,6 +183,9 @@ def _old_items(path, days):
     return items
 
 def _items(kind, path, days):
+    if kind == "ai-leftovers":
+        lo = ai_leftovers() or {}
+        return [it["path"] for it in lo.get("items", [])]
     if kind == "old-temp": return _old_items(path, days)
     if kind == "old-installers":
         cut = time.time() - days * DAY
@@ -204,10 +207,41 @@ def _rust_offers(limit_seconds):
     if r.get("handback"): return None
     return [dict(o, short=SHORT.get(o["what"], o["what"]), gb=_gb(o["bytes"]), partial=False) for o in r.get("offers", [])]
 
+def _leftover_temps():
+    h = _home()
+    if os.name == "nt": return [os.path.join(h, "AppData", "Local", "Temp")]
+    t = os.environ.get("OPENRAPPTER_TIDY_TEMP") or tempfile.gettempdir()
+    return [t] + ([x for x in ("/private/tmp", "/tmp") if os.path.isdir(x)] if not os.environ.get("OPENRAPPTER_TIDY_ROOT") or os.environ.get("OPENRAPPTER_TIDY_TEMP") else [])
+
+def ai_leftovers():
+    """Coding-tool leftovers, checked one by one in the Rust app (in use, recently changed, kept, unsaved git work)."""
+    exe = os.environ.get("OPENRAPPTER_BIN") or shutil.which("openrappter")
+    if not exe or not os.path.isfile(exe): return None
+    try:
+        out = subprocess.run([exe, "--ai-leftovers", _home()] + _leftover_temps(), capture_output=True, text=True, timeout=300)
+        return json.loads(out.stdout.strip().splitlines()[-1])
+    except Exception: return None
+
+def keep(path):
+    """Never offer this folder again (the person's choice, kept in their home)."""
+    f = os.path.join(_home(), ".openrappter", "tidy-keep.json")
+    try: ks = json.load(open(f, encoding="utf-8"))
+    except (OSError, ValueError): ks = []
+    p = os.path.abspath(os.path.expanduser(path))
+    if p not in ks: ks.append(p)
+    os.makedirs(os.path.dirname(f), exist_ok=True); json.dump(ks, open(f, "w", encoding="utf-8"), indent=1)
+    return {"ok": True, "line": "I keep that folder, and I never offer it again."}
+
 def tidy(limit_seconds=30, only=None):
     """Offer, never do: lists what could be cleared and how much room each would free. `only` names one group."""
     fast = _rust_offers(limit_seconds)
-    return _offer_reply(fast if fast is not None else _python_offers(limit_seconds), only)
+    offers = fast if fast is not None else _python_offers(limit_seconds)
+    lo = ai_leftovers()
+    if lo and lo.get("items") and lo.get("bytes", 0) >= 1_000_000:
+        offers.append({"what": "ai-leftovers", "words": "coding tool leftovers (copies and scratch folders)", "short": SHORT["ai-leftovers"],
+                       "gb": _gb(lo["bytes"]), "bytes": lo["bytes"], "folder": "", "items": lo["items"], "fills_most": lo.get("fills_most")})
+        offers.sort(key=lambda o: -o["bytes"])
+    return _offer_reply(offers, only)
 
 def _python_offers(limit_seconds=30):
     offers = []; cands = _candidates()
@@ -233,12 +267,16 @@ def _offer_reply(offers, only=None):
     total = _gb(sum(o["bytes"] for o in offers))
     first = offers[0]
     # One line per group, biggest first: what it is and about how big. "At least" when the count ran out of time.
-    rows = ["%s: %s%s." % (o["words"][0].upper() + o["words"][1:], "at least " if o.get("partial") else "about ", size_words(o["bytes"])) for o in offers]
+    rows = []
+    for o in offers:
+        rows.append("%s: %s%s." % (o["words"][0].upper() + o["words"][1:], "at least " if o.get("partial") else "about ", size_words(o["bytes"])))
+        for it in (o.get("items") or [])[:3]: rows.append("  %s (%s) %s" % (os.path.basename(it["path"]), size_words(it["bytes"]), it["why"]))
+        if o.get("fills_most"): rows.append("  %s leaves the most of these. Its settings can stop it at the source." % o["fills_most"])
     pick = next((o for o in offers if o["what"] == only), None) if only else None
     if only and not pick:
         return {"ok": True, "offers": offers, "line": "I found nothing to clear there right now."}
     if pick:
-        how = ("move them to %s, so you can put them back" % ("the Recycle Bin" if os.name == "nt" else "the Trash")) if pick["what"] in ("caches", "old-installers", "browser-caches") else ("empty it for good" if pick["what"] in ("trash", "recycle") else "clear them for good")
+        how = ("move them to %s, so you can put them back" % ("the Recycle Bin" if os.name == "nt" else "the Trash")) if pick["what"] in ("caches", "old-installers", "browser-caches", "ai-leftovers") else ("empty it for good" if pick["what"] in ("trash", "recycle") else "clear them for good")
         return {"ok": True, "offers": offers, "line": "%s: about %s. Say yes, and I %s." % (pick["words"][0].upper() + pick["words"][1:], size_words(pick["bytes"]), how)}
     line = ("I can free about %s.\n" % size_words(sum(o["bytes"] for o in offers)) + "\n".join(rows) +
             "\nSay yes, and I clear the first one only.")
@@ -270,13 +308,13 @@ def clear(what, yes=""):
     offer = next((x for x in o.get("offers", []) if x["what"] == what), None)
     if not offer or time.time() - o.get("at", 0) > DAY:
         return {"ok": False, "state": "not_offered", "line": "I did not offer that. Ask me to tidy first, then say yes to one thing."}
-    kind = offer["what"]; path = next((p for k, p, w, d in _candidates() if k == kind), None)
+    kind = offer["what"]; path = "-" if kind == "ai-leftovers" else next((p for k, p, w, d in _candidates() if k == kind), None)
     if not path: return {"ok": False, "state": "not_offered", "line": "That place is not here now. I cleared nothing."}
-    busy = _open_under(path)   # items an app has open right now stay where they are; the rest can go
+    busy = _open_under(path) if kind != "ai-leftovers" else set()   # items an app has open right now stay; the rest can go
     if busy is None and kind not in ("old-temp", "caches", "old-installers", "browser-caches") and _in_use(path):
         return {"ok": False, "state": "in_use", "line": "An app is using that place now. I left it alone."}
     before = shutil.disk_usage(_home()).free; gone = 0
-    days = next(d for k, p, w, d in _candidates() if k == kind)
+    days = 0 if kind == "ai-leftovers" else next(d for k, p, w, d in _candidates() if k == kind)
     moved = 0; skipped = 0; failed = 0
     if kind == "recycle" and os.name == "nt":   # the shell empties it the right way (its own items and their records)
         try:
@@ -290,7 +328,7 @@ def clear(what, yes=""):
     for p in _items(kind, path, days):
         if busy and any(b == p or b.startswith(p + os.sep) for b in busy): skipped += 1; continue
         try:
-            if kind in ("old-installers", "caches", "browser-caches"):
+            if kind in ("old-installers", "caches", "browser-caches", "ai-leftovers"):
                 if to_trash(p): moved += 1; gone += 1
                 else: failed += 1   # never deleted for good when it was offered as "you can put them back"
                 continue
@@ -327,5 +365,6 @@ class LungsAgent(BasicAgent):
         if action == "room": return room()
         if action == "what_fills": return what_fills(int(kw.get("limit_seconds") or 60))
         if action == "tidy": return tidy(int(kw.get("limit_seconds") or 30), kw.get("only"))
+        if action == "keep": return keep(kw.get("path") or kw.get("text") or "")
         if action == "clear": return clear(what, yes)
         return {"ok": False, "line": "Ask me for room, what fills the disk, or tidy."}

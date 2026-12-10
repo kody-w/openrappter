@@ -335,6 +335,7 @@ fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
     // Read-only measure for tidy: answered before anything else, so it never makes or touches ~/.openrappter.
     if let Some(code) = openrappter::space::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if unlock_check() { return; }
     // First start: the standard controllers home and its registry, made once, never overwritten.
     let _ = openrappter::mind::controllers_home(&openrappter::needs::home().join(".openrappter"));
@@ -405,6 +406,7 @@ fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
     // Read-only measure for tidy: answered before anything else, so it never makes or touches ~/.openrappter.
     if let Some(code) = openrappter::space::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if unlock_check() { return; }
     // First start: the standard controllers home and its registry, made once, never overwritten.
     let _ = openrappter::mind::controllers_home(&openrappter::needs::home().join(".openrappter"));

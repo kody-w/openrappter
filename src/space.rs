@@ -105,3 +105,100 @@ pub fn cli(args: &[String]) -> Option<i32> {
     println!("{}", offers(Path::new(root), Path::new(temp), Duration::from_secs(secs)));
     Some(0)
 }
+
+// ---- AI tool leftovers (rules 3778-3779, ideas from walle): scratch clones, worktrees and copies left in temp folders
+// by coding tools. Each item is offered only when it is safe on its own: no app has it open, nobody changed it for
+// 3 days, it is not on the person's keep list, and if it is a git folder nothing in it is unsaved or missing upstream.
+const TOOLS: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex"), ("copilot", "Copilot"), ("aider", "Aider"), ("cursor", "Cursor"), ("gemini", "Gemini")];
+
+fn tool_of(name: &str) -> Option<&'static str> {
+    let n = name.to_lowercase();
+    TOOLS.iter().find(|(k, _)| n.starts_with(k) || n.contains(&format!("-{k}-")) || n.contains(&format!("{k}-"))).map(|(_, t)| *t)
+}
+
+/// The person's keep list (folders never offered again) and a plain note file in a folder both keep it.
+pub fn kept(root: &Path, p: &Path) -> bool {
+    if p.join(".openrappter-keep").exists() { return true; }
+    let list = std::fs::read_to_string(root.join(".openrappter").join("tidy-keep.json")).unwrap_or_default();
+    serde_json::from_str::<Vec<String>>(&list).unwrap_or_default().iter().any(|k| p.starts_with(k))
+}
+
+/// For a git folder: Some(true) when everything is committed and already upstream, Some(false) when not, None when not git.
+fn git_safe(p: &Path) -> Option<bool> {
+    if !p.join(".git").exists() { return None; }
+    let git = |a: &[&str]| std::process::Command::new("git").arg("-C").arg(p).args(a).output().ok();
+    let status = git(&["status", "--porcelain"])?;
+    if !status.status.success() || !status.stdout.is_empty() { return Some(false); }
+    let ahead = git(&["log", "--oneline", "@{u}..HEAD"])?;
+    if !ahead.status.success() { return Some(false); }   // no upstream: its work is not on GitHub
+    Some(ahead.stdout.is_empty())
+}
+
+#[cfg(unix)]
+fn open_now(p: &Path) -> bool {
+    std::process::Command::new(if Path::new("/usr/sbin/lsof").exists() { "/usr/sbin/lsof" } else { "lsof" })
+        .args(["-t", "+D"]).arg(p).output().map(|o| !o.stdout.is_empty()).unwrap_or(true)
+}
+#[cfg(not(unix))]
+fn open_now(p: &Path) -> bool {
+    // Windows: a folder whose name cannot change for a moment is in use (an open handle locks it), so it stays.
+    let tmp = p.with_extension("openrappter-check");
+    if std::fs::rename(p, &tmp).is_err() { return true; }
+    std::fs::rename(&tmp, p).is_err()
+}
+
+fn newest_change(p: &Path) -> Option<SystemTime> {
+    let mut newest = p.symlink_metadata().ok()?.modified().ok()?; let mut stack = vec![p.to_path_buf()];
+    let stop = Instant::now() + Duration::from_secs(10);
+    while let Some(d) = stack.pop() {
+        if Instant::now() > stop { return Some(SystemTime::now()); }   // too big to look at in time: treated as just changed
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(m) = e.path().symlink_metadata() else { continue };
+            if let Ok(t) = m.modified() { if t > newest { newest = t; } }
+            if m.is_dir() && e.file_name() != ".git" { stack.push(e.path()); }
+        }
+    }
+    Some(newest)
+}
+
+/// Each leftover with the plain reason it is safe; items that fail a check are counted as held back, never offered.
+pub fn ai_leftovers(root: &Path, temps: &[PathBuf]) -> Value { ai_leftovers_after(root, temps, 3) }
+
+/// The same, with the quiet days set (tests use 0 to check the other rules on folders made just now).
+pub fn ai_leftovers_after(root: &Path, temps: &[PathBuf], min_days: u64) -> Value {
+    let now = SystemTime::now(); let mut items = vec![]; let mut held = 0;
+    for t in temps {
+        let Ok(rd) = std::fs::read_dir(t) else { continue };
+        for e in rd.flatten() {
+            let p = e.path(); let name = e.file_name().to_string_lossy().to_string();
+            let Some(tool) = tool_of(&name) else { continue };
+            let Ok(m) = p.symlink_metadata() else { continue };
+            if !m.is_dir() { continue; }
+            let days = newest_change(&p).and_then(|t| now.duration_since(t).ok()).map(|d| d.as_secs() / DAY).unwrap_or(0);
+            if days < min_days || kept(root, &p) { held += 1; continue; }
+            let git = git_safe(&p);
+            if git == Some(false) || open_now(&p) { held += 1; continue; }
+            let bytes = size_of(&p, Instant::now() + Duration::from_secs(20)).unwrap_or(0);
+            let why = match git {
+                Some(true) => format!("A copy left by {tool}, unchanged for {days} days. Everything in it is already on GitHub."),
+                _ => format!("A scratch folder left by {tool}, unchanged for {days} days. No app has it open."),
+            };
+            items.push(json!({"path": p.to_string_lossy(), "tool": tool, "bytes": bytes, "days": days, "why": why}));
+        }
+    }
+    items.sort_by(|a, b| b["bytes"].as_u64().cmp(&a["bytes"].as_u64()));
+    let total: u64 = items.iter().filter_map(|i| i["bytes"].as_u64()).sum();
+    let most = TOOLS.iter().map(|(_, t)| (*t, items.iter().filter(|i| i["tool"] == json!(t)).filter_map(|i| i["bytes"].as_u64()).sum::<u64>()))
+        .filter(|(_, b)| *b > 0).max_by_key(|(_, b)| *b).map(|(t, _)| t);
+    json!({"items": items, "bytes": total, "held_back": held, "fills_most": most})
+}
+
+/// `openrappter --ai-leftovers <root> <temp>...`: the leftovers as one JSON line. Read only.
+pub fn leftovers_cli(args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--ai-leftovers")?;
+    let Some(root) = args.get(i + 1) else { eprintln!("usage: --ai-leftovers <root> <temp>..."); return Some(2) };
+    let temps: Vec<PathBuf> = args[i + 2..].iter().map(PathBuf::from).collect();
+    println!("{}", ai_leftovers(Path::new(root), &temps));
+    Some(0)
+}

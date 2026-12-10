@@ -150,7 +150,11 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     if has(&["how much space do you use", "how much disk do you use", "your footprint", "how big are you", "how much room do you use"]) { return Some(("tidy", "footprint", json!({}))); }
     if has(&["what fills", "what is filling", "what takes up"]) { return Some(("tidy", "what_fills", json!({}))); }
     // A named group: "clear the app caches", "free up the old installers", "clear the browser caches".
-    for (words, kind) in [("app caches", "caches"), ("old installers", "old-installers"), ("browser caches", "browser-caches"), ("old temp", "old-temp"),
+    if let Some(rest) = l.strip_prefix("keep ").or_else(|| l.strip_prefix("never offer ")) {
+        let path = t[t.len() - rest.len()..].trim().trim_end_matches('.').to_string();
+        if path.contains('/') || path.contains('\\') || path.starts_with('~') { return Some(("tidy", "keep", json!({"path": path}))); }
+    }
+    for (words, kind) in [("coding tool leftovers", "ai-leftovers"), ("app caches", "caches"), ("old installers", "old-installers"), ("browser caches", "browser-caches"), ("old temp", "old-temp"),
                           ("the trash", "trash"), ("recycle bin", "recycle")] {
         if l.contains(words) && (l.contains("clear") || l.contains("free") || l.contains("move") || l.contains("empty") || l.contains("delete")) {
             return Some(("tidy", "tidy", json!({"only": kind})));

@@ -213,7 +213,14 @@ def to_trash(p):
             op = OP(None, 3, os.path.abspath(p) + "\0", None, 0x0040 | 0x0010 | 0x0004 | 0x0400, False, None, None)   # delete, allow undo, silent, no confirm
             return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not os.path.exists(p)
         except Exception: return False
-    return False
+    # Linux: the shared freedesktop Trash, so the file manager can put it back
+    t = os.path.join(h, ".local", "share", "Trash"); os.makedirs(os.path.join(t, "files"), exist_ok=True); os.makedirs(os.path.join(t, "info"), exist_ok=True)
+    name = os.path.basename(p); dst = os.path.join(t, "files", name)
+    if os.path.exists(dst): name += ".%d" % int(time.time()); dst = os.path.join(t, "files", name)
+    try:
+        open(os.path.join(t, "info", name + ".trashinfo"), "w").write("[Trash Info]\nPath=%s\nDeletionDate=%s\n" % (os.path.abspath(p), time.strftime("%Y-%m-%dT%H:%M:%S")))
+        shutil.move(p, dst); return True
+    except OSError: return False
 
 def _old_items(path, days):
     cut = time.time() - days * DAY; items = []

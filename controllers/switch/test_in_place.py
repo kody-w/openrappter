@@ -21,7 +21,9 @@ def fake(req, timeout=0):
     return R(json.dumps({"choices": [{"message": {"content": "blue"}}]}).encode())
 m.urllib.request.urlopen = fake
 res = {}
-res["1 the account marked first is asked first"] = m.pool()[0]["id"] == "copilot/global"
+res["1 the account marked first is asked first, even over the one used last"] = m.pool()[0]["id"] == "copilot/global"
+os.makedirs(os.path.join(home, ".openrappter", "companions", "default"), exist_ok=True)
+json.dump({"account": "copilot/a-local"}, open(os.path.join(home, ".openrappter", "companions", "default", "companion.json"), "w"))
 r = m.SwitchAgent().perform(action="ask", text="what color is the sky?")
 res["2 it answers through the sign-in read in place"] = r.get("answered_by") == "copilot/global" and r["answer"] == "blue"
 res["3 the other Brainstem's folder is never written"] = before == (hashlib.sha256(open(tf, "rb").read()).hexdigest(), os.stat(tf).st_mtime, sorted(os.listdir(other)))

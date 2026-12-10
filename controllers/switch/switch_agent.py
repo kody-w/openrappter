@@ -294,7 +294,8 @@ class SwitchAgent(BasicAgent):
             p = [a for a in p if askable(a)]
             spent = bool(p) and all(a["used_up"] or tripped(a) for a in p)   # only then is the free help really used up
             p = [a for a in p if not tripped(a)]
-            order = [a for a in p if a["id"] == want and not a["used_up"]] + [a for a in p if a["id"] != want and not a["used_up"]]
+            order = [a for a in p if a["first"] and not a["used_up"]]   # an account marked first leads, even over the last one used
+            order += [a for a in p if a["id"] == want and not a["used_up"] and a not in order] + [a for a in p if a["id"] != want and not a["used_up"] and a not in order]
             hist = [{"role": t["role"], "content": t["text"]} for t in _turns(c)][-40:]
             _keep_turn(c, "user", text)
             for a in order:

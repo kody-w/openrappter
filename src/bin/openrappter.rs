@@ -319,7 +319,7 @@ fn say() -> bool {
             // A new install with no Copilot sign-in offers it once, beside its first answer, as the regular Brainstem does.
             let mut text = match openrappter::builtins::first_offer(&home, &r.text) { Some(o) => format!("{} {o}", r.text), None => r.text.clone() };
             // No model answering: every reply says so in one plain line (rule 3741). With a model, none do.
-            if !openrappter::builtins::model_connected(&home) && !text.contains(openrappter::builtins::NO_MODEL) { text = format!("{text} {}", openrappter::builtins::NO_MODEL); }
+            if !openrappter::builtins::model_connected(&home) { text = openrappter::builtins::with_marker(&text); }
             save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text); println!("{text}");
         }
         Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("{}", openrappter::jobs::say_failure(&e)); std::process::exit(1); }

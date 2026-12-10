@@ -133,6 +133,11 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
         let c = ["find", "record", "switch", "teach"].iter().find(|c| l.contains(&format!("adapt {c}"))).copied().unwrap_or("tidy");
         return Some(("teach", "adapt", json!({"controller": c, "wish": t})));
     }
+    if has(&["what's on this computer", "what is on this computer", "whats on this computer"]) { return Some(("find", "scan", json!({}))); }
+    let kal = l.trim().trim_end_matches(['.', '?', '!']);
+    if kal == "kaleidoscope" || (kal.starts_with("kaleidoscope ") && kal[13..].trim().chars().all(|c| c.is_ascii_digit())) {
+        return Some(("record", "replay", json!({"text": if kal == "kaleidoscope" { "kaleidoscope 1".to_string() } else { kal.to_string() }})));
+    }
     if has(&["what did you learn", "what have you learned"]) { return Some(("record", "today", json!({}))); }
     if l.starts_with("replay ") { return Some(("record", "replay", json!({"text": after("replay")}))); }
     if has(&["what ais", "which ais", "what assistants", "which assistants"]) { return Some(("find", "scan", json!({}))); }
@@ -257,6 +262,21 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
             return Some(out);
         }
     }
+    // Things the app knows for certain answer here in every tier; a small helper made these up when it was asked instead.
+    if matches!(l.trim().trim_end_matches(['?', '.', '!']), "who are you" | "what are you") {
+        return Some("I'm OpenRappter, a helper that lives on your computer. I keep notes, look after this computer, and think with the AI you connect.".into());
+    }
+    if l.contains("how do i sign in") || l.contains("how do i log in") {
+        return Some("Say sign me in. I show you a GitHub code, and you type it at github.com/login/device.".into());
+    }
+    // Remembering, notes and recall stay on this computer, in its own fact book, in every tier (never a helper's guess).
+    if ["remember ", "remember:", "make a note", "note:", "forget ", "what is my ", "what's my ", "whats my ", "who is my ", "where is my "].iter().any(|p| l.trim_start().starts_with(p)) {
+        return None;
+    }
+    // A plan needs the person's own tasks: with no cloud model, say so instead of inventing a day.
+    if (l.contains("plan my day") || l.contains("plan my week")) && !cloud_model(home) {
+        return Some("I can't see your calendar from here. Tell me your three most important tasks, and I put them in order.".into());
+    }
     // With accounts in the pool, every other ask goes through switch: the companion keeps each turn and who answered.
     let pool = home.join("accounts");
     if std::fs::read_dir(&pool).map(|mut d| d.next().is_some()).unwrap_or(false) {
@@ -267,10 +287,29 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
 }
 
 /// The one plain line every reply carries while no model is answering (rule 3741).
-pub const NO_MODEL: &str = "No AI is connected right now, so I can only do a few built-in things.";
+pub const NO_MODEL: &str = "I have no AI to think with right now, so I can only do a few built-in things.";
+
+/// The marker goes before a closing question, so a question stays the last thing read; else at the end.
+pub fn with_marker(out: &str) -> String {
+    if out.contains(NO_MODEL) { return out.to_string(); }
+    if out.ends_with('?') {
+        if let Some(i) = out[..out.len() - 1].rfind(|c| c == '.' || c == '!') { return format!("{} {NO_MODEL}{}", &out[..=i], &out[i + 1..]); }
+    }
+    format!("{out} {NO_MODEL}")
+}
 
 /// Is any model able to answer right now? An account in the pool that can think and is not used up, or a mind that
 /// answers at its address. Only looks: never starts anything.
+/// A cloud model (a Copilot sign-in that is not used up) can answer.
+pub fn cloud_model(home: &Path) -> bool {
+    std::fs::read_dir(home.join("accounts").join("copilot")).into_iter().flatten().flatten().any(|f| {
+        std::fs::read_to_string(f.path().join("account.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|a| {
+            let tripped = a["tripped_until"].as_str().map(|u| u > today().as_str()).unwrap_or(false) || a["used_up"].as_bool() == Some(true);
+            !tripped && (a["kernel_home"].is_string() || a["token_file"].is_string() || a["mind_url"].is_string())
+        }).unwrap_or(false)
+    })
+}
+
 pub fn model_connected(home: &Path) -> bool {
     for f in std::fs::read_dir(home.join("accounts")).into_iter().flatten().flatten().flat_map(|t| std::fs::read_dir(t.path()).into_iter().flatten().flatten()) {
         let Some(a) = std::fs::read_to_string(f.path().join("account.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };

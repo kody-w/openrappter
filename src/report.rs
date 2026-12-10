@@ -287,6 +287,46 @@ fn in_ai_tool(p: &Path) -> bool {
     p.parent().map(|q| q.components().any(|c| AI_HOMES.contains(&c.as_os_str().to_string_lossy().to_lowercase().as_str()))).unwrap_or(false)
 }
 
+/// An installed app: an .exe right inside, or an "app-1.2.3" folder (the Squirrel installer's layout).
+fn has_app(p: &Path) -> bool {
+    std::fs::read_dir(p).into_iter().flatten().flatten().take(200).any(|e| {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        n.ends_with(".exe") || (n.starts_with("app-") && e.path().is_dir())
+    })
+}
+
+/// Is any file inside open right now? Read only. Unix: lsof, limited to 10 seconds. Windows: each file is opened
+/// for reading with no sharing; that fails when another program holds it open. Up to 2,000 files; unsure = in use.
+fn open_now(p: &Path) -> bool {
+    #[cfg(unix)] {
+        let Ok(mut c) = std::process::Command::new("lsof").arg("-Fn").arg("+D").arg(p)
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return true };
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            match c.try_wait() {
+                Ok(Some(_)) => { let mut o = String::new(); let _ = std::io::Read::read_to_string(&mut c.stdout.take().unwrap(), &mut o); return o.lines().any(|l| l.starts_with('n')); }
+                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+                _ => { let _ = c.kill(); let _ = c.wait(); return true; }
+            }
+        }
+    }
+    #[cfg(windows)] {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut stack = vec![p.to_path_buf()]; let mut n = 0;
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { return true };
+            for e in rd.flatten() {
+                let q = e.path();
+                if q.is_dir() { stack.push(q); continue; }
+                n += 1; if n > 2_000 { return true; }
+                if std::fs::OpenOptions::new().read(true).share_mode(0).open(&q).is_err() { return true; }
+            }
+        }
+        false
+    }
+    #[cfg(not(any(unix, windows)))] { true }
+}
+
 /// Days since anything inside changed (the newest file wins). Looks at up to 20,000 entries; None if it cannot look.
 fn days_unchanged(p: &Path) -> Option<u64> {
     let mut newest: Option<std::time::SystemTime> = None; let mut stack = vec![p.to_path_buf()]; let mut seen = 0;
@@ -329,7 +369,7 @@ fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
     if in_ai_tool(p) {
         if AI_KEEP.contains(&n.as_str()) { return ("should stay", "your settings and sign-in for this AI tool"); }
         return match days_unchanged(p) {
-            Some(d) if d > 30 => ("can go", "AI tool session records or caches; nothing in them changed in over 30 days"),
+            Some(d) if d > 30 && !open_now(p) => ("can go", "AI tool session records or caches; nothing in them changed in over 30 days"),
             Some(_) => ("not sure, you decide", "AI tool session records or caches; the tool used them in the last 30 days"),
             None => ("not sure, you decide", "AI tool files I could not check"),
         };
@@ -337,7 +377,7 @@ fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
     if parent == ".cache" {
         if n == "huggingface" || n == "lm-studio" { return ("not sure, you decide", "AI models you downloaded; you can get them again, but it takes time"); }
         return match days_unchanged(p) {
-            Some(d) if d > 30 => ("can go", "a download cache nothing used in over 30 days; tools fetch it again"),
+            Some(d) if d > 30 && !open_now(p) => ("can go", "a download cache nothing used in over 30 days; tools fetch it again"),
             Some(_) => ("should stay", "a cache a tool used in the last 30 days"),
             None => ("not sure, you decide", "a cache I could not check"),
         };
@@ -354,6 +394,11 @@ fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
         ("local", "temp") => ("can go", "temp files (I list the old ones in the report)"),
         ("local", "npm-cache") | ("local", "pip") | ("local", "yarn") => ("can go", "a download cache; tools fetch it again"),
         ("local", "packages") | ("local", "programs") | ("local", "microsoft") => ("should stay", "your apps"),
+        ("local", "ms-playwright") | ("local", "puppeteer") | ("local", "cypress") => match days_unchanged(p) {
+            Some(d) if d > 30 && !open_now(p) => ("can go", "browsers a test tool downloaded; nothing used them in over 30 days, and it gets them again"),
+            _ => ("not sure, you decide", "browsers a test tool downloaded; used in the last 30 days"),
+        },
+        ("local", _) if has_app(p) => ("should stay", "an installed app"),
         ("local", "crashdumps") | ("local", "d3dscache") | ("local", "nvidia") | ("local", "nvidia corporation") => ("can go", "crash reports and graphics caches; Windows makes them again"),
         ("local", "google") | ("local", "bravesoftware") | ("local", "mozilla") | ("roaming", "mozilla") => ("should stay", "your browser: logins, history and settings (I list its cache in the report)"),
         ("local", "docker") | ("local", "wsl") => ("should stay", "your Linux and container disks; remove them from inside that tool"),
@@ -399,6 +444,7 @@ fn label(path: &Path, home: &Path) -> (&'static str, &'static str) {
         "$recycle.bin" => ("can go", "the Recycle Bin"),
         "pagefile.sys" | "hiberfil.sys" | "swapfile.sys" => ("should stay", "the system's memory file; Windows sizes it for you"),
         "system volume information" => ("should stay", "the system's restore points"),
+        "recovery" | "$winreagent" | "$windows.~ws" | "$sysreset" => ("should stay", "the files Windows uses to repair itself"),
         "ai" | "models" => ("not sure, you decide", "AI models you downloaded; you can get them again, but it takes time"),
         "vms" => ("not sure, you decide", "virtual computers; keep the ones you still use"),
         _ => ("not sure, you decide", "a place I can't sort"),
@@ -636,5 +682,17 @@ mod tests {
         let c = t.join(".cache/pip"); std::fs::create_dir_all(&c).unwrap(); std::fs::write(c.join("f"), "x").unwrap();
         assert_eq!(child_label(".cache", &c).0, "should stay", "a cache used today stays");
         let _ = std::fs::remove_dir_all(&t);
+    }
+    #[test]
+    fn recovery_stays_an_installed_app_stays_and_an_open_file_blocks_can_go() {
+        assert_eq!(label(Path::new("C:/Recovery"), Path::new("C:/Users/x")).0, "should stay");
+        let t = std::env::temp_dir().join(format!("in-use-{}", std::process::id())); let _ = std::fs::remove_dir_all(&t);
+        let app = t.join("Local/SomeApp"); std::fs::create_dir_all(&app).unwrap(); std::fs::write(app.join("SomeApp.exe"), "x").unwrap();
+        assert_eq!(child_label("local", &app).0, "should stay");
+        let d = t.join("busy"); std::fs::create_dir_all(&d).unwrap(); std::fs::write(d.join("f"), "x").unwrap();
+        assert!(!open_now(&d), "nothing open yet");
+        let _held = std::fs::OpenOptions::new().read(true).write(true).open(d.join("f")).unwrap();
+        assert!(open_now(&d), "an open file is in use");
+        drop(_held); let _ = std::fs::remove_dir_all(&t);
     }
 }

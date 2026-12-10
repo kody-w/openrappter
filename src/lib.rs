@@ -8,6 +8,7 @@ pub mod logcap;
 pub mod mind;
 pub mod seed;
 pub mod builtins;
+pub mod space;
 pub mod words;
 pub mod driver;
 pub mod device;

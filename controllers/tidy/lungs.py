@@ -191,8 +191,26 @@ def _items(kind, path, days):
     try: return [os.path.join(path, n) for n in os.listdir(path)]
     except OSError: return []
 
+def _rust_offers(limit_seconds):
+    """The Rust app measures the safe kinds (rust-anything: it answers only when sure). None: measure here instead."""
+    if os.environ.get("OPENRAPPTER_TIDY_PYTHON") == "1": return None
+    exe = os.environ.get("OPENRAPPTER_BIN") or shutil.which("openrappter")
+    if not exe or not os.path.isfile(exe): return None
+    temp = next((p for k, p, w, d in _candidates() if k == "old-temp"), tempfile.gettempdir())
+    try:
+        out = subprocess.run([exe, "--tidy-offers", _home(), temp, str(int(limit_seconds))], capture_output=True, text=True, timeout=limit_seconds + 30)
+        r = json.loads(out.stdout.strip().splitlines()[-1])
+    except Exception: return None
+    if r.get("handback"): return None
+    return [dict(o, short=SHORT.get(o["what"], o["what"]), gb=_gb(o["bytes"]), partial=False) for o in r.get("offers", [])]
+
 def tidy(limit_seconds=30):
     """Offer, never do: lists what could be cleared and how much room each would free."""
+    fast = _rust_offers(limit_seconds)
+    if fast is not None: return _offer_reply(fast)
+    return _offer_reply(_python_offers(limit_seconds))
+
+def _python_offers(limit_seconds=30):
     offers = []; cands = _candidates()
     for i, (kind, path, words, days) in enumerate(cands):
         end = time.time() + limit_seconds / len(cands)   # each kind gets its share: one big folder never hides the rest
@@ -207,6 +225,9 @@ def tidy(limit_seconds=30):
         if prev: prev["bytes"] += n; prev["gb"] = _gb(prev["bytes"]); prev.setdefault("folders", [prev["folder"]]).append(path); continue
         if n >= 1_000_000: offers.append({"what": kind, "words": words, "short": SHORT[kind], "gb": _gb(n), "bytes": n, "folder": path, "partial": time.time() > end})
     offers.sort(key=lambda o: -o["bytes"])
+    return offers
+
+def _offer_reply(offers):
     json.dump({"at": time.time(), "offers": offers}, open(OFFERS, "w", encoding="utf-8"), indent=1)
     if not offers:
         return {"ok": True, "offers": [], "line": "I found nothing safe to clear right now."}

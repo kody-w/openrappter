@@ -1062,7 +1062,7 @@ const liveKernel=(()=>{
   }
   async function authFetch(path,options={}){
     return nativeFetch(`${AUTH_WORKER}${path}`,{
-      cache:"no-store",
+      cache:"no-cache",
       credentials:"omit",
       ...options
     });
@@ -1203,7 +1203,7 @@ const liveKernel=(()=>{
       method:"POST",
       headers:{"Content-Type":"application/json",Authorization:`Bearer ${copilotToken}`},
       body:JSON.stringify(body),
-      cache:"no-store",
+      cache:"no-cache",
       credentials:"omit",
       signal
     });
@@ -1215,7 +1215,7 @@ const liveKernel=(()=>{
       method:"POST",
       headers:{"Content-Type":"application/json",Authorization:`Bearer ${durableToken}`},
       body:JSON.stringify({...body,model:legacyModelId(body.model)}),
-      cache:"no-store",
+      cache:"no-cache",
       credentials:"omit",
       signal
     });
@@ -1326,7 +1326,7 @@ const liveKernel=(()=>{
 async function externalJson(path,options={}){
   if (!externalServer) throw new ProviderError("The external server URL is invalid.");
   const response=await nativeFetch(new URL(path,externalServer),{
-    cache:"no-store",
+    cache:"no-cache",
     credentials:"omit",
     ...options
   });

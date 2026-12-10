@@ -166,7 +166,7 @@ type Seen = std::sync::Mutex<std::collections::HashSet<(u64, u64)>>;
 /// One pass over many places at once, on a pool of threads that share the work folder by folder (one big place no
 /// longer holds up the rest). Records the size of each place and of its folders two levels down, so the deeper
 /// labels need no second walk. Each file with several names counts once. Returns (sizes by path, finished in time?).
-fn walk_all(places: &[PathBuf], stop: Instant) -> (std::collections::HashMap<PathBuf, u64>, bool) {
+fn walk_all(places: &[PathBuf], stop: Instant) -> (std::collections::HashMap<PathBuf, u64>, bool, Vec<PathBuf>) {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     use std::sync::Mutex;
     struct Job { dir: PathBuf, dev: u64, keys: Vec<PathBuf> }
@@ -174,6 +174,7 @@ fn walk_all(places: &[PathBuf], stop: Instant) -> (std::collections::HashMap<Pat
     let seen: Seen = Default::default();
     let queue: Mutex<Vec<Job>> = Default::default();
     let pending = AtomicUsize::new(0); let late = AtomicBool::new(false);
+    let refused: Mutex<Vec<PathBuf>> = Default::default();
     for p in places {
         let Ok(m) = p.symlink_metadata() else { continue };
         if m.file_type().is_symlink() { continue; }
@@ -187,7 +188,9 @@ fn walk_all(places: &[PathBuf], stop: Instant) -> (std::collections::HashMap<Pat
         let Some(job) = job else { if pending.load(SeqCst) == 0 { break } std::thread::sleep(Duration::from_millis(2)); continue };
         if Instant::now() > stop { late.store(true, SeqCst); pending.fetch_sub(1, SeqCst); continue; }
         let mut sum = 0u64; let mut more = vec![];
-        if let Ok(rd) = std::fs::read_dir(&job.dir) {
+        let listing = std::fs::read_dir(&job.dir);
+        if let Err(e) = &listing { if e.kind() == std::io::ErrorKind::PermissionDenied { refused.lock().unwrap().push(job.dir.clone()); } }
+        if let Ok(rd) = listing {
             for e in rd.flatten() {
                 // DirEntry metadata: on Windows it comes with the folder listing, no extra look at each file.
                 let Ok(m) = e.metadata() else { continue };
@@ -209,7 +212,8 @@ fn walk_all(places: &[PathBuf], stop: Instant) -> (std::collections::HashMap<Pat
         if !more.is_empty() { pending.fetch_add(more.len(), SeqCst); queue.lock().unwrap().extend(more); }
         pending.fetch_sub(1, SeqCst);
     }); });
-    (sizes.into_inner().unwrap(), !late.load(SeqCst))
+    let mut r = refused.into_inner().unwrap(); r.sort_by_key(|p| p.components().count());
+    (sizes.into_inner().unwrap(), !late.load(SeqCst), r)
 }
 
 fn walk_size(p: &Path, stop: Instant, seen: &Seen) -> (u64, bool) {
@@ -300,6 +304,10 @@ fn child_label(parent: &str, p: &Path) -> (&'static str, &'static str) {
             Some(false) => ("should stay", "a project with work not yet on GitHub"),
             None => ("should stay", "a project with your work in it"),
         },
+        _ if ["models", "comfy-models", "diffusion_models", "checkpoints", "loras", "vae", "text_encoders", "unet", "blobs", "hub"].contains(&n.as_str())
+            || ["ai", "comfy-models", ".ollama", "huggingface", "lm-studio"].contains(&parent) =>
+            ("not sure, you decide", "AI models you downloaded; you can get them again, but it takes time"),
+        _ if parent.ends_with("worktrees") => ("not sure, you decide", "a spare copy of a project; I could not check it"),
         _ => ("not sure, you decide", "a folder I can't sort"),
     }
 }
@@ -317,6 +325,7 @@ fn label(path: &Path, home: &Path) -> (&'static str, &'static str) {
             ".trash" => ("can go", "the Trash"),
             "downloads" => ("not sure, you decide", "your downloads; I list the old installers in them"),
             "library" | "appdata" => ("not sure, you decide", "app data; I list the caches in it"),
+            ".ollama" | "huggingface" => ("not sure, you decide", "AI models you downloaded; you can get them again, but it takes time"),
             _ if path.join(".git").exists() => ("should stay", "a project with your work in it"),
             _ => ("not sure, you decide", "a folder of yours I can't sort"),
         };
@@ -326,6 +335,10 @@ fn label(path: &Path, home: &Path) -> (&'static str, &'static str) {
         "system" | "windows" | "library" | "usr" | "bin" | "sbin" | "private" | "programdata" | "cores" | "opt" | "etc" | "var" => ("should stay", "the system"),
         "users" => ("should stay", "the people who use this computer"),
         "$recycle.bin" => ("can go", "the Recycle Bin"),
+        "pagefile.sys" | "hiberfil.sys" | "swapfile.sys" => ("should stay", "the system's memory file; Windows sizes it for you"),
+        "system volume information" => ("should stay", "the system's restore points"),
+        "ai" | "models" => ("not sure, you decide", "AI models you downloaded; you can get them again, but it takes time"),
+        "vms" => ("not sure, you decide", "virtual computers; keep the ones you still use"),
         _ => ("not sure, you decide", "a place I can't sort"),
     }
 }
@@ -348,7 +361,7 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
             places.push(p);
         }
     }
-    let (sizes, done) = walk_all(&places, stop);
+    let (sizes, done, refused) = walk_all(&places, stop);
     let size_of = |p: &Path| sizes.get(p).copied().unwrap_or(0);
     let rows: Vec<(PathBuf, u64, bool)> = places.iter().map(|p| (p.clone(), size_of(p), done)).collect();
     let mut out: Vec<Value> = rows.into_iter().filter(|(_, b, _)| *b >= 1_000_000).map(|(p, b, done)| {
@@ -401,7 +414,14 @@ pub fn drive_map(home: &Path, limit: Duration) -> Value {
             None => r["bytes"].as_u64().unwrap_or(0),
         }
     }).sum();
-    json!({"places": out, "mapped_bytes": mapped, "used_bytes": used, "unreadable_bytes": unreadable, "not_sure_bytes": not_sure,
+    // The folders that would not open for us: named, so the unread space is not a mystery. The shallowest first.
+    let mut names: Vec<String> = vec![];
+    for r in &refused {
+        let n = r.to_string_lossy().to_string();
+        if names.iter().any(|x| n.starts_with(x.as_str())) { continue; }
+        names.push(n); if names.len() == 8 { break; }
+    }
+    json!({"refused_places": names, "places": out, "mapped_bytes": mapped, "used_bytes": used, "unreadable_bytes": unreadable, "not_sure_bytes": not_sure,
            "covered_readable": if used > 0 { (mapped as f64 / used as f64).min(1.0) } else { 0.0 },
            "covered": if used > 0 { (labeled as f64 / used as f64).min(1.0) } else { 0.0 }})
 }
@@ -475,7 +495,7 @@ mod tests {
         std::fs::create_dir_all(t.join("a/x/deep")).unwrap(); std::fs::create_dir_all(t.join("b")).unwrap();
         std::fs::write(t.join("a/x/deep/f"), vec![7u8; 1 << 20]).unwrap();
         std::fs::hard_link(t.join("a/x/deep/f"), t.join("b/f")).unwrap();
-        let (z, done) = walk_all(&[t.join("a"), t.join("b")], Instant::now() + Duration::from_secs(10));
+        let (z, done, _) = walk_all(&[t.join("a"), t.join("b")], Instant::now() + Duration::from_secs(10));
         assert!(done);
         let g = |p: &str| z.get(&t.join(p)).copied().unwrap_or(0);
         assert!(g("a") + g("b") >= 1 << 20 && g("a").min(g("b")) == 0, "the shared file counts once, in one place: {z:?}");

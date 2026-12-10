@@ -469,7 +469,9 @@ def drive_map():
     lines = ["Your disk holds %s. I can account for %d%% of it." % (size_words(m["used_bytes"]), round(100 * m["covered"]))]
     lines += [x for x in (part("can go"), part("should stay"), part("not sure, you decide")) if x]
     if m.get("unreadable_bytes", 0) > 1e9:
-        lines.append("%s of it is system space I can't look into without your password." % size_words(m["unreadable_bytes"]))
+        names = [os.path.basename(x.rstrip("/\\")) or x for x in (m.get("refused_places") or [])][:4]
+        lines.append("%s of it is system space I can't look into without your password%s." % (size_words(m["unreadable_bytes"]),
+                     (", such as " + ", ".join(names)) if names else ""))
     lines.append("Nothing is gone. Ask me what you can clear, and I list each thing.")
     return {"ok": True, "map": m, "line": "\n".join(lines)}
 

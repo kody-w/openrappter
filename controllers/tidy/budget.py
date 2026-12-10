@@ -44,7 +44,7 @@ def free_memory_gb():
     return 99.0   # cannot tell: do not block on memory
 
 def size_words(n):
-    return "%.1f gigabytes" % (n / 1e9) if n >= 1e8 else ("%d megabytes" % max(1, round(n / 1e6)))
+    return "%.1f gigabytes" % (n / 1e9) if n >= 1e8 else ("1 megabyte" if round(n / 1e6) <= 1 else "%d megabytes" % round(n / 1e6))
 
 def may_do_heavy(what="that"):
     """None when a heavy step may go ahead; else the one plain line that says why not."""

@@ -74,7 +74,7 @@ def kinds_in(folders, exts, stop):
 def size_words(n):
     """Sizes people read: gigabytes when big, megabytes when small, never 0.0."""
     if n >= 1e8: return "%s gigabytes" % _gb(n)
-    if n >= 1e6: return "%d megabytes" % round(n / 1e6)
+    if n >= 1e6: return "1 megabyte" if round(n / 1e6) == 1 else "%d megabytes" % round(n / 1e6)
     return "less than 1 megabyte"
 
 def what_fills(limit_seconds=60, top=8):

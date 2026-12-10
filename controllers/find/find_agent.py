@@ -117,14 +117,19 @@ def signed_in():
             e = (json.load(open(cfg, encoding="utf-8")).get("oauthAccount") or {}).get("emailAddress")
             if e: out.append({"tool": "claude-code", "name": e, "own_folder": os.path.dirname(cfg) if cfg != H(".claude.json") else H(".claude")})
         except (OSError, ValueError): pass
-    for kh, label in ((H(".openrappter", "kernel"), "this-computer"), (H(".brainstem"), "brainstem")):   # Copilot sign-ins in Brainstem homes
-        if any(os.path.isfile(os.path.join(kh, *p)) for p in (("src", "rapp_brainstem", ".copilot_token"), ("rapp_brainstem", ".copilot_token"))):
-            out.append({"tool": "copilot", "name": label, "own_folder": kh, "kernel_home": kh})
+    # Copilot sign-ins. This app's own comes first; the computer's global Brainstem is the fallback. The global one is
+    # only pointed at: its token is read in place by a throwaway mind, never copied, printed, edited or restarted.
+    own = H(".openrappter", "kernel")
+    if os.path.isfile(os.path.join(own, "src", "rapp_brainstem", ".copilot_token")):
+        out.append({"tool": "copilot", "name": "this-computer", "own_folder": own, "kernel_home": own, "rank": 1})
+    g = H(".brainstem", "src", "rapp_brainstem", ".copilot_token")
+    if os.path.isfile(g):
+        out.append({"tool": "copilot", "name": "brainstem", "own_folder": H(".brainstem"), "token_file": g, "rank": 2})
     try:   # an Ollama already here: its small helpers are on-device accounts. Read-only: nothing is downloaded or started.
         host = "http://" + os.environ.get("OLLAMA_HOST", "127.0.0.1:11434").replace("http://", "")
         for m in json.load(urllib.request.urlopen(host + "/api/tags", timeout=3)).get("models", []):
             if (m.get("size") or 0) <= 6e9:
-                out.append({"tool": "ollama", "name": m["name"], "own_folder": "", "helper": m["name"]})
+                out.append({"tool": "ollama", "name": m["name"], "own_folder": "", "helper": m["name"], "rank": 3})
     except Exception: pass
     pool = H(".openrappter", "accounts")
     for tool in sorted(os.listdir(pool)) if os.path.isdir(pool) else []:
@@ -152,7 +157,7 @@ def take_in_accounts(found):
         d = H(".openrappter", "accounts", a["tool"], safe)
         if os.path.isfile(os.path.join(d, "account.json")): continue
         os.makedirs(d, exist_ok=True)
-        json.dump(dict({"tool": a["tool"], "name": a["name"], "own_folder": a["own_folder"], "limit_feed": None}, **{k: a[k] for k in ("helper", "kernel_home") if a.get(k)}),
+        json.dump(dict({"tool": a["tool"], "name": a["name"], "own_folder": a["own_folder"], "limit_feed": None}, **{k: a[k] for k in ("helper", "kernel_home", "token_file", "rank") if a.get(k)}),
                   open(os.path.join(d, "account.json"), "w", encoding="utf-8"), indent=1)
         made.append("%s/%s" % (a["tool"], safe))
     return made

@@ -24,14 +24,21 @@ class _Resp:
 PLAIN = ("Answer the person directly in plain words. Never mention agents, tools, functions, memory systems or JSON. "
          "If a tool gave you the answer, just say the answer.")
 
+MACHINE = ("agent", "tool call", "function", "json", "deploy", "managememory", "contextmemory")
+
 def _clean(r):
-    """Some helpers put their role name in front of the answer ("assistant\n\nOK."). Take it off."""
+    """Some helpers put their role name in front of the answer ("assistant\n\nOK."), or add a sentence about their
+    machinery ("Would you like to add an agent...?"). Take those off; keep the answer."""
     try:
         d = r.json(); m = (d.get("choices") or [{}])[0].get("message") or {}
-        t = m.get("content") or ""
-        if t.lstrip().lower().startswith("assistant\n"):
-            m["content"] = t.lstrip()[len("assistant"):].lstrip()
-            return _Resp(200, d)
+        t = (m.get("content") or "").strip()
+        if not t or m.get("tool_calls"): return r
+        if t.lower().startswith("assistant\n"): t = t[len("assistant"):].lstrip()
+        import re
+        keep = [x for x in re.split(r"(?<=[.!?])\s+", t) if not any(w in x.lower() for w in MACHINE)]
+        if keep and " ".join(keep) != t: t = " ".join(keep)
+        if t != (m.get("content") or "").strip():
+            m["content"] = t; return _Resp(200, d)
     except Exception: pass
     return r
 

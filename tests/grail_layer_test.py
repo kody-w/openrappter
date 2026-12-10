@@ -22,6 +22,10 @@ def fp(url, *a, **kw):
 fake2 = types.SimpleNamespace(post=fp, get=lambda *a, **k: None); m.apply(fake2)
 r = fake2.post("http://127.0.0.1:11556/v1/chat/completions", json={"model": "x", "messages": [], "tools": [{"type": "function"}]})
 assert r.json()["choices"][0]["message"]["content"] == "4" and "tools" not in calls[-1], "a tool call written as text is asked again without tools"
+def fp3(url, *a, **kw): return R("OK. Would you like to add an agent to help with color-related tasks?")
+fake3 = types.SimpleNamespace(post=fp3, get=lambda *a, **k: None); m.apply(fake3)
+r3 = fake3.post("http://127.0.0.1:11556/v1/chat/completions", json={"model": "x", "messages": []})
+assert r3.json()["choices"][0]["message"]["content"] == "OK.", "a sentence about its machinery is taken off"
 fake.post("https://example.com/other", json={"a": 1}); assert seen[-1][1] == "https://example.com/other", "other calls pass through unchanged"
 assert fake.get("http://127.0.0.1:11556/v1/models").json()["data"][0]["id"] == "llama3.2:3b"
 assert "own-ai" == os.environ["GITHUB_TOKEN"] or os.environ["GITHUB_TOKEN"]

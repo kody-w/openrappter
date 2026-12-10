@@ -77,8 +77,9 @@ def pool():
             try: a = json.load(open(os.path.join(d, "account.json"), encoding="utf-8"))
             except (OSError, ValueError): a = {}
             out.append({"id": "%s/%s" % (tool, name), "tool": tool, "name": name, "folder": d, "mind_url": a.get("mind_url"),
-                        "used_up": bool(a.get("used_up"))})
-    return out
+                        "used_up": bool(a.get("used_up")), "rank": a.get("rank", 5)})
+    # This app's own Copilot sign-in first, then the global Brainstem's, then the helper on this computer.
+    return sorted(out, key=lambda a: (a["rank"], a["id"]))
 
 def signed_in_here(kernel_home):
     """A Copilot sign-in already in a Brainstem home (its saved token file is there). Only checks that it exists."""
@@ -114,7 +115,7 @@ def askable(a):
     if a.get("mind_url"): return True
     try: j = json.load(open(os.path.join(a["folder"], "account.json"), encoding="utf-8"))
     except (OSError, ValueError): j = {}
-    return a["tool"] == "ollama" or (a["tool"] == "copilot" and bool(j.get("kernel_home")))
+    return a["tool"] == "ollama" or (a["tool"] == "copilot" and bool(j.get("kernel_home") or j.get("token_file")))
 
 def _companion(c):
     d = _oh("companions", c or "default"); os.makedirs(d, exist_ok=True); return d
@@ -167,6 +168,13 @@ def start_mind(acct, wait=600):
     home = os.path.expanduser(a.get("kernel_home") or os.path.join(acct["folder"], "kernel"))
     port = _free_port(); env = dict(os.environ, OPENRAPPTER_KERNEL_HOME=home, OPENRAPPTER_KERNEL_PORT=str(port))
     if acct["tool"] == "ollama": env["OPENRAPPTER_ON_DEVICE"] = a.get("helper") or acct["name"]
+    if a.get("token_file"):   # a sign-in pointed at, read in place for this mind only: never written anywhere, never printed
+        try:
+            raw = open(a["token_file"], encoding="utf-8").read().strip()
+            try: tok = json.loads(raw).get("access_token") or raw
+            except ValueError: tok = raw
+            env["GITHUB_TOKEN"] = tok
+        except OSError: return None
     os.makedirs(_oh("minds"), exist_ok=True); log = open(_oh("minds", acct["id"].replace("/", "-") + ".log"), "a")
     ps1 = os.path.join(k, "run.ps1")
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1] if os.name == "nt" and os.path.isfile(ps1) else ["/bin/sh", os.path.join(k, "run.sh")]
@@ -273,6 +281,7 @@ class SwitchAgent(BasicAgent):
             c = kw.get("companion") or "default"; p = pool(); st = _comp_state(c)
             want = kw.get("account") or st.get("account")
             p = [a for a in p if askable(a)]
+            first = want or (p[0]["id"] if p else None)   # who would answer if nothing were used up
             p = [a for a in p if not tripped(a)]
             order = [a for a in p if a["id"] == want and not a["used_up"]] + [a for a in p if a["id"] != want and not a["used_up"]]
             hist = [{"role": t["role"], "content": t["text"]} for t in _turns(c)][-40:]
@@ -282,7 +291,7 @@ class SwitchAgent(BasicAgent):
                 except Exception: ans = None
                 if ans and any(w in ans.lower() for w in OUT_WORDS): trip(a); continue
                 if ans and not any(w in ans.lower() for w in OUT_WORDS):
-                    moved = bool(want) and a["id"] != want
+                    moved = bool(first) and a["id"] != first
                     if a["id"] != st.get("account"):
                         st["account"] = a["id"]; json.dump(st, open(os.path.join(_companion(c), "companion.json"), "w"), indent=1)
                     _keep_turn(c, "assistant", ans, a["id"])

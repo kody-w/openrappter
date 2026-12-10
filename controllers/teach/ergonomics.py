@@ -14,7 +14,7 @@ RAW_ID = re.compile(r"\b(?:com|org|net|io|app|dev|group|co|me)\.[A-Za-z0-9-]+(?:
 FEELINGS = {"stressed", "tired", "bored", "excited", "worried", "scared", "interested", "surprised", "pleased", "confused",
             "relaxed", "annoyed", "amazed", "disappointed", "embarrassed", "frustrated", "overwhelmed", "satisfied",
             "married", "ashamed", "exhausted", "thrilled", "delighted", "amused", "puzzled", "impressed", "relieved", "convinced"}
-KNOWN = {"AI", "OK", "PM", "AM", "USB", "PDF", "Mac", "TV", "ID"}
+KNOWN = {"AI", "AIs", "OK", "PM", "AM", "USB", "PDF", "Mac", "TV", "ID", "PC", "PCs"}
 
 
 def sentences(text):

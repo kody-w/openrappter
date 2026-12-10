@@ -47,6 +47,8 @@ impl MindLink for Brainstems {
         let found = self.found.lock().unwrap().clone();
         let Some(a) = found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone())) else { return still(true) };
         let words = crate::layers::before_ask(&home, message);
+        // Ability shelves: the abilities this ask needs come down from their shelves first (shelves.rs).
+        let _ = crate::shelves::before_ask(&home, message);
         let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(&words, session, history)
             .map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
         // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).

@@ -297,7 +297,7 @@ fn unlock_check() -> bool { false }
 fn say() -> bool {
     let args: Vec<String> = std::env::args().collect();
     let Some(words) = args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1)) else { return false };
-    use openrappter::driver::{save_turn, Brainstems, MindLink};
+    use openrappter::driver::{save_turn_from, sent_by_check, Brainstems, MindLink};
     let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
     let home = openrappter::needs::home().join(".openrappter");
     // None answering: start the creature's own from the kernel the app carries, as the Mac face does. Only when it has
@@ -322,7 +322,7 @@ fn say() -> bool {
             let mut text = match openrappter::builtins::first_offer(&home, &r.text) { Some(o) => format!("{} {o}", r.text), None => r.text.clone() };
             // No model answering: every reply says so in one plain line (rule 3741). With a model, none do.
             if !openrappter::builtins::model_connected(&home) { text = openrappter::builtins::with_marker(&text); }
-            save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text); println!("{text}");
+            save_turn_from(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text, sent_by_check()); println!("{text}");
         }
         Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("{}", openrappter::jobs::say_failure(&e)); std::process::exit(1); }
     }

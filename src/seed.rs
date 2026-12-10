@@ -96,6 +96,7 @@ pub const TEACH: &[(&str, &[u8])] = &[
     ("teach_agent.py", include_bytes!("../controllers/teach/teach_agent.py")),
     ("teach_me.py", include_bytes!("../controllers/teach/teach_me.py")),
     ("test_ergonomics.py", include_bytes!("../controllers/teach/test_ergonomics.py")),
+    ("test_starter_plain.py", include_bytes!("../controllers/teach/test_starter_plain.py")),
     ("test_teach.py", include_bytes!("../controllers/teach/test_teach.py")),
     ("test_teach_me.py", include_bytes!("../controllers/teach/test_teach_me.py")),
     ("tests.json", include_bytes!("../controllers/teach/tests.json")),

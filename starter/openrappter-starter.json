@@ -20,7 +20,7 @@
   },
   {
    "role": "assistant",
-   "content": "I can answer questions, look at what's running on this computer, tidy up helpers you don't need, keep a record of what I did, and show your earlier asks. Signed in, I can think through anything you ask.",
+   "content": "I answer questions and look after this computer. I tidy up helpers you don't need. I keep a record of what I did, and I show your earlier asks. Signed in, I can think through anything you ask.",
    "timestamp": "2026-12-08T00:00:00Z"
   },
   {
@@ -110,7 +110,7 @@
   },
   {
    "role": "assistant",
-   "content": "Choose Summon from RAR in my menu. Pick a set-up on the page that opens and press Summon it; I bring in what it needs.",
+   "content": "Choose Summon from RAR (the catalog of set-ups) in my menu. Pick a set-up on the page that opens and press Summon it; I bring in what it needs.",
    "timestamp": "2026-12-08T00:00:00Z"
   },
   {

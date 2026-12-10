@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenRappter launch checklist</title>
+<style>
+body{margin:0;background:#0d0f0d;color:#f3f5f2;font:16px/1.55 -apple-system,system-ui,sans-serif}
+.wrap{max-width:820px;margin:0 auto;padding:32px 20px}h1{margin:0 0 6px}h2{color:#7bd389;font-size:18px;margin:30px 0 10px}
+.m{color:#a3aba1}table{width:100%;border-collapse:collapse}td{border-top:1px solid #263026;padding:9px 6px;vertical-align:top}
+.s{font-weight:700;font-size:13px;white-space:nowrap;border-radius:8px;padding:2px 8px}
+.ready{background:#1d3a22;color:#7bd389}.wait{background:#3a331d;color:#e8c66a}.kody{background:#3a1d1d;color:#f08a8a}
+.box{background:#161a16;border:1px solid #263026;border-radius:12px;padding:14px 16px}
+button{margin-top:10px;background:#7bd389;color:#06170a;border:0;border-radius:10px;padding:9px 16px;font-weight:700;cursor:pointer}
+</style></head><body><div class="wrap">
+<h1>🦖 Launch checklist</h1>
+<p class="m">Prepared only. Nothing is posted and no accounts are made. Every claim is true for v3.6.6. Refresh pictures after the next release.</p>
+<table>
+<tr><td><span class="s ready">ready</span></td><td>Site to the brand, with the star button (live)</td></tr>
+<tr><td><span class="s ready">ready</span></td><td>Product Hunt page: name, tagline, description, topics (<a href="product-hunt.html" style="color:#7bd389">product-hunt.html</a>)</td></tr>
+<tr><td><span class="s ready">ready</span></td><td>Gallery 5 × 1270×760, logo 240×240, social image 1200×630 (<code>gallery/</code>), made from v3.6.6 screens</td></tr>
+<tr><td><span class="s ready">ready</span></td><td>Post drafts with platform rules on top and the star ask at the end (<a href="posts.html" style="color:#7bd389">posts.html</a>)</td></tr>
+<tr><td><span class="s ready">ready</span></td><td>Demo video script and shot list (below)</td></tr>
+<tr><td><span class="s ready">ready</span></td><td>Homebrew cask and winget manifest for v3.6.6 (not submitted)</td></tr>
+<tr><td><span class="s wait">waiting on release</span></td><td>New screens from the judged release, taken in a test home: a real tidy-up card and the Record. v3.6.6 has no clean shot of either yet.</td></tr>
+<tr><td><span class="s wait">waiting on release</span></td><td>Menu-bar shot that shows the 🦖. The current bar shot shows no dinosaur, so it is not used.</td></tr>
+<tr><td><span class="s wait">waiting on release</span></td><td>Film the demo video from the released app. Update cask and winget version and hashes.</td></tr>
+<tr><td><span class="s wait">waiting on stars</span></td><td>Homebrew self-submit needs 75 stars (now under 10).</td></tr>
+<tr><td><span class="s kody">needs Kody</span></td><td>His own Product Hunt account (company accounts cannot post) and post access</td></tr>
+<tr><td><span class="s kody">needs Kody</span></td><td>Pick launch day. The Product Hunt day starts at midnight Pacific Time.</td></tr>
+<tr><td><span class="s kody">needs Kody</span></td><td>Reddit: check each community's rules in a browser (our reader could not open them) and post from his account</td></tr>
+<tr><td><span class="s kody">needs Kody</span></td><td>Be there on launch day to answer comments (Show HN requires it)</td></tr>
+</table>
+
+<h2>Demo video, 30–45 seconds (narration only, no music)</h2>
+<div class="box" id="vid">
+<p><b>Shot 1 (0–5 s).</b> Menu bar, the 🦖 asleep. Narration: "This small dinosaur lives at the top of my screen."</p>
+<p><b>Shot 2 (5–12 s).</b> Click the dinosaur. The "Ask me anything" box opens. Type: "What AIs are on this computer?" Narration: "I ask it, the same way I always do."</p>
+<p><b>Shot 3 (12–22 s).</b> Mood goes 🦖🤔 thinking, then 🦖💬. The answer lists what it found. Narration: "It finds every AI on my computer. It only looks."</p>
+<p><b>Shot 4 (22–32 s).</b> A tidy-up card: one leftover, ticked, one button. Click it. Narration: "It names the ones left running for nothing. I tick one, and it is switched off. Nothing is deleted."</p>
+<p><b>Shot 5 (32–40 s).</b> The Record shows that line. Mood 🦖💚. Narration: "It writes down what happened, on my computer."</p>
+<p><b>Shot 6 (40–45 s).</b> Site with the headline. Narration: "OpenRappter. The AI that eats other AIs. Free for Mac and Windows."</p>
+<p>Film in a test home only. No personal names, folders or other windows in shot.</p>
+</div><button data-for="vid">Copy</button>
+<p class="m">KodySI</p>
+</div>
+<script>
+document.querySelectorAll('button[data-for]').forEach(b=>b.addEventListener('click',async()=>{const el=document.getElementById(b.dataset.for);
+const text=[...el.querySelectorAll('p')].map(p=>p.innerText).join('\n\n');
+try{await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([el.innerHTML],{type:'text/html'}),'text/plain':new Blob([text],{type:'text/plain'})})])}catch(e){await navigator.clipboard.writeText(text)}
+b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}));
+</script></body></html>

@@ -120,7 +120,8 @@ def _candidates():
     Downloads nobody opened in 30 days. Never documents, photos, or anything it cannot place in one of these."""
     h = _home(); out = []
     if os.name == "nt":
-        out += [("recycle", p, "the Recycle Bin", 0) for p in _recycle_bins()]
+        if _is_real_profile(h):   # the Recycle Bin belongs to the signed-in person, never to a test home or another root
+            out += [("recycle", p, "the Recycle Bin", 0) for p in _recycle_bins()]
         for name, rel in (("browser-caches", ("AppData", "Local", "Google", "Chrome", "User Data", "Default", "Cache")),
                           ("browser-caches", ("AppData", "Local", "Microsoft", "Edge", "User Data", "Default", "Cache"))):
             p = os.path.join(h, *rel)
@@ -135,6 +136,17 @@ def _candidates():
     dl = os.path.join(h, "Downloads")
     if os.path.isdir(dl): out.append(("old-installers", dl, "installers in Downloads that nobody opened in 30 days", 30))
     return out
+
+def _is_real_profile(h):
+    """True only when tidy looks at the signed-in person's own profile folder (asked of Windows, not of HOME)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x0028, None, 0, buf) != 0: return False   # the profile folder
+        return os.path.normcase(os.path.abspath(buf.value)) == os.path.normcase(os.path.abspath(h))
+    except Exception:
+        return False
 
 def _recycle_bins():
     """This person's own Recycle Bin folders (one per drive), only the ones they can read."""
@@ -316,6 +328,8 @@ def clear(what, yes=""):
     before = shutil.disk_usage(_home()).free; gone = 0
     days = 0 if kind == "ai-leftovers" else next(d for k, p, w, d in _candidates() if k == kind)
     moved = 0; skipped = 0; failed = 0
+    if kind == "recycle" and os.name == "nt" and not _is_real_profile(_home()):
+        return {"ok": False, "state": "not_offered", "line": "The Recycle Bin is not part of this folder. I changed nothing."}
     if kind == "recycle" and os.name == "nt":   # the shell empties it the right way (its own items and their records)
         try:
             import ctypes

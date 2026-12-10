@@ -16,9 +16,13 @@ pub struct Kind { pub what: &'static str, pub path: PathBuf, pub words: &'static
 pub fn kinds(root: &Path, temp: &Path) -> Vec<Kind> {
     let mut out = vec![];
     if cfg!(windows) {
-        if let Ok(rd) = std::fs::read_dir(r"C:\$Recycle.Bin") {
+        // The Recycle Bin belongs to the signed-in person: only looked at when the root is their real profile folder.
+        let real = std::env::var_os("SystemDrive").map(|d| PathBuf::from(d).join("Users")).zip(std::env::var_os("USERNAME"))
+            .map(|(u, n)| u.join(n));
+        let is_real = real.map(|r| r.to_string_lossy().to_lowercase() == root.to_string_lossy().trim_end_matches('\\').to_lowercase()).unwrap_or(false);
+        if is_real { if let Ok(rd) = std::fs::read_dir(r"C:\$Recycle.Bin") {
             for e in rd.flatten() { if std::fs::read_dir(e.path()).is_ok() { out.push(Kind { what: "recycle", path: e.path(), words: "the Recycle Bin", days: 0 }); } }
-        }
+        } }
         for rel in [["AppData", "Local", "Google", "Chrome", "User Data", "Default", "Cache"], ["AppData", "Local", "Microsoft", "Edge", "User Data", "Default", "Cache"]] {
             let p = rel.iter().fold(root.to_path_buf(), |p, r| p.join(r));
             if p.is_dir() { out.push(Kind { what: "browser-caches", path: p, words: "browser caches (the browser makes them again)", days: 0 }); }

@@ -131,8 +131,8 @@ def tidy(limit_seconds=30):
         return {"ok": True, "offers": [], "line": "I found nothing safe to clear right now."}
     total = _gb(sum(o["bytes"] for o in offers))
     first = offers[0]
-    line = ("I can free about %s gigabytes. The biggest is %s, about %s gigabytes. Say yes to one thing, and I clear only that thing."
-            % (total, first["words"], first["gb"]))
+    line = ("I can free about %s. The biggest is %s, about %s. Say yes to one thing, and I clear only that thing."
+            % (size_words(sum(o["bytes"] for o in offers)), first["words"], size_words(first["bytes"])))
     return {"ok": True, "offers": offers, "line": line}
 
 def _in_use(path):

@@ -265,3 +265,31 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
     }
     None
 }
+
+/// The one plain line every reply carries while no model is answering (rule 3741).
+pub const NO_MODEL: &str = "No AI is connected right now, so I can only do a few built-in things.";
+
+/// Is any model able to answer right now? An account in the pool that can think and is not used up, or a mind that
+/// answers at its address. Only looks: never starts anything.
+pub fn model_connected(home: &Path) -> bool {
+    for f in std::fs::read_dir(home.join("accounts")).into_iter().flatten().flatten().flat_map(|t| std::fs::read_dir(t.path()).into_iter().flatten().flatten()) {
+        let Some(a) = std::fs::read_to_string(f.path().join("account.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+        let tripped = a["tripped_until"].as_str().map(|u| u > today().as_str()).unwrap_or(false) || a["used_up"].as_bool() == Some(true);
+        let thinks = a["tool"] == json!("ollama") || (a["tool"] == json!("copilot") && (a["kernel_home"].is_string() || a["token_file"].is_string() || a["mind_url"].is_string()));
+        if thinks && !tripped { return true; }
+    }
+    let mut urls = vec![crate::mind::own_mind_url()];
+    if let Ok(m) = std::env::var("OPENRAPPTER_MIND") { if !m.is_empty() { urls.push(m); } }
+    urls.iter().any(|u| {
+        let hp = u.trim_start_matches("http://").trim_end_matches('/');
+        hp.parse::<std::net::SocketAddr>().ok().map(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(300)).is_ok()).unwrap_or(false)
+    })
+}
+
+fn today() -> String {
+    let d = (now() / 86400) as i64;   // civil date from days since 1970 (UTC is close enough for a monthly reset)
+    let (z, era) = (d + 719468, (d + 719468).div_euclid(146097)); let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153; let day = doy - (153 * mp + 2) / 5 + 1; let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{:02}-{:02}", yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, day)
+}

@@ -27,3 +27,13 @@ fn built_ins_answer_with_no_account_and_one_yes_at_a_time() {
     assert!(answer(&oh, "Tell me a joke about cats").is_none(), "anything else goes to the mind");
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_kept_fact_is_recalled_with_no_model_and_nothing_else_is_guessed() {
+    let d = std::env::temp_dir().join(format!("or-recall-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap();
+    let book = openrappter::factbook::FactBook::new("test", &d);
+    assert!(book.add("my favorite color is green"));
+    assert_eq!(openrappter::factbook::recall(&book, "What is my favorite color?").as_deref(), Some("Your favorite color is green."));
+    assert!(openrappter::factbook::recall(&book, "What is my favorite food?").is_none(), "no kept fact: no guess");
+    let _ = std::fs::remove_dir_all(&d);
+}

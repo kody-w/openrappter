@@ -128,8 +128,11 @@ fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>,
     let q = asked.to_lowercase();
     if let Some(t) = clock(asked, now) { return t; }
     // The person's own past asks, then the saved chats that ship with the app (so it survives the basics from day one).
-    let mut past = crate::past::starter();
-    past.extend(crate::past::read(&home.join("chats"), 60));
+    // Hard stop (rule 3741): with no model, only answers known to be right are given. The person's own past answers are
+    // never replayed (a past answer to a different or changing ask, like the weather, would be made up); only the
+    // shipped, checked saved chats are.
+    let past = crate::past::starter();
+    let _ = home;
     if let Some(t) = past.iter().rev().filter(|t| !t.said.trim().is_empty() && !t.said.trim_start().starts_with("I can't think right now") && Some(t.said.trim()) != skip_said.map(str::trim)).map(|t| (alike(asked, &t.asked), t)).filter(|(s, _)| *s >= 0.6)
         .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)).map(|(_, t)| t) {
         return if t.at.starts_with("2026-12-08T00:00:00") && t.asked.len() < 60 && STARTER_PLAIN { t.said.trim().to_string() }

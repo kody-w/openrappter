@@ -75,6 +75,7 @@ pub fn mind_name(url: &str) -> String {
 /// Said in plain words to the creature: "remember that ...", "forget that ...". The answer, or None for a normal ask.
 pub fn from_words(book: &FactBook, words: &str) -> Option<String> {
     if let Some(said) = notebook_words(book, words) { return Some(said); }
+    if let Some(said) = recall(book, words) { return Some(said); }
     let mut w = words.trim();
     if w.to_lowercase().starts_with("please ") { w = w[7..].trim_start(); }
     // Other ways people say it: "remember my dog is Rex", "remember: ...", "forget about my dog", "forget my dog".
@@ -185,4 +186,16 @@ mod bare_words {
         assert_eq!(from_words(&book, "Do you remember my dog?"), None);
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// "What is my favorite color?" answered from the facts the person asked me to keep, word for word, no model needed.
+/// Only an exact kept fact answers; anything else goes on (never a guess).
+pub fn recall(book: &FactBook, words: &str) -> Option<String> {
+    let low = words.trim().trim_end_matches(['?', '.', '!']).to_lowercase();
+    let subject = ["what is my ", "what's my ", "whats my ", "who is my ", "where is my "].iter().find_map(|p| low.strip_prefix(p))?.trim().to_string();
+    if subject.is_empty() { return None; }
+    let key = format!("my {subject} is ");
+    let fact = book.facts().into_iter().rev().find(|f| f.to_lowercase().contains(&key))?;
+    let value = fact[fact.to_lowercase().find(&key)? + key.len()..].trim().trim_end_matches('.');
+    Some(format!("Your {subject} is {value}."))
 }

@@ -149,6 +149,13 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     }
     if has(&["how much space do you use", "how much disk do you use", "your footprint", "how big are you", "how much room do you use"]) { return Some(("tidy", "footprint", json!({}))); }
     if has(&["what fills", "what is filling", "what takes up"]) { return Some(("tidy", "what_fills", json!({}))); }
+    // A named group: "clear the app caches", "free up the old installers", "clear the browser caches".
+    for (words, kind) in [("app caches", "caches"), ("old installers", "old-installers"), ("browser caches", "browser-caches"), ("old temp", "old-temp"),
+                          ("the trash", "trash"), ("recycle bin", "recycle")] {
+        if l.contains(words) && (l.contains("clear") || l.contains("free") || l.contains("move") || l.contains("empty") || l.contains("delete")) {
+            return Some(("tidy", "tidy", json!({"only": kind})));
+        }
+    }
     if has(&["tidy up", "clean up", "free up"]) { return Some(("tidy", "tidy", json!({}))); }
     if has(&["free space", "disk space", "space left", "room left", "how much space", "how much room"]) {
         return Some(("tidy", "health", json!({})));
@@ -184,7 +191,10 @@ fn waits(controller: &str, action: &str, args: &Value, r: &Value) -> Option<(&'s
         ("switch", "sign_in", "code") => Some(("switch", "signed_in", json!({}))),
         ("switch", "signed_in", "pending") => Some(("switch", "signed_in", json!({}))),
         ("tidy", "health", _) => r["room"]["offers"].as_array().and_then(|o| o.first()).map(|o| ("tidy", "clear", json!({"what": o["what"], "yes": "yes"}))),
-        ("tidy", "tidy", _) => r["offers"].as_array().and_then(|o| o.first()).map(|o| ("tidy", "clear", json!({"what": o["what"], "yes": "yes"}))),
+        ("tidy", "tidy", _) => r["offers"].as_array().and_then(|o| match args["only"].as_str() {
+            Some(k) => o.iter().find(|x| x["what"] == json!(k)),
+            None => o.first(),
+        }).map(|o| ("tidy", "clear", json!({"what": o["what"], "yes": "yes"}))),
         _ => None,
     }
 }

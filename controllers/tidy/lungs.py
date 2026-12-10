@@ -204,11 +204,10 @@ def _rust_offers(limit_seconds):
     if r.get("handback"): return None
     return [dict(o, short=SHORT.get(o["what"], o["what"]), gb=_gb(o["bytes"]), partial=False) for o in r.get("offers", [])]
 
-def tidy(limit_seconds=30):
-    """Offer, never do: lists what could be cleared and how much room each would free."""
+def tidy(limit_seconds=30, only=None):
+    """Offer, never do: lists what could be cleared and how much room each would free. `only` names one group."""
     fast = _rust_offers(limit_seconds)
-    if fast is not None: return _offer_reply(fast)
-    return _offer_reply(_python_offers(limit_seconds))
+    return _offer_reply(fast if fast is not None else _python_offers(limit_seconds), only)
 
 def _python_offers(limit_seconds=30):
     offers = []; cands = _candidates()
@@ -227,7 +226,7 @@ def _python_offers(limit_seconds=30):
     offers.sort(key=lambda o: -o["bytes"])
     return offers
 
-def _offer_reply(offers):
+def _offer_reply(offers, only=None):
     json.dump({"at": time.time(), "offers": offers}, open(OFFERS, "w", encoding="utf-8"), indent=1)
     if not offers:
         return {"ok": True, "offers": [], "line": "I found nothing safe to clear right now."}
@@ -235,9 +234,23 @@ def _offer_reply(offers):
     first = offers[0]
     # One line per group, biggest first: what it is and about how big. "At least" when the count ran out of time.
     rows = ["%s: %s%s." % (o["words"][0].upper() + o["words"][1:], "at least " if o.get("partial") else "about ", size_words(o["bytes"])) for o in offers]
+    pick = next((o for o in offers if o["what"] == only), None) if only else None
+    if only and not pick:
+        return {"ok": True, "offers": offers, "line": "I found nothing to clear there right now."}
+    if pick:
+        how = "move them to the Trash, so you can put them back" if pick["what"] in ("caches", "old-installers", "browser-caches") else "clear them for good"
+        return {"ok": True, "offers": offers, "line": "%s: about %s. Say yes, and I %s." % (pick["words"][0].upper() + pick["words"][1:], size_words(pick["bytes"]), how)}
     line = ("I can free about %s.\n" % size_words(sum(o["bytes"] for o in offers)) + "\n".join(rows) +
             "\nSay yes, and I clear the first one only.")
     return {"ok": True, "offers": offers, "line": line}
+
+def _open_under(path):
+    """Paths under a folder that some app has open now (one lsof call). None when this computer cannot tell."""
+    lsof = shutil.which("lsof") or ("/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else None)
+    if not lsof or not os.path.isdir(path): return None
+    try: out = subprocess.run([lsof, "-Fn", "+D", path], capture_output=True, text=True, timeout=120).stdout
+    except subprocess.TimeoutExpired: return None
+    return {l[1:] for l in out.splitlines() if l.startswith("n")}
 
 def _in_use(path):
     lsof = shutil.which("lsof")
@@ -259,12 +272,14 @@ def clear(what, yes=""):
         return {"ok": False, "state": "not_offered", "line": "I did not offer that. Ask me to tidy first, then say yes to one thing."}
     kind = offer["what"]; path = next((p for k, p, w, d in _candidates() if k == kind), None)
     if not path: return {"ok": False, "state": "not_offered", "line": "That place is not here now. I cleared nothing."}
-    if kind != "old-temp" and _in_use(path):
+    busy = _open_under(path)   # items an app has open right now stay where they are; the rest can go
+    if busy is None and kind not in ("old-temp", "caches", "old-installers", "browser-caches") and _in_use(path):
         return {"ok": False, "state": "in_use", "line": "An app is using that place now. I left it alone."}
     before = shutil.disk_usage(_home()).free; gone = 0
     days = next(d for k, p, w, d in _candidates() if k == kind)
-    moved = 0
+    moved = 0; skipped = 0
     for p in _items(kind, path, days):
+        if busy and any(b == p or b.startswith(p + os.sep) for b in busy): skipped += 1; continue
         try:
             if kind in ("old-installers", "caches") and to_trash(p): moved += 1; gone += 1; continue   # can be put back
             if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
@@ -275,7 +290,7 @@ def clear(what, yes=""):
     with open(CHAIN, "a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "what": kind, "items": gone}) + "\n")
     return {"ok": True, "cleared": kind, "items": gone, "free_gb": _gb(after),
-            "moved_to_trash": moved,
+            "moved_to_trash": moved, "left_in_use": skipped,
             "line": ("I moved %s to the Trash, so you can put them back. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))) if moved
                     else "I cleared %s. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))}
 
@@ -295,6 +310,6 @@ class LungsAgent(BasicAgent):
     def perform(self, action="room", what="", yes="", **kw):
         if action == "room": return room()
         if action == "what_fills": return what_fills(int(kw.get("limit_seconds") or 60))
-        if action == "tidy": return tidy(int(kw.get("limit_seconds") or 30))
+        if action == "tidy": return tidy(int(kw.get("limit_seconds") or 30), kw.get("only"))
         if action == "clear": return clear(what, yes)
         return {"ok": False, "line": "Ask me for room, what fills the disk, or tidy."}

@@ -182,7 +182,13 @@ fn walk_size(p: &Path, stop: Instant) -> (u64, bool) {
 }
 
 #[cfg(unix)] fn taken(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.blocks() * 512 }
-#[cfg(not(unix))] fn taken(m: &std::fs::Metadata) -> u64 { m.len() }
+// Windows: cloud placeholders (OneDrive, iCloud "online only") report their full size but take nothing on this disk.
+#[cfg(windows)] fn taken(m: &std::fs::Metadata) -> u64 {
+    use std::os::windows::fs::MetadataExt;
+    const OFFLINE: u32 = 0x1000; const RECALL_ON_OPEN: u32 = 0x40000; const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
+    if m.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0 { 0 } else { m.len() }
+}
+#[cfg(not(any(unix, windows)))] fn taken(m: &std::fs::Metadata) -> u64 { m.len() }
 #[cfg(unix)] fn device(m: &std::fs::Metadata) -> u64 { use std::os::unix::fs::MetadataExt; m.dev() }
 #[cfg(not(unix))] fn device(_m: &std::fs::Metadata) -> u64 { 0 }
 #[cfg(unix)] fn shared_id(m: &std::fs::Metadata) -> Option<(u64, u64)> { use std::os::unix::fs::MetadataExt; (m.nlink() > 1).then(|| (m.dev(), m.ino())) }
@@ -196,6 +202,7 @@ fn label(path: &Path, home: &Path) -> (&'static str, &'static str) {
         return match n.as_str() {
             "documents" | "desktop" => ("should stay", "your own files"),
             "pictures" | "photos" | "movies" | "videos" | "music" => ("should stay", "your photos, music and videos"),
+            _ if n.contains("photo") || n.contains("picture") => ("should stay", "your photos"),
             "onedrive" | "icloud drive" | "dropbox" | "google drive" => ("should stay", "your synced files"),
             ".trash" => ("can go", "the Trash"),
             "downloads" => ("not sure, you decide", "your downloads; I list the old installers in them"),

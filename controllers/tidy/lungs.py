@@ -238,7 +238,7 @@ def _offer_reply(offers, only=None):
     if only and not pick:
         return {"ok": True, "offers": offers, "line": "I found nothing to clear there right now."}
     if pick:
-        how = "move them to the Trash, so you can put them back" if pick["what"] in ("caches", "old-installers", "browser-caches") else "clear them for good"
+        how = ("move them to %s, so you can put them back" % ("the Recycle Bin" if os.name == "nt" else "the Trash")) if pick["what"] in ("caches", "old-installers", "browser-caches") else ("empty it for good" if pick["what"] in ("trash", "recycle") else "clear them for good")
         return {"ok": True, "offers": offers, "line": "%s: about %s. Say yes, and I %s." % (pick["words"][0].upper() + pick["words"][1:], size_words(pick["bytes"]), how)}
     line = ("I can free about %s.\n" % size_words(sum(o["bytes"] for o in offers)) + "\n".join(rows) +
             "\nSay yes, and I clear the first one only.")
@@ -277,22 +277,38 @@ def clear(what, yes=""):
         return {"ok": False, "state": "in_use", "line": "An app is using that place now. I left it alone."}
     before = shutil.disk_usage(_home()).free; gone = 0
     days = next(d for k, p, w, d in _candidates() if k == kind)
-    moved = 0; skipped = 0
+    moved = 0; skipped = 0; failed = 0
+    if kind == "recycle" and os.name == "nt":   # the shell empties it the right way (its own items and their records)
+        try:
+            import ctypes
+            ok = ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x1 | 0x2 | 0x4) in (0, -2147418113)   # no confirm, no progress, no sound
+        except Exception: ok = False
+        after = shutil.disk_usage(_home()).free
+        if not ok: return {"ok": False, "state": "failed", "line": "I could not empty the Recycle Bin. Nothing changed."}
+        with open(CHAIN, "a", encoding="utf-8") as f: f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "what": kind}) + "\n")
+        return {"ok": True, "cleared": kind, "free_gb": _gb(after), "line": "I emptied the Recycle Bin. You now have %s gigabytes free." % _gb(after)}
     for p in _items(kind, path, days):
         if busy and any(b == p or b.startswith(p + os.sep) for b in busy): skipped += 1; continue
         try:
-            if kind in ("old-installers", "caches") and to_trash(p): moved += 1; gone += 1; continue   # can be put back
+            if kind in ("old-installers", "caches", "browser-caches"):
+                if to_trash(p): moved += 1; gone += 1
+                else: failed += 1   # never deleted for good when it was offered as "you can put them back"
+                continue
             if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
             else: os.remove(p)
             gone += 1
-        except OSError: pass
+        except OSError: failed += 1
     after = shutil.disk_usage(_home()).free
     with open(CHAIN, "a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": "cleared", "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "what": kind, "items": gone}) + "\n")
-    return {"ok": True, "cleared": kind, "items": gone, "free_gb": _gb(after),
+    bin_ = "the Recycle Bin" if os.name == "nt" else "the Trash"
+    if gone == 0 and failed:
+        return {"ok": False, "state": "failed", "left": failed, "line": "I could not clear %s. Nothing changed." % offer["words"].split(" (")[0]}
+    note = (" %d items were in use or locked, so I left them." % (failed + skipped)) if failed + skipped else ""
+    return {"ok": True, "cleared": kind, "items": gone, "free_gb": _gb(after), "left": failed + skipped,
             "moved_to_trash": moved, "left_in_use": skipped,
-            "line": ("I moved %s to the Trash, so you can put them back. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))) if moved
-                    else "I cleared %s. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))}
+            "line": (("I moved %s to %s, so you can put them back. You now have %s gigabytes free." % (offer["words"].split(" (")[0], bin_, _gb(after))) if moved
+                    else "I cleared %s. You now have %s gigabytes free." % (offer["words"].split(" (")[0], _gb(after))) + note}
 
 class LungsAgent(BasicAgent):
     def __init__(self):

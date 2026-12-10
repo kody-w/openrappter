@@ -1,12 +1,19 @@
 """Stuck check: a saved chat waiting for a file must let go when the person asks something else.
 Runs the saved chats on this computer only, no model, no network."""
 import json, os, subprocess, sys, tempfile
+import shutil as _sh
+def _py():
+    # Store Python on Windows reports a package path that cannot be started; use the alias on PATH.
+    e = sys.executable
+    if os.name == "nt" and "\\WindowsApps\\PythonSoftwareFoundation" in e:
+        return _sh.which("python3") or _sh.which("python") or e
+    return e
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 def ask(said, sf, dry=False):
     env = dict(os.environ, STILL_QUIET_MISS="1"); env.pop("STILL_DRY", None)
     if dry: env["STILL_DRY"] = "1"
-    out = subprocess.run([sys.executable, "-I", str(HERE / "engine.py"), str(HERE / "saved"), said, str(sf)],
+    out = subprocess.run([_py(), "-I", str(HERE / "engine.py"), str(HERE / "saved"), said, str(sf)],
                          capture_output=True, text=True, env=env, cwd=HERE).stdout
     return json.loads(out)
 ok = 0; checks = []

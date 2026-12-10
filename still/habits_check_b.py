@@ -1,12 +1,19 @@
 """Habits layer checks (no model, no network): python3 -I still/habits_check.py -> 'N/M' and exit 0 only if all pass."""
 import json, os, shutil, subprocess, sys, tempfile
+import shutil as _sh
+def _py():
+    # Store Python on Windows reports a package path that cannot be started; use the alias on PATH.
+    e = sys.executable
+    if os.name == "nt" and "\\WindowsApps\\PythonSoftwareFoundation" in e:
+        return _sh.which("python3") or _sh.which("python") or e
+    return e
 from pathlib import Path
 
 LAYER = Path(__file__).resolve().parent / "habits" / "layer.py"
 
 
 def run(moment, data):
-    p = subprocess.run([sys.executable, "-I", str(LAYER), moment], input=json.dumps(data), capture_output=True, text=True, timeout=10)
+    p = subprocess.run([_py(), "-I", str(LAYER), moment], input=json.dumps(data), capture_output=True, text=True, timeout=10)
     return p.returncode, (json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else p.stderr)
 
 

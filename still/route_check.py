@@ -1,6 +1,13 @@
 """Fixed routing check: everyday asks -> the saved chat that should answer with no model, or None.
 Score: +1 right, 0 silent when one should answer, -1 wrong pick. Runs nothing (dry), no network."""
 import json, os, subprocess, sys, tempfile
+import shutil as _sh
+def _py():
+    # Store Python on Windows reports a package path that cannot be started; use the alias on PATH.
+    e = sys.executable
+    if os.name == "nt" and "\\WindowsApps\\PythonSoftwareFoundation" in e:
+        return _sh.which("python3") or _sh.which("python") or e
+    return e
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 S, B = "Space check", "Big files"
@@ -20,7 +27,7 @@ CASES = [
 def route(ask):
     with tempfile.TemporaryDirectory() as t:
         env = dict(os.environ, STILL_QUIET_MISS="1", STILL_DRY="1")
-        out = subprocess.run([sys.executable, "-I", str(HERE / "engine.py"), str(HERE / "saved"), ask, str(Path(t) / "s.json")],
+        out = subprocess.run([_py(), "-I", str(HERE / "engine.py"), str(HERE / "saved"), ask, str(Path(t) / "s.json")],
                              capture_output=True, text=True, env=env, cwd=HERE).stdout
         return json.loads(out).get("app")
 score = 0

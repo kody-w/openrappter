@@ -1,9 +1,16 @@
 """Checks for still/habits/layer.py: folder rule, unreadable folder, seen keyed by habit. Prints N/M; exit 1 on any miss."""
 import json, os, subprocess, sys, tempfile
+import shutil as _sh
+def _py():
+    # Store Python on Windows reports a package path that cannot be started; use the alias on PATH.
+    e = sys.executable
+    if os.name == "nt" and "\\WindowsApps\\PythonSoftwareFoundation" in e:
+        return _sh.which("python3") or _sh.which("python") or e
+    return e
 from pathlib import Path
 L = str(Path(__file__).resolve().parent / "habits" / "layer.py")
 def run(m, d):
-    p = subprocess.run([sys.executable, "-I", L, m], input=json.dumps(d), capture_output=True, text=True)
+    p = subprocess.run([_py(), "-I", L, m], input=json.dumps(d), capture_output=True, text=True)
     return p.returncode, (json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else p.stderr)
 res = []
 def check(name, ok): res.append(ok); print(("ok  " if ok else "MISS") + " " + name)

@@ -335,6 +335,8 @@ class SwitchAgent(BasicAgent):
             if ans:
                 _keep_turn(c, "assistant", ans, "on-device")
                 return {"ok": True, "answered_by": "on-device", "answer": ans, "line": "Your accounts have no free help left, so the helper on this computer answered. " + ans}
+            if any(a["tool"] == "ollama" for a in pool()):   # a helper is here but did not answer: say exactly that
+                return {"ok": False, "answered_by": None, "line": "I can't think of an answer right now: the helper on this computer did not answer. Ask me again in a minute."}
             return {"ok": False, "answered_by": None, "line": "Your accounts have no free help left, and no helper is on this computer. I can still tell the time and keep notes."}
         if action == "ask":
             first = chosen(); order = [first] + [x for x in ("on-device",) if x != first]

@@ -1,3 +1,12 @@
+**OpenRappter 3.7.0-rc.1.** A test version, before 3.7.0.
+
+- **Five things it does for you.** Find shows every AI on your computer. Tidy shows what fills your disk and clears only what you pick. Record keeps what happened. Switch picks who thinks for you. Teach helps it learn a new job.
+- **A map of your whole disk.** Every part gets a label: can go, should stay, or you decide, with a reason. Nothing goes without your yes.
+- **Abilities on shelves.** It keeps the abilities you don't use on shelves and brings one down when you ask for it. One step puts everything back.
+- **Plainer words.** Every reply it ships passes its own plain-words check.
+
+Released by KodySI 🦖🤔
+
 **OpenRappter 3.6.6.** The stable one.
 
 - **Sign me in works.** You get your sign-in code, or plain steps if it can't be done from here, and the waiting card always clears. Questions still get answers while you sign in.

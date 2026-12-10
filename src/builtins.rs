@@ -239,6 +239,10 @@ pub fn uninstall(home: &Path, yes: bool) -> String {
     if ok { "I removed everything I added. Your own files stay as they were.".into() } else { "I removed most of what I added, but a file was in use. Ask me again in a minute.".into() }
 }
 
+/// True when the ask goes straight to a tool (a controller action), like "Is this plain: ...": its answer is the
+/// tool's own line and nothing is added to it.
+pub fn is_direct(asked: &str) -> bool { route(asked).is_some() }
+
 /// Once, on the first answer of a new install with no Copilot sign-in: offer it, the regular Brainstem's first step.
 pub fn first_offer(home: &Path, reply: &str) -> Option<String> {
     let mark = home.join("offered-sign-in");

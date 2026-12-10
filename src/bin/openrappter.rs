@@ -319,7 +319,9 @@ fn say() -> bool {
             if !home.exists() { println!("{}", r.text); return true; }
             log_line("talked to its Brainstem");
             // A new install with no Copilot sign-in offers it once, beside its first answer, as the regular Brainstem does.
-            let mut text = match openrappter::builtins::first_offer(&home, &r.text) { Some(o) => format!("{} {o}", r.text), None => r.text.clone() };
+            // Never beside a tool's own answer ("That line is plain."): the offer waits for the next ordinary turn.
+            let offer = if openrappter::builtins::is_direct(words) { None } else { openrappter::builtins::first_offer(&home, &r.text) };
+            let mut text = match offer { Some(o) => format!("{} {o}", r.text), None => r.text.clone() };
             // No model answering: every reply says so in one plain line (rule 3741). With a model, none do.
             if !openrappter::builtins::model_connected(&home) { text = openrappter::builtins::with_marker(&text); }
             save_turn(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text); println!("{text}");

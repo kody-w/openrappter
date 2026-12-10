@@ -1,5 +1,10 @@
 name: test
-on: [push, pull_request]
+# One run per change: pushes to main, and pull requests (a PR branch push no longer asks for a second macOS machine,
+# which left runs queued until GitHub cancelled them).
+on:
+  push:
+    branches: [main]
+  pull_request:
 jobs:
   test:
     strategy: { matrix: { os: [macos-latest, windows-latest] } }

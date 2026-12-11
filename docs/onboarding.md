@@ -46,16 +46,17 @@ Without a sign-in, the Brainstems use only these built-in skills. Once you sign 
 |---|---|
 | Your choices and time to the first wow | `~/.openrappter/onboarding/log.jsonl` (`openrappter --welcome stats`) |
 | The file you gave it | `~/.openrappter/onboarding/sample.txt` |
-| Your pack, for the Pack view | `~/.openrappter/pack/homes/<id>/card.json` + `soul.md`, `~/.openrappter/pack/synapse/synapse.log` |
-| Packs you swapped away | `~/.openrappter/pack/put-away/<pack>/` |
+| Your pack, for the Pack view | `~/.openrappter/synapse/homes/<id>/card.json` + `soul.md`, `~/.openrappter/synapse/synapse/synapse.log` (the root `packs/pack.py` uses) |
+| Packs you swapped away | `~/.openrappter/synapse/put-away/<pack>/` |
 | Notes you said yes to | `~/.openrappter/onboarding/imported.jsonl`; the first 50 also go in your fact book |
 
 Nothing is sent anywhere.
 
 ## Starter packs
 
-Starter packs are JSON files in `starter/packs/*.json`. You can also add your own in `~/.openrappter/packs/*.json`.
-Each one has this shape:
+Starter packs are read from `~/.openrappter/packs/`, in either of two forms. A pack folder, `<id>/pack.json`
+(`openrappter-pack/1.0`, as in `packs/` from lane starter-packs: `rooms` with a title, role and soul file). Or a
+flat `<id>.json` in this shape:
 
 ```json
 {"id": "code-crew", "name": "Code Crew", "tagline": "...",
@@ -64,8 +65,9 @@ Each one has this shape:
  "sample": {"name": "totals.py", "text": "..."}, "checker": {"name": "Checker", "catches": "..."}}
 ```
 
-Four built-in packs ship in `starter/onboarding-fallback-packs.json`. A file with the same `id` replaces the
-built-in pack.
+Four built-in packs ship in `starter/onboarding-fallback-packs.json`. A pack on disk with the same `id` replaces
+the built-in pack, and wins ties in the picker. A starter pack with no `sample` borrows the built-in sample for the
+same kind of work (`dev` is code, `research` is research, `daily-ops` is my day, `personal-twin` is sound like me).
 
 ## From the command line
 

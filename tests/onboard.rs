@@ -52,7 +52,7 @@ fn two_taps_pick_one_pack_with_a_why_and_an_also() {
     for (h, _) in HELPS { for (f, _) in FROMS {
         let r = recommend(&all, Some(h), Some(f), None).unwrap();
         assert!(r.pack.helps.iter().any(|x| x == h), "{h}/{f} -> {}", r.pack.id);
-        assert!(r.why.to_lowercase().contains(&help_label(h).to_lowercase()) && plain(&r.why), "{}", r.why);
+        assert!(r.why.contains(["code", "research", "your day", "sounding like you"][HELPS.iter().position(|x| x.0 == h).unwrap()]) && plain(&r.why) && !r.why.contains("{n}"), "{}", r.why);
         assert!(r.also.is_some_and(|a| a.id != r.pack.id));
     } }
     // No help given: what they pasted decides.
@@ -95,10 +95,10 @@ fn a_fresh_install_picks_watches_hatches_on_its_own_file_and_logs_the_wow_locall
     let page = std::fs::read_dir(oh.join("onboarding/pages")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with("-hatch.html")).map(|e| std::fs::read_to_string(e.path()).unwrap()).next().unwrap();
     assert!(page.contains("You vs one helper"));
     assert!(page.contains("First wow in") && plain(&page) && !page.contains("http"), "the page names the wow and loads nothing");
-    let homes: Vec<_> = std::fs::read_dir(oh.join("pack/homes")).unwrap().flatten().collect();
+    let homes: Vec<_> = std::fs::read_dir(oh.join("synapse/homes")).unwrap().flatten().collect();
     assert_eq!(homes.len(), 3);
     for h in &homes { assert!(openrappter::synapse::parse_card(&std::fs::read_to_string(h.path().join("card.json")).unwrap()).is_ok()); }
-    assert!(std::fs::read_to_string(oh.join("pack/synapse/synapse.log")).unwrap().contains("\"event\":\"chat\""));
+    assert!(std::fs::read_to_string(oh.join("synapse/synapse/synapse.log")).unwrap().contains("\"event\":\"chat\""));
 
     let stats: serde_json::Value = serde_json::from_str(welcome(&home, &["stats"]).trim()).unwrap();
     assert!(stats["time_to_wow_secs"].as_f64().is_some_and(|t| t < 300.0), "{stats}");
@@ -115,7 +115,7 @@ fn a_fresh_install_picks_watches_hatches_on_its_own_file_and_logs_the_wow_locall
     assert_eq!(onboard::hatched(&oh), vec!["day-crew"]);
     welcome(&home, &["swap", "code-crew"]);
     assert_eq!(onboard::hatched(&oh), vec!["code-crew"]);
-    assert_eq!(std::fs::read_dir(oh.join("pack/homes")).unwrap().count(), 3, "the same three homes came back");
+    assert_eq!(std::fs::read_dir(oh.join("synapse/homes")).unwrap().count(), 3, "the same three homes came back");
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -163,5 +163,22 @@ fn ordinary_chat_is_not_taken_by_the_picker() {
     let r = answer(&home, "code mostly, coming from Copilot CLI").unwrap();
     assert!(r.contains("Code Crew"), "{r}");
     assert!(answer(&home, "and now something else").is_none(), "the question is asked once");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn a_starter_pack_folder_is_read_and_preferred_over_the_built_in() {
+    let home = fresh("folder");
+    let dev = home.join("packs/dev");
+    std::fs::create_dir_all(dev.join("souls")).unwrap();
+    std::fs::write(dev.join("souls/checker.md"), "Re-run the tests yourself.").unwrap();
+    std::fs::write(dev.join("pack.json"), r#"{"schema":"openrappter-pack/1.0","id":"dev","name":"Dev Pack","tagline":"t","for":"people coming from a single coding agent like Claude Code","promise":"p",
+        "rooms":[{"role":"builder","title":"Builder","soul":"souls/builder.md"},{"role":"checker","title":"Checker","soul":"souls/checker.md"}]}"#).unwrap();
+    let all = packs(&home);
+    let d = all.iter().find(|p| p.id == "dev").unwrap();
+    assert_eq!((d.helps.clone(), d.brainstems[1].soul.as_str()), (vec!["code".to_string()], "Re-run the tests yourself."));
+    assert!(d.sample.is_some(), "borrows the built-in sample for its kind of work");
+    let r = recommend(&all, Some("code"), Some("claude-code"), None).unwrap();
+    assert_eq!((r.pack.id.as_str(), r.also.map(|a| a.id)), ("dev", Some("code-crew".to_string())));
     let _ = std::fs::remove_dir_all(home);
 }

@@ -4,7 +4,8 @@
 //!
 //! Everything stays on this computer. Choices and the time to the first "wow" are logged in
 //! `<home>/onboarding/log.jsonl`; nothing is sent anywhere. The pack is written as a Synapse-style folder
-//! (`<home>/pack/homes/<guid>/card.json` + `soul.md`, `<home>/pack/synapse/synapse.log`) so the Pack view reads it.
+//! (`<home>/synapse/homes/<guid>/card.json` + `soul.md`, `<home>/synapse/synapse/synapse.log`), the same root
+//! `packs/pack.py` uses, so the Pack view reads it.
 //!
 //! Every step is also a plain chat line (`answer`), so a page's buttons, the chat box and `openrappter --welcome`
 //! all go the same way.
@@ -49,6 +50,8 @@ pub struct Pack {
     #[serde(default)] pub fits_from: Vec<String>,
     #[serde(default)] pub sample: Option<Sample>,
     #[serde(default)] pub checker: Option<CheckerInfo>,
+    /// One of the built-ins in this program (a starter pack on disk is preferred over it).
+    #[serde(skip)] pub builtin: bool,
 }
 
 impl Pack {
@@ -62,29 +65,60 @@ impl Pack {
 
 pub fn safe_id(s: &str) -> bool { !s.is_empty() && s.len() <= 48 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') }
 
-/// Every pack this computer knows: files in `<home>/packs/*.json` (and `OPENRAPPTER_PACKS_DIR`), then the built-ins.
+/// What kind of work a starter pack's id means, for the picker.
+const KIND_OF: [(&str, &str); 4] = [("dev", "code"), ("research", "research"), ("daily-ops", "my-day"), ("personal-twin", "sound-like-me")];
+
+/// A pack folder's `pack.json` (openrappter-pack/1.0: `rooms` with a title, role and soul file, `for`, `promise`),
+/// or a flat pack in the agreed shape.
+pub fn from_folder(v: &Value, dir: &Path) -> Option<Pack> {
+    if v.get("brainstems").is_some() { return serde_json::from_value(v.clone()).ok(); }
+    let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let rooms = v.get("rooms")?.as_array()?;
+    let brainstems: Vec<Brain> = rooms.iter().map(|r| {
+        let rs = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let soul_file = rs("soul");
+        let soul = if soul_file.ends_with(".md") && !soul_file.contains("..") { std::fs::read_to_string(dir.join(&soul_file)).unwrap_or_default() } else { soul_file };
+        Brain { name: if rs("title").is_empty() { rs("role") } else { rs("title") }, role: rs("role"), soul: soul.trim().to_string() }
+    }).collect();
+    let id = s("id");
+    let helps: Vec<String> = KIND_OF.iter().filter(|k| k.0 == id).map(|k| k.1.to_string()).collect();
+    let fits: Vec<String> = parse_ask(&s("for")).1.into_iter().map(String::from).collect();
+    let checker = brainstems.iter().find(|b| b.role.contains("check")).map(|b| CheckerInfo { name: b.name.clone(), catches: String::new() });
+    Some(Pack { id, name: s("name"), tagline: s("tagline"), brainstems, first_task: s("promise"), helps, fits_from: fits, sample: None, checker, builtin: false })
+}
+
+/// Every pack this computer knows: `<home>/packs/` (and `OPENRAPPTER_PACKS_DIR`), as `<id>.json` or
+/// `<id>/pack.json`, then the built-ins.
 /// A file wins over a built-in with the same id. Sorted by id, so ties break the same way everywhere.
 pub fn packs(home: &Path) -> Vec<Pack> {
     let mut all: Vec<Pack> = Vec::new();
     let mut dirs = vec![home.join("packs")];
     if let Ok(d) = std::env::var("OPENRAPPTER_PACKS_DIR") { if !d.is_empty() { dirs.insert(0, PathBuf::from(d)); } }
     for d in dirs {
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        // Flat files (`<id>.json`, one pack or a list) and pack folders (`<id>/pack.json`, openrappter-pack/1.0).
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path())
+            .map(|p| if p.is_dir() { p.join("pack.json") } else { p }).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "json")).collect();
         files.sort();
         for f in files {
             let Ok(t) = std::fs::read_to_string(&f) else { continue };
-            let found: Vec<Pack> = serde_json::from_str::<Vec<Pack>>(&t).or_else(|_| serde_json::from_str::<Pack>(&t).map(|p| vec![p])).unwrap_or_default();
+            let found: Vec<Pack> = serde_json::from_str::<Vec<Pack>>(&t).or_else(|_| serde_json::from_str::<Value>(&t).map(|v| from_folder(&v, f.parent().unwrap_or(&d)).into_iter().collect())).unwrap_or_default();
             for p in found { if p.ok() && !all.iter().any(|a| a.id == p.id) { all.push(p); } }
         }
     }
-    for p in serde_json::from_str::<Vec<Pack>>(FALLBACK).unwrap_or_default() {
-        if p.ok() && !all.iter().any(|a| a.id == p.id) { all.push(p); }
+    let fallback: Vec<Pack> = serde_json::from_str(FALLBACK).unwrap_or_default();
+    // A starter pack with no sample of its own borrows the built-in one for the same kind of work.
+    for p in all.iter_mut().filter(|p| p.sample.is_none()) {
+        p.sample = fallback.iter().find(|f| p.helps.first().is_some_and(|h| f.helps.contains(h))).and_then(|f| f.sample.clone());
+    }
+    for p in fallback {
+        if p.ok() && !all.iter().any(|a| a.id == p.id) { all.push(Pack { builtin: true, ..p }); }
     }
     all.sort_by(|a, b| a.id.cmp(&b.id));
     all
 }
 
 pub fn help_label(id: &str) -> &'static str { HELPS.iter().find(|h| h.0 == id).map(|h| h.1).unwrap_or("this") }
+fn help_words(h: &str) -> &'static str { match h { "my-day" => "your day", "sound-like-me" => "sounding like you", "research" => "research", _ => "code" } }
 fn from_words(from: Option<&str>) -> String {
     match from { Some("claude-code") | Some("copilot-cli") => format!("coming from {}", from_label(from.unwrap())), Some("nothing") | None => "and this is your first helper".into(), Some(f) => format!("coming from {}", from_label(f).to_lowercase()) }
 }
@@ -129,7 +163,7 @@ fn from_reason(from: Option<&str>) -> &'static str {
     match from {
         Some("claude-code") | Some("copilot-cli") => "you already work with one coding helper; here a second Brainstem checks its work before you see it",
         Some("chatbot") => "instead of one chat that forgets, you get a small pack that keeps notes and checks itself",
-        Some("personal-agent") => "like your personal agent, but three Brainstems split the work and one checks the others",
+        Some("personal-agent") => "like your personal agent, but {n} Brainstems split the work and one checks the others",
         _ => "it is ready to go with no setup",
     }
 }
@@ -143,7 +177,7 @@ pub fn recommend(packs: &[Pack], help: Option<&str>, from: Option<&str>, sample:
         let h = want.is_some_and(|w| p.helps.iter().any(|x| x == w)) as i32 * 10;
         let f = from.is_some_and(|w| p.fits_from.iter().any(|x| x == w)) as i32 * 3;
         let s = looks.is_some_and(|w| p.helps.iter().any(|x| x == w)) as i32 * 2;
-        h + f + s
+        h + f + s + (!p.builtin) as i32
     };
     let mut ranked: Vec<&Pack> = packs.iter().collect();
     ranked.sort_by(|a, b| score(b).cmp(&score(a)).then(a.id.cmp(&b.id)));
@@ -151,10 +185,11 @@ pub fn recommend(packs: &[Pack], help: Option<&str>, from: Option<&str>, sample:
     let also = ranked.iter().skip(1).find(|p| looks.is_some_and(|w| p.helps.iter().any(|x| x == w)) && help.is_some() && looks != help)
         .or_else(|| ranked.get(1)).map(|p| (*p).clone());
     let mut why = match want {
-        Some(w) => format!("You want help with {} first, {}: {}.", help_label(w).to_lowercase(), from_words(from), from_reason(from)),
+        Some(w) => format!("You want help with {} first, {}: {}.", help_words(w), from_words(from), from_reason(from)),
         None => format!("A good first pack, {}: {}.", from_words(from), from_reason(from)),
     };
     if help.is_none() && looks.is_some() { why = format!("{} What you gave it looks like {} work.", why, help_label(looks.unwrap()).to_lowercase()); }
+    let why = why.replace("{n}", &pack.brainstems.len().to_string());
     Some(Rec { pack, why, also })
 }
 
@@ -352,7 +387,7 @@ fn plural(n: usize, w: &str) -> String { if n == 1 { format!("1 {w}") } else { f
 // ---- State and the local log ----
 
 pub fn dir(home: &Path) -> PathBuf { home.join("onboarding") }
-pub fn pack_root(home: &Path) -> PathBuf { home.join("pack") }
+pub fn pack_root(home: &Path) -> PathBuf { home.join("synapse") }
 pub fn log_path(home: &Path) -> PathBuf { dir(home).join("log.jsonl") }
 fn state_path(home: &Path) -> PathBuf { dir(home).join("state.json") }
 

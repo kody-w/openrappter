@@ -38,6 +38,7 @@ pub mod settings;
 pub mod estate;
 pub mod feed;
 pub mod trouble;
+pub mod cli_link;
 pub mod name;
 pub mod factbook;
 pub mod notebook;

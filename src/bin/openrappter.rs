@@ -263,6 +263,7 @@ fn uninstall() -> bool {
     let gone = !dry && me.as_ref().map(|p| std::fs::remove_file(p).is_ok()).unwrap_or(false);
     #[cfg(windows)]
     let gone = false;   // Windows cannot delete a running program; the line below says which file to delete.
+    if !dry && openrappter::cli_link::remove(&openrappter::needs::home()) { println!("Took away the openrappter command."); }
     let kept = openrappter::needs::home().join(".openrappter");
     if gone { println!("OpenRappter is removed."); } else if let Some(p) = me { println!("Delete this file to finish: {}", p.display()); }
     println!("Kept everything it saved: {}", kept.display());

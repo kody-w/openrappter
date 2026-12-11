@@ -1,0 +1,6 @@
+This small dinosaur lives at the top of my screen.
+I click it, and I ask, the same way I always do: how much disk do you use?
+It thinks for a moment, and then it answers in plain words.
+It uses less than a megabyte, and it will never take more than three gigabytes.
+It never eats your computer. And it asks before it changes anything.
+OpenRappter. The AI that eats other AIs. Free for Mac and Windows.

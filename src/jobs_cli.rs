@@ -28,13 +28,27 @@ pub fn cli(args: &[String]) -> Option<i32> {
     let use_brainstem = args.iter().any(|a| a == "--brainstem") || std::env::var("OPENRAPPTER_MIND").map(|s| !s.is_empty()).unwrap_or(false);
     let brain = mind();
     if let Some(code) = crate::record::cli(&home, args) { return Some(code); }
+    if let Some(code) = crate::estate::cli(&home, args) { return Some(code); }
+    if let Some(code) = crate::trouble::cli(&home, args) { return Some(code); }
+    if let Some(code) = crate::cli_link::cli(args) { return Some(code); }
     if args.iter().any(|a| a == "--skills") {
         let all = crate::skills::list(&home);
-        if all.is_empty() { println!("No skills yet. Put one in {}, or run: openrappter --add <github link>", home.join("skills").display()); }
-        for a in &all {
-            println!("{:<10} {:<6} {}{}", a.kind.word(), if a.usable { "ready" } else { "no" }, a.name,
-                if a.note.is_empty() { String::new() } else { format!("  ({})", a.note) });
-        }
+        if all.is_empty() { println!("No skills yet. Add one: openrappter --add <file or GitHub link>"); return Some(0); }
+        let agents = crate::nightly::Nightly::load(&home).agents();
+        let place = |a: &crate::skills::Ability| -> String {
+            if !a.usable { return format!("refused ({})", a.note); }
+            match (a.kind, a.path.parent()) {
+                (crate::skills::Kind::Agent, Some(d)) if d == agents => "ready".into(),
+                (crate::skills::Kind::Agent, Some(d)) if d.parent() == Some(agents.as_path()) => format!("on a shelf ({})", d.file_name().unwrap_or_default().to_string_lossy()),
+                (crate::skills::Kind::Agent, _) => "waiting for my Brainstem".into(),
+                (crate::skills::Kind::RappSkill, _) => "checked skill".into(),
+                (crate::skills::Kind::Skill, _) => "instructions".into(),
+            }
+        };
+        let rows: Vec<(String, String)> = all.iter().map(|a| (place(a), a.name.clone())).collect();
+        let count = |w: &str| rows.iter().filter(|(p, _)| p.starts_with(w)).count();
+        println!("{} {}: {} ready, {} on a shelf (brought down when an ask needs them), {} from skills.", rows.len(), if rows.len() == 1 { "ability" } else { "abilities" }, count("ready"), count("on a shelf"), count("checked") + count("instructions"));
+        for (p, n) in &rows { println!("  {n:<28} {p}"); }
         for line in crate::skills::clashes(&all) { println!("{line}"); }
         return Some(0);
     }
@@ -48,7 +62,9 @@ pub fn cli(args: &[String]) -> Option<i32> {
         }
     }
     if let Some(id) = after(args, "--job-answer") {
-        let said = args.iter().position(|a| a == "--job-answer").and_then(|i| args.get(i + 2)).cloned().unwrap_or_default();
+        let mut said = args.iter().position(|a| a == "--job-answer").and_then(|i| args.get(i + 2)).cloned().unwrap_or_default();
+        // `-`: the answer comes on standard input, so no words ever have to be quoted on a command line.
+        if said == "-" { said.clear(); use std::io::Read; let _ = std::io::stdin().read_to_string(&mut said); }
         return Some(match crate::jobs::answer_from_mind(&home, id, &said, &nightly::finish_draft) {
             Ok(v) => { println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()); 0 }
             Err(e) => { eprintln!("{e}"); 1 }

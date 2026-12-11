@@ -20,15 +20,153 @@ pub trait MindLink: Send + Sync {
     fn login_progress(&self) -> Result<crate::creature::LoginProgress, CreatureFailure> { Err(CreatureFailure::Unavailable) }
 }
 
+/// What the runner does with the computer itself: open a page, show a file, use the clipboard. The app uses
+/// `DeviceHands`; tests use `NoHands` (or their own) so nothing ever opens on the screen during a test.
+pub trait Hands: Send + Sync {
+    fn open_page(&self, url: &str);
+    fn show_file(&self, path: &Path);
+    fn clipboard(&self) -> Option<String>;
+    fn set_clipboard(&self, text: &str) -> bool;
+}
+
+/// Hands that do nothing (the default for `Driver::start`).
+pub struct NoHands;
+impl Hands for NoHands {
+    fn open_page(&self, _: &str) {}
+    fn show_file(&self, _: &Path) {}
+    fn clipboard(&self) -> Option<String> { None }
+    fn set_clipboard(&self, _: &str) -> bool { false }
+}
+
+/// The real hands on Mac and Windows. Clipboard text goes in and out as UTF-8 exactly (nothing trimmed), no
+/// window is shown on Windows, and every helper program is given at most five seconds.
+pub struct DeviceHands;
+
+/// Run a small helper program, feeding `input`; its output, or None if it failed or took over five seconds.
+fn helper(mut cmd: std::process::Command, input: Option<&str>) -> Option<Vec<u8>> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }   // CREATE_NO_WINDOW
+    #[cfg(target_os = "macos")] { cmd.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8"); }
+    let mut child = cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    if let Some(text) = input { let mut s = child.stdin.take()?; if s.write_all(text.as_bytes()).is_err() { let _ = child.kill(); return None; } }
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || { let mut b = vec![]; let _ = out.read_to_end(&mut b); b });
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => { let b = reader.join().ok()?; return status.success().then_some(b); }
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
+        }
+    }
+}
+
+impl Hands for DeviceHands {
+    fn open_page(&self, url: &str) {
+        #[cfg(target_os = "macos")] { let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn(); }
+        #[cfg(windows)] { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn(); }
+        #[cfg(not(any(target_os = "macos", windows)))] { let _ = std::process::Command::new("xdg-open").arg(url).spawn(); }
+    }
+    fn show_file(&self, path: &Path) {
+        #[cfg(target_os = "macos")] { let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn(); }
+        #[cfg(windows)] { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn(); }
+        #[cfg(not(any(target_os = "macos", windows)))] { if let Some(p) = path.parent() { let _ = std::process::Command::new("xdg-open").arg(p).spawn(); } }
+    }
+    fn clipboard(&self) -> Option<String> {
+        #[cfg(target_os = "macos")] let cmd = std::process::Command::new("/usr/bin/pbpaste");
+        #[cfg(windows)] let cmd = { let mut c = std::process::Command::new("powershell"); c.args(["-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $t = Get-Clipboard -Raw; if ($t -ne $null) { [Console]::Out.Write($t) }"]); c };
+        #[cfg(not(any(target_os = "macos", windows)))] let cmd = { let mut c = std::process::Command::new("xclip"); c.args(["-selection", "clipboard", "-o"]); c };
+        helper(cmd, None).map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+    fn set_clipboard(&self, text: &str) -> bool {
+        #[cfg(target_os = "macos")] let cmd = std::process::Command::new("/usr/bin/pbcopy");
+        #[cfg(windows)] let cmd = { let mut c = std::process::Command::new("powershell"); c.args(["-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())"]); c };
+        #[cfg(not(any(target_os = "macos", windows)))] let cmd = { let mut c = std::process::Command::new("xclip"); c.args(["-selection", "clipboard"]); c };
+        helper(cmd, Some(text)).is_some()
+    }
+}
+
+/// What a card's Open button may do: a web page (https) opens; a file or folder on this computer is shown in the
+/// Finder or Explorer, never run. Anything else is ignored, so a card dropped in by another program can't start one.
+pub fn open_for(hands: &dyn Hands, target: &str) -> bool {
+    let t = target.trim();
+    if t.starts_with("https://") && !t.chars().any(char::is_whitespace) { hands.open_page(t); return true; }
+    let path = Path::new(t.strip_prefix("file://").unwrap_or(t));
+    if path.is_absolute() && path.exists() { hands.show_file(path); return true; }
+    false
+}
+
+/// The sign-in code: put it on the clipboard (keeping what was there) and open GitHub's page for it. Only a
+/// github.com page is opened. Returns what was on the clipboard before, the first time.
+pub fn show_code(hands: &dyn Hands, code: &crate::creature::LoginCode, kept: &mut Option<Option<String>>) {
+    let before = hands.clipboard();
+    if before.as_deref().map(str::trim) != Some(code.code.as_str()) && hands.set_clipboard(&code.code) && kept.is_none() { *kept = Some(before); }
+    if code.url.starts_with("https://github.com/") { hands.open_page(&code.url); }
+}
+
+/// Sign-in is over: put back what was on the clipboard, but only if the code is still there (never undo a newer copy).
+pub fn restore_clipboard(hands: &dyn Hands, code: Option<&str>, kept: &mut Option<Option<String>>) {
+    let Some(before) = kept.take() else { return };
+    if code.is_some() && hands.clipboard().as_deref().map(str::trim) == code { if let Some(b) = before { hands.set_clipboard(&b); } }
+}
+
+/// The thread that does the hands' work, one effect at a time, keeping what was on the clipboard before sign-in.
+fn hand_worker(hands: Arc<dyn Hands>) -> Sender<E> {
+    let (tx, rx) = channel::<E>();
+    std::thread::spawn(move || {
+        let (mut kept, mut shown): (Option<Option<String>>, Option<String>) = (None, None);
+        for e in rx {
+            match e {
+                E::ShowCode(code) => { show_code(&*hands, &code, &mut kept); shown = Some(code.code); }
+                E::RestoreClipboard => restore_clipboard(&*hands, shown.take().as_deref(), &mut kept),
+                E::Open(target) => { if !open_for(&*hands, &target) { eprintln!("openrappter: a card asked to open something that is not a web page or a file here; ignored"); } }
+                _ => {}
+            }
+        }
+    });
+    tx
+}
+
 /// Brainstems to try, in order. If none answers and there is a way to start one, it is started and waited for.
-pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, found: Mutex<Option<String>> }
+/// `choice`: a home whose settings may name the mind the person chose (estate.rs); it is tried first, every look.
+/// `own`: (its own Brainstem's address, that Brainstem's home, the app's home). Once it answers signed in, it is
+/// given the strongest model the account can use, once per run (mind::prefer_strongest).
+pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, pub choice: Option<PathBuf>, pub own: Option<(String, PathBuf, PathBuf)>, found: Mutex<Option<String>>, last_choice: Mutex<Option<String>>, tuned: Arc<std::sync::atomic::AtomicBool> }
 impl Brainstems {
-    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, found: Mutex::new(None) } }
+    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, choice: None, own: None, found: Mutex::new(None), last_choice: Mutex::new(None), tuned: Default::default() } }
+    fn chosen(&self) -> Option<String> { self.choice.as_deref().and_then(crate::estate::chosen) }
     fn look(&self) -> Option<MindHealth> {
-        for a in &self.addresses {
-            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() { *self.found.lock().unwrap() = Some(a.clone()); return Some(h); }
+        // The chosen Brainstem only counts while the folder answering on its port is the one the person chose.
+        let chosen = self.choice.as_deref().and_then(crate::estate::chosen_checked);
+        *self.last_choice.lock().unwrap() = self.chosen();
+        for a in chosen.iter().chain(self.addresses.iter()) {
+            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() {
+                *self.found.lock().unwrap() = Some(a.clone());
+                if let Some((url, kernel_home, home)) = self.own.clone().filter(|(u, _, _)| u == a && h.status == "ok") {
+                    if !self.tuned.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        // Not ready yet (no real model list before sign-in finishes): the next look tries again.
+                        let tuned = self.tuned.clone();
+                        std::thread::spawn(move || { if crate::mind::prefer_strongest(&MindClient::with_timeout(&url, Duration::from_secs(30)), &kernel_home, &home).is_err() { tuned.store(false, std::sync::atomic::Ordering::SeqCst); } });
+                    }
+                }
+                return Some(h);
+            }
         }
         None
+    }
+    /// For tests: whether the own mind was given its model this run.
+    pub fn tuned(&self) -> bool { self.tuned.load(std::sync::atomic::Ordering::SeqCst) }
+}
+impl Brainstems {
+    /// Where the next ask goes: the mind found last, unless the person changed the chosen mind since (to another
+    /// Brainstem, or back to my own), then whichever answers first now.
+    pub fn address_for_ask(&self) -> Option<String> {
+        let mut found = self.found.lock().unwrap().clone();
+        if *self.last_choice.lock().unwrap() != self.chosen() { found = None; }
+        found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone()))
     }
 }
 impl MindLink for Brainstems {
@@ -44,13 +182,18 @@ impl MindLink for Brainstems {
         let home = crate::needs::home().join(".openrappter");
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
         let still = |signed_in: bool| { let t = crate::still::answer_as(&home, message, clock_words(), signed_in); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }) };
-        let found = self.found.lock().unwrap().clone();
-        let Some(a) = found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone())) else { return still(true) };
+        let Some(mut a) = self.address_for_ask() else { return still(true) };
         let words = crate::layers::before_ask(&home, message);
         // Ability shelves: the abilities this ask needs come down from their shelves first (shelves.rs).
         let _ = crate::shelves::before_ask(&home, message);
-        let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(&words, session, history)
-            .map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
+        let ask = |at: &str| MindClient::with_timeout(at, Duration::from_secs(180)).chat(&words, session, history);
+        let mut r = ask(&a);
+        // The mind went away (a chosen Brainstem stopped): look again once and ask whichever answers now.
+        if matches!(r, Err(MindError::Unreachable(_)) | Err(MindError::BadStatus(_))) {
+            *self.found.lock().unwrap() = None;
+            if self.look().is_some() { if let Some(b) = self.found.lock().unwrap().clone().filter(|b| *b != a) { a = b; r = ask(&a); } }
+        }
+        let r = r.map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
         // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).
         if let Ok(reply) = &r { let (h, m, t) = (home.clone(), message.to_string(), reply.text.clone()); std::thread::spawn(move || crate::shadow::record(&h, &m, &t)); }
         // Not signed in: answer with no model (paid layers first, then the saved-chat engine and the basics).
@@ -143,6 +286,8 @@ fn start_jobs(link: Arc<dyn MindLink>, needs: PathBuf, tx: Sender<CreatureEvent>
             if born.elapsed() > Duration::from_secs(3600) { crate::nightly::offer(&home); }
             // The morning check-in, only when the owner turned it on: looked at once a minute.
             if crate::jobs::now() - checked_in >= 60.0 { checked_in = crate::jobs::now(); crate::checkin::tick(&home);
+                // A shared sign-in follows the other Brainstem's renewals (estate.rs).
+                crate::estate::resync_sign_in(&home);
                 // Layers, if any are on: their once-a-minute moment. None on: nothing happens.
                 for said in crate::layers::tick(&home, &crate::needs::home(), crate::nightly::local_now().1) { crate::needs::NeedsQueue::new(Some(home.join("needs"))).add(&crate::layers::suggestion(&said, crate::jobs::now())); }
             }
@@ -173,12 +318,21 @@ impl Driver {
     pub fn start(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self::start_with_recheck(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY)
     }
+    /// The app's way: with real hands, so Open buttons and the sign-in code work on this computer.
+    pub fn start_with_hands(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, hands: Arc<dyn Hands>) -> Self {
+        Self::start_full(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY, hands)
+    }
     /// The same, with how often (seconds) a signed-out mind is looked at again. Tests make it short.
     pub fn start_with_recheck(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, recheck_every: f64) -> Self {
+        Self::start_full(link, needs_dir, chats_dir, changed, recheck_every, Arc::new(NoHands))
+    }
+    pub fn start_full(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, recheck_every: f64, hands: Arc<dyn Hands>) -> Self {
         let (tx, rx) = channel::<CreatureEvent>(); let view = Arc::new(Mutex::new(CreaturePresentation::default()));
         let (back, shown) = (tx.clone(), view.clone());
         start_jobs(link.clone(), needs_dir.clone(), tx.clone());
         std::thread::spawn(move || {
+            // The hands work on their own thread, in order, so a slow clipboard or browser never stops the creature.
+            let hand = hand_worker(hands);
             let mut creature = CreatureStateMachine::new(); creature.set_recheck_every(recheck_every); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
             let mut first = Some(CreatureEvent::FindMind);
             let (mut narrator, mut looked) = (crate::narrate::Narrator::new(), 0.0_f64);
@@ -226,13 +380,14 @@ impl Driver {
                                         if action == crate::checkin::OFF { if let Err(e) = crate::checkin::turn_off(&home) { eprintln!("openrappter: could not turn the morning check-in off: {e}"); } }
                                         if crate::nightly::is_own_card(&action) {
                                             let label = option.label.clone();
-                                            std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::nightly::apply(&home, &action)); });
+                                            std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::estate::apply(&home, &action)).or_else(|| crate::feed::apply(&home, &crate::needs::home(), &action)).or_else(|| crate::nightly::apply(&home, &action)); });
                                         }
                                     }
                                 }
                                 E::Later(need) => cards.later(&need),
                                 // Sign-in, through the mind: the code, "done yet?", then one more look to be sure.
                                 E::StartLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginStarted(id, l.start_login())); }); }
+                                e @ (E::ShowCode(_) | E::RestoreClipboard | E::Open(_)) => { let _ = hand.send(e); }
                                 E::PollLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginPolled(id, l.login_progress())); }); }
                                 E::ConfirmLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginConfirmed(id, l.find())); }); }
                                 _ => {}   // ears, screen reading and start-at-sign-in are not built on this runner yet
@@ -281,6 +436,8 @@ impl Driver {
     }
     pub fn send(&self, event: CreatureEvent) { let _ = self.tx.send(event); }
     pub fn view(&self) -> CreaturePresentation { self.view.lock().unwrap().clone() }
+    /// Whether its mind is ready, from any thread (for work that waits for that, like the first-win card).
+    pub fn ready_probe(&self) -> impl Fn() -> bool + Send + 'static { let v = self.view.clone(); move || v.lock().map(|p| p.ready).unwrap_or(false) }
 }
 
 /// The creature's look on the icon by the clock (or in the menu bar): the dino of the old OpenRappterBar, one set of

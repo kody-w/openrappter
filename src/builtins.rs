@@ -277,7 +277,12 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
         }
     }
     let l = asked.to_lowercase();
+    // "Something's wrong": a report with nothing private in it, and one card to send it (trouble.rs).
+    if crate::trouble::is_report_ask(asked) { return Some(crate::trouble::answer(home)); }
     if l.contains("uninstall") { return Some(uninstall(home, false)); }
+    // The estate: the other Brainstems on this computer, each offered again on a card (estate.rs).
+    if crate::estate::is_find_ask(asked) { return Some(crate::estate::answer(home)); }
+    if crate::feed::is_feed_ask(asked) { return Some(crate::feed::answer(home)); }
     // Ability shelves: how many it has, and one step back.
     if l.contains("abilities") && !l.contains("undo") {
         let a = crate::shelves::agents_dir(home);

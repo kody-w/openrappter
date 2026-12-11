@@ -263,6 +263,7 @@ fn uninstall() -> bool {
     let gone = !dry && me.as_ref().map(|p| std::fs::remove_file(p).is_ok()).unwrap_or(false);
     #[cfg(windows)]
     let gone = false;   // Windows cannot delete a running program; the line below says which file to delete.
+    if !dry && openrappter::cli_link::remove(&openrappter::needs::home()) { println!("Took away the openrappter command."); }
     let kept = openrappter::needs::home().join(".openrappter");
     if gone { println!("OpenRappter is removed."); } else if let Some(p) = me { println!("Delete this file to finish: {}", p.display()); }
     println!("Kept everything it saved: {}", kept.display());
@@ -642,6 +643,9 @@ mod win {
         // The mind: the one named for this run, else this creature's own Brainstem, started if it is down.
         let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect());
         let r2 = root.clone(); minds.start = Some(Box::new(move || start_mind(&r2)));
+        // Not pinned to one mind for this run: the chosen Brainstem comes first, and others here are offered once.
+        if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { minds.choice = Some(root.clone()); openrappter::estate::offer_on_load(root.clone()); }
+        minds.own = Some(("http://127.0.0.1:18790".to_string(), home().join(".openrappter").join("kernel"), root.clone()));
         unsafe {
             let inst = GetModuleHandleW(null()); let class = wide("OpenRappterCard");
             let c = WNDCLASSW { style: 0, proc_, cls: 0, wnd: 0, inst, icon: LoadIconW(0, 32512 as *const u16), cursor: LoadCursorW(0, 32512 as *const u16), back: 6, menu: null(), name: class.as_ptr() };
@@ -651,7 +655,8 @@ mod win {
             let big = CreateFontW(-px(20), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             let small = CreateFontW(-px(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             tray(hwnd, 0, "OpenRappter");
-            let creature = Driver::start(Arc::new(minds), needs, root.join("chats"), Arc::new(move || { PostMessageW(hwnd, WM_CHANGED, 0, 0); }));
+            let creature = Driver::start_with_hands(Arc::new(minds), needs, root.join("chats"), Arc::new(move || { PostMessageW(hwnd, WM_CHANGED, 0, 0); }), Arc::new(openrappter::driver::DeviceHands));
+            if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
             APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new() }); });
             SetTimer(hwnd, 1, 2000, null());
             let mut m: MSG = std::mem::zeroed();

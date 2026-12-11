@@ -619,11 +619,16 @@ mod win {
         DefWindowProcW(h, m, w, l)
     }
 
-    /// Start this creature's own Brainstem if it has one and it is not up: `<home>\.openrappter\kernel\start.cmd`.
-    fn start_mind(root: &std::path::Path) {
+    /// Start this creature's own Brainstem when it is not up: a person's own `<home>\.openrappter\kernel\start.cmd` if
+    /// there is one, else the pinned kernel that came in the zip beside this program (as the Mac face does). Nothing
+    /// made start.cmd on a new computer, so a fresh install never started its mind (found by judge v3 on a clean runner).
+    fn start_mind(root: &std::path::Path, own: Option<&openrappter::mind::MindRunner>) {
         use std::os::windows::process::CommandExt;
         let start = root.join("kernel").join("start.cmd");
-        if start.exists() { let _ = std::process::Command::new("cmd").arg("/c").arg(&start).creation_flags(0x0800_0000 | 0x0000_0200).spawn(); }
+        if start.exists() { let _ = std::process::Command::new("cmd").arg("/c").arg(&start).creation_flags(0x0800_0000 | 0x0000_0200).spawn(); return; }
+        // One runner for the whole run: a first start takes minutes (clone, then install), and asking again while it
+        // is still going must not start a second.
+        if let Some(r) = own { let _ = r.launch(); }
     }
 
     pub fn run() {
@@ -642,7 +647,8 @@ mod win {
         let _line = DoorLine::start(server, &root.join("doors.sock"));
         // The mind: the one named for this run, else this creature's own Brainstem, started if it is down.
         let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect());
-        let r2 = root.clone(); minds.start = Some(Box::new(move || start_mind(&r2)));
+        let own = openrappter::mind::app_kernel_dir().map(|d| Arc::new(openrappter::mind::MindRunner::new(d)));
+        let r2 = root.clone(); minds.start = Some(Box::new(move || start_mind(&r2, own.as_deref())));
         // Not pinned to one mind for this run: the chosen Brainstem comes first, and others here are offered once.
         if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { minds.choice = Some(root.clone()); openrappter::estate::offer_on_load(root.clone()); }
         minds.own = Some(("http://127.0.0.1:18790".to_string(), home().join(".openrappter").join("kernel"), root.clone()));

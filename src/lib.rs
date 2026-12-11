@@ -2,6 +2,7 @@
 //! (`~/.openrappter/...`) and passes the Mac app's own tests, rewritten here.
 pub mod brand;
 pub mod call;
+pub mod pack;
 pub mod synapse;
 pub mod synapse_repo;
 pub mod synapse_swarm;
@@ -69,3 +70,4 @@ pub mod shadow;
 pub mod rappid;
 pub mod distro;
 pub mod swap;
+pub mod pack_engine;

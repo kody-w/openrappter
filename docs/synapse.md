@@ -26,6 +26,18 @@ synapse post  --root R /chat '{"user_guid":"<guid>","user_input":"..."}'
 Only a well-formed GUID (8-4-4-4-12 hex) picks a home. The cloud kernel's shared stand-in (`c0p110t0-...`) never
 does, so a call without a real GUID gets no private home. A chat may still name a home directly with `"home"`.
 
+## The Pack view
+
+`synapse pack --root R [--port P]` serves one page on 127.0.0.1 (never port 7071) and prints its address; nothing
+opens by itself. It shows every Brainstem here as a tile that lights while it is working, a live feed of
+`synapse/synapse.log` in plain words, and each Brainstem's book when you click its tile. **Listen** reads new feed
+lines aloud in the browser, one voice per Brainstem, at most one line every few seconds; **Important only** keeps it
+to wake/sleep, refusals, rollbacks and errors. It only reads files; the shaping is in `src/pack.rs`, the page in
+`ui/pack.html`.
+
+A pack engine (docs/PACK-ENGINE.md) can add a "verified" badge to tiles and its events to the feed. The open engine
+adds neither, so the page looks the same until a local engine is plugged in.
+
 ## Why
 
 Every AI on the computer (Copilot, Claude Code, a job, the person) is just a GUID. One host serves them all;
@@ -36,5 +48,5 @@ next call, with no restart and no new server.
 
 - `guid_home` test: a GUID picks its home; the shared stand-in, a path, or no GUID pick nothing.
 - Live, 2026-12-11, Mac: one chat addressed only by `user_guid` loaded the two global memory agents plus that
-  GUID's `pick_up_agent.py`, called ManageMemory and PickUp, wrote memory only under `homes/<guid>/memory/`, and the
+  GUID's own agent, called a memory agent and its own, wrote memory only under `homes/<guid>/memory/`, and the
   unload check found no leaks. 3.3 seconds.

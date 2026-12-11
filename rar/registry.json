@@ -1,15 +1,15 @@
 {
   "schema": "rapp-registry/1.1",
   "role": "private",
-  "generated_at": "2026-12-11T15:37:06.610674+00:00",
+  "generated_at": "2026-12-11T16:21:42.034415+00:00",
   "stats": {
     "total_agents": 1
   },
   "agents": [
     {
       "schema": "rapp-agent/1.0",
-      "name": "@openrappter/herd_agent",
-      "version": "1.0.0",
+      "name": "@kody-w/herd_agent",
+      "version": "1.1.0",
       "display_name": "Herd",
       "description": "Every coding helper on this computer (Claude Code, Codex, Copilot CLI, Gemini and more), run, watched and steered from OpenRappter. A digest of herdr.",
       "author": "OpenRappter",
@@ -30,9 +30,9 @@
         "license": "Apache-2.0",
         "session": "openrappter"
       },
-      "_file": "agents/@openrappter/herd_agent.py",
-      "_sha256": "9b8778e0cb0505a21deed1ed74b5c97741badbe6d7dbc57f2c08bdee8220cb7f",
-      "_size_kb": 47.3
+      "_file": "agents/@kody-w/herd_agent.py",
+      "_sha256": "191f55630cef394ccfbb51b08e4403a20f246a4e7ec39d203602d3a4583556e8",
+      "_size_kb": 61.6
     }
   ]
 }

@@ -6,6 +6,14 @@ on:
     branches: [main]
   pull_request:
 jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: added lines carry no private material (docs/PACK-ENGINE.md)
+        env: { BOUNDARY_DENY: "${{ secrets.BOUNDARY_DENY }}" }
+        run: python3 scripts/boundary_check.py "origin/${{ github.base_ref || 'main' }}"
   test:
     strategy: { matrix: { os: [macos-latest, windows-latest] } }
     runs-on: ${{ matrix.os }}

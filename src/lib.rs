@@ -61,3 +61,4 @@ pub mod shadow;
 pub mod rappid;
 pub mod distro;
 pub mod swap;
+pub mod pack_engine;

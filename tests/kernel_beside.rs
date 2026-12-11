@@ -42,3 +42,26 @@ fn an_inherited_mind_address_never_leaks_into_a_proof_run() {
     let out = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).arg(t).output().expect("python");
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }
+
+#[cfg(unix)]
+#[test]
+fn every_start_keeps_the_kernel_env_current_and_the_persons_keys() {
+    let k = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kernel");
+    let src = std::env::temp_dir().join(format!("or-kenvsync-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&src);
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join(".env.example"), "PORT=7071\nGITHUB_TOKEN=\nNEW_KEY=default\n").unwrap();
+    for script in ["run.sh", "run-with-system-python.sh"] {
+        fs::write(src.join(".env"), "PORT=7071\nGITHUB_TOKEN=mine\n").unwrap();
+        let body = fs::read_to_string(k.join(script)).unwrap();
+        let start = body.find("sync_env() {").expect(script);
+        let func = &body[start..start + body[start..].find("\n}\n").unwrap() + 3];
+        for _ in 0..2 {
+            let ok = std::process::Command::new("/bin/sh").arg("-c").arg(format!("{func}sync_env"))
+                .env("SRC", &src).env("PORT", "18790").status().unwrap();
+            assert!(ok.success());
+        }
+        assert_eq!(fs::read_to_string(src.join(".env")).unwrap(), "PORT=18790\nGITHUB_TOKEN=mine\nNEW_KEY=default\n", "{script}");
+    }
+    let _ = fs::remove_dir_all(&src);
+}

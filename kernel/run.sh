@@ -2,6 +2,14 @@
 # Starts the creature's own Brainstem (the pinned grail kernel, never patched) on 127.0.0.1:$PORT.
 # With the app's own Python (a "bundle" folder beside the app's copy of this file, named in ./bundle-from) it needs
 # nothing on the computer: no Python, no git, no network. Without one it falls back to the computer's Python and git.
+# Keep the kernel's .env current: PORT always matches, keys new in .env.example are added, the person's own values stay.
+sync_env() {
+    [ -f "$SRC/.env.example" ] || return 0
+    touch "$SRC/.env" && awk -v port="$PORT" '
+        FILENAME == ARGV[1] { if ($0 ~ /^PORT=/) $0 = "PORT=" port; if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { k = $0; sub(/=.*/, "", k); have[k] = 1 } print; next }
+        /^[A-Za-z_][A-Za-z0-9_]*=/ { k = $0; sub(/=.*/, "", k); if (!(k in have)) { if (k == "PORT") $0 = "PORT=" port; have[k] = 1; print } }
+    ' "$SRC/.env" "$SRC/.env.example" > "$SRC/.env.new" && mv "$SRC/.env.new" "$SRC/.env"
+}
 HERE=$(cd "$(dirname "$0")" && pwd)
 KHOME="${OPENRAPPTER_KERNEL_HOME:-$HOME/.openrappter/kernel}"
 PORT="${OPENRAPPTER_KERNEL_PORT:-18790}"
@@ -29,7 +37,7 @@ if [ -n "$BUNDLE" ]; then
         rm -rf "$KHOME"/src.old-*
     fi
     SRC="$KHOME/src/rapp_brainstem"
-    [ -f "$SRC/.env" ] || sed "s/^PORT=.*/PORT=$PORT/" "$SRC/.env.example" > "$SRC/.env"
+    sync_env
     cd "$SRC" || exit 1
     echo "[openrappter] kernel $SHA (own Python) on 127.0.0.1:$PORT home $KHOME"
     if [ -f "$HERE/layered.py" ]; then PYTHONPATH="$BUNDLE/site" PYTHONNOUSERSITE=1 PORT="$PORT" exec "$BUNDLE/python/bin/python3" "$HERE/layered.py"; fi

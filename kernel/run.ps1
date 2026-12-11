@@ -53,7 +53,13 @@ Get-ChildItem $KHome -Directory -Filter "env-*-incomplete-*" -ErrorAction Silent
 Get-ChildItem (Join-Path $KHome "environments") -Directory -Filter "build.*" -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 $EnvFile = Join-Path $App ".env"
-if (-not (Test-Path $EnvFile)) { (Get-Content (Join-Path $App ".env.example")) -replace '^PORT=.*', "PORT=$Port" | Set-Content $EnvFile }
+# Keep .env current: PORT always matches, keys new in .env.example are added, the person's own values stay.
+$Lines = @(if (Test-Path $EnvFile) { Get-Content $EnvFile | ForEach-Object { $_ -replace '^PORT=.*', "PORT=$Port" } })
+$Have = @{}; foreach ($L in $Lines) { if ($L -match '^([A-Za-z_][A-Za-z0-9_]*)=') { $Have[$Matches[1]] = 1 } }
+foreach ($L in @(if (Test-Path (Join-Path $App ".env.example")) { Get-Content (Join-Path $App ".env.example") })) {
+    if ($L -match '^([A-Za-z_][A-Za-z0-9_]*)=' -and -not $Have[$Matches[1]]) { $Have[$Matches[1]] = 1; $Lines += ($L -replace '^PORT=.*', "PORT=$Port") }
+}
+$Lines | Set-Content $EnvFile
 Set-Location $App
 Write-Output "[openrappter] kernel $Sha on 127.0.0.1:$Port home $KHome"
 $env:PORT = $Port

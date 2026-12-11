@@ -2,6 +2,14 @@
 # Run the pinned grail kernel in its own home on its own port. Never touches any other Brainstem
 # (the grail's install.sh stops whatever holds :7071, so this script does not use the installer).
 set -eu
+# Keep the kernel's .env current: PORT always matches, keys new in .env.example are added, the person's own values stay.
+sync_env() {
+    [ -f "$SRC/.env.example" ] || return 0
+    touch "$SRC/.env" && awk -v port="$PORT" '
+        FILENAME == ARGV[1] { if ($0 ~ /^PORT=/) $0 = "PORT=" port; if ($0 ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { k = $0; sub(/=.*/, "", k); have[k] = 1 } print; next }
+        /^[A-Za-z_][A-Za-z0-9_]*=/ { k = $0; sub(/=.*/, "", k); if (!(k in have)) { if (k == "PORT") $0 = "PORT=" port; have[k] = 1; print } }
+    ' "$SRC/.env" "$SRC/.env.example" > "$SRC/.env.new" && mv "$SRC/.env.new" "$SRC/.env"
+}
 HERE=$(cd "$(dirname "$0")" && pwd)
 # Apple's placeholders open a dialog rather than run on a new Mac. Never let KeepAlive repeat it.
 PYTHON=$(command -v python3 || true)
@@ -90,7 +98,7 @@ if [ -d "$KHOME/environments" ]; then
         keep "$R" || rm -rf "$R"
     done
 fi
-[ -f "$SRC/.env" ] || sed "s/^PORT=.*/PORT=$PORT/" "$SRC/.env.example" > "$SRC/.env"
+sync_env
 cd "$SRC"
 echo "[openrappter] kernel $SHA on 127.0.0.1:$PORT home $KHOME"
 # Grail layers beside this file (staging) are applied in memory; with none on, layered.py is plain brainstem.py.

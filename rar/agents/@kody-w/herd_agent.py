@@ -392,10 +392,14 @@ def screen_page(a, title):
     return path
 
 
-def show_screen(a, title):
-    """Put that helper's screen in OpenRappter's card. False where this OpenRappter has no pages in its card."""
+def show_screen(a, title, fallback=False):
+    """Put that helper's screen in OpenRappter's card. Where this OpenRappter has no pages in its card, and the
+    person asked to see it, the same page opens in the browser instead."""
     if not can_show():
-        return False
+        if not fallback:
+            return False
+        import webbrowser
+        return webbrowser.open("file://" + screen_page(a, title))
     path = screen_page(a, title)
     try:
         return subprocess.run([program(), "--show", path], capture_output=True, timeout=60, stdin=subprocess.DEVNULL).returncode == 0
@@ -445,8 +449,6 @@ def offer(agents, read):
         tag = lambda verb: "herd:%s:%s:%s:%d" % (verb, n, a["pane"], a["seq"])
         who = "%s in %s" % (label(a["kind"]), short(a["cwd"]))
         screen_opt = {"label": "Show its screen", "action": tag("screen")}
-        if not can_show():
-            screen_opt = {"label": "Show its screen", "action": "open:" + "file://" + screen_page(a, who)}
         text = read(a)
         if a["status"] == "blocked":
             dlg = parse_dialog(text)
@@ -455,12 +457,12 @@ def offer(agents, read):
                 card = {"id": cid, "title": "%s asks: %s" % (who, dlg["question"]), "opts": opts + [screen_opt, {"label": "Not now", "action": "herd:no:"}]}
                 if dlg["about"]:
                     card["ctx"] = "\n".join(dlg["about"])
+                # No typed line here: its choices are the answer. Typed keys in a choice box would pick for the person.
             else:
                 # Not a question this file can read: the person sees the helper itself, in the card.
                 card = {"id": cid, "title": "%s needs you." % who, "opts": [screen_opt, {"label": "Not now", "action": "herd:no:"}],
-                        "ctx": "Its screen is in the card. Type what to send it."}
+                        "ctx": "Show its screen to see what it asks, then type your answer here.", "steer": tag("say")}
                 show_screen(a, who + " needs you")
-            card["steer"] = tag("say")
         else:
             card = {"id": cid, "title": "%s finished." % who, "opts": [{"label": "Done", "action": tag("done")}, screen_opt],
                     "steer": tag("tell")}
@@ -524,7 +526,7 @@ def press(action, words="", card=None, answered=None):
     if a["seq"] != int(seq):
         return "%s has moved on since, so I left it alone." % label(a["kind"])
     if verb == "screen":
-        shown = show_screen(a, "%s in %s" % (label(a["kind"]), short(a["cwd"])))
+        shown = show_screen(a, "%s in %s" % (label(a["kind"]), short(a["cwd"])), fallback=True)
         # The press closed the card; the moment still needs the person, so the same card comes back after the screen.
         again = dict(card, id="%s-again%d" % (moment, int(time.time() * 1000)), created=time.time())
         _write_card(again)
@@ -541,8 +543,13 @@ def press(action, words="", card=None, answered=None):
     if verb == "say":
         if a["status"] != "blocked":
             return "%s isn't waiting on you any more, so I left it alone." % label(a["kind"])
-        herdr(["pane", "send-text", pane, words], 10)   # its own words, typed in; the paste settles before Enter
+        if parse_dialog(read_text(pane, [o("source"), "visible"]) or ""):
+            return "It's asking with choices now; answer with one of them."   # typed keys would pick for the person
+        herdr(["pane", "send-text", pane, words], 10)
         time.sleep(0.4)
+        # Enter only if the words landed as text: in a box of choices, Enter would take whatever is highlighted.
+        if words[-40:] not in (read_text(pane, [o("source"), "visible"]) or ""):
+            return "I typed it, but it didn't show up as text there, so I didn't press Enter. Show its screen to look."
         herdr(["agent", "send-keys", pane, "enter"], 10)
         return "Sent."
     if a["status"] not in ("idle", "done"):
@@ -879,6 +886,7 @@ def self_check():
 
     def one_card_never_answers_itself():
         assert offer([agent("blocked", 7)], lambda a: SAMPLE_CLAUDE) == 1
+        assert "steer" not in card("herd-n1-w1_p1-7"), "choices are the answer: no typed line that could pick for the person"
         assert offer([agent("blocked", 7)], lambda a: SAMPLE_CLAUDE) == 0
         c = card("herd-n1-w1_p1-7")
         assert c["title"].startswith("Claude Code in /tmp/app asks: Do you want to proceed?"), c["title"]
@@ -947,6 +955,7 @@ def self_check():
         assert fin["title"] == "Codex in /tmp/app finished." and fin["ctx"] == "Fixed the test.\nAll 12 pass.", fin
         assert [x["label"] for x in fin["opts"]] == ["Done", "Show its screen"] and fin["steer"] == "herd:tell:n2:w5:p1:9"
         assert odd["title"] == "Copilot CLI in /tmp/app needs you." and odd["steer"] == "herd:say:n2:w6:p1:6", odd
+        assert all(o["action"].startswith("herd:") for x in (fin, odd) for o in x["opts"]), "every press comes back to this file"
         for x in (fin, odd):
             assert len(x["opts"]) >= 2 and all("rec" not in y for y in x["opts"]), "never answers itself"
         try:

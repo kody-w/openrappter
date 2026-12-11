@@ -169,6 +169,79 @@ pub fn chosen_checked(home: &Path) -> Option<String> {
     (same(&dir, &folder) && owned_by_me(&dir)).then_some(url)
 }
 
+/// The access token of a Brainstem folder's saved GitHub sign-in (its `.copilot_token`), if it holds one.
+fn access_of(folder: &Path) -> Option<String> {
+    let p = folder.join(".copilot_token");
+    if !std::fs::symlink_metadata(&p).ok()?.is_file() { return None; }
+    let v: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+    v["access_token"].as_str().filter(|t| !t.is_empty()).map(String::from)
+}
+
+/// A fingerprint of a token (kept instead of the token, to tell whether it changed).
+fn print_of_token(t: &str) -> String {
+    format!("{:016x}", t.bytes().fold(0xcbf29ce484222325u64, |h, x| (h ^ x as u64).wrapping_mul(0x100000001b3)))
+}
+
+/// Whether the creature's own Brainstem has a saved sign-in.
+pub fn own_signed_in(home: &Path) -> bool { access_of(&own_folder(home)).is_some() }
+
+/// Write `{"access_token": ...}` into the own Brainstem's folder, private to its owner, whole or not at all.
+fn write_access(own: &Path, token: &str) -> Result<(), String> {
+    let tmp = own.join(format!(".copilot_token.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    {
+        use std::io::Write;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
+        let mut f = o.open(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(json!({"access_token": token}).to_string().as_bytes()).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+    }
+    std::fs::rename(&tmp, own.join(".copilot_token")).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })
+}
+
+/// No second sign-in: let the creature's own Brainstem use the GitHub sign-in this person already made in another
+/// Brainstem of theirs. Only the access token is shared, never the refresh token: the other Brainstem stays the
+/// only one that renews the sign-in (GitHub's renewals can be used once, so sharing them would break one of the
+/// two), and `resync_sign_in` passes each renewed access token on. Kept private to its owner; never replaces a
+/// sign-in that is there; Undo takes it away only while it is still the one shared.
+pub fn share_sign_in(home: &Path, from: &Path) -> Result<(), String> {
+    if !owned_by_me(from) { return Err("That Brainstem's folder isn't yours, so I didn't use its sign-in.".into()); }
+    let token = access_of(from).ok_or("That Brainstem isn't signed in yet.")?;
+    let own = own_folder(home);
+    if !own.is_dir() { return Err("My own Brainstem isn't set up yet. Try again in a minute.".into()); }
+    if access_of(&own).is_some() { return Err("I'm already signed in.".into()); }
+    write_access(&own, &token)?;
+    let _ = crate::settings::set(home, "shared_sign_in", Some(json!({"from": from.display().to_string(), "print": print_of_token(&token)})));
+    Ok(())
+}
+
+/// Pass on a renewed sign-in: while the own Brainstem still holds exactly what was shared and the other Brainstem
+/// renewed its access token, share the new one. A sign-in the person made in the own Brainstem since is theirs:
+/// sharing stops. Returns whether it passed one on.
+pub fn resync_sign_in(home: &Path) -> bool {
+    let Some(rec) = crate::settings::get(home, "shared_sign_in") else { return false };
+    let (Some(from), Some(print)) = (rec["from"].as_str().map(PathBuf::from), rec["print"].as_str().map(String::from)) else { return false };
+    let own = own_folder(home);
+    match access_of(&own) {
+        Some(t) if print_of_token(&t) == print => {}
+        _ => { let _ = crate::settings::set(home, "shared_sign_in", None); return false; }
+    }
+    let Some(fresh) = access_of(&from).filter(|t| print_of_token(t) != print) else { return false };
+    if write_access(&own, &fresh).is_err() { return false; }
+    let _ = crate::settings::set(home, "shared_sign_in", Some(json!({"from": from.display().to_string(), "print": print_of_token(&fresh)})));
+    true
+}
+
+/// Undo the shared sign-in: only while the own Brainstem still holds exactly the one shared.
+pub fn unshare_sign_in(home: &Path) -> bool {
+    let Some(rec) = crate::settings::get(home, "shared_sign_in") else { return false };
+    let to = own_folder(home).join(".copilot_token");
+    let same = access_of(&own_folder(home)).map(|t| Some(print_of_token(&t).as_str()) == rec["print"].as_str()).unwrap_or(false);
+    let _ = crate::settings::set(home, "shared_sign_in", None);
+    same && std::fs::remove_file(&to).is_ok()
+}
+
 /// The mind the person chose (a Brainstem's address), if any.
 pub fn chosen(home: &Path) -> Option<String> {
     crate::settings::get(home, "mind").and_then(|v| v.as_str().map(String::from)).filter(|u| u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:"))
@@ -211,7 +284,11 @@ fn offer_from(home: &Path, stems: &[Stem], again: bool) -> usize {
     let mut now_seen: Vec<String> = crate::settings::get(home, "estate_offered").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(); let mut made = 0;
     for s in stems.iter().filter(|s| !seen.contains(&seen_key(s))) {
         let (use_it, copy) = (NeedOption::new("Use it").action(&format!("estate:use:{}", s.port)), NeedOption::new("Copy its abilities").action(&format!("estate:copy:{}", s.port)));
-        let opts = if s.signed_in { vec![use_it.rec(), copy, NeedOption::new("Not now").action("estate:no:")] } else { vec![copy.rec(), use_it, NeedOption::new("Not now").action("estate:no:")] };
+        let mut opts = if s.signed_in { vec![use_it.rec(), copy, NeedOption::new("Not now").action("estate:no:")] } else { vec![copy.rec(), use_it, NeedOption::new("Not now").action("estate:no:")] };
+        // Not signed in myself, and this one is: no second sign-in.
+        if s.signed_in && own_folder(home).is_dir() && !own_signed_in(home) && access_of(&s.folder).is_some() {
+            opts.insert(1, NeedOption::new("Use its sign-in").action(&format!("estate:signin:{}", s.port)));
+        }
         NeedsQueue::new(Some(home.join("needs"))).add(&Need::new(&format!("estate-{}-{}", s.port, (crate::jobs::now() * 1000.0) as u64), &card_words(s, &crate::needs::home()), opts).source("openrappter-estate").created(crate::jobs::now()));
         if !now_seen.contains(&seen_key(s)) { now_seen.push(seen_key(s)); } made += 1;
     }
@@ -229,6 +306,9 @@ pub fn apply(home: &Path, action: &str) -> Option<String> {
     let mut parts = action.splitn(3, ':');
     let (Some("estate"), Some(verb), rest) = (parts.next(), parts.next(), parts.next().unwrap_or("")) else { return None };
     if verb == "no" { return Some("Okay. Say \"find my Brainstems\" any time.".into()); }
+    if verb == "unsignin" {
+        return Some(if unshare_sign_in(home) { "I took the shared sign-in away again.".into() } else { "There was no shared sign-in of mine to take away.".into() });
+    }
     if verb == "own" {
         let _ = crate::settings::set(home, "mind", None);
         let _ = crate::settings::set(home, "mind_folder", None);
@@ -243,6 +323,13 @@ pub fn apply(home: &Path, action: &str) -> Option<String> {
     let port: u16 = rest.parse().ok()?;
     let Some(stem) = look_at(home, port) else { return Some("That Brainstem isn't answering right now, so I left everything as it was.".into()) };
     match verb {
+        "signin" => Some(match share_sign_in(home, &stem.folder) {
+            Ok(()) => {
+                let _ = crate::record::log_in(home, &crate::record::Event::new("you", "estate", &format!("Signed my own Brainstem in with the sign-in from the Brainstem in {}", stem.folder.display())).undo("openrappter --estate unsignin"));
+                "Done. I'm signed in with your Brainstem's sign-in: no second sign-in needed.".into()
+            }
+            Err(why) => why,
+        }),
         "use" => {
             if crate::settings::set(home, "mind", Some(json!(stem.url()))).and_then(|_| crate::settings::set(home, "mind_folder", Some(json!(stem.folder.display().to_string())))).is_err() { return Some("I couldn't save that choice.".into()); }
             let _ = crate::record::log_in(home, &crate::record::Event::new("you", "estate", &format!("Made the Brainstem in {} my mind", stem.folder.display())).undo("openrappter --estate own"));
@@ -273,7 +360,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let (verb, port) = (args.get(i + 1).map(String::as_str), args[(i + 2).min(args.len())..].join(" "));
     let port = port.as_str();
     match verb {
-        Some(v @ ("use" | "copy" | "uncopy" | "own" | "no")) => {
+        Some(v @ ("use" | "copy" | "uncopy" | "own" | "no" | "signin" | "unsignin")) => {
             match apply(home, &format!("estate:{v}:{port}")) { Some(l) => { println!("{l}"); Some(0) } None => { eprintln!("Give the port, e.g. --estate {v} 7071"); Some(2) } }
         }
         _ => {

@@ -286,6 +286,8 @@ fn start_jobs(link: Arc<dyn MindLink>, needs: PathBuf, tx: Sender<CreatureEvent>
             if born.elapsed() > Duration::from_secs(3600) { crate::nightly::offer(&home); }
             // The morning check-in, only when the owner turned it on: looked at once a minute.
             if crate::jobs::now() - checked_in >= 60.0 { checked_in = crate::jobs::now(); crate::checkin::tick(&home);
+                // A shared sign-in follows the other Brainstem's renewals (estate.rs).
+                crate::estate::resync_sign_in(&home);
                 // Layers, if any are on: their once-a-minute moment. None on: nothing happens.
                 for said in crate::layers::tick(&home, &crate::needs::home(), crate::nightly::local_now().1) { crate::needs::NeedsQueue::new(Some(home.join("needs"))).add(&crate::layers::suggestion(&said, crate::jobs::now())); }
             }

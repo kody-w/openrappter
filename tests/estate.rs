@@ -210,3 +210,63 @@ fn undo_of_a_copy_works_when_that_brainstem_is_not_running() {
     let said = apply(&home, &format!("estate:uncopy:{}", theirs.display())).unwrap();
     assert!(said.contains("Took back 1"), "{said}");
 }
+
+#[test]
+fn no_second_sign_in_the_sign_in_already_made_is_shared_privately_and_undo_takes_only_it_back() {
+    let home = scratch("share");
+    let own = own_folder(&home); std::fs::create_dir_all(&own).unwrap();
+    let theirs = scratch("signed");
+    std::fs::write(theirs.join(".copilot_token"), r#"{"access_token": "made-by-device-login", "refresh_token": "only-theirs"}"#).unwrap();
+    let stem = Stem { port: 7071, folder: theirs.clone(), abilities: 29, signed_in: true };
+
+    assert!(!own_signed_in(&home));
+    assert_eq!(offer(&home, &[stem.clone()]), 1);
+    let card: Value = std::fs::read_dir(home.join("needs")).unwrap().flatten().map(|e| serde_json::from_slice(&std::fs::read(e.path()).unwrap()).unwrap()).next().unwrap();
+    assert_eq!(card["opts"][1]["label"], "Use its sign-in");
+
+    share_sign_in(&home, &theirs).unwrap();
+    assert!(own_signed_in(&home));
+    let mine = std::fs::read_to_string(own.join(".copilot_token")).unwrap();
+    assert!(mine.contains("made-by-device-login") && !mine.contains("refresh") && !mine.contains("only-theirs"), "never the renewal: {mine}");
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; assert_eq!(std::fs::metadata(own.join(".copilot_token")).unwrap().permissions().mode() & 0o777, 0o600); }
+    assert!(share_sign_in(&home, &theirs).is_err(), "never replaces a sign-in that is there");
+
+    // Once signed in, the card no longer offers it.
+    let again = answer_for(&home, &[stem]);
+    assert!(again.contains("29 abilities"));
+    let offered: Vec<Value> = std::fs::read_dir(home.join("needs")).unwrap().flatten().map(|e| serde_json::from_slice(&std::fs::read(e.path()).unwrap()).unwrap()).collect();
+    assert!(offered.iter().any(|c| c["opts"].as_array().unwrap().iter().all(|o| o["label"] != "Use its sign-in")));
+
+    assert!(unshare_sign_in(&home));
+    assert!(!own_signed_in(&home) && theirs.join(".copilot_token").is_file(), "only the shared copy goes");
+}
+
+#[test]
+fn a_sign_in_made_since_is_never_taken_away_by_undo() {
+    let home = scratch("later");
+    let own = own_folder(&home); std::fs::create_dir_all(&own).unwrap();
+    let theirs = scratch("signed2");
+    std::fs::write(theirs.join(".copilot_token"), r#"{"access_token": "theirs"}"#).unwrap();
+    share_sign_in(&home, &theirs).unwrap();
+    std::fs::write(own.join(".copilot_token"), r#"{"access_token": "signed in again by the person"}"#).unwrap();
+    assert!(!unshare_sign_in(&home));
+    assert!(own_signed_in(&home));
+}
+
+#[test]
+fn a_renewed_sign_in_is_passed_on_and_undo_still_works_after() {
+    let home = scratch("renew");
+    let own = own_folder(&home); std::fs::create_dir_all(&own).unwrap();
+    let theirs = scratch("renewing");
+    std::fs::write(theirs.join(".copilot_token"), r#"{"access_token": "first", "refresh_token": "r1"}"#).unwrap();
+    share_sign_in(&home, &theirs).unwrap();
+    assert!(!resync_sign_in(&home), "nothing new yet");
+    // The other Brainstem renews its sign-in (new pair).
+    std::fs::write(theirs.join(".copilot_token"), r#"{"access_token": "second", "refresh_token": "r2"}"#).unwrap();
+    assert!(resync_sign_in(&home));
+    let mine = std::fs::read_to_string(own.join(".copilot_token")).unwrap();
+    assert!(mine.contains("second") && !mine.contains("r2"));
+    assert!(unshare_sign_in(&home), "undo works after a renewal");
+    assert!(!own_signed_in(&home));
+    assert!(!std::fs::read_to_string(home.join("settings.json")).unwrap_or_default().contains("second"), "the token is never kept in settings");
+}

@@ -119,3 +119,23 @@ fn reads_a_synapse_folder_and_serves_only_known_books() {
     assert_eq!(route(&root, "/", &mut open, &mut kept).0, "200 OK");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn starter_pack_picker_lists_and_starts_only_through_the_page() {
+    let packs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
+    let list = list_packs(&packs);
+    assert!(list.iter().any(|p| p.id == "dev" && p.name == "Dev Pack" && !p.rooms.is_empty()));
+    assert!(!list.iter().any(|p| p.id == "agents"), "folders without pack.json are not packs");
+    std::env::set_var("OPENRAPPTER_PACKS", &packs);
+    let root = std::env::current_dir().unwrap().join("target").join(format!("pack-picker-{}", std::process::id()));
+    let mut open = openrappter::pack_engine::OpenEngine::default();
+    let mut kept = Vec::new();
+    let (st, _, body) = route(&root, "/api/packs", &mut open, &mut kept);
+    assert_eq!(st, "200 OK");
+    assert!(String::from_utf8_lossy(&body).contains("\"dev\""));
+    // A plain GET (what any other page could make the browser send) never installs anything.
+    assert_eq!(route(&root, "/api/try/dev", &mut open, &mut kept).0, "404 Not Found");
+    assert_eq!(route(&root, "POST /api/try/nope", &mut open, &mut kept).0, "404 Not Found");
+    assert_eq!(route(&root, "POST /api/try/../x", &mut open, &mut kept).0, "404 Not Found");
+    assert!(!root.exists());
+}

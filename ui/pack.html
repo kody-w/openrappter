@@ -27,7 +27,7 @@ section h2{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var
 .feed div,.book div{padding:6px 10px;border-bottom:1px solid var(--line);font-size:13px}
 .feed .imp{border-left:3px solid var(--lit)}.feed time{color:var(--dim);font-family:ui-monospace,Menlo,monospace;font-size:11px;margin-right:6px}
 .book div{font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word}
-.empty{color:var(--dim);padding:14px}aside{display:flex;flex-direction:column;gap:16px}
+.empty{color:var(--dim);padding:14px}#pick{padding:14px 20px 0}#answer{white-space:pre-wrap;margin-top:12px}#upd{margin:10px 20px 0}#upd[hidden]{display:none}#packs .tile{cursor:pointer}aside{display:flex;flex-direction:column;gap:16px}
 </style>
 </head>
 <body>
@@ -38,6 +38,9 @@ section h2{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var
   <button id="listen" aria-pressed="false" title="Read the feed aloud, one voice per Brainstem">Listen</button>
   <label class="tg"><input type="checkbox" id="imp">Important only</label>
 </header>
+<div id="upd" class="badge" hidden></div>
+<section id="pick" hidden><h2>Pick a starter pack</h2><div class="tiles" id="packs"></div>
+  <pre class="book" id="answer" hidden></pre></section>
 <main>
   <section><h2>Brainstems</h2><div class="tiles" id="tiles"></div></section>
   <aside>
@@ -105,10 +108,31 @@ async function loadBook(){
   }catch(_){}
 }
 let last="";
-async function tick(){
+async function tick0_(){
   try{const r=await fetch("/api/pack",{cache:"no-store"});const s=await r.json();render(s);
-    const k=s.feed.length?key(s.feed[0]):"";if(k!==last){last=k;loadBook()}}catch(_){$("sum").textContent="not reachable"}
+    const k=s.feed.length?key(s.feed[0]):"";if(k!==last){last=k;loadBook()}return s}catch(_){$("sum").textContent="not reachable"}
 }
+// Starter-pack picker: shown while this Synapse has no Brainstems (and after, with the first answer).
+const mark=m=>fetch("/api/mark/"+m,{method:"POST",headers:{"X-Pack":"1"}}).catch(()=>{});
+let packs=null,picked=false;
+async function picker(s){
+  if(s.tiles.length&&!picked){$("pick").hidden=true;return}
+  if(packs===null){try{packs=await (await fetch("/api/packs")).json()}catch(_){packs=[]}
+    if(!packs.length)return;
+    $("packs").innerHTML=packs.map(p=>`<div class="tile" data-p="${esc(p.id)}"><div class="t">${esc(p.name)}</div>
+      <div class="m">${esc(p.promise)}</div><div class="g">${esc(p.rooms.join(" · "))}</div></div>`).join("");
+    $("pick").hidden=false;mark("picker");
+    const h=/^#try=([a-z0-9-]+)$/.exec(location.hash);if(h)start(h[1]);}
+}
+async function start(id){
+  if(picked)return;picked=true;const a=$("answer");a.hidden=false;a.textContent="Starting "+id+"…";
+  try{const r=await (await fetch("/api/try/"+encodeURIComponent(id),{method:"POST",headers:{"X-Pack":"1"}})).json();
+    a.textContent=(r.out||"")+(r.ok?"":"\n"+(r.err||"It did not finish."));}catch(e){a.textContent="It did not start: "+e}
+  mark("answer");tick();
+}
+$("packs").onclick=ev=>{const t=ev.target.closest(".tile");if(t)start(t.dataset.p)};
+fetch("/api/update").then(r=>r.json()).then(u=>{if(u&&u.newer){const b=$("upd");b.hidden=false;b.textContent="Update available: "+u.latest}}).catch(()=>{});
+let tick=async()=>{const s=await tick0_();if(s)picker(s)};
 $("imp").onchange=tick;
 tick();setInterval(tick,2000);
 </script>

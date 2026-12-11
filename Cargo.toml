@@ -12,6 +12,10 @@ name = "openrappter"
 path = "src/bin/openrappter.rs"
 
 [[bin]]
+name = "openrappter-pack"
+path = "src/bin/openrappter-pack.rs"
+
+[[bin]]
 name = "synapse"
 path = "src/bin/synapse.rs"
 

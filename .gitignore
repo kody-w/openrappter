@@ -6,3 +6,7 @@ kernel/bundle*/
 kernel/bundle-*/
 __pycache__/
 tests/.packs-scratch/
+
+# Mac packaging: build output and fresh-install test runs.
+dist/
+.scratch/

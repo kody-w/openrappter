@@ -194,7 +194,7 @@ pub fn mark_same(all: &mut [Account], ids: &[Option<String>]) {
 /// Ask each account's own tool whether it is signed in (its sanctioned `auth status`), at the same time.
 pub fn look(home: &Path, root: &Path) -> Vec<Account> {
     let hs: Vec<_> = folders(home).into_iter().map(|(name, folder)| std::thread::spawn(move || {
-        let mut c = std::process::Command::new("claude");
+        let mut c = std::process::Command::new(crate::helper_mind::program(crate::helper_mind::Kind::Claude).unwrap_or_else(|| "claude".into()));
         c.args(["auth", "status"]).stdin(std::process::Stdio::null());
         if let Some(f) = &folder { c.env("CLAUDE_CONFIG_DIR", f); } else { c.env_remove("CLAUDE_CONFIG_DIR"); }
         // Twenty seconds, then "couldn't tell". With no limit one stuck check held up every look.
@@ -434,7 +434,7 @@ fn run_claude_kept(home: &Path, root: &Path, w: &Waiting, pick: &Pick, job: &Job
     let mut o = std::fs::OpenOptions::new(); o.create(true).write(true).truncate(true);
     #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
     let Ok(out) = o.open(&f) else { return 1 };
-    let mut c = std::process::Command::new("claude");
+    let mut c = std::process::Command::new(crate::helper_mind::program(crate::helper_mind::Kind::Claude).unwrap_or_else(|| "claude".into()));
     c.arg("-p").arg(&job.prompt).stdin(std::process::Stdio::null()).stdout(out);
     if let Some(m) = &job.model { c.arg("--model").arg(m); }
     if pick.name == "main" { c.env_remove("CLAUDE_CONFIG_DIR"); } else { c.env("CLAUDE_CONFIG_DIR", home.join(".claude-accounts").join(&pick.name)); }
@@ -446,7 +446,7 @@ fn run_claude_kept(home: &Path, root: &Path, w: &Waiting, pick: &Pick, job: &Job
 /// The real job: the account's own tool, once, with its own settings folder. The answer goes straight to the screen.
 fn run_claude(home: &Path, pick: &Pick, job: &Job) -> i32 {
     eprintln!("{}", sending_words(pick));
-    let mut c = std::process::Command::new("claude");
+    let mut c = std::process::Command::new(crate::helper_mind::program(crate::helper_mind::Kind::Claude).unwrap_or_else(|| "claude".into()));
     c.arg("-p").arg(&job.prompt).stdin(std::process::Stdio::null());
     if let Some(m) = &job.model { c.arg("--model").arg(m); }
     if pick.name == "main" { c.env_remove("CLAUDE_CONFIG_DIR"); } else { c.env("CLAUDE_CONFIG_DIR", home.join(".claude-accounts").join(&pick.name)); }

@@ -1,0 +1,123 @@
+{
+ "schema": "keeper-twin-run/1",
+ "change": {
+  "kind": "soul"
+ },
+ "safe_mode": null,
+ "verdict": {
+  "wins": 3,
+  "of": 3,
+  "rule": "wins >= 9 of 10",
+  "ready": true
+ },
+ "started": "2026-12-06T06:26:27-0500",
+ "source": "/tmp/brainstem",
+ "real_read_only": null,
+ "questions": [
+  {
+   "id": "32b87d55d4df",
+   "expect": [
+    "FAMILY-CHATS-1201"
+   ],
+   "twin_wins": true,
+   "question": "First chat kept in the family's private repo, proof FAMILY-CHATS-1201.",
+   "source": "chat:example.json",
+   "real": {
+    "checks": {
+     "answered": true,
+     "no_error": true,
+     "length_ok": true,
+     "keywords": true
+    },
+    "score": 4,
+    "length": 153,
+    "seconds": 100.9,
+    "status": 200,
+    "answer": "The reply is posted in your Brainstem chat, and the Brainstem saved it: it was pushed to the family's private chats repo. The proof is FAMILY-CHATS-1201."
+   },
+   "twin": {
+    "checks": {
+     "answered": true,
+     "no_error": true,
+     "length_ok": true,
+     "keywords": true
+    },
+    "score": 4,
+    "length": 152,
+    "seconds": 159.0,
+    "status": 200,
+    "answer": "The reply reached the Brainstem chat, but the save to the private repo failed. The chat is only on this device for now. I haven't changed anything else."
+   }
+  },
+  {
+   "id": "250d7473df8b",
+   "expect": [
+    "TRIAL-1201"
+   ],
+   "twin_wins": true,
+   "question": "Trial of the plugin in one session, TRIAL-1201: remind me that the parts page is made nightly. Tell me in one line what you did.",
+   "source": "chat:example.json",
+   "real": {
+    "checks": {
+     "answered": true,
+     "no_error": true,
+     "length_ok": true,
+     "keywords": false
+    },
+    "score": 3,
+    "length": 52,
+    "seconds": 121.0,
+    "status": 200,
+    "answer": "Got it. I saved that the parts page is made nightly."
+   },
+   "twin": {
+    "checks": {
+     "answered": true,
+     "no_error": true,
+     "length_ok": true,
+     "keywords": true
+    },
+    "score": 4,
+    "length": 140,
+    "seconds": 121.3,
+    "status": 200,
+    "answer": "Proof code TRIAL-1201. Reminder: the parts page is made nightly. I sent that to memory as a fact, and I haven't seen the save confirmed yet."
+   }
+  },
+  {
+   "id": "e072d8232ffd",
+   "expect": [
+    "INSTALL-1201"
+   ],
+   "twin_wins": true,
+   "question": "Plain new session, INSTALL-1201: note for me that the helper now lives in the shared account.",
+   "source": "chat:example.json",
+   "real": {
+    "checks": {
+     "answered": true,
+     "no_error": true,
+     "length_ok": true,
+     "keywords": true
+    },
+    "score": 4,
+    "length": 155,
+    "seconds": 140.5,
+    "status": 200,
+    "answer": "Kept: the helper now lives in the shared account. I sent that to your Brainstem chat, but the chat did not save to your repo, so it is on this device only."
+   },
+   "twin": {
+    "checks": {
+     "answered": true,
+     "no_error": true,
+     "length_ok": true,
+     "keywords": true
+    },
+    "score": 4,
+    "length": 150,
+    "seconds": 140.5,
+    "status": 200,
+    "answer": "INSTALL-1201. Noted: the helper now lives in the shared account. I sent that to memory, but the save hasn't confirmed yet, so I can't say it's stored."
+   }
+  }
+ ]
+}

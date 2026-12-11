@@ -308,7 +308,7 @@ pub fn offer_on_load(home: PathBuf) {
         std::thread::sleep(Duration::from_secs(8));
         offer(&home, &look(&home));
         // An AI already signed in here (Copilot CLI, Claude Code) can be the mind too, with no Brainstem.
-        crate::helper_mind::offer(&home, &crate::helper_mind::found());
+        if !crate::helper_mind::offer(&home, &crate::helper_mind::found()) { crate::helper_mind::sign_in_offer(&home); }
     });
 }
 
@@ -322,6 +322,9 @@ pub fn apply(home: &Path, action: &str) -> Option<String> {
     }
     if verb == "helper" {
         return Some(match crate::helper_mind::Kind::from_word(rest) { Some(k) => crate::helper_mind::choose(home, k).unwrap_or_else(|e| e), None => "Say which: copilot or claude.".into() });
+    }
+    if verb == "helper-signin" {
+        return Some(match crate::helper_mind::Kind::from_word(rest) { Some(k) => crate::helper_mind::sign_in(home, k).unwrap_or_else(|e| e), None => "Say which: claude.".into() });
     }
     if verb == "own" {
         let _ = crate::settings::set(home, "mind", None);

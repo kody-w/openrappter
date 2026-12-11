@@ -439,12 +439,18 @@ pub fn find_lines(home: &Path, now: f64) -> Vec<String> {
     v
 }
 
-/// `--hook <tool> [--account <name>]` (reads one message on stdin, prints nothing, never fails the tool) and `--doing`.
+/// `--hook <tool> [--account <name>] [--event <name>]` (reads one message on stdin, prints nothing, never fails the tool) and `--doing`.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).filter(|v| !v.starts_with("--"));
     if let Some(tool) = after("--hook") {
         let mut text = String::new();
         let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut text);
+        // A tool that does not name the event in its message (Copilot CLI) names it on the command line instead.
+        if let Some(ev) = after("--event") {
+            if let Ok(mut v) = serde_json::from_str::<Value>(&text) {
+                if v.get("hook_event_name").is_none() { if let Some(o) = v.as_object_mut() { o.insert("hook_event_name".into(), Value::String(ev.clone())); } text = v.to_string(); }
+            }
+        }
         let now = crate::jobs::now();
         let told = intake(home, tool, after("--account").map(String::as_str).unwrap_or(""), &text, now);
         if let Some(r) = told.record { let _ = crate::record::log_in(home, &crate::record::Event::new(tool_name(tool), "helper", &r)); }

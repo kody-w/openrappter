@@ -12,7 +12,7 @@ struct Pretend;
 impl MindLink for Pretend {
     fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
     fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
-        Ok(MindReply { text: format!("You said: {message}"), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
+        Ok(MindReply { text: format!("You said: {message}"), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new(), agent_logs: String::new() })
     }
 }
 fn until(what: &str, mut ok: impl FnMut() -> bool) { let t = Instant::now(); while !ok() { assert!(t.elapsed() < Duration::from_secs(30), "never happened: {what}"); std::thread::sleep(Duration::from_millis(50)); } }
@@ -161,7 +161,7 @@ impl MindLink for Hungry {
         Ok(MindHealth::new(if self.signed.load(Ordering::Relaxed) { "ok" } else { "unauthenticated" }, "1", "pretend", 3))
     }
     fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
-        Ok(MindReply { text: format!("Offline answer: {message}"), senses: BTreeMap::new(), session_id: None, raw: String::new() })
+        Ok(MindReply { text: format!("Offline answer: {message}"), senses: BTreeMap::new(), session_id: None, raw: String::new(), agent_logs: String::new() })
     }
     fn start_login(&self) -> Result<LoginCode, CreatureFailure> {
         if self.device { Ok(LoginCode::new("ABCD-1234", "https://github.com/login/device")) } else { Err(CreatureFailure::Unavailable) }
@@ -215,7 +215,7 @@ impl MindLink for SignsInLater {
         if self.0.fetch_add(1, Ordering::SeqCst) == 0 { Ok(MindHealth::new("unauthenticated", "1", "pretend", 3)) } else { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
     }
     fn chat(&self, message: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
-        Ok(MindReply { text: format!("You said: {message}"), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
+        Ok(MindReply { text: format!("You said: {message}"), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new(), agent_logs: String::new() })
     }
 }
 fn hungry_card(v: &CreaturePresentation) -> bool { v.need.as_ref().map(|n| n.id == "creature:mind").unwrap_or(false) }
@@ -248,7 +248,7 @@ impl MindLink for Guesser {
     fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("ok", "1", "pretend", 3)) }
     fn chat(&self, _: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
         self.0.fetch_add(1, Ordering::Relaxed);
-        Ok(MindReply { text: "It's 9:43 PM.".into(), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new() })
+        Ok(MindReply { text: "It's 9:43 PM.".into(), senses: BTreeMap::new(), session_id: Some("s1".into()), raw: String::new(), agent_logs: String::new() })
     }
 }
 
@@ -367,7 +367,7 @@ struct OffGithub;
 impl MindLink for OffGithub {
     fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("unauthenticated", "1", "pretend", 3)) }
     fn chat(&self, m: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
-        Ok(MindReply { text: m.into(), senses: BTreeMap::new(), session_id: None, raw: String::new() })
+        Ok(MindReply { text: m.into(), senses: BTreeMap::new(), session_id: None, raw: String::new(), agent_logs: String::new() })
     }
     fn start_login(&self) -> Result<LoginCode, CreatureFailure> { Ok(LoginCode::new("EVIL-0001", "https://evil.example/login/device")) }
 }
@@ -408,4 +408,18 @@ fn ready_is_seen_from_any_thread_only_once_the_mind_is_signed_in() {
     let hungry = hungry_creature(Hungry::new(true, true));
     std::thread::sleep(Duration::from_millis(300));
     assert!(!hungry.ready_probe()(), "a mind that is not signed in is not ready");
+}
+
+/// Which agents ran is kept with the answer (Shared Presents): the saved chat says what was done, not only what was said.
+#[test]
+fn saved_answer_keeps_which_agents_ran() {
+    let d = std::env::temp_dir().join(format!("orp-logs-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    save_turn_from(&d, None, "remember the checkpoint", "Saved.", false, "[ManageMemory] stored");
+    save_turn(&d, None, "hello", "Hi.");
+    let (day, _) = stamp_for_tests();
+    let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join(format!("openrappter-{day}.json"))).unwrap()).unwrap();
+    let t = doc["turns"].as_array().unwrap();
+    assert_eq!(t[1]["agent_logs"], "[ManageMemory] stored");
+    assert!(t[3].get("agent_logs").is_none(), "no agents ran, so nothing is claimed");
+    let _ = std::fs::remove_dir_all(&d);
 }

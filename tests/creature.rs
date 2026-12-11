@@ -49,7 +49,7 @@ fn start_listening(state: &mut CreatureStateMachine, mode: TalkMode) -> i64 {
 }
 
 fn reply(text: &str) -> MindReply {
-    MindReply { text: text.into(), senses: BTreeMap::from([("voice".to_string(), "Hi.".to_string())]), session_id: Some("conversation".into()), raw: text.into() }
+    MindReply { text: text.into(), senses: BTreeMap::from([("voice".to_string(), "Hi.".to_string())]), session_id: Some("conversation".into()), raw: text.into(), agent_logs: String::new() }
 }
 fn hello() -> MindReply { reply("Hello.") }
 
@@ -171,7 +171,7 @@ fn repeat_sign_in_restores_code_and_can_cancel() {
     // An ask while signing in goes out for an offline answer; the code card stays.
     let asked = state.send(Ev::Submit(TalkMode::Ask, "Hello".into()));
     let chat = asked.iter().find_map(|e| if let E::Chat(i, ..) = e { Some(*i) } else { None }).expect("asks still get an answer while signing in");
-    state.send(Ev::Replied(chat, Ok(MindReply { text: "Offline hello".into(), senses: Default::default(), session_id: None, raw: String::new() })));
+    state.send(Ev::Replied(chat, Ok(MindReply { text: "Offline hello".into(), senses: Default::default(), session_id: None, raw: String::new(), agent_logs: String::new() })));
     assert!(state.presentation.line.contains("Offline hello"));
     state.send(Ev::Spoken(chat)); state.send(Ev::Wake(W::Rest(chat))); state.send(Ev::DismissLine);
     assert!(state.presentation.need.as_ref().map(|n| n.title.contains(&code().code)).unwrap_or(false), "Hunger must not erase the active code");
@@ -421,7 +421,7 @@ fn needs_you_always_has_action_and_no_machine_words() {
     assert_eq!(state.presentation.line, "What is a kernel HTTP port?");
     let effects = state.send(Ev::Replied(id, Ok(MindReply {
         text: "The kernel process uses a socket, token and JSON.".into(),
-        senses: BTreeMap::from([("voice".to_string(), "HTTP port 405".to_string())]), session_id: None, raw: "".into() })));
+        senses: BTreeMap::from([("voice".to_string(), "HTTP port 405".to_string())]), session_id: None, raw: "".into(), agent_logs: String::new() })));
     assert_eq!(state.presentation.line, "The kernel process uses a socket, token and JSON.");
     let Some(E::Speak(_, spoken)) = effects.first() else { panic!("Expected speech") };
     assert_eq!(spoken, "HTTP port 405");

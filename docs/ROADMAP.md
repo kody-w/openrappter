@@ -85,9 +85,9 @@ Each stage ships only when its proof passes on a machine that did not build it.
 cards, quiet, voice, the check-in, the controller shelf, Find, Tidy, the Record (local, exportable), installers,
 updater, and the empty unlock slot.
 
-**Paid, in a private repo, never here:** anything that learns overnight or connects devices or people. "It evolves"
-(your helpers get better on your own work, with Undo), privacy veil, shadow twin, rewind, split and merge, and later
-sync across your devices.
+**The keeper moved in (2026-12-11):** "It evolves" (your helpers get better on your own work, with Undo), privacy
+veil, shadow twin, rewind, split and merge, and kept chats are now part of this repo (`keeper/`, `docs/keeper/`).
+Still private: Synapse, the phone app, night school, and later sync across your devices.
 
 **How paid unlocks:** one app for everyone. A paying person is given read access to the private repo on GitHub. In
 the free app they press "Unlock more" and sign in with GitHub; the app checks that access, downloads the paid pack

@@ -29,7 +29,7 @@ fn dirs() -> Vec<PathBuf> {
 
 /// The helper's program, one that can really be started here. On Windows an npm install leaves an extensionless sh
 /// script beside `<name>.cmd`; only the `.exe` or `.cmd` can be started, so only those count.
-fn program(kind: Kind) -> Option<PathBuf> {
+pub fn program(kind: Kind) -> Option<PathBuf> {
     if cfg!(windows) {
         dirs().iter().flat_map(|d| ["exe", "cmd"].map(|e| d.join(format!("{}.{e}", kind.word())))).find(|p| p.is_file())
     } else {
@@ -215,10 +215,93 @@ pub fn offer(home: &Path, helpers: &[Helper]) -> bool {
     true
 }
 
+/// The card, once, when Claude Code is on this computer but not signed in: one press opens its own sign-in page.
+pub fn sign_in_offer(home: &Path) -> bool {
+    use crate::needs::{Need, NeedOption, NeedsQueue};
+    if program(Kind::Claude).is_none() || probe(Kind::Claude).is_some() || crate::settings::get(home, "claude_signin_offered").is_some() { return false; }
+    let _ = crate::settings::set(home, "claude_signin_offered", Some(json!(crate::jobs::now())));
+    NeedsQueue::new(Some(home.join("needs"))).add(&Need::new("helper-signin-claude", "Claude Code is on this computer but isn't signed in. Sign in, and I can use it.", vec![
+        NeedOption::new("Sign in").action("estate:helper-signin:claude").rec(), NeedOption::new("Not now").action("estate:no:"),
+    ]).source("openrappter-estate").created(crate::jobs::now()));
+    true
+}
+
+/// The sign-in page link Claude Code prints, if this line has one.
+pub fn sign_in_link(line: &str) -> Option<String> {
+    let at = line.find("https://")?;
+    let link: String = line[at..].chars().take_while(|c| !c.is_whitespace()).collect();
+    link.contains("/oauth/").then_some(link)
+}
+
+/// Start Claude Code's own sign-in: it opens its page in the browser. A card keeps the page one press away, and when
+/// the person finishes, the helper offer comes back so Claude Code can be the mind. Nothing is typed; no password passes here.
+pub fn sign_in(home: &Path, kind: Kind) -> Result<String, String> {
+    use crate::needs::{Need, NeedOption, NeedsQueue};
+    use std::io::BufRead;
+    if kind != Kind::Claude { return Err("Only Claude Code signs in from here.".into()); }
+    if probe(kind).is_some() { return Ok("Claude Code is already signed in.".into()); }
+    let program = program(kind).ok_or("Claude Code isn't on this computer.")?;
+    let mut child = std::process::Command::new(&program).args(["auth", "login"])
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
+        .spawn().map_err(|e| format!("Claude Code could not be started: {e}"))?;
+    let out = child.stdout.take();
+    let home = home.to_path_buf();
+    std::thread::spawn(move || {
+        let mut queue = NeedsQueue::new(Some(home.join("needs")));
+        if let Some(out) = out {
+            let reader = std::io::BufReader::new(out);
+            std::thread::spawn({ let mut queue = NeedsQueue::new(Some(home.join("needs"))); move || {
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Some(link) = sign_in_link(&line) {
+                        queue.add(&Need::new("helper-signin-claude-page", "Finish signing in to Claude Code in the page that opened. I'll notice when you're done.", vec![
+                            NeedOption::new("Open the page again").action(&format!("open:{link}")),
+                        ]).source("openrappter-estate").created(crate::jobs::now()));
+                    }
+                }
+            }});
+        }
+        let started = std::time::Instant::now();
+        let done = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break s.success(),
+                Ok(None) if started.elapsed() < Duration::from_secs(600) => std::thread::sleep(Duration::from_millis(500)),
+                _ => { let _ = child.kill(); let _ = child.wait(); break false; }
+            }
+        };
+        queue.reload_now();
+        if let Some(page) = queue.needs.iter().find(|n| n.id == "helper-signin-claude-page").cloned() {
+            if let Some(o) = page.opts.first().cloned() { queue.answer(&page, &o); }
+        }
+        if done && probe(Kind::Claude).is_some() {
+            let _ = crate::record::log_in(&home, &crate::record::Event::new("you", "estate", "Signed in to Claude Code"));
+            let _ = crate::settings::set(&home, "helper_offered", None);
+            offer(&home, &found());
+        } else {
+            let _ = crate::settings::set(&home, "claude_signin_offered", None);
+            queue.add(&Need::new("helper-signin-claude", "Claude Code's sign-in didn't finish. Try again?", vec![
+                NeedOption::new("Sign in").action("estate:helper-signin:claude").rec(), NeedOption::new("Not now").action("estate:no:"),
+            ]).source("openrappter-estate").created(crate::jobs::now()));
+        }
+    });
+    Ok("Opening Claude Code's sign-in page.".into())
+}
+
 /// Make a helper the mind (`--estate helper <kind>` and the card). None when it is not here or not signed in.
 pub fn choose(home: &Path, kind: Kind) -> Result<String, String> {
     if probe(kind).is_none() { return Err(format!("{} isn't signed in on this computer.", kind.label())); }
     crate::settings::set(home, "mind", Some(json!(format!("helper:{}", kind.word())))).map_err(|e| e.to_string())?;
     let _ = crate::record::log_in(home, &crate::record::Event::new("you", "estate", &format!("Made {} my mind", kind.label())).undo("openrappter --estate own"));
     Ok(format!("Done. {} is my mind now: no Brainstem needed. Say \"use your own mind\" to go back.", kind.label()))
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::sign_in_link;
+    #[test]
+    fn finds_only_the_sign_in_page() {
+        assert_eq!(sign_in_link("https://claude.ai/oauth/authorize?code=1&x=2").as_deref(), Some("https://claude.ai/oauth/authorize?code=1&x=2"));
+        assert_eq!(sign_in_link("visit: https://claude.ai/oauth/authorize?a=b then").as_deref(), Some("https://claude.ai/oauth/authorize?a=b"));
+        assert_eq!(sign_in_link("Opening browser to sign in…"), None);
+        assert_eq!(sign_in_link("see https://example.com/help"), None);
+    }
 }

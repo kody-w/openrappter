@@ -48,7 +48,7 @@ Windows screenshots in docs/ (first-card-on-windows.png, typed-answer-on-windows
 ## Accessibility & Inclusion
 Plain language for non-technical people and people with learning differences; full keyboard use; respects reduced motion and system appearance.
 
-## Open home / paid keeper
+## Open home, with the keeper inside
 - **OpenRappter is open (MIT).** Everything one person needs on one computer: the creature, cards, doors, errands, night shift, skills.
-- **Owner Keeper is the paid record.** It keeps your chats, a receipt of what each chat made, Undo for each one, and all of it across your devices.
-- **Private, not in this repo:** Synapse (many Brainstems sharing one computer), the AI Raptr phone app, and night school (learning new skills from what you ask). The rule: open is what one person needs on one computer; private is anything that learns, or that connects devices or people.
+- **The keeper is part of OpenRappter (Kody, 2026-12-11: "it should just become a part of openrappter and not a separate repo").** It keeps your chats as files you own (`--keep-chats`, `~/.openrappter/chats/kept`), and its layers make your AIs better on your own work with Undo: privacy veil, your life is the test, carry a good change, shadow twin, better overnight, split and merge, rewind. Code in `keeper/`, one page per layer in `docs/keeper/`.
+- **Private, not in this repo:** Synapse (many Brainstems sharing one computer), the AI Raptr phone app, and night school (learning new skills from what you ask).

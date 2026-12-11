@@ -308,7 +308,7 @@ fn say() -> bool {
     let signed = home.join("kernel/src/rapp_brainstem/.copilot_token").is_file();
     if let (Some(dir), true) = (openrappter::mind::app_kernel_dir(), signed) { minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); })); }
     let reply = match openrappter::companion::before_ask(&home, words) {
-        openrappter::companion::Turn::Local(said) => Ok(openrappter::creature::MindReply { text: said.clone(), senses: Default::default(), session_id: None, raw: said }),
+        openrappter::companion::Turn::Local(said) => Ok(openrappter::creature::MindReply { text: said.clone(), senses: Default::default(), session_id: None, raw: said, agent_logs: String::new() }),
         // No Brainstem anywhere: answer with no model, as the app does (the time, the date, past answers), and a
         // miss names the first step a new person takes: Sign me in.
         openrappter::companion::Turn::Mind(m) => match minds.find() {
@@ -327,7 +327,7 @@ fn say() -> bool {
             let mut text = match offer { Some(o) => format!("{} {o}", r.text), None => r.text.clone() };
             // No model answering: every reply says so in one plain line (rule 3741). With a model, none do.
             if !openrappter::builtins::model_connected(&home) { text = openrappter::builtins::with_marker(&text); }
-            save_turn_from(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text, sent_by_check()); println!("{text}");
+            save_turn_from(&openrappter::needs::home().join(".openrappter").join("chats"), r.session_id.as_deref(), words, &text, sent_by_check(), &r.agent_logs); println!("{text}");
         }
         Err(e) => { log_line(&format!("no Brainstem answered ({e:?})")); eprintln!("{}", openrappter::jobs::say_failure(&e)); std::process::exit(1); }
     }

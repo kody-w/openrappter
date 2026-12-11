@@ -21,7 +21,7 @@ impl MindLink for Maker {
     fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("ok", "1", "pretend", 1)) }
     fn chat(&self, _: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
         std::fs::write(&self.0, "summary").unwrap();
-        Ok(MindReply { text: format!("Saved: {}\nI made the summary.", self.0.display()), senses: BTreeMap::new(), session_id: Some("s".into()), raw: String::new() })
+        Ok(MindReply { text: format!("Saved: {}\nI made the summary.", self.0.display()), senses: BTreeMap::new(), session_id: Some("s".into()), raw: String::new(), agent_logs: String::new() })
     }
 }
 struct Gone(CreatureFailure);

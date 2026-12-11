@@ -6,8 +6,8 @@ fn card(name: &str, port: Option<u16>, lane: Lane) -> Card {
 
 #[test]
 fn card_parses_and_rejects_bad_ones() {
-    let c = parse_card(r#"{"name":"airaptr","old_port":7351,"lane":"pinned","world":"personal","expires":"2027-01-01T00:00:00Z"}"#).unwrap();
-    assert_eq!((c.name.as_str(), c.old_port, c.lane), ("airaptr", Some(7351), Lane::Pinned));
+    let c = parse_card(r#"{"name":"homeone","old_port":7351,"lane":"pinned","world":"personal","expires":"2027-01-01T00:00:00Z"}"#).unwrap();
+    assert_eq!((c.name.as_str(), c.old_port, c.lane), ("homeone", Some(7351), Lane::Pinned));
     // older cards say owner_world; lane defaults to quick
     let c = parse_card(r#"{"name":"x","owner_world":"personal"}"#).unwrap();
     assert_eq!((c.lane, c.world.as_deref()), (Lane::Quick, Some("personal")));
@@ -98,7 +98,7 @@ fn http_request_is_read() {
 
 #[test]
 fn a_home_can_answer_through_its_own_command() {
-    let c = parse_card(r#"{"name":"airaptr","old_port":7351,"ai":"copilot.cmd -s -p"}"#).unwrap();
+    let c = parse_card(r#"{"name":"homeone","old_port":7351,"ai":"copilot.cmd -s -p"}"#).unwrap();
     assert_eq!(c.ai.as_deref(), Some("copilot.cmd -s -p"));
     let p = std::path::Path::new("h");
     let job = job_for(&c, p, p, &serde_json::json!({"user_input": "hi"}));

@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn addresses_split_on_the_machine() {
-    assert_eq!(split_address("battlestation/airaptr"), (Some("battlestation"), "airaptr"));
-    assert_eq!(split_address("airaptr"), (None, "airaptr"));
+    assert_eq!(split_address("pc/homeone"), (Some("pc"), "homeone"));
+    assert_eq!(split_address("homeone"), (None, "homeone"));
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn branch_refs_stay_in_their_folder() {
     assert_eq!(parse_branch_ref("../2"), None);
     assert_eq!(parse_branch_ref("12/x"), None);
     assert_eq!(parse_branch_ref("12"), None);
-    assert!(plain_name("airaptr") && !plain_name("../x") && !plain_name(".hidden") && !plain_name("a/b"));
+    assert!(plain_name("homeone") && !plain_name("../x") && !plain_name(".hidden") && !plain_name("a/b"));
 }
 
 #[test]
@@ -142,9 +142,9 @@ fn repo_pointers_are_personal_and_exact() {
     let sha = "05582ab3faa89efb49b5b8133ae56216153908bc";
     std::env::remove_var("SYNAPSE_OWNERS");
     assert!(check_pointer("kody-w/x", sha).is_err(), "no repo is trusted until the person names its owner");
-    std::env::set_var("SYNAPSE_OWNERS", "kody-w, airaptr");
+    std::env::set_var("SYNAPSE_OWNERS", "kody-w, homeone");
     assert!(check_pointer("kody-w/kody-twin", sha).is_ok());
-    assert!(check_pointer("airaptr/x", sha).is_ok());
+    assert!(check_pointer("homeone/x", sha).is_ok());
     assert!(check_pointer("microsoft/x", sha).is_err());
     assert!(check_pointer("aibast/x", sha).is_err());
     assert!(check_pointer("kody-w/../x", sha).is_err());

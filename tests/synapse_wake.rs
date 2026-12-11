@@ -25,12 +25,12 @@ fn nobody_is_admitted_until_listed() {
     let _ = std::fs::remove_dir_all(&d);
     let list = allow_list(&d);
     let me = socket_caller(501);
-    assert!(!admitted(&list, &me, "airaptr")); // empty list: nobody
-    assert!(!admitted(&list, LOCAL_TCP, "airaptr"));
-    list.remember(&me, &door_for("airaptr"));
-    assert!(admitted(&list, &me, "airaptr"));
+    assert!(!admitted(&list, &me, "homeone")); // empty list: nobody
+    assert!(!admitted(&list, LOCAL_TCP, "homeone"));
+    list.remember(&me, &door_for("homeone"));
+    assert!(admitted(&list, &me, "homeone"));
     assert!(!admitted(&list, &me, "openrappter")); // only the home it was given
-    assert!(!admitted(&list, &socket_caller(502), "airaptr")); // only that account
+    assert!(!admitted(&list, &socket_caller(502), "homeone")); // only that account
     list.remember(&me, EVERY_HOME);
     assert!(admitted(&list, &me, "openrappter"));
     std::fs::remove_dir_all(&d).unwrap();

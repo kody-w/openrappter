@@ -161,6 +161,10 @@ impl Brainstems {
     pub fn tuned(&self) -> bool { self.tuned.load(std::sync::atomic::Ordering::SeqCst) }
 }
 impl Brainstems {
+    /// Whether this address is the creature's own mind (the one it can start again itself).
+    fn is_own(&self, address: &str) -> bool {
+        self.own.as_ref().map(|o| o.0 == address).unwrap_or(false) || address == crate::mind::own_mind_url()
+    }
     /// Where the next ask goes: the mind found last, unless the person changed the chosen mind since (to another
     /// Brainstem, or back to my own), then whichever answers first now.
     pub fn address_for_ask(&self) -> Option<String> {
@@ -206,10 +210,21 @@ impl MindLink for Brainstems {
         let _ = crate::shelves::before_ask(&home, message);
         let ask = |at: &str| MindClient::with_timeout(at, Duration::from_secs(180)).chat(&words, session, history);
         let mut r = ask(&a);
-        // The mind went away (a chosen Brainstem stopped): look again once and ask whichever answers now.
+        // The mind went away mid-talk: look again once and ask whichever answers now. When it was this creature's own
+        // mind and none answers, start it again (as finding it does) and ask once more; the talk so far is kept (#483).
         if matches!(r, Err(MindError::Unreachable(_)) | Err(MindError::BadStatus(_))) {
             *self.found.lock().unwrap() = None;
-            if self.look().is_some() { if let Some(b) = self.found.lock().unwrap().clone().filter(|b| *b != a) { a = b; r = ask(&a); } }
+            let now = self.look().and_then(|_| self.found.lock().unwrap().clone());
+            // The same mind still answering means it was slow or failed, not gone: it may have done the ask's work
+            // already, so it is not asked twice.
+            let mut back = now.clone().filter(|b| *b != a);
+            if now.is_none() && self.is_own(&a) {
+                if let Some(start) = &self.start {
+                    start();
+                    for _ in 0..30 { std::thread::sleep(Duration::from_secs(2)); if self.look().is_some() { back = self.found.lock().unwrap().clone(); break; } }
+                }
+            }
+            if let Some(b) = back { a = b; r = ask(&a); }
         }
         let r = r.map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
         // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).

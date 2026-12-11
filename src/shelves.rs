@@ -22,6 +22,9 @@ pub const IDLE_DAYS: u64 = 30;
 /// Where OpenRappter shelves what nobody used lately (a plain name a person can read; they may rename it).
 pub const RESTING: &str = "Not used lately";
 
+/// The shelf where skills added with `--add` (or dropped in `<home>/skills/`) wait, so chat can use them too.
+pub const LEARNED: &str = "Skills I learned";
+
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
 /// The agent name the kernel registers for a file: its metadata "name", else the file name without `_agent.py`.
@@ -174,11 +177,96 @@ pub fn bring_for(home: &Path, agents: &Path, ask: &str, room: usize) -> Vec<Stri
 /// The creature's own Brainstem's agents folder under an OpenRappter home.
 pub fn agents_dir(home: &Path) -> PathBuf { home.join("kernel").join("src").join("rapp_brainstem").join("agents") }
 
+/// A fingerprint of a file's bytes (FNV-1a): tells an untouched copy from one the person changed.
+fn print_of(p: &Path) -> Option<String> {
+    let b = std::fs::read(p).ok()?;
+    Some(format!("{:016x}", b.iter().fold(0xcbf29ce484222325u64, |h, x| (h ^ *x as u64).wrapping_mul(0x100000001b3))))
+}
+
+/// The newest change under a file or folder (seconds), hidden files left out.
+fn newest(p: &Path) -> u64 {
+    let own = p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    if !p.is_dir() { return own; }
+    std::fs::read_dir(p).into_iter().flatten().flatten().filter(|e| !fname(&e.path()).starts_with('.')).map(|e| newest(&e.path())).fold(own, u64::max)
+}
+
+/// Keep the `LEARNED` shelf in step with the skills folder, so chat can use every agent the person added:
+/// - an agent file, or a RAPP skill that passes its check (the same check jobs use, `skills::read`, run again
+///   only when the skill's files changed), is put on the shelf unless a file of that name is already in `agents/`;
+/// - a skill taken out of the skills folder takes its copy with it, and a changed skill refreshes it, but only
+///   while the copy is exactly as it was put there (a copy the person edited is theirs);
+/// - a copy the person deleted is never put back.
+/// What was put there is kept in `shelves.json` under `_learned`. Returns the files newly put on the shelf.
+pub fn stock(home: &Path, agents: &Path) -> Vec<String> {
+    let skills = crate::skills::dir(home);
+    let mut ix = read(&index_path(home));
+    let mut learned = ix["_learned"].as_object().cloned().unwrap_or_default();
+    let mut checked = ix["_learned_checked"].as_object().cloned().unwrap_or_default();
+    let mut wanted: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&skills).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !fname(p).starts_with('.')).collect();
+    entries.sort();
+    for p in entries {
+        let src = match crate::skills::detect(&p) {
+            Some(crate::skills::Kind::Agent) => Some(p.clone()),
+            Some(crate::skills::Kind::RappSkill) => {
+                let (key, at) = (fname(&p), newest(&p));
+                let cached = checked.get(&key).filter(|c| c["at"].as_u64() == Some(at)).map(|c| c["agent"].as_str().map(PathBuf::from));
+                match cached {
+                    Some(agent) => agent.filter(|a| a.is_file()),
+                    None => {
+                        let agent = crate::skills::read(home, &p).filter(|a| a.usable).and_then(|a| a.agent_file);
+                        checked.insert(key, json!({"at": at, "agent": agent.as_ref().map(|a| a.display().to_string())}));
+                        agent
+                    }
+                }
+            }
+            _ => None,
+        };
+        let Some(src) = src else { continue };
+        let stem = fname(&src); let stem = stem.trim_end_matches(".py").trim_end_matches("_agent").to_string();
+        wanted.entry(format!("{stem}_agent.py")).or_insert(src);
+    }
+    let at = |a: &Ability| match &a.shelf { Some(s) => agents.join(s).join(&a.file), None => agents.join(&a.file) };
+    let have: BTreeMap<String, PathBuf> = list(agents).iter().map(|a| (a.file.clone(), at(a))).collect();
+    for (name, rec) in learned.clone() {
+        let mut rec = rec;
+        match (wanted.get(&name), have.get(&name)) {
+            (None, None) => { learned.remove(&name); continue; }
+            (Some(_), None) => { rec["gone"] = json!(true); }
+            (None, Some(copy)) => {
+                if print_of(copy).as_deref() == rec["copy"].as_str() { let _ = std::fs::remove_file(copy); }
+                learned.remove(&name); continue;
+            }
+            (Some(src), Some(copy)) => {
+                let (sp, cp) = (print_of(src), print_of(copy));
+                if sp.as_deref() != rec["src"].as_str() && cp.as_deref() == rec["copy"].as_str() && std::fs::copy(src, copy).is_ok() {
+                    rec["src"] = json!(sp); rec["copy"] = json!(sp);
+                }
+            }
+        }
+        learned.insert(name, rec);
+    }
+    let mut put = vec![];
+    for (name, src) in &wanted {
+        if learned.contains_key(name) || have.contains_key(name) || CORE.contains(&name.as_str()) { continue; }
+        let shelf = agents.join(LEARNED);
+        if std::fs::create_dir_all(&shelf).is_ok() && std::fs::copy(src, shelf.join(name)).is_ok() {
+            let pr = print_of(src);
+            learned.insert(name.clone(), json!({"src": pr, "copy": pr}));
+            put.push(name.clone());
+        }
+    }
+    ix["_learned"] = Value::Object(learned); ix["_learned_checked"] = Value::Object(checked);
+    write(&index_path(home), &ix);
+    put
+}
+
 /// Before an ask goes to the mind: tidy the nest at most once a day, then bring down what this ask needs, within
 /// the cap. Quiet and quick; any trouble leaves the folder as it was.
 pub fn before_ask(home: &Path, ask: &str) -> Vec<String> {
     let agents = agents_dir(home);
     if !agents.is_dir() { return vec![]; }
+    let _ = stock(home, &agents);
     let mut ix = read(&index_path(home));
     if now().saturating_sub(ix["_organized"].as_u64().unwrap_or(0)) > 86_400 {
         organize(home, &agents);

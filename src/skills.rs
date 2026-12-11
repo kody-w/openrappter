@@ -89,6 +89,8 @@ pub fn compile(home: &Path, skill_dir: &Path, name: &str) -> Result<PathBuf, Str
     let conv = converter(home).ok_or("I couldn't set up the skill reader.")?;
     let py = python().ok_or("Python 3 is not on this computer.")?;
     let out = dir(home).join(".compiled").join(name);
+    // Start clean: an earlier good build must never stand in for a skill that no longer passes its check.
+    let _ = std::fs::remove_dir_all(&out);
     let _ = std::fs::create_dir_all(&out);
     let r = crate::procs::output_again(crate::layers::py_cmd(py).arg(&conv).arg("to-agent").arg(skill_dir).arg("--out").arg(&out))
         .map_err(|e| e.to_string())?;
@@ -366,6 +368,9 @@ pub fn add(home: &Path, from: &str) -> Result<Vec<String>, String> {
         return Err(a.note);
     }
     let mut lines = vec![format!("Added {} ({}).", a.name, a.kind.word())];
+    // Chat reads the creature's own Brainstem, not this folder: put it on a shelf there too, so asking works at once.
+    let agents = crate::shelves::agents_dir(home);
+    if a.kind != Kind::Skill && agents.is_dir() && !crate::shelves::stock(home, &agents).is_empty() { lines.push("You can ask me for it in chat now.".into()); }
     if let Some(r) = receipt {
         // Pinned: where it came from and the exact commit, next to the skill.
         let at = skills.join(format!("{}.source.json", target.file_name().unwrap_or_default().to_string_lossy()));

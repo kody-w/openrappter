@@ -47,7 +47,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
         };
         let rows: Vec<(String, String)> = all.iter().map(|a| (place(a), a.name.clone())).collect();
         let count = |w: &str| rows.iter().filter(|(p, _)| p.starts_with(w)).count();
-        println!("{} abilities: {} ready, {} on a shelf (brought down when an ask needs them), {} from skills.", rows.len(), count("ready"), count("on a shelf"), count("checked") + count("instructions"));
+        println!("{} {}: {} ready, {} on a shelf (brought down when an ask needs them), {} from skills.", rows.len(), if rows.len() == 1 { "ability" } else { "abilities" }, count("ready"), count("on a shelf"), count("checked") + count("instructions"));
         for (p, n) in &rows { println!("  {n:<28} {p}"); }
         for line in crate::skills::clashes(&all) { println!("{line}"); }
         return Some(0);

@@ -1,0 +1,39 @@
+{
+ "schema": "openrappter-pack/1.0",
+ "id": "personal-twin",
+ "name": "Personal Twin Pack",
+ "for": "people who want an assistant that writes like them and does not make things up",
+ "promise": "Drafts in your voice from your notes, and asks you only what your notes do not say.",
+ "rooms": [
+  {
+   "role": "voice",
+   "title": "Voice",
+   "soul": "souls/voice.md",
+   "agents": [
+    "voice_agent.py"
+   ]
+  },
+  {
+   "role": "notes",
+   "title": "Notes",
+   "soul": "souls/notes.md",
+   "agents": [
+    "memory_keeper_agent.py"
+   ]
+  }
+ ],
+ "import": {
+  "room": "voice",
+  "how": "voice_notes",
+  "what": "Your notes and some messages you sent (.md, .txt, .json): the more of your own writing, the closer the voice."
+ },
+ "first_run": {
+  "steps": [
+   "The Voice reads your notes and past messages: greeting, sign-off, sentence length and facts. The Notes room imports the same notes.",
+   "A message with three questions arrives. The Voice drafts the reply in your voice and flags the one question your notes do not answer.",
+   "You answer that one question once; the Notes room keeps it, and the redraft has nothing left to ask."
+  ],
+  "wow_step": 2,
+  "budget_seconds": 60
+ }
+}

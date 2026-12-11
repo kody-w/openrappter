@@ -1,0 +1,63 @@
+{
+ "schema": "openrappter-pack/1.0",
+ "id": "content",
+ "name": "Content Pack",
+ "for": "anyone whose pack just did something worth showing",
+ "promise": "After any pack run, one command: a narrated 30-second clip of your AIs at work, the checker catching a mistake, captioned, scrubbed and labelled AI-generated. Export only; nothing is uploaded.",
+ "rooms": [
+  {
+   "role": "director",
+   "title": "Director",
+   "soul": "souls/director.md",
+   "agents": [
+    "director_agent.py"
+   ]
+  },
+  {
+   "role": "writer",
+   "title": "Writer",
+   "soul": "souls/writer.md",
+   "agents": [
+    "writer_agent.py"
+   ]
+  },
+  {
+   "role": "voice",
+   "title": "Narrator",
+   "soul": "souls/voice.md",
+   "agents": [
+    "narrator_agent.py"
+   ]
+  },
+  {
+   "role": "editor",
+   "title": "Editor",
+   "soul": "souls/editor.md",
+   "agents": [
+    "editor_agent.py"
+   ]
+  },
+  {
+   "role": "checker",
+   "title": "Scrubber",
+   "soul": "souls/checker.md",
+   "agents": [
+    "scrubber_agent.py"
+   ]
+  }
+ ],
+ "import": {
+  "room": "checker",
+  "how": "private_words",
+  "what": "A .txt/.md list of your own private words (names, client names, project code names), one per line; the Scrubber removes them from every export."
+ },
+ "first_run": {
+  "steps": [
+   "The Director reads your last pack run (or runs the Dev Pack first if there is none) and finds the beats: hand-off, clash, catch, fix.",
+   "The Writer scripts it with your AIs as characters; the Scrubber removes anything private and labels it AI-generated; the Narrator gives each character a voice.",
+   "The Editor cuts a 30-second vertical clip and a longer horizontal cut with captions; the Scrubber scans every file before it is ready to post."
+  ],
+  "wow_step": 3,
+  "budget_seconds": 60
+ }
+}

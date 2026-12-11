@@ -1,0 +1,47 @@
+{
+ "schema": "openrappter-pack/1.0",
+ "id": "research",
+ "name": "Research Pack",
+ "for": "people coming from a chat bot that answers confidently with no sources",
+ "promise": "Every claim in the answer is either cited to your sources or flagged.",
+ "rooms": [
+  {
+   "role": "researcher",
+   "title": "Researcher",
+   "soul": "souls/researcher.md",
+   "agents": [
+    "researcher_agent.py"
+   ]
+  },
+  {
+   "role": "checker",
+   "title": "Fact Checker",
+   "soul": "souls/checker.md",
+   "agents": [
+    "fact_checker_agent.py"
+   ]
+  },
+  {
+   "role": "summarizer",
+   "title": "Summarizer",
+   "soul": "souls/summarizer.md",
+   "agents": [
+    "summarizer_agent.py"
+   ]
+  }
+ ],
+ "import": {
+  "room": "researcher",
+  "how": "sources",
+  "what": "A folder of your own sources (.md, .txt): notes, saved articles, exported docs."
+ },
+ "first_run": {
+  "steps": [
+   "The Researcher reads the question, finds the source passages (with file:line) and splits a draft answer into claims.",
+   "The Fact Checker marks each claim: verified with a citation, contradicted (wrong number), or unsupported.",
+   "The Summarizer writes the answer from verified claims only, and lists what it could not verify."
+  ],
+  "wow_step": 2,
+  "budget_seconds": 60
+ }
+}

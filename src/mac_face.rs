@@ -501,6 +501,19 @@ fn page_msg(a: &mut App, raw: &str) {
             if tag == ASK { println!("typed: {text}"); submit_text(a, text); } else if tag == STEER { send_steer(a, &text); }
         }
         Msg::Draft(t) => a.draft = t,
+        Msg::Frame { action, args } => {
+            if HISTORY_ACTIONS.contains(&action.as_str()) { engaged(a); history_action(a, &action, &args); }
+        }
+        Msg::Shown(items) => {
+            let ok = openrappter::frame::sealed(&a.frame.expect, &items) && a.frame.errors.is_empty();
+            a.frame.shown = items; a.frame.reports += 1;
+            if a.proof.press.is_some() || std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("frame: {} page shows {} of {} asks, sealed: {ok}", if a.frame.user { "your" } else { "factory" }, a.frame.shown.len(), a.frame.expect.len()); }
+            if !ok && a.frame.user {
+                // The person's page dropped, added or moved an ask: the factory page instead (their file stays).
+                super::log_line("the history page did not show the same asks as its data; using the factory page");
+                a.frame.factory_only = true; a.page.key.clear(); a.shown.clear(); refresh(a, false);
+            }
+        }
         Msg::Close => close(a),
         Msg::Error(m) => { if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page said: {m}"); } super::log_line(&format!("a page's shell said: {m}")); }
     }
@@ -710,7 +723,7 @@ fn refresh(a: &mut App, focus: bool) {
                 // Past asks are drawn by the frame: the history page (ui/history.html, or the person's own copy) and
                 // its data from past.rs. Done stays a real button so the card always closes, whatever the page does.
                 let d = openrappter::past::data(&pv.turns, pv.page, pv.tests, pv.open, &pv.today);
-                { let fv = frame_show(a, "history", d); embeds.push(fv.clone()); parts.push(fv); }
+                if html { spec.push(history_part(a, d)); } else { let fv = frame_show(a, "history", d); embeds.push(fv.clone()); parts.push(fv); }
                 // The opened ask's page, when one came with it.
                 if let Some(t) = pv.open.and_then(|i| pv.turns.get(i)) {
                     if let Some(sha) = openrappter::ui_page::for_answer(&creature_home(), &t.said) {
@@ -931,16 +944,7 @@ fn frame_msg(a: &mut App, raw: &str) {
         Some(Msg::Refused { id }) => { frame_js(a, &openrappter::frame::post_script(&openrappter::frame::result(&id, false))); }
         Some(Msg::Invoke { id, action, args }) => {
             frame_js(a, &openrappter::frame::post_script(&openrappter::frame::result(&id, true)));
-            let n = args["n"].as_u64().map(|n| n as usize);
-            match action.as_str() {
-                "open_ask" => past_set(a, |p| { if n.map(|n| n < p.turns.len()).unwrap_or(false) { p.open = n; } }),
-                "ask_again" => { past_set(a, |p| { if n.is_some() { p.open = n; } }); ask_again(a) }
-                "show_test_asks" => past_tests(a),
-                "older" => past_page(a, true),
-                "newer" => past_page(a, false),
-                "back" => past_back(a),
-                _ => {}
-            }
+            history_action(a, &action, &args);
         }
         Some(Msg::Shown(items)) => {
             let ok = openrappter::frame::sealed(&a.frame.expect, &items) && a.frame.errors.is_empty();
@@ -957,6 +961,35 @@ fn frame_msg(a: &mut App, raw: &str) {
         }
         None => {}
     }
+}
+
+/// One allowed action from the history page (HISTORY_ACTIONS), in its own web view or inside the card.
+fn history_action(a: &mut App, action: &str, args: &serde_json::Value) {
+    let n = args["n"].as_u64().map(|n| n as usize);
+    match action {
+        "open_ask" => past_set(a, |p| { if n.map(|n| n < p.turns.len()).unwrap_or(false) { p.open = n; } }),
+        "ask_again" => { past_set(a, |p| { if n.is_some() { p.open = n; } }); ask_again(a) }
+        "show_test_asks" => past_tests(a),
+        "older" => past_page(a, true),
+        "newer" => past_page(a, false),
+        "back" => past_back(a),
+        _ => {}
+    }
+}
+
+/// The history page as a part of the card (one web view for the whole card): its page (the person's copy when it is
+/// one self-contained file, else the factory page), the cartridge it is handed, the actions it may ask for, and the
+/// items the data says it must show (the seal, checked when it reports them).
+fn history_part(a: &mut App, data: serde_json::Value) -> serde_json::Value {
+    let (mut html, mut user) = if a.frame.factory_only { (openrappter::frame::factory("history").unwrap_or("").to_string(), false) }
+        else { openrappter::frame::page(&creature_home(), "history").unwrap_or_default() };
+    if user { if let Err(why) = openrappter::frame::self_contained(&html) {
+        super::log_line(&format!("the history page was not used ({why}); using the factory page"));
+        html = openrappter::frame::factory("history").unwrap_or("").to_string(); user = false; a.frame.factory_only = true;
+    } }
+    a.frame.expect = openrappter::past::keys(&data);
+    a.frame.user = user; a.frame.name = "history"; a.frame.data = data.clone(); a.frame.errors.clear();
+    serde_json::json!({"kind": "frame", "name": "history", "html": html, "cartridge": openrappter::frame::cartridge("history", &data), "actions": HISTORY_ACTIONS})
 }
 
 /// "Earlier asks": the list of past asks, newest first (the last 30 days of chat files).

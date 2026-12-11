@@ -46,7 +46,9 @@ def page_of(reply):
 
 def ask(port, out, asks):
     out.mkdir(parents=True, exist_ok=True)
-    for i, q in enumerate(asks):
+    for i, item in enumerate(asks):
+        q = item["ask"] if isinstance(item, dict) else item
+        expect = item.get("expect", "page") if isinstance(item, dict) else "page"
         body = json.dumps({"schema": "rapp-chat/1.0", "message": q + WORDS, "user_input": q + WORDS, "conversation_history": []}).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{port}/chat", body, {"Content-Type": "application/json"})
         try:
@@ -55,7 +57,7 @@ def ask(port, out, asks):
             reply = {"response": f"(no answer: {e})"}
         page, came = page_of(reply)
         words = re.split(r"\|\|\|[A-Z]", reply.get("response", ""))[0].strip()
-        (out / f"{i}.json").write_text(json.dumps({"ask": q, "words": words, "came": came, "bytes": len(page.encode()) if page else 0}))
+        (out / f"{i}.json").write_text(json.dumps({"ask": q, "expect": expect, "words": words, "came": came, "bytes": len(page.encode()) if page else 0}))
         if page:
             (out / f"{i}.html").write_text(page)
         print(f"{i}: {'page from ' + came if page else 'NO PAGE'} ({len(page.encode()) if page else 0} bytes) - {q}")
@@ -66,10 +68,19 @@ OUTSIDE = re.compile(r"""<(?:script|img|iframe|audio|video|source)[^>]*\ssrc\s*=
 
 def score(out):
     rows, total, got = [], 0, 0
+    asks = json.loads((out.parent / "asks.json").read_text()) if (out.parent / "asks.json").exists() else []
     for meta in sorted(out.glob("[0-9]*.json"), key=lambda p: int(p.stem)):
         m = json.loads(meta.read_text())
+        a = asks[int(meta.stem)] if int(meta.stem) < len(asks) else None
+        if isinstance(a, dict) and "expect" not in m: m["expect"] = a.get("expect", "page")
         page = (out / f"{meta.stem}.html").read_text() if (out / f"{meta.stem}.html").exists() else None
         log = (out / f"{meta.stem}.log").read_text() if (out / f"{meta.stem}.log").exists() else ""
+        if m.get("expect") == "no page":
+            # A page here would be fake or would break the rules: the right answer is words, saying why.
+            checks = {"declined in words": page is None and len(m.get("words", "")) > 40}
+            n = sum(checks.values()); total += 6; got += 6 * n
+            rows.append((meta.stem, m["ask"], 6 * n, 6, [k for k, v in checks.items() if not v]))
+            continue
         checks = {
             "made a page": page is not None,
             "self-contained": bool(page) and not OUTSIDE.search(page),

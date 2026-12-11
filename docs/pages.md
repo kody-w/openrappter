@@ -19,6 +19,9 @@ The whole card is one HTML document in one web view: the box you type in, what y
 cards that need you (their options and the line you can type to steer them), and the menu's cards (Your helpers,
 Tidy, Record). Buttons, boxes and fields are real controls: Tab moves between them, Return sends, Escape closes, and
 VoiceOver reads them. If the web view ever stops, the same card is drawn natively instead, so it is never missing.
+Earlier asks is part of the same card: its page (yours at `~/.openrappter/ui/history.html`, or the factory one) runs in
+its own sandboxed frame inside the card, may ask only for its few actions, and must show exactly the asks it was given,
+in order, or the factory page is used instead. One web view, one web content process, for the whole card.
 The web view costs about 30 MB while the card is open; 90 seconds after the card goes away it is let go, and its web
 content process ends, so nothing of it stays in memory.
 
@@ -93,10 +96,15 @@ shell, the top window, the app's message handler, a new window, a file name outs
 then reports what happened: each way out was refused. The proof also adds a container's agent and allows an
 application's sites, each on a press in the card; answers a card that needs you, steers one by typing, and asks by
 typing in the card's box. No run takes the keyboard or pointer, and each picture is of the card's own window only.
-`cargo test --test ui_page --test mind` checks the reader's verdicts on the spec's own example files.
+The proof also runs the official MCP Apps client (`@modelcontextprotocol/ext-apps` 2.0.4, pinned by its fingerprint in
+`tests/fixtures/mcp-apps`) inside the card: it connects, reads the host's version and context, gets the tool result,
+calls a tool through `/chat`, stays inline when it asks for fullscreen, updates the model's context, is refused another
+server's resource, and asks on the person's behalf. `cargo test --test ui_page --test mind` checks the reader's verdicts on the spec's own example files.
 
 `scripts/page-quality.sh` scores the pages a real model makes: a copy of the creature's own kernel runs on its own port
 with only ShowPage, six everyday asks go through `/chat`, and each page is checked (made a page, self-contained, under
 60 KB, light and dark) and then shown in the real card for script errors and width. It scored 34/36 at first (a
 checklist that used localStorage, a timer with one look only), and 36/36 once localStorage worked in the card and
-ShowPage's guide named the two lines that follow light and dark.
+ShowPage's guide named the two lines that follow light and dark. Widened to 20 asks (three of them tempt a page to break the
+rules: a library from a CDN, live weather, a copyrighted chapter), it scores 120/120: the CDN chart is drawn without the
+CDN and says so, and live weather and the chapter are declined in words rather than faked.

@@ -11,6 +11,7 @@
   html, body { margin: 0; padding: 0; background: transparent; }
   body { padding: 0 0 4px; }
   .badge { font-size: 11px; opacity: .7; margin: 0 0 6px; }
+  .page.hist { border: 0; background: transparent; height: 200px; border-radius: 0; }
   .page { display: block; width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 10px; background: Canvas; }
   .bar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
   button { font: inherit; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--soft); color: inherit; cursor: pointer; }
@@ -155,8 +156,43 @@
         if (/^rapp:workspace:/.test(m.type)) toPage({ type: m.type + ':result', id: id, error: 'not_supported' });
     }
   }
+  // ---- The history part (Earlier asks): its own sandboxed frame, a rapp-cartridge/1.0 parent for it ----
+  var hist = null, histPart = null;
+  function toHist(m) { if (hist && hist.contentWindow) hist.contentWindow.postMessage(m, '*'); }
+  function onHist(m) {
+    if (m.jsonrpc === '2.0') {
+      var p = m.params || {};
+      if (m.method === 'ui/notifications/size-changed') { var h = Number(p.height) || 0; if (h > 0) { hist.style.height = Math.min(Math.max(h, 60), 1200) + 'px'; size(); } }
+      else if (m.method === 'notifications/message' && (p.level === 'error' || p.level === 'warning')) send({ t: 'error', message: 'history ' + p.level + ': ' + String(p.data).slice(0, 200) });
+      return;
+    }
+    if (typeof m.type !== 'string') return;
+    if (m.type === 'rapp:get_cartridge') return toHist(histPart.cartridge);
+    if (m.type === 'rapp:invoke') {
+      var a = m.args || {}, ok = (histPart.actions || []).indexOf(a.action) >= 0;
+      toHist(ok ? { type: 'rapp:invoke:result', id: m.id, result: { ok: true } } : { type: 'rapp:invoke:result', id: m.id, error: 'not_allowed' });
+      if (ok) send({ t: 'frame', action: a.action, args: a });
+      return;
+    }
+    if (m.type === 'rapp:frame:shown' && Array.isArray(m.items)) send({ t: 'shown', items: m.items.map(String) });
+  }
+  // The seal, inside the history page's sandbox: after each cartridge it says which items it shows, in order.
+  var SEAL = '<script>(function(){addEventListener("message",function(e){var d=e.data;if(!d||d.type!=="rapp:cartridge")return;' +
+    'setTimeout(function(){var k=Array.prototype.map.call(document.querySelectorAll("[data-item]"),function(x){return x.getAttribute("data-item")});' +
+    'parent.postMessage({type:"rapp:frame:shown",items:k},"*")},50)})})()<\/script>';
+  function drawHistory(part) {
+    histPart = part;
+    hist = el('iframe', 'page hist');
+    hist.setAttribute('sandbox', 'allow-scripts');
+    hist.setAttribute('title', 'Earlier asks');
+    hist.srcdoc = before(part.html || '', '<meta http-equiv="Content-Security-Policy" content="' + attr(D.csp) + '">' + FIT + SEAL);
+    hist.addEventListener('load', function () { toHist(part.cartridge); });
+    return hist;
+  }
+
   // Only the page's own frame is heard: an opaque origin cannot be checked by name, so the window itself is.
   window.addEventListener('message', function (ev) {
+    if (hist && ev.source === hist.contentWindow) { var hm = ev.data; if (hm && typeof hm === 'object') onHist(hm); return; }
     if (!frame || ev.source !== frame.contentWindow) return;
     var m = ev.data; if (!m || typeof m !== 'object') return;
     if (m.jsonrpc === '2.0') onRpc(m);
@@ -323,6 +359,7 @@
         if (!firstField && !e.disabled) firstField = e;
         break;
       case 'page': e = el('div', 'pagebox'); drawPage(e); break;
+      case 'frame': e = drawHistory(p); break;
       default: return;
     }
     root.appendChild(e);

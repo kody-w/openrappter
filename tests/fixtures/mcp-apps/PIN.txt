@@ -1,0 +1,3 @@
+@modelcontextprotocol/ext-apps 2.0.4 (npm, via cdn.jsdelivr.net), dist/src/app-with-deps.js, unchanged.
+sha256 d24b6ae50dbc989539db8287e217f41f0833f2b0a81ac4c6dbde444715ef5cd0
+The official MCP Apps client (App), used by scripts/proof-pages.sh to check the card as an MCP Apps host.

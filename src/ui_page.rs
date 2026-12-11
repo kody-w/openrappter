@@ -255,6 +255,10 @@ pub enum Msg {
     Draft(String),
     /// Escape: close the card, as the native card does.
     Close,
+    /// The history part asked for one of its actions (the app checks it is on the allowed list).
+    Frame { action: String, args: Value },
+    /// The history part says which items it shows, in order (the seal).
+    Shown(Vec<String>),
 }
 
 /// Read one message from the shell. Sizes are bounded; words are capped so a page cannot flood the mind.
@@ -283,6 +287,8 @@ pub fn parse(raw: &str) -> Option<Msg> {
         "type" => Some(Msg::Type { tag: v["tag"].as_i64().filter(|t| (0..100_000).contains(t))? as isize, text: s("text", 4000)? }),
         "draft" => Some(Msg::Draft(s("text", 4000).unwrap_or_default())),
         "close" => Some(Msg::Close),
+        "frame" => Some(Msg::Frame { action: s("action", 32)?, args: if v["args"].is_object() && v["args"].to_string().len() <= 4000 { v["args"].clone() } else { json!({}) } }),
+        "shown" => Some(Msg::Shown(v["items"].as_array()?.iter().take(200).filter_map(|x| x.as_str().map(|t| t.chars().take(32).collect())).collect())),
         _ => None,
     }
 }

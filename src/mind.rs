@@ -634,9 +634,13 @@ fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result
     let logs = kernel_home.join("logs"); let _ = fs::create_dir_all(&logs);
     crate::logcap::cap(&logs.join("kernel.log"), crate::logcap::LIMIT);
     let log = fs::OpenOptions::new().create(true).append(true).open(logs.join("kernel.log"))?;
-    launcher(run_sh)
-        .env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())
-        .stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).spawn()
+    let mut c = launcher(run_sh);
+    c.env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())
+        .stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    // Started from the windowless face: no console window, and not stopped with it.
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000 | 0x0000_0200); }
+    c.spawn()
 }
 
 /// The Mac's service keeper. On any other desktop it is not there and this answers -1.

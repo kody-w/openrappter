@@ -36,6 +36,7 @@ pub mod watch;
 pub mod voice;
 pub mod settings;
 pub mod estate;
+pub mod helper_mind;
 pub mod feed;
 pub mod trouble;
 pub mod cli_link;

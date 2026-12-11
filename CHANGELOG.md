@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## Pack rc1 (release candidate)
 
+The first release candidate of OpenRappter Pack. It may still change before the final release.
+
+- Starter packs: seven ready sets of helpers that work together (Dev, Research, Daily Ops, Personal Twin, Launch, Company, Content). `python3 packs/pack.py try <pack>` installs one and runs it once with no model, no network and no account; `--import` brings in your own notes. See docs/packs/.
+- The Pack view: each pack's helpers as live tiles, with their feed and books, so you can watch them hand work to each other.
+- A pack engine plug point, so another engine can drive the same rooms.
+- New docs: a quickstart, a page per starter pack, an FAQ, troubleshooting, and what data leaves your computer (docs/privacy.md).
 - It is called OpenRappter Pack now: "One raptor answers. A pack gets it done." New name in Finder, the menu, About, `--version` and `--help`, and a new icon (a small pack of raptors). The app folder, bundle id, program name and saved files stay the same, so installs update in place. See docs/pack.md.
 - Your chats are kept: `openrappter --keep-chats` keeps every talk you had with Copilot or Claude Code on this computer as a Brainstem chat file you own in `~/.openrappter/chats/kept` (open one in any Brainstem with Import). `--since all` keeps your whole history once. Claude Code's tool steps are kept on the answer as its log. Both tools' own logs are only read; helper steps and throwaway test runs are left out; each new or longer talk is one Record line.
 - Holds: `openrappter --hold <thing> --who <w> --why <y> [--wait <seconds>]`, `--release <thing> --who <w> [--force --reason <r>]` and `--holds`. One small file per hold, made with an exclusive create so only one caller wins; `~/x` and `/Users/me/x` are one hold. A stale hold (a day old) is let go only with `--force` and a reason. Holds live in `~/.openrappter/holds` (or `OPENRAPPTER_HOLDS`, or the `holdsFolder` setting).

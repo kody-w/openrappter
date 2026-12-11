@@ -382,6 +382,11 @@ pub fn show_later(home: &Path, file: &Path) -> Result<(String, Value), String> {
     Ok((sha, verdict))
 }
 
+/// How many pages wait for the card.
+pub fn waiting(home: &Path) -> usize {
+    std::fs::read_dir(inbox(home)).map(|d| d.filter_map(Result::ok).filter(|e| is_sha(&e.file_name().to_string_lossy())).count()).unwrap_or(0)
+}
+
 /// The next page waiting for the card, taken out of line: (fingerprint, title).
 pub fn next_shown(home: &Path) -> Option<(String, String)> {
     let mut waiting: Vec<_> = std::fs::read_dir(inbox(home)).ok()?.filter_map(Result::ok)

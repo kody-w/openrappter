@@ -5,6 +5,14 @@ in its card, under its words. The page is one HTML file, and it runs with no int
 
 ![A live page in the card, under the answer: the proof page reporting that every way out was refused](pages-answer.png)
 
+The card never takes your keyboard or pointer to show you something: it appears, and you keep working. A click
+anywhere else closes it (a card waiting for your answer stays until you answer it).
+
+Close three cards in a row without a look, and they stop popping up: from then on they wait for you, the creature
+gets a small dot, and its tooltip says how many wait. Click the creature when you want to see them, one at a time.
+Doing anything in a card (a button, a click into the page) counts as a look and starts the count again. To have
+cards pop up again, right-click the creature and choose **Let cards pop up again**.
+
 ## Where a page comes from
 
 - **An answer.** The model ends its reply with `|||UI|||` and one HTML document, or calls the `ShowPage` tool with

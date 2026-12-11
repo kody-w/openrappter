@@ -13,7 +13,7 @@ BIN=${BIN:-target/release/openrappter}   # release: debug builds stop on a type 
 OUT=${OUT:-/tmp/openrappter-pages-proof}
 PORT=${PORT:-18911}
 rm -rf "$OUT"; mkdir -p "$OUT/home"
-export HOME="$OUT/home" OPENRAPPTER_MIND="http://127.0.0.1:$PORT" OPENRAPPTER_PERMS_FAKE="mic,screen,ax" OPENRAPPTER_PAGE_PROOF=1 OPENRAPPTER_CHECK=1
+export HOME="$OUT/home" OPENRAPPTER_MIND="http://127.0.0.1:$PORT" OPENRAPPTER_PERMS_FAKE="mic,screen,ax" OPENRAPPTER_PAGE_PROOF=1 OPENRAPPTER_CHECK=1 OPENRAPPTER_KEEP_CARD=1   # a click elsewhere meanwhile (someone working) never closes a card here
 python3 scripts/proof_pages_mind.py "$PORT" "$OUT/report.json" & MIND=$!
 trap 'kill $MIND 2>/dev/null' EXIT
 sleep 1
@@ -25,20 +25,23 @@ shot() {   # $1 log, $2 picture: the last "panel at" the run printed, only while
   [ -n "$r" ] && screencapture -x -R"$r" "$2" && echo "picture: $2"
 }
 
-# First run in a new home: press "Open the rappter" once, as a person would.
-OPENRAPPTER_PRESS="Open the rappter" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OUT/0.log" 2>&1
+# First run in a new home: marked as opened (perms.rs mark_opened), so no run here needs a press or the keyboard.
+mkdir -p "$HOME/.openrappter" && printf 'opened\n' > "$HOME/.openrappter/opened"
 
 echo "== 1. an answer with a live page"
-OPENRAPPTER_TYPE="show me a live page" OPENRAPPTER_DEMO_EXIT=1 OPENRAPPTER_DEMO_HOLD=9 "$BIN" > "$OUT/1.log" 2>&1 &
+OPENRAPPTER_PAGE_ASK="show me a live page" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OUT/1.log" 2>&1 &
 APP=$!; for _ in $(seq 1 60); do grep -q '^page: height' "$OUT/1.log" && break; sleep 0.5; done
-sleep 4; shot "$OUT/1.log" "$OUT/1-answer-page.png"; wait $APP
+sleep 1; shot "$OUT/1.log" "$OUT/1-answer-page.png"
+for _ in $(seq 1 30); do grep -q '^asked by a page' "$OUT/1.log" && break; sleep 0.5; done
+sleep 3; shot "$OUT/1.log" "$OUT/1c-the-page-asked.png"; wait $APP
 grep -E '^(typed|answered|page:|asked by a page)' "$OUT/1.log" | grep -v 'page: height'
 echo "-- what the page reported:"; python3 -c "import json;d=json.load(open('$OUT/report.json'));[print(('ok ' if v['ok'] else 'NO ')+k+': '+v['t']) for k,v in d['results'].items()];print('blocked:',d['blocked'])" 2>/dev/null || echo "NO report"
 if ls "$HOME/.openrappter/ui/workspace/"*/notes.txt >/dev/null 2>&1 && ! find "$HOME" -name escape.txt | grep -q .; then echo "ok: the page's file is in its own folder, and nothing got out"; else echo "NO: workspace"; fi
+if grep -q '^asked by a page: PAGE ASKED' "$OUT/1.log" && grep -q '"PAGE ASKED' "$OUT/chat.log"; then echo "ok: a page asked on the person's behalf, through the card and /chat"; else echo "NO: the page's ask did not go through"; fi
 if grep -q 'SNEAK' "$OUT/1.log" "$OUT/chat.log"; then echo "NO: a message straight from the page reached the app"; else echo "ok: the page's own message to the app was dropped"; fi
 
 echo "== 1b. the same page again from Earlier asks"
-OPENRAPPTER_OPEN_PAST=1 "$BIN" > "$OUT/1b.log" 2>&1 & APP=$!
+OPENRAPPTER_OPEN_PAST="show me a live page" "$BIN" > "$OUT/1b.log" 2>&1 & APP=$!
 for _ in $(seq 1 40); do grep -q '^page: showing' "$OUT/1b.log" && break; sleep 0.5; done
 sleep 2; shot "$OUT/1b.log" "$OUT/1b-earlier-ask-page.png"; kill $APP 2>/dev/null; wait $APP 2>/dev/null
 if grep -q "^page: showing $(grep -o 'page: showing [0-9a-f]*' "$OUT/1.log" | head -1 | cut -d' ' -f3)" "$OUT/1b.log"; then echo "ok: the opened ask shows its page"; else echo "NO: the page did not come back with the ask"; fi
@@ -70,4 +73,6 @@ OPENRAPPTER_PAGE_PRESS="Allow these sites" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OU
 for _ in $(seq 1 40); do grep -q 'allowed: true' "$OUT/6.log" && break; sleep 0.5; done
 kill $APP 2>/dev/null; wait $APP 2>/dev/null
 if grep -q 'as app (allowed: true)' "$OUT/6.log"; then echo "ok: allowed, and shown again with exactly those sites"; else echo "NO: not allowed"; fi
+# The owner's keyboard and pointer are never taken: the card is never the focused window in any run here.
+if grep -h 'panel shown:' "$OUT"/*.log | grep -q 'key: true'; then echo "NO: a run took the keyboard"; else echo "ok: no run took the keyboard or pointer ($(grep -h 'panel shown:' "$OUT"/*.log | wc -l | tr -d ' ') looks)"; fi
 echo "done: $OUT"

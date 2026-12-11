@@ -1,0 +1,4 @@
+{"path": "slug.py",
+ "find": "    return \"\".join(out).strip(\"-\")\n",
+ "replace": "    return \"-\".join(part for part in \"\".join(out).split(\"-\") if part)\n",
+ "note": "Collapse runs of separators into one dash."}

@@ -26,10 +26,20 @@ Everything it keeps stays in `~/.openrappter` on your computer.
 
 1. Download the latest release for your computer from the
    [releases page](https://github.com/kody-w/openrappter/releases/latest):
-   `openrappter-windows-x64.zip` or `openrappter-mac-universal.tar.gz`.
-2. Unpack it. Check it runs: `openrappter --version`.
-3. Start it. Windows: double-click `openrappter.exe`; it sits by the clock. Mac: `./openrappter`; it sits in a small window under the notch.
-4. Say hello: `openrappter --say "What can you do?"`
+   `OpenRappter-mac.dmg` (Mac) or `openrappter-windows-x64.zip` (Windows).
+2. Mac: open the `.dmg`, drag OpenRappter into Applications, then open it. It sits under the notch.
+   Windows: unpack the zip and double-click `openrappter.exe`; it sits by the clock.
+3. Click it and choose **Sign me in**, or ask it something.
+
+From a terminal the program is `/Applications/OpenRappter.app/Contents/MacOS/openrappter` on a Mac, and
+`openrappter.exe` in the unpacked folder on Windows. Written `openrappter` below:
+
+```bash
+openrappter --version
+openrappter --say "What can you do?"
+```
+
+(`openrappter-mac-universal.tar.gz` holds the bare program, for people who start it from a terminal: `./openrappter`.)
 
 Want it gone? `openrappter --uninstall` removes the program (on Windows it names the one file to delete) and tells you what it kept (your talks, cards and skills).
 
@@ -40,6 +50,8 @@ Want it gone? `openrappter --uninstall` removes the program (on Windows it names
   `openrappter --job-answer <id> "<answer>"`. OpenRappter does the careful part (cards, receipts, Undo).
 
 ## Three kinds of skill
+
+The full reference for AI agents (every command, and where each kind runs) is [skills.md](skills.md).
 
 Put any of these in `~/.openrappter/skills/`, or run `openrappter --add <github link>`. See them with `openrappter --skills`.
 

@@ -29,6 +29,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
     let brain = mind();
     if let Some(code) = crate::record::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::estate::cli(&home, args) { return Some(code); }
+    if let Some(code) = crate::trouble::cli(&home, args) { return Some(code); }
     if args.iter().any(|a| a == "--skills") {
         let all = crate::skills::list(&home);
         if all.is_empty() { println!("No skills yet. Add one: openrappter --add <file or GitHub link>"); return Some(0); }

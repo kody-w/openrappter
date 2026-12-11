@@ -1,0 +1,12 @@
+{
+  "schema": "rar-config/1.0",
+  "role": "local",
+  "owner": "openrappter",
+  "repo": "kody-w/openrappter",
+  "path": "rar",
+  "kinds": {
+    "digest": "A product OpenRappter takes in, packaged as one Brainstem controller (CONTROLLERS.md). It installs into ~/.openrappter/controllers/<name>/ and is removed by deleting that folder."
+  },
+  "upstream": {"owner": "kody-w", "repo": "RAR"},
+  "federation": {"accept_submissions": false, "allow_upstream_sync": false}
+}

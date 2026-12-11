@@ -418,7 +418,7 @@ def first_content(p, a):
         print(f"    {who}: {v['system'] or 'browser voice'} (pitch {v['pitch']})")
     say(3, "Editor cuts; Scrubber scans every file")
     out = os.path.join(p.home("editor"), "export", time.strftime("%Y%m%d-%H%M%S"))
-    ed = p.call("editor", "editor_agent.py", "cut the clips", timed=timed, long=timed_full, out_dir=out, title=sc["title"])
+    ed = p.call("editor", "editor_agent.py", "cut the clips", timed=timed, long=timed_full, out_dir=out, title=clean["script"]["title"])
     scan = p.call("checker", "scrubber_agent.py", "scanned the export", action="scan", paths=ed["files"], private_words=private_words(p))
     for cut, c in ed["cuts"].items():
         print(f"    {cut:10} {c['size']}  {c['seconds']}s  {c['lines']} lines  {c['player']}")

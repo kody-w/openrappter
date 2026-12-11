@@ -55,16 +55,22 @@ def scrub_text(text, extra=()):
     return text, found
 
 
+def _scrub_all(value, extra, found):
+    if isinstance(value, str):
+        text, f = scrub_text(value, extra)
+        found += f
+        return text
+    if isinstance(value, dict):
+        return {k: _scrub_all(v, extra, found) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrub_all(v, extra, found) for v in value]
+    return value
+
+
 def scrub(script, extra=()):
+    """Scrub every string field (title, lines, cast, anything else) so nothing exported escapes."""
     found = []
-    clean = dict(script)
-    clean["lines"] = []
-    for line in script.get("lines", []):
-        text, f = scrub_text(line["text"], extra)
-        who, g = scrub_text(line["who"], extra)
-        found += f + g
-        clean["lines"].append(dict(line, text=text, who=who))
-    clean["cast"] = [scrub_text(c, extra)[0] for c in script.get("cast", [])]
+    clean = _scrub_all(dict(script), extra, found)
     clean["label"] = LABEL
     total = {}
     for f in found:

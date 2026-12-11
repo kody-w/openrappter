@@ -4,6 +4,7 @@ pub mod call;
 pub mod needs;
 pub mod frame;
 pub mod ui_page;
+pub mod page_window;
 pub mod quiet;
 pub mod doors;
 pub mod creature;

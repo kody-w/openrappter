@@ -217,6 +217,12 @@ pub fn card(parts: &[Value], focus: bool) -> String {
 /// The shell with one page in it (a card that is only that page).
 pub fn shell(look: &Value, asked: &str, answer: &str, allowed: bool) -> String { card(&[page_part(look, asked, answer, allowed)], false) }
 
+/// The shell for a page in its own window: the page alone, filling the window (no "Bigger", no "Open in a window").
+pub fn window(mut part: Value) -> String {
+    part["window"] = json!(true);
+    card(&[part], false)
+}
+
 /// What makes two cards the same drawing (focus aside), so an unchanged card is never reloaded.
 /// What a page keeps (its localStorage) is not part of it: a page that saves is never reloaded for saving.
 pub fn card_key(parts: &[Value]) -> String {
@@ -255,6 +261,8 @@ pub enum Msg {
     Draft(String),
     /// Escape: close the card, as the native card does.
     Close,
+    /// The person pressed "Open in a window": the card's page in a window of its own (page_window.rs).
+    PopOut,
 }
 
 /// Read one message from the shell. Sizes are bounded; words are capped so a page cannot flood the mind.
@@ -283,6 +291,7 @@ pub fn parse(raw: &str) -> Option<Msg> {
         "type" => Some(Msg::Type { tag: v["tag"].as_i64().filter(|t| (0..100_000).contains(t))? as isize, text: s("text", 4000)? }),
         "draft" => Some(Msg::Draft(s("text", 4000).unwrap_or_default())),
         "close" => Some(Msg::Close),
+        "popout" => Some(Msg::PopOut),
         _ => None,
     }
 }

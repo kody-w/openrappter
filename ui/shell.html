@@ -37,6 +37,10 @@
   .field { width: 100%; box-sizing: border-box; border: 0; background: transparent; color: inherit; font: inherit; padding: 2px 0; outline: none; }
   .field.s13 { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  body.win { padding: 8px 10px; box-sizing: border-box; height: 100vh; }
+  body.win #out { display: flex; flex-direction: column; height: 100%; }
+  body.win .pagebox { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  body.win .page { flex: 1 1 auto; height: auto; min-height: 200px; }
   .asked { outline: 2px solid var(--accent); }
 </style></head>
 <body><main id="out" aria-live="polite"></main>
@@ -51,6 +55,7 @@
   var L = PAGE.look || {};
   var root = document.getElementById('out');
   var out = root;
+  if (PAGE.window) document.body.className = 'win';
   var frame = null, seq = 0, lastAsk = 0, pending = {};
 
   function send(m) { try { window.webkit.messageHandlers.rappter.postMessage(JSON.stringify(m)); } catch (e) {} }
@@ -224,7 +229,10 @@
     out.appendChild(frame);
     var bar = el('div', 'bar');
     var big = false;
-    bar.appendChild(button('Bigger', false, function () { big = !big; frame.style.height = big ? '560px' : '320px'; this.textContent = big ? 'Smaller' : 'Bigger'; size(); }));
+    if (!PAGE.window) {
+      bar.appendChild(button('Bigger', false, function () { big = !big; frame.style.height = big ? '560px' : '320px'; this.textContent = big ? 'Smaller' : 'Bigger'; size(); }));
+      bar.appendChild(button('Open in a window', false, function () { send({ t: 'popout' }); }));
+    }
     bar.appendChild(button('Show the file', false, function () { send({ t: 'reveal' }); }));
     out.appendChild(bar);
   }

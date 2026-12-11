@@ -30,13 +30,40 @@ pub fn cli(args: &[String]) -> Option<i32> {
     if let Some(code) = crate::record::cli(&home, args) { return Some(code); }
     if args.iter().any(|a| a == "--skills") {
         let all = crate::skills::list(&home);
-        if all.is_empty() { println!("No skills yet. Put one in {}, or run: openrappter --add <github link>", home.join("skills").display()); }
-        for a in &all {
-            println!("{:<10} {:<6} {}{}", a.kind.word(), if a.usable { "ready" } else { "no" }, a.name,
-                if a.note.is_empty() { String::new() } else { format!("  ({})", a.note) });
-        }
+        if all.is_empty() { println!("No skills yet. Add one: openrappter --add <file or GitHub link>"); return Some(0); }
+        let agents = crate::nightly::Nightly::load(&home).agents();
+        let place = |a: &crate::skills::Ability| -> String {
+            if !a.usable { return format!("refused ({})", a.note); }
+            match (a.kind, a.path.parent()) {
+                (crate::skills::Kind::Agent, Some(d)) if d == agents => "ready".into(),
+                (crate::skills::Kind::Agent, Some(d)) if d.parent() == Some(agents.as_path()) => format!("on a shelf ({})", d.file_name().unwrap_or_default().to_string_lossy()),
+                (crate::skills::Kind::Agent, _) => "waiting for my Brainstem".into(),
+                (crate::skills::Kind::RappSkill, _) => "checked skill".into(),
+                (crate::skills::Kind::Skill, _) => "instructions".into(),
+            }
+        };
+        let rows: Vec<(String, String)> = all.iter().map(|a| (place(a), a.name.clone())).collect();
+        let count = |w: &str| rows.iter().filter(|(p, _)| p.starts_with(w)).count();
+        println!("{} {}: {} ready, {} on a shelf (brought down when an ask needs them), {} from skills.", rows.len(), if rows.len() == 1 { "ability" } else { "abilities" }, count("ready"), count("on a shelf"), count("checked") + count("instructions"));
+        for (p, n) in &rows { println!("  {n:<28} {p}"); }
         for line in crate::skills::clashes(&all) { println!("{line}"); }
         return Some(0);
+    }
+    // A single-file cartridge (rapp-html/1): checked first; added only with a yes for these very bytes.
+    if let Some(from) = after(args, "--add").filter(|f| f.to_lowercase().split(['?', '#']).next().unwrap_or("").ends_with(".html")) {
+        let yes = after(args, "--yes").map(String::as_str);
+        let src = if from.starts_with("https://") {
+            let incoming = crate::skills::dir(&home).join(".incoming").join(format!("{}", crate::jobs::now() as u64));
+            match crate::skills::fetch(&incoming, from) { Ok((p, _)) => p, Err(e) => { eprintln!("{e}"); return Some(1); } }
+        } else { std::path::PathBuf::from(from) };
+        return Some(match crate::cartridge::add(&home, &src, from, yes) { Ok(lines) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 1 } });
+    }
+    if let Some(what) = after(args, "--share") {
+        let to = std::env::current_dir().unwrap_or_else(|_| home.clone());
+        return Some(match crate::cartridge::share(&home, what, &to) {
+            Ok(p) => { println!("Packed into one cartridge: {}\nAnyone can open it in a browser to read and check it; any AI can add it with a yes.", p.display()); 0 }
+            Err(e) => { eprintln!("{e}"); 1 }
+        });
     }
     if let Some(from) = after(args, "--add") {
         return Some(match crate::skills::add(&home, from) { Ok(lines) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 1 } });

@@ -269,11 +269,21 @@ pub fn stamp_for_tests() -> (String, String) { stamp() }
 /// Add one question and its answer to today's saved chat, in the same file and shape the Mac's saved chats use.
 /// One writer at a time, across threads and processes, through the shared lock beside the day's file. If the lock
 /// cannot be had, the talk waits in a side file and is added by the next writer: it is never written without the lock.
-pub fn save_turn(chats: &Path, session: Option<&str>, asked: &str, said: &str) {
+pub fn save_turn(chats: &Path, session: Option<&str>, asked: &str, said: &str) { save_turn_from(chats, session, asked, said, false) }
+
+/// True when this process was started by a check, not a person: a proof run or a judge (plumbing env only).
+pub fn sent_by_check() -> bool {
+    ["OPENRAPPTER_EVIDENCE", "OPENRAPPTER_JUDGE", "OPENRAPPTER_CHECK"].iter().any(|k| std::env::var(k).map(|v| !v.is_empty()).unwrap_or(false))
+}
+
+/// `save_turn`, and when `check` is true the ask is marked `"from": "check"` so the past-asks list can hide it.
+pub fn save_turn_from(chats: &Path, session: Option<&str>, asked: &str, said: &str, check: bool) {
     let (day, at) = stamp(); let _ = std::fs::create_dir_all(chats);
     let path = chats.join(format!("openrappter-{day}.json"));
     let waiting = path.with_extension("wait");
-    let pair = json!([{"role": "user", "content": asked, "timestamp": at}, {"role": "assistant", "content": said, "timestamp": at}]);
+    let mut user = json!({"role": "user", "content": asked, "timestamp": at});
+    if check { user["from"] = json!("check"); }
+    let pair = json!([user, {"role": "assistant", "content": said, "timestamp": at}]);
     let Ok(_held) = crate::file_lock::FileLock::take(&path.with_extension("lock"), Duration::from_secs(60)) else {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&waiting) { let _ = f.write_all(format!("{pair}\n").as_bytes()); }
@@ -391,6 +401,15 @@ impl Driver {
                                         };
                                         // A line the mind puts in quotes after reading the Record must be in the Record.
                                         let r = r.map(|mut reply| { if let Some(home) = dir.parent() { reply.text = crate::quotes::checked(home, &reply.text, asked_at); } reply });
+                                        // A page that came with the answer is checked and kept with it (ui_page.rs); a page
+                                        // with no words gets a few, so the answer always says something.
+                                        let r = r.map(|mut reply| {
+                                            if let (Some(page), Some(home)) = (reply.senses.get("ui").cloned(), dir.parent()) {
+                                                if reply.text.trim().is_empty() { reply.text = "Here it is.".into(); }
+                                                if crate::ui_page::remember(home, &reply.text, &page).is_none() { reply.senses.remove("ui"); }
+                                            }
+                                            reply
+                                        });
                                         // The saved talk keeps the person's own words, without the note to the mind about answer length.
                                         let asked = message.split("\n\nAnswer in under").next().unwrap_or(&message);
                                         if let Ok(reply) = &r { save_turn(&dir, reply.session_id.as_deref().or(session.as_deref()), asked, &reply.text); }

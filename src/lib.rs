@@ -1,6 +1,9 @@
 //! OpenRappter in Rust. Carried over from the Mac app piece by piece; each piece keeps the same files on disk
 //! (`~/.openrappter/...`) and passes the Mac app's own tests, rewritten here.
 pub mod needs;
+pub mod frame;
+pub mod ui_page;
+pub mod quiet;
 pub mod doors;
 pub mod creature;
 pub mod line;

@@ -39,6 +39,8 @@ struct KernelState {
     health_status: String,
     respond_to_health: bool,
     copilot: String,
+    /// A /chat body to answer with instead of the usual one.
+    reply: Mutex<Option<String>>,
 }
 
 /// A tiny fake mind on a loopback port: answers /health and /chat in the rapp-chat/1.0 shape.
@@ -52,7 +54,7 @@ impl FakeKernel {
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(KernelState {
             hungry: AtomicBool::new(false), last_body: Mutex::new(Value::Null), login: Mutex::new((false, 0)), complaints: Mutex::new(vec![]),
-            stopped: AtomicBool::new(false), health_status: health_status.into(), respond_to_health, copilot: copilot.into(),
+            stopped: AtomicBool::new(false), health_status: health_status.into(), respond_to_health, copilot: copilot.into(), reply: Mutex::new(None),
         });
         let s = state.clone();
         std::thread::spawn(move || for c in listener.incoming() {
@@ -106,6 +108,8 @@ fn serve(mut c: TcpStream, s: &KernelState) {
             // Exactly what grail 0.6.16 returns with no sign-in: HTTP 500 and this text.
             status = "500 Internal Server Error";
             body = r#"{"error":"Not authenticated. Visit /login in your browser to sign in with GitHub."}"#.into();
+        } else if let Some(r) = s.reply.lock().unwrap().clone() {
+            body = r;
         } else {
             body = r#"{"schema":"rapp-chat/1.0","status":"success","response":"Hello!\n\n|||VOICE||| Hi there.","content":"Hello!","session_id":"s-1","agent_logs":""}"#.into();
         }
@@ -145,6 +149,26 @@ fn health_and_chat_contract() {
     assert_eq!(k.last("message").as_deref(), Some("hello"));
     assert_eq!(k.last("user_input").as_deref(), Some("hello"));
     assert_eq!(k.last("session_id").as_deref(), Some("s-1"));
+    k.stop();
+}
+
+#[test]
+fn a_page_comes_through_chat_from_the_reply_or_from_an_agent() {
+    let k = FakeKernel::new();
+    let client = MindClient::with_timeout(&k.url(), Duration::from_secs(5));
+    // In the reply itself, beside the voice: the words stay the words.
+    *k.state.reply.lock().unwrap() = Some(serde_json::json!({"response": "A chart of your week.\n|||UI|||<!doctype html><html><p>chart</p></html>\n|||VOICE||| Here is your week.", "agent_logs": ""}).to_string());
+    let r = client.chat("chart my week", None, &[]).unwrap();
+    assert_eq!(r.text, "A chart of your week.");
+    assert_eq!(r.voice(), "Here is your week.");
+    assert_eq!(r.senses.get("ui").map(String::as_str), Some("<!doctype html><html><p>chart</p></html>"));
+    // From an agent's output: the model never wrote the page out.
+    *k.state.reply.lock().unwrap() = Some(serde_json::json!({"response": "Here is a timer.", "agent_logs": "[ShowPage] Shown to the person in the card: timer.\n|||UI|||<!doctype html><html><p>timer</p></html>\n[Other] done"}).to_string());
+    let r = client.chat("a timer", None, &[]).unwrap();
+    assert_eq!(r.senses.get("ui").map(String::as_str), Some("<!doctype html><html><p>timer</p></html>"));
+    // Words that only look like a mark are not a page.
+    *k.state.reply.lock().unwrap() = Some(serde_json::json!({"response": "No page.\n|||UI||| none today", "agent_logs": ""}).to_string());
+    assert!(client.chat("x", None, &[]).unwrap().senses.get("ui").is_none());
     k.stop();
 }
 
@@ -282,6 +306,7 @@ fn the_creatures_own_mind_is_given_the_shelf_agent_and_no_other_folder_is_touche
     assert!(openrappter::mind::carry_hands(&kernel));
     assert!(std::fs::read_to_string(agents.join("shelf_agent.py")).unwrap().contains("class ShelfAgent"));
     assert!(std::fs::read_to_string(agents.join("controller_shelf_agent.py")).unwrap().contains("class ControllerShelfAgent"));
+    assert!(std::fs::read_to_string(agents.join("show_page_agent.py")).unwrap().contains("class ShowPageAgent"));
     assert_eq!(std::fs::read_to_string(agents.join("other_agent.py")).unwrap(), "x");
     assert!(root.join("program").is_file(), "the creature notes where it is, for when the computer starts the mind");
     let _ = std::fs::remove_dir_all(&root);

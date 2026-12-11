@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<meta name="color-scheme" content="light dark">
+<title>OpenRappter page</title>
+<!-- The card's shell (src/ui_page.rs). Trusted: it ships inside the app and is the only thing that talks to the app.
+     The page it shows is not trusted: it runs in a sandboxed frame (allow-scripts only: its own opaque origin, no
+     popups, no forms, no top navigation) under the same content policy, and reaches the app only by asking here. -->
+<style>
+  :root { font: 13px -apple-system, "Segoe UI", sans-serif; color-scheme: light dark; --line: rgba(127,127,127,.3); --soft: rgba(127,127,127,.12); --accent: #0a84ff; }
+  html, body { margin: 0; padding: 0; background: transparent; }
+  body { padding: 0 0 4px; }
+  .badge { font-size: 11px; opacity: .7; margin: 0 0 6px; }
+  .page { display: block; width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 10px; background: Canvas; }
+  .bar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  button { font: inherit; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--soft); color: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .why { font-weight: 600; margin: 0 0 4px; }
+  .sites { margin: 6px 0; padding-left: 18px; }
+  .part { margin: 10px 0 4px; font-weight: 600; }
+  .file { font-size: 11px; opacity: .75; margin: 6px 0 2px; }
+  pre { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; background: var(--soft); border-radius: 8px; padding: 8px; margin: 0; font: 11px ui-monospace, Menlo, monospace; }
+  img, video { max-width: 100%; border-radius: 8px; }
+  .still { height: 200px; }
+  .note { font-size: 11px; opacity: .65; margin-top: 8px; }
+  /* The card's own parts, as the native card draws them: 12 points apart, full-width buttons. */
+  #out > * + * { margin-top: 12px; }
+  .l { margin: 0; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-user-select: text; user-select: text; }
+  .s11 { font-size: 11px; } .s12 { font-size: 12px; } .s13 { font-size: 13px; } .s14 { font-size: 14px; } .s15 { font-size: 15px; } .s17 { font-size: 17px; } .s18 { font-size: 18px; }
+  .b { font-weight: 700; } .secondary { opacity: .6; } .attention { color: #ff9f0a; }
+  .rule { border: 0; border-top: 1px solid var(--line); margin-left: 0; margin-right: 0; }
+  button.wide { display: block; width: 100%; min-height: 28px; border-radius: 6px; font-weight: 500; }
+  button.wide.primary { font-weight: 600; }
+  button:focus-visible, .field:focus-visible, .check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .check { display: flex; align-items: center; gap: 6px; }
+  .field { width: 100%; box-sizing: border-box; border: 0; background: transparent; color: inherit; font: inherit; padding: 2px 0; outline: none; }
+  .field.s13 { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  .asked { outline: 2px solid var(--accent); }
+</style></head>
+<body><main id="out" aria-live="polite"></main>
+<script type="application/json" id="data">/*__DATA__*/{}</script>
+<script>
+(function () {
+  'use strict';
+  var D = JSON.parse(document.getElementById('data').textContent);
+  // The card's parts, in order; at most one is a page (the answer's page, or a file the person asked to see).
+  var PARTS = D.parts || [];
+  var PAGE = PARTS.filter(function (p) { return p.kind === 'page'; })[0] || {};
+  var L = PAGE.look || {};
+  var root = document.getElementById('out');
+  var out = root;
+  var frame = null, seq = 0, lastAsk = 0, pending = {};
+
+  function send(m) { try { window.webkit.messageHandlers.rappter.postMessage(JSON.stringify(m)); } catch (e) {} }
+  window.addEventListener('error', function (e) { send({ t: 'error', message: String(e.message || 'error') }); });
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function bytes(b64) { var s = atob(b64 || ''), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+  function text(b64) { return new TextDecoder('utf-8').decode(bytes(b64)); }
+  function attr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  // The content's own height (the document's scroll height is never less than the view, so it could only grow).
+  function size() { send({ t: 'size', h: Math.ceil(document.body.getBoundingClientRect().height) + 4 }); }
+  function kb(n) { return n < 1024 ? n + ' bytes' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB'; }
+  function button(label, primary, act) { var b = el('button', primary ? 'primary' : '', label); b.type = 'button'; b.addEventListener('click', act); return b; }
+  function validName(n) { return typeof n === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(n); }
+
+  // ---- Talking to the app: every answer comes back through rappter.reply ----
+  window.rappter = {
+    reply: function (r) { var p = pending[r.id]; if (!p) return; delete pending[r.id]; p(r); },
+    ws: function (r) { var p = pending[r.id]; if (!p) return; delete pending[r.id]; p(r.result); }
+  };
+  // A page's own files (RAPP_Store SPEC 12): one folder per application, plain names, bounded; the app enforces it.
+  function workspace(op, m, done) {
+    var id = String(++seq); pending[id] = done;
+    send({ t: 'ws', id: id, op: op, name: String(m.name || ''), content: String(m.content == null ? '' : m.content), encoding: m.encoding === 'base64' ? 'base64' : 'utf-8' });
+  }
+  function chat(message, done) { var id = String(++seq); pending[id] = done; send({ t: 'chat', id: id, message: String(message) }); }
+  function tool(name, args, done) { var id = String(++seq); pending[id] = done; send({ t: 'tool', id: id, name: name, args: args && typeof args === 'object' ? args : {} }); }
+  // A page may ask for the person at most once every two seconds; the ask shows in the card like a typed one.
+  function ask(words) { var now = Date.now(); if (!words || now - lastAsk < 2000) return false; lastAsk = now; send({ t: 'ask', text: String(words) }); return true; }
+
+  // ---- The page: MCP Apps (JSON-RPC over postMessage) and rapp-cartridge/1.0 ----
+  function toPage(m) { if (frame && frame.contentWindow) frame.contentWindow.postMessage(m, '*'); }
+  function rpcResult(id, result) { toPage({ jsonrpc: '2.0', id: id, result: result }); }
+  function rpcError(id, code, message) { toPage({ jsonrpc: '2.0', id: id, error: { code: code, message: message } }); }
+  function wordsOf(p) {
+    var c = p && p.content; if (!c) return '';
+    if (typeof c === 'string') return c;
+    if (!Array.isArray(c)) c = [c];
+    return c.filter(function (x) { return x && x.type === 'text'; }).map(function (x) { return String(x.text || ''); }).join('\n');
+  }
+  var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  function onRpc(m) {
+    var p = m.params || {};
+    if (m.method && m.id !== undefined && m.id !== null) {
+      switch (m.method) {
+        case 'ui/initialize':
+          return rpcResult(m.id, { protocolVersion: p.protocolVersion || '2026-01-26', hostInfo: { name: 'OpenRappter', version: '1' },
+            hostCapabilities: { openLinks: {}, serverTools: {}, logging: {} },
+            hostContext: { theme: dark ? 'dark' : 'light', displayMode: 'inline', availableDisplayModes: ['inline'],
+              locale: navigator.language, platform: 'desktop', containerDimensions: { maxWidth: 360 } } });
+        case 'tools/call':
+          if (!validName(p.name)) return rpcError(m.id, -32602, 'unknown tool');
+          return tool(p.name, p.arguments, function (r) { rpcResult(m.id, { content: [{ type: 'text', text: r.text }], isError: !r.ok }); });
+        case 'ui/message':
+          return ask(wordsOf(p)) ? rpcResult(m.id, {}) : rpcError(m.id, -32000, 'not sent: one ask every two seconds, with words');
+        case 'ui/open-link':
+          send({ t: 'link', url: String(p.url || '') }); return rpcResult(m.id, {});
+        case 'ui/update-model-context': return rpcResult(m.id, {});
+        case 'ui/request-display-mode': return rpcResult(m.id, { mode: 'inline' });
+        case 'ping': return rpcResult(m.id, {});
+        default: return rpcError(m.id, -32601, 'not supported in OpenRappter');
+      }
+    }
+    if (m.method === 'ui/notifications/initialized') {
+      toPage({ jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: {} } });
+      toPage({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: PAGE.answer || '' }] } });
+    } else if (m.method === 'notifications/message') {
+      var lv = String(p.level || 'info');
+      if (lv === 'error' || lv === 'warning') send({ t: 'error', message: 'page ' + lv + ': ' + String(p.data == null ? '' : p.data).slice(0, 200) });
+    } else if (m.method === 'ui/notifications/size-changed') {
+      var h = Number(p.height) || 0; if (h > 0 && frame) { frame.style.height = Math.min(Math.max(h, 60), 1200) + 'px'; size(); }
+    }
+  }
+  function cartridge() {
+    return { type: 'rapp:cartridge', schema: 'rapp-cartridge/1.0',
+      rapp: { id: L.app_id || 'openrappter/page', name: L.app_name || L.title || 'page' },
+      context: { user: null, tether: { active: false, base: null }, data: { asked: PAGE.asked || '', answer: PAGE.answer || '' }, origin: { host: 'openrappter' } },
+      capabilities: { can_invoke_agent: true, can_proxy_fetch: false, can_post_chat: true, can_install_html: installable().length > 0 } };
+  }
+  function onRapp(m) {
+    var id = m.id, a = m.args || {};
+    switch (m.type) {
+      case 'rapp:hello': return toPage({ type: 'rapp:ready' });
+      case 'rapp:get_cartridge': return toPage(cartridge());
+      case 'rapp:invoke':
+        // "Ask host to add" (rapp-html/1 section 5) is a request, never consent: it only brings the person to the
+        // approval below, and the person decides there.
+        if (a.action === 'add' && a.schema === 'rapp-html/1') {
+          var box = document.getElementById('approve');
+          if (box) { box.scrollIntoView({ block: 'nearest' }); box.classList.add('asked'); }
+          return toPage({ type: 'rapp:invoke:result', id: id, error: 'needs_consent: the person decides in the card' });
+        }
+        var name = m.tool || a.agent || a.tool || '';
+        if (!validName(name)) return toPage({ type: 'rapp:invoke:result', id: id, error: 'not_allowed: name the agent' });
+        return tool(name, a, function (r) { toPage(r.ok ? { type: 'rapp:invoke:result', id: id, result: r.text } : { type: 'rapp:invoke:result', id: id, error: r.text }); });
+      case 'rapp:chat':
+        return chat(String(m.message || ''), function (r) { toPage(r.ok ? { type: 'rapp:chat:result', id: id, reply: r.text } : { type: 'rapp:chat:result', id: id, error: r.text }); });
+      case 'rapp:fetch':
+        return toPage({ type: 'rapp:fetch:result', id: id, status: 0, error: 'not_supported: a page declares the sites it uses' });
+      default:
+        var op = /^rapp:workspace:(list|read|write|delete)$/.exec(m.type);
+        if (op) return workspace(op[1], m, function (r) { var reply = { type: m.type + ':result', id: id }; for (var k in r) reply[k] = r[k]; toPage(reply); });
+        if (/^rapp:workspace:/.test(m.type)) toPage({ type: m.type + ':result', id: id, error: 'not_supported' });
+    }
+  }
+  // Only the page's own frame is heard: an opaque origin cannot be checked by name, so the window itself is.
+  window.addEventListener('message', function (ev) {
+    if (!frame || ev.source !== frame.contentWindow) return;
+    var m = ev.data; if (!m || typeof m !== 'object') return;
+    if (m.jsonrpc === '2.0') onRpc(m);
+    else if (typeof m.type === 'string' && m.type.indexOf('rapp:') === 0) onRapp(m);
+  });
+
+  // ---- Adding what a checked file carries (agent and skill parts only), on the person's own press ----
+  function installable() {
+    return (L.parts || []).filter(function (p) { return (p.kind === 'agent' || p.kind === 'skill') && !p.skipped; });
+  }
+  function approval() {
+    var parts = installable(); if (!parts.length) return;
+    var c = el('div', 'card'); c.id = 'approve';
+    c.appendChild(el('p', 'why', 'Add to my abilities?'));
+    var ul = el('ul', 'sites');
+    parts.forEach(function (p) { ul.appendChild(el('li', '', p.kind + ' \u201c' + p.name + '\u201d: ' + (p.files || []).map(function (f) { return f.path; }).join(', '))); });
+    c.appendChild(ul);
+    c.appendChild(el('p', 'note', 'Exactly these files, from exactly the bytes checked above. An egg, a card or a kind I do not know is kept aside and never run. ' + unsigned));
+    var said = el('p', 'note');
+    var bar = el('div', 'bar');
+    var b = button('Add to my abilities', true, function () { b.disabled = true; b.textContent = 'Adding\u2026'; send({ t: 'add' }); });
+    bar.appendChild(b); c.appendChild(bar); c.appendChild(said);
+    window.rappter.added = function (r) {
+      b.textContent = r.ok ? 'Added' : 'Not added';
+      said.textContent = (r.lines || []).join(' ');
+      size();
+    };
+    out.appendChild(c);
+  }
+
+  // ---- Drawing ----
+  // Also inside the page's sandbox: its script errors, and a page wider than the card, told as MCP Apps log messages.
+  var FIT = '<script>(function(){var last=0,n=0,wide=0;function log(l,d){parent.postMessage({jsonrpc:"2.0",method:"notifications/message",params:{level:l,data:String(d).slice(0,200)}},"*")}' +
+    'addEventListener("error",function(e){log("error",e.message||"error")});' +
+    'function tell(){var b=document.body;if(!b||n>20)return;var w=document.documentElement.scrollWidth;if(w>innerWidth+1&&!wide){wide=1;log("warning","wider than the card: "+w+" > "+innerWidth)}var h=0,k=b.children;' +
+    'for(var i=0;i<k.length;i++){var r=k[i].getBoundingClientRect();if(r.bottom>h)h=r.bottom}h=Math.ceil(h+(window.scrollY||0))+16;' +
+    'if(h<40||Math.abs(h-last)<2)return;last=h;n++;parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/size-changed",params:{height:h}},"*")}' +
+    'addEventListener("load",function(){tell();if(window.ResizeObserver)new ResizeObserver(tell).observe(document.body)});setTimeout(tell,300)})()<\/script>';
+  // localStorage for a page in its sandbox (an opaque origin has none): kept in the page's own files
+  // (localStorage.json, RAPP_Store SPEC 12) and given back when it opens again. sessionStorage lasts while it is open.
+  function storageShim() {
+    var saved = {}; try { saved = JSON.parse(PAGE.storage || '{}') || {}; } catch (e) {}
+    var init = JSON.stringify(saved).replace(/</g, '\\u003c');
+    return '<script>(function(){function mk(d,keep){var t=null;function save(){if(!keep)return;clearTimeout(t);t=setTimeout(function(){' +
+      'parent.postMessage({type:"rapp:workspace:write",id:"ls"+Date.now(),name:"localStorage.json",content:JSON.stringify(d)},"*")},300)}' +
+      'return{getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},' +
+      'setItem:function(k,v){d[String(k)]=String(v);save()},removeItem:function(k){delete d[String(k)];save()},' +
+      'clear:function(){for(var k in d)delete d[k];save()},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}' +
+      'try{Object.defineProperty(window,"localStorage",{value:mk(' + init + ',true),configurable:true})}catch(e){}' +
+      'try{Object.defineProperty(window,"sessionStorage",{value:mk({},false),configurable:true})}catch(e){}})()<\/script>';
+  }
+  // After the page's doctype when it has one, so the page keeps its standards mode.
+  function before(html, add) { var m = /^\s*<!doctype[^>]*>/i.exec(html); return m ? m[0] + add + html.slice(m[0].length) : add + html; }
+  var unsigned = 'Not signed: the fingerprint shows the file did not change, not who made it.';
+  function badge(words) { out.appendChild(el('p', 'badge', words)); }
+  function mount(html, label) {
+    frame = el('iframe', 'page');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('title', label || 'page');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    // The page's own copy of the policy, before its first byte (it also inherits the shell's).
+    // Before its first byte: the page's own copy of the policy (it also inherits the shell's), and a few lines that
+    // report its height the MCP Apps way, so a page that says nothing still fits. They run inside the page's sandbox.
+    frame.srcdoc = before(html, '<meta http-equiv="Content-Security-Policy" content="' + attr(D.csp) + '">' + FIT + storageShim());
+    out.appendChild(frame);
+    var bar = el('div', 'bar');
+    var big = false;
+    bar.appendChild(button('Bigger', false, function () { big = !big; frame.style.height = big ? '560px' : '320px'; this.textContent = big ? 'Smaller' : 'Bigger'; size(); }));
+    bar.appendChild(button('Show the file', false, function () { send({ t: 'reveal' }); }));
+    out.appendChild(bar);
+  }
+  function refused(why) {
+    var c = el('div', 'card');
+    c.appendChild(el('p', 'why', 'This file did not pass its check, so nothing from it is shown.'));
+    c.appendChild(el('p', '', String(why || 'It is not a page this host can read.')));
+    out.appendChild(c);
+  }
+  function showFile(f) {
+    out.appendChild(el('p', 'file', f.path + ' \u00b7 ' + (f.media_type || '') + ' \u00b7 ' + kb(f.size || 0)));
+    if (f.text != null && /\.html?$/.test(f.path)) {
+      // A carried page is shown still: an empty sandbox runs none of its scripts and gives it no way out.
+      var s = el('iframe', 'page still'); s.setAttribute('sandbox', ''); s.setAttribute('title', f.path);
+      s.srcdoc = before(f.text, '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">');
+      out.appendChild(s);
+    } else if (f.text != null) {
+      out.appendChild(el('pre', '', f.text.length > 6000 ? f.text.slice(0, 6000) + '\n\u2026' : f.text));
+    } else if (f.b64 && /^image\//.test(f.media_type)) {
+      var i = el('img'); i.alt = f.path; i.src = 'data:' + f.media_type + ';base64,' + f.b64; out.appendChild(i);
+    } else if (f.b64 && /^(audio|video)\//.test(f.media_type)) {
+      var v = el(/^audio/.test(f.media_type) ? 'audio' : 'video'); v.controls = true; v.src = 'data:' + f.media_type + ';base64,' + f.b64; out.appendChild(v);
+    }
+  }
+  function container() {
+    var parts = (L.parts || []).filter(function (p) { return p.kind !== 'orientation'; });
+    badge('rapp-html/1 \u00b7 ' + (L.title || '') + ' \u00b7 ' + parts.length + ' part' + (parts.length === 1 ? '' : 's') + ' \u00b7 checked');
+    approval();   // first, so the choice is seen before the long parts; every file it names is shown below
+    parts.forEach(function (p) {
+      out.appendChild(el('p', 'part', p.kind + ': ' + p.name));
+      if (p.skipped) { out.appendChild(el('p', 'note', 'A kind this host does not know: skipped, never opened.')); return; }
+      if (p.kind === 'agent' || p.kind === 'skill') out.appendChild(el('p', 'note', 'Shown only: it runs nowhere until you add it, and adding is your own press.'));
+      (p.files || []).forEach(showFile);
+    });
+    out.appendChild(el('p', 'note', unsigned));
+  }
+  function app() {
+    var net = L.network || [], peers = !!L.peers;
+    if ((L.undeclared || []).length) return refused('The page names sites it does not declare: ' + L.undeclared.join(', ') + '.');
+    badge('rapp-html/1 application \u00b7 ' + (L.app_name || L.title || '') + ' \u00b7 checked');
+    if ((net.length || peers) && !PAGE.allowed) {
+      var c = el('div', 'card');
+      c.appendChild(el('p', 'why', 'This page uses these sites:'));
+      var ul = el('ul', 'sites'); net.forEach(function (s) { ul.appendChild(el('li', '', s)); }); if (peers) ul.appendChild(el('li', '', 'other people\u2019s devices, directly'));
+      c.appendChild(ul);
+      c.appendChild(el('p', 'note', unsigned + ' Allowing gives it exactly these sites; anything else stays closed.'));
+      var bar = el('div', 'bar');
+      bar.appendChild(button('Allow these sites', true, function () { send({ t: 'allow' }); }));
+      var box = out;   // the page's own box: the click comes later, when out is the whole card again
+      bar.appendChild(button('Run without them', false, function () { out = box; out.textContent = ''; badge('rapp-html/1 application \u00b7 running with no internet'); mount(text(L.page_b64), L.app_name); out = root; size(); }));
+      c.appendChild(bar);
+      out.appendChild(c);
+      return;
+    }
+    mount(text(L.page_b64), L.app_name || L.title);
+    out.appendChild(el('p', 'note', (net.length ? 'Allowed: ' + net.join(', ') + '. ' : 'Runs with no internet. ') + unsigned));
+    approval();
+  }
+  function drawPage(into) {
+    out = into;
+    if (L.form === 'plain') { badge('A page \u00b7 runs with no internet'); mount(text(L.page_b64), 'page'); }
+    else if (L.form === 'app') app();
+    else if (L.form === 'container') container();
+    else refused(L.why);
+    out = root;
+  }
+
+  // ---- The card: every part the native card has, drawn here (the native one stays as the fallback) ----
+  var firstField = null;
+  function press(tag) { send({ t: 'press', tag: tag }); }
+  PARTS.forEach(function (p) {
+    var e;
+    switch (p.kind) {
+      case 'label':
+        e = el('p', 'l s' + Math.round(p.size || 13) + (p.bold ? ' b' : '') + (p.tone ? ' ' + p.tone : ''), p.text || '');
+        if (p.lines) e.style.webkitLineClamp = String(p.lines);
+        break;
+      case 'rule': e = el('hr', 'rule'); break;
+      case 'button':
+        e = el('button', 'wide' + (p.primary ? ' primary' : ''), p.text || ''); e.type = 'button';
+        e.addEventListener('click', function () { press(p.tag); });
+        break;
+      case 'check':
+        e = el('label', 'check'); var c = el('input'); c.type = 'checkbox'; c.checked = !!p.on;
+        c.addEventListener('change', function () { press(p.tag); });
+        e.appendChild(c); e.appendChild(document.createTextNode(' ' + (p.text || '')));
+        break;
+      case 'input':
+        e = el('input', 'field s' + Math.round(p.size || 13)); e.type = 'text';
+        e.placeholder = p.placeholder || ''; e.value = p.value || ''; e.disabled = p.enabled === false;
+        e.setAttribute('aria-label', p.placeholder || 'Type here');
+        e.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); var w = e.value.trim(); if (w) { send({ t: 'type', tag: p.tag, text: w }); if (p.clears) e.value = ''; } }
+        });
+        e.addEventListener('input', function () { if (p.draft) send({ t: 'draft', text: e.value }); });
+        if (!firstField && !e.disabled) firstField = e;
+        break;
+      case 'page': e = el('div', 'pagebox'); drawPage(e); break;
+      default: return;
+    }
+    root.appendChild(e);
+  });
+  // Escape closes the card, as it does on the native one.
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { ev.preventDefault(); send({ t: 'close' }); } });
+  // The typing field takes the keyboard only when the person opened the card themselves.
+  window.rappter.focusInput = function () { if (firstField) firstField.focus(); };
+  if (D.focus) window.rappter.focusInput();
+  if (window.ResizeObserver) new ResizeObserver(size).observe(document.body);
+  size();
+})();
+</script>
+</body></html>

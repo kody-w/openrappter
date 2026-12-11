@@ -1,0 +1,734 @@
+{
+ "generated": {
+  "big.html": {
+   "expect": {
+    "address": "720c78a944af92ddaead6ca57aaef545144049c9f08ac42f8c242b5ff45351c1",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "abcf87bd37f873da6dc31a9bd585eb5c10881780cf8d42b3d75118d592e099cb",
+        "path": "SKILL.md"
+       },
+       {
+        "hash": "ae07775671ce6bb03d87dfb5d8abf610e8e5417df8d0f8b1e8d6fa6f29b4e850",
+        "path": "assets/noise.bin"
+       }
+      ],
+      "kind": "skill",
+      "name": "Big",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Big"
+   },
+   "octets": 7033724,
+   "sha256": "1cb42c194ddeffd3cc4e7f4dd9db8469da0e1653b54afa76d2542e6c30a1f092"
+  }
+ },
+ "in_place": {
+  "body-in-script.html": {
+   "before_octets": 463,
+   "before_sha256": "f3f9c9318794b2aa36dbc55feef01c17de1c6d4669a9e334820a0fa450125809",
+   "expect": {
+    "address": "8528aa0e68db08b5e52c7d767b57ca2f24345020304a05f0aefe6d71d0a9a890",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "ed3d38447c7d0830feebb3ab0b4446e2508312bf64442c49d2b0c6607c894bc8",
+        "path": "body_in_script/manifest.json"
+       },
+       {
+        "hash": "3d1cd4b7289dd5d88c04d229850ad846f15a6d68d53ac454c890d40fbbbd8065",
+        "path": "page.json"
+       }
+      ],
+      "found": [],
+      "in_place": true,
+      "kind": "application",
+      "name": "Page maker",
+      "network": [],
+      "page": "b20dad533de5e9904427f9d582e010fe7e632d02c4c2e1128c6e8b05d4de812c",
+      "peers": true,
+      "skipped": false,
+      "undeclared": [],
+      "unused": []
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Page maker"
+   },
+   "octets": 6838,
+   "sha256": "c7db5b969cf5a6085f93b4f4539189a8a5d8011a9b46b270e01279bb1c24b958"
+  },
+  "named-only.html": {
+   "before_octets": 814,
+   "before_sha256": "9422ebe5fc65ea9321510507c97bc957e5cd71b587eaaa6097b5bcd08634f555",
+   "expect": {
+    "address": "cae1bee82e88e5e730e4ac71c74aa6ccb0aa12ee21e5feff9099fd916011320d",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "6ce357fc3773fb23516c8d655e0447164aec0a807e5f59e4448725f41992521c",
+        "path": "named_only/manifest.json"
+       },
+       {
+        "hash": "9f7064bf56aa58dafbb0b69fe249925adae563ebe405cce6bbc68debbecc3726",
+        "path": "page.json"
+       }
+      ],
+      "found": [
+       "tiles.example.org",
+       "your-api.example.com"
+      ],
+      "in_place": true,
+      "kind": "application",
+      "name": "Map pin",
+      "network": [
+       "tiles.example.org"
+      ],
+      "page": "da7473559fa54870e105ad75498cc72079f14fa39758f7e11931f5bfdf8e1f6e",
+      "peers": false,
+      "skipped": false,
+      "undeclared": [],
+      "unused": [
+       "your-api.example.com"
+      ]
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Map pin"
+   },
+   "octets": 7207,
+   "sha256": "6bfef8b8ce2b1b4d9a3aacc3edb92b6f1418d105cff378ead4b619e19620840c"
+  },
+  "no-body-end.html": {
+   "before_octets": 155,
+   "before_sha256": "6a8eac5dc8e462c2708114cbaebf2ac43a3c94569ab3bbda62e5529cf8443faa",
+   "expect": {
+    "address": "3028263f0409b8a107a479dc5cb23b2ed7402ef89e4441da6bc3cd1fe5cbc53a",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "1ed1d505e291b0f282a03bee37e69d5ff043682d799ff80c27714a7959de31c3",
+        "path": "no_body_end/manifest.json"
+       },
+       {
+        "hash": "6e450a8b403b6338902a0abf9f4175ab3470ce3b85d222603cc4ad32bcf2784e",
+        "path": "page.json"
+       }
+      ],
+      "found": [],
+      "in_place": true,
+      "kind": "application",
+      "name": "No end tag",
+      "network": [],
+      "page": "7ea1e0d3142a8fe484b6bc661c6c23684e19dffc2d675d1cc0d498272b43c9ae",
+      "peers": false,
+      "skipped": false,
+      "undeclared": [],
+      "unused": []
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "No end tag"
+   },
+   "octets": 6507,
+   "sha256": "3abbba8d124301e49b904b9981754ddd8b20ef115c38cceadd96e3c574449935"
+  },
+  "outside.html": {
+   "before_octets": 910,
+   "before_sha256": "d709fd611cd59edf4beffb6c3fb88e8347c694f6435c6969d9721f459486455c",
+   "expect": {
+    "address": "daa7f9b4b2d5d5240c83ad4c56de2fe32bde32ca7dba934fed23a2b2a1be1ee8",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "b72325665753033bc659fbdd0ffd7c83e2545d2e21df090d5ae56d6f8cec44a3",
+        "path": "outside/manifest.json"
+       },
+       {
+        "hash": "51c7513bc4b7cef71fe2eca60ec393135f08279c8046f61784c3a41779d2e36b",
+        "path": "page.json"
+       }
+      ],
+      "found": [
+       "api.example.org",
+       "cdn.example.org",
+       "docs.example.com",
+       "fonts.example.net",
+       "live.example.org:8443"
+      ],
+      "in_place": true,
+      "kind": "application",
+      "name": "Sky Notes — shared",
+      "network": [
+       "api.example.org",
+       "cdn.example.org",
+       "fonts.example.net",
+       "live.example.org:8443"
+      ],
+      "page": "54fa632f3fc9f8461a7d162c08a68a8306c2c08548e29984f6d55361092358c7",
+      "peers": false,
+      "skipped": false,
+      "undeclared": [],
+      "unused": [
+       "docs.example.com"
+      ]
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Sky Notes — shared"
+   },
+   "octets": 7582,
+   "sha256": "f8c4b7251b908b975354170679c80b5b38ee81e34fea6f836f0e47670e898545"
+  },
+  "plain.html": {
+   "before_octets": 640,
+   "before_sha256": "572eef12303fa052f07ff624778854012c0dc9d428b27f89902069dbbb4b5c2d",
+   "expect": {
+    "address": "08d128325e2ab4273d1388946a257dbc230d4fb579e0763fadddac7e27e05e5b",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "99f216ec6ebce4f68c68f375d37e50b85d9053f70db94bec1dd73286159c53c7",
+        "path": "page.json"
+       },
+       {
+        "hash": "c7507c799f1348cf3b19459383f1f99be1e40982d20e59b04a1e84e18103829a",
+        "path": "plain/manifest.json"
+       }
+      ],
+      "found": [],
+      "in_place": true,
+      "kind": "application",
+      "name": "Tally",
+      "network": [],
+      "page": "3692477c60335a9e2e7414c601ac393a786727984043c80e5ae6ef3e07c62f6f",
+      "peers": false,
+      "skipped": false,
+      "undeclared": [],
+      "unused": []
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Tally"
+   },
+   "octets": 7072,
+   "sha256": "0bd418b085754b6bb13c681cb8415212d3b87da87b97cee971730fb5133519ff"
+  }
+ },
+ "pages": {
+  "app-packed.html": {
+   "expect": {
+    "address": "d068aec1046cb3ee4819dce8bc72b558751ca9029dce983e474471c90fe48e92",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "b72325665753033bc659fbdd0ffd7c83e2545d2e21df090d5ae56d6f8cec44a3",
+        "path": "outside/manifest.json"
+       },
+       {
+        "hash": "54fa632f3fc9f8461a7d162c08a68a8306c2c08548e29984f6d55361092358c7",
+        "path": "outside/ui/index.html"
+       },
+       {
+        "hash": "51c7513bc4b7cef71fe2eca60ec393135f08279c8046f61784c3a41779d2e36b",
+        "path": "page.json"
+       }
+      ],
+      "found": [
+       "api.example.org",
+       "cdn.example.org",
+       "docs.example.com",
+       "fonts.example.net",
+       "live.example.org:8443"
+      ],
+      "in_place": false,
+      "kind": "application",
+      "name": "Sky Notes — shared",
+      "network": [
+       "api.example.org",
+       "cdn.example.org",
+       "fonts.example.net",
+       "live.example.org:8443"
+      ],
+      "page": "54fa632f3fc9f8461a7d162c08a68a8306c2c08548e29984f6d55361092358c7",
+      "peers": false,
+      "skipped": false,
+      "undeclared": [],
+      "unused": [
+       "docs.example.com"
+      ]
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Sky Notes — shared"
+   },
+   "octets": 45305,
+   "sha256": "9e7f001b1e8164e0045621bcfb808194cd65a3c12c9b51b1dd44dc3408d85934"
+  },
+  "hello-v1.html": {
+   "expect": {
+    "address": "2e1d7bd018f340bb3cb97930ce072598b688f642464ab8ff0377ec3f0876416f",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "f58f3dc925c8c3fed4d7ee38fa7ed9349d213b71da3c43d4238ead4771803501",
+        "path": "hello_agent.py"
+       }
+      ],
+      "kind": "agent",
+      "name": "Hello",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Hello"
+   },
+   "octets": 43518,
+   "sha256": "321dbf19a5f403ec18539b95a11a13dd151aaf2258e4b752b22df1a09f75433d"
+  },
+  "hello-v2.html": {
+   "expect": {
+    "address": "1c184c1a51dbeec1f257c87f92a6d3de7997458a35c5e53a6a0da57926132763",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "188cc8f8f3f7217d12857ad97e2e73fcea236a848c7c284eab9279cf17af107c",
+        "path": "hello_agent.py"
+       }
+      ],
+      "kind": "agent",
+      "name": "Hello",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "ab7f9504a17fb03eafd2942bc5a53e18b78b9d06d3b3c85dbe2400c43a3bbb77",
+        "path": "replaces.json"
+       }
+      ],
+      "kind": "replaces",
+      "name": "The version before this one",
+      "points_to": {
+       "address": "2e1d7bd018f340bb3cb97930ce072598b688f642464ab8ff0377ec3f0876416f",
+       "location": "hello-v1.html"
+      },
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Hello"
+   },
+   "octets": 43950,
+   "sha256": "7ea9eeba3aaeb51fb1e374dc62d83b183e43b08a92c0b9dbe158e4e7e90bbd0b"
+  },
+  "rar-easy-mode.html": {
+   "expect": {
+    "address": "664a50d44736758bec9f2f4f24ebd2c65f1e6b4a7af7a87f8bd312e6ee82bed9",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "91273f763accca3e61c99799ac43fc26dbe3c086b23730669e42355a6c52d0a1",
+        "path": "SKILL.md"
+       },
+       {
+        "hash": "44a2acb1fa199ebe8f20ab54f8a17df95d1d542371691894b91c42e8e9a292b3",
+        "path": "rar_easy_mode_agent.py"
+       }
+      ],
+      "kind": "skill",
+      "name": "RAR Easy Mode",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "RAR Easy Mode"
+   },
+   "octets": 58463,
+   "sha256": "29d78864a606f8b38142bdfc8a8711d529a7cfee807ef22562d4f5b421b3cbb1"
+  },
+  "shelf-links-hello.html": {
+   "expect": {
+    "address": "bb4a0c27c0156b73284c380b040aa55662aebd175b3c2559beb0c78e73ebb651",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "188cc8f8f3f7217d12857ad97e2e73fcea236a848c7c284eab9279cf17af107c",
+        "path": "hello_agent.py"
+       }
+      ],
+      "kind": "agent",
+      "name": "Hello",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "c2f1dd8e752a77ea22041b1b3837d067e8e6ed2bc58a5e5a5d6764fba4cfba53",
+        "path": "link.json"
+       }
+      ],
+      "kind": "link",
+      "name": "Hello, as its own container",
+      "points_to": {
+       "address": "1c184c1a51dbeec1f257c87f92a6d3de7997458a35c5e53a6a0da57926132763",
+       "location": "hello-v2.html"
+      },
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "A shelf"
+   },
+   "octets": 43948,
+   "sha256": "3ef0a92995a0cf882ea0d472792222fd006024301d63d3a2d6af86196426cfa6"
+  },
+  "tidy.html": {
+   "expect": {
+    "address": "2f46305bc8bf091c19d05537483898a8b04be57ef2bcd05138e8b8b0759f3203",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "egg_address": "7deefc3fcf726d19d6efa75683f4658cc7c4223251d5a6398e065a5d332eb6d3",
+      "files": [
+       {
+        "hash": "98eb47e74a391fa292fa9a8ba1bb63fdb4c29e6f1a51598d5fd8a54af9afbdc0",
+        "path": "tidy.egg"
+       }
+      ],
+      "kind": "egg",
+      "name": "Tidy (egg)",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "ee1d29b913164b275ac1fd4c1411b5dc1fbfea3ac73d78b75a2ae7d679c8bc16",
+        "path": "tidy_agent.py"
+       }
+      ],
+      "kind": "agent",
+      "name": "Tidy",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "5ccde564e72858f0160489359d25a359036656df05e83944a9f0ef5aece066d4",
+        "path": "tidy.agentcard"
+       }
+      ],
+      "kind": "card",
+      "name": "Tidy (card)",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "Tidy"
+   },
+   "octets": 154252,
+   "sha256": "c5e0a931b0f76f5fae0b4d45255ecc9f9980dc59be8ed3f4115e013796eb81a3"
+  },
+  "unknown-kind.html": {
+   "expect": {
+    "address": "600d00049aae6a1d55d4ee7eb69d399c677f72c91eedc3d96e0a00e54b0f258f",
+    "orientation": {
+     "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+     "is_reference_text": true
+    },
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "91273f763accca3e61c99799ac43fc26dbe3c086b23730669e42355a6c52d0a1",
+        "path": "SKILL.md"
+       },
+       {
+        "hash": "44a2acb1fa199ebe8f20ab54f8a17df95d1d542371691894b91c42e8e9a292b3",
+        "path": "rar_easy_mode_agent.py"
+       }
+      ],
+      "kind": "skill",
+      "name": "RAR Easy Mode",
+      "skipped": false
+     },
+     {
+      "files": [
+       {
+        "hash": "f8517a00b493818b4dd471b9b922efba5e364a88e14f66df11fea847907ec5a4",
+        "path": "orientation.txt"
+       }
+      ],
+      "kind": "orientation",
+      "name": "For an AI reading this file",
+      "skipped": false
+     },
+     {
+      "files": [],
+      "kind": "hologram",
+      "name": "From the future",
+      "skipped": true
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "RAR Easy Mode"
+   },
+   "octets": 58671,
+   "sha256": "2e1b9e6f0ac91416d42244beb51d42db838ec25f709f8e9f78a1e3e6f4b3e3af"
+  }
+ },
+ "record_only": {
+  "graphify.html": {
+   "expect": {
+    "parts": [
+     {
+      "files": [
+       {
+        "hash": "6a0cce2edc745b667dcd347c9b93b7c11bb08f6ae7c230582a9034a69f4042b5",
+        "path": ".graphify_version"
+       },
+       {
+        "hash": "4737b46d00b8460974935a966f934e5d527800ce1fad65029e2cd106bd91d8ba",
+        "path": "SKILL.md"
+       },
+       {
+        "hash": "f6b93e130066f375a36a718e228ddcf1bdc51637760241ed5231aa0dbf1e063b",
+        "path": "references/add-watch.md"
+       },
+       {
+        "hash": "fae47e5ead62da2ca1afbe34d803ab5276b347768092dda8813a6ba9fff4cc65",
+        "path": "references/exports.md"
+       },
+       {
+        "hash": "56012988503fa781cf1e200c20033db709b99b74707f0982538e13e246b1959b",
+        "path": "references/extraction-spec.md"
+       },
+       {
+        "hash": "6a4d7b2d6fb835213e4aa2c531d1b784a52b2bffaaf1c2a8ac28cac18bed5a01",
+        "path": "references/github-and-merge.md"
+       },
+       {
+        "hash": "9037452230f51041ab36d235bd11504a2edcb9ad84fc21ad4c257846ecdd2027",
+        "path": "references/hooks.md"
+       },
+       {
+        "hash": "b530bda98384bc1a4684d263563566c579f2515ebd7ca835e50f1aaf60ecacc9",
+        "path": "references/query.md"
+       },
+       {
+        "hash": "fa3bd838e5bad1a42f7922157cb88770a37638b66fe23d9aa8ab5c9077c11464",
+        "path": "references/transcribe.md"
+       },
+       {
+        "hash": "a40cdf04d928bbe264a3d951aebbb60315f8a2790549b36812764dad0f2284fd",
+        "path": "references/update.md"
+       }
+      ],
+      "kind": "skill",
+      "name": "graphify",
+      "skipped": false
+     }
+    ],
+    "schema": "rapp-html/1",
+    "title": "graphify"
+   },
+   "octets": 127852,
+   "sha256": "6e9412ec663b51b745621e75a6b603ec82b06c37ece848cba876401c569f0d1d"
+  }
+ },
+ "schema": "rapp-html/1-vectors",
+ "status": "staging"
+}

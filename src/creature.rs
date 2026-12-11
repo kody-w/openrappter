@@ -28,7 +28,8 @@ impl MindHealth {
 
 /// One answer from the mind.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct MindReply { pub text: String, pub senses: BTreeMap<String, String>, pub session_id: Option<String>, pub raw: String }
+/// `agent_logs`: what the mind's agents said while answering (which agents ran), kept with the saved chat.
+pub struct MindReply { pub text: String, pub senses: BTreeMap<String, String>, pub session_id: Option<String>, pub raw: String, pub agent_logs: String }
 impl MindReply {
     pub fn voice(&self) -> &str { self.senses.get("voice").map(String::as_str).unwrap_or("") }
 }

@@ -194,13 +194,13 @@ impl MindLink for Brainstems {
         // Layers, if any are on, may add to the words, change the reply, or answer while the mind is not signed in.
         let home = crate::needs::home().join(".openrappter");
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
-        let still = |signed_in: bool| { let t = crate::still::answer_as(&home, message, clock_words(), signed_in); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }) };
+        let still = |signed_in: bool| { let t = crate::still::answer_as(&home, message, clock_words(), signed_in); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t, agent_logs: String::new() }) };
         if let Some(h) = self.helper() {
             let abilities = crate::jobs::agents_on_offer(&home);
             let asked = crate::helper_mind::answer(&abilities, history, message,
                 &|p| crate::helper_mind::ask(&h, p, Duration::from_secs(180)), &|f, a| crate::jobs::run_agent_file(f, a));
             return match asked {
-                Ok(t) => Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: session.map(String::from), raw: t }),
+                Ok(t) => Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: session.map(String::from), raw: t, agent_logs: String::new() }),
                 Err(_) => still(true),
             };
         }
@@ -269,7 +269,7 @@ pub fn stamp_for_tests() -> (String, String) { stamp() }
 /// Add one question and its answer to today's saved chat, in the same file and shape the Mac's saved chats use.
 /// One writer at a time, across threads and processes, through the shared lock beside the day's file. If the lock
 /// cannot be had, the talk waits in a side file and is added by the next writer: it is never written without the lock.
-pub fn save_turn(chats: &Path, session: Option<&str>, asked: &str, said: &str) { save_turn_from(chats, session, asked, said, false) }
+pub fn save_turn(chats: &Path, session: Option<&str>, asked: &str, said: &str) { save_turn_from(chats, session, asked, said, false, "") }
 
 /// True when this process was started by a check, not a person: a proof run or a judge (plumbing env only).
 pub fn sent_by_check() -> bool {
@@ -277,13 +277,16 @@ pub fn sent_by_check() -> bool {
 }
 
 /// `save_turn`, and when `check` is true the ask is marked `"from": "check"` so the past-asks list can hide it.
-pub fn save_turn_from(chats: &Path, session: Option<&str>, asked: &str, said: &str, check: bool) {
+/// `logs` are the mind's `agent_logs` for this answer: the record of which agents ran (Grail's Import shows them).
+pub fn save_turn_from(chats: &Path, session: Option<&str>, asked: &str, said: &str, check: bool, logs: &str) {
     let (day, at) = stamp(); let _ = std::fs::create_dir_all(chats);
     let path = chats.join(format!("openrappter-{day}.json"));
     let waiting = path.with_extension("wait");
     let mut user = json!({"role": "user", "content": asked, "timestamp": at});
     if check { user["from"] = json!("check"); }
-    let pair = json!([user, {"role": "assistant", "content": said, "timestamp": at}]);
+    let mut answer = json!({"role": "assistant", "content": said, "timestamp": at});
+    if !logs.trim().is_empty() { answer["agent_logs"] = json!(logs); }
+    let pair = json!([user, answer]);
     let Ok(_held) = crate::file_lock::FileLock::take(&path.with_extension("lock"), Duration::from_secs(60)) else {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&waiting) { let _ = f.write_all(format!("{pair}\n").as_bytes()); }
@@ -396,7 +399,7 @@ impl Driver {
                                         // Naming it and "remember that ..." are done here; every other ask carries its name and the owner's facts.
                                         let turn = match dir.parent() { Some(home) => crate::companion::before_ask(home, &message), None => crate::companion::Turn::Mind(message.clone()) };
                                         let r = match turn {
-                                            crate::companion::Turn::Local(said) => Ok(MindReply { text: said.clone(), senses: BTreeMap::from([("voice".to_string(), said.clone())]), session_id: session.clone(), raw: said }),
+                                            crate::companion::Turn::Local(said) => Ok(MindReply { text: said.clone(), senses: BTreeMap::from([("voice".to_string(), said.clone())]), session_id: session.clone(), raw: said, agent_logs: String::new() }),
                                             crate::companion::Turn::Mind(m) => l.chat(&m, session.as_deref(), &history),
                                         };
                                         // A line the mind puts in quotes after reading the Record must be in the Record.
@@ -412,7 +415,7 @@ impl Driver {
                                         });
                                         // The saved talk keeps the person's own words, without the note to the mind about answer length.
                                         let asked = message.split("\n\nAnswer in under").next().unwrap_or(&message);
-                                        if let Ok(reply) = &r { save_turn(&dir, reply.session_id.as_deref().or(session.as_deref()), asked, &reply.text); }
+                                        if let Ok(reply) = &r { save_turn_from(&dir, reply.session_id.as_deref().or(session.as_deref()), asked, &reply.text, false, &reply.agent_logs); }
                                         let _ = b.send(CreatureEvent::Replied(id, r));
                                     });
                                 }
@@ -603,7 +606,7 @@ pub fn perch_origin(screen: (f64, f64, f64, f64), notch: Option<(f64, f64)>, bar
 /// An answer with no model at all (still.rs), for when no Brainstem can be reached.
 pub fn offline_reply(message: &str, signed_in: bool) -> MindReply {
     let t = crate::still::answer_as(&crate::needs::home().join(".openrappter"), message, clock_words(), signed_in);
-    MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }
+    MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t, agent_logs: String::new() }
 }
 
 /// The local time and date in plain words, from this device's clock.

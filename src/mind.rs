@@ -187,7 +187,7 @@ impl MindClient {
             Some(page) => { senses.insert("ui".into(), page); }
             None => { senses.remove("ui"); }
         }
-        Ok(MindReply { text: words, senses, session_id: text(&obj, "session_id").or_else(|| text(&obj, "sessionId")), raw: response })
+        Ok(MindReply { text: words, senses, session_id: text(&obj, "session_id").or_else(|| text(&obj, "sessionId")), raw: response, agent_logs: text(&obj, "agent_logs").unwrap_or_default() })
     }
 }
 

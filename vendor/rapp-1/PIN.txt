@@ -1,0 +1,3 @@
+kody-w/rapp-1 at f11b56d487507cd2317ca1a1804f2d175113e4ff
+rapp_html.py and rapp.py, unchanged: the reference reader and packer for rapp-html/1 (protocols/rapp-html/1/SPEC.md).
+tests/fixtures/rapp-html/tidy.html and unknown-kind.html are its vectors, unchanged.

@@ -52,6 +52,22 @@ pub fn cli(args: &[String]) -> Option<i32> {
         for line in crate::skills::clashes(&all) { println!("{line}"); }
         return Some(0);
     }
+    // A single-file cartridge (rapp-html/1): checked first; added only with a yes for these very bytes.
+    if let Some(from) = after(args, "--add").filter(|f| f.to_lowercase().split(['?', '#']).next().unwrap_or("").ends_with(".html")) {
+        let yes = after(args, "--yes").map(String::as_str);
+        let src = if from.starts_with("https://") {
+            let incoming = crate::skills::dir(&home).join(".incoming").join(format!("{}", crate::jobs::now() as u64));
+            match crate::skills::fetch(&incoming, from) { Ok((p, _)) => p, Err(e) => { eprintln!("{e}"); return Some(1); } }
+        } else { std::path::PathBuf::from(from) };
+        return Some(match crate::cartridge::add(&home, &src, from, yes) { Ok(lines) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 1 } });
+    }
+    if let Some(what) = after(args, "--share") {
+        let to = std::env::current_dir().unwrap_or_else(|_| home.clone());
+        return Some(match crate::cartridge::share(&home, what, &to) {
+            Ok(p) => { println!("Packed into one cartridge: {}\nAnyone can open it in a browser to read and check it; any AI can add it with a yes.", p.display()); 0 }
+            Err(e) => { eprintln!("{e}"); 1 }
+        });
+    }
     if let Some(from) = after(args, "--add") {
         return Some(match crate::skills::add(&home, from) { Ok(lines) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 1 } });
     }

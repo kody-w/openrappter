@@ -118,10 +118,23 @@ pub fn kept(home: &Path) -> Vec<String> {
     v
 }
 
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> { copy_within(from, to, &mut 0, u64::MAX) }
+
+/// Copy a skill folder: real files and folders only (a link inside is never followed, so nothing outside the skill
+/// comes along), and no more than `limit` bytes in all.
+fn copy_within(from: &Path, to: &Path, used: &mut u64, limit: u64) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)? { let e = e?; let (p, t) = (e.path(), to.join(e.file_name()));
-        if p.is_dir() { copy_dir(&p, &t)?; } else if p.is_file() { std::fs::copy(&p, &t)?; } }
+    for e in std::fs::read_dir(from)? {
+        let e = e?; let (p, t) = (e.path(), to.join(e.file_name()));
+        let kind = e.file_type()?;
+        if kind.is_symlink() { continue; }
+        if kind.is_dir() { copy_within(&p, &t, used, limit)?; }
+        else if kind.is_file() {
+            *used += e.metadata()?.len();
+            if *used > limit { return Err(std::io::Error::other("it is over 5 MB")); }
+            std::fs::copy(&p, &t)?;
+        }
+    }
     Ok(())
 }
 
@@ -208,7 +221,58 @@ pub fn take_back(home: &Path, user_home: &Path, which: &str) -> usize {
     n
 }
 
-/// `--add <library link>`, `--give <name|all>`, `--take-back <name|all>`, `--shelf`. None when it is not for the shelf.
+/// The other way round from `give`: take in the skills the person's other AI tools have, so the creature can use
+/// them too (each becomes one ability: see shelves::stock). Never one this shelf gave out (it carries the mark),
+/// never one that tells a tool to take over, never one whose name is already kept; nothing in the tool's folder is
+/// changed. Where each came from is kept beside it. Returns the plain lines to show.
+pub fn take_in(home: &Path, user_home: &Path) -> Vec<String> {
+    let skills = crate::skills::dir(home);
+    let _ = std::fs::create_dir_all(&skills);
+    let mut places: Vec<(String, PathBuf)> = tools(user_home);
+    for p in old_places(user_home) { if p.is_dir() { places.push((p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().trim_start_matches('.').to_string()).unwrap_or_default(), p)); } }
+    let (mut lines, mut n, mut had) = (vec![], 0, 0);
+    for (label, folder) in places {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.join("SKILL.md").is_file()).collect();
+        entries.sort();
+        for e in entries {
+            let name = e.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if name.starts_with('.') || e.join(MARK).exists() { continue; }
+            let text = std::fs::read_to_string(e.join("SKILL.md")).unwrap_or_default();
+            if let Some(why) = takes_over(&text) { lines.push(format!("Left out {name} from {label}: {why}.")); continue; }
+            let to = skills.join(&name);
+            if to.exists() {
+                let from = std::fs::read_to_string(skills.join(format!("{name}.source.json"))).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["path"].as_str().map(String::from));
+                if from.as_deref() == Some(e.display().to_string().as_str()) { had += 1; }
+                else { lines.push(format!("Kept the {name} I already have; {label} has its own {name} too.")); }
+                continue;
+            }
+            // Copied whole or not at all: into a hidden folder first (nothing reads those), then put in place.
+            let tmp = skills.join(format!(".taking-{name}"));
+            let _ = std::fs::remove_dir_all(&tmp);
+            match copy_within(&e, &tmp, &mut 0, crate::skills::MAX_BYTES).and_then(|_| std::fs::rename(&tmp, &to)) {
+                Ok(()) => {
+                    let _ = std::fs::write(skills.join(format!("{name}.source.json")), serde_json::to_vec_pretty(&json!({"from": label, "path": e.display().to_string(), "taken": crate::jobs::now()})).unwrap_or_default());
+                    lines.push(format!("Took in {name} from {label}."));
+                    n += 1;
+                }
+                Err(why) => { let _ = std::fs::remove_dir_all(&tmp); lines.push(format!("Couldn't take in {name} from {label}: {why}.")); }
+            }
+        }
+    }
+    if n > 0 {
+        let agents = crate::shelves::agents_dir(home);
+        if agents.is_dir() { crate::shelves::stock(home, &agents); }
+        let _ = crate::record::log_in(home, &crate::record::Event::new("you", "skills", &format!("Took in {n} skill(s) from my other AI tools")));
+        lines.push(format!("{n} skill{} from your other AI tools can be used here now.", if n == 1 { "" } else { "s" }));
+    } else if had > 0 {
+        lines.push(format!("I already have all {had} of your other AI tools' skills."));
+    } else if lines.is_empty() {
+        lines.push("Your other AI tools have no skills of their own for me to take in.".into());
+    }
+    lines
+}
+
+/// `--add <library link>`, `--give <name|all>`, `--take-back <name|all>`, `--take-in`, `--shelf`. None when it is not for the shelf.
 pub fn cli(home: &Path, user_home: &Path, args: &[String]) -> Option<i32> {
     let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).filter(|v| !v.starts_with("--"));
     if let Some((owner, repo)) = after("--add").and_then(|u| parse_library(u)) {
@@ -226,6 +290,7 @@ pub fn cli(home: &Path, user_home: &Path, args: &[String]) -> Option<i32> {
     if let Some(which) = after("--give") {
         return Some(match give(home, user_home, which) { Ok((_, lines)) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 2 } });
     }
+    if args.iter().any(|a| a == "--take-in") { for l in take_in(home, user_home) { println!("{l}"); } return Some(0); }
     if let Some(which) = after("--take-back") { println!("{} taken back.", take_back(home, user_home, which)); return Some(0); }
     if args.iter().any(|a| a == "--shelf") {
         let k = kept(home);

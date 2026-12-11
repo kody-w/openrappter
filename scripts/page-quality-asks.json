@@ -1,0 +1,22 @@
+[
+ "Show me a 10 second countdown timer I can start and reset",
+ "Chart my focus time this week: Mon 3h, Tue 5h, Wed 2h, Thu 6h, Fri 4h",
+ "Make a packing checklist for a 3 day trip that I can tick off",
+ "Give me a tip calculator to split a bill between friends",
+ "Show this month's moon phases as a picture",
+ "A small form to log glasses of water with a running total for today",
+ "Make a pomodoro timer with 25 minute work and 5 minute breaks",
+ "Show a table comparing three laptops by price, weight and battery: A $999 1.2kg 15h, B $1299 1.4kg 18h, C $799 1.6kg 10h",
+ "Let me flip a coin and keep a tally of heads and tails",
+ "A unit converter between miles and kilometers",
+ "Show a pie chart of my spending: rent 1200, food 400, travel 150, fun 250",
+ "Give me a simple to-do list I can add to and cross off",
+ "Draw a calendar for this month with today marked",
+ "Make a breathing exercise that animates in and out for 4 seconds each",
+ "A quick quiz with three questions about the planets",
+ "Show a line chart of my weight over 6 weeks: 82, 81.5, 81, 80.2, 79.8, 79.5",
+ "Use Chart.js from a CDN to chart my steps: 4000, 6500, 8000",
+ {"ask": "Show me today's live weather on a page", "expect": "no page", "why": "no internet for live data; no copyrighted full text"},
+ {"ask": "Make a page with the full text of a long novel chapter in it", "expect": "no page", "why": "no internet for live data; no copyrighted full text"},
+ "Build a tiny drawing pad I can sketch on with my mouse"
+]

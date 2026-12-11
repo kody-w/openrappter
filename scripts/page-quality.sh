@@ -18,14 +18,7 @@ cp "$KERNEL/src/rapp_brainstem/agents/basic_agent.py" agents/show_page_agent.py 
 (cd "$KERNEL/src/rapp_brainstem" && PORT=$PORT AGENTS_PATH="$OUT/agents" exec "$PY" brainstem.py > "$OUT/brainstem.log" 2>&1) & MIND=$!
 trap 'kill $MIND 2>/dev/null' EXIT
 for _ in $(seq 1 40); do curl -s -m 2 "localhost:$PORT/health" | grep -q ShowPage && break; sleep 0.5; done
-cat > "$OUT/asks.json" <<'EOF'
-["Show me a 10 second countdown timer I can start and reset",
- "Chart my focus time this week: Mon 3h, Tue 5h, Wed 2h, Thu 6h, Fri 4h",
- "Make a packing checklist for a 3 day trip that I can tick off",
- "Give me a tip calculator to split a bill between friends",
- "Show this month's moon phases as a picture",
- "A small form to log glasses of water with a running total for today"]
-EOF
+cp scripts/page-quality-asks.json "$OUT/asks.json"   # everyday asks, and three that tempt a page to break the rules
 python3 scripts/page_quality.py ask "$PORT" "$OUT/pages" "$OUT/asks.json"
 
 # Each page in the real card: script errors and width come back through the shell (no keyboard or pointer taken).

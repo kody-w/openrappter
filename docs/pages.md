@@ -102,4 +102,6 @@ typing in the card's box. No run takes the keyboard or pointer, and each picture
 with only ShowPage, six everyday asks go through `/chat`, and each page is checked (made a page, self-contained, under
 60 KB, light and dark) and then shown in the real card for script errors and width. It scored 34/36 at first (a
 checklist that used localStorage, a timer with one look only), and 36/36 once localStorage worked in the card and
-ShowPage's guide named the two lines that follow light and dark.
+ShowPage's guide named the two lines that follow light and dark. Widened to 20 asks (three of them tempt a page to break the
+rules: a library from a CDN, live weather, a copyrighted chapter), it scores 120/120: the CDN chart is drawn without the
+CDN and says so, and live weather and the chapter are declined in words rather than faked.

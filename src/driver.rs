@@ -169,8 +169,17 @@ impl Brainstems {
         found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone()))
     }
 }
+impl Brainstems {
+    /// A signed-in helper the person chose as the mind (helper_mind.rs), when it is here.
+    fn helper(&self) -> Option<crate::helper_mind::Helper> {
+        let kind = self.choice.as_deref().and_then(crate::helper_mind::chosen)?;
+        crate::helper_mind::ready(kind)
+    }
+}
 impl MindLink for Brainstems {
     fn find(&self) -> Result<MindHealth, CreatureFailure> {
+        // A helper as the mind needs no Brainstem: it is ready as long as it is here and signed in.
+        if let Some(h) = self.helper() { return Ok(MindHealth::new("ok", "helper", h.kind.label(), 0)); }
         if let Some(h) = self.look() { return Ok(h); }
         let Some(start) = &self.start else { return Err(CreatureFailure::Unavailable) };
         start();
@@ -182,6 +191,15 @@ impl MindLink for Brainstems {
         let home = crate::needs::home().join(".openrappter");
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
         let still = |signed_in: bool| { let t = crate::still::answer_as(&home, message, clock_words(), signed_in); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }) };
+        if let Some(h) = self.helper() {
+            let abilities = crate::jobs::agents_on_offer(&home);
+            let asked = crate::helper_mind::answer(&abilities, history, message,
+                &|p| crate::helper_mind::ask(&h, p, Duration::from_secs(180)), &|f, a| crate::jobs::run_agent_file(f, a));
+            return match asked {
+                Ok(t) => Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: session.map(String::from), raw: t }),
+                Err(_) => still(true),
+            };
+        }
         let Some(mut a) = self.address_for_ask() else { return still(true) };
         let words = crate::layers::before_ask(&home, message);
         // Ability shelves: the abilities this ask needs come down from their shelves first (shelves.rs).

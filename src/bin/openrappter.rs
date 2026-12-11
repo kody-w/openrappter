@@ -300,6 +300,8 @@ fn say() -> bool {
     let Some(words) = args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1)) else { return false };
     use openrappter::driver::{save_turn, Brainstems, MindLink};
     let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
+    // The mind the person chose (another Brainstem, or a helper like Copilot CLI) answers here too.
+    if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { minds.choice = Some(openrappter::needs::home().join(".openrappter")); }
     let home = openrappter::needs::home().join(".openrappter");
     // None answering: start the creature's own from the kernel the app carries, as the Mac face does. Only when it has
     // a Copilot sign-in: a mind with no sign-in cannot think, and starting one fetched and left a kernel running.

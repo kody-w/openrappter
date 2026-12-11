@@ -249,7 +249,8 @@ pub fn first_offer(home: &Path, reply: &str) -> Option<String> {
     if mark.exists() { return None; }
     if reply.contains("github.com/login/device") || reply.to_lowercase().contains("copilot sign-in") { let _ = std::fs::write(&mark, "1"); return None; }
     let _ = std::fs::create_dir_all(home); let _ = std::fs::write(&mark, "1");
-    let signed = [home.join("kernel/src/rapp_brainstem/.copilot_token"), crate::needs::home().join(".brainstem/src/rapp_brainstem/.copilot_token")].iter().any(|p| p.is_file());
+    // A helper as the mind (Copilot CLI, Claude Code) is signed in already: never ask for a second sign-in.
+    let signed = crate::helper_mind::chosen(home).is_some() || [home.join("kernel/src/rapp_brainstem/.copilot_token"), crate::needs::home().join(".brainstem/src/rapp_brainstem/.copilot_token")].iter().any(|p| p.is_file());
     let first_win = "Try one thing now: say what fills my disk, and I show you the biggest folders.";
     Some(if signed { first_win.into() } else { format!("For full help, sign in with your GitHub Copilot: say sign me in. Until then I still tell the time, keep notes and look after this computer. {first_win}") })
 }
@@ -282,6 +283,7 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
     if l.contains("uninstall") { return Some(uninstall(home, false)); }
     // The estate: the other Brainstems on this computer, each offered again on a card (estate.rs).
     if crate::estate::is_find_ask(asked) { return Some(crate::estate::answer(home)); }
+    if crate::estate::is_own_ask(asked) { return crate::estate::apply(home, "estate:own:"); }
     if crate::feed::is_feed_ask(asked) { return Some(crate::feed::answer(home)); }
     // Ability shelves: how many it has, and one step back.
     if l.contains("abilities") && !l.contains("undo") {
@@ -365,6 +367,8 @@ pub fn cloud_model(home: &Path) -> bool {
 }
 
 pub fn model_connected(home: &Path) -> bool {
+    // A helper the person chose as the mind thinks with its own model.
+    if let Some(k) = crate::helper_mind::chosen(home) { if crate::helper_mind::ready(k).is_some() { return true; } }
     for f in std::fs::read_dir(home.join("accounts")).into_iter().flatten().flatten().flat_map(|t| std::fs::read_dir(t.path()).into_iter().flatten().flatten()) {
         let Some(a) = std::fs::read_to_string(f.path().join("account.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
         let tripped = a["tripped_until"].as_str().map(|u| u > today().as_str()).unwrap_or(false) || a["used_up"].as_bool() == Some(true);

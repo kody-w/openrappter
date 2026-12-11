@@ -1,0 +1,49 @@
+name: install-judge
+# Judge v3: the real install on a fresh machine. Builds the .dmg (scripts/build-mac-app.sh) and the Windows zip the
+# way a release does, installs them on runners that have never seen OpenRappter, and runs the first five minutes
+# against the installed program: first launch with no Brainstem, a real GitHub sign-in code, Feed me, --add,
+# --skills, --take-in, a private report, --cli, and a kernel restart that must clean setup leftovers.
+# Steps that need a person (approving the sign-in on GitHub) are reported as skipped, never as passed.
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule: [{ cron: "17 7 * * *" }]
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: build the app and the .dmg
+        run: |
+          cargo build --release
+          V=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -1)
+          BIN=target/release/openrappter VERSION="$V" OUT=dist bash scripts/build-mac-app.sh
+          ls -la dist
+      - name: judge v3 (installs into /Applications on this fresh runner)
+        run: bash scripts/v3/judge-mac.sh dist/OpenRappter-*.dmg
+      - if: always()
+        run: '[ -f v3-mac.json ] && python3 scripts/v3/summary.py v3-mac.json >> "$GITHUB_STEP_SUMMARY" || true'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: v3-mac, path: v3-mac.json, if-no-files-found: ignore }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: build the zip the way a release does
+        shell: bash
+        run: |
+          cargo build --release
+          mkdir -p pack/kernel && cp target/release/openrappter.exe pack/ && cp kernel/kernel.json kernel/run.sh kernel/run-with-system-python.sh kernel/run.ps1 pack/kernel/
+          (cd pack && 7z a ../openrappter-windows-x64.zip openrappter.exe kernel >/dev/null)
+      - name: judge v3 (unpacks and runs on this clean runner)
+        shell: pwsh
+        run: ./scripts/v3/judge-windows.ps1 -Zip openrappter-windows-x64.zip
+      - if: always()
+        shell: bash
+        run: '[ -f v3-windows.json ] && python scripts/v3/summary.py v3-windows.json >> "$GITHUB_STEP_SUMMARY" || true'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: v3-windows, path: v3-windows.json, if-no-files-found: ignore }

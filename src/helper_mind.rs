@@ -62,15 +62,17 @@ pub fn probe(kind: Kind) -> Option<Helper> {
 /// Every helper here that is signed in and can be the mind.
 pub fn found() -> Vec<Helper> { [Kind::Copilot, Kind::Claude].into_iter().filter_map(probe).collect() }
 
-/// The chosen helper, checked at most once a minute (so each ask does not start a sign-in check).
+/// The chosen helper. Where its program is, is looked up every time (cheap, and it may have moved); whether that
+/// program is signed in is checked at most once a minute (so each ask does not start a sign-in check).
 pub fn ready(kind: Kind) -> Option<Helper> {
     use std::sync::Mutex;
-    static SEEN: Mutex<Option<(Kind, std::time::Instant, Option<Helper>)>> = Mutex::new(None);
+    static SEEN: Mutex<Option<(PathBuf, std::time::Instant, bool)>> = Mutex::new(None);
+    let program = program(kind)?;
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((k, at, h)) = seen.as_ref() { if *k == kind && at.elapsed() < Duration::from_secs(60) { return h.clone(); } }
-    let h = probe(kind);
-    *seen = Some((kind, std::time::Instant::now(), h.clone()));
-    h
+    if let Some((p, at, ok)) = seen.as_ref() { if *p == program && at.elapsed() < Duration::from_secs(60) { return ok.then(|| Helper { kind, program }); } }
+    let ok = probe(kind).map(|h| h.program == program).unwrap_or(false);
+    *seen = Some((program.clone(), std::time::Instant::now(), ok));
+    ok.then_some(Helper { kind, program })
 }
 
 /// The helper the person chose as the mind (`settings.json` "mind": "helper:<kind>"), if it is here.

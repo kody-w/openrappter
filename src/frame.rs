@@ -66,6 +66,10 @@ pub const BRIDGE: &str = r#"(function(){
     else if (d.type === 'rapp:cartridge') setTimeout(function(){
       var keys = Array.prototype.map.call(document.querySelectorAll('[data-item]'), function(e){ return e.getAttribute('data-item'); });
       send({type: 'rapp:frame:shown', items: keys});
+      // The bottom of what the page shows (not the body, which may fill the view and so never shrink).
+      var h = 0, all = document.body ? document.body.querySelectorAll('*') : [];
+      for (var i = 0; i < all.length; i++) { var r = all[i].getBoundingClientRect(); if (r.height > 0 && r.bottom > h) h = r.bottom; }
+      if (h > 0) send({type: 'rapp:frame:size', h: Math.ceil(h + (window.scrollY || 0)) + 12});
     }, 50);
   });
 })();"#;
@@ -92,7 +96,7 @@ pub fn result(id: &str, ok: bool) -> Value {
 pub fn post_script(msg: &Value) -> String { format!("window.postMessage({msg}, '*');") }
 
 #[derive(Debug, PartialEq)]
-pub enum Msg { Error(String), GetCartridge, Invoke { id: String, action: String, args: Value }, Refused { id: String }, Shown(Vec<String>) }
+pub enum Msg { Error(String), GetCartridge, Invoke { id: String, action: String, args: Value }, Refused { id: String }, Shown(Vec<String>), Size(f64) }
 
 /// Read one message from a page. Invokes whose action is not on `allowed` come back Refused; anything else unknown is None.
 pub fn parse(raw: &str, allowed: &[&str]) -> Option<Msg> {
@@ -107,6 +111,7 @@ pub fn parse(raw: &str, allowed: &[&str]) -> Option<Msg> {
             }
         }
         "rapp:frame:error" => Some(Msg::Error(v["message"].as_str().unwrap_or("").to_string())),
+        "rapp:frame:size" => v["h"].as_f64().filter(|h| h.is_finite()).map(|h| Msg::Size(h.clamp(60.0, 4000.0))),
         "rapp:frame:shown" => Some(Msg::Shown(v["items"].as_array()?.iter().filter_map(|x| x.as_str().map(String::from)).collect())),
         _ => None,
     }
@@ -162,6 +167,7 @@ mod tests {
         assert_eq!(parse(r#"{"type":"rapp:get_cartridge"}"#, &[]), Some(Msg::GetCartridge));
         assert_eq!(parse(r#"{"type":"rapp:frame:error","message":"x is not defined"}"#, &[]), Some(Msg::Error("x is not defined".into())));
         assert_eq!(parse(r#"{"type":"rapp:frame:shown","items":["3","1"]}"#, &[]), Some(Msg::Shown(s(&["3", "1"]))));
+        assert_eq!(parse(r#"{"type":"rapp:frame:size","h":99999}"#, &[]), Some(Msg::Size(4000.0)));
     }
 
     #[test]

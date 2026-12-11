@@ -218,6 +218,10 @@ pub enum Msg {
     Allow,
     /// Keep the page: show it in the Finder.
     Reveal,
+    /// A page's own files: list, read, write or delete one (bounded; see `workspace`).
+    Workspace { id: String, op: String, msg: Value },
+    /// The person pressed "Add to my abilities" in the shell (trusted UI, after the check): add exactly these bytes.
+    Add,
     /// A script error in the shell or the page.
     Error(String),
 }
@@ -237,6 +241,12 @@ pub fn parse(raw: &str) -> Option<Msg> {
         "link" => s("url", 2000).map(Msg::Link),
         "allow" => Some(Msg::Allow),
         "reveal" => Some(Msg::Reveal),
+        "add" => Some(Msg::Add),
+        "ws" => {
+            let op = s("op", 16).filter(|o| matches!(o.as_str(), "list" | "read" | "write" | "delete"))?;
+            let msg = json!({"name": v["name"].as_str().unwrap_or(""), "content": v["content"].as_str().unwrap_or(""), "encoding": v["encoding"].as_str().unwrap_or("utf-8")});
+            Some(Msg::Workspace { id: s("id", 64)?, op, msg })
+        }
         "error" => Some(Msg::Error(s("message", 300).unwrap_or_default())),
         _ => None,
     }
@@ -246,6 +256,102 @@ pub fn parse(raw: &str) -> Option<Msg> {
 pub fn tool_words(name: &str, args: &Value) -> Option<String> {
     let ok = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     ok.then(|| format!("Use the {name} tool with {}", if args.is_object() { args.to_string() } else { "{}".into() }))
+}
+
+/// What a checked file would add: its agent and skill parts (kind, name, files). Nothing else is ever added.
+pub fn installable(look: &Value) -> Vec<(String, String, Vec<String>)> {
+    if !matches!(look["form"].as_str(), Some("container" | "app")) { return vec![]; }
+    look["parts"].as_array().into_iter().flatten()
+        .filter(|p| matches!(p["kind"].as_str(), Some("agent" | "skill")) && p["skipped"] != json!(true))
+        .map(|p| (p["kind"].as_str().unwrap_or("").to_string(), p["name"].as_str().unwrap_or("").to_string(),
+            p["files"].as_array().into_iter().flatten().filter_map(|f| f["path"].as_str().map(String::from)).collect()))
+        .collect()
+}
+
+/// Script that tells the shell what adding did.
+pub fn added_script(ok: bool, lines: &[String]) -> String {
+    format!("window.rappter && window.rappter.added && window.rappter.added({});", json!({"ok": ok, "lines": lines}))
+}
+
+// ---- A page's own files (RAPP_Store SPEC section 12, through the shell only) ----
+
+/// At most this many files, this many bytes in one file, and this many in all, per page.
+pub const WS_FILES: usize = 200;
+pub const WS_FILE_MAX: usize = 1024 * 1024;
+pub const WS_TOTAL_MAX: u64 = 5 * 1024 * 1024;
+
+/// Whose files these are: an application by its id, any other page by its fingerprint.
+pub fn workspace_key(look: &Value, sha: &str) -> Option<String> {
+    let id = look["app_id"].as_str().filter(|i| !i.is_empty() && i.len() <= 64 && i.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'));
+    id.map(|i| format!("app-{i}")).or_else(|| is_sha(sha).then(|| format!("page-{sha}")))
+}
+pub fn workspace_dir(home: &Path, key: &str) -> PathBuf { home.join("ui").join("workspace").join(key) }
+
+/// A file name a page may use: plain, one level, no hidden files.
+fn ws_name_ok(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 100 && !n.starts_with('.') && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
+}
+
+fn b64_encode(b: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 { s.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }); }
+    }
+    s
+}
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = vec![]; let (mut acc, mut n) = (0u32, 0);
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace()) {
+        if c == b'=' { break; }
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, _ => return None } as u32;
+        acc = acc << 6 | v; n += 6;
+        if n >= 8 { n -= 8; out.push((acc >> n) as u8); }
+    }
+    Some(out)
+}
+
+/// One workspace message from a page, answered in the shape of SPEC 12.3. `op` is list, read, write or delete.
+pub fn workspace(home: &Path, key: &str, op: &str, m: &Value) -> Value {
+    let dir = workspace_dir(home, key);
+    let name = m["name"].as_str().unwrap_or("");
+    let files = || -> Vec<(String, u64, u64)> {
+        std::fs::read_dir(&dir).map(|d| d.filter_map(Result::ok).filter(|e| e.path().is_file()).filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string(); let md = e.metadata().ok()?;
+            let t = md.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+            ws_name_ok(&n).then_some((n, md.len(), t))
+        }).collect()).unwrap_or_default()
+    };
+    let err = |e: &str| json!({"error": e});
+    match op {
+        "list" => json!({"files": files().into_iter().map(|(n, s, t)| json!({"name": n, "size": s, "mtime": t})).collect::<Vec<_>>()}),
+        "read" if ws_name_ok(name) => match std::fs::read(dir.join(name)) {
+            Ok(b) => match String::from_utf8(b) { Ok(t) => json!({"content": t, "encoding": "utf-8"}), Err(e) => json!({"content": b64_encode(e.as_bytes()), "encoding": "base64"}) },
+            Err(_) => err("not_found"),
+        },
+        "write" if ws_name_ok(name) => {
+            let content = m["content"].as_str().unwrap_or("");
+            let Some(bytes) = (if m["encoding"] == "base64" { b64_decode(content) } else { Some(content.as_bytes().to_vec()) }) else { return err("bad_encoding") };
+            if bytes.len() > WS_FILE_MAX { return err("too_big"); }
+            let now = files();
+            let others: u64 = now.iter().filter(|f| f.0 != name).map(|f| f.1).sum();
+            if others + bytes.len() as u64 > WS_TOTAL_MAX { return err("workspace_full"); }
+            if !now.iter().any(|f| f.0 == name) && now.len() >= WS_FILES { return err("too_many_files"); }
+            if std::fs::create_dir_all(&dir).is_err() { return err("cannot_write"); }
+            let tmp = dir.join(format!(".{name}.part"));
+            if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, dir.join(name))).is_err() { return err("cannot_write"); }
+            json!({"ok": true})
+        }
+        "delete" if ws_name_ok(name) => if std::fs::remove_file(dir.join(name)).is_ok() { json!({"ok": true}) } else { err("not_found") },
+        "read" | "write" | "delete" => err("bad_name"),
+        _ => err("not_supported"),
+    }
+}
+
+/// Script that hands a workspace answer back to the shell.
+pub fn workspace_script(id: &str, result: &Value) -> String {
+    format!("window.rappter && window.rappter.ws && window.rappter.ws({});", json!({"id": id, "result": result}))
 }
 
 /// Script that hands one answer back to the shell.
@@ -349,9 +455,30 @@ mod tests {
         assert_eq!(parse(r#"{"t":"ask","text":"  "}"#), None);
         assert_eq!(parse(r#"{"t":"chat","id":"7","message":"hi"}"#), Some(Msg::Chat { id: "7".into(), message: "hi".into() }));
         assert_eq!(parse(r#"{"t":"install","files":["x"]}"#), None);
+        assert_eq!(parse(r#"{"t":"add","files":["evil"]}"#), Some(Msg::Add), "the add names nothing: the app adds the bytes it checked");
         assert_eq!(parse("not json"), None);
         assert_eq!(tool_words("Weather", &json!({"city": "Paris"})), Some(r#"Use the Weather tool with {"city":"Paris"}"#.into()));
         assert_eq!(tool_words("x; rm -rf", &json!({})), None);
+    }
+
+    #[test]
+    fn a_page_keeps_its_own_files_inside_its_own_folder_and_within_bounds() {
+        let h = std::env::temp_dir().join(format!("ui-page-ws-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
+        let key = workspace_key(&json!({"app_id": "notes"}), "").unwrap();
+        assert_eq!(key, "app-notes");
+        assert_eq!(workspace_key(&json!({"app_id": "../x"}), &"a".repeat(64)), Some(format!("page-{}", "a".repeat(64))));
+        assert_eq!(workspace(&h, &key, "write", &json!({"name": "list.json", "content": "[1,2]"})), json!({"ok": true}));
+        assert_eq!(workspace(&h, &key, "read", &json!({"name": "list.json"})), json!({"content": "[1,2]", "encoding": "utf-8"}));
+        assert_eq!(workspace(&h, &key, "write", &json!({"name": "p.bin", "content": "AAEC/w==", "encoding": "base64"})), json!({"ok": true}));
+        assert_eq!(workspace(&h, &key, "read", &json!({"name": "p.bin"})), json!({"content": "AAEC/w==", "encoding": "base64"}));
+        assert_eq!(workspace(&h, &key, "list", &json!({}))["files"].as_array().unwrap().len(), 2);
+        for bad in ["../../secret", "a/b", ".hidden", ""] { assert_eq!(workspace(&h, &key, "write", &json!({"name": bad, "content": "x"})), json!({"error": "bad_name"})); }
+        assert!(!h.join("secret").exists());
+        assert_eq!(workspace(&h, &key, "write", &json!({"name": "big", "content": "x".repeat(WS_FILE_MAX + 1)})), json!({"error": "too_big"}));
+        assert_eq!(workspace(&h, &key, "delete", &json!({"name": "list.json"})), json!({"ok": true}));
+        assert_eq!(workspace(&h, &key, "read", &json!({"name": "list.json"})), json!({"error": "not_found"}));
+        assert_eq!(parse(r#"{"t":"ws","id":"1","op":"rm -rf","name":"x"}"#), None);
+        let _ = std::fs::remove_dir_all(&h);
     }
 
     #[test]

@@ -18,8 +18,10 @@ python3 scripts/proof_pages_mind.py "$PORT" "$OUT/report.json" & MIND=$!
 trap 'kill $MIND 2>/dev/null' EXIT
 sleep 1
 
-shot() {   # $1 log, $2 picture: the last "panel at" the run printed
+shot() {   # $1 log, $2 picture: the last "panel at" the run printed, only while the card says it is showing
   local r; r=$(grep '^panel at' "$1" | tail -1 | sed 's/panel at //')
+  # Never a picture of whatever else is on the screen: no card showing, no picture.
+  grep 'panel shown:' "$1" | tail -1 | grep -q 'panel shown: true' || { echo "no picture: the card was not showing"; return; }
   [ -n "$r" ] && screencapture -x -R"$r" "$2" && echo "picture: $2"
 }
 
@@ -32,6 +34,7 @@ APP=$!; for _ in $(seq 1 60); do grep -q '^page: height' "$OUT/1.log" && break; 
 sleep 4; shot "$OUT/1.log" "$OUT/1-answer-page.png"; wait $APP
 grep -E '^(typed|answered|page:|asked by a page)' "$OUT/1.log" | grep -v 'page: height'
 echo "-- what the page reported:"; python3 -c "import json;d=json.load(open('$OUT/report.json'));[print(('ok ' if v['ok'] else 'NO ')+k+': '+v['t']) for k,v in d['results'].items()];print('blocked:',d['blocked'])" 2>/dev/null || echo "NO report"
+if ls "$HOME/.openrappter/ui/workspace/"*/notes.txt >/dev/null 2>&1 && ! find "$HOME" -name escape.txt | grep -q .; then echo "ok: the page's file is in its own folder, and nothing got out"; else echo "NO: workspace"; fi
 if grep -q 'SNEAK' "$OUT/1.log" "$OUT/chat.log"; then echo "NO: a message straight from the page reached the app"; else echo "ok: the page's own message to the app was dropped"; fi
 
 echo "== 1b. the same page again from Earlier asks"
@@ -53,4 +56,18 @@ for n in 2 3 4; do
   APP=$!; for _ in $(seq 1 40); do grep -q '^page: height' "$OUT/$n.log" && break; sleep 0.5; done
   sleep 2; shot "$OUT/$n.log" "$OUT/$n-$NAME.png"; grep '^page: showing' "$OUT/$n.log"; kill $APP 2>/dev/null; wait $APP 2>/dev/null
 done
+echo "== 5. add the agent a container carries, on a press in the card"
+"$BIN" --show tests/fixtures/rapp-html/tidy.html > /dev/null
+OPENRAPPTER_PAGE_PRESS="Add to my abilities" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OUT/5.log" 2>&1 & APP=$!
+for _ in $(seq 1 60); do grep -q '^page: add said' "$OUT/5.log" && break; sleep 0.5; done
+kill $APP 2>/dev/null; wait $APP 2>/dev/null
+grep '^page: add said' "$OUT/5.log" | cut -c1-300
+if "$BIN" --skills 2>/dev/null | grep -qi tidy; then echo "ok: Tidy is now one of its abilities"; else echo "NO: Tidy was not added"; fi
+
+echo "== 6. allow an application's declared sites, on a press in the card"
+"$BIN" --show tests/fixtures/rapp-html/in-place/outside.html > /dev/null
+OPENRAPPTER_PAGE_PRESS="Allow these sites" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OUT/6.log" 2>&1 & APP=$!
+for _ in $(seq 1 40); do grep -q 'allowed: true' "$OUT/6.log" && break; sleep 0.5; done
+kill $APP 2>/dev/null; wait $APP 2>/dev/null
+if grep -q 'as app (allowed: true)' "$OUT/6.log"; then echo "ok: allowed, and shown again with exactly those sites"; else echo "NO: not allowed"; fi
 echo "done: $OUT"

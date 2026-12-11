@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Pages in the card: the rappter can show you a page under its words, like a timer, a chart, a table, a form or a small game. It is one HTML file that runs with no internet. Open Earlier asks and the page is there again. See docs/pages.md.
+- Add to my abilities: a checked rapp-html/1 file that carries an agent or a skill can be added from the card, on your press, bound to exactly the bytes checked.
+- A page keeps its own files in a folder of its own, within set limits.
 - `openrappter --show <file.html>` puts any single-file page in the card. A rapp-html/1 file is checked first: a container shows its parts, an application asks before it uses any site, and a changed file is refused whole.
 
 ## 3.3.0

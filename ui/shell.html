@@ -24,6 +24,7 @@
   img, video { max-width: 100%; border-radius: 8px; }
   .still { height: 200px; }
   .note { font-size: 11px; opacity: .65; margin-top: 8px; }
+  .asked { outline: 2px solid var(--accent); }
 </style></head>
 <body><main id="out" aria-live="polite"></main>
 <script type="application/json" id="data">/*__DATA__*/{}</script>
@@ -48,7 +49,15 @@
   function validName(n) { return typeof n === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(n); }
 
   // ---- Talking to the app: every answer comes back through rappter.reply ----
-  window.rappter = { reply: function (r) { var p = pending[r.id]; if (!p) return; delete pending[r.id]; p(r); } };
+  window.rappter = {
+    reply: function (r) { var p = pending[r.id]; if (!p) return; delete pending[r.id]; p(r); },
+    ws: function (r) { var p = pending[r.id]; if (!p) return; delete pending[r.id]; p(r.result); }
+  };
+  // A page's own files (RAPP_Store SPEC 12): one folder per application, plain names, bounded; the app enforces it.
+  function workspace(op, m, done) {
+    var id = String(++seq); pending[id] = done;
+    send({ t: 'ws', id: id, op: op, name: String(m.name || ''), content: String(m.content == null ? '' : m.content), encoding: m.encoding === 'base64' ? 'base64' : 'utf-8' });
+  }
   function chat(message, done) { var id = String(++seq); pending[id] = done; send({ t: 'chat', id: id, message: String(message) }); }
   function tool(name, args, done) { var id = String(++seq); pending[id] = done; send({ t: 'tool', id: id, name: name, args: args && typeof args === 'object' ? args : {} }); }
   // A page may ask for the person at most once every two seconds; the ask shows in the card like a typed one.
@@ -98,7 +107,7 @@
     return { type: 'rapp:cartridge', schema: 'rapp-cartridge/1.0',
       rapp: { id: L.app_id || 'openrappter/page', name: L.app_name || L.title || 'page' },
       context: { user: null, tether: { active: false, base: null }, data: { asked: D.asked || '', answer: D.answer || '' }, origin: { host: 'openrappter' } },
-      capabilities: { can_invoke_agent: true, can_proxy_fetch: false, can_post_chat: true, can_install_html: false } };
+      capabilities: { can_invoke_agent: true, can_proxy_fetch: false, can_post_chat: true, can_install_html: installable().length > 0 } };
   }
   function onRapp(m) {
     var id = m.id, a = m.args || {};
@@ -106,6 +115,13 @@
       case 'rapp:hello': return toPage({ type: 'rapp:ready' });
       case 'rapp:get_cartridge': return toPage(cartridge());
       case 'rapp:invoke':
+        // "Ask host to add" (rapp-html/1 section 5) is a request, never consent: it only brings the person to the
+        // approval below, and the person decides there.
+        if (a.action === 'add' && a.schema === 'rapp-html/1') {
+          var box = document.getElementById('approve');
+          if (box) { box.scrollIntoView({ block: 'nearest' }); box.classList.add('asked'); }
+          return toPage({ type: 'rapp:invoke:result', id: id, error: 'needs_consent: the person decides in the card' });
+        }
         var name = m.tool || a.agent || a.tool || '';
         if (!validName(name)) return toPage({ type: 'rapp:invoke:result', id: id, error: 'not_allowed: name the agent' });
         return tool(name, a, function (r) { toPage(r.ok ? { type: 'rapp:invoke:result', id: id, result: r.text } : { type: 'rapp:invoke:result', id: id, error: r.text }); });
@@ -114,6 +130,8 @@
       case 'rapp:fetch':
         return toPage({ type: 'rapp:fetch:result', id: id, status: 0, error: 'not_supported: a page declares the sites it uses' });
       default:
+        var op = /^rapp:workspace:(list|read|write|delete)$/.exec(m.type);
+        if (op) return workspace(op[1], m, function (r) { var reply = { type: m.type + ':result', id: id }; for (var k in r) reply[k] = r[k]; toPage(reply); });
         if (/^rapp:workspace:/.test(m.type)) toPage({ type: m.type + ':result', id: id, error: 'not_supported' });
     }
   }
@@ -124,6 +142,30 @@
     if (m.jsonrpc === '2.0') onRpc(m);
     else if (typeof m.type === 'string' && m.type.indexOf('rapp:') === 0) onRapp(m);
   });
+
+  // ---- Adding what a checked file carries (agent and skill parts only), on the person's own press ----
+  function installable() {
+    return (L.parts || []).filter(function (p) { return (p.kind === 'agent' || p.kind === 'skill') && !p.skipped; });
+  }
+  function approval() {
+    var parts = installable(); if (!parts.length) return;
+    var c = el('div', 'card'); c.id = 'approve';
+    c.appendChild(el('p', 'why', 'Add to my abilities?'));
+    var ul = el('ul', 'sites');
+    parts.forEach(function (p) { ul.appendChild(el('li', '', p.kind + ' \u201c' + p.name + '\u201d: ' + (p.files || []).map(function (f) { return f.path; }).join(', '))); });
+    c.appendChild(ul);
+    c.appendChild(el('p', 'note', 'Exactly these files, from exactly the bytes checked above. An egg, a card or a kind I do not know is kept aside and never run. ' + unsigned));
+    var said = el('p', 'note');
+    var bar = el('div', 'bar');
+    var b = button('Add to my abilities', true, function () { b.disabled = true; b.textContent = 'Adding\u2026'; send({ t: 'add' }); });
+    bar.appendChild(b); c.appendChild(bar); c.appendChild(said);
+    window.rappter.added = function (r) {
+      b.textContent = r.ok ? 'Added' : 'Not added';
+      said.textContent = (r.lines || []).join(' ');
+      size();
+    };
+    out.appendChild(c);
+  }
 
   // ---- Drawing ----
   var FIT = '<script>(function(){var last=0,n=0;function tell(){var b=document.body;if(!b||n>20)return;var h=0,k=b.children;' +
@@ -174,10 +216,11 @@
   function container() {
     var parts = (L.parts || []).filter(function (p) { return p.kind !== 'orientation'; });
     badge('rapp-html/1 \u00b7 ' + (L.title || '') + ' \u00b7 ' + parts.length + ' part' + (parts.length === 1 ? '' : 's') + ' \u00b7 checked');
+    approval();   // first, so the choice is seen before the long parts; every file it names is shown below
     parts.forEach(function (p) {
       out.appendChild(el('p', 'part', p.kind + ': ' + p.name));
       if (p.skipped) { out.appendChild(el('p', 'note', 'A kind this host does not know: skipped, never opened.')); return; }
-      if (p.kind === 'agent' || p.kind === 'skill') out.appendChild(el('p', 'note', 'Nothing here runs or installs from this card.'));
+      if (p.kind === 'agent' || p.kind === 'skill') out.appendChild(el('p', 'note', 'Shown only: it runs nowhere until you add it, and adding is your own press.'));
       (p.files || []).forEach(showFile);
     });
     out.appendChild(el('p', 'note', unsigned));
@@ -201,6 +244,7 @@
     }
     mount(text(L.page_b64), L.app_name || L.title);
     out.appendChild(el('p', 'note', (net.length ? 'Allowed: ' + net.join(', ') + '. ' : 'Runs with no internet. ') + unsigned));
+    approval();
   }
   if (L.form === 'plain') { badge('A page \u00b7 runs with no internet'); mount(text(L.page_b64), 'page'); }
   else if (L.form === 'app') app();

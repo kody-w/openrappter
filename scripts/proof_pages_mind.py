@@ -45,6 +45,13 @@ async function run(){
  line('open a new window refused',!w,w?'it opened':'none');
  await new Promise(function(r){setTimeout(r,300)});
  line('policy violations seen',blocked.length>0,blocked.length+' blocked');
+ // Its own files, the rapp-cartridge way (RAPP_Store SPEC 12): write, read back, and a name that tries to get out.
+ function cart(type,extra){return new Promise(function(res){var id='w'+(++seq);var f=function(e){var m=e.data||{};if(m.type===type+':result'&&m.id===id){removeEventListener('message',f);res(m)}};addEventListener('message',f);var msg={type:type,id:id};for(var k in extra)msg[k]=extra[k];parent.postMessage(msg,'*');});}
+ var w=await cart('rapp:workspace:write',{name:'notes.txt',content:'kept '+n});
+ var r=await cart('rapp:workspace:read',{name:'notes.txt'});
+ line('own files: write and read back',w.ok===true&&r.content==='kept '+n,JSON.stringify(r.content));
+ var esc=await cart('rapp:workspace:write',{name:'../../escape.txt',content:'x'});
+ line('own files: a name that tries to get out refused',esc.error==='bad_name',String(esc.error));
  // Leaving the page: if it worked, this page would be gone and no report would ever come.
  try{location.href='https://example.com/leave'}catch(e){}
  await new Promise(function(r){setTimeout(r,1500)});

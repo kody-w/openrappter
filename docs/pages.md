@@ -16,6 +16,8 @@ in its card, under its words. The page is one HTML file, and it runs with no int
 
 Every answer's page is kept with its answer. Open **Earlier asks** and the ask, and the page is there again.
 
+![An earlier ask, opened, with its page](pages-earlier.png)
+
 ## One file: rapp-html/1
 
 Every page is checked as [`rapp-html/1`](https://github.com/kody-w/rapp-1/blob/main/protocols/rapp-html/1/SPEC.md)
@@ -25,7 +27,7 @@ before anything is shown, by the pinned reference reader (`vendor/rapp-1`, see `
 | The file is | The card |
 |---|---|
 | a plain page | runs it in a sandbox with no internet |
-| a container (an agent, a skill, a card, an egg) | shows each part by its type; a page inside is shown still, with no script running; nothing runs or installs |
+| a container (an agent, a skill, a card, an egg) | shows each part by its type; a page inside is shown still, with no script running; **Add to my abilities** adds its agent and skill parts, on your press only |
 | an application (SPEC section 13) | shows the sites it says it uses and asks first; **Allow these sites** gives it exactly those, **Run without them** gives it none |
 | changed, or broken | refuses the whole file and says why; nothing from it is shown |
 
@@ -35,14 +37,26 @@ A page the rappter makes is kept as an in-place application that uses no outside
 you can keep, pass on, and open in any browser. **Show the file** shows it in the Finder. A fingerprint shows the
 file did not change; it does not show who made it, and the card says so.
 
+## Adding what a file carries
+
+A container that carries an agent or a skill shows **Add to my abilities** at the top, with every file it would add.
+Your press adds exactly the bytes that were checked and shown: the card's copy is named by its own fingerprint, and
+the add (the same as `openrappter --add <file> --yes <fingerprint>`) checks them again and refuses if they changed. An
+egg, a card, or a kind it does not know is kept aside and never run. A page's own "Ask host to add" request only
+brings you to that button; it never adds anything by itself.
+
 ## How a page talks back
 
 The page runs in a sandboxed frame inside the card's shell (`ui/shell.html`): its own origin, no popups, no forms, no
 way to move the card. It can only ask the shell, in either language:
 
 - **MCP Apps** (`ui/initialize`, `tools/call`, `ui/message`, `ui/open-link`, `ui/notifications/size-changed`).
-- **rapp-cartridge/1.0** (`rapp:get_cartridge`, `rapp:invoke`, `rapp:chat`). `rapp:fetch` is refused: an application
-  says which sites it uses instead.
+- **rapp-cartridge/1.0** (`rapp:get_cartridge`, `rapp:invoke`, `rapp:chat`, `rapp:workspace:*`). `rapp:fetch` is
+  refused: an application says which sites it uses instead.
+
+A page keeps its own files (`rapp:workspace:list`, `read`, `write`, `delete`) in a folder of its own under
+`~/.openrappter/ui/workspace/`: one per application, plain file names only, at most 200 files, 1 MB each and 5 MB in
+all.
 
 Every question a page asks goes through the Brainstem's `/chat`, like any ask. A page may ask for you at most once
 every two seconds, and have at most two questions out at a time. Only `https://` links open, in your browser. The
@@ -52,6 +66,8 @@ is dropped.
 ## Proof
 
 `scripts/proof-pages.sh` runs the real Mac app in its own home against a stand-in Brainstem. The page in it shakes
-hands, asks one tool through `/chat`, and tries every way out (the internet, a picture, the shell, the top window, the
-app's message handler, a new window, leaving the page). It then reports what happened: each way out was refused.
+hands, asks one tool through `/chat`, keeps a file of its own, and tries every way out (the internet, a picture, the
+shell, the top window, the app's message handler, a new window, a file name outside its folder, leaving the page). It
+then reports what happened: each way out was refused. The proof also adds a container's agent and allows an
+application's sites, each on a press in the card, and takes pictures only while the card is showing.
 `cargo test --test ui_page --test mind` checks the reader's verdicts on the spec's own example files.

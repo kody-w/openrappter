@@ -83,7 +83,7 @@ struct PageState { key: String, sha: String, height: f64, look: Option<(String, 
 static PAGE_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static PAGE_ASKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 #[derive(Default)]
-struct FrameState { name: &'static str, loaded: String, user: bool, factory_only: bool, data: serde_json::Value, expect: Vec<String>, shown: Vec<String>, errors: Vec<String>, reports: usize }
+struct FrameState { hc: Option<Retained<objc2_app_kit::NSLayoutConstraint>>, height: f64, name: &'static str, loaded: String, user: bool, factory_only: bool, data: serde_json::Value, expect: Vec<String>, shown: Vec<String>, errors: Vec<String>, reports: usize }
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
 define_class!(
@@ -292,6 +292,17 @@ fn page_js(a: &App, js: &str) { if let Some(w) = &a.page_web { unsafe { w.evalua
 
 /// Every tick: hand finished answers to the shell, and open the card for a page the person asked to see.
 fn page_tick(a: &mut App) {
+    // Proof only: `OPENRAPPTER_PAGE_PRESS="<button>"` presses that button in the shell once the page has drawn, the
+    // way a person's click would (pressed again after a reload, e.g. after Allow, when the button is there again).
+    if let (Ok(label), true) = (std::env::var("OPENRAPPTER_PAGE_PRESS"), a.page.height != 160.0 && !a.page.key.is_empty()) {
+        static PRESSED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        let mut done = PRESSED.lock().unwrap();
+        if *done != a.page.key {
+            *done = a.page.key.clone();
+            println!("page: pressing {label}");
+            page_js(a, &format!("(function(){{var b=Array.prototype.find.call(document.querySelectorAll('button'),function(x){{return x.textContent=={}}});if(b)b.click();}})()", serde_json::json!(label)));
+        }
+    }
     // Proof only: `OPENRAPPTER_OPEN_PAST=1` opens Earlier asks and the newest ask in it, once.
     if std::env::var("OPENRAPPTER_OPEN_PAST").is_ok() && a.started.elapsed() > Duration::from_secs(2) {
         static DONE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -337,7 +348,9 @@ fn page_msg(a: &mut App, raw: &str) {
     match m {
         Msg::Size(h) => {
             if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page: shell is {h} tall"); }
-            let h = h.min(page_max());
+            // Beside the past-asks view the two share the screen, so the card never runs off it.
+            let beside = if past_now(a).is_some() { a.frame.height } else { 0.0 };
+            let h = h.min((page_max() - beside).max(200.0));
             if (h - a.page.height).abs() >= 1.0 {
                 a.page.height = h;
                 if let Some(c) = &a.page.hc { c.setConstant(h); }
@@ -362,6 +375,32 @@ fn page_msg(a: &mut App, raw: &str) {
             }
         }
         Msg::Reveal => { if let Some(p) = openrappter::ui_page::page_path(&creature_home(), &a.page.sha).filter(|p| p.exists()) { let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(&p).spawn(); } }
+        Msg::Add => {
+            // Only what the shell showed after the check: the kept file, whose name is the fingerprint of its bytes.
+            // cartridge::add checks those bytes again and adds only if they are still exactly these (SPEC section 5).
+            let sha = a.page.sha.clone();
+            let shown = a.page.look.as_ref().filter(|(s, _)| *s == sha).map(|(_, v)| openrappter::ui_page::installable(v)).unwrap_or_default();
+            let path = openrappter::ui_page::page_path(&creature_home(), &sha).filter(|p| p.exists());
+            match (shown.is_empty(), path) {
+                (false, Some(p)) => {
+                    super::log_line(&format!("the person said yes to adding {} from a page", shown.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(", ")));
+                    let home = creature_home();
+                    std::thread::spawn(move || {
+                        let r = openrappter::cartridge::add(&home, &p, "the page in the card", Some(&sha));
+                        if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page: add said: {:?}", r); }
+                        let js = match r { Ok(lines) => openrappter::ui_page::added_script(true, &lines), Err(e) => openrappter::ui_page::added_script(false, &[e]) };
+                        if let Ok(mut q) = PAGE_JS.lock() { q.push(js); }
+                    });
+                }
+                _ => page_js(a, &openrappter::ui_page::added_script(false, &["There is nothing here to add.".to_string()])),
+            }
+        }
+        Msg::Workspace { id, op, msg } => {
+            let key = a.page.look.as_ref().filter(|(s, _)| *s == a.page.sha).and_then(|(_, v)| openrappter::ui_page::workspace_key(v, &a.page.sha));
+            let r = match key { Some(k) => openrappter::ui_page::workspace(&creature_home(), &k, &op, &msg), None => serde_json::json!({"error": "no_workspace"}) };
+            if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page: workspace {op} -> {r}"); }
+            page_js(a, &openrappter::ui_page::workspace_script(&id, &r));
+        }
         Msg::Error(m) => { super::log_line(&format!("a page's shell said: {m}")); }
     }
 }
@@ -684,9 +723,10 @@ fn frame_show(a: &mut App, name: &'static str, data: serde_json::Value) -> Retai
         ucc.addScriptMessageHandler_name(ProtocolObject::from_ref(&*bridge), &NSString::from_str("rapp"));
         let w = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm()), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, 440.0)), &conf);
         w.widthAnchor().constraintEqualToConstant(WIDTH).setActive(true);
-        w.heightAnchor().constraintEqualToConstant(440.0).setActive(true);
         w
     }).clone();
+    // Its height follows what the page shows (rapp:frame:size), so a short list leaves no empty space.
+    if a.frame.hc.is_none() { let hc = web.heightAnchor().constraintEqualToConstant(440.0); hc.setActive(true); a.frame.hc = Some(hc); a.frame.height = 440.0; }
     let (mut html, mut user) = if a.frame.factory_only { (openrappter::frame::factory(name).unwrap_or("").to_string(), false) }
         else { openrappter::frame::page(&creature_home(), name).unwrap_or_default() };
     // The static check first: a page of the person's that is not one self-contained file is not loaded.
@@ -715,6 +755,10 @@ fn frame_msg(a: &mut App, raw: &str) {
     use openrappter::frame::Msg;
     match openrappter::frame::parse(raw, HISTORY_ACTIONS) {
         Some(Msg::GetCartridge) => frame_post(a),
+        Some(Msg::Size(h)) => {
+            let h = h.min(page_max());
+            if (h - a.frame.height).abs() >= 1.0 { a.frame.height = h; if let Some(c) = &a.frame.hc { c.setConstant(h); } a.shown.clear(); refresh(a, false); }
+        }
         Some(Msg::Error(m)) => { if a.proof.press.is_some() { println!("frame: script error: {m}"); } a.frame.errors.push(m); }
         Some(Msg::Refused { id }) => { frame_js(a, &openrappter::frame::post_script(&openrappter::frame::result(&id, false))); }
         Some(Msg::Invoke { id, action, args }) => {

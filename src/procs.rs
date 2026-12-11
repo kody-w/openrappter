@@ -60,6 +60,25 @@ pub fn run_within(cmd: &mut Command, limit: Duration) -> Option<Output> {
     None
 }
 
+/// Like `run_within`, but `input` is written to the program's standard input (then closed): for words that must
+/// not sit on a command line, where other people on the computer could read them and Windows cuts them short.
+pub fn run_within_input(cmd: &mut Command, input: &[u8], limit: Duration) -> Option<Output> {
+    let mut child = spawn_again(own_group(cmd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+    let (mut si, mut so, mut se) = (child.stdin.take()?, child.stdout.take()?, child.stderr.take()?);
+    let input = input.to_vec();
+    std::thread::spawn(move || { use std::io::Write; let _ = si.write_all(&input); });
+    let out = std::thread::spawn(move || { let mut b = vec![]; let _ = so.read_to_end(&mut b); b });
+    let err = std::thread::spawn(move || { let mut b = vec![]; let _ = se.read_to_end(&mut b); b });
+    let end = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => { stop(&mut child); return Some(Output { status, stdout: out.join().ok()?, stderr: err.join().ok()? }); }
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => { stop(&mut child); return None; }
+        }
+    }
+}
+
 fn run_once(cmd: &mut Command, limit: Duration) -> Option<Output> {
     let mut child = spawn_again(own_group(cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
     let (mut so, mut se) = (child.stdout.take()?, child.stderr.take()?);

@@ -23,7 +23,18 @@ pub struct Helper { pub kind: Kind, pub program: PathBuf }
 fn dirs() -> Vec<PathBuf> {
     let mut d = crate::find::search_dirs();
     d.push(crate::needs::home().join(".local").join("share").join("gh").join("copilot"));
+    if let Some(npm) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("npm")) { d.push(npm); }
     d
+}
+
+/// The helper's program, one that can really be started here. On Windows an npm install leaves an extensionless sh
+/// script beside `<name>.cmd`; only the `.exe` or `.cmd` can be started, so only those count.
+fn program(kind: Kind) -> Option<PathBuf> {
+    if cfg!(windows) {
+        dirs().iter().flat_map(|d| ["exe", "cmd"].map(|e| d.join(format!("{}.{e}", kind.word())))).find(|p| p.is_file())
+    } else {
+        crate::find::which(kind.word(), &dirs())
+    }
 }
 
 /// Copilot CLI takes the sign-in of GitHub's own command line, a token in the environment, or its own login.
@@ -43,7 +54,7 @@ fn claude_signed_in(program: &Path) -> bool {
 
 /// That one helper, if it is here and signed in (only it is asked).
 pub fn probe(kind: Kind) -> Option<Helper> {
-    let program = crate::find::which(kind.word(), &dirs())?;
+    let program = program(kind)?;
     let ok = match kind { Kind::Copilot => copilot_signed_in(&crate::needs::home()), Kind::Claude => claude_signed_in(&program) };
     ok.then_some(Helper { kind, program })
 }
@@ -70,17 +81,18 @@ pub fn chosen(home: &Path) -> Option<Kind> {
 /// A helper program's own option (built here so it is never taken for one of OpenRappter's own).
 fn opt(word: &str) -> String { format!("{0}{0}{word}", '-') }
 
-/// What the helper is told on its command line: answer once, headless, with every tool of its own denied.
-/// (Copilot CLI: an empty tool list does not turn tools off, but deny rules always win; checked by hand on 1.0.124.)
-pub fn helper_args(kind: Kind, prompt: &str) -> Vec<String> {
-    let mut a = vec!["-p".to_string(), prompt.to_string()];
+/// What the helper is told on its command line: answer once, headless, with every tool of its own denied. The words
+/// themselves go on its standard input, never here. (Copilot CLI: an empty tool list does not turn tools off, but deny
+/// rules always win, and with no -p it answers what is piped in; checked by hand on 1.0.124.)
+pub fn helper_args(kind: Kind) -> Vec<String> {
+    let mut a: Vec<String> = vec![];
     match kind {
         Kind::Copilot => {
             a.extend(["s", "no-color", "disable-builtin-mcps"].map(|w| if w == "s" { "-s".into() } else { opt(w) }));
             for t in ["shell", "write", "read", "url", "memory"] { a.push(format!("{}={t}", opt("deny-tool"))); }
         }
         Kind::Claude => {
-            a.extend([opt("strict-mcp-config"), opt("mcp-config"), r#"{"mcpServers":{}}"#.into(), opt("permission-mode"), "default".into(),
+            a.extend(["-p".to_string(), opt("strict-mcp-config"), opt("mcp-config"), r#"{"mcpServers":{}}"#.into(), opt("permission-mode"), "default".into(),
                 opt("disallowedTools"), "Bash,Edit,Write,MultiEdit,NotebookEdit,Read,Glob,Grep,LS,WebFetch,WebSearch,Task,TodoWrite".into()]);
         }
     }
@@ -102,19 +114,23 @@ fn private_dir() -> Result<PathBuf, String> {
 /// One headless ask: the helper's own tools all denied, in a fresh private folder, within the limit.
 pub fn ask(h: &Helper, prompt: &str, limit: Duration) -> Result<String, String> {
     let mut c = std::process::Command::new(&h.program);
-    c.args(helper_args(h.kind, prompt));
+    c.args(helper_args(h.kind));
     // It finds GitHub's command line (for its sign-in) where the person keeps it.
     let path = std::env::join_paths(dirs().into_iter().filter(|d| d.is_dir())).ok();
     if let Some(p) = path { c.env("PATH", p); }
     let empty = private_dir()?;
     c.current_dir(&empty).stdin(std::process::Stdio::null());
-    let out = crate::procs::run_within(&mut c, limit);
+    if prompt.len() > MAX_PROMPT { let _ = std::fs::remove_dir_all(&empty); return Err("the ask grew too long".into()); }
+    let out = crate::procs::run_within_input(&mut c, prompt.as_bytes(), limit);
     let _ = std::fs::remove_dir_all(&empty);
     let out = out.ok_or("it took too long")?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || text.is_empty() { return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("it gave no answer").to_string()); }
     Ok(text)
 }
+
+/// The most the helper is handed at once.
+pub const MAX_PROMPT: usize = 60_000;
 
 /// The words handed to the helper: who it is speaking for, the abilities it may call, the talk so far, the ask.
 pub fn prompt(abilities: &[Value], history: &[std::collections::BTreeMap<String, String>], message: &str, results: &[(String, String)]) -> String {
@@ -124,11 +140,13 @@ pub fn prompt(abilities: &[Value], history: &[std::collections::BTreeMap<String,
     for a in abilities {
         p.push_str(&format!("- {}: {} Arguments: {}\n", a["name"].as_str().unwrap_or("?"), a["description"].as_str().unwrap_or(""), a["parameters"]));
     }
-    if !history.is_empty() {
-        p.push_str("\nThe talk so far:\n");
-        for t in history.iter().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
-            p.push_str(&format!("{}: {}\n", t.get("role").map(String::as_str).unwrap_or("?"), t.get("content").map(String::as_str).unwrap_or("")));
-        }
+    // Only the person's own earlier words: the creature's answers can carry text it read (a file, a page), and that
+    // text must never reach a later ask as if the person had said it.
+    let said: Vec<&str> = history.iter().filter(|t| t.get("role").map(String::as_str) == Some("user"))
+        .filter_map(|t| t.get("content").map(String::as_str)).filter(|c| !c.trim().is_empty()).collect();
+    if !said.is_empty() {
+        p.push_str("\nWhat the person said earlier:\n");
+        for c in said.iter().rev().take(8).collect::<Vec<_>>().into_iter().rev() { p.push_str(&format!("- {c}\n")); }
     }
     p.push_str(&format!("\nThe person asks: {message}\n"));
     for (name, said) in results { p.push_str(&format!("\nResult of {name}: {said}\n")); }
@@ -137,8 +155,10 @@ pub fn prompt(abilities: &[Value], history: &[std::collections::BTreeMap<String,
 }
 
 /// `CALL <Name> <json>` in a reply: the ability and its arguments.
+/// Only a reply that is that one line and nothing else: a CALL shown inside an answer is never run.
 pub fn parse_call(reply: &str) -> Option<(String, Value)> {
-    let line = reply.lines().map(str::trim).find(|l| l.starts_with("CALL "))?;
+    let line = reply.trim().trim_matches('`').trim();
+    if line.lines().count() != 1 || !line.starts_with("CALL ") { return None; }
     let rest = line.strip_prefix("CALL ")?.trim();
     let (name, args) = rest.split_once(char::is_whitespace).map(|(n, a)| (n, a.trim())).unwrap_or((rest, "{}"));
     let args: Value = serde_json::from_str(args).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
@@ -162,8 +182,9 @@ pub fn answer(abilities: &[Value], history: &[std::collections::BTreeMap<String,
     let mut results: Vec<(String, String)> = vec![];
     for _ in 0..4 {
         let reply = ask_helper(&prompt(abilities, history, message, &results))?;
-        let Some((name, args)) = parse_call(&reply) else { return Ok(reply) };
-        if results.len() >= 3 { return Ok(reply.lines().filter(|l| !l.trim().starts_with("CALL ")).collect::<Vec<_>>().join("\n").trim().to_string()); }
+        let plain = || reply.lines().filter(|l| !l.trim().trim_matches('`').trim().starts_with("CALL ")).collect::<Vec<_>>().join("\n").trim().to_string();
+        let Some((name, args)) = parse_call(&reply) else { return Ok(plain()) };
+        if results.len() >= 3 { return Ok(plain()); }
         // Anything that changes things runs only straight from the person's own words: once a result is in the
         // talk, words inside it (a file, a page) could be steering the mind.
         let said = match abilities.iter().find(|a| a["name"] == name.as_str()).and_then(|a| a["file"].as_str()) {

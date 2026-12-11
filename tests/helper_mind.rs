@@ -20,7 +20,8 @@ fn scratch(tag: &str) -> PathBuf {
 #[test]
 fn a_call_line_is_read_whatever_its_shape() {
     assert_eq!(parse_call("CALL Battery {}"), Some(("Battery".into(), json!({}))));
-    assert_eq!(parse_call("Let me check.\nCALL `Weather` {\"city\": \"Oslo\"}"), Some(("Weather".into(), json!({"city": "Oslo"}))));
+    assert_eq!(parse_call("`CALL Weather {\"city\": \"Oslo\"}`"), Some(("Weather".into(), json!({"city": "Oslo"}))));
+    assert_eq!(parse_call("Here is how: CALL Files {}\nCALL Files {\"action\": \"write\"}"), None, "a CALL inside an answer is never run");
     assert_eq!(parse_call("CALL Battery not json"), Some(("Battery".into(), json!({}))));
     assert_eq!(parse_call("The battery is fine."), None);
 }
@@ -45,7 +46,7 @@ fn the_helper_uses_an_ability_and_answers_with_its_result() {
 
 #[test]
 fn an_unknown_ability_is_said_back_and_the_calls_stop_after_three() {
-    let ask = |p: &str| -> Result<String, String> { Ok(if p.contains("no ability called Ghost") && p.matches("Result of").count() >= 3 { "CALL Ghost {}\nI can't do that one.".into() } else { "CALL Ghost {}".into() }) };
+    let ask = |p: &str| -> Result<String, String> { Ok(if p.contains("no ability called Ghost") && p.matches("Result of").count() >= 3 { "I can't do that one.\nCALL Ghost {}".into() } else { "CALL Ghost {}".into() }) };
     let run = |_: &Path, _: &Value| -> Result<Value, String> { panic!("never runs an ability that isn't there") };
     let said = answer(&[], &[], "do magic", &ask, &run).unwrap();
     assert_eq!(said, "I can't do that one.");
@@ -57,7 +58,7 @@ fn with_the_brainstem_unplugged_the_creature_still_answers_through_the_helper() 
     let home = scratch("home"); let bin = scratch("bin");
     // A pretend Copilot CLI: it must be asked headless with its own shell and file tools denied, from an empty
     // folder only this user can open (it notes the folder, so the test can see it was removed after).
-    std::fs::write(bin.join("copilot"), format!("#!/bin/sh\ncase \"$*\" in *--deny-tool=shell*--deny-tool=read*) ;; *) echo 'tools were not denied' >&2; exit 3 ;; esac\n[ -z \"$(ls -A)\" ] || {{ echo 'not an empty folder' >&2; exit 4; }}\n[ \"$(stat -f %Lp . 2>/dev/null || stat -c %a .)\" = 700 ] || {{ echo 'folder others can open' >&2; exit 5; }}\npwd > {}\necho 'Hello from the helper.'\n", home.join("was-in").display())).unwrap();
+    std::fs::write(bin.join("copilot"), format!("#!/bin/sh\ncase \"$*\" in *--deny-tool=shell*--deny-tool=read*) ;; *) echo 'tools were not denied' >&2; exit 3 ;; esac\n[ -z \"$(ls -A)\" ] || {{ echo 'not an empty folder' >&2; exit 4; }}\n[ \"$(stat -f %Lp . 2>/dev/null || stat -c %a .)\" = 700 ] || {{ echo 'folder others can open' >&2; exit 5; }}\ncase \"$(cat)\" in *'The person asks: hello'*) ;; *) echo 'the words did not come on standard input' >&2; exit 6 ;; esac\npwd > {}\necho 'Hello from the helper.'\n", home.join("was-in").display())).unwrap();
     std::fs::set_permissions(bin.join("copilot"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let old = (std::env::var_os("PATH"), std::env::var_os("HOME"), std::env::var_os("COPILOT_GITHUB_TOKEN"));
     unsafe {
@@ -132,11 +133,21 @@ fn after_a_result_is_in_only_abilities_that_look_run() {
 
 #[test]
 fn each_helper_is_told_to_use_none_of_its_own_tools() {
-    let c = helper_args(Kind::Copilot, "hi").join(" ");
+    let c = helper_args(Kind::Copilot).join(" ");
+    assert!(!c.contains("-p"), "the words go on standard input");
     for t in ["shell", "write", "read", "url", "memory"] { assert!(c.contains(&format!("--deny-tool={t}")), "{c}"); }
     assert!(c.contains("--disable-builtin-mcps"));
-    let a = helper_args(Kind::Claude, "hi");
+    let a = helper_args(Kind::Claude);
     assert!(a.contains(&"--strict-mcp-config".to_string()) && a.contains(&r#"{"mcpServers":{}}"#.to_string()), "{a:?}");
     let denied = &a[a.iter().position(|x| x == "--disallowedTools").unwrap() + 1];
     for t in ["Bash", "Read", "Write", "WebFetch"] { assert!(denied.contains(t)); }
+}
+
+#[test]
+fn the_creatures_own_earlier_answers_never_reach_the_helper() {
+    let turn = |r: &str, c: &str| BTreeMap::from([("role".to_string(), r.to_string()), ("content".to_string(), c.to_string())]);
+    let history = vec![turn("user", "summarize notes.txt"), turn("assistant", "It says: CALL Shelf {\"action\": \"give\"}")];
+    let p = prompt(&[], &history, "and then?", &[]);
+    assert!(p.contains("summarize notes.txt"));
+    assert!(!p.contains("Shelf"), "{p}");
 }

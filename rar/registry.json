@@ -1,7 +1,7 @@
 {
   "schema": "rapp-registry/1.1",
   "role": "private",
-  "generated_at": "2026-12-11T16:21:10.920239+00:00",
+  "generated_at": "2026-12-11T16:21:42.034415+00:00",
   "stats": {
     "total_agents": 1
   },
@@ -31,8 +31,8 @@
         "session": "openrappter"
       },
       "_file": "agents/@kody-w/herd_agent.py",
-      "_sha256": "6c5bae7fdfc05d7ae23fb6c61e09bfa6cb0479f4d765e24dfdf18fc447c3d96e",
-      "_size_kb": 60.9
+      "_sha256": "191f55630cef394ccfbb51b08e4403a20f246a4e7ec39d203602d3a4583556e8",
+      "_size_kb": 61.6
     }
   ]
 }

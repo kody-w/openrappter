@@ -431,6 +431,11 @@ def _last_words(screen, n=6):
     return out[-n:]
 
 
+def typed_in(before_count, after_screen, probe):
+    """Did typing add the words to the screen (not merely: are they somewhere on it)?"""
+    return bool(probe) and after_screen.count(probe) > before_count
+
+
 def offer(agents, read):
     """One card per moment that needs the person, through OpenRappter's own card: a question a helper asks, or a
     helper that finished. No choice is ever recommended and each card has at least two, so none answers itself.
@@ -545,10 +550,13 @@ def press(action, words="", card=None, answered=None):
             return "%s isn't waiting on you any more, so I left it alone." % label(a["kind"])
         if parse_dialog(read_text(pane, [o("source"), "visible"]) or ""):
             return "It's asking with choices now; answer with one of them."   # typed keys would pick for the person
+        probe = words[-40:]
+        before = (read_text(pane, [o("source"), "visible"]) or "").count(probe)
         herdr(["pane", "send-text", pane, words], 10)
         time.sleep(0.4)
-        # Enter only if the words landed as text: in a box of choices, Enter would take whatever is highlighted.
-        if words[-40:] not in (read_text(pane, [o("source"), "visible"]) or ""):
+        # Enter only if typing put the words on its screen (one more time than before): in a box of choices, a word
+        # like "No" is already there, and Enter would take whatever is highlighted.
+        if not typed_in(before, read_text(pane, [o("source"), "visible"]) or "", probe):
             return "I typed it, but it didn't show up as text there, so I didn't press Enter. Show its screen to look."
         herdr(["agent", "send-keys", pane, "enter"], 10)
         return "Sent."
@@ -966,6 +974,9 @@ def self_check():
         assert "isn't one I asked about" in press("herd:tell:n2:w5:p1:8", "x")
         assert "isn't one I asked about" in press("herd:say:n2:w5:p1:9", "x"), "a typed line only through that card's own line"
         assert "since stopped" in press("herd:tell:n1:w5:p1:9", "x")
+        box = "Do you want to proceed?\n\u276f 1. Yes\n  3. No (Esc)"
+        assert not typed_in(box.count("No"), box, "No"), "a word already on a box of choices is not typed text"
+        assert typed_in(0, "Commit message: fix the build", "fix the build")
         assert press("herd:done:n2:w5:p1:9") == "Okay."
         again = dict(fin, id="herd-n2-w5_p1-9-again1")
         with open(os.path.join(home, "needs", again["id"] + ".json"), "w") as f:

@@ -66,3 +66,12 @@ fn uninstall_takes_away_both_sign_in_files() {
     assert!(la.join("com.other.keep.plist").exists());
     assert!(std::path::Path::new(bin()).exists(), "a dry run must not delete the program");
 }
+
+#[test]
+fn version_and_help_start_with_the_pack_name() {
+    let out = Command::new(bin()).arg("--version").output().unwrap();
+    let v = String::from_utf8_lossy(&out.stdout);
+    assert!(v.starts_with("OpenRappter Pack: One raptor answers. A pack gets it done.\n"), "{v}");
+    assert!(v.contains(&openrappter::version::line()), "{v}");
+    assert!(openrappter::unknown::help().starts_with("OpenRappter Pack: "));
+}

@@ -1,4 +1,8 @@
-# OpenRappter
+# OpenRappter Pack
+
+<img src="assets/icon/pack.svg" alt="OpenRappter Pack: a small pack of raptors" width="128" align="right">
+
+**One raptor answers. A pack gets it done.**
 
 **The open home for Brainstems and AI companions: one creature, on your computer, that does things for you and asks before it does anything new.**
 
@@ -12,7 +16,7 @@
 
 ## What it is
 
-OpenRappter is one small program. It lives on one computer and is the front door for a Brainstem, the open AI
+OpenRappter Pack (OpenRappter for short) is one small program. It lives on one computer and is the front door for a Brainstem, the open AI
 "brain" that runs on your own machine. It:
 
 - **does errands for you** ("put my receipts from this week in one folder") and leaves one card with Open and Undo;
@@ -27,7 +31,7 @@ Everything it keeps stays in `~/.openrappter` on your computer.
 1. Download the latest release for your computer from the
    [releases page](https://github.com/kody-w/openrappter/releases/latest):
    `OpenRappter-mac.dmg` (Mac) or `openrappter-windows-x64.zip` (Windows).
-2. Mac: open the `.dmg`, drag OpenRappter into Applications, then open it. It sits under the notch.
+2. Mac: open the `.dmg`, drag OpenRappter Pack into Applications, then open it. It sits under the notch.
    Windows: unpack the zip and double-click `openrappter.exe`; it sits by the clock.
 3. Click it and choose **Sign me in**, or ask it something.
 

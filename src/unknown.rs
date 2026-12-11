@@ -32,7 +32,8 @@ pub fn stray(args: &[String]) -> Option<String> {
 const SAY_HOW: &str = "Put what you want to ask after --say, like: openrappter --say \"what time is it?\"";
 
 pub fn help() -> String {
-    ["OpenRappter is a creature on your screen: open the app and ask it in plain words.", "A few things it can also do from here:",
+    let head = format!("{}: {}", crate::brand::NAME, crate::brand::TAGLINE);
+    [head.as_str(), "It lives on your screen: open the app and ask it in plain words.", "A few things it can also do from here:",
      "  --find       every helper on this computer",
      "  --estate     other Brainstems here; --estate use or copy <port> takes one in",
      "  --tidy       what is left running, with an Undo",
@@ -70,6 +71,6 @@ mod say_words {
 
 /// What a plain start (no command) says on a system with no face built in.
 pub fn plain_start(os: &str) -> String {
-    let first = match os { "windows" => "This face is for Windows.", "macos" => "On a Mac, the OpenRappter app is the face.", _ => "There is no face for this system yet; on a Mac the OpenRappter app is the face." };
+    let first = match os { "windows" => "This face is for Windows.", "macos" => "On a Mac, the OpenRappter Pack app is the face.", _ => "There is no face for this system yet; on a Mac the OpenRappter Pack app is the face." };
     format!("{first} `--serve` runs the front door with no face; `--say '<words>'` talks to its Brainstem once.")
 }

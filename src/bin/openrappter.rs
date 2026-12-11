@@ -337,7 +337,7 @@ fn say() -> bool {
 #[cfg(not(windows))]
 fn main() {
     quiet_when_cut_short();
-    if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
     // Read-only measure for tidy: answered before anything else, so it never makes or touches ~/.openrappter.
     if let Some(code) = openrappter::space::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
@@ -411,7 +411,7 @@ mod mac;
 
 #[cfg(windows)]
 fn main() {
-    if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
     // Read-only measure for tidy: answered before anything else, so it never makes or touches ~/.openrappter.
     if let Some(code) = openrappter::space::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
@@ -554,7 +554,7 @@ mod win {
     /// a box to type in. Called whenever the creature says something changed.
     fn refresh(a: &mut App, focus: bool) {
         let v = a.creature.view();
-        let tip = if v.need.is_some() { "OpenRappter: something needs you" } else { "OpenRappter" };
+        let tip = if v.need.is_some() { "OpenRappter Pack: something needs you" } else { openrappter::brand::NAME };
         if tip != a.tip { tray(a.hwnd, 1, tip); a.tip = tip.into(); }
         let key = format!("{:?}|{}|{}|{}|{:?}", v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
         if key == a.shown && !focus { return; }
@@ -660,11 +660,11 @@ mod win {
             let inst = GetModuleHandleW(null()); let class = wide("OpenRappterCard");
             let c = WNDCLASSW { style: 0, proc_, cls: 0, wnd: 0, inst, icon: LoadIconW(0, 32512 as *const u16), cursor: LoadCursorW(0, 32512 as *const u16), back: 6, menu: null(), name: class.as_ptr() };
             RegisterClassW(&c);
-            let hwnd = CreateWindowExW(EX, class.as_ptr(), wide("OpenRappter").as_ptr(), STYLE, 0, 0, width(), px(100), 0, 0, inst, null());
+            let hwnd = CreateWindowExW(EX, class.as_ptr(), wide(openrappter::brand::NAME).as_ptr(), STYLE, 0, 0, width(), px(100), 0, 0, inst, null());
             let face = wide("Segoe UI");
             let big = CreateFontW(-px(20), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             let small = CreateFontW(-px(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
-            tray(hwnd, 0, "OpenRappter");
+            tray(hwnd, 0, openrappter::brand::NAME);
             let creature = Driver::start_with_hands(Arc::new(minds), needs, root.join("chats"), Arc::new(move || { PostMessageW(hwnd, WM_CHANGED, 0, 0); }), Arc::new(openrappter::driver::DeviceHands));
             if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
             APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new() }); });

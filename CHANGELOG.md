@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- It is called OpenRappter Pack now: "One raptor answers. A pack gets it done." New name in Finder, the menu, About, `--version` and `--help`, and a new icon (a small pack of raptors). The app folder, bundle id, program name and saved files stay the same, so installs update in place. See docs/pack.md.
 - Your chats are kept: `openrappter --keep-chats` keeps every talk you had with Copilot or Claude Code on this computer as a Brainstem chat file you own in `~/.openrappter/chats/kept` (open one in any Brainstem with Import). `--since all` keeps your whole history once. Claude Code's tool steps are kept on the answer as its log. Both tools' own logs are only read; helper steps and throwaway test runs are left out; each new or longer talk is one Record line.
 - The keeper is part of OpenRappter now (`keeper/`, `docs/keeper/`), no longer a separate paid repo. It reads your kept chats directly: `PYTHONPATH=keeper python3 -m keeper freeze --n 3 --out set.json`.
 - The card is HTML: the box, the answer, its page, cards that need you and the menu's cards are one HTML card (real buttons and fields: Tab, Return, Escape, VoiceOver). If its web view ever stops, the native card stands in.

@@ -8,7 +8,7 @@ const WINDOWS: [(&str, &str); 12] = [
     ("Hold Option and Space to talk. Add Control to type for you, or Shift to ask about your screen.", "Click my icon by the clock when you need me."),
     (" Hold Option and Space to try again, or choose Type to me.", " Choose Type to me."),
     ("Hold Option and Space and try again.", "Choose Type to me."),
-    ("Move OpenRappter to your Applications folder, then open it there so I can return when you sign in.", "Keep OpenRappter where you installed it so I can return when you sign in."),
+    ("Move OpenRappter Pack to your Applications folder, then open it there so I can return when you sign in.", "Keep OpenRappter Pack where you installed it so I can return when you sign in."),
     ("Open Applications", "OK"),
     ("I need Apple's tools to get ready. Choose Install, finish Apple's steps, then choose Find my mind.", "I need a few tools to get ready. Choose Install, finish the steps, then choose Find my mind."),
     ("open:x-apple.systempreferences:com.apple.Sound-Settings.extension", "open:ms-settings:sound"),

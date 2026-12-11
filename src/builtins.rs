@@ -309,7 +309,7 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
     }
     // Things the app knows for certain answer here in every tier; a small helper made these up when it was asked instead.
     if matches!(l.trim().trim_end_matches(['?', '.', '!']), "who are you" | "what are you") {
-        return Some("I'm OpenRappter, a helper that lives on your computer. I keep notes, look after this computer, and think with the AI you connect.".into());
+        return Some("I'm OpenRappter Pack, a helper that lives on your computer. One raptor answers; a pack gets it done. I keep notes, look after this computer, and think with the AI you connect.".into());
     }
     if l.contains("how do i sign in") || l.contains("how do i log in") {
         return Some("Say sign me in. I show you a GitHub code, and you type it at github.com/login/device.".into());

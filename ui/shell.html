@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="__CSP__">
 <meta name="color-scheme" content="light dark">
-<title>OpenRappter page</title>
+<title>OpenRappter Pack page</title>
 <!-- The card's shell (src/ui_page.rs). Trusted: it ships inside the app and is the only thing that talks to the app.
      The page it shows is not trusted: it runs in a sandboxed frame (allow-scripts only: its own opaque origin, no
      popups, no forms, no top navigation) under the same content policy, and reaches the app only by asking here. -->
@@ -101,7 +101,7 @@
     if (m.method && m.id !== undefined && m.id !== null) {
       switch (m.method) {
         case 'ui/initialize':
-          return rpcResult(m.id, { protocolVersion: p.protocolVersion || '2026-01-26', hostInfo: { name: 'OpenRappter', version: '1' },
+          return rpcResult(m.id, { protocolVersion: p.protocolVersion || '2026-01-26', hostInfo: { name: 'OpenRappter Pack', version: '1' },
             hostCapabilities: { openLinks: {}, serverTools: {}, logging: {} },
             hostContext: { theme: dark ? 'dark' : 'light', displayMode: 'inline', availableDisplayModes: ['inline'],
               locale: navigator.language, platform: 'desktop', containerDimensions: { maxWidth: 360 } } });

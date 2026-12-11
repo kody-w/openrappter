@@ -642,7 +642,7 @@ impl CreatureStateMachine {
                 vec![]
             }
             MoveToApplications => {
-                self.blocked = Some(card("move", "Move OpenRappter to your Applications folder, then open it there so I can return when you sign in.",
+                self.blocked = Some(card("move", "Move OpenRappter Pack to your Applications folder, then open it there so I can return when you sign in.",
                     "Open Applications", "open:file:///Applications", true, None));
                 vec![]
             }

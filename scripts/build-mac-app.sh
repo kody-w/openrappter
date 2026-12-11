@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build OpenRappter.app and OpenRappter.dmg from a universal binary.
+# Build OpenRappter Pack (OpenRappter.app, the same folder and bundle id as before) and its .dmg from a universal binary.
 #   BIN=<path to universal openrappter>  VERSION=X.Y.Z  [CODESIGN_IDENTITY="Developer ID Application: ..."]  [NOTARY_PROFILE=<notarytool keychain profile>]
 # Without an identity it is signed ad hoc (fine on the machine that built it, blocked elsewhere).
 set -euo pipefail
 BIN=${BIN:?set BIN to the universal openrappter binary}; VERSION=${VERSION:?set VERSION}
 OUT=${OUT:-dist}; APP="$OUT/OpenRappter.app"; DMG="$OUT/OpenRappter-$VERSION.dmg"
 rm -rf "$APP" "$DMG"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/openrappter"; chmod +x "$APP/Contents/MacOS/openrappter"
+cp "$BIN" "$APP/Contents/MacOS/openrappter"; cp assets/icon/OpenRappterPack.icns "$APP/Contents/Resources/"; chmod +x "$APP/Contents/MacOS/openrappter"
 # The creature's own mind: launcher, pinned kernel and, when built (scripts/build-mind-bundle.sh), its own Python per chip.
 mkdir -p "$APP/Contents/Resources/kernel"
 cp kernel/kernel.json kernel/run.sh kernel/run-with-system-python.sh "$APP/Contents/Resources/kernel/"
@@ -16,8 +16,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>OpenRappter</string>
-  <key>CFBundleDisplayName</key><string>OpenRappter</string>
+  <key>CFBundleName</key><string>OpenRappter Pack</string>
+  <key>CFBundleDisplayName</key><string>OpenRappter Pack</string>
+  <key>CFBundleIconFile</key><string>OpenRappterPack</string>
   <key>CFBundleIdentifier</key><string>com.airaptr.openrappter</string>
   <key>CFBundleExecutable</key><string>openrappter</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -45,7 +46,7 @@ X
 codesign "${SIGN[@]}" --entitlements "$APPENT" "$APP"; rm -f "$ENT" "$APPENT"
 codesign --verify --deep --strict "$APP"
 STAGE=$(mktemp -d); cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "OpenRappter" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null; rm -rf "$STAGE"
+hdiutil create -volname "OpenRappter Pack" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null; rm -rf "$STAGE"
 if [ -n "$ID" ]; then codesign --force --timestamp --sign "$ID" "$DMG"; fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait

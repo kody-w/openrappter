@@ -6,6 +6,9 @@ pub fn channel(version: &str) -> &'static str { if version.contains('-') { "prev
 
 pub fn line() -> String { format!("openrappter {VERSION} ({})", channel(VERSION)) }
 
+/// What `--version` prints: the name people know first, then the build line.
+pub fn header() -> String { format!("{}: {}\n{}", crate::brand::NAME, crate::brand::TAGLINE, line()) }
+
 /// "https://github.com/o/r/releases/tag/v3.1.1" -> Some("v3.1.1"). Anything else -> None.
 pub fn tag_from_redirect(url: &str) -> Option<String> {
     url.trim().rsplit_once("/releases/tag/").map(|(_, t)| t.to_string()).filter(|t| !t.is_empty() && !t.contains('/'))
@@ -23,7 +26,7 @@ pub fn is_newer(latest: &str, mine: &str) -> bool {
 pub fn update_offer(latest: &str, mine: &str) -> Option<crate::needs::Need> {
     if !is_newer(latest, mine) { return None; }
     let v = latest.trim_start_matches('v');
-    let mut n = crate::needs::Need::new(&format!("update-{v}"), "A newer OpenRappter is ready",
+    let mut n = crate::needs::Need::new(&format!("update-{v}"), "A newer OpenRappter Pack is ready",
         vec![crate::needs::NeedOption::new("Update").action(&format!("update:{latest}")), crate::needs::NeedOption::new("Later")]);
     n.ctx = Some(format!("Version {v}. Your set-ups and everything you've saved stay as they are."));
     Some(n)

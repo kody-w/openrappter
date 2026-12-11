@@ -161,6 +161,8 @@ define_class!(
         }
         #[unsafe(method(letCardsPop:))]
         fn let_cards_pop(&self, _s: &AnyObject) { with_app(|a| { a.quiet.resume(); a.quiet.save(&creature_home()); super::log_line("cards pop up again, by the owner"); }); }
+        #[unsafe(method(aboutPack:))]
+        fn about_pack(&self, _s: &AnyObject) { with_app(show_about); }
         #[unsafe(method(unlockMore:))]
         fn unlock_more(&self, _s: &AnyObject) { with_app(show_unlock); }
         #[unsafe(method(quit:))]
@@ -665,7 +667,7 @@ fn set_icon(a: &mut App) {
     let t = if waiting > 0 { format!("{t}\u{2022}") } else { t };
     if a.shown_title == t { return; }
     a.shown_title = t.clone();
-    let said = match &v.mood { Some((_, w)) if !w.is_empty() && matches!(l, Look::Busy | Look::Proud) => w.clone(), _ => format!("OpenRappter: {}", l.word()) };
+    let said = match &v.mood { Some((_, w)) if !w.is_empty() && matches!(l, Look::Busy | Look::Proud) => w.clone(), _ => format!("{}: {}", openrappter::brand::NAME, l.word()) };
     let said = if waiting > 0 { format!("{waiting} waiting for you. Click to see.") } else { said };
     if let Some(b) = Some(a.dino.clone()) {
         b.setImage(None);
@@ -864,6 +866,11 @@ fn refresh(a: &mut App, focus: bool) {
                 else { match page_show(a, sha, "", "") { Some(p) => parts.push(p), None => put_label(&mut parts, &mut spec, "This page could not be shown here.", 13.0, false, 2) } }
                 put_button(a, &mut parts, &mut spec, "Done", DONE, true);
             }
+            Some(Sheet::About) => {
+                put_label(&mut parts, &mut spec, openrappter::brand::NAME, 15.0, true, 2);
+                put_label(&mut parts, &mut spec, &openrappter::brand::about(), 13.0, false, 8);
+                put_button(a, &mut parts, &mut spec, "Done", DONE, true);
+            }
             Some(Sheet::Tidied(items, said)) => {
                 put_label(&mut parts, &mut spec, &said, 15.0, true, 3);
                 put_button(a, &mut parts, &mut spec, "Done", DONE, true);
@@ -1008,9 +1015,11 @@ enum Sheet {
     Past(PastView),
     /// A file the person asked to see (`openrappter --show`): its fingerprint and its name.
     Page(String, String),
+    /// Who it is: the name, the tagline and what the pack words mean.
+    About,
 }
 impl Sheet {
-    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()), Sheet::Unlock(t, l, u) => format!("unlock{t}{l}{}", u.is_some()), Sheet::Past(p) => format!("past{}/{}/{}/{:?}", p.turns.len(), p.page, p.tests, p.open), Sheet::Page(sha, _) => format!("page{sha}") } }
+    fn key(&self) -> String { match self { Sheet::Ais(f, _) => format!("ais{}", f.len()), Sheet::Tidy(i) => format!("tidy{:?}", i.iter().map(|x| x.ticked).collect::<Vec<_>>()), Sheet::Tidied(i, s) => format!("done{}{s}", i.len()), Sheet::Record(t) => format!("record{}", t.len()), Sheet::Unlock(t, l, u) => format!("unlock{t}{l}{}", u.is_some()), Sheet::Past(p) => format!("past{}/{}/{}/{:?}", p.turns.len(), p.page, p.tests, p.open), Sheet::Page(sha, _) => format!("page{sha}"), Sheet::About => "about".into() } }
 }
 
 /// What the past-asks card shows: every ask read (read-only), which page, test asks on or off, and the open one.
@@ -1190,6 +1199,8 @@ fn show_tidy(a: &mut App) { show_sheet(a, || { let p = plugs(); Sheet::Tidy(open
 fn creature_home() -> std::path::PathBuf { openrappter::record::default_home() }
 
 /// "Record": take in answered cards, then show the last 24 hours on one card (record.rs).
+fn show_about(a: &mut App) { show_sheet(a, || Sheet::About); }
+
 fn show_record(a: &mut App) {
     show_sheet(a, || {
         let h = creature_home();
@@ -1234,13 +1245,13 @@ fn undo_tidy(a: &mut App) {
     });
 }
 
-/// Proof: `OPENRAPPTER_FIND_CARD=1` (or `details`, `tidy`, `record`, `unlock`) opens that card once nothing else is showing, as the menu does.
+/// Proof: `OPENRAPPTER_FIND_CARD=1` (or `details`, `tidy`, `record`, `unlock`, `about`) opens that card once nothing else is showing, as the menu does.
 fn find_card_proof(a: &mut App) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let which = std::env::var("OPENRAPPTER_FIND_CARD").unwrap_or_default();
     if which.is_empty() || a.perm.is_some() || a.started.elapsed() < Duration::from_secs(2) { return; }
     if !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        if which == "tidy" { show_tidy(a) } else if which == "unlock" { show_unlock(a) } else if which == "record" { show_record(a) } else { show_ais(a); if which == "details" { a.details = true; } }
+        if which == "about" { show_sheet_with(a, || Sheet::About, false) } else if which == "tidy" { show_tidy(a) } else if which == "unlock" { show_unlock(a) } else if which == "record" { show_record(a) } else { show_ais(a); if which == "details" { a.details = true; } }
     }
 }
 
@@ -1280,7 +1291,10 @@ fn more_menu(a: &mut App) {
     let summon = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Summon from RAR…"), Some(sel!(summonFromRar:)), &NSString::from_str("")) };
     unsafe { summon.setTarget(Some(&a.face)); }
     menu.addItem(&summon);
-    let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str("Quit OpenRappter"), Some(sel!(quit:)), &NSString::from_str("q")) };
+    let about = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&format!("About {}", openrappter::brand::NAME)), Some(sel!(aboutPack:)), &NSString::from_str("")) };
+    unsafe { about.setTarget(Some(&a.face)); }
+    menu.addItem(&about);
+    let quit = unsafe { objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(objc2_app_kit::NSMenuItem::alloc(mtm()), &NSString::from_str(&format!("Quit {}", openrappter::brand::NAME)), Some(sel!(quit:)), &NSString::from_str("q")) };
     unsafe { quit.setTarget(Some(&a.face)); }
     menu.addItem(&quit);
     match &a.item {

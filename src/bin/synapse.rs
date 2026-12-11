@@ -4,6 +4,7 @@
 //!   synapse ask       --root R --home H "text"   send one chat; starts the host first if nobody answers
 //!   synapse post      --root R /team '{"homes":[..],"ask":".."}'   send any request (team, jury, spawn, branch, keep, replay)
 //!   synapse allow     --root R --caller C [--home H]   add a caller to the access list (default: every home)
+//!   synapse pack      --root R [--port P]   the Pack view on 127.0.0.1 (tiles, feed, books, Listen); prints its address
 //!   synapse install   --root R --label L [--env-from P]   Mac: a launchd job that starts the host on the first connection
 //!   synapse plist     --root R --label L --out F [--env-from P]   write that job's plist without loading it
 //!   synapse uninstall --root R [--label L]   remove the job, socket and synapse.json; keeps every home folder
@@ -53,10 +54,15 @@ fn main() {
             allow_list(&root).remember(&caller, &door);
             println!("allowed {caller} -> {door}");
         }
+        Some("pack") => {
+            let port = arg(&args, "--port").map(|p| p.parse().unwrap_or_else(|_| die("--port must be a number"))).unwrap_or(0);
+            let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
+            openrappter::pack::serve(&root, port, openrappter::pack_engine::load(&home)).unwrap_or_else(|e| die(&e))
+        }
         Some("install") => install_cmd(&root, &args),
         Some("plist") => plist_cmd(&root, &args),
         Some("uninstall") => uninstall_cmd(&root, &args),
-        _ => die("say serve, ask, allow, install or uninstall"),
+        _ => die("say serve, ask, pack, allow, install or uninstall"),
     }
 }
 

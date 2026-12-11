@@ -1,5 +1,6 @@
 //! OpenRappter in Rust. Carried over from the Mac app piece by piece; each piece keeps the same files on disk
 //! (`~/.openrappter/...`) and passes the Mac app's own tests, rewritten here.
+pub mod pack;
 pub mod synapse;
 pub mod synapse_repo;
 pub mod synapse_swarm;

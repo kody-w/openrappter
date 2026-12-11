@@ -260,6 +260,12 @@ fn seen_key(s: &Stem) -> String { s.folder.display().to_string() }
 /// Offer each Brainstem not offered before: one card each. Returns how many cards were made.
 pub fn offer(home: &Path, stems: &[Stem]) -> usize { offer_from(home, stems, false) }
 
+/// Asks that mean "go back to your own mind".
+pub fn is_own_ask(asked: &str) -> bool {
+    let l: String = asked.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
+    ["use my own mind", "use your own mind", "go back to your own mind", "use your own brainstem"].contains(&l.split_whitespace().collect::<Vec<_>>().join(" ").as_str())
+}
+
 /// Asks that mean "find my Brainstems", and nothing else about a Brainstem.
 pub fn is_find_ask(asked: &str) -> bool {
     let l: String = asked.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
@@ -298,7 +304,12 @@ fn offer_from(home: &Path, stems: &[Stem], again: bool) -> usize {
 
 /// On load, in the background: look, then offer. The app calls this; tests call `offer` with their own Brainstems.
 pub fn offer_on_load(home: PathBuf) {
-    std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(8)); offer(&home, &look(&home)); });
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(8));
+        offer(&home, &look(&home));
+        // An AI already signed in here (Copilot CLI, Claude Code) can be the mind too, with no Brainstem.
+        crate::helper_mind::offer(&home, &crate::helper_mind::found());
+    });
 }
 
 /// A press on an estate card (or `--estate use|copy|own|uncopy <port>`). None when it is not an estate action.
@@ -308,6 +319,9 @@ pub fn apply(home: &Path, action: &str) -> Option<String> {
     if verb == "no" { return Some("Okay. Say \"find my Brainstems\" any time.".into()); }
     if verb == "unsignin" {
         return Some(if unshare_sign_in(home) { "I took the shared sign-in away again.".into() } else { "There was no shared sign-in of mine to take away.".into() });
+    }
+    if verb == "helper" {
+        return Some(match crate::helper_mind::Kind::from_word(rest) { Some(k) => crate::helper_mind::choose(home, k).unwrap_or_else(|e| e), None => "Say which: copilot or claude.".into() });
     }
     if verb == "own" {
         let _ = crate::settings::set(home, "mind", None);
@@ -360,7 +374,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let (verb, port) = (args.get(i + 1).map(String::as_str), args[(i + 2).min(args.len())..].join(" "));
     let port = port.as_str();
     match verb {
-        Some(v @ ("use" | "copy" | "uncopy" | "own" | "no" | "signin" | "unsignin")) => {
+        Some(v @ ("use" | "copy" | "uncopy" | "own" | "no" | "signin" | "unsignin" | "helper")) => {
             match apply(home, &format!("estate:{v}:{port}")) { Some(l) => { println!("{l}"); Some(0) } None => { eprintln!("Give the port, e.g. --estate {v} 7071"); Some(2) } }
         }
         _ => {

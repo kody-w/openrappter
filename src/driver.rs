@@ -38,12 +38,34 @@ impl Hands for NoHands {
     fn set_clipboard(&self, _: &str) -> bool { false }
 }
 
-/// The real hands on Mac and Windows.
+/// The real hands on Mac and Windows. Clipboard text goes in and out as UTF-8 exactly (nothing trimmed), no
+/// window is shown on Windows, and every helper program is given at most five seconds.
 pub struct DeviceHands;
+
+/// Run a small helper program, feeding `input`; its output, or None if it failed or took over five seconds.
+fn helper(mut cmd: std::process::Command, input: Option<&str>) -> Option<Vec<u8>> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }   // CREATE_NO_WINDOW
+    #[cfg(target_os = "macos")] { cmd.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8"); }
+    let mut child = cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    if let Some(text) = input { let mut s = child.stdin.take()?; if s.write_all(text.as_bytes()).is_err() { let _ = child.kill(); return None; } }
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || { let mut b = vec![]; let _ = out.read_to_end(&mut b); b });
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => { let b = reader.join().ok()?; return status.success().then_some(b); }
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
+        }
+    }
+}
+
 impl Hands for DeviceHands {
     fn open_page(&self, url: &str) {
         #[cfg(target_os = "macos")] { let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn(); }
-        #[cfg(windows)] { let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn(); }
+        #[cfg(windows)] { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn(); }
         #[cfg(not(any(target_os = "macos", windows)))] { let _ = std::process::Command::new("xdg-open").arg(url).spawn(); }
     }
     fn show_file(&self, path: &Path) {
@@ -52,19 +74,18 @@ impl Hands for DeviceHands {
         #[cfg(not(any(target_os = "macos", windows)))] { if let Some(p) = path.parent() { let _ = std::process::Command::new("xdg-open").arg(p).spawn(); } }
     }
     fn clipboard(&self) -> Option<String> {
-        #[cfg(target_os = "macos")] let out = std::process::Command::new("/usr/bin/pbpaste").output().ok()?;
-        #[cfg(windows)] let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", "Get-Clipboard -Raw"]).output().ok()?;
-        #[cfg(not(any(target_os = "macos", windows)))] let out = std::process::Command::new("xclip").args(["-selection", "clipboard", "-o"]).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string())
+        #[cfg(target_os = "macos")] let cmd = std::process::Command::new("/usr/bin/pbpaste");
+        #[cfg(windows)] let cmd = { let mut c = std::process::Command::new("powershell"); c.args(["-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $t = Get-Clipboard -Raw; if ($t -ne $null) { [Console]::Out.Write($t) }"]); c };
+        #[cfg(not(any(target_os = "macos", windows)))] let cmd = { let mut c = std::process::Command::new("xclip"); c.args(["-selection", "clipboard", "-o"]); c };
+        helper(cmd, None).map(|b| String::from_utf8_lossy(&b).into_owned())
     }
     fn set_clipboard(&self, text: &str) -> bool {
-        use std::io::Write;
-        #[cfg(target_os = "macos")] let mut cmd = std::process::Command::new("/usr/bin/pbcopy");
-        #[cfg(windows)] let mut cmd = { let mut c = std::process::Command::new("powershell"); c.args(["-NoProfile", "-Command", "$input | Set-Clipboard"]); c };
-        #[cfg(not(any(target_os = "macos", windows)))] let mut cmd = { let mut c = std::process::Command::new("xclip"); c.args(["-selection", "clipboard"]); c };
-        let Ok(mut child) = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() else { return false };
-        let wrote = child.stdin.take().map(|mut s| s.write_all(text.as_bytes()).is_ok()).unwrap_or(false);
-        wrote && child.wait().map(|s| s.success()).unwrap_or(false)
+        #[cfg(target_os = "macos")] let cmd = std::process::Command::new("/usr/bin/pbcopy");
+        #[cfg(windows)] let cmd = { let mut c = std::process::Command::new("powershell"); c.args(["-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())"]); c };
+        #[cfg(not(any(target_os = "macos", windows)))] let cmd = { let mut c = std::process::Command::new("xclip"); c.args(["-selection", "clipboard"]); c };
+        helper(cmd, Some(text)).is_some()
     }
 }
 
@@ -81,17 +102,32 @@ pub fn open_for(hands: &dyn Hands, target: &str) -> bool {
 /// The sign-in code: put it on the clipboard (keeping what was there) and open GitHub's page for it. Only a
 /// github.com page is opened. Returns what was on the clipboard before, the first time.
 pub fn show_code(hands: &dyn Hands, code: &crate::creature::LoginCode, kept: &mut Option<Option<String>>) {
-    if hands.clipboard().as_deref() != Some(code.code.as_str()) {
-        let before = hands.clipboard();
-        if hands.set_clipboard(&code.code) && kept.is_none() { *kept = Some(before); }
-    }
+    let before = hands.clipboard();
+    if before.as_deref().map(str::trim) != Some(code.code.as_str()) && hands.set_clipboard(&code.code) && kept.is_none() { *kept = Some(before); }
     if code.url.starts_with("https://github.com/") { hands.open_page(&code.url); }
 }
 
 /// Sign-in is over: put back what was on the clipboard, but only if the code is still there (never undo a newer copy).
 pub fn restore_clipboard(hands: &dyn Hands, code: Option<&str>, kept: &mut Option<Option<String>>) {
     let Some(before) = kept.take() else { return };
-    if code.is_some() && hands.clipboard().as_deref() == code { if let Some(b) = before { hands.set_clipboard(&b); } }
+    if code.is_some() && hands.clipboard().as_deref().map(str::trim) == code { if let Some(b) = before { hands.set_clipboard(&b); } }
+}
+
+/// The thread that does the hands' work, one effect at a time, keeping what was on the clipboard before sign-in.
+fn hand_worker(hands: Arc<dyn Hands>) -> Sender<E> {
+    let (tx, rx) = channel::<E>();
+    std::thread::spawn(move || {
+        let (mut kept, mut shown): (Option<Option<String>>, Option<String>) = (None, None);
+        for e in rx {
+            match e {
+                E::ShowCode(code) => { show_code(&*hands, &code, &mut kept); shown = Some(code.code); }
+                E::RestoreClipboard => restore_clipboard(&*hands, shown.take().as_deref(), &mut kept),
+                E::Open(target) => { if !open_for(&*hands, &target) { eprintln!("openrappter: a card asked to open something that is not a web page or a file here; ignored"); } }
+                _ => {}
+            }
+        }
+    });
+    tx
 }
 
 /// Brainstems to try, in order. If none answers and there is a way to start one, it is started and waited for.
@@ -260,7 +296,8 @@ impl Driver {
         let (back, shown) = (tx.clone(), view.clone());
         start_jobs(link.clone(), needs_dir.clone(), tx.clone());
         std::thread::spawn(move || {
-            let (mut kept_clipboard, mut shown_code): (Option<Option<String>>, Option<String>) = (None, None);
+            // The hands work on their own thread, in order, so a slow clipboard or browser never stops the creature.
+            let hand = hand_worker(hands);
             let mut creature = CreatureStateMachine::new(); creature.set_recheck_every(recheck_every); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
             let mut first = Some(CreatureEvent::FindMind);
             let (mut narrator, mut looked) = (crate::narrate::Narrator::new(), 0.0_f64);
@@ -315,9 +352,7 @@ impl Driver {
                                 E::Later(need) => cards.later(&need),
                                 // Sign-in, through the mind: the code, "done yet?", then one more look to be sure.
                                 E::StartLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginStarted(id, l.start_login())); }); }
-                                E::ShowCode(code) => { show_code(&*hands, &code, &mut kept_clipboard); shown_code = Some(code.code); }
-                                E::RestoreClipboard => restore_clipboard(&*hands, shown_code.take().as_deref(), &mut kept_clipboard),
-                                E::Open(target) => { if !open_for(&*hands, &target) { eprintln!("openrappter: a card asked to open something that is not a web page or a file here; ignored"); } }
+                                e @ (E::ShowCode(_) | E::RestoreClipboard | E::Open(_)) => { let _ = hand.send(e); }
                                 E::PollLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginPolled(id, l.login_progress())); }); }
                                 E::ConfirmLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginConfirmed(id, l.find())); }); }
                                 _ => {}   // ears, screen reading and start-at-sign-in are not built on this runner yet

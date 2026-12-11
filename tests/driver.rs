@@ -289,11 +289,11 @@ fn the_clock_answers_only_whole_time_asks() {
 
 /// Hands that remember what they were asked to do, with a pretend clipboard.
 #[derive(Default)]
-struct Recorded { pages: Mutex<Vec<String>>, files: Mutex<Vec<std::path::PathBuf>>, clip: Mutex<Option<String>> }
+struct Recorded { pages: Mutex<Vec<String>>, files: Mutex<Vec<std::path::PathBuf>>, clip: Mutex<Option<String>>, slow: Duration }
 impl Hands for Recorded {
     fn open_page(&self, url: &str) { self.pages.lock().unwrap().push(url.into()); }
     fn show_file(&self, path: &std::path::Path) { self.files.lock().unwrap().push(path.into()); }
-    fn clipboard(&self) -> Option<String> { self.clip.lock().unwrap().clone() }
+    fn clipboard(&self) -> Option<String> { std::thread::sleep(self.slow); self.clip.lock().unwrap().clone() }
     fn set_clipboard(&self, text: &str) -> bool { *self.clip.lock().unwrap() = Some(text.into()); true }
 }
 use std::sync::Mutex;
@@ -301,7 +301,7 @@ use std::sync::Mutex;
 #[test]
 fn sign_in_opens_github_copies_the_code_and_puts_the_clipboard_back() {
     let hands = Arc::new(Recorded::default());
-    *hands.clip.lock().unwrap() = Some("what the person had copied".into());
+    *hands.clip.lock().unwrap() = Some("what the person had copied, café 🦖\n".into());
     let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let d = std::env::temp_dir().join(format!("drh-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
     let creature = Driver::start_full(Arc::new(Hungry::new(true, false)), needs, d.join("chats"), Arc::new(|| {}), 3600.0, hands.clone());
@@ -309,7 +309,7 @@ fn sign_in_opens_github_copies_the_code_and_puts_the_clipboard_back() {
     creature.send(CreatureEvent::SignIn);
     until("GitHub's sign-in page was opened", || hands.pages.lock().unwrap().iter().any(|u| u == "https://github.com/login/device"));
     until("signed in and ready", || !creature.view().hungry && card_id(&creature) != "creature:signing-in");
-    until("the clipboard is put back", || hands.clipboard().as_deref() == Some("what the person had copied"));
+    until("the clipboard is put back exactly", || hands.clipboard().as_deref() == Some("what the person had copied, café 🦖\n"));
 }
 
 #[test]
@@ -360,4 +360,40 @@ fn the_code_card_names_the_page_and_the_code_in_plain_words() {
     let creature = hungry_creature(Hungry::new(true, true));
     creature.send(CreatureEvent::SignIn);
     until("the card names the code and the page", || creature.view().need.map(|n| n.title.contains("ABCD-1234") && n.title.contains("github.com/login/device")).unwrap_or(false));
+}
+
+/// A mind whose sign-in code points at a page that is not GitHub's.
+struct OffGithub;
+impl MindLink for OffGithub {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("unauthenticated", "1", "pretend", 3)) }
+    fn chat(&self, m: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        Ok(MindReply { text: m.into(), senses: BTreeMap::new(), session_id: None, raw: String::new() })
+    }
+    fn start_login(&self) -> Result<LoginCode, CreatureFailure> { Ok(LoginCode::new("EVIL-0001", "https://evil.example/login/device")) }
+}
+
+#[test]
+fn a_code_for_a_page_that_is_not_githubs_is_never_shown() {
+    let hands = Arc::new(Recorded::default());
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("dre-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
+    let creature = Driver::start_full(Arc::new(OffGithub), needs, d.join("chats"), Arc::new(|| {}), 3600.0, hands.clone());
+    until("the mind is found hungry", || creature.view().hungry);
+    creature.send(CreatureEvent::SignIn);
+    until("it says how to sign in instead", || creature.view().need.map(|n| n.title.contains("can't get a sign-in code")).unwrap_or(false));
+    assert!(!creature.view().need.map(|n| n.title.contains("evil")).unwrap_or(false));
+    assert!(hands.pages.lock().unwrap().is_empty() && hands.clipboard().is_none());
+}
+
+#[test]
+fn a_slow_clipboard_never_holds_up_the_code_card() {
+    let hands = Arc::new(Recorded { slow: Duration::from_secs(3), ..Default::default() });
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("drs-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
+    let creature = Driver::start_full(Arc::new(Hungry::new(true, true)), needs, d.join("chats"), Arc::new(|| {}), 3600.0, hands.clone());
+    until("the mind is found hungry", || creature.view().hungry);
+    let t = Instant::now();
+    creature.send(CreatureEvent::SignIn);
+    until("the code card shows", || card_id(&creature) == "creature:signing-in" && creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
+    assert!(t.elapsed() < Duration::from_secs(2), "the card waited for the clipboard: {:?}", t.elapsed());
 }

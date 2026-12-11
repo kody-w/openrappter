@@ -328,6 +328,8 @@ impl CreatureStateMachine {
             LoginStarted(id, result) => {
                 if !self.login_is(id) { return vec![]; }
                 match result {
+                    // A code for any page but GitHub's is never shown: the person would be told to paste it there.
+                    Ok(code) if !code.url.starts_with("https://github.com/") => self.fail_login(SIGN_IN_HOW_TO),
                     Ok(code) => {
                         if let Some(l) = self.login.as_mut() { l.code = Some(code.clone()); }
                         vec![E::ShowCode(code), E::Wait(2.0, CreatureWake::Poll(id))]

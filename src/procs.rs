@@ -17,6 +17,18 @@ pub fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Stop a run that went over its limit and everything it started. On Windows there is no group: a `.cmd` program is
+/// cmd.exe with its real work in a child, so the whole tree is ended, else the child runs on alone.
+pub fn stop_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).creation_flags(0x0800_0000)
+            .stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    stop(child);
+}
+
 /// Start a command. Windows sometimes refuses to start Store Python under load (error 1920,
 /// "the file cannot be accessed"); that refusal passes, so try again a few times before giving up.
 pub fn spawn_again(cmd: &mut Command) -> Option<std::process::Child> {
@@ -74,7 +86,7 @@ pub fn run_within_input(cmd: &mut Command, input: &[u8], limit: Duration) -> Opt
         match child.try_wait() {
             Ok(Some(status)) => { stop(&mut child); return Some(Output { status, stdout: out.join().ok()?, stderr: err.join().ok()? }); }
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
-            _ => { stop(&mut child); return None; }
+            _ => { stop_tree(&mut child); return None; }
         }
     }
 }

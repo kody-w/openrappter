@@ -122,7 +122,8 @@ pub fn ask(h: &Helper, prompt: &str, limit: Duration) -> Result<String, String> 
     c.current_dir(&empty).stdin(std::process::Stdio::null());
     if prompt.len() > MAX_PROMPT { let _ = std::fs::remove_dir_all(&empty); return Err("the ask grew too long".into()); }
     let out = crate::procs::run_within_input(&mut c, prompt.as_bytes(), limit);
-    let _ = std::fs::remove_dir_all(&empty);
+    // Windows may hold the folder a moment after the program ends.
+    for n in 0..10u64 { if std::fs::remove_dir_all(&empty).is_ok() || !empty.exists() { break; } std::thread::sleep(Duration::from_millis(100 * (n + 1))); }
     let out = out.ok_or("it took too long")?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || text.is_empty() { return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("it gave no answer").to_string()); }

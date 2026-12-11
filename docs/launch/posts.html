@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenRappter launch posts (drafts, not posted)</title>
+<style>
+body{margin:0;background:#0d0f0d;color:#f3f5f2;font:16px/1.55 -apple-system,system-ui,sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:32px 20px}
+h1{font-size:28px;margin:0 0 6px}.note{color:#a3aba1;margin:0 0 24px}
+.post{background:#161a16;border:1px solid #263026;border-radius:14px;padding:18px 20px;margin:0 0 18px}
+.post h2{font-size:16px;margin:0 0 4px;color:#7bd389}.rule{color:#a3aba1;font-size:14px;margin:0 0 12px}
+.body{background:#0d0f0d;border:1px solid #263026;border-radius:10px;padding:14px}
+.body p{margin:0 0 10px}
+button{margin-top:10px;background:#7bd389;color:#06170a;border:0;border-radius:10px;padding:9px 16px;font-weight:700;cursor:pointer}
+</style></head><body><div class="wrap">
+<h1>🦖 Launch posts</h1>
+<p class="note">Drafts only. Nothing is posted. Each Copy button puts rich text and plain text on the clipboard. Every claim is true for v3.7.0.</p>
+
+<div class="post"><h2>Product Hunt: first comment</h2><p class="rule">Rules (help.producthunt.com "Build your product page" and "How to promote your launch"): name up to 40 characters, no emoji; tagline up to 60; description up to 500; gallery 1270×760, at least 1; logo 240×240, under 2 MB; first comment up to 5,000, pinned. Ask for feedback, never for upvotes. No paid or swapped votes, no extra accounts. The day starts at midnight Pacific Time.</p>
+<div class="body" id="ph"><p>Hi! OpenRappter is a small dinosaur that lives at the top of your screen.</p><p>A new AI tool comes out every day. Each one wants you to install it and learn it. We think you should keep one AI, and it should keep up.</p><p>Today it can: find every AI on your computer, map what fills your disk and clear only what you pick, keep a plain record you own, and learn new skills from files you give it. It asks before it changes anything. With no AI connected, it says so. It never makes an answer up.</p><p>Free and open, for Mac and Windows. I would love to hear what you want it to eat next. If it helps you, a star on GitHub helps other people find it. 🦖💚</p></div><button data-for="ph">Copy</button></div>
+
+<div class="post"><h2>Reddit</h2><p class="rule">Rules: NOT CONFIRMED. Our page reader could not open the rules pages for r/macapps, r/LocalLLaMA, r/SideProject or r/opensource, or Reddit's help pages. Before posting, open each community's sidebar and rules in a browser. Check self-promotion limits, required flair or title tags, and any karma or account-age gate. Post where self-promotion is allowed, and take part in the community, not only to post links.</p>
+<div class="body" id="rd"><p>I made a small free app that finds every AI tool running on your computer and maps your disk</p><p>It is a little dinosaur in the menu bar (Mac) or by the clock (Windows). It lists the AI tools it finds, maps what fills your disk, and clears only what you pick. It keeps a plain log on your computer. It asks before it changes anything. Free and open source. Happy to answer questions. If it helps you, a star on GitHub helps other people find it.</p><p>https://kody-w.github.io/openrappter/</p></div><button data-for="rd">Copy</button></div>
+
+<div class="post"><h2>dev.to / short blog post</h2><p class="rule">Rules: post as a full article, not only a link. Tag it (up to 4 tags, e.g. opensource, ai, macos, showdev). Say plainly that you made it. Not confirmed from dev.to's own pages; check the editor before posting.</p>
+<div class="body" id="dev"><p><b>Too many AI tools on one computer? I keep one, and it keeps up.</b></p><p>A new AI tool comes out every day. Each one wants to be installed, learned and remembered. My laptop ended up with copies of the same helper and tools left running from tests.</p><p>So we made OpenRappter: a small dinosaur in the menu bar (Mac) or by the clock (Windows). Today it finds every AI on the computer, and it only looks. It maps what fills your disk, labels each part (can go, should stay, or you decide) and clears only what you pick. It keeps a plain record on your computer that you can save to one file. It learns new skills from files you give it, and it refuses a signed skill that someone changed. With no AI connected it says so, and it never makes an answer up.</p><p>It is free and open source (MIT): https://kody-w.github.io/openrappter/</p><p>If it helps you, a star on GitHub helps other people find it.</p><p>KodySI</p></div><button data-for="dev">Copy</button></div>
+
+<div class="post"><h2>X</h2><p class="rule">Rules: one post, 280 characters or fewer, one link. No buying engagement.</p>
+<div class="body" id="x"><p>The AI that eats other AIs. 🦖</p><p>You keep one AI. It keeps up. A small dinosaur in your menu bar finds every AI on your computer, maps your disk and keeps the record. Free, for Mac and Windows.</p><p>https://kody-w.github.io/openrappter/</p></div><button data-for="x">Copy</button></div>
+
+<p class="note">Each post may end with: "If it helps you, a star on GitHub helps other people find it." Never offer anything for a star.</p>
+<p class="note">KodySI</p>
+</div>
+<script>
+document.querySelectorAll('button[data-for]').forEach(b=>b.addEventListener('click',async()=>{
+  const el=document.getElementById(b.dataset.for);
+  const html=el.innerHTML, text=[...el.querySelectorAll('p')].map(p=>p.innerText).join('\n\n');
+  try{await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([html],{type:'text/html'}),'text/plain':new Blob([text],{type:'text/plain'})})]);}
+  catch(e){await navigator.clipboard.writeText(text);}
+  b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500);
+}));
+</script></body></html>

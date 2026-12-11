@@ -476,6 +476,69 @@ pub fn carry_hands(kernel_home: &Path) -> bool {
     })
 }
 
+// ---- The creature's own mind thinks with the strongest model the account can use ----
+
+/// The strongest Claude in a list of model ids: Opus before Sonnet, the newest version first. None when neither
+/// is there (the kernel's own choice then stands).
+pub fn strongest(models: &[String]) -> Option<String> {
+    models.iter().filter_map(|m| claude_rank(m).map(|r| (r, m))).max_by(|a, b| a.0.cmp(&b.0)).map(|(_, m)| m.clone())
+}
+
+/// (family, major, minor) of a Claude id, the way the kernel reads them: `claude-opus-5.5`, `claude-opus-4-5`,
+/// `claude-sonnet-4-20250514` (a date at the end is left out), `claude-opus-41` (4.1). Opus 2, Sonnet 1; others None.
+pub fn claude_rank(id: &str) -> Option<(u8, u32, u32)> {
+    let rest = id.strip_prefix("claude-")?;
+    let (family, version) = rest.split_once('-')?;
+    let f = match family { "opus" => 2, "sonnet" => 1, _ => return None };
+    let mut parts: Vec<&str> = version.split(['.', '-']).collect();
+    if parts.len() > 1 && parts.last().map(|p| p.len() >= 6).unwrap_or(false) { parts.pop(); }
+    if parts.is_empty() || parts.len() > 2 || !parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) { return None; }
+    let (major, minor) = match parts.as_slice() {
+        [one] if one.len() == 2 => (one[..1].parse().ok()?, one[1..].parse().ok()?),
+        [one] if one.len() == 1 => (one.parse().ok()?, 0),
+        [a, b] if a.len() <= 2 && b.len() <= 2 => (a.parse().ok()?, b.parse().ok()?),
+        _ => return None,
+    };
+    Some((f, major, minor))
+}
+
+impl MindClient {
+    /// The models this mind can use (`available`), and the one it uses now.
+    pub fn models(&self) -> Result<(Vec<String>, String), MindError> {
+        let (status, data) = self.call("GET", "/models", None)?;
+        if status != 200 { return Err(MindError::BadStatus(status)); }
+        let v: Value = serde_json::from_slice(&data).map_err(|_| MindError::BadBody(start_of(&data)))?;
+        // Only models the account's own list says are available: the kernel's built-in placeholders have no
+        // "available" and must never be taken for the real list.
+        let ids = v["models"].as_array().into_iter().flatten().filter(|m| m["available"].as_bool() == Some(true)).filter_map(|m| m["id"].as_str().map(String::from)).collect();
+        Ok((ids, v["current"].as_str().unwrap_or_default().to_string()))
+    }
+    pub fn set_model(&self, id: &str) -> Result<(), MindError> {
+        let (status, _) = self.call("POST", "/models/set", Some(json!({"model": id}).to_string().as_bytes()))?;
+        if status == 200 { Ok(()) } else { Err(MindError::BadStatus(status)) }
+    }
+}
+
+/// Give the creature's own mind the strongest model the account can use: `OPENRAPPTER_MODEL` if that is one of
+/// them, else the strongest Claude. A choice the person made in the kernel's page is never changed: the creature
+/// remembers what it chose itself (`<home>/model.json`) and only moves its own choice (so a newer Opus is taken up
+/// when it comes). A kernel pick cleared since ("auto") is the person's choice too.
+/// Ok(Some(model)) it set one; Ok(None) nothing to do; Err(()) not ready yet (no real model list): try again later.
+pub fn prefer_strongest(client: &MindClient, kernel_home: &Path, home: &Path) -> Result<Option<String>, ()> {
+    let sticky = fs::read_to_string(kernel_home.join("src").join("rapp_brainstem").join(".brainstem_model")).ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["model"].as_str().map(String::from));
+    let mine = fs::read_to_string(home.join("model.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["model"].as_str().map(String::from));
+    if sticky != mine && (sticky.is_some() || mine.is_some()) { return Ok(None); }
+    let (ids, current) = client.models().map_err(|_| ())?;
+    if ids.is_empty() { return Err(()); }
+    let Some(wanted) = std::env::var("OPENRAPPTER_MODEL").ok().filter(|m| ids.contains(m)).or_else(|| strongest(&ids)) else { return Ok(None) };
+    if wanted == current && sticky.as_deref() == Some(wanted.as_str()) { return Ok(None); }
+    client.set_model(&wanted).map_err(|_| ())?;
+    let _ = fs::create_dir_all(home);
+    let _ = fs::write(home.join("model.json"), json!({"model": wanted}).to_string());
+    Ok(Some(wanted))
+}
+
 /// The creature's own Brainstem's address: :18790, or `OPENRAPPTER_OWN_PORT` (for proofs beside a running one).
 pub fn own_mind_url() -> String { format!("http://127.0.0.1:{}", std::env::var("OPENRAPPTER_OWN_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(18790)) }
 
@@ -571,9 +634,13 @@ fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result
     let logs = kernel_home.join("logs"); let _ = fs::create_dir_all(&logs);
     crate::logcap::cap(&logs.join("kernel.log"), crate::logcap::LIMIT);
     let log = fs::OpenOptions::new().create(true).append(true).open(logs.join("kernel.log"))?;
-    launcher(run_sh)
-        .env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())
-        .stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).spawn()
+    let mut c = launcher(run_sh);
+    c.env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())
+        .stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    // Started from the windowless face: no console window, and not stopped with it.
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000 | 0x0000_0200); }
+    c.spawn()
 }
 
 /// The Mac's service keeper. On any other desktop it is not there and this answers -1.

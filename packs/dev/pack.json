@@ -1,0 +1,47 @@
+{
+ "schema": "openrappter-pack/1.0",
+ "id": "dev",
+ "name": "Dev Pack",
+ "for": "people coming from a single coding agent (Claude Code, Copilot CLI and the like)",
+ "promise": "A builder that never grades its own homework: a separate checker re-runs the tests and says verified or not verified.",
+ "rooms": [
+  {
+   "role": "builder",
+   "title": "Builder",
+   "soul": "souls/builder.md",
+   "agents": [
+    "builder_agent.py"
+   ]
+  },
+  {
+   "role": "checker",
+   "title": "Checker",
+   "soul": "souls/checker.md",
+   "agents": [
+    "checker_agent.py"
+   ]
+  },
+  {
+   "role": "memory",
+   "title": "Memory Keeper",
+   "soul": "souls/memory.md",
+   "agents": [
+    "memory_keeper_agent.py"
+   ]
+  }
+ ],
+ "import": {
+  "room": "memory",
+  "how": "memory_keeper",
+  "what": "Your existing notes or memory files (.md, .txt, .json): project conventions, past lessons, CLAUDE.md/AGENTS.md-style instructions exported as markdown."
+ },
+ "first_run": {
+  "steps": [
+   "The Builder writes slug.py from the task (a URL slug helper) and says it is written, not yet verified.",
+   "The Checker re-runs the tests itself: NOT VERIFIED, with the failing test named. The pack caught its own bug before you did.",
+   "The Builder fixes the cause, the Checker re-runs: VERIFIED. The Memory Keeper saves the lesson."
+  ],
+  "wow_step": 2,
+  "budget_seconds": 60
+ }
+}

@@ -10,9 +10,9 @@ use std::path::PathBuf;
 /// How far back a step still counts as "now", in seconds.
 pub const NOW: f64 = 15.0 * 60.0;
 
-/// Pulse's step log: `PULSE_STATE/steps.jsonl`, or `~/.airaptr/pulse/steps.jsonl`.
+/// Pulse's step log: `PULSE_STATE/steps.jsonl`, or `~/.openrappter/pulse/steps.jsonl`.
 pub fn steps_file() -> PathBuf {
-    match std::env::var("PULSE_STATE") { Ok(d) if !d.is_empty() => PathBuf::from(d), _ => crate::needs::home().join(".airaptr").join("pulse") }.join("steps.jsonl")
+    match std::env::var("PULSE_STATE") { Ok(d) if !d.is_empty() => PathBuf::from(d), _ => crate::needs::home().join(".openrappter").join("pulse") }.join("steps.jsonl")
 }
 
 /// `2026-12-07T11:19:28-0500` (or `+05:30`, or `Z`) as seconds since 1970. None when it is not that shape.

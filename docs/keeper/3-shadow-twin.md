@@ -43,7 +43,7 @@ card only by winning. The real Brainstem is never asked anything.
 The copies run their AI with every hook off (a throwaway settings file, `--settings`) and with HOME pointed at a
 throwaway folder that holds only the account entry and a link to the login keychain (the sign-in). Nothing of the
 owner's hooks, skills or settings runs inside a trial. Before and after each trial the keeper reads the owner's real
-places (`~/.airaptr/stay-up`, `~/.openrappter/needs`, `~/.openrappter/record`). A change to the needs or the Record fails
+places (`~/.openrappter/stay-up`, `~/.openrappter/needs`, `~/.openrappter/record`). A change to the needs or the Record fails
 the trial. Stay-up is rewritten all day by the owner's live sessions, so there the trial fails when an entry points
 inside the trial's temp folder. Existing stay-up entries are never touched.
 

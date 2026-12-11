@@ -28,7 +28,9 @@ view reads. The first runs use only Python's standard library: no model, no netw
 
 Company Pack: *Turn any idea into an AI company. Every unicorn starts as an egg 🦖🥚* (`hatch` makes the pack).
 
-## Measured time to wow
+## Time to wow (scripted, not measured)
+
+These numbers are scripted, not measured: they come from one scripted run and are not on the release claims list.
 
 Fresh, empty `HOME`, `pack.py try <pack>`, timed from the command starting (install included) to the wow
 moment, on an Apple M4 Max laptop (2026-12-11), each pack installed after the one above it:

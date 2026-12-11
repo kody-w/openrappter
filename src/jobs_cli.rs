@@ -3,6 +3,8 @@
 //!   --night-shift on|off|now [--folder D]   tidy one folder (Downloads unless told)
 //!   --card <action> ["<label>"]             press a card button (jobs:undo:<id>, nightly:undo:<receipt>)
 //!   --record [--since 7d] [--export F]      the Record: what happened, in plain words, or one JSON/.md file
+//!   --call '<json>' | -                    run one agent's perform() with no model: {"agent","action","parameters","user_guid"}
+//!   --call-list                             the agents a call may name
 //!   --keep-chats [--since DAY] [--from D]   keep your Copilot chats as Brainstem chat files you own (chats/kept)
 //! `--box <folder>/needs` points at another creature home, exactly as with --serve. The mind is `OPENRAPPTER_MIND`,
 //! else the creature's own Brainstem on :18790.
@@ -28,6 +30,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
     // The signed-in Brainstem is one optional mind: used only when asked for. Otherwise jobs wait for any mind.
     let use_brainstem = args.iter().any(|a| a == "--brainstem") || std::env::var("OPENRAPPTER_MIND").map(|s| !s.is_empty()).unwrap_or(false);
     let brain = mind();
+    if let Some(code) = crate::call::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::record::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::kept::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::estate::cli(&home, args) { return Some(code); }

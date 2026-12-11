@@ -46,18 +46,36 @@ Want it gone? `openrappter --uninstall` removes the program (on Windows it names
 ## Which AI runs it
 
 - **A Brainstem** on this computer, signed in with the GitHub Copilot account you already have. That is the default.
-- **Any other AI you already use** (Claude, Copilot, others) can take a waiting job: `openrappter --next-job`, then
-  `openrappter --job-answer <id> "<answer>"`. OpenRappter does the careful part (cards, receipts, Undo).
+  OpenRappter starts its own, and its own thinks with the strongest model your account can use (Opus first) unless
+  you pick one yourself.
+- **A Brainstem you already have.** On first start OpenRappter looks for other Brainstems on this computer and asks,
+  once each: **Use it** (it becomes OpenRappter's mind), **Copy its abilities**, or **Use its sign-in** (no second
+  sign-in). Your Brainstem is never changed. Say "find my Brainstems" to see them again; `openrappter --estate` lists them.
+- **Any other AI you already use** (Claude Code, Copilot CLI, Codex, others) can take a waiting job. The "Feed me"
+  card gives them the `openrappter-jobs` skill; by hand it is `openrappter --next-job`, then
+  `openrappter --job-answer <id> -` with the answer on standard input. OpenRappter does the careful part (cards,
+  receipts, Undo).
 
-## Three kinds of skill
+## Feeding it
 
-The full reference for AI agents (every command, and where each kind runs) is [skills.md](skills.md).
+Once its mind is ready, one **Feed me** card shows what it can take in on this computer, with **Try one now** for a
+first real result. Say "feed me" to see it again.
 
-Put any of these in `~/.openrappter/skills/`, or run `openrappter --add <github link>`. See them with `openrappter --skills`.
+- **Abilities are agent files.** `openrappter --add <file or GitHub link>` puts one straight where chat can use it.
+- **A `SKILL.md`** (from RAR, or any AI tool's skill) is kept in `~/.openrappter/skills/` and becomes one ability: a
+  RAPP skill is checked against its fingerprint first; a plain one hands its instructions to the mind and never runs.
+- **Your other AI tools' skills:** `openrappter --take-in` takes in the skills Claude Code, Copilot CLI, Codex,
+  Gemini CLI and Hermes already have. `openrappter --give all` goes the other way.
+- `openrappter --skills` lists every ability once: ready, on a shelf (brought down when an ask needs it), or from a
+  skill. The full reference for AI agents is [skills.md](skills.md).
 
-1. **Agent file** (`something_agent.py`): a small Python file that does one job. The default kind.
-2. **RAPP skill** (a `SKILL.md` with a fingerprint): turned back into its agent file and checked first; a changed one is refused.
-3. **Plain skill** (a `SKILL.md` of instructions): handed to the AI as instructions; never run as code.
+## When something is wrong
+
+Say "something's wrong" (or run `openrappter --report`). It writes a report with nothing private in it (no words
+you said, no names, paths, tokens or email addresses) and puts up one card: **Open GitHub** fills in an issue you can
+read and change before you send it. Nothing is sent by itself.
+
+To use it from a terminal by name, run `openrappter --cli` once.
 
 ## For builders
 

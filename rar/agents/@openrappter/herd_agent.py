@@ -153,14 +153,19 @@ def nonce():
     return sess_read("server.nonce")
 
 
+def canon(path):
+    """One spelling per file: links followed, case folded where the computer ignores case."""
+    return os.path.normcase(os.path.realpath(path)) if path else ""
+
+
 def me():
-    return os.path.abspath(__file__)
+    return canon(__file__)
 
 
 def owner_conflict():
     """Another copy of this file, still there, already runs this session: this copy does not steer it."""
     owner = sess_read("owner")
-    if owner and owner != me() and os.path.exists(owner):
+    if owner and canon(owner) != me() and os.path.exists(owner):
         return "Another Herd already runs herdr here (%s). Use that one, or delete it to switch to this one." % owner
     return None
 
@@ -471,7 +476,7 @@ def watch_pid_path():
 
 def watching():
     # Only a watcher of this very file counts; a watcher of a removed copy ends by itself.
-    return ours(read_int(watch_pid_path()), me(), "--watch")
+    return ours(read_int(watch_pid_path()), os.path.realpath(__file__), "--watch")
 
 
 def watch():
@@ -480,7 +485,7 @@ def watch():
         return
     os.makedirs(STATE, exist_ok=True)
     kw = {"start_new_session": True} if os.name != "nt" else {"creationflags": 0x08000000 | 0x00000200}
-    p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--watch"], stdin=subprocess.DEVNULL,
+    p = subprocess.Popen([sys.executable, os.path.realpath(__file__), "--watch"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
     os.makedirs(needs_dir(), exist_ok=True)
     with open(watch_pid_path(), "w") as f:
@@ -521,15 +526,15 @@ def claim(answer_name):
 
 
 def _watch_loop():
-    me = os.path.abspath(__file__)
+    me = canon(__file__)
     server_pid = None
     while True:
         # The newest server this digest started; kept in memory, so it is known after the folder is gone.
         server_pid = read_int(os.path.join(sess_dir(), "server.pid")) or server_pid
-        if not os.path.exists(me) or sess_read("owner") not in ("", me):
+        if not os.path.exists(me) or canon(sess_read("owner")) not in ("", me):
             # The controller was removed (or another copy took the session over): this watcher ends. Only the owner
             # being removed disconnects herdr.
-            if not os.path.exists(me) and sess_read("owner") in ("", me):
+            if not os.path.exists(me) and canon(sess_read("owner")) in ("", me):
                 disconnect(server_pid)
                 try:
                     os.remove(os.path.join(sess_dir(), "owner"))
@@ -729,6 +734,13 @@ def self_check():
         assert "Another Herd" in json.loads(HerdAgent().perform(action="start", kind="copilot", folder="/tmp"))["words"]
         os.remove(other)
         assert owner_conflict() is None, "a removed owner is taken over"
+        link = os.path.join(home, "link_to_me")
+        try:
+            os.symlink(os.path.dirname(os.path.abspath(__file__)), link)
+            sess_write("owner", os.path.join(link, os.path.basename(__file__)))
+            assert owner_conflict() is None, "the same file by another path is still this copy"
+        except (OSError, NotImplementedError):
+            pass  # no symlinks here (some Windows accounts)
         os.remove(os.path.join(sess_dir(), "owner"))
 
     def start_says_plainly_what_is_missing():

@@ -15,10 +15,31 @@ pub fn check(args: &[String]) -> Option<(i32, String)> {
         if a == "--help" || a == "-h" || a == "help" { return Some((0, help())); }
         let word = a.split('=').next().unwrap_or(a);
         if word.starts_with("--") && word.len() > 2 && !KNOWN.contains(&word) {
-            return Some((2, format!("I don't know \"{word}\", so I did nothing.\n\n{}", help())));
+            let hint = closest(word).map(|k| format!(" Did you mean {k}?")).unwrap_or_default();
+            return Some((2, format!("I don't know \"{word}\", so I did nothing.{hint}\n\n{}", help())));
         }
     }
     None
+}
+
+/// The known word a typo most likely meant: at most two letters off, and only when one word is clearly closest.
+pub fn closest(word: &str) -> Option<&'static str> {
+    fn dist(a: &str, b: &str) -> usize {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut prev = row[0]; row[0] = i + 1;
+            for j in 0..b.len() {
+                let here = row[j + 1];
+                row[j + 1] = (prev + (ca != b[j]) as usize).min(row[j] + 1).min(here + 1);
+                prev = here;
+            }
+        }
+        row[b.len()]
+    }
+    let mut best: Vec<(usize, &'static str)> = KNOWN.iter().copied().chain(["--help"]).map(|k| (dist(word, k), k)).filter(|(d, _)| *d <= 2).collect();
+    best.sort();
+    match best.as_slice() { [(d, _), (e, _), ..] if d == e => None, [(_, k), ..] => Some(*k), [] => None }
 }
 
 /// Reached only when no part of the app took the words. The creature opens for a plain start, or with the few words

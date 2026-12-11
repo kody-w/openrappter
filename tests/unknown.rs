@@ -1,4 +1,4 @@
-use openrappter::unknown::{check, stray, KNOWN};
+use openrappter::unknown::{check, closest, stray, KNOWN};
 
 fn args(v: &[&str]) -> Vec<String> { std::iter::once("openrappter").chain(v.iter().copied()).map(String::from).collect() }
 
@@ -47,4 +47,14 @@ fn a_mix_nobody_handles_never_opens_the_creature() {
     assert!(stray(&args(&["--box", "/tmp/x/needs"])).is_none());
     assert!(stray(&args(&["--serve", "--box", "/tmp/x/needs"])).is_none());
     assert!(stray(&args(&["--send", "--waiting"])).unwrap().starts_with("I couldn't do anything with \"--send --waiting\", so I did nothing."));
+}
+
+#[test]
+fn a_typo_gets_the_word_it_most_likely_meant() {
+    let (_, words) = check(&args(&["--hepl"])).unwrap();
+    assert!(words.starts_with("I don't know \"--hepl\", so I did nothing. Did you mean --help?"), "{words}");
+    assert_eq!(closest("--skils"), Some("--skills"));
+    assert_eq!(closest("--uninstal"), Some("--uninstall"));
+    assert_eq!(closest("--frobnicate"), None, "nothing close: no guess");
+    assert_eq!(closest("--sx"), None, "two words equally close: no guess");
 }

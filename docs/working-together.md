@@ -20,6 +20,13 @@ other. The paper: *Many Minds, One Record*, RAPP paper part 6.
 6. **Hold, then change.** Before changing something shared, hold it; if another AI holds it, work in your own copy.
 7. **One-time jobs are never services.** A repair that should run once must not be left set to restart itself.
 
+## The GUID is the address
+
+Each AI is a GUID. A call carries `user_guid`, and the host (Synapse) loads **the global agents (`agents/`) plus
+the agents in that GUID's folder**, for that call only, with **that GUID's memory**. Nothing from another GUID
+loads. A new skill for one AI is a new file in its GUID folder, live on the next call. Details: `docs/synapse.md`
+on the Synapse branch.
+
 ## The layers
 
 Grail (the Brainstem kernel, never edited) → rooms (Brainstems with agents and memory) → Synapse (many rooms on one

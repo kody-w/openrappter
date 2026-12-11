@@ -40,6 +40,9 @@ def _raw_name(args):
     if m: return m.group(1)
     base = os.path.basename(exe.split(" ")[0])
     if base.startswith("python") and len(exe.split()) > 1: return os.path.basename(exe.split()[1])
+    # A helper named like an app ID (com.apple.WebKit.WebContent, a Safari tab): its own last part, in words.
+    if re.fullmatch(r"(?:com|org|net|io|app|dev|group|co|me)(?:\.[A-Za-z0-9-]+)+", base):
+        return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base.rsplit(".", 1)[-1])
     return base or exe[:40]
 
 def busiest_line(rows):

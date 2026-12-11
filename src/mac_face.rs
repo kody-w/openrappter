@@ -931,6 +931,9 @@ pub fn run() {
     let named = std::env::var("OPENRAPPTER_MIND").ok().filter(|s| !s.is_empty());
     let own = named.is_none();
     let mut minds = Brainstems::new(named.map(|m| vec![m]).unwrap_or_else(|| vec![openrappter::mind::own_mind_url()]));
+    // Not pinned to one mind: the Brainstem the person chose (estate.rs) comes first, and every other Brainstem on
+    // this Mac is offered once, on load, so the person only ever talks to the creature.
+    if own { minds.choice = Some(root.clone()); openrappter::estate::offer_on_load(root.clone()); }
     // No Brainstem answering: start the creature's own, from the kernel folder the app carries (with its own Python).
     if own {
         if let Some(dir) = openrappter::mind::app_kernel_dir() {

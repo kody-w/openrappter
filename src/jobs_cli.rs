@@ -28,6 +28,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
     let use_brainstem = args.iter().any(|a| a == "--brainstem") || std::env::var("OPENRAPPTER_MIND").map(|s| !s.is_empty()).unwrap_or(false);
     let brain = mind();
     if let Some(code) = crate::record::cli(&home, args) { return Some(code); }
+    if let Some(code) = crate::estate::cli(&home, args) { return Some(code); }
     if args.iter().any(|a| a == "--skills") {
         let all = crate::skills::list(&home);
         if all.is_empty() { println!("No skills yet. Put one in {}, or run: openrappter --add <github link>", home.join("skills").display()); }

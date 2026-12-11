@@ -31,7 +31,9 @@ fn a_cartridge_is_shown_unsigned_and_nothing_is_added_without_a_yes() {
 fn the_yes_is_bound_to_the_bytes_and_only_runnable_parts_are_added() {
     let home = temp("yes");
     let yes = yes_of(&add(&home, &vector("tidy.html"), "tidy.html", None).unwrap());
+    assert_eq!(yes.len(), 64, "the whole sha256 is the yes");
     assert!(add(&home, &vector("tidy.html"), "tidy.html", Some("0000000000000000")).is_err());
+    assert!(add(&home, &vector("tidy.html"), "tidy.html", Some(&yes[..32])).is_err(), "a part of it could be matched by other bytes made on purpose");
     assert!(!learned(&home).join("tidy_agent.py").exists());
 
     let said = add(&home, &vector("tidy.html"), "tidy.html", Some(&yes)).unwrap();

@@ -70,12 +70,21 @@ pub struct Look { pub title: String, pub fingerprint: String, pub parts: Vec<(St
 
 /// Check a cartridge (the bytes given) with the reference reader. Nothing it carries runs.
 pub fn look(home: &Path, bytes: &[u8]) -> Result<Look, String> {
-    if !bytes.windows(26).any(|w| w == b"id=\"rapp-html-manifest\">") && !String::from_utf8_lossy(bytes).contains("id=\"rapp-html-manifest\"") {
+    let dir = private_dir("look")?;
+    let l = look_in(home, bytes, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    l
+}
+
+/// Check the bytes from a copy in a private folder only this run can touch (what is checked is what is unpacked).
+fn look_in(home: &Path, bytes: &[u8], dir: &Path) -> Result<Look, String> {
+    if !String::from_utf8_lossy(bytes).contains("id=\"rapp-html-manifest\"") {
         return Err("That page is not a cartridge (it has no rapp-html manifest).".into());
     }
     let fp = fingerprint(bytes)?;
-    let snap = snapshot(home, bytes, &fp)?;
-    let report: Value = serde_json::from_str(&run(home, &["verify", &snap.display().to_string()])?).map_err(|_| "The check gave no report.".to_string())?;
+    let page = dir.join("cartridge.html");
+    std::fs::write(&page, bytes).map_err(|e| e.to_string())?;
+    let report: Value = serde_json::from_str(&run(home, &["verify", &page.display().to_string()])?).map_err(|_| "The check gave no report.".to_string())?;
     let parts = report["parts"].as_array().cloned().unwrap_or_default().iter().map(|p| {
         let kind = p["kind"].as_str().unwrap_or("?").to_string();
         let skipped = p["skipped"].as_bool().unwrap_or(false);
@@ -86,10 +95,10 @@ pub fn look(home: &Path, bytes: &[u8]) -> Result<Look, String> {
     Ok(Look { title: report["title"].as_str().unwrap_or("").to_string(), fingerprint: fp, parts })
 }
 
-/// The bytes being looked at, kept as they are: the install comes from this very copy.
+/// A record of the bytes that were added, named by their whole fingerprint.
 fn snapshot(home: &Path, bytes: &[u8], fp: &str) -> Result<PathBuf, String> {
     let dir = home.join("cartridges"); std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let p = dir.join(format!("{}.html", &fp[..16]));
+    let p = dir.join(format!("{fp}.html"));
     if std::fs::read(&p).ok().as_deref() != Some(bytes) { std::fs::write(&p, bytes).map_err(|e| e.to_string())?; }
     Ok(p)
 }
@@ -101,7 +110,7 @@ pub fn approval_lines(l: &Look, shown_as: &str) -> Vec<String> {
         let what = if *installs { "would be added" } else if kind == "orientation" { "notes for an AI, kept" } else { "kept aside, never run" };
         v.push(if files.is_empty() { format!("  {kind} \"{name}\" ({what})") } else { format!("  {kind} \"{name}\": {} ({what})", files.join(", ")) });
     }
-    if l.parts.iter().any(|p| p.3) { v.push(format!("To add it: openrappter --add {shown_as} --yes {}", &l.fingerprint[..16])); }
+    if l.parts.iter().any(|p| p.3) { v.push(format!("To add it: openrappter --add {shown_as} --yes {}", l.fingerprint)); }
     else { v.push("It carries nothing I run, so there is nothing to add.".into()); }
     v
 }
@@ -109,16 +118,23 @@ pub fn approval_lines(l: &Look, shown_as: &str) -> Vec<String> {
 /// `--add <file.html> [--yes <fingerprint>]`: look first; install only with a yes for these very bytes.
 pub fn add(home: &Path, src: &Path, shown_as: &str, yes: Option<&str>) -> Result<Vec<String>, String> {
     let bytes = std::fs::read(src).map_err(|e| format!("I couldn't read {}: {e}", src.display()))?;
-    let l = look(home, &bytes)?;
-    let Some(yes) = yes else { return Ok(approval_lines(&l, shown_as)) };
-    let yes = yes.trim().to_lowercase();
-    if yes.len() < 16 || !l.fingerprint.starts_with(&yes) {
+    let Some(yes) = yes else { return Ok(approval_lines(&look(home, &bytes)?, shown_as)) };
+    let work = private_dir("add")?;
+    let r = add_in(home, &bytes, yes, &work);
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
+fn add_in(home: &Path, bytes: &[u8], yes: &str, work: &Path) -> Result<Vec<String>, String> {
+    let l = look_in(home, bytes, work)?;
+    // The whole fingerprint, not a part of it: a shorter one could be matched by other bytes made on purpose.
+    if yes.trim().to_lowercase() != l.fingerprint {
         return Err("That yes was for other bytes: the cartridge changed since it was checked, so nothing was added. Look at it again first.".into());
     }
-    // Install from the snapshot that was checked, never from the file again.
-    let snap = snapshot(home, &bytes, &l.fingerprint)?;
-    let out = private_dir("unpack")?;
-    if let Err(e) = run(home, &["unpack", &snap.display().to_string(), &out.display().to_string()]) { let _ = std::fs::remove_dir_all(&out); return Err(e); }
+    // Unpack the very copy that was just checked, in the private folder.
+    let out = work.join("unpacked");
+    run(home, &["unpack", &work.join("cartridge.html").display().to_string(), &out.display().to_string()])?;
+    let snap = snapshot(home, bytes, &l.fingerprint)?;
     let mut lines = vec![];
     for (i, (kind, name, files, installs)) in l.parts.iter().enumerate() {
         let dir = out.join(format!("part-{i}"));
@@ -129,7 +145,6 @@ pub fn add(home: &Path, src: &Path, shown_as: &str, yes: Option<&str>) -> Result
             Err(e) => lines.push(format!("{kind} \"{name}\": {e}")),
         }
     }
-    let _ = std::fs::remove_dir_all(&out);
     let _ = crate::record::log_in(home, &crate::record::Event::new("you", "skills", &format!("Added the cartridge \"{}\" ({})", l.title, &l.fingerprint[..16])).refs(&[snap.display().to_string()]));
     Ok(lines)
 }

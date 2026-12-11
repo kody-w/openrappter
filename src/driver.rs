@@ -214,6 +214,15 @@ impl Driver {
                                         };
                                         // A line the mind puts in quotes after reading the Record must be in the Record.
                                         let r = r.map(|mut reply| { if let Some(home) = dir.parent() { reply.text = crate::quotes::checked(home, &reply.text, asked_at); } reply });
+                                        // A page that came with the answer is checked and kept with it (ui_page.rs); a page
+                                        // with no words gets a few, so the answer always says something.
+                                        let r = r.map(|mut reply| {
+                                            if let (Some(page), Some(home)) = (reply.senses.get("ui").cloned(), dir.parent()) {
+                                                if reply.text.trim().is_empty() { reply.text = "Here it is.".into(); }
+                                                if crate::ui_page::remember(home, &reply.text, &page).is_none() { reply.senses.remove("ui"); }
+                                            }
+                                            reply
+                                        });
                                         // The saved talk keeps the person's own words, without the note to the mind about answer length.
                                         let asked = message.split("\n\nAnswer in under").next().unwrap_or(&message);
                                         if let Ok(reply) = &r { save_turn(&dir, reply.session_id.as_deref().or(session.as_deref()), asked, &reply.text); }

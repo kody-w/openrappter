@@ -180,7 +180,13 @@ impl MindClient {
         }
         if status != 200 { return Err(MindError::BadStatus(status)); }
         let response = text(&obj, "response").ok_or_else(|| MindError::BadBody(start_of(&data)))?;
-        let (words, senses) = parse_senses(&response);
+        let (words, mut senses) = parse_senses(&response);
+        // A page for the person (ui_page.rs): from the reply's own `ui` part, else from an agent's output, so the
+        // model never has to write the page out a second time.
+        match crate::ui_page::extract(senses.get("ui").map(String::as_str), &text(&obj, "agent_logs").unwrap_or_default()) {
+            Some(page) => { senses.insert("ui".into(), page); }
+            None => { senses.remove("ui"); }
+        }
         Ok(MindReply { text: words, senses, session_id: text(&obj, "session_id").or_else(|| text(&obj, "sessionId")), raw: response })
     }
 }

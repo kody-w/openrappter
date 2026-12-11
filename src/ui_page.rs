@@ -1,0 +1,359 @@
+//! Pages in the card: any single-file HTML the rappter shows the person (docs/pages.md).
+//!
+//! Where a page comes from: the mind's reply (`|||UI|||` then one HTML document), an agent's output (the same
+//! mark, read from `agent_logs` so the model never has to repeat it), or a file the person shows it
+//! (`openrappter --show <file.html>`). Every page is one file and is checked as `rapp-html/1` (kody-w/rapp-1,
+//! protocols/rapp-html/1/SPEC.md) by the pinned reference reader before anything is shown (SPEC section 5, "Host
+//! duties"): a plain page, a container of parts, an application page (section 13), or refused whole.
+//!
+//! A page the rappter makes is kept as an in-place application that uses no outside site, so every answer is one file
+//! the person can keep, pass on and open anywhere. Pages are kept by fingerprint (`<home>/ui/answers/<sha256>.html`)
+//! with the reader's verdict beside them, and found again from the answer they came with.
+//!
+//! The page runs in a sandboxed frame inside the card's shell (ui/shell.html): its own opaque origin, no network
+//! unless it is an application whose declared sites the person allowed, and no way to the app except asking the shell.
+//! The shell is the only thing that talks to the app, through a short list of messages (`parse`).
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// The mark that starts a page in a reply or in an agent's output.
+pub const MARK: &str = "|||UI|||";
+/// The largest page kept, in bytes.
+pub const MAX: usize = 512 * 1024;
+/// The shell every page is shown in.
+pub const SHELL: &str = include_str!("../ui/shell.html");
+/// The pinned reference reader (kody-w/rapp-1 at vendor/rapp-1/PIN.txt) and this host's own check beside it.
+const TOOL: &[(&str, &str)] = &[
+    ("rapp_html.py", include_str!("../vendor/rapp-1/rapp_html.py")),
+    ("rapp.py", include_str!("../vendor/rapp-1/rapp.py")),
+    ("protocols/rapp-html/1/view.html", include_str!("../vendor/rapp-1/protocols/rapp-html/1/view.html")),
+    ("protocols/rapp-html/1/orientation.txt", include_str!("../vendor/rapp-1/protocols/rapp-html/1/orientation.txt")),
+    ("host_check.py", include_str!("../ui/host_check.py")),
+];
+
+/// One page from words: what follows the mark, without a code fence, cut after the last `</html>`. None when it is
+/// not a page (no tag at all) or is too big.
+pub fn clean(text: &str) -> Option<String> {
+    let mut t = text.trim();
+    if let Some(rest) = t.strip_prefix("```") {
+        t = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric()).trim_start();
+        if let Some(end) = t.rfind("```") { t = t[..end].trim_end(); }
+    }
+    let low = t.to_ascii_lowercase();
+    let t = match low.rfind("</html>") { Some(i) => &t[..i + 7], None => t };
+    let t = t.trim();
+    (t.starts_with('<') && t.contains('>') && t.len() <= MAX).then(|| t.to_string())
+}
+
+/// The page a turn carries: from the reply's own `ui` part first, else from an agent's output.
+pub fn extract(reply_ui: Option<&str>, agent_logs: &str) -> Option<String> {
+    if let Some(p) = reply_ui.and_then(clean) { return Some(p); }
+    let at = agent_logs.rfind(MARK)?;
+    let rest = &agent_logs[at + MARK.len()..];
+    // The page runs to the next mark (another sense) or to the end of the logs.
+    let end = rest.find("|||").unwrap_or(rest.len());
+    clean(&rest[..end])
+}
+
+pub fn answers(home: &Path) -> PathBuf { home.join("ui").join("answers") }
+fn by_answer(home: &Path, answer: &str) -> PathBuf { answers(home).join("by-answer").join(crate::premium::sha256_hex(answer.trim().as_bytes())) }
+pub fn is_sha(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) }
+pub fn page_path(home: &Path, sha: &str) -> Option<PathBuf> { is_sha(sha).then(|| answers(home).join(format!("{sha}.html"))) }
+
+/// The pinned tool, written out under the home (rewritten if it was changed).
+fn tool(home: &Path) -> Result<PathBuf, String> {
+    let dir = home.join("ui").join(".tools").join("rapp-1");
+    for (name, text) in TOOL {
+        let p = dir.join(name);
+        if let Some(up) = p.parent() { std::fs::create_dir_all(up).map_err(|e| e.to_string())?; }
+        if std::fs::read_to_string(&p).ok().as_deref() != Some(*text) { std::fs::write(&p, text).map_err(|e| e.to_string())?; }
+    }
+    Ok(dir.join("host_check.py"))
+}
+
+/// Run this host's check: isolated Python, the pinned folder only, at most 60 seconds. Its one JSON answer.
+fn helper(home: &Path, args: &[&std::ffi::OsStr]) -> Result<Value, String> {
+    let py = crate::jobs::python().ok_or("Python 3 is not on this computer, so the page cannot be checked.")?;
+    let script = tool(home)?;
+    let mut c = crate::layers::py_cmd(py);
+    c.env("PYTHONDONTWRITEBYTECODE", "1").arg(&script).args(args).current_dir(script.parent().unwrap_or(home));
+    let out = crate::procs::run_within(&mut c, std::time::Duration::from_secs(60)).ok_or("the check took too long")?;
+    serde_json::from_slice::<Value>(&out.stdout).map_err(|_| {
+        let why = String::from_utf8_lossy(&out.stderr).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("the check gave no answer").trim().to_string();
+        format!("the check failed: {why}")
+    })
+}
+
+/// What a file is, by the reference reader: `form` is plain, container, app or refused.
+pub fn look_file(home: &Path, file: &Path) -> Value {
+    helper(home, &[std::ffi::OsStr::new("look"), file.as_os_str()]).unwrap_or_else(|why| json!({"form": "refused", "why": why}))
+}
+
+/// The verdict kept beside a page, else checked now and kept.
+pub fn look(home: &Path, sha: &str) -> Value {
+    let Some(page) = page_path(home, sha) else { return json!({"form": "refused", "why": "not a page"}) };
+    let kept = page.with_extension("look.json");
+    if let Some(v) = std::fs::read(&kept).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+        if v["fingerprint"].as_str() == Some(sha) { return v; }
+    }
+    let v = look_file(home, &page);
+    if v["fingerprint"].as_str() == Some(sha) { let _ = std::fs::write(&kept, v.to_string()); }
+    v
+}
+
+/// The words a page is named by: the first line of its answer, short.
+pub fn title_of(answer: &str) -> String {
+    let l = answer.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("An answer");
+    l.chars().take(80).collect()
+}
+
+/// Keep one page exactly as given and return its fingerprint. A page kept before is not written again.
+pub fn keep(home: &Path, bytes: &[u8]) -> Option<String> {
+    let sha = crate::premium::sha256_hex(bytes);
+    let dir = answers(home);
+    std::fs::create_dir_all(&dir).ok()?;
+    let to = dir.join(format!("{sha}.html"));
+    if !to.exists() {
+        let tmp = dir.join(format!(".{sha}.{}.part", std::process::id()));
+        std::fs::write(&tmp, bytes).ok()?;
+        std::fs::rename(&tmp, &to).ok()?;
+    }
+    Some(sha)
+}
+
+/// A page the rappter made, kept with the answer it came with. A plain page becomes an in-place application that
+/// uses no outside site (one file to keep and pass on); a page that already is a container is kept as it is.
+pub fn remember(home: &Path, answer: &str, html: &str) -> Option<String> {
+    let mut bytes = html.as_bytes().to_vec();
+    if !html.contains("id=\"rapp-html-manifest\"") && !html.contains("<!--rapp-html/1 in-place: begin-->") {
+        let dir = answers(home); std::fs::create_dir_all(&dir).ok()?;
+        let n = format!("{}-{}", std::process::id(), crate::premium::sha256_hex(html.as_bytes()));
+        let (from, to) = (dir.join(format!(".in-{n}.html")), dir.join(format!(".out-{n}.html")));
+        if std::fs::write(&from, html).is_ok() {
+            let made = helper(home, &[std::ffi::OsStr::new("produce"), from.as_os_str(), to.as_os_str(), std::ffi::OsStr::new(&title_of(answer))]);
+            if made.map(|v| v["ok"] == json!(true)).unwrap_or(false) { if let Ok(b) = std::fs::read(&to) { bytes = b; } }
+        }
+        let _ = std::fs::remove_file(&from); let _ = std::fs::remove_file(&to);
+    }
+    let sha = keep(home, &bytes)?;
+    let idx = by_answer(home, answer);
+    if let Some(up) = idx.parent() { let _ = std::fs::create_dir_all(up); }
+    let _ = std::fs::write(&idx, &sha);
+    let _ = look(home, &sha);
+    Some(sha)
+}
+
+/// The page that came with an answer, if one did.
+pub fn for_answer(home: &Path, answer: &str) -> Option<String> {
+    if answer.trim().is_empty() { return None; }
+    let sha = std::fs::read_to_string(by_answer(home, answer)).ok()?.trim().to_string();
+    page_path(home, &sha).filter(|p| p.exists()).map(|_| sha)
+}
+
+// ---- Allowing an application's declared sites ----
+
+fn grants_file(home: &Path) -> PathBuf { home.join("ui").join("sites-allowed.json") }
+
+/// True when the person allowed exactly these sites (and peers) for exactly this application page.
+pub fn granted(home: &Path, page_hash: &str, sites: &[String], peers: bool) -> bool {
+    let g = std::fs::read(grants_file(home)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
+    g[page_hash] == json!({"sites": sites, "peers": peers})
+}
+
+/// The person allowed these sites for this application page. A changed page has a new hash and asks again.
+pub fn grant(home: &Path, page_hash: &str, sites: &[String], peers: bool) -> bool {
+    let f = grants_file(home);
+    let mut g = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    g[page_hash] = json!({"sites": sites, "peers": peers});
+    f.parent().map(std::fs::create_dir_all);
+    std::fs::write(&f, serde_json::to_vec_pretty(&g).unwrap_or_default()).is_ok()
+}
+
+// ---- The shell ----
+
+/// A site as the reader gives it (`host` or `host:port`, lowercase, checked by the grammar of SPEC 13.3).
+fn site_ok(s: &str) -> bool {
+    let (host, port) = s.split_once(':').map(|(h, p)| (h, Some(p))).unwrap_or((s, None));
+    !host.is_empty() && s.len() <= 255 && host.split('.').all(|l| !l.is_empty() && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+        && port.map(|p| !p.is_empty() && p.len() <= 5 && !p.starts_with('0') && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u32>().map(|n| n <= 65535).unwrap_or(false)).unwrap_or(true)
+}
+
+/// The content policy for the shell and every page in it: nothing from outside, unless the person allowed an
+/// application's declared sites, and then exactly those.
+pub fn csp(sites: &[String]) -> String {
+    let ok: Vec<&String> = sites.iter().filter(|s| site_ok(s)).collect();
+    let web: String = ok.iter().map(|s| format!(" https://{s}")).collect();
+    let sockets: String = ok.iter().map(|s| format!(" wss://{s}")).collect();
+    format!("default-src 'none'; script-src 'unsafe-inline'{web}; style-src 'unsafe-inline'{web}; img-src data: blob:{web}; \
+media-src data: blob:{web}; font-src data:{web}; connect-src{conn}; frame-src 'none'; form-action 'none'; base-uri 'none'",
+        conn = if ok.is_empty() { " 'none'".to_string() } else { format!("{web}{sockets}") })
+}
+
+/// The shell with what it shows: the checked page (or parts), the answer, and whether its sites are allowed.
+pub fn shell(look: &Value, asked: &str, answer: &str, allowed: bool) -> String {
+    let sites: Vec<String> = if allowed { look["network"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default() } else { vec![] };
+    let data = json!({"look": look, "asked": asked, "answer": answer, "allowed": allowed, "csp": csp(&sites)});
+    // Inside a script element: `<` never appears raw, so no text in the data can end the element.
+    let text = data.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026");
+    SHELL.replace("__CSP__", &csp(&sites)).replace("/*__DATA__*/{}", &text)
+}
+
+/// One message from the shell. Anything else is ignored.
+#[derive(Debug, PartialEq)]
+pub enum Msg {
+    /// The shell drew itself and is this tall.
+    Size(f64),
+    /// Ask this, as if the person typed it (a page's `ui/message`, or the shell's own Ask again).
+    Ask(String),
+    /// Ask the mind and give the answer back to the page under `id` (a page's `rapp:chat`).
+    Chat { id: String, message: String },
+    /// Run one tool for the page through the mind (`tools/call`, `rapp:invoke`); the answer goes back under `id`.
+    Tool { id: String, name: String, args: Value },
+    /// Open a web page in the browser (https only, by `driver::open_for`).
+    Link(String),
+    /// The person allowed the application's declared sites.
+    Allow,
+    /// Keep the page: show it in the Finder.
+    Reveal,
+    /// A script error in the shell or the page.
+    Error(String),
+}
+
+/// Read one message from the shell. Sizes are bounded; words are capped so a page cannot flood the mind.
+pub fn parse(raw: &str) -> Option<Msg> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let s = |k: &str, max: usize| v[k].as_str().map(|t| t.chars().take(max).collect::<String>());
+    match v["t"].as_str()? {
+        "size" => v["h"].as_f64().filter(|h| h.is_finite()).map(|h| Msg::Size(h.clamp(40.0, 4000.0))),
+        "ask" => s("text", 2000).filter(|t| !t.trim().is_empty()).map(Msg::Ask),
+        "chat" => Some(Msg::Chat { id: s("id", 64)?, message: s("message", 8000).filter(|t| !t.trim().is_empty())? }),
+        "tool" => {
+            let args = if v["args"].is_object() && v["args"].to_string().len() <= 8000 { v["args"].clone() } else { json!({}) };
+            Some(Msg::Tool { id: s("id", 64)?, name: s("name", 64)?, args })
+        }
+        "link" => s("url", 2000).map(Msg::Link),
+        "allow" => Some(Msg::Allow),
+        "reveal" => Some(Msg::Reveal),
+        "error" => Some(Msg::Error(s("message", 300).unwrap_or_default())),
+        _ => None,
+    }
+}
+
+/// The words that ask the mind to run one tool for a page: through `/chat`, as every capability goes.
+pub fn tool_words(name: &str, args: &Value) -> Option<String> {
+    let ok = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    ok.then(|| format!("Use the {name} tool with {}", if args.is_object() { args.to_string() } else { "{}".into() }))
+}
+
+/// Script that hands one answer back to the shell.
+pub fn reply_script(id: &str, ok: bool, text: &str) -> String {
+    format!("window.rappter && window.rappter.reply({});", json!({"id": id, "ok": ok, "text": text}))
+}
+
+/// What the card's web view may load: the shell (loaded from a string, so `about:blank`) and the page inside it
+/// (`about:srcdoc`). Every other navigation, by the shell or the page, is cancelled.
+pub fn may_load(url: &str) -> bool { matches!(url, "about:blank" | "about:srcdoc") }
+
+// ---- Showing a file the person chose ----
+
+/// The largest file `--show` takes (a container can carry more than one answer page).
+pub const SHOW_MAX: u64 = 16 * 1024 * 1024;
+fn inbox(home: &Path) -> PathBuf { home.join("ui").join("inbox") }
+
+/// Keep a file the person wants to see and put it in line for the card. Its verdict is returned (and kept).
+pub fn show_later(home: &Path, file: &Path) -> Result<(String, Value), String> {
+    let meta = std::fs::metadata(file).map_err(|_| format!("There is no file at {}.", file.display()))?;
+    if !meta.is_file() || meta.len() > SHOW_MAX { return Err("That is not a file of at most 16 MB.".into()); }
+    let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+    let sha = keep(home, &bytes).ok_or("It could not be kept.")?;
+    let verdict = look(home, &sha);
+    let title = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "A page".into());
+    std::fs::create_dir_all(inbox(home)).map_err(|e| e.to_string())?;
+    std::fs::write(inbox(home).join(&sha), title).map_err(|e| e.to_string())?;
+    Ok((sha, verdict))
+}
+
+/// The next page waiting for the card, taken out of line: (fingerprint, title).
+pub fn next_shown(home: &Path) -> Option<(String, String)> {
+    let mut waiting: Vec<_> = std::fs::read_dir(inbox(home)).ok()?.filter_map(Result::ok)
+        .filter(|e| is_sha(&e.file_name().to_string_lossy())).collect();
+    waiting.sort_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+    let e = waiting.into_iter().next()?;
+    let title = std::fs::read_to_string(e.path()).unwrap_or_default();
+    let _ = std::fs::remove_file(e.path());
+    let sha = e.file_name().to_string_lossy().to_string();
+    page_path(home, &sha).filter(|p| p.exists()).map(|_| (sha, title))
+}
+
+/// `openrappter --show <file.html>`: check it and put it in the card. The answer says what the file is.
+pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--show")?;
+    let Some(file) = args.get(i + 1).filter(|a| !a.starts_with("--")) else { eprintln!("Say which file: openrappter --show <file.html>"); return Some(2) };
+    match show_later(home, Path::new(file)) {
+        Err(why) => { eprintln!("{why}"); Some(1) }
+        Ok((_, v)) => {
+            let what = match v["form"].as_str() {
+                Some("plain") => "a page; it runs in the card with no internet".to_string(),
+                Some("container") => format!("a rapp-html/1 container, checked: {}", v["parts"].as_array().map(|p| p.iter().filter(|p| p["kind"] != "orientation").map(|p| format!("{} ({})", p["name"].as_str().unwrap_or(""), p["kind"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+                Some("app") => format!("a rapp-html/1 application, checked{}", v["network"].as_array().filter(|n| !n.is_empty()).map(|n| format!("; it asks for {}", n.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))).unwrap_or_default()),
+                _ => format!("refused: {}", v["why"].as_str().unwrap_or("it did not pass its check")),
+            };
+            println!("{} is {what}. It is in the card now.", Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            Some(if v["form"] == "refused" { 1 } else { 0 })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_comes_from_the_reply_first_then_from_an_agent() {
+        assert_eq!(extract(Some("<p>hi</p>"), ""), Some("<p>hi</p>".into()));
+        assert_eq!(extract(Some("```html\n<!doctype html><p>x</p></html>\n```"), ""), Some("<!doctype html><p>x</p></html>".into()));
+        let logs = "[Weather] sunny\n[ShowPage] Shown.\n|||UI|||<!doctype html><html><p>w</p></html>\n[Other] done";
+        assert_eq!(extract(None, logs), Some("<!doctype html><html><p>w</p></html>".into()));
+        assert_eq!(extract(Some("no page here"), "nothing"), None);
+        assert_eq!(extract(None, &format!("{MARK}<p>{}</p>", "x".repeat(MAX))), None);
+    }
+
+    #[test]
+    fn the_policy_allows_nothing_from_outside_unless_sites_are_allowed() {
+        let none = csp(&[]);
+        assert!(none.starts_with("default-src 'none';") && none.contains("connect-src 'none'") && !none.contains("https://"));
+        let two = csp(&["api.example.org".into(), "live.example.org:8443".into(), "bad site; script-src *".into()]);
+        assert!(two.contains("connect-src https://api.example.org https://live.example.org:8443 wss://api.example.org"));
+        assert!(!two.contains("bad site") && two.contains("frame-src 'none'"));
+    }
+
+    #[test]
+    fn the_shell_carries_its_data_so_no_text_can_end_the_script() {
+        let s = shell(&json!({"form": "plain", "page_b64": ""}), "q", "</script><script>alert(1)</script>", false);
+        assert!(!s.contains("</script><script>alert(1)"));
+        assert!(s.contains("Content-Security-Policy") && s.contains("connect-src 'none'"));
+    }
+
+    #[test]
+    fn only_known_bounded_messages_are_read() {
+        assert_eq!(parse(r#"{"t":"size","h":99999}"#), Some(Msg::Size(4000.0)));
+        assert_eq!(parse(r#"{"t":"ask","text":"  "}"#), None);
+        assert_eq!(parse(r#"{"t":"chat","id":"7","message":"hi"}"#), Some(Msg::Chat { id: "7".into(), message: "hi".into() }));
+        assert_eq!(parse(r#"{"t":"install","files":["x"]}"#), None);
+        assert_eq!(parse("not json"), None);
+        assert_eq!(tool_words("Weather", &json!({"city": "Paris"})), Some(r#"Use the Weather tool with {"city":"Paris"}"#.into()));
+        assert_eq!(tool_words("x; rm -rf", &json!({})), None);
+    }
+
+    #[test]
+    fn grants_are_for_exactly_one_page_and_its_sites() {
+        let h = std::env::temp_dir().join(format!("ui-page-grants-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
+        let sites = vec!["api.example.org".to_string()];
+        assert!(!granted(&h, "a", &sites, false));
+        assert!(grant(&h, "a", &sites, false));
+        assert!(granted(&h, "a", &sites, false));
+        assert!(!granted(&h, "a", &["api.example.org".into(), "more.example.org".into()], false));
+        assert!(!granted(&h, "a", &sites, true) && !granted(&h, "b", &sites, false));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+}

@@ -45,10 +45,50 @@ if [ ! -f "$VENV/.ready" ] || ! "$VENV/bin/python" -m pip --version >/dev/null 2
     # Keep installed command shebangs valid: publish a link, never relocate the completed environment.
     LINK="$KHOME/.env-link-$$"
     ln -s "$BUILD" "$LINK"
-    # Preserve a broken old copy, but never trust or reuse a half-installed environment.
-    if [ -e "$VENV" ]; then mv "$VENV" "$VENV-incomplete-$$"; fi
-    mv "$LINK" "$VENV"
-    BUILD=""
+    if [ -f "$VENV/.ready" ] && "$VENV/bin/python" -m pip --version >/dev/null 2>&1; then
+        # Another start finished first (the app and the login service can start together): use its environment,
+        # and let ours go now (the brainstem replaces this shell below, so no exit trap would).
+        rm -f "$LINK"; rm -rf "$BUILD"; BUILD=""
+    else
+        # A real folder from an older version is set aside; a link is replaced in one atomic rename, so there is
+        # never a moment with no environment, and a start that publishes at the same time is never set aside.
+        if [ -d "$VENV" ] && [ ! -L "$VENV" ]; then mv "$VENV" "$VENV-incomplete-$$"; fi
+        python3 -c 'import os,sys; os.replace(sys.argv[1], sys.argv[2])' "$LINK" "$VENV"
+        BUILD=""
+    fi
+fi
+# Leftovers from earlier starts. Kept: every build an environment link points to (any pin: an older version's
+# kernel may still be running from it); every build under an hour old (another start may still be making it); and
+# while a kernel of this home is running (its port answers), every build that works, since it might be using one.
+# Gone: set-aside copies and builds that are none of those.
+KREAL=$(cd "$KHOME" && pwd -P)
+REFS=""
+for E in "$KHOME"/env-*; do
+    case "$E" in *-incomplete-*) continue ;; esac
+    R=$(cd "$E" 2>/dev/null && pwd -P || true); [ -n "$R" ] && REFS="$REFS
+$R"
+done
+BUSY=no
+python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1)' "$PORT" >/dev/null 2>&1 && BUSY=yes
+keep() { case "$REFS
+" in *"
+$1
+"*) return 0 ;; esac; [ "$BUSY" = yes ] && [ -f "$1/.ready" ] && "$1/bin/python" -m pip --version >/dev/null 2>&1; }
+for OLD in "$KHOME"/env-*-incomplete-*; do
+    [ -e "$OLD" ] || [ -L "$OLD" ] || continue
+    T=$(cd "$OLD" 2>/dev/null && pwd -P || true)
+    if [ -L "$OLD" ]; then
+        rm -f "$OLD"
+        case "$T" in "$KREAL"/environments/build.*) keep "$T" || rm -rf "$T" ;; esac
+    else
+        rm -rf "$OLD"
+    fi
+done
+if [ -d "$KHOME/environments" ]; then
+    find "$KHOME/environments" -mindepth 1 -maxdepth 1 -name 'build.*' -type d -mmin +60 2>/dev/null | while read -r B; do
+        R=$(cd "$B" && pwd -P) || continue
+        keep "$R" || rm -rf "$R"
+    done
 fi
 [ -f "$SRC/.env" ] || sed "s/^PORT=.*/PORT=$PORT/" "$SRC/.env.example" > "$SRC/.env"
 cd "$SRC"

@@ -90,3 +90,65 @@ fn keeping_again_reads_only_changed_talks() {
     assert!(k.pass(&home, &sessions, None).unwrap().is_empty());
     assert!(EVERY <= std::time::Duration::from_secs(120));
 }
+
+/// A Claude Code talk log at `<root>/<project>/<id>.jsonl`.
+fn claude_log(root: &Path, project: &str, id: &str, lines: &[String]) -> PathBuf {
+    let d = root.join(project);
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join(format!("{id}.jsonl"));
+    std::fs::write(&f, lines.join("\n")).unwrap();
+    f
+}
+fn cl(kind: &str, id: &str, cwd: &str, extra: &str, content: serde_json::Value) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(&format!(r#"{{"type":"{kind}","sessionId":"{id}","cwd":"{cwd}","timestamp":"2026-12-10T09:00:00Z","isSidechain":false{extra}}}"#)).unwrap();
+    v["message"] = serde_json::json!({"role": kind, "content": content});
+    v.to_string()
+}
+
+#[test]
+fn claude_code_talks_are_kept_with_tool_steps_and_without_helpers_or_throwaways() {
+    use serde_json::json;
+    let (home, root) = (tmp("claude-home"), tmp("claude-projects"));
+    let id = "eeeeeeee-5555";
+    let cwd = "/Users/me/app";
+    let lines = vec![
+        r#"{"type":"summary","summary":"Fixing the build"}"#.to_string(),
+        cl("user", id, cwd, r#","isMeta":true"#, json!("Caveat: meta line")),
+        cl("user", id, cwd, "", json!("why does the build fail?")),
+        cl("assistant", id, cwd, "", json!([{"type": "thinking", "thinking": "hidden"}, {"type": "text", "text": "Let me look."}, {"type": "tool_use", "name": "Bash", "input": {"command": "cargo build"}}])),
+        cl("user", id, cwd, "", json!([{"type": "tool_result", "content": [{"type": "text", "text": "error: missing semicolon"}]}])),
+        cl("assistant", id, cwd, r#","isSidechain":true"#, json!([{"type": "text", "text": "sub-agent chatter"}])),
+        cl("user", id, cwd, r#","isSidechain":true"#, json!("sub-agent prompt")),
+        cl("assistant", id, cwd, "", json!([{"type": "text", "text": "A semicolon is missing."}])),
+        "not json".to_string(),
+    ];
+    let f = claude_log(&root, "-Users-me-app", id, &lines);
+    let before = std::fs::read(&f).unwrap();
+    // A helper's own log, one folder deeper, is not a talk.
+    claude_log(&root.join("-Users-me-app").join(id), "subagents", "agent-1", &[cl("user", "x", cwd, "", json!("helper"))]);
+    let temp = std::env::temp_dir().join("probe").display().to_string();
+    claude_log(&root, "-tmp-probe", "ffffffff-6666", &[cl("user", "ffffffff-6666", &temp, "", json!("say ok")), cl("assistant", "ffffffff-6666", &temp, "", json!([{"type": "text", "text": "ok"}]))]);
+
+    let done = keep_claude(&home, &[root.clone()], None).unwrap();
+    assert_eq!(done.len(), 1, "{done:?}");
+    let Kept::New(title, n, path) = &done[0] else { panic!() };
+    assert_eq!((title.as_str(), *n), ("Fixing the build", 2));
+    assert!(path.file_name().unwrap().to_string_lossy().starts_with("2026-12-10 Fixing the build (eeeeeeee)"));
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(v["source"], "claude-code");
+    assert_eq!(v["session_id"], id);
+    assert_eq!(v["turns"][0]["content"], "why does the build fail?");
+    assert_eq!(v["turns"][1]["content"], "Let me look.\n\nA semicolon is missing.");
+    let logs = v["turns"][1]["agent_logs"].as_str().unwrap();
+    assert!(logs.contains("[Bash]") && logs.contains("cargo build") && logs.contains("missing semicolon"), "{logs}");
+    assert!(!v.to_string().contains("sub-agent") && !v.to_string().contains("hidden"));
+    assert_eq!(std::fs::read(&f).unwrap(), before, "Claude's log is never changed");
+    assert!(keep_claude(&home, &[root.clone()], None).unwrap().is_empty(), "unchanged talks are left alone");
+
+    let mut k = Keeper::new();
+    assert!(k.pass_claude(&home, &[root.clone()], None).unwrap().is_empty(), "already kept and unchanged");
+    assert!(k.pass_claude(&home, &[root.clone()], None).unwrap().is_empty());
+    let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let empty = tmp("claude-empty-copilot");
+    assert_eq!(cli(&home, &args(&["openrappter", "--keep-chats", "--since", "all", "--from", &empty.display().to_string(), "--from-claude", &root.display().to_string()])), Some(0));
+}

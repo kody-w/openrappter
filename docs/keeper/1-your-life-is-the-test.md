@@ -5,7 +5,7 @@ A change to your AI is judged on questions you really asked, not on made-up ones
 ## What it does
 `PYTHONPATH=src python3 -m keeper freeze --n 10 --out set.json` reads, without changing anything:
 - the Record (`~/.openrappter/record/*.jsonl`, lines that are chats), and
-- your kept chats (`~/.openrappter/chats/kept/*.json`, made by `openrappter --keep-chats`).
+- your kept chats (`~/.openrappter/chats/kept/*.json`, made by `openrappter --keep-chats` from your Copilot and Claude Code talks; `--since all` keeps all of them).
 
 It keeps a question only when it is safe to ask again on a throwaway copy:
 - it had an answer, and is short (300 letters or less);

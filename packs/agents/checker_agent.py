@@ -24,6 +24,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Checker",
     "description": "Re-runs the tests itself and answers verified or not verified, with the failing tests named.",
+    "author": "OpenRappter",
+    "category": "development",
     "tags": ["code", "review", "tests"],
     "requires_env": [],
     "example_call": "Check the work in my project folder.",
@@ -71,8 +73,10 @@ class CheckerAgent(BasicAgent):
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
-    def perform(self, workspace=".", command="", claim="", timeout=120, home=None, **kwargs):
+    def perform(self, workspace="", command="", claim="", timeout=120, home=None, **kwargs):
         try:
+            if not workspace or not os.path.isdir(os.path.expanduser(workspace)):
+                raise ValueError(f"no workspace folder {workspace!r} to check")
             result = check(workspace, command, int(timeout), claim)
         except Exception as e:
             result = {"verdict": "not verified", "error": f"{type(e).__name__}: {e}"}

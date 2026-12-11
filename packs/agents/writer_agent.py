@@ -18,6 +18,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Writer",
     "description": "Turns a pack's beats into a short script with each room as a character and a narrator.",
+    "author": "OpenRappter",
+    "category": "content",
     "tags": ["content", "script"],
     "requires_env": [],
     "example_call": "Write a 30-second script from these beats.",

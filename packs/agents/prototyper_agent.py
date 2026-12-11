@@ -19,6 +19,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Prototyper",
     "description": "Turns an idea sheet into a small working prototype (app, tests, README) for the Builder to write.",
+    "author": "OpenRappter",
+    "category": "development",
     "tags": ["prototype", "company", "code"],
     "requires_env": [],
     "example_call": "Make a prototype from the idea sheet.",

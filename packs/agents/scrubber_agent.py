@@ -22,6 +22,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Scrubber",
     "description": "Removes secrets and private data from content before export and labels it AI-generated.",
+    "author": "OpenRappter",
+    "category": "content",
     "tags": ["content", "privacy", "safety"],
     "requires_env": [],
     "example_call": "Scrub this script before I share it.",

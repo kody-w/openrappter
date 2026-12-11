@@ -18,6 +18,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Summarizer",
     "description": "Summarizes only the verified claims, with citations, and lists the claims it could not verify.",
+    "author": "OpenRappter",
+    "category": "research",
     "tags": ["research", "summary"],
     "requires_env": [],
     "example_call": "Summarize the checked claims.",

@@ -21,6 +21,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Researcher",
     "description": "Finds passages in your source files about a question (with file:line) and splits a draft into claims.",
+    "author": "OpenRappter",
+    "category": "research",
     "tags": ["research", "sources"],
     "requires_env": [],
     "example_call": "What do my sources say about the launch date?",
@@ -79,8 +81,10 @@ class ResearcherAgent(BasicAgent):
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
-    def perform(self, action="collect", question="", sources=".", draft="", home=None, **kwargs):
+    def perform(self, action="collect", question="", sources="", draft="", home=None, **kwargs):
         try:
+            if action != "claims" and not (sources and os.path.isdir(os.path.expanduser(sources))):
+                raise ValueError(f"no sources folder {sources!r}")
             if action == "claims":
                 result = {"claims": split_claims(draft)}
             else:

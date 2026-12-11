@@ -22,6 +22,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Triage",
     "description": "Sorts an inbox or task list into now, today, later and skip, and says why for each item.",
+    "author": "OpenRappter",
+    "category": "productivity",
     "tags": ["inbox", "tasks", "triage"],
     "requires_env": [],
     "example_call": "Triage my inbox.",

@@ -19,6 +19,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Scheduler",
     "description": "Builds a launch run of show from the plan and drafts, holding any post with unverified claims.",
+    "author": "OpenRappter",
+    "category": "marketing",
     "tags": ["launch", "schedule"],
     "requires_env": [],
     "example_call": "Make a run of show for launch day next Tuesday.",

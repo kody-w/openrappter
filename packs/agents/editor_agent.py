@@ -21,6 +21,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Editor",
     "description": "Cuts a 30-second vertical clip and a longer horizontal cut with captions; exports files, never uploads.",
+    "author": "OpenRappter",
+    "category": "content",
     "tags": ["content", "video", "captions"],
     "requires_env": [],
     "example_call": "Cut a 30-second vertical clip from this script.",
@@ -128,6 +130,8 @@ class EditorAgent(BasicAgent):
     def perform(self, timed=None, out_dir="export", title="My AIs, at work", long=None, home=None, **kwargs):
         try:
             timed, long = [json.loads(x) if isinstance(x, str) else x for x in (timed, long)]
+            if not (timed or {}).get("lines"):
+                raise ValueError("nothing to cut: pass the Narrator's timed script")
             result = edit(timed, out_dir, title, long=long)
         except Exception as e:
             result = {"error": f"{type(e).__name__}: {e}"}

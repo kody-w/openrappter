@@ -24,6 +24,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Narrator",
     "description": "Gives each character a distinct voice (system or browser) and times every line.",
+    "author": "OpenRappter",
+    "category": "content",
     "tags": ["content", "voice", "audio"],
     "requires_env": [],
     "example_call": "Cast voices for this script.",

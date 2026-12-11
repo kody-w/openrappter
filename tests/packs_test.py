@@ -196,10 +196,10 @@ class ContentExams(Scratch):
     def test_scrubber_removes_private_data_and_labels(self):
         secret = "ghp_" + "a" * 36
         script = {"cast": ["Ann Example"], "lines": [{"who": "Ann Example", "text":
-                  f"token {secret}, mail ann@corp.test, file /Users/ann/x, room 12345678-1234-1234-1234-123456789abc, Project Bluebird"}]}
+                  f"token {secret}, mail ann@example.com, file /Users/ann/x, room 12345678-1234-1234-1234-123456789abc, Project Bluebird"}]}
         r = scrubber_agent.scrub(script, extra=("Bluebird", "Ann Example"))
         text = r["script"]["lines"][0]["text"]
-        for bad in (secret, "ann@corp.test", "/Users/ann", "12345678-1234", "Bluebird"):
+        for bad in (secret, "ann@example.com", "/Users/ann", "12345678-1234", "Bluebird"):
             self.assertNotIn(bad, text)
         self.assertEqual(r["script"]["lines"][0]["who"], "[removed]")
         self.assertEqual(r["script"]["label"], "AI-generated")

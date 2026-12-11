@@ -23,6 +23,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Memory Keeper",
     "description": "Remembers notes for this room, recalls them by topic, and imports existing markdown or JSON notes.",
+    "author": "OpenRappter",
+    "category": "memory",
     "tags": ["memory", "notes", "import"],
     "requires_env": [],
     "example_call": "Remember that the release goes out on Fridays.",

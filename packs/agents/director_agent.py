@@ -22,6 +22,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Director",
     "description": "Finds the dramatic beats (hand-offs, clashes, catches, fixes) in your pack's own log and books.",
+    "author": "OpenRappter",
+    "category": "content",
     "tags": ["content", "story"],
     "requires_env": [],
     "example_call": "Find the best moments from my last pack run.",

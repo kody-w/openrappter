@@ -20,6 +20,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Reminder",
     "description": "Keeps dated reminders and lists what is due or overdue on a given day.",
+    "author": "OpenRappter",
+    "category": "productivity",
     "tags": ["reminders", "tasks", "memory"],
     "requires_env": [],
     "example_call": "Remind me on Friday to send the report.",

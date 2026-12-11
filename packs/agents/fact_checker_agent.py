@@ -21,6 +21,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Fact Checker",
     "description": "Checks each claim against your source files: cites the supporting line, or flags it as unsupported or contradicted.",
+    "author": "OpenRappter",
+    "category": "research",
     "tags": ["research", "verify", "citations"],
     "requires_env": [],
     "example_call": "Fact-check this paragraph against my notes folder.",
@@ -96,8 +98,10 @@ class FactCheckerAgent(BasicAgent):
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
-    def perform(self, claims=None, draft="", sources=".", home=None, **kwargs):
+    def perform(self, claims=None, draft="", sources="", home=None, **kwargs):
         try:
+            if not (sources and os.path.isdir(os.path.expanduser(sources))):
+                raise ValueError(f"no sources folder {sources!r}")
             if not claims and draft:
                 claims = [p.strip() for p in re.split(r"(?<=[.!])\s+", draft) if len(words(p)) >= 3]
             result = check(list(claims or []), sources)

@@ -20,6 +20,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Strategist",
     "description": "Turns your README into a phased launch plan: phases, gates you can check, and risks with fixes.",
+    "author": "OpenRappter",
+    "category": "marketing",
     "tags": ["launch", "planning", "marketing"],
     "requires_env": [],
     "example_call": "Plan a launch for my project from its README.",
@@ -105,6 +107,8 @@ class StrategistAgent(BasicAgent):
 
     def perform(self, readme="", launch_date="", home=None, **kwargs):
         try:
+            if not readme.strip():
+                raise ValueError("pass readme: a README path or its text")
             result = plan(readme, launch_date)
         except Exception as e:
             result = {"error": f"{type(e).__name__}: {e}"}

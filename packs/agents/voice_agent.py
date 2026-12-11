@@ -24,6 +24,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Voice",
     "description": "Learns how you write from your notes, drafts replies in your voice, and asks you only what your notes don't say.",
+    "author": "OpenRappter",
+    "category": "writing",
     "tags": ["writing", "voice", "notes"],
     "requires_env": [],
     "example_call": "Draft a reply to this email the way I'd write it.",

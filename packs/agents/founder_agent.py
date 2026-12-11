@@ -22,6 +22,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Founder",
     "description": "Hatches a one-sentence pitch into an idea sheet, answers like the founder from it, and asks when unsure.",
+    "author": "OpenRappter",
+    "category": "business",
     "tags": ["idea", "company", "founder"],
     "requires_env": [],
     "example_call": "Hatch: a reading list for book clubs that picks the next book by vote.",

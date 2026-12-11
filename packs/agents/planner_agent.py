@@ -20,6 +20,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Planner",
     "description": "Plans the day from triaged items, remembers what got done, and carries the rest into tomorrow.",
+    "author": "OpenRappter",
+    "category": "productivity",
     "tags": ["planning", "tasks", "memory"],
     "requires_env": [],
     "example_call": "Plan my day.",
@@ -113,7 +115,7 @@ class PlannerAgent(BasicAgent):
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
-    def perform(self, action="plan", date="", triaged=None, items=None, capacity=5, note="", home=None, **kwargs):
+    def perform(self, action="recap", date="", triaged=None, items=None, capacity=5, note="", home=None, **kwargs):
         date = date or datetime.date.today().isoformat()
         try:
             if isinstance(triaged, str):

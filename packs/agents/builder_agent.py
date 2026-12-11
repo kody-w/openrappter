@@ -20,6 +20,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Builder",
     "description": "Writes or edits files in one workspace folder and logs each change; the Checker verifies the work.",
+    "author": "OpenRappter",
+    "category": "development",
     "tags": ["code", "build"],
     "requires_env": [],
     "example_call": "Write slug.py in my project folder.",
@@ -84,7 +86,9 @@ class BuilderAgent(BasicAgent):
                     f.write(text)
                 changed.append({"path": path, "sha": sha(text)})
             else:
-                for rel, content in (files or {}).items():
+                if not files:
+                    raise ValueError("nothing to write: pass files={path: content}")
+                for rel, content in files.items():
                     full = inside(workspace, rel)
                     os.makedirs(os.path.dirname(full), exist_ok=True)
                     with open(full, "w", encoding="utf-8") as f:

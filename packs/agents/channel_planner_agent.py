@@ -21,6 +21,8 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Channel Planner",
     "description": "Picks launch channels and drafts a Show HN, Product Hunt, X thread and Reddit post from your README.",
+    "author": "OpenRappter",
+    "category": "marketing",
     "tags": ["launch", "marketing", "copywriting"],
     "requires_env": [],
     "example_call": "Draft a Show HN post for my project.",

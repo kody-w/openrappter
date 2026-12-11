@@ -5,7 +5,7 @@
  "tagline": "Turn any idea into an AI company.",
  "egg": "Every unicorn starts as an egg 🦖🥚",
  "for": "people with an idea who have only ever had a single chat bot to help",
- "promise": "Pitch one sentence: get a working prototype (tests verified), a phased launch plan and a claims sheet with every claim verified or unverified.",
+ "promise": "Pitch one sentence: get a working prototype (tests run, files and links checked), a phased launch plan, AI-drafted launch posts (never sent) and a claims ledger: n checked / m rejected, every refusal shown.",
  "rooms": [
   {
    "role": "founder",
@@ -31,7 +31,9 @@
    "soul": "souls/checker.md",
    "agents": [
     "checker_agent.py",
-    "fact_checker_agent.py"
+    "fact_checker_agent.py",
+    "verifier_agent.py",
+    "claims_ledger_agent.py"
    ]
   },
   {
@@ -41,7 +43,8 @@
    "agents": [
     "strategist_agent.py",
     "channel_planner_agent.py",
-    "scheduler_agent.py"
+    "scheduler_agent.py",
+    "outbound_guard_agent.py"
    ]
   },
   {
@@ -50,7 +53,8 @@
    "soul": "souls/ops.md",
    "agents": [
     "planner_agent.py",
-    "reminder_agent.py"
+    "reminder_agent.py",
+    "board_report_agent.py"
    ]
   }
  ],
@@ -62,10 +66,15 @@
  "first_run": {
   "steps": [
    "Hatch: the Founder turns your one sentence into an idea sheet and lists what it would have to ask you.",
-   "The Builder writes a prototype that runs (app, tests, README); the Checker runs the tests itself: verified or not verified.",
-   "The Launcher makes a phased plan and launch drafts from the prototype's README; the Checker marks every claim verified or unverified; Ops puts each phase on the calendar."
+   "The Builder writes a prototype that runs (app, tests, README); the Verifier runs the tests, checks the files and probes every link before anything is called done.",
+   "The Launcher makes a phased plan and AI-drafted launch posts (never sent); the Checker marks every claim and flags regulated ones, each refusal shown as REJECTED in the claims ledger; Ops puts each phase on the calendar."
   ],
   "wow_step": 3,
-  "budget_seconds": 600
- }
+  "budget_seconds": 600,
+  "budget_usd": 2.0,
+  "budget_minutes": 30
+ },
+ "internal_only": [
+  "founder"
+ ]
 }

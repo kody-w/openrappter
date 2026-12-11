@@ -23,10 +23,27 @@ view reads. The first runs use only Python's standard library: no model, no netw
 | **Daily Ops** | Triage, Planner, Reminder | a personal agent that forgets | Day 2 starts with day 1's unfinished items and the reminder you set yesterday. |
 | **Personal Twin** | Voice, Notes | a chat bot that guesses | A reply in your greeting/sign-off from your notes; the one question your notes don't answer is asked, not guessed. |
 | **Launch** | Strategist, Channel Planner, Fact Checker, Scheduler | a chat bot that writes hype | Drop in a README: a phased plan, Show HN/PH/X/Reddit drafts, every claim marked verified or unverified, posts with unverified claims held. |
-| **Company** | Founder, Builder, Checker, Launcher, Ops | an idea and one chat bot | One sentence in: a prototype whose tests pass, a launch plan, and a claims sheet. What the pitch promises but the prototype doesn't do yet is marked UNVERIFIED. |
+| **Company** | Founder, Builder, Checker, Launcher, Ops | an idea and one chat bot | One sentence in: a prototype whose tests pass, a launch plan, AI-drafted posts (never sent) and a claims ledger (n checked / m rejected). Every refusal is shown as `REJECTED: ...`. |
 | **Content** | Director, Writer, Narrator, Editor, Scrubber | wanting to show what your AIs did | After any pack run: a narrated, captioned clip (30 s vertical + a longer horizontal cut) of your AIs at work and the checker catching a mistake; private data scrubbed, labelled AI-generated, exported only, never uploaded. |
 
 Company Pack: *Turn any idea into an AI company. Every unicorn starts as an egg 🦖🥚* (`hatch` makes the pack).
+
+### Company Pack guardrails
+
+- **Claims ledger.** Every output (CLAIMS.md, PLAN.md, each outbox draft) ends with its run's ledger line,
+  `n checked / m rejected`, and LEDGER.md lists every check. A refusal, such as `REJECTED: link 404` or
+  `REJECTED: number unsupported`, is a `rejected` event in `synapse.log` and the Checker's book, so the Pack view
+  shows it. The ledger never claims "0 lies". It only counts what was checked.
+- **Done-gate.** Before a run is `done`, the Verifier checks that the prototype's files exist, runs the tests
+  itself and probes every http(s) URL in the produced files. Any failure keeps the run `not done`.
+- **Budget.** Each run has a cap: `$2` and 30 minutes by default (`--budget-usd`, `--budget-minutes`). A
+  `cost.meter` event is logged after each call, and the live meter prints after each step. The run stops hard
+  before a call would pass the cap, and the ledger records the spend and the reason it stopped.
+- **Drafts only.** The Founder room (the founder-twin) is internal only: any send/post/email action is refused
+  and logged. The Launcher's posts are stamped AI-drafted and saved unsent in `outbox/`. Health, finance,
+  earnings, testimonial and "#1" claims in the pitch or drafts are flagged as refusals.
+- **Board report.** `pack.py board` builds the week's report from the run ledgers only: what's real
+  (verified), what was refused, what's next, and the spend.
 
 ## Measured time to wow
 
@@ -40,12 +57,17 @@ moment, on an Apple M4 Max laptop (2026-12-11), each pack installed after the on
 | Daily Ops | 0.06 s | 0.07 s |
 | Personal Twin | 0.04 s | 0.05 s |
 | Launch | 0.03 s | 0.03 s |
-| Company | 0.16 s | 0.16 s |
+| Company | 0.45 s | 0.45 s |
 | Content (clip of the Company run) | 1.02 s | 1.02 s |
 | Content with no earlier run (films the Dev Pack first) | 1.24 s | 1.24 s |
 
 The Content Pack's clips: 25.4 s vertical and 58.9 s horizontal from the Company run. The horizontal cut is as
 long as the run's real footage (capped at 5 minutes); it is never padded.
+
+Company Pack time to first prototype (the Checker has run the prototype's tests and they pass). Measured
+over 5 runs on a fresh, empty `HOME` each time, using `pack.py hatch` with the default pitch, install included,
+on an Apple M4 Max with Python 3.9.6 (2026-12-11). Runs: 0.212, 0.209, 0.204, 0.257 and 0.218 s.
+**p50 0.21 s, p90 0.26 s** (nearest rank). Time to wow, including the done-gate and ledger, was p50 0.45 s and p90 0.51 s.
 
 These are the scripted first runs (sample inputs shipped in each pack's `sample/`, or your README/pitch for
 Launch and Company). When a model drives the same rooms in a real chat, each step adds that model's answer time.

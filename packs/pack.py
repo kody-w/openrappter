@@ -7,6 +7,10 @@
   pack.py try      PACK --root R [...]                install + first run, timed from start to the wow moment
   pack.py hatch    "your idea in one sentence"        the Company Pack: idea -> prototype, launch plan, claims sheet
   pack.py clip     [PACK]                             the Content Pack: a captioned clip of your last pack run (export only)
+  pack.py board    [--date YYYY-MM-DD] [--days 7]     the Company Pack's board report: what's real, refused, next
+
+Every run has a budget cap (--budget-usd, default $2; --budget-minutes, default 30), a live meter in synapse.log
+and a hard stop at the cap. The Company Pack ships every output with its claims ledger (n checked / m rejected).
 
 R is a Synapse root: every room is R/homes/<guid>/ (card.json, soul.md, agents/, memory/), events go to
 R/synapse/synapse.log and each room's book to R/synapse/books/<guid>.json, so the Pack view shows the pack
@@ -40,12 +44,52 @@ def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+SEND_ACTIONS = {"send", "post", "email", "publish", "tweet", "dm", "sign"}
+
+
+class BudgetStop(Exception):
+    """The run hit its budget cap: stop hard, keep everything so far, write the summary."""
+
+
+class Budget:
+    """A cap per run (dollars and minutes), a live meter, and a hard stop. Every agent call is charged its
+    reported cost_usd (a model answer reports one; the scripted rooms cost $0) plus cost_per_call if set. It stops
+    before a call that would go over the cap, so a run never spends more than its cap on priced calls."""
+
+    def __init__(self, cap_usd=2.0, cap_minutes=30, cost_per_call=0.0):
+        self.cap_usd, self.cap_s, self.per_call = float(cap_usd), float(cap_minutes) * 60, float(cost_per_call)
+        self.usd, self.calls, self.t0, self.stopped = 0.0, 0, time.time(), ""
+
+    def seconds(self):
+        return time.time() - self.t0
+
+    def over(self):
+        if self.usd + self.per_call > self.cap_usd + 1e-9:
+            return f"budget cap ${self.cap_usd:.2f} reached (${self.usd:.2f} spent)"
+        if self.seconds() > self.cap_s:
+            return f"time cap {self.cap_s / 60:g} min reached"
+        return ""
+
+    def charge(self, out):
+        self.calls += 1
+        self.usd += self.per_call + float((out or {}).get("cost_usd", 0) if isinstance(out, dict) else 0)
+
+    def meter(self):
+        return f"${self.usd:.2f} of ${self.cap_usd:.2f} · {self.seconds():.0f}s of {self.cap_s:.0f}s · {self.calls} calls"
+
+    def spend(self):
+        return {"usd": round(self.usd, 4), "cap_usd": self.cap_usd, "seconds": round(self.seconds(), 3),
+                "cap_seconds": self.cap_s, "calls": self.calls, "stopped": self.stopped}
+
+
 class Pack:
     def __init__(self, root, pid):
         self.root, self.m = os.path.abspath(os.path.expanduser(root)), manifest(pid)
         self.state = os.path.join(self.root, "synapse")
         self.index = os.path.join(self.root, "packs", pid + ".json")
         self.rooms = {}
+        fr = self.m.get("first_run", {})
+        self.budget = Budget(fr.get("budget_usd", 2.0), fr.get("budget_minutes", 30))
         if os.path.exists(self.index):
             with open(self.index, encoding="utf-8") as f:
                 self.rooms = json.load(f)["rooms"]
@@ -99,8 +143,19 @@ class Pack:
             self.book(role, "installed", {"pack": self.m["name"]})
         return self.rooms
 
-    def call(self, role, agent_file, say, **kwargs):
-        """Runs one agent the way Synapse does: fresh import from the room's own folder, the room as working folder."""
+    def call(self, role, agent_file, say, free=False, **kwargs):
+        """Runs one agent the way Synapse does: fresh import from the room's own folder, the room as working folder.
+        Internal-only rooms (the founder-twin) are refused any outbound action, and every call is on the budget."""
+        if role in self.m.get("internal_only", []) and str(kwargs.get("action", "")).lower() in SEND_ACTIONS:
+            title = next(r["title"] for r in self.m["rooms"] if r["role"] == role)
+            why = f"outbound {kwargs['action']} blocked ({title} is internal only and never sends anything external)"
+            self.reject(role, why, kwargs.get("to", "") or say)
+            return {"sent": False, "rejected": f"REJECTED: {why}"}
+        stop = "" if free else self.budget.over()
+        if stop:
+            self.budget.stopped = stop
+            self.log("budget.stopped", role, reason=stop, **self.budget.spend())
+            raise BudgetStop(stop)
         h = self.home(role)
         spec = importlib.util.spec_from_file_location(f"pack_{self.rooms[role][:8]}_{agent_file[:-3]}", os.path.join(h, "agents", agent_file))
         mod = importlib.util.module_from_spec(spec)
@@ -112,9 +167,20 @@ class Pack:
             out = json.loads(cls().perform(home=h, **kwargs))
         finally:
             os.chdir(cwd)
+        if not free:
+            self.budget.charge(out)
         self.log("chat", role)
+        self.log("cost.meter", role, usd=round(self.budget.usd, 4), cap_usd=self.budget.cap_usd,
+                 seconds=round(self.budget.seconds(), 3), cap_seconds=self.budget.cap_s)
         self.book(role, "said", {"agent": agent_file[:-9], "said": say + gist(out)})
         return out
+
+    def reject(self, role, why, claim=""):
+        """A refusal is a visible event: in synapse.log and the room's book, so the Pack view shows it."""
+        shown = f"REJECTED: {why}"
+        self.log("rejected", role, reason=why, claim=claim)
+        self.book(role, "rejected", {"said": shown + (f": {claim}" if claim else ""), "why": why, "claim": claim})
+        return shown
 
     def import_notes(self, path):
         """Copies plain notes (.md/.txt/.json only) into the import room and reads them in."""
@@ -323,57 +389,123 @@ def first_launch(p, a):
     return ok, t_wow, c["tally"]
 
 
+def fact_reason(x):
+    if x["status"] == "contradicted":
+        return f"number contradicted ({x['why']})"
+    if any(ch.isdigit() for ch in x["claim"]):
+        return "number unsupported (no source gives this number)"
+    return "claim unsupported (no source line says this)"
+
+
 def first_company(p, a):
     pitch = a.pitch or "A habit tracker for remote teams that nudges people to take breaks."
-    say(1, f"Hatch 🥚: {pitch}")
-    idea = p.call("founder", "founder_agent.py", "hatched the idea", action="hatch", pitch=pitch)
-    print(f"    {idea['name']}: a {idea['product']} for {idea['audience']}" + (f", that {idea['promise']}" if idea["promise"] else ""))
-    asks = [p.call("founder", "founder_agent.py", "answered", action="answer", question=q) for q in idea["open_questions"]]
-    print(f"    Would ask you: {[x['ask_the_founder'] for x in asks if x['answer'] is None]}")
-    say(2, "Builder writes a prototype; Checker runs its tests")
-    ws = os.path.join(p.home("builder"), "prototype")
-    proto = p.call("builder", "prototyper_agent.py", "designed the prototype", idea=idea)
-    p.call("builder", "builder_agent.py", "wrote the prototype", action="write", workspace=ws, files=proto["files"], note="Prototype from the idea sheet.")
-    c = p.call("checker", "checker_agent.py", "ran the prototype's tests", workspace=ws)
-    print(f"    {sorted(proto['files'])} -> {c['verdict'].upper()}; not built yet: {proto['not_built_yet']}")
-    p.log(c["verdict"].replace(" ", "_"), "checker")
-    say(3, "Launcher plans and drafts; Checker marks every claim; Ops schedules")
-    ev = os.path.join(p.home("checker"), "evidence")
-    os.makedirs(ev, exist_ok=True)
-    shutil.copyfile(os.path.join(ws, "README.md"), os.path.join(ev, "README.md"))
-    if c["verdict"] == "verified":
-        with open(os.path.join(ev, "tests.md"), "w", encoding="utf-8") as f:
-            f.write(f"The prototype passes its tests (checked by running them, exit code 0).\n")
-    readme = os.path.join(ws, "README.md")
-    plan = p.call("launcher", "strategist_agent.py", "made the launch plan", readme=readme, launch_date=a.date or "")
-    promise = [f"{idea['name']} {idea['promise']}"] if idea["promise"] else []
-    dr = p.call("launcher", "channel_planner_agent.py", "drafted launch posts", project=plan["project"],
-                claims="\n".join(promise + ["The prototype passes its tests"]))
-    chk = p.call("checker", "fact_checker_agent.py", "checked every claim", claims=dr["claims"], sources=ev)
-    ros = p.call("launcher", "scheduler_agent.py", "made the run of show", plan=plan, drafts=dr, checked=chk, launch_date=a.date or "")
-    for r in ros["run_of_show"][:4]:
-        p.call("ops", "reminder_agent.py", "put a phase on the calendar", action="add", text=r["what"],
-               due=r["when"] if len(r["when"]) == 10 and r["when"][4] == "-" else (a.date or datetime.date.today().isoformat()))
+    run_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+    p.log("run.started", "checker", run_id=run_id)
+    shown = []
+
+    def ledger(entries):
+        if not entries:
+            return
+        r = p.call("checker", "claims_ledger_agent.py", f"logged {len(entries)} checks", action="add", run_id=run_id, pitch=pitch, entries=entries)
+        for e in entries:
+            if not e["ok"]:
+                shown.append(p.reject("checker", e["why"], e["claim"]))
+                print(f"    {shown[-1]}: {e['claim']}")
+        print(f"    [ledger] {r['summary']}   [meter] {p.budget.meter()}")
+
     out = os.path.join(p.home("founder"), "company")
-    os.makedirs(out, exist_ok=True)
-    sheet = ["# Claims sheet: " + idea["name"], "", "| Claim | Status | Evidence |", "|---|---|---|"]
-    sheet += [f"| {x['claim']} | {'verified' if x['status'] == 'verified' else 'UNVERIFIED (' + x['status'] + ')'} | {x.get('cite', x.get('why', ''))} |" for x in chk["results"]]
-    with open(os.path.join(out, "CLAIMS.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(sheet) + "\n")
-    lines = ["# Launch plan: " + idea["name"], ""] + [f"- {r['when']}: {r['what']} [{r['status']}]" for r in ros["run_of_show"]]
-    lines += ["", "## Risks"] + [f"- {r['risk']}: {r['fix']}" for r in plan["risks"]]
-    with open(os.path.join(out, "PLAN.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    for ph in plan["phases"]:
-        print(f"    {ph['when']:>16}  {ph['phase']}")
-    for x in chk["results"]:
-        print(f"    {('VERIFIED' if x['status'] == 'verified' else 'UNVERIFIED'):10} {x['claim']}")
-    print(f"    Prototype: {ws}\n    Plan: {os.path.join(out, 'PLAN.md')}\n    Claims sheet: {os.path.join(out, 'CLAIMS.md')}")
-    p.log(f"hatched_{chk['tally']['verified']}_verified_claims", "founder")
+    idea, proto, t_proto = {}, {}, None
+    try:
+        say(1, f"Hatch 🥚: {pitch}")
+        idea = p.call("founder", "founder_agent.py", "hatched the idea", action="hatch", pitch=pitch)
+        print(f"    {idea['name']}: a {idea['product']} for {idea['audience']}" + (f", that {idea['promise']}" if idea["promise"] else ""))
+        asks = [p.call("founder", "founder_agent.py", "answered", action="answer", question=q) for q in idea["open_questions"]]
+        print(f"    Would ask you: {[x['ask_the_founder'] for x in asks if x['answer'] is None]}")
+        ledger([{"kind": "regulated", "claim": f"pitch: {pitch}", "ok": False, "why": f["why"]}
+                for f in p.call("launcher", "outbound_guard_agent.py", "screened the pitch", action="flag", text=pitch)["flags"]])
+        say(2, "Builder writes a prototype; Checker runs its tests")
+        ws = os.path.join(p.home("builder"), "prototype")
+        proto = p.call("builder", "prototyper_agent.py", "designed the prototype", idea=idea)
+        p.call("builder", "builder_agent.py", "wrote the prototype", action="write", workspace=ws, files=proto["files"], note="Prototype from the idea sheet.")
+        c = p.call("checker", "checker_agent.py", "ran the prototype's tests", workspace=ws)
+        print(f"    {sorted(proto['files'])} -> {c['verdict'].upper()}; not built yet: {proto['not_built_yet']}")
+        p.log(c["verdict"].replace(" ", "_"), "checker")
+        ok_tests = c["verdict"] == "verified"
+        ledger([{"kind": "tests", "claim": "The prototype passes its tests", "ok": ok_tests,
+                 "why": "tests fail: " + ", ".join(c["failing"]) if c["failing"] else f"tests fail (exit {c['exit_code']})",
+                 "evidence": f"exit code 0, {c['seconds']}s, run by the Checker"}])
+        if ok_tests:
+            t_proto = time.time()
+        say(3, "Launcher plans and drafts (AI-drafted, never sent); Checker marks every claim; Ops schedules")
+        ev = os.path.join(p.home("checker"), "evidence")
+        os.makedirs(ev, exist_ok=True)
+        shutil.copyfile(os.path.join(ws, "README.md"), os.path.join(ev, "README.md"))
+        if ok_tests:
+            with open(os.path.join(ev, "tests.md"), "w", encoding="utf-8") as f:
+                f.write("The prototype passes its tests (checked by running them, exit code 0).\n")
+        readme = os.path.join(ws, "README.md")
+        plan = p.call("launcher", "strategist_agent.py", "made the launch plan", readme=readme, launch_date=a.date or "")
+        promise = [f"{idea['name']} {idea['promise']}"] if idea["promise"] else []
+        dr = p.call("launcher", "channel_planner_agent.py", "drafted launch posts", project=plan["project"],
+                    claims="\n".join(promise + ["The prototype passes its tests"]))
+        chk = p.call("checker", "fact_checker_agent.py", "checked every claim", claims=dr["claims"], sources=ev)
+        ledger([{"kind": "claim", "claim": x["claim"], "ok": x["status"] == "verified", "why": "" if x["status"] == "verified" else fact_reason(x),
+                 "evidence": x.get("cite", "")} for x in chk["results"]])
+        g = p.call("launcher", "outbound_guard_agent.py", "stamped every draft AI-drafted", action="label", drafts=dr["drafts"])
+        flags = {}
+        for ch, d in g["drafts"].items():
+            for f in d["regulated"]:
+                flags.setdefault(f["why"], []).append(ch)
+        ledger([{"kind": "regulated", "claim": "launch drafts (" + ", ".join(chs) + ")", "ok": False, "why": w} for w, chs in flags.items()])
+        ros = p.call("launcher", "scheduler_agent.py", "made the run of show", plan=plan, drafts=dr, checked=chk, launch_date=a.date or "")
+        for r in ros["run_of_show"][:4]:
+            p.call("ops", "reminder_agent.py", "put a phase on the calendar", action="add", text=r["what"],
+                   due=r["when"] if len(r["when"]) == 10 and r["when"][4] == "-" else (a.date or datetime.date.today().isoformat()))
+        os.makedirs(os.path.join(out, "outbox"), exist_ok=True)
+        outbox = []
+        for ch, d in g["drafts"].items():
+            outbox.append(os.path.join(out, "outbox", f"{ch}.md"))
+            with open(outbox[-1], "w", encoding="utf-8") as f:
+                f.write(f"# {d['channel']} (draft, not sent)\n\n{d['title']}\n\n{d['body']}\n")
+        ledger([{"kind": "outbound", "claim": f"{len(outbox)} launch drafts saved AI-drafted and unsent", "ok": all(not d["sent"] and d["ai_drafted"] for d in g["drafts"].values()),
+                 "why": "a draft is not labelled AI-drafted", "evidence": "outbox/, label on every draft, no send capability"}])
+        sheet = ["# Claims sheet: " + idea["name"], "", "| Claim | Status | Evidence |", "|---|---|---|"]
+        sheet += [f"| {x['claim']} | {'verified' if x['status'] == 'verified' else 'UNVERIFIED (' + x['status'] + ')'} | {x.get('cite', x.get('why', ''))} |" for x in chk["results"]]
+        with open(os.path.join(out, "CLAIMS.md"), "w", encoding="utf-8") as f:
+            f.write("\n".join(sheet) + "\n")
+        lines = ["# Launch plan: " + idea["name"], ""] + [f"- {r['when']}: {r['what']} [{r['status']}]" for r in ros["run_of_show"]]
+        lines += ["", "## Risks"] + [f"- {r['risk']}: {r['fix']}" for r in plan["risks"]]
+        with open(os.path.join(out, "PLAN.md"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        say("✓", "Verifier: files exist, tests pass, every link answers, before anything is called done")
+        v = p.call("checker", "verifier_agent.py", "checked before done", workspace=ws, expect=sorted(proto["files"]),
+                   scan=[readme, os.path.join(out, "PLAN.md"), os.path.join(out, "CLAIMS.md")] + outbox)
+        ledger([x for x in v["checks"] if x["kind"] != "tests"] + [{"kind": "done-gate", "claim": "Verifier re-ran the tests before done", "ok": next(x["ok"] for x in v["checks"] if x["kind"] == "tests"), "why": "tests fail at the done-gate", "evidence": "exit code 0"}])
+        for ph in plan["phases"]:
+            print(f"    {ph['when']:>16}  {ph['phase']}")
+        status = "done" if v["done"] else "not done: " + "; ".join(v["rejected"])
+    except BudgetStop as e:
+        status, v, plan, chk = f"stopped: {e}", {"done": False}, {"phases": []}, {"tally": {"verified": 0}, "results": []}
+        p.budget.stopped = str(e)
+        print(f"\n[■] HARD STOP: {e}. Everything so far is kept; summary below.")
+    nxt = [f"Ask the founder: {q}" for q in idea.get("open_questions", [])] + [f"Build: {x}" for x in proto.get("not_built_yet", [])]
+    closed = p.call("checker", "claims_ledger_agent.py", "closed the claims ledger", free=True, action="close", run_id=run_id,
+                    status=status, spend=p.budget.spend(), out_dir=out, next=nxt)
+    foot = f"\n---\nClaims ledger (run {run_id}): {closed['summary']}. See LEDGER.md.\n"
+    box = os.path.join(out, "outbox")
+    for f_ in [os.path.join(out, "CLAIMS.md"), os.path.join(out, "PLAN.md")] + ([os.path.join(box, n) for n in sorted(os.listdir(box))] if os.path.isdir(box) else []):
+        if os.path.isfile(f_):
+            with open(f_, "a", encoding="utf-8") as f:
+                f.write(foot)
+    print(f"    Claims ledger: {closed['summary']} ({len(shown)} refusals shown). Status: {status}.  [meter] {p.budget.meter()}")
+    print(f"    Ledger: {os.path.join(out, 'LEDGER.md')}\n    Outbox (AI-drafted, not sent): {os.path.join(out, 'outbox')}")
+    p.log(f"hatched_{closed['tally']['verified']}_verified_{closed['tally']['rejected']}_rejected", "founder", run_id=run_id, status=status)
     t_wow = time.time()
-    ok = c["verdict"] == "verified" and bool(plan["phases"]) and chk["tally"]["verified"] >= 1 and \
-        (not promise or any(x["claim"].startswith(idea["name"] + " ") and x["status"] != "verified" for x in chk["results"]))
-    return ok, t_wow, {"tests": c["verdict"], "claims": chk["tally"], "prototype": ws}
+    ok = v["done"] and bool(plan["phases"]) and chk["tally"]["verified"] >= 1 and closed["tally"]["checked"] > 0 and \
+        (not idea.get("promise") or any(x["claim"].startswith(idea["name"] + " ") and x["status"] != "verified" for x in chk["results"]))
+    return ok, t_wow, {"tests": "verified" if t_proto else "not verified", "claims": chk["tally"], "prototype": os.path.join(p.home("builder"), "prototype"),
+                       "run_id": run_id, "ledger": closed["tally"], "ledger_summary": closed["summary"], "status": status,
+                       "spend": p.budget.spend(), "t_prototype": t_proto}
 
 
 def private_words(p):
@@ -441,10 +573,18 @@ def first_run(p, a, t0):
     m = p.m
     print(f"{m['name']}: {m['promise']}" + (f"\n{m['tagline']} {m['egg']}" if m.get("tagline") else ""))
     p.log("pack.first_run", pack=m["id"])
-    ok, t_wow, detail = RUNS[m["id"]](p, a)
+    try:
+        ok, t_wow, detail = RUNS[m["id"]](p, a)
+    except BudgetStop as e:
+        print(f"\n[■] HARD STOP: {e}. Spend: {p.budget.meter()}")
+        ok, t_wow, detail = False, time.time(), {"stopped": str(e)}
     t_end = time.time()
+    t_proto = detail.pop("t_prototype", None) if isinstance(detail, dict) else None
     res = {"pack": m["id"], "wow": ok, "time_to_wow_s": round(t_wow - t0, 3), "total_s": round(t_end - t0, 3),
-           "budget_s": m["first_run"]["budget_seconds"], "detail": detail, "rooms": p.rooms, "at": now_iso()}
+           "budget_s": m["first_run"]["budget_seconds"], "detail": detail, "rooms": p.rooms, "at": now_iso(),
+           "spend": p.budget.spend()}
+    if t_proto:
+        res["time_to_first_prototype_s"] = round(t_proto - t0, 3)
     with open(os.path.join(p.root, "packs", m["id"] + ".first-run.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, indent=1)
     print(f"\n{'WOW' if ok else 'NO WOW'}: time to wow {res['time_to_wow_s']}s, whole first run {res['total_s']}s "
@@ -454,7 +594,7 @@ def first_run(p, a, t0):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="OpenRappter starter packs")
-    ap.add_argument("cmd", choices=["list", "install", "first-run", "try", "hatch", "clip"])
+    ap.add_argument("cmd", choices=["list", "install", "first-run", "try", "hatch", "clip", "board"])
     ap.add_argument("pack", nargs="?")
     ap.add_argument("--root", default=os.path.join("~", ".openrappter", "synapse"))
     ap.add_argument("--import", dest="imp", help="your notes: a .md/.txt/.json file or folder")
@@ -464,8 +604,19 @@ def main(argv=None):
     ap.add_argument("--pitch", help="Company Pack: your idea in one sentence")
     ap.add_argument("--source", help="Content Pack: which pack's last run to clip (default: the newest)")
     ap.add_argument("--audio", action="store_true", help="Content Pack: also record each line with the system voice")
+    ap.add_argument("--budget-usd", type=float, help="cap per run in dollars (default: the pack's, $2); hard stop at the cap")
+    ap.add_argument("--budget-minutes", type=float, help="cap per run in minutes (default: the pack's, 30)")
+    ap.add_argument("--cost-per-call", type=float, default=0.0, help="charge each agent call this much (a model's price)")
+    ap.add_argument("--days", type=int, default=7, help="board: how many days the report covers")
     a = ap.parse_args(argv)
     t0 = time.time()
+    if a.cmd == "board":  # pack.py board = the Company Pack's weekly board report, from the run ledgers
+        p = Pack(a.root, "company").installed()
+        out = os.path.join(p.home("founder"), "company", "BOARD.md")
+        r = p.call("ops", "board_report_agent.py", "wrote the board report", runs_dir=os.path.join(p.home("checker"), "memory", "runs"),
+                   today=a.date or "", days=a.days, out=out)
+        print(r["markdown"] + f"\nBoard report: {out}")
+        return 0
     if a.cmd == "hatch":  # pack.py hatch "your idea in one sentence" = try the Company Pack with that pitch
         a.cmd, a.pitch, a.pack = "try", a.pitch or a.pack, "company"
     if a.cmd == "clip":  # pack.py clip [PACK] = the Content Pack on your last pack run (or PACK's)
@@ -478,6 +629,9 @@ def main(argv=None):
     if not a.pack:
         ap.error("which pack?")
     p = Pack(a.root, a.pack)
+    p.budget = Budget(a.budget_usd if a.budget_usd is not None else p.budget.cap_usd,
+                      a.budget_minutes if a.budget_minutes is not None else p.budget.cap_s / 60, a.cost_per_call)
+    p.budget.t0 = t0
     if a.cmd in ("install", "try"):
         rooms = p.install()
         print(f"Installed {p.m['name']}: " + ", ".join(f"{r} {g[:8]}" for r, g in rooms.items()))

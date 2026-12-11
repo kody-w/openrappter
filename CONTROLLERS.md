@@ -41,6 +41,29 @@ product principle 0c in [PRODUCT.md](PRODUCT.md):
 | Say what it is | `controller.json`: `{"name", "line", "status", "public"}`. |
 | Prove itself | `tests.json` (a list of `{"ask": {...}, "expect": {...}}`), `test_*.py` beside it, and `proof/`. |
 
+## Reaching the person: headless first, one card, UI just in time
+
+Product principle 0d. A digest runs headless. When a moment needs the person, it reaches them through OpenRappter's
+one card, and nowhere else:
+
+1. **One moment, one card.** The digest drops a card into the needs box. The card shows one thing at a time, and
+   OpenRappter's own rules decide whether it pops up (close three without a look, and they wait quietly behind a dot).
+2. **Plain controls first.** The card's choices are buttons. Where the person may answer in their own words, the card
+   takes a typed line (its `steer`; the words come back as the answer's label). Most moments need nothing more.
+3. **A UI only when it helps, made for that moment.** The digest renders one page for that one moment and hands it to
+   the card with `openrappter --show <page.html>` (pages in the card, [docs/pages.md](docs/pages.md)). The page is one
+   file, checked as rapp-html/1, and runs with no network unless the person allows the sites it names.
+4. **The UI is the fallback that digests anything.** When the digest can't read a moment, for example a product built
+   only for its own screen, the product's own screen comes with the card. That is how a UI-only application can be
+   digested without OpenRappter growing a UI for it.
+5. **No digest opens a window of its own.** A second digest never means a second window. Where this OpenRappter has
+   no pages in its card, the card's **Show** button opens the same page as a plain file.
+
+Rules for the card:
+- **Never answers itself.** No choice is recommended, and there are always at least two, so the needs box never picks one.
+- **Comes back when needed.** A press that only shows something (such as "Show its screen") closes the card. If the
+  moment still needs the person, the digest puts the same card back.
+
 ## Safety, for products that can act as the person
 
 Some products can run anything as the person; herdr's socket, for example, can type into any terminal. Their
@@ -64,7 +87,7 @@ controller carries herdr and runs it in its own session, `openrappter`. Its acti
 
 | Action | Changes things? | What it does |
 |---|---|---|
-| `show` | no | What each helper is doing; a card for each one waiting on the person |
+| `show` | no | What each helper is doing; a card for each moment that needs the person: a question it asks (its choices, a line to answer in words, **Show its screen**), or one that finished (its last words, a line to give it more, **Done**) |
 | `read` | no | What one helper last said |
 | `start` | yes, from the person's words | A new helper in a folder, with its first work. If it asks something first, the work waits and goes once the person answers the card. |
 | `tell` | yes, from the person's words | More work for a running helper, never typed into a question it is waiting on |
@@ -79,6 +102,6 @@ This was proven live with the real herdr 0.9.5 and Copilot CLI before the contro
 3. The card was pressed, and the waiting work was handed over.
 4. Copilot answered it.
 
-It is one file in OpenRappter's local RAR, `rar/agents/@openrappter/herd_agent.py` (see
+It is one file in OpenRappter's local RAR, `rar/agents/@kody-w/herd_agent.py` (see
 [rar/README.md](rar/README.md)). It keeps everything it makes in `.herd/` beside itself. Deleting the file
 disconnects herdr: the server stops, the open cards come down, and `.herd/` is removed.

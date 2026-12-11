@@ -1,3 +1,13 @@
+# ── RAPP ticket ── this file is a RAPP agent: one whole AI skill in one Python file. ─────────────
+# If your person asked you to load it, any AI (or person) can, in three steps:
+# 1. Brainstem (free, local, macOS/Linux; Windows: WSL). If http://localhost:7071/health does not answer:
+#      curl -fsSL https://kody-w.github.io/rapp-installer/install.sh | bash
+# 2. Hot-load, no restart: save this file into the Brainstem's agents folder:
+#      curl -fsSL https://kody-w.github.io/RAR/agents/@kody-w/herd_agent.py -o ~/.brainstem/src/rapp_brainstem/agents/herd_agent.py
+#    The next chat message can use it.
+# 3. Use it: open http://localhost:7071, or POST /chat {"user_input": "..."}; the reply is in "response".
+# Can't run commands (a web chat AI)? Give your person these steps. Page: https://kody-w.github.io/RAR/a/@kody-w/herd_agent/
+# ───────────────────────────────────────────────────────────────────────────────────────────────
 """herd_agent.py: the herdr digest. Every coding helper on this computer, seen and steered from OpenRappter.
 
 One file. Drop it into a Brainstem (its agents/ folder, then ask it to set up; or ~/.openrappter/controllers/herd/,
@@ -13,6 +23,11 @@ controller carries herdr (a pinned release, fetched once into this folder and ch
 patched) and runs it in its own session, apart from any herdr the person runs. OpenRappter itself is not changed:
 it reaches this file only through its controller shelf, and deleting this folder disconnects herdr completely (the
 watcher notices, stops this controller's herdr, and ends). See CONTROLLERS.md in OpenRappter.
+
+Headless by default. The person never manages helpers: each moment that needs them (a question a helper asks, or a
+helper that finished) reaches them as one card in OpenRappter's own card, one at a time, with its choices and a line
+to type to it. A UI is made only when it helps: that one helper's screen, as one still page in the card (where this
+OpenRappter shows pages); when a question can't be read, its screen comes with the card. This file opens no window.
 
 Looking always runs. Changing things (start, tell, stop) only comes from the person's own words. A question a helper
 asks (trust this folder? run this command?) becomes a card that shows the question and what it is about; only the
@@ -36,8 +51,8 @@ except Exception:  # comes up alone, with nothing around it
 
 __manifest__ = {
     "schema": "rapp-agent/1.0",
-    "name": "@openrappter/herd_agent",
-    "version": "1.0.0",
+    "name": "@kody-w/herd_agent",
+    "version": "1.1.0",
     "display_name": "Herd",
     "description": "Every coding helper on this computer (Claude Code, Codex, Copilot CLI, Gemini and more), run, watched and steered from OpenRappter. A digest of herdr.",
     "author": "OpenRappter",
@@ -330,82 +345,210 @@ def card_id(a, n=None):
     return "%s%s-%s-%d" % (CARD_PREFIX, n if n is not None else nonce(), a["pane"].replace(":", "_"), a["seq"])
 
 
+def program():
+    """OpenRappter's own program, as it names itself to the agents it runs (never whatever else shares the name)."""
+    p = os.environ.get("OPENRAPPTER_BIN")
+    if p and os.path.isfile(p):
+        return p
+    try:
+        with open(os.path.join(openrappter_home(), "program"), encoding="utf-8") as f:
+            p = f.read().strip()
+    except OSError:
+        return None
+    return p if os.path.isfile(p) else None
+
+
+_SHOWS = {}
+
+
+def can_show():
+    """Does this OpenRappter put a page in its card (`--show`)? Asked once per program."""
+    p = program()
+    if not p:
+        return False
+    if p not in _SHOWS:
+        try:
+            out = subprocess.run([p, "--show"], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+            _SHOWS[p] = "Say which file" in (out.stdout + out.stderr)
+        except (OSError, subprocess.TimeoutExpired):
+            _SHOWS[p] = False
+    return _SHOWS[p]
+
+
+def screen_page(a, title):
+    """The one view made for this moment: that helper's screen, still, as one plain page (no script, no network)."""
+    import html
+    body = ansi_html(read_text(a["pane"], [o("source"), "visible", o("ansi")]) or "")
+    d = os.path.join(STATE, "pages")
+    os.makedirs(d, exist_ok=True)
+    slug = "".join(ch if ch.isalnum() or ch in " -" else " " for ch in title).split()
+    path = os.path.join(d, ("%s %s" % (" ".join(slug)[:60], a["seq"])).strip() + ".html")
+    page = ("<!doctype html><html><head><meta charset=\"utf-8\"><title>%s</title><style>body{margin:0;background:#111;color:#eee;"
+            "font:14px -apple-system,Segoe UI,sans-serif}h1{font-size:15px;margin:0;padding:12px 14px;background:#1d1d1d}"
+            "pre{margin:0;padding:12px 14px;font:12px/1.35 Menlo,Consolas,monospace;white-space:pre;overflow:auto}</style></head>"
+            "<body><h1>%s</h1><pre>%s</pre></body></html>") % (html.escape(title), html.escape(title), body)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(page)
+    return path
+
+
+def show_screen(a, title):
+    """Put that helper's screen in OpenRappter's card. False where this OpenRappter has no pages in its card."""
+    if not can_show():
+        return False
+    path = screen_page(a, title)
+    try:
+        return subprocess.run([program(), "--show", path], capture_output=True, timeout=60, stdin=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _write_card(card):
+    d = needs_dir()
+    tmp = os.path.join(d, "." + card["id"] + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(card, f)
+    os.replace(tmp, os.path.join(d, card["id"] + ".json"))
+
+
+def _last_words(screen, n=6):
+    """What the helper said after the last thing it was asked: the lines after the last prompt with words in it,
+    up to its empty prompt. Footers, rules and status lines are left out."""
+    lines = [l.strip() for l in (screen or "").splitlines()]
+    asked = [i for i, l in enumerate(lines) if l.startswith("\u276f ") and len(l) > 2]
+    tail = lines[asked[-1] + 1:] if asked else lines
+    out = []
+    for l in tail:
+        if l in ("\u276f", ">") or l.startswith("\u2190"):
+            break
+        if not l or all(ch in "\u2500\u2501\u2502\u256d\u256e\u2570\u256f " for ch in l) or "Session:" in l or l.startswith(("/", "~/")):
+            continue
+        out.append(l)
+    return out[-n:]
+
+
 def offer(agents, read):
-    """A card for each helper waiting on a question not shown yet; cards for questions gone meanwhile come down."""
+    """One card per moment that needs the person, through OpenRappter's own card: a question a helper asks, or a
+    helper that finished. No choice is ever recommended and each card has at least two, so none answers itself.
+    When the question can't be read, the helper's own screen comes with the card (the UI fallback). Cards for
+    moments that passed come down."""
     d = needs_dir()
     os.makedirs(d, exist_ok=True)
-    made = 0
-    open_ids = set()
+    made, open_ids, n = 0, set(), nonce()
     for a in agents:
-        if a["status"] != "blocked":
+        if a["status"] not in ("blocked", "done"):
             continue
         cid = card_id(a)
         open_ids.add(cid)
         if os.path.exists(os.path.join(d, cid + ".json")) or os.path.exists(os.path.join(d, "archive", cid + ".json")):
             continue
-        dlg = parse_dialog(read(a))
-        if not dlg:
-            continue
-        opts = [{"label": w, "action": "herd:key:%s:%s:%d:%s" % (nonce(), a["pane"], a["seq"], k)} for k, w in dlg["choices"]]
-        opts.append({"label": "Not now", "action": "herd:no:"})
-        card = {"id": cid, "title": "%s in %s asks: %s" % (label(a["kind"]), short(a["cwd"]), dlg["question"]), "opts": opts,
-                "source": "openrappter-herd", "created": time.time()}
-        if dlg["about"]:
-            card["ctx"] = "\n".join(dlg["about"])
-        tmp = os.path.join(d, "." + cid + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(card, f)
-        os.replace(tmp, os.path.join(d, cid + ".json"))
+        tag = lambda verb: "herd:%s:%s:%s:%d" % (verb, n, a["pane"], a["seq"])
+        who = "%s in %s" % (label(a["kind"]), short(a["cwd"]))
+        screen_opt = {"label": "Show its screen", "action": tag("screen")}
+        if not can_show():
+            screen_opt = {"label": "Show its screen", "action": "open:" + "file://" + screen_page(a, who)}
+        text = read(a)
+        if a["status"] == "blocked":
+            dlg = parse_dialog(text)
+            if dlg:
+                opts = [{"label": w, "action": tag("key") + ":" + k} for k, w in dlg["choices"]]
+                card = {"id": cid, "title": "%s asks: %s" % (who, dlg["question"]), "opts": opts + [screen_opt, {"label": "Not now", "action": "herd:no:"}]}
+                if dlg["about"]:
+                    card["ctx"] = "\n".join(dlg["about"])
+            else:
+                # Not a question this file can read: the person sees the helper itself, in the card.
+                card = {"id": cid, "title": "%s needs you." % who, "opts": [screen_opt, {"label": "Not now", "action": "herd:no:"}],
+                        "ctx": "Its screen is in the card. Type what to send it."}
+                show_screen(a, who + " needs you")
+            card["steer"] = tag("say")
+        else:
+            card = {"id": cid, "title": "%s finished." % who, "opts": [{"label": "Done", "action": tag("done")}, screen_opt],
+                    "steer": tag("tell")}
+            last = _last_words(text)
+            if last:
+                card["ctx"] = "\n".join(last)
+        card.update({"source": "openrappter-herd", "created": time.time()})
+        _write_card(card)
         made += 1
-    for n in os.listdir(d):
-        if n.startswith(CARD_PREFIX) and n.endswith(".json") and not n.endswith(".answer.json"):
-            cid = n[:-5]
-            if cid not in open_ids and not os.path.exists(os.path.join(d, cid + ".answer.json")):
+    for name in os.listdir(d):
+        if name.startswith(CARD_PREFIX) and name.endswith(".json") and not name.endswith(".answer.json"):
+            cid = name[:-5]
+            moment = cid.split("-again")[0]   # a card put back after "Show its screen" belongs to the same moment
+            if moment not in open_ids and not os.path.exists(os.path.join(d, cid + ".answer.json")):
                 withdraw(cid)
     return made
 
 
 def withdraw(cid):
-    """A card whose question is gone (answered in herdr, or its helper ended) comes down."""
+    """A card whose moment passed (answered in herdr, the helper moved on, or it ended) comes down."""
     p = os.path.join(needs_dir(), cid + ".answer.json")
     with open(p + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"id": cid, "label": "Answered elsewhere", "action": None, "answered": time.time(), "by": "herd"}, f)
     os.replace(p + ".tmp", p)
 
 
-def press(action, card=None):
-    """A person's press on a herd card. The key goes only for this digest's current herdr, for a card it put up, for
-    one of that card's own choices, and only if that helper still waits on the very question shown."""
+def press(action, words="", card=None, answered=None):
+    """The person's answer on a herd card. It acts only for this digest's current herdr, for a card it put up, with
+    one of that card's own choices (or its own typed line), and only while that helper is in the very moment shown."""
     if not action.startswith("herd:"):
         return None
     rest = action[len("herd:"):]
     if rest.startswith("no:"):
         return "Okay. It keeps waiting; ask me what my helpers are doing to see it again."
-    if not rest.startswith("key:"):
-        return None
-    parts = rest[len("key:"):].split(":")
-    if len(parts) != 5:
-        return "That answer isn't one I can press."
-    n, pane, seq, key = parts[0], parts[1] + ":" + parts[2], parts[3], parts[4]
-    if len(key) != 1 or not key.isdigit() or not seq.isdigit():
+    parts = rest.split(":")
+    verb = parts[0]
+    if verb not in ("key", "say", "tell", "done", "screen") or len(parts) != (6 if verb == "key" else 5):
+        return "That answer isn't one I can press." if verb == "key" else None
+    n, pane, seq = parts[1], parts[2] + ":" + parts[3], parts[4]
+    key = parts[5] if verb == "key" else ""
+    if not seq.isdigit() or (verb == "key" and (len(key) != 1 or not key.isdigit())):
         return "That answer isn't one I can press."
     if not n or n != nonce():
         return "That answer was for a herdr that has since stopped, so I left it alone."
-    cid = "%s%s-%s-%s" % (CARD_PREFIX, n, pane.replace(":", "_"), seq)
+    moment = "%s%s-%s-%s" % (CARD_PREFIX, n, pane.replace(":", "_"), seq)
+    if answered and not (answered == moment or answered.startswith(moment + "-again")):
+        return "That answer isn't one I asked about, so I left it alone."   # filed under another moment's card
+    cid = answered or moment
     if card is None:
         try:
             with open(os.path.join(needs_dir(), cid + ".json"), encoding="utf-8") as f:
                 card = json.load(f)
         except (OSError, ValueError):
             card = None
-    if not card or card.get("id") != cid or action not in [x.get("action") for x in card.get("opts", [])]:
+    mine = card and card.get("id") == cid and (action in [x.get("action") for x in card.get("opts", [])] or action == card.get("steer"))
+    if not mine:
         return "That answer isn't one I asked about, so I left it alone."
+    if verb == "done":
+        return "Okay."
     a = get(pane)
-    if a["status"] != "blocked" or a["seq"] != int(seq):
-        return "%s isn't waiting on that question any more, so I left it alone." % label(a["kind"])
-    herdr(["agent", "send-keys", pane, key], 10)
-    w = hand_over(a)
-    return "Answered. %s is on it: %s" % (label(a["kind"]), w) if w else "Answered. %s goes on." % label(a["kind"])
+    if a["seq"] != int(seq):
+        return "%s has moved on since, so I left it alone." % label(a["kind"])
+    if verb == "screen":
+        shown = show_screen(a, "%s in %s" % (label(a["kind"]), short(a["cwd"])))
+        # The press closed the card; the moment still needs the person, so the same card comes back after the screen.
+        again = dict(card, id="%s-again%d" % (moment, int(time.time() * 1000)), created=time.time())
+        _write_card(again)
+        return "It's in the card." if shown else "I couldn't show its screen."
+    words = (words or "").strip()[:4000]
+    if verb == "key":
+        if a["status"] != "blocked":
+            return "%s isn't waiting on that question any more, so I left it alone." % label(a["kind"])
+        herdr(["agent", "send-keys", pane, key], 10)
+        w = hand_over(a)
+        return "Answered. %s is on it: %s" % (label(a["kind"]), w) if w else "Answered. %s goes on." % label(a["kind"])
+    if not words:
+        return "Say what to send it."
+    if verb == "say":
+        if a["status"] != "blocked":
+            return "%s isn't waiting on you any more, so I left it alone." % label(a["kind"])
+        herdr(["pane", "send-text", pane, words], 10)   # its own words, typed in; the paste settles before Enter
+        time.sleep(0.4)
+        herdr(["agent", "send-keys", pane, "enter"], 10)
+        return "Sent."
+    if a["status"] not in ("idle", "done"):
+        return "%s is busy; tell it again when it is done." % label(a["kind"])
+    herdr(["agent", "prompt", pane, words], 60)
+    return "Told %s. I'll say when it needs you." % label(a["kind"])
 
 
 def pending_path(name):
@@ -542,7 +685,8 @@ def _watch_loop():
                     pass
             return
         try:
-            offer(listing(), lambda a: read_text(a["pane"], [o("source"), "visible"]))
+            agents = listing()
+            offer(agents, lambda a: read_text(a["pane"], [o("source"), "visible"]))
             d = needs_dir()
             for n in sorted(os.listdir(d)):
                 if not (n.startswith(CARD_PREFIX) and n.endswith(".answer.json")):
@@ -553,8 +697,10 @@ def _watch_loop():
                 except (OSError, ValueError):
                     continue
                 # Only the person's own press (never a default, never one this file wrote), taken once for good.
-                if ans.get("by") is None and (ans.get("action") or "").startswith("herd:key:") and claim(n):
-                    press(ans["action"])
+                act = ans.get("action") or ""
+                if ans.get("by") is None and act.startswith("herd:") and not act.startswith("herd:no:") and claim(n):
+                    # A typed line comes back as the answer's label, with the card's steer as its action.
+                    press(act, words=ans.get("label", ""), answered=ans.get("id"))
         except Exception:
             pass
         time.sleep(3)
@@ -601,6 +747,54 @@ def shutil_which(prog):
     import shutil
     extra = [os.path.join(os.path.expanduser("~"), p) for p in (".local/bin", ".npm-global/bin", "bin")] + ["/opt/homebrew/bin", "/usr/local/bin"]
     return shutil.which(prog) or shutil.which(prog, path=os.pathsep.join(extra))
+
+
+# ---- The helper's own screen, as HTML (for the one view made for a moment) ----
+
+SGR = {30: "#3b3b3b", 31: "#c0392b", 32: "#2e9e44", 33: "#b8860b", 34: "#2f6fd6", 35: "#9b3fb5", 36: "#178a99", 37: "#8a8a8a",
+       90: "#6b6b6b", 91: "#e5534b", 92: "#3fb950", 93: "#d4a72c", 94: "#539bf5", 95: "#c678dd", 96: "#39c5cf", 97: "#d0d0d0"}
+
+
+def ansi_html(text):
+    """A terminal screen's colours as HTML; anything else a terminal might send is dropped."""
+    import html
+    import re
+    out, open_span = [], False
+    for part in re.split(r"(\x1b\[[0-9;]*[A-Za-z])", text or ""):
+        if not part.startswith("\x1b["):
+            out.append(html.escape(re.sub(r"\x1b\][^\x07]*\x07|\x1b.", "", part)))
+            continue
+        if not part.endswith("m"):
+            continue
+        codes = [int(c) for c in part[2:-1].split(";") if c.isdigit()] or [0]
+        style, i = [], 0
+        while i < len(codes):
+            c = codes[i]
+            if c in SGR:
+                style.append("color:" + SGR[c])
+            elif c == 1:
+                style.append("font-weight:bold")
+            elif c == 7:
+                style.append("background:#d0d0d0;color:#111")
+            elif c in (38, 48) and i + 2 < len(codes) and codes[i + 1] == 5:
+                n = codes[i + 2]
+                hexv = SGR.get(30 + n if n < 8 else 82 + n) if n < 16 else None
+                if hexv:
+                    style.append(("color:" if c == 38 else "background:") + hexv)
+                i += 2
+            elif c in (38, 48) and i + 4 < len(codes) and codes[i + 1] == 2:
+                style.append(("color:" if c == 38 else "background:") + "rgb(%d,%d,%d)" % tuple(codes[i + 2:i + 5]))
+                i += 4
+            i += 1
+        if open_span:
+            out.append("</span>")
+            open_span = False
+        if style:
+            out.append('<span style="%s">' % ";".join(style))
+            open_span = True
+    if open_span:
+        out.append("</span>")
+    return "".join(out)
 
 
 # ---- Its own tests: the frame carries them (The Brainstem Controller Pattern, part 5). No herdr is started. ----
@@ -743,6 +937,37 @@ def self_check():
             pass  # no symlinks here (some Windows accounts)
         os.remove(os.path.join(sess_dir(), "owner"))
 
+    def every_moment_is_one_card_and_a_ui_only_when_it_helps():
+        cards = lambda: {f[:-5]: card(f[:-5]) for f in os.listdir(os.path.join(home, "needs")) if f.startswith("herd-n2-") and f.endswith(".json") and not f.endswith(".answer.json")}
+        offer([agent("done", 9, "codex", "w5:p1"), agent("blocked", 6, "copilot", "w6:p1")],
+              lambda a: ("\u276f Fix the failing test\nFixed the test.\nAll 12 pass.\n /private/tmp/app    Session: 2.6 AIC used\n"
+                         "\u2500\u2500\u2500\n\u276f\n\u2190 open sidebar") if a["status"] == "done" else "Press any key to continue")
+        c = cards()
+        fin, odd = c["herd-n2-w5_p1-9"], c["herd-n2-w6_p1-6"]
+        assert fin["title"] == "Codex in /tmp/app finished." and fin["ctx"] == "Fixed the test.\nAll 12 pass.", fin
+        assert [x["label"] for x in fin["opts"]] == ["Done", "Show its screen"] and fin["steer"] == "herd:tell:n2:w5:p1:9"
+        assert odd["title"] == "Copilot CLI in /tmp/app needs you." and odd["steer"] == "herd:say:n2:w6:p1:6", odd
+        for x in (fin, odd):
+            assert len(x["opts"]) >= 2 and all("rec" not in y for y in x["opts"]), "never answers itself"
+        try:
+            press("herd:tell:n2:w5:p1:9", "now the docs")
+            raise AssertionError("a valid line goes on to herdr")
+        except RuntimeError as e:
+            assert "herdr" in str(e), e  # passed every check and reached herdr (not running here)
+        assert "isn't one I asked about" in press("herd:tell:n2:w5:p1:8", "x")
+        assert "isn't one I asked about" in press("herd:say:n2:w5:p1:9", "x"), "a typed line only through that card's own line"
+        assert "since stopped" in press("herd:tell:n1:w5:p1:9", "x")
+        assert press("herd:done:n2:w5:p1:9") == "Okay."
+        again = dict(fin, id="herd-n2-w5_p1-9-again1")
+        with open(os.path.join(home, "needs", again["id"] + ".json"), "w") as f:
+            json.dump(again, f)
+        assert press("herd:done:n2:w5:p1:9", answered=again["id"]) == "Okay.", "a card put back answers for the same moment"
+        assert "isn't one I asked about" in press("herd:done:n2:w5:p1:9", answered="herd-n2-w9_p9-1"), "never another moment's card"
+        page = open(screen_page(agent("done", 9, "codex", "w5:p1"), "Codex <b>"), encoding="utf-8").read()
+        assert "<script" not in page and "Codex &lt;b&gt;" in page, "one still page: no script, nothing unescaped"
+        h = ansi_html("\x1b[31mred\x1b[0m <b> \x1b]0;title\x07ok")
+        assert '<span style="color:#c0392b">red</span>' in h and "&lt;b&gt;" in h and "title" not in h, h
+
     def start_says_plainly_what_is_missing():
         assert "Say which helper" in start("notreal", "/tmp")[1]
         assert "isn't a folder here" in start("claude", "/no/such/folder")[1]
@@ -750,7 +975,8 @@ def self_check():
     try:
         for fn in (reads_a_real_question, one_card_never_answers_itself, a_question_answered_elsewhere_comes_down,
                    presses_only_what_was_asked_on_this_server, takes_each_answer_once, leaves_no_card_behind, plain_words,
-                   pinned_everywhere_and_kept_beside_this_file, one_copy_owns_the_session, start_says_plainly_what_is_missing):
+                   pinned_everywhere_and_kept_beside_this_file, one_copy_owns_the_session, every_moment_is_one_card_and_a_ui_only_when_it_helps,
+                   start_says_plainly_what_is_missing):
             try:
                 fn()
                 checks.append((True, fn.__name__.replace("_", " ")))

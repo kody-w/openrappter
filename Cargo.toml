@@ -28,3 +28,9 @@ objc2-app-kit = "=0.3.2"
 block2 = "=0.6.2"
 # The frame: one web view that shows any page in ui/ with its data (frame.rs).
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "objc2-app-kit", "block2", "WKWebView", "WKWebViewConfiguration", "WKUserContentController", "WKUserScript", "WKScriptMessage", "WKScriptMessageHandler", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKFrameInfo", "WKWebsiteDataStore", "WKUIDelegate", "WKSecurityOrigin", "objc2-core-foundation"] }
+
+# Smaller download and faster first start: one optimized unit, link-time trimming, no debug symbols in the app.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

@@ -2,7 +2,7 @@
 //! fell through every door and started a second face on the screen.
 
 /// Every word some part of the app reads. A test checks this list against the code, so a new word cannot be forgotten.
-pub const KNOWN: &[&str] = &["--account","--accounts","--add","--agents","--apply","--at-sign-in","--box","--brainstem","--caller","--card","--chats","--check","--depth","--details","--doing","--drop","--dry","--env-from","--export","--find","--folder","--format","--give","--go","--home","--hook","--host","--job","--job-answer","--json","--kernel","--knock","--label","--launchd","--layer","--logs","--loop","--max-time","--model","--next-job","--night-school","--night-shift","--no-cone","--no-open","--open","--out","--port","--query","--record","--record-lines","--root","--say","--send","--serve","--shelf","--since","--site","--skills","--speak","--unwatch","--watch","--watch-now","--watches","--speak-to","--statusline","--take-back","--tidy","--tidy-offers","--ai-leftovers","--tidy-report","--tidy-map","--to","--undo","--uninstall","--unlock-check","--stack","--stack-off","--pair-link","--summon-serve","--context","--shadow-check","--teach-round","--distro-out","--distro-key","--privacy-score","--summon-distro","--update","--version","--wait","--waiting","--zygote"];
+pub const KNOWN: &[&str] = &["--account","--accounts","--add","--agents","--apply","--at-sign-in","--box","--brainstem","--caller","--card","--chats","--check","--depth","--details","--doing","--drop","--dry","--env-from","--export","--find","--folder","--format","--give","--go","--home","--hook","--host","--job","--job-answer","--json","--kernel","--knock","--label","--launchd","--layer","--logs","--loop","--max-time","--model","--next-job","--night-school","--night-shift","--no-cone","--no-open","--open","--out","--port","--query","--record","--record-lines","--root","--say","--send","--serve","--share","--shelf","--since","--site","--skills","--speak","--unwatch","--watch","--watch-now","--watches","--speak-to","--statusline","--take-back","--tidy","--tidy-offers","--ai-leftovers","--tidy-report","--tidy-map","--to","--undo","--uninstall","--unlock-check","--stack","--stack-off","--pair-link","--summon-serve","--context","--shadow-check","--teach-round","--distro-out","--distro-key","--privacy-score","--summon-distro","--update","--version","--wait","--waiting","--yes","--zygote"];
 
 /// None: carry on. Some((code, words)): say the words and leave with that code.
 pub fn check(args: &[String]) -> Option<(i32, String)> {
@@ -34,7 +34,8 @@ const SAY_HOW: &str = "Put what you want to ask after --say, like: openrappter -
 pub fn help() -> String {
     ["OpenRappter is a creature on your screen: open the app and ask it in plain words.", "A few things it can also do from here:",
      "  --find       every helper on this computer", "  --tidy       what is left running, with an Undo", "  --record     what happened",
-     "  --shelf      the skills it keeps", "  --doing      what each helper is doing now", "  --say \"...\"  ask it once, from here", "  --skills     the skills it has", "  --add <link> learn a skill from a file or GitHub link",
+     "  --shelf      the skills it keeps", "  --doing      what each helper is doing now", "  --say \"...\"  ask it once, from here", "  --skills     the skills it has", "  --add <link> learn a skill from a file or GitHub link (a .html cartridge is checked first)",
+     "  --share <ability>  pack one ability into one .html cartridge to pass on",
      "  --next-job   the oldest job waiting for a helper", "  --job-answer <id> '<words>'  finish that job",
      "  --uninstall  take it off this computer (keeps what it saved)", "  --version    which build this is"].join("\n")
 }

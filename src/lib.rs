@@ -17,6 +17,7 @@ pub mod jobs;
 pub mod nightly;
 pub mod jobs_cli;
 pub mod skills;
+pub mod cartridge;
 pub mod version;
 pub mod perms;
 pub mod find;

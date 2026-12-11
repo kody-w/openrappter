@@ -308,7 +308,12 @@ fn say() -> bool {
     let signed = home.join("kernel/src/rapp_brainstem/.copilot_token").is_file();
     if let (Some(dir), true) = (openrappter::mind::app_kernel_dir(), signed) { minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); })); }
     let reply = match openrappter::companion::before_ask(&home, words) {
-        openrappter::companion::Turn::Local(said) => Ok(openrappter::creature::MindReply { text: said.clone(), senses: Default::default(), session_id: None, raw: said, agent_logs: String::new() }),
+        openrappter::companion::Turn::Local(said) => {
+            // A step that comes with a page (onboard.rs): the page is kept as a file and its path said.
+            let (mut text, page) = openrappter::onboard::split(&said);
+            if let Some(p) = page { let f = openrappter::onboard::dir(&home).join("pages").join("last.html"); if std::fs::create_dir_all(f.parent().unwrap()).and_then(|_| std::fs::write(&f, p)).is_ok() { text = format!("{text}\nPage: {}", f.display()); } }
+            Ok(openrappter::creature::MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text, agent_logs: String::new() })
+        }
         // No Brainstem anywhere: answer with no model, as the app does (the time, the date, past answers), and a
         // miss names the first step a new person takes: Sign me in.
         openrappter::companion::Turn::Mind(m) => match minds.find() {
@@ -358,6 +363,7 @@ fn main() {
     if let Some(code) = openrappter::tidy::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::accounts::cli(&openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::ui_page::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::onboard::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::quotes::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::doing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::voice::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
@@ -426,6 +432,7 @@ fn main() {
     if let Some(code) = openrappter::tidy::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::accounts::cli(&openrappter::needs::home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::ui_page::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::onboard::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::quotes::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::doing::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::voice::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }

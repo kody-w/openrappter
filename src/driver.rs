@@ -401,7 +401,13 @@ impl Driver {
                                         // Naming it and "remember that ..." are done here; every other ask carries its name and the owner's facts.
                                         let turn = match dir.parent() { Some(home) => crate::companion::before_ask(home, &message), None => crate::companion::Turn::Mind(message.clone()) };
                                         let r = match turn {
-                                            crate::companion::Turn::Local(said) => Ok(MindReply { text: said.clone(), senses: BTreeMap::from([("voice".to_string(), said.clone())]), session_id: session.clone(), raw: said, agent_logs: String::new() }),
+                                            crate::companion::Turn::Local(said) => {
+                                                // A local step may come with its own page (onboard.rs): the words are said, the page is shown.
+                                                let (words, page) = crate::onboard::split(&said);
+                                                let mut senses = BTreeMap::from([("voice".to_string(), words.clone())]);
+                                                if let Some(p) = page { senses.insert("ui".to_string(), p); }
+                                                Ok(MindReply { text: words.clone(), senses, session_id: session.clone(), raw: words, agent_logs: String::new() })
+                                            }
                                             crate::companion::Turn::Mind(m) => l.chat(&m, session.as_deref(), &history),
                                         };
                                         // A line the mind puts in quotes after reading the Record must be in the Record.

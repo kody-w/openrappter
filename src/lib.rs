@@ -9,6 +9,7 @@ pub mod synapse_wake;
 pub mod needs;
 pub mod frame;
 pub mod ui_page;
+pub mod onboard;
 pub mod page_window;
 pub mod quiet;
 pub mod doors;

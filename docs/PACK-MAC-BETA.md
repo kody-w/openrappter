@@ -37,7 +37,7 @@ Owner inputs (environment only; nothing secret is in the repo):
 | `NOTARY_PROFILE` | `xcrun notarytool store-credentials <profile> --apple-id … --team-id …` (app-specific password stays in the keychain) | not notarized: Gatekeeper blocks a downloaded copy (the installer then clears quarantine for this app only) |
 | `UNIVERSAL=1` | arm64 + x86_64 (`rustup target add x86_64-apple-darwin aarch64-apple-darwin`) | this Mac's chip only |
 | `PYTHON_BUNDLE` | a standalone CPython folder (`bin/python3` inside), e.g. python-build-standalone `install_only` | packs use the Mac's `python3` |
-| `BUNDLE_ID` | default `com.airaptr.openrappter.pack` (separate from `OpenRappter.app`) | |
+| `BUNDLE_ID` | default `io.openrappter.pack` (separate from `OpenRappter.app`) | |
 | `OUT` | output folder (an external drive, for heavy builds) | `dist/` |
 
 Publishing (uploading the .dmg as `OpenRappter-Pack.dmg` on a release, which `install.sh` downloads by default)

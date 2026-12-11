@@ -38,7 +38,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
-  <key>CFBundleIdentifier</key><string>${BUNDLE_ID:-com.airaptr.openrappter.pack}</string>
+  <key>CFBundleIdentifier</key><string>${BUNDLE_ID:-io.openrappter.pack}</string>
   <key>CFBundleExecutable</key><string>openrappter-pack</string>
   <key>CFBundleIconFile</key><string>OpenRappterPack</string>
   <key>CFBundlePackageType</key><string>APPL</string>

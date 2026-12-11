@@ -166,19 +166,88 @@ pub fn clashes(found: &[Ability]) -> Vec<String> {
 /// Every ability in the skills folder and the Brainstem's agents folder. The same file seen twice is listed once;
 /// two different abilities with one tool name are both listed (see `clashes`).
 pub fn list(home: &Path) -> Vec<Ability> {
-    let mut places = vec![dir(home), crate::nightly::Nightly::load(home).agents()];
+    let agents = crate::nightly::Nightly::load(home).agents();
+    // The Brainstem's agents: the top (loaded) and every shelf (one folder down), so jobs and chat see the same ones.
+    let mut places = vec![dir(home), agents.clone()];
+    let mut shelves: Vec<PathBuf> = std::fs::read_dir(&agents).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.is_dir() && p.file_name().map(|n| { let n = n.to_string_lossy(); !n.starts_with('.') && !n.starts_with("__") && n != "experimental" }).unwrap_or(false)).collect();
+    shelves.sort();
+    places.extend(shelves);
     places.dedup();
+    // An agent made from a SKILL.md here is listed once, as that skill.
+    let derived = crate::shelves::derived(home);
+    // Agent files are read all together (one Python run for the lot); SKILL.md entries one by one.
+    let mut agent_files: Vec<PathBuf> = vec![];
     let mut found: Vec<Ability> = vec![];
-    for place in places {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&place).map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).collect()).unwrap_or_default();
+    for (i, place) in places.iter().enumerate() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(place).map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).collect()).unwrap_or_default();
         entries.sort();
         for p in entries {
             if p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(true) { continue; }
-            if let Some(a) = read(home, &p) { if !found.iter().any(|f| f.path == a.path) { found.push(a); } }
+            if i > 0 && (p.is_dir() || derived.contains(&p.file_name().unwrap_or_default().to_string_lossy().into_owned())) { continue; }
+            match detect(&p) {
+                Some(Kind::Agent) => { if !agent_files.contains(&p) { agent_files.push(p); } }
+                Some(_) => { if let Some(a) = read(home, &p) { if !found.iter().any(|f| f.path == a.path) { found.push(a); } } }
+                None => {}
+            }
         }
     }
-    found
+    let defs = crate::jobs::defs_of(&agent_files);
+    let mut agents_found: Vec<Ability> = agent_files.iter().map(|p| {
+        let d = defs.iter().find(|d| d["file"].as_str().map(|f| Path::new(f) == p.as_path()).unwrap_or(false));
+        let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        Ability { name: d.and_then(|d| d["name"].as_str()).map(String::from).unwrap_or(stem), kind: Kind::Agent, path: p.clone(),
+            description: d.and_then(|d| d["description"].as_str()).unwrap_or("").to_string(), usable: true, note: String::new(), agent_file: Some(p.clone()) }
+    }).collect();
+    // The skills folder comes first, as before (it wins a tool name both answer to).
+    let skills_dir = dir(home);
+    let (mine, rest): (Vec<Ability>, Vec<Ability>) = agents_found.drain(..).partition(|a| a.path.parent() == Some(skills_dir.as_path()));
+    let mut out = mine; out.extend(found); out.extend(rest);
+    out
 }
+
+/// A small agent file that hands a plain SKILL.md's instructions to the mind when it calls it, so chat can use a
+/// skill that has no code. Nothing in the skill runs: the agent only returns its words.
+pub fn instructions_agent(slug: &str, description: &str, body: &str) -> (String, String) {
+    // Only letters and digits ever reach the Python source as names; every other text goes in as a JSON-quoted
+    // string literal, which Python reads as the same string and which nothing in a skill can break out of.
+    let mut camel: String = slug.split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty())
+        .map(|p| { let mut c = p.chars(); c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default() }).collect();
+    if camel.is_empty() || camel.starts_with(|c: char| c.is_ascii_digit()) { camel.insert(0, 'S'); }
+    let tool: String = camel.chars().take(52).collect::<String>() + "Skill";
+    let print = slug.bytes().fold(0xcbf29ce484222325u64, |h, x| (h ^ x as u64).wrapping_mul(0x100000001b3));
+    let stem: String = slug.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>().trim_matches('_').chars().take(40).collect();
+    let file = format!("{}{:06x}_skill_agent.py", if stem.is_empty() { String::new() } else { format!("{stem}_") }, print & 0xffffff);
+    let q = |t: &str| serde_json::to_string(t).unwrap_or_else(|_| "\"\"".into());
+    let code = format!(r#""""The instructions of one SKILL.md, for the mind to follow. Made by OpenRappter; change the SKILL.md,
+not this file. It runs nothing: it only hands over the words."""
+try:
+    from agents.basic_agent import BasicAgent
+except ImportError:
+    class BasicAgent:
+        def __init__(self, name=None, metadata=None):
+            self.name, self.metadata = name, metadata or {{}}
+
+SKILL = {skill}
+INSTRUCTIONS = {body}
+
+
+class {tool}Agent(BasicAgent):
+    def __init__(self):
+        self.name = "{tool}"
+        self.metadata = {{
+            "name": self.name,
+            "description": {desc},
+            "parameters": {{"type": "object", "properties": {{}}, "required": []}},
+        }}
+        super().__init__(name=self.name, metadata=self.metadata)
+
+    def perform(self, **kwargs):
+        return INSTRUCTIONS
+"#, skill = q(slug), body = q(body), desc = q(&format!("{} Returns step-by-step instructions for you to follow.", description.trim())));
+    (file, code)
+}
+
 
 /// Plain skills, as instructions for the mind: name, description and the whole body.
 pub fn instructions(home: &Path) -> Vec<Value> {
@@ -339,6 +408,26 @@ pub fn add(home: &Path, from: &str) -> Result<Vec<String>, String> {
         p
     } else { PathBuf::from(from) };
     let kind = detect(&src).ok_or("That isn't an agent.py or a SKILL.md.")?;
+    // An agent file lives where it runs: on a shelf in the creature's own Brainstem (never also in this folder).
+    // Until that Brainstem is set up it waits here, and the shelves move it there on the first ask.
+    let agents = crate::shelves::agents_dir(home);
+    if kind == Kind::Agent && agents.is_dir() {
+        let name = crate::shelves::agent_file_name(&src);
+        if crate::shelves::list(&agents).iter().any(|a| a.file == name) { return Err(format!("There is already an ability called {name}; I left both alone.")); }
+        let shelf = agents.join(crate::shelves::LEARNED);
+        std::fs::create_dir_all(&shelf).map_err(|e| e.to_string())?;
+        let to = shelf.join(&name);
+        // Never replaces: the file is made new, or the add stops.
+        let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
+        { use std::io::Write; let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&to).map_err(|_| format!("There is already an ability called {name}; I left both alone."))?; f.write_all(&bytes).map_err(|e| e.to_string())?; }
+        let a = read(home, &to).ok_or("It didn't read back.")?;
+        let mut lines = vec![format!("Added {} (agent).", a.name), "You can ask me for it in chat now.".into()];
+        if let Some(r) = receipt {
+            let _ = std::fs::write(skills.join(format!("{name}.source.json")), serde_json::to_vec_pretty(&r).unwrap_or_default());
+            lines.push(format!("Pinned at commit {}.", r["commit"].as_str().unwrap_or("?")));
+        }
+        return Ok(lines);
+    }
     let target = match kind {
         Kind::Agent => skills.join(src.file_name().ok_or("no file name")?),
         _ => {
@@ -368,9 +457,9 @@ pub fn add(home: &Path, from: &str) -> Result<Vec<String>, String> {
         return Err(a.note);
     }
     let mut lines = vec![format!("Added {} ({}).", a.name, a.kind.word())];
-    // Chat reads the creature's own Brainstem, not this folder: put it on a shelf there too, so asking works at once.
-    let agents = crate::shelves::agents_dir(home);
-    if a.kind != Kind::Skill && agents.is_dir() && !crate::shelves::stock(home, &agents).is_empty() { lines.push("You can ask me for it in chat now.".into()); }
+    // Chat reads the creature's own Brainstem: its agent (checked, or the one that hands over the instructions) goes
+    // on a shelf there, so asking works at once.
+    if agents.is_dir() && !crate::shelves::stock(home, &agents).is_empty() { lines.push("You can ask me for it in chat now.".into()); }
     if let Some(r) = receipt {
         // Pinned: where it came from and the exact commit, next to the skill.
         let at = skills.join(format!("{}.source.json", target.file_name().unwrap_or_default().to_string_lossy()));

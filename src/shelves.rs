@@ -190,47 +190,85 @@ fn newest(p: &Path) -> u64 {
     std::fs::read_dir(p).into_iter().flatten().flatten().filter(|e| !fname(&e.path()).starts_with('.')).map(|e| newest(&e.path())).fold(own, u64::max)
 }
 
-/// Keep the `LEARNED` shelf in step with the skills folder, so chat can use every agent the person added:
-/// - an agent file, or a RAPP skill that passes its check (the same check jobs use, `skills::read`, run again
-///   only when the skill's files changed), is put on the shelf unless a file of that name is already in `agents/`;
-/// - a skill taken out of the skills folder takes its copy with it, and a changed skill refreshes it, but only
-///   while the copy is exactly as it was put there (a copy the person edited is theirs);
-/// - a copy the person deleted is never put back.
-/// What was put there is kept in `shelves.json` under `_learned`. Returns the files newly put on the shelf.
+/// The agent files on the shelves that were made from a SKILL.md in the skills folder (listed by their skill).
+pub fn derived(home: &Path) -> std::collections::HashSet<String> {
+    read(&index_path(home))["_learned"].as_object().map(|m| m.iter().filter(|(_, r)| r["from"] == json!("skill")).map(|(k, _)| k.clone()).collect()).unwrap_or_default()
+}
+
+/// The name an agent file must have for the Brainstem to load it: `<stem>_agent.py`.
+pub fn agent_file_name(p: &Path) -> String {
+    let stem = fname(p); let stem = stem.trim_end_matches(".py").trim_end_matches("_agent").to_string();
+    format!("{stem}_agent.py")
+}
+
+/// One rule: code lives in `agents/`, a SKILL.md in the skills folder. Before each ask (and after `--add`):
+/// - an agent file still in the skills folder (added before its Brainstem was set up, or by hand) is moved onto
+///   the `LEARNED` shelf, unless an ability of that name is already in `agents/` (then it stays, untouched);
+/// - each SKILL.md gets exactly one agent on the shelf: a RAPP skill its checked agent (the same check jobs use,
+///   `skills::read`, run again only when the skill's files changed), a plain skill a small agent that hands its
+///   instructions to the mind (never one that tells a tool to take over);
+/// - such a made agent follows its skill (refreshed when it changes, taken away when it goes) while it is exactly
+///   as made; one the person edited is theirs, and one the person deleted is never made again.
+/// What was made is kept in `shelves.json` under `_learned`. Returns the files newly put on the shelf.
 pub fn stock(home: &Path, agents: &Path) -> Vec<String> {
     let skills = crate::skills::dir(home);
+    let shelf = agents.join(LEARNED);
     let mut ix = read(&index_path(home));
     let mut learned = ix["_learned"].as_object().cloned().unwrap_or_default();
     let mut checked = ix["_learned_checked"].as_object().cloned().unwrap_or_default();
+    let mut put = vec![];
+    let mut have: std::collections::HashSet<String> = list(agents).into_iter().map(|a| a.file).collect();
     let mut wanted: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut entries: Vec<PathBuf> = std::fs::read_dir(&skills).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !fname(p).starts_with('.')).collect();
     entries.sort();
     for p in entries {
-        let src = match crate::skills::detect(&p) {
-            Some(crate::skills::Kind::Agent) => Some(p.clone()),
-            Some(crate::skills::Kind::RappSkill) => {
+        match crate::skills::detect(&p) {
+            Some(crate::skills::Kind::Agent) => {
+                let name = agent_file_name(&p);
+                if CORE.contains(&name.as_str()) { continue; }
+                // A copy an earlier version put on the shelf is this agent's home now, not something made.
+                if learned.get(&name).map(|r| r["from"] != json!("skill")).unwrap_or(false) { learned.remove(&name); }
+                if have.contains(&name) {
+                    // The very same file is already an ability: this one is only a second copy.
+                    let same = list(agents).iter().filter(|a| a.file == name).any(|a| print_of(&match &a.shelf { Some(s) => agents.join(s).join(&name), None => agents.join(&name) }) == print_of(&p));
+                    if same { let _ = std::fs::remove_file(&p); }
+                    continue;
+                }
+                let to = shelf.join(&name);
+                let moved = std::fs::create_dir_all(&shelf).is_ok() && !to.exists()
+                    && (std::fs::rename(&p, &to).is_ok() || (std::fs::copy(&p, &to).is_ok() && std::fs::remove_file(&p).is_ok()));
+                if moved { have.insert(name.clone()); put.push(name); }
+            }
+            Some(kind) => {
                 let (key, at) = (fname(&p), newest(&p));
                 let cached = checked.get(&key).filter(|c| c["at"].as_u64() == Some(at)).map(|c| c["agent"].as_str().map(PathBuf::from));
-                match cached {
+                let made = match cached {
                     Some(agent) => agent.filter(|a| a.is_file()),
                     None => {
-                        let agent = crate::skills::read(home, &p).filter(|a| a.usable).and_then(|a| a.agent_file);
+                        let agent = if kind == crate::skills::Kind::RappSkill {
+                            crate::skills::read(home, &p).filter(|a| a.usable).and_then(|a| a.agent_file)
+                        } else { wrap(home, &p) };
                         checked.insert(key, json!({"at": at, "agent": agent.as_ref().map(|a| a.display().to_string())}));
                         agent
                     }
+                };
+                if let Some(src) = made {
+                    // Two skills that would make the same file: the first keeps it, and nothing is shared.
+                    let name = agent_file_name(&src);
+                    if !wanted.contains_key(&name) { wanted.insert(name, src); }
                 }
             }
-            _ => None,
-        };
-        let Some(src) = src else { continue };
-        let stem = fname(&src); let stem = stem.trim_end_matches(".py").trim_end_matches("_agent").to_string();
-        wanted.entry(format!("{stem}_agent.py")).or_insert(src);
+            None => {}
+        }
     }
     let at = |a: &Ability| match &a.shelf { Some(s) => agents.join(s).join(&a.file), None => agents.join(&a.file) };
-    let have: BTreeMap<String, PathBuf> = list(agents).iter().map(|a| (a.file.clone(), at(a))).collect();
+    let placed: BTreeMap<String, PathBuf> = list(agents).iter().map(|a| (a.file.clone(), at(a))).collect();
     for (name, rec) in learned.clone() {
         let mut rec = rec;
-        match (wanted.get(&name), have.get(&name)) {
+        // Only what was made from a skill is ever refreshed or taken away; an earlier version's copy of an agent
+        // file is that agent's home, so its record just goes.
+        if rec["from"] != json!("skill") { learned.remove(&name); continue; }
+        match (wanted.get(&name), placed.get(&name)) {
             (None, None) => { learned.remove(&name); continue; }
             (Some(_), None) => { rec["gone"] = json!(true); }
             (None, Some(copy)) => {
@@ -246,19 +284,32 @@ pub fn stock(home: &Path, agents: &Path) -> Vec<String> {
         }
         learned.insert(name, rec);
     }
-    let mut put = vec![];
     for (name, src) in &wanted {
-        if learned.contains_key(name) || have.contains_key(name) || CORE.contains(&name.as_str()) { continue; }
-        let shelf = agents.join(LEARNED);
+        if learned.contains_key(name) || have.contains(name) || CORE.contains(&name.as_str()) { continue; }
         if std::fs::create_dir_all(&shelf).is_ok() && std::fs::copy(src, shelf.join(name)).is_ok() {
             let pr = print_of(src);
-            learned.insert(name.clone(), json!({"src": pr, "copy": pr}));
+            learned.insert(name.clone(), json!({"src": pr, "copy": pr, "from": "skill"}));
             put.push(name.clone());
         }
     }
     ix["_learned"] = Value::Object(learned); ix["_learned_checked"] = Value::Object(checked);
     write(&index_path(home), &ix);
     put
+}
+
+/// The agent that hands a plain SKILL.md's instructions to the mind, written under the skills folder. None for a
+/// skill that tells a tool to take over (those are never made into abilities).
+fn wrap(home: &Path, skill: &Path) -> Option<PathBuf> {
+    let md = if skill.is_dir() { skill.join("SKILL.md") } else { skill.to_path_buf() };
+    let text = std::fs::read_to_string(&md).ok()?;
+    if crate::shelf::takes_over(&text).is_some() { return None; }
+    let (f, body) = crate::skills::frontmatter(&text);
+    let slug = f.get("name").cloned().unwrap_or_else(|| fname(skill));
+    let (file, code) = crate::skills::instructions_agent(&slug, f.get("description").map(String::as_str).unwrap_or(""), &body);
+    let out = crate::skills::dir(home).join(".made").join(&file);
+    std::fs::create_dir_all(out.parent()?).ok()?;
+    if std::fs::read_to_string(&out).ok().as_deref() != Some(code.as_str()) { std::fs::write(&out, code).ok()?; }
+    Some(out)
 }
 
 /// Before an ask goes to the mind: tidy the nest at most once a day, then bring down what this ask needs, within

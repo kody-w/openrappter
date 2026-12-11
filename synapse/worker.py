@@ -75,8 +75,34 @@ def _command_keeps_own_sign_in(layer):
     layer.subprocess = sp
 
 
+def _agent_files():
+    """The agents one call loads: the global set (<root>/agents/) and then the home's own (its GUID folder), the
+    home's file winning when both have the same file name. The home's memory stays its own."""
+    files = {}
+    for folder in (GLOBAL_AGENTS, K.AGENTS_PATH):
+        if folder and os.path.isdir(folder):
+            for p in sorted(glob.glob(os.path.join(folder, "*_agent.py"))):
+                files[os.path.basename(p)] = p
+    return files
+
+
+def _load_global_and_home():
+    agents = {}
+    for p in _agent_files().values():
+        for name, instance in K._load_agent_from_file(p).items():
+            agents[name] = instance
+    return agents
+
+
+GLOBAL_AGENTS = None
+
+
 def job(j):
+    global GLOBAL_AGENTS
     home = os.path.abspath(j["home"])
+    # homes live at <root>/homes/<name>; the global agents are <root>/agents.
+    GLOBAL_AGENTS = os.path.join(os.path.dirname(os.path.dirname(home)), "agents")
+    K.load_agents = _load_global_and_home
     os.chdir(home)
     K.SOUL_PATH = os.path.join(home, "soul.md")
     K.AGENTS_PATH = os.path.join(home, "agents")
@@ -114,7 +140,7 @@ def job(j):
     finally:
         K._tlog_save()
     res.update({"agents_called": list(called), "worker_pid": os.getpid(), "rand": random.getrandbits(32),
-                "agents_loaded": sorted(os.path.basename(p) for p in glob.glob(os.path.join(K.AGENTS_PATH, "*_agent.py")))})
+                "agents_loaded": sorted(_agent_files())})
     return res
 
 

@@ -132,6 +132,16 @@ pub fn is_expired(card: &Card, now_secs: u64) -> bool {
     card.expires.as_deref().and_then(parse_utc).is_some_and(|e| e <= now_secs)
 }
 
+/// The home a chat's `user_guid` names. The GUID is the address: the home folder named by it holds that caller's
+/// agents (hotloaded for this call only) and its memory. Only a well-formed GUID (8-4-4-4-12 hex) counts, so the
+/// cloud kernel's deliberately invalid shared GUID ("c0p110t0-...") never picks a home.
+pub fn guid_home(v: &serde_json::Value) -> Option<String> {
+    let g = v.get("user_guid")?.as_str()?.trim().to_lowercase();
+    let parts: Vec<&str> = g.split('-').collect();
+    let ok = parts.len() == 5 && parts.iter().zip([8, 4, 4, 4, 12]).all(|(p, n)| p.len() == n && p.bytes().all(|b| b.is_ascii_hexdigit()));
+    ok.then_some(g)
+}
+
 // ── routes ────────────────────────────────────────────────────────────────────
 
 /// Which port answers for which home. The main port takes `{"home": name, ...}`; each home's old port answers for
@@ -864,7 +874,7 @@ pub fn handle<S: Read + Write>(sy: Arc<Synapse>, mut s: S, port: Option<u16>, fi
     sy.clock.lock().unwrap().begin(now_secs());
     let mut v: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::json!({}));
     let routes = Routes { by_port: fixed.iter().zip(port).map(|(h, p)| (p, h.clone())).collect() };
-    let body_home = v.get("home").and_then(|h| h.as_str()).map(str::to_string);
+    let body_home = v.get("home").and_then(|h| h.as_str()).map(str::to_string).or_else(|| guid_home(&v));
     let home = resolve_home(&routes, port.unwrap_or(0), body_home.as_deref());
     let list = crate::synapse_wake::allow_list(&sy.cfg.root);
     let ok = |h: &str| crate::synapse_wake::admitted(&list, caller, h);

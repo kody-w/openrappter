@@ -140,3 +140,12 @@ fn two_homes_with_the_same_kernel_and_settings_share_one_warm_parent() {
     let d = std::path::Path::new("/k/default");
     assert_eq!(Profile::of(&a, d, None), Profile::of(&b, d, None));
 }
+
+#[test]
+fn a_user_guid_names_its_home() {
+    use serde_json::json;
+    assert_eq!(guid_home(&json!({"user_guid": "1F0E2D3C-4b5a-6978-8796-a5b4c3d2e1f0"})).as_deref(), Some("1f0e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"));
+    assert_eq!(guid_home(&json!({"user_guid": "c0p110t0-aaaa-bbbb-cccc-123456789abc"})), None, "the shared GUID picks no home");
+    assert_eq!(guid_home(&json!({"user_guid": "../../etc"})), None);
+    assert_eq!(guid_home(&json!({"user_input": "hi"})), None);
+}

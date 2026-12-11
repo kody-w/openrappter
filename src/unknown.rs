@@ -44,6 +44,7 @@ pub fn help() -> String {
      "  --add <link> learn a skill from a file or GitHub link (a .html cartridge is checked first)",
      "  --share <ability>  pack one ability into one .html cartridge to pass on",
      "  --take-in    use the skills your other AI tools have",
+     "  --give all   give your skills to your other AI tools (--take-back undoes it)",
      "  --next-job   the oldest job waiting for a helper",
      "  --job-answer <id> '<words>'  finish that job",
      "  --report     something is wrong: a report with nothing private in it, to send on GitHub",

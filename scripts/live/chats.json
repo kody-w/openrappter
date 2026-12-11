@@ -1,0 +1,13 @@
+{
+  "about": "Live-chat judge: real phrases to the creature's live mind on this computer. Each must answer within max_seconds, with every word in has and at least one in any (case-insensitive), or match regex. Run: python3 scripts/live/judge.py",
+  "chats": [
+    {"say": "what time is it", "regex": "\\d{1,2}:\\d{2}", "max_seconds": 5},
+    {"say": "check my battery", "any": ["%", "no battery", "wall power"], "max_seconds": 90},
+    {"say": "what fills my disk", "any": ["gigabytes", "megabytes", "GB", "MB"], "max_seconds": 120},
+    {"say": "find my Brainstems", "any": ["Brainstem"], "max_seconds": 30},
+    {"say": "feed me", "has": ["card"], "max_seconds": 30},
+    {"say": "something's wrong", "has": ["nothing private"], "max_seconds": 60},
+    {"say": "what can you do? answer in under 60 words", "any": ["disk", "battery", "skill", "abilit", "help"], "max_seconds": 90},
+    {"say": "what is 17 times 23", "has": ["391"], "max_seconds": 60}
+  ]
+}

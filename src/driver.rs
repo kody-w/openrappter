@@ -21,15 +21,29 @@ pub trait MindLink: Send + Sync {
 }
 
 /// Brainstems to try, in order. If none answers and there is a way to start one, it is started and waited for.
-pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, found: Mutex<Option<String>> }
+/// `own`: (its own Brainstem's address, that Brainstem's home, the app's home). Once it answers signed in, it is
+/// given the strongest model the account can use, once per run (mind::prefer_strongest).
+pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, pub own: Option<(String, PathBuf, PathBuf)>, found: Mutex<Option<String>>, tuned: Arc<std::sync::atomic::AtomicBool> }
 impl Brainstems {
-    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, found: Mutex::new(None) } }
+    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, own: None, found: Mutex::new(None), tuned: Default::default() } }
     fn look(&self) -> Option<MindHealth> {
         for a in &self.addresses {
-            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() { *self.found.lock().unwrap() = Some(a.clone()); return Some(h); }
+            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() {
+                *self.found.lock().unwrap() = Some(a.clone());
+                if let Some((url, kernel_home, home)) = self.own.clone().filter(|(u, _, _)| u == a && h.status == "ok") {
+                    if !self.tuned.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        // Not ready yet (no real model list before sign-in finishes): the next look tries again.
+                        let tuned = self.tuned.clone();
+                        std::thread::spawn(move || { if crate::mind::prefer_strongest(&MindClient::with_timeout(&url, Duration::from_secs(30)), &kernel_home, &home).is_err() { tuned.store(false, std::sync::atomic::Ordering::SeqCst); } });
+                    }
+                }
+                return Some(h);
+            }
         }
         None
     }
+    /// For tests: whether the own mind was given its model this run.
+    pub fn tuned(&self) -> bool { self.tuned.load(std::sync::atomic::Ordering::SeqCst) }
 }
 impl MindLink for Brainstems {
     fn find(&self) -> Result<MindHealth, CreatureFailure> {

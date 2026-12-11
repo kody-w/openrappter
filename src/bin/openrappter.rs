@@ -642,6 +642,7 @@ mod win {
         // The mind: the one named for this run, else this creature's own Brainstem, started if it is down.
         let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect());
         let r2 = root.clone(); minds.start = Some(Box::new(move || start_mind(&r2)));
+        minds.own = Some(("http://127.0.0.1:18790".to_string(), home().join(".openrappter").join("kernel"), root.clone()));
         unsafe {
             let inst = GetModuleHandleW(null()); let class = wide("OpenRappterCard");
             let c = WNDCLASSW { style: 0, proc_, cls: 0, wnd: 0, inst, icon: LoadIconW(0, 32512 as *const u16), cursor: LoadCursorW(0, 32512 as *const u16), back: 6, menu: null(), name: class.as_ptr() };

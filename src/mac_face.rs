@@ -933,6 +933,8 @@ pub fn run() {
     let mut minds = Brainstems::new(named.map(|m| vec![m]).unwrap_or_else(|| vec![openrappter::mind::own_mind_url()]));
     // No Brainstem answering: start the creature's own, from the kernel folder the app carries (with its own Python).
     if own {
+        // Its own mind thinks with the strongest model the account can use, unless the person chose one.
+        minds.own = Some((openrappter::mind::own_mind_url(), home().join(".openrappter").join("kernel"), root.clone()));
         if let Some(dir) = openrappter::mind::app_kernel_dir() {
             minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); }));
         }

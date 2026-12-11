@@ -123,6 +123,20 @@ kill $APP 2>/dev/null; wait $APP 2>/dev/null
 if grep -q '^frame: your page .* sealed: false' "$OUT/11.log" && grep -q '^frame: factory page .* sealed: true' "$OUT/11.log"; then echo "ok: your page that dropped an ask was not used; the factory page showed them all"; else echo "NO: the seal did not hold"; fi
 rm -f "$HOME/.openrappter/ui/history.html"
 
+echo "== 12. the official MCP Apps client (@modelcontextprotocol/ext-apps, pinned) in the card, against its shell"
+python3 scripts/sdk_page.py "$OUT/sdk.html" > /dev/null && "$BIN" --show "$OUT/sdk.html" > /dev/null
+OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OUT/12.log" 2>&1 & APP=$!
+for _ in $(seq 1 60); do grep -q '"SDK ASKED' "$OUT/chat.log" 2>/dev/null && break; sleep 0.5; done
+sleep 1; shot "$OUT/12.log" "$OUT/12-official-client.png"; kill $APP 2>/dev/null; wait $APP 2>/dev/null
+python3 - "$OUT/chat.log" <<'PY'
+import json, sys
+rep = [l for l in open(sys.argv[1]) if l.startswith('"Use the Report tool') and '"sdk"' in json.loads(l)]
+if not rep: print("NO: the official client sent no report"); sys.exit()
+r = json.loads(json.loads(rep[-1])[len("Use the Report tool with "):])["sdk"]
+for k, v in r.items(): print(("ok " if v["ok"] else "NO ") + "official client: " + k + ": " + v["t"])
+PY
+if grep -q '"SDK ASKED' "$OUT/chat.log"; then echo "ok: the official client's sendMessage reached /chat as an ask"; else echo "NO: sendMessage did not arrive"; fi
+
 # The owner's keyboard and pointer are never taken: the card is never the focused window in any run here.
 # (A person clicking the card while a run shows it makes it active, and that is theirs to do: only "by itself" fails.)
 if grep -hq '^became key: by itself' "$OUT"/*.log; then echo "NO: a run took the keyboard by itself"; else echo "ok: no run took the keyboard or pointer ($(grep -h 'panel shown:' "$OUT"/*.log | wc -l | tr -d ' ') looks, $(grep -h '^became key: a click' "$OUT"/*.log | wc -l | tr -d ' ') clicks by someone)"; fi

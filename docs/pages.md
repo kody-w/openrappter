@@ -96,7 +96,10 @@ shell, the top window, the app's message handler, a new window, a file name outs
 then reports what happened: each way out was refused. The proof also adds a container's agent and allows an
 application's sites, each on a press in the card; answers a card that needs you, steers one by typing, and asks by
 typing in the card's box. No run takes the keyboard or pointer, and each picture is of the card's own window only.
-`cargo test --test ui_page --test mind` checks the reader's verdicts on the spec's own example files.
+The proof also runs the official MCP Apps client (`@modelcontextprotocol/ext-apps` 2.0.4, pinned by its fingerprint in
+`tests/fixtures/mcp-apps`) inside the card: it connects, reads the host's version and context, gets the tool result,
+calls a tool through `/chat`, stays inline when it asks for fullscreen, updates the model's context, is refused another
+server's resource, and asks on the person's behalf. `cargo test --test ui_page --test mind` checks the reader's verdicts on the spec's own example files.
 
 `scripts/page-quality.sh` scores the pages a real model makes: a copy of the creature's own kernel runs on its own port
 with only ShowPage, six everyday asks go through `/chat`, and each page is checked (made a page, self-contained, under

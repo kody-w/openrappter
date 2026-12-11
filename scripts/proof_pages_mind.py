@@ -90,6 +90,8 @@ class H(BaseHTTPRequestHandler):
             f.write(json.dumps(msg) + "\n")
         if msg.startswith("Use the Echo tool with"):
             return self._send({"response": "Echo heard: " + msg[len("Use the Echo tool with "):], "agent_logs": ""})
+        if msg.startswith("SDK ASKED"):
+            return self._send({"response": "Heard you, official client.", "agent_logs": ""})
         if msg.startswith("PAGE ASKED"):
             return self._send({"response": "It is proof time.", "agent_logs": ""})
         if msg.startswith("Use the Report tool with"):

@@ -20,6 +20,40 @@ ap.add_argument("--loop", action="store_true", help="pinned lane: serve many job
 a = ap.parse_args()
 
 out = sys.stdout
+_log = sys.stderr
+
+
+class RoomTagged:
+    """Writes to the shared worker log with "[home=<name> pid=<pid>] " at the start of every line, so lines from
+    overlapping homes can be told apart. Text is otherwise passed through unchanged."""
+
+    def __init__(self, stream, home):
+        self.stream, self.tag, self.at_start = stream, "[home=%s pid=%d] " % (os.path.basename(home), os.getpid()), True
+
+    def write(self, s):
+        if not s:
+            return 0
+        parts = s.split("\n")
+        buf = []
+        for i, part in enumerate(parts):
+            if i:
+                buf.append("\n")
+                self.at_start = True
+            if part:
+                if self.at_start:
+                    buf.append(self.tag)
+                buf.append(part)
+                self.at_start = False
+        self.stream.write("".join(buf))
+        return len(s)
+
+    def flush(self):
+        self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
 sys.stdout = sys.stderr            # kernel prints go to the log, never into the reply line
 if a.site:
     import site
@@ -100,6 +134,7 @@ GLOBAL_AGENTS = None
 def job(j):
     global GLOBAL_AGENTS
     home = os.path.abspath(j["home"])
+    sys.stdout = sys.stderr = RoomTagged(_log, home)  # every log line names the home that wrote it
     # homes live at <root>/homes/<name>; the global agents are <root>/agents.
     GLOBAL_AGENTS = os.path.join(os.path.dirname(os.path.dirname(home)), "agents")
     K.load_agents = _load_global_and_home

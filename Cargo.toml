@@ -11,6 +11,10 @@ license = "Apache-2.0"
 name = "openrappter"
 path = "src/bin/openrappter.rs"
 
+[[bin]]
+name = "synapse"
+path = "src/bin/synapse.rs"
+
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

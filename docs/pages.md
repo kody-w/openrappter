@@ -53,6 +53,8 @@ before anything is shown, by the pinned reference reader (`vendor/rapp-1`, see `
 A page the rappter makes is kept as an in-place application that uses no outside site, so every answer is one file
 you can keep, pass on, and open in any browser. **Show the file** shows it in the Finder. A fingerprint shows the
 file did not change; it does not show who made it, and the card says so.
+rapp-html/1 defines no signature yet, so no page is ever called signed or trusted by its publisher here; when a
+signature over the manifest is defined, it is checked before any such words appear (SPEC section 5).
 
 ## Adding what a file carries
 

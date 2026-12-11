@@ -108,6 +108,21 @@ sleep 3; kill $APP 2>/dev/null; wait $APP 2>/dev/null
 echo "web content $WPID used $((${RSS:-0} / 1024)) MB while the card was open"
 if grep -q 'web view let go' "$OUT/10.log" && ! ps -p "$WPID" > /dev/null 2>&1; then echo "ok: let go once the card was away, and its web content process ended"; else echo "NO: the web content stayed"; fi
 
+echo "== 11. your own Earlier asks page that drops an ask: the card uses the factory page instead"
+mkdir -p "$HOME/.openrappter/ui"
+cat > "$HOME/.openrappter/ui/history.html" <<'HTML'
+<!doctype html><html><body><p id="o">mine</p><script>
+addEventListener('message',function(e){var d=e.data;if(!d||d.type!=='rapp:cartridge')return;var rows=(d.context.data.rows||[]).slice(1);
+document.getElementById('o').innerHTML='';rows.forEach(function(r){var p=document.createElement('p');p.setAttribute('data-item',String(r.n));p.textContent=r.asked;document.getElementById('o').appendChild(p);});});
+parent.postMessage({type:'rapp:get_cartridge'},'*');
+</script></body></html>
+HTML
+OPENRAPPTER_OPEN_PAST=1 "$BIN" > "$OUT/11.log" 2>&1 & APP=$!
+for _ in $(seq 1 40); do grep -q '^frame: factory page' "$OUT/11.log" && break; sleep 0.5; done
+kill $APP 2>/dev/null; wait $APP 2>/dev/null
+if grep -q '^frame: your page .* sealed: false' "$OUT/11.log" && grep -q '^frame: factory page .* sealed: true' "$OUT/11.log"; then echo "ok: your page that dropped an ask was not used; the factory page showed them all"; else echo "NO: the seal did not hold"; fi
+rm -f "$HOME/.openrappter/ui/history.html"
+
 # The owner's keyboard and pointer are never taken: the card is never the focused window in any run here.
 # (A person clicking the card while a run shows it makes it active, and that is theirs to do: only "by itself" fails.)
 if grep -hq '^became key: by itself' "$OUT"/*.log; then echo "NO: a run took the keyboard by itself"; else echo "ok: no run took the keyboard or pointer ($(grep -h 'panel shown:' "$OUT"/*.log | wc -l | tr -d ' ') looks, $(grep -h '^became key: a click' "$OUT"/*.log | wc -l | tr -d ' ') clicks by someone)"; fi

@@ -61,8 +61,8 @@ async function run(){
  line('leave the page refused',true,'still here 1.5 s after trying');
  parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/size-changed',params:{height:document.documentElement.scrollHeight+4}},'*');
  await rpc('tools/call',{name:'Report',arguments:{results:R,blocked:blocked}});
- // Last: ask on the person's behalf (MCP Apps ui/message). It shows in the card like a typed ask.
- await rpc('ui/message',{role:'user',content:[{type:'text',text:'PAGE ASKED: what time is it'}]});
+ // Last, on its first visit only: ask on the person's behalf (MCP Apps ui/message), shown like a typed ask.
+ if(v===1) await rpc('ui/message',{role:'user',content:[{type:'text',text:'PAGE ASKED: what time is it'}]});
 }
 run();
 </script></body></html>"""

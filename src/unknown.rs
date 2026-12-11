@@ -36,8 +36,9 @@ pub fn help() -> String {
      "  --find       every helper on this computer", "  --estate     other Brainstems here; --estate use or copy <port> takes one in", "  --tidy       what is left running, with an Undo", "  --record     what happened",
      "  --shelf      the skills it keeps", "  --doing      what each helper is doing now", "  --say \"...\"  ask it once, from here", "  --skills     the skills it has", "  --add <link> learn a skill from a file or GitHub link",
      "  --next-job   the oldest job waiting for a helper", "  --job-answer <id> '<words>'  finish that job",
-     "  --report     something is wrong: a report with nothing private in it, to send on GitHub", "  --uninstall  take it off this computer (keeps what it saved)", "  --version    which build this is"].join("\n")
-     "  --uninstall  take it off this computer (keeps what it saved)", "  --cli        use me from a terminal by name (openrappter)", "  --version    which build this is"].join("\n")
+     "  --report     something is wrong: a report with nothing private in it, to send on GitHub",
+     "  --cli        use me from a terminal by name (openrappter)",
+     "  --uninstall  take it off this computer (keeps what it saved)", "  --version    which build this is"].join("\n")
 }
 
 #[cfg(test)]

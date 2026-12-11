@@ -1,6 +1,7 @@
 """herd_agent.py: the herdr digest. Every coding helper on this computer, seen and steered from OpenRappter.
 
-One file. Drop it into a Brainstem (its agents/ folder, or ~/.openrappter/controllers/herd/) and ask it to set up:
+One file. Drop it into a Brainstem (its agents/ folder, then ask it to set up; or ~/.openrappter/controllers/herd/,
+then run it once with --setup, after which OpenRappter's controller shelf finds it):
 it fetches herdr from scratch, checks it, starts its own server and its watcher, proves itself with its own tests,
 and, in a controller folder, lays down the controller shape (controller.json, chain.jsonl, tests.json, proof/).
 Everything it makes lives in .herd/ beside this file. Delete this file and herdr is disconnected: its server stops,
@@ -467,6 +468,7 @@ def disconnect(server_pid):
         import shutil
         time.sleep(1)
         shutil.rmtree(OWN, ignore_errors=True)  # the herdr it fetched goes too
+        register("removed")
 
 
 def claim(answer_name):
@@ -723,6 +725,23 @@ def controller_shape():
     return True
 
 
+def register(status):
+    """The controllers registry beside this folder: herd is listed while it is set up, marked removed when it goes
+    (a name once used never changes meaning)."""
+    reg = os.path.join(os.path.dirname(HERE), "registry.json")
+    if os.path.basename(HERE) != "herd" or not os.path.isfile(reg):
+        return
+    try:
+        with open(reg, encoding="utf-8") as f:
+            r = json.load(f)
+        r.setdefault("controllers", {})["herd"] = {"alias_of": None, "line": __manifest__["description"], "public": True, "status": status}
+        with open(reg + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(r, f, indent=1, sort_keys=True)
+        os.replace(reg + ".tmp", reg)
+    except (OSError, ValueError):
+        pass
+
+
 def setup():
     """herdr from scratch: prove this file, fetch and check herdr, start its server and watcher, take the shape."""
     passed, total, lines = self_check()
@@ -732,6 +751,7 @@ def setup():
         os.makedirs(os.path.join(HERE, "proof"), exist_ok=True)
         with open(os.path.join(HERE, "proof", "checks.txt"), "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
+        register("staging")
     up()
     return True, "herdr %s is set up and running on its own (passed %d of %d checks). Ask me what your helpers are doing, or to start one in a folder." % (PIN["version"], passed, total)
 
@@ -810,6 +830,10 @@ class HerdAgent(BasicAgent):
 if __name__ == "__main__":
     if "--watch" in sys.argv:
         _watch_loop()
+    elif "--setup" in sys.argv:
+        ok, said = setup()
+        print(said)
+        sys.exit(0 if ok else 1)
     elif "--check" in sys.argv:
         p, n, ls = self_check()
         print("\n".join(ls))

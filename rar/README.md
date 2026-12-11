@@ -7,8 +7,9 @@ tests and the product's pin all live in that file, and it sets the product up fr
 
 - **One file per product.** `agents/@openrappter/<name>_agent.py`, in RAR's single-file shape: a `__manifest__`,
   RAR's `rapp_sdk.py test` passes, and the file runs on its own.
-- **It sets itself up.** Put the file in a Brainstem (its `agents/` folder, or
-  `~/.openrappter/controllers/<name>/`) and ask it to set up. It runs its own checks; fetches the product's pinned
+- **It sets itself up.** Put the file in a Brainstem's `agents/` folder and ask it to set up, or put it in
+  `~/.openrappter/controllers/<name>/` and run it once with `--setup` (the controller shelf only lists a controller
+  with its proof, which setup makes). It runs its own checks; fetches the product's pinned
   release and checks its fingerprint; starts the product in its own instance; and, in a controller folder, lays down
   the controller shape the shelf looks for (`controller.json`, `chain.jsonl`, `tests.json`, `index.html`, `proof/`).
 - **OpenRappter does not change.** The controller shelf finds the digest, so chat can use it at once.
@@ -19,7 +20,8 @@ tests and the product's pin all live in that file, and it sets the product up fr
 python3 rar/agents/@openrappter/herd_agent.py --check   # its own tests
 python3 rar/build_local_registry.py                    # rebuild registry.json
 mkdir -p ~/.openrappter/controllers/herd && cp rar/agents/@openrappter/herd_agent.py ~/.openrappter/controllers/herd/
-# then, in chat: "set up herdr", or "start Copilot in ~/src/app and fix the failing test"
+python3 ~/.openrappter/controllers/herd/herd_agent.py --setup   # once: checks, herdr from scratch, controller shape
+# then, in chat: "what are my helpers doing?", or "start Copilot in ~/src/app and fix the failing test"
 rm ~/.openrappter/controllers/herd/herd_agent.py       # disconnects herdr
 ```
 

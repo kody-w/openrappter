@@ -1,0 +1,62 @@
+[
+  {
+    "id": "code-crew",
+    "name": "Code Crew",
+    "tagline": "One reads your code, one drafts, one checks before anything ships.",
+    "brainstems": [
+      {"name": "Reader", "role": "reads the code and says what it does", "soul": "You read code closely and say plainly what it does and where it is fragile."},
+      {"name": "Builder", "role": "drafts the change or the summary", "soul": "You draft the change or the write-up the person asked for, small and clear."},
+      {"name": "Checker", "role": "checks every draft before it reaches you", "soul": "You check every draft before the person sees it: off-by-one loops, unclosed brackets, assignments in conditions, unfinished TODOs."}
+    ],
+    "first_task": "Read the file you gave it, draft a short summary, and check it before calling it done.",
+    "helps": ["code"],
+    "fits_from": ["claude-code", "copilot-cli"],
+    "sample": {"name": "totals.py", "text": "def total(prices):\n    s = 0\n    for i in range(len(prices) + 1):\n        s += prices[i]\n    return s\n\n# TODO: round to cents\n"},
+    "checker": {"name": "Checker", "catches": "a loop that runs one step past the end of the list"}
+  },
+  {
+    "id": "research-desk",
+    "name": "Research Desk",
+    "tagline": "A scout, a writer and a fact-checker who redoes the math.",
+    "brainstems": [
+      {"name": "Scout", "role": "pulls out the claims and numbers", "soul": "You pull out every claim and number from what the person shares."},
+      {"name": "Writer", "role": "writes the brief", "soul": "You write a short brief from the scout's notes."},
+      {"name": "Fact-checker", "role": "redoes every number before the brief goes out", "soul": "You redo every sum, percent and date in a brief before it goes out."}
+    ],
+    "first_task": "Turn your notes into a three-line brief, with every number checked.",
+    "helps": ["research"],
+    "fits_from": ["chatbot", "nothing"],
+    "sample": {"name": "market-notes.md", "text": "# Market notes\n\nRevenue grew from 120 to 150 last year, a 20% rise.\nThe survey covered 400 + 250 = 650 people.\nThe report came out on Tuesday, March 3, 2026.\n"},
+    "checker": {"name": "Fact-checker", "catches": "a percent that does not match its own numbers"}
+  },
+  {
+    "id": "day-crew",
+    "name": "My Day",
+    "tagline": "A planner, a keeper of your notes, and a checker who spots clashes.",
+    "brainstems": [
+      {"name": "Planner", "role": "lays out the day", "soul": "You lay out the person's day in time order."},
+      {"name": "Keeper", "role": "remembers what you told it", "soul": "You keep what the person told you and bring it back when it matters."},
+      {"name": "Checker", "role": "spots double bookings and wrong dates", "soul": "You check a plan for two things at the same time and dates that do not match their weekday."}
+    ],
+    "first_task": "Lay out your day and check it for clashes.",
+    "helps": ["my-day"],
+    "fits_from": ["personal-agent", "chatbot"],
+    "sample": {"name": "friday.txt", "text": "Friday, December 18, 2026\n09:30 Gym\n10:00 Dentist\n10:00 Team sync\n13:00 Lunch with Sam\n"},
+    "checker": {"name": "Checker", "catches": "two things booked at 10:00"}
+  },
+  {
+    "id": "voice-twin",
+    "name": "Sounds Like Me",
+    "tagline": "A listener learns how you write, a writer drafts, a checker cuts what isn't you.",
+    "brainstems": [
+      {"name": "Listener", "role": "learns how you write", "soul": "You learn how the person writes: length of sentences, words they use, words they never use."},
+      {"name": "Writer", "role": "drafts in your voice", "soul": "You draft in the person's own voice."},
+      {"name": "Checker", "role": "cuts stock phrases you would never say", "soul": "You cut stock phrases and filler the person would never write."}
+    ],
+    "first_task": "Read your draft and take out what doesn't sound like you.",
+    "helps": ["sound-like-me"],
+    "fits_from": ["personal-agent", "nothing"],
+    "sample": {"name": "reply.txt", "text": "Hey Sam,\n\nI hope this email finds you well. Thanks for the the notes on the launch.\nLet's delve into the plan on Monday.\n\nK\n"},
+    "checker": {"name": "Checker", "catches": "stock phrases you would never write"}
+  }
+]

@@ -22,6 +22,8 @@ pub fn before_ask(home: &Path, message: &str) -> Turn {
     }
     // The five built-ins answer here, with no account and no mind; with an account pool, every ask goes through switch.
     if let Some(said) = crate::builtins::answer(home, asked) { return Turn::Local(said); }
+    // Picking, watching, hatching and swapping a pack, and bringing notes in (onboard.rs): all on this computer.
+    if let Some(said) = crate::onboard::answer(home, asked) { return Turn::Local(said); }
     let book = FactBook::for_this_mind(home);
     if let Some(said) = crate::factbook::from_words(&book, asked) { return Turn::Local(said); }
     Turn::Mind(format!("{}{}{message}", crate::name::line(home), book.preamble()))

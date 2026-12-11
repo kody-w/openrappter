@@ -27,6 +27,7 @@ pub mod find;
 pub mod tidy;
 pub mod started;
 pub mod record;
+pub mod kept;
 pub mod accounts;
 pub mod shelf;
 pub mod shelves;

@@ -3,6 +3,7 @@
 //!   --night-shift on|off|now [--folder D]   tidy one folder (Downloads unless told)
 //!   --card <action> ["<label>"]             press a card button (jobs:undo:<id>, nightly:undo:<receipt>)
 //!   --record [--since 7d] [--export F]      the Record: what happened, in plain words, or one JSON/.md file
+//!   --keep-chats [--since DAY] [--from D]   keep your Copilot chats as Brainstem chat files you own (chats/kept)
 //! `--box <folder>/needs` points at another creature home, exactly as with --serve. The mind is `OPENRAPPTER_MIND`,
 //! else the creature's own Brainstem on :18790.
 use crate::driver::Brainstems;
@@ -28,6 +29,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
     let use_brainstem = args.iter().any(|a| a == "--brainstem") || std::env::var("OPENRAPPTER_MIND").map(|s| !s.is_empty()).unwrap_or(false);
     let brain = mind();
     if let Some(code) = crate::record::cli(&home, args) { return Some(code); }
+    if let Some(code) = crate::kept::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::estate::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::trouble::cli(&home, args) { return Some(code); }
     if let Some(code) = crate::cli_link::cli(args) { return Some(code); }

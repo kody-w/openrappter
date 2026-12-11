@@ -11,7 +11,6 @@ Free tuition:
   to a town, or a rare job title, identify people without a name. They are flagged; strict mode strips them too.
 - Pseudonymisation must be consistent: one person keeps one placeholder for a whole conversation (the session map),
   or the cloud model cannot reason about "the same person".
-- Prior art in our own estate: kody-w/attomic-ai packages/privacy-router (Anonymizer.ts). This is a fresh Python build.
 """
 import difflib, json, os, re, subprocess, urllib.request
 from pathlib import Path

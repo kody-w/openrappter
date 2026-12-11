@@ -52,4 +52,3 @@ without a name. The veil flags these every time; `--strict` covers them too.
   and rare titles are flagged, not ignored.
 - **Pseudonymisation (GDPR):** stand-ins must be consistent across a conversation, or the cloud AI cannot tell that
   two mentions are the same person.
-- Our own earlier try: `kody-w/attomic-ai` (`packages/privacy-router`). This is a new build here.

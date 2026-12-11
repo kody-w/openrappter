@@ -6,7 +6,7 @@ card only by winning. The real Brainstem is never asked anything.
 ## How it runs
 `PYTHONPATH=src python3 -m keeper twin --set set.json (--agent FILE | --soul "TEXT") --out DIR [--real http://127.0.0.1:7120]`
 1. Read the real Brainstem's /health only (never chat, never :7071). Refuse `~/.brainstem` (work).
-2. Copy the airaptr claude-brainstem folder into a temp folder twice, leaving out sign-in files, logs and git.
+2. Copy your Brainstem folder into a temp folder twice, leaving out sign-in files, logs and git.
 3. Apply one change to the twin copy: an agent file, or soul text. The grail file is refused.
 4. Start both copies on free ports with the same AI the real one uses (`claude -p --model haiku`).
 5. Probe the twin: /health must answer and nothing may be quarantined.

@@ -939,7 +939,7 @@ pub fn run() {
     }
     // Proof: `OPENRAPPTER_ERRAND="<words>"` gives it one errand to do on its own, the way a person would.
     if let Some(w) = std::env::var("OPENRAPPTER_ERRAND").ok().filter(|s| !s.is_empty()) { let j = openrappter::jobs::JobBox::new(&root).add(&w, None); println!("errand queued: {}", j.id); }
-    let creature = Driver::start(Arc::new(minds), needs, root.join("chats"), Arc::new(|| {}));
+    let creature = Driver::start_with_hands(Arc::new(minds), needs, root.join("chats"), Arc::new(|| {}), Arc::new(openrappter::driver::DeviceHands));
 
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);   // no Dock icon: it lives in the menu bar

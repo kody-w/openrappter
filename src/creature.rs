@@ -815,7 +815,7 @@ impl CreatureStateMachine {
                 else if let Some(login) = &self.login {
                     if login.hidden { None } else {
                         Some(match &login.code {
-                            Some(c) => card("signing-in", &format!("Your code {} is on the clipboard. Paste it on the GitHub page I opened.{}", c.code,
+                            Some(c) => card("signing-in", &format!("Your code is {}. Paste it at {} (Open GitHub opens it; the code is on your clipboard).{}", c.code, c.url.trim_start_matches("https://"),
                                     if login.question_waiting { " Your question hasn't been sent. Finish signing in, then ask again." } else { "" }),
                                 "Open GitHub", "creature:show-code", false, Some(NeedOption::new("Cancel sign-in").action("creature:cancel-login"))),
                             None => card("signing-in", "Getting your sign-in code. Choose Cancel sign-in to stop waiting.", "Cancel sign-in", "creature:cancel-login", false, None),

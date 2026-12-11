@@ -20,6 +20,80 @@ pub trait MindLink: Send + Sync {
     fn login_progress(&self) -> Result<crate::creature::LoginProgress, CreatureFailure> { Err(CreatureFailure::Unavailable) }
 }
 
+/// What the runner does with the computer itself: open a page, show a file, use the clipboard. The app uses
+/// `DeviceHands`; tests use `NoHands` (or their own) so nothing ever opens on the screen during a test.
+pub trait Hands: Send + Sync {
+    fn open_page(&self, url: &str);
+    fn show_file(&self, path: &Path);
+    fn clipboard(&self) -> Option<String>;
+    fn set_clipboard(&self, text: &str) -> bool;
+}
+
+/// Hands that do nothing (the default for `Driver::start`).
+pub struct NoHands;
+impl Hands for NoHands {
+    fn open_page(&self, _: &str) {}
+    fn show_file(&self, _: &Path) {}
+    fn clipboard(&self) -> Option<String> { None }
+    fn set_clipboard(&self, _: &str) -> bool { false }
+}
+
+/// The real hands on Mac and Windows.
+pub struct DeviceHands;
+impl Hands for DeviceHands {
+    fn open_page(&self, url: &str) {
+        #[cfg(target_os = "macos")] { let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn(); }
+        #[cfg(windows)] { let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn(); }
+        #[cfg(not(any(target_os = "macos", windows)))] { let _ = std::process::Command::new("xdg-open").arg(url).spawn(); }
+    }
+    fn show_file(&self, path: &Path) {
+        #[cfg(target_os = "macos")] { let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn(); }
+        #[cfg(windows)] { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn(); }
+        #[cfg(not(any(target_os = "macos", windows)))] { if let Some(p) = path.parent() { let _ = std::process::Command::new("xdg-open").arg(p).spawn(); } }
+    }
+    fn clipboard(&self) -> Option<String> {
+        #[cfg(target_os = "macos")] let out = std::process::Command::new("/usr/bin/pbpaste").output().ok()?;
+        #[cfg(windows)] let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", "Get-Clipboard -Raw"]).output().ok()?;
+        #[cfg(not(any(target_os = "macos", windows)))] let out = std::process::Command::new("xclip").args(["-selection", "clipboard", "-o"]).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string())
+    }
+    fn set_clipboard(&self, text: &str) -> bool {
+        use std::io::Write;
+        #[cfg(target_os = "macos")] let mut cmd = std::process::Command::new("/usr/bin/pbcopy");
+        #[cfg(windows)] let mut cmd = { let mut c = std::process::Command::new("powershell"); c.args(["-NoProfile", "-Command", "$input | Set-Clipboard"]); c };
+        #[cfg(not(any(target_os = "macos", windows)))] let mut cmd = { let mut c = std::process::Command::new("xclip"); c.args(["-selection", "clipboard"]); c };
+        let Ok(mut child) = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() else { return false };
+        let wrote = child.stdin.take().map(|mut s| s.write_all(text.as_bytes()).is_ok()).unwrap_or(false);
+        wrote && child.wait().map(|s| s.success()).unwrap_or(false)
+    }
+}
+
+/// What a card's Open button may do: a web page (https) opens; a file or folder on this computer is shown in the
+/// Finder or Explorer, never run. Anything else is ignored, so a card dropped in by another program can't start one.
+pub fn open_for(hands: &dyn Hands, target: &str) -> bool {
+    let t = target.trim();
+    if t.starts_with("https://") && !t.chars().any(char::is_whitespace) { hands.open_page(t); return true; }
+    let path = Path::new(t.strip_prefix("file://").unwrap_or(t));
+    if path.is_absolute() && path.exists() { hands.show_file(path); return true; }
+    false
+}
+
+/// The sign-in code: put it on the clipboard (keeping what was there) and open GitHub's page for it. Only a
+/// github.com page is opened. Returns what was on the clipboard before, the first time.
+pub fn show_code(hands: &dyn Hands, code: &crate::creature::LoginCode, kept: &mut Option<Option<String>>) {
+    if hands.clipboard().as_deref() != Some(code.code.as_str()) {
+        let before = hands.clipboard();
+        if hands.set_clipboard(&code.code) && kept.is_none() { *kept = Some(before); }
+    }
+    if code.url.starts_with("https://github.com/") { hands.open_page(&code.url); }
+}
+
+/// Sign-in is over: put back what was on the clipboard, but only if the code is still there (never undo a newer copy).
+pub fn restore_clipboard(hands: &dyn Hands, code: Option<&str>, kept: &mut Option<Option<String>>) {
+    let Some(before) = kept.take() else { return };
+    if code.is_some() && hands.clipboard().as_deref() == code { if let Some(b) = before { hands.set_clipboard(&b); } }
+}
+
 /// Brainstems to try, in order. If none answers and there is a way to start one, it is started and waited for.
 pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, found: Mutex<Option<String>> }
 impl Brainstems {
@@ -173,12 +247,20 @@ impl Driver {
     pub fn start(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self::start_with_recheck(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY)
     }
+    /// The app's way: with real hands, so Open buttons and the sign-in code work on this computer.
+    pub fn start_with_hands(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, hands: Arc<dyn Hands>) -> Self {
+        Self::start_full(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY, hands)
+    }
     /// The same, with how often (seconds) a signed-out mind is looked at again. Tests make it short.
     pub fn start_with_recheck(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, recheck_every: f64) -> Self {
+        Self::start_full(link, needs_dir, chats_dir, changed, recheck_every, Arc::new(NoHands))
+    }
+    pub fn start_full(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, recheck_every: f64, hands: Arc<dyn Hands>) -> Self {
         let (tx, rx) = channel::<CreatureEvent>(); let view = Arc::new(Mutex::new(CreaturePresentation::default()));
         let (back, shown) = (tx.clone(), view.clone());
         start_jobs(link.clone(), needs_dir.clone(), tx.clone());
         std::thread::spawn(move || {
+            let (mut kept_clipboard, mut shown_code): (Option<Option<String>>, Option<String>) = (None, None);
             let mut creature = CreatureStateMachine::new(); creature.set_recheck_every(recheck_every); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
             let mut first = Some(CreatureEvent::FindMind);
             let (mut narrator, mut looked) = (crate::narrate::Narrator::new(), 0.0_f64);
@@ -233,6 +315,9 @@ impl Driver {
                                 E::Later(need) => cards.later(&need),
                                 // Sign-in, through the mind: the code, "done yet?", then one more look to be sure.
                                 E::StartLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginStarted(id, l.start_login())); }); }
+                                E::ShowCode(code) => { show_code(&*hands, &code, &mut kept_clipboard); shown_code = Some(code.code); }
+                                E::RestoreClipboard => restore_clipboard(&*hands, shown_code.take().as_deref(), &mut kept_clipboard),
+                                E::Open(target) => { if !open_for(&*hands, &target) { eprintln!("openrappter: a card asked to open something that is not a web page or a file here; ignored"); } }
                                 E::PollLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginPolled(id, l.login_progress())); }); }
                                 E::ConfirmLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginConfirmed(id, l.find())); }); }
                                 _ => {}   // ears, screen reading and start-at-sign-in are not built on this runner yet

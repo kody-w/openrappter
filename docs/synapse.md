@@ -48,5 +48,5 @@ next call, with no restart and no new server.
 
 - `guid_home` test: a GUID picks its home; the shared stand-in, a path, or no GUID pick nothing.
 - Live, 2026-12-11, Mac: one chat addressed only by `user_guid` loaded the two global memory agents plus that
-  GUID's `pick_up_agent.py`, called ManageMemory and PickUp, wrote memory only under `homes/<guid>/memory/`, and the
+  GUID's own agent, called a memory agent and its own, wrote memory only under `homes/<guid>/memory/`, and the
   unload check found no leaks. 3.3 seconds.

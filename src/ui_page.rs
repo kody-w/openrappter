@@ -218,7 +218,11 @@ pub fn card(parts: &[Value], focus: bool) -> String {
 pub fn shell(look: &Value, asked: &str, answer: &str, allowed: bool) -> String { card(&[page_part(look, asked, answer, allowed)], false) }
 
 /// What makes two cards the same drawing (focus aside), so an unchanged card is never reloaded.
-pub fn card_key(parts: &[Value]) -> String { crate::premium::sha256_hex(Value::from(parts.to_vec()).to_string().as_bytes()) }
+/// What a page keeps (its localStorage) is not part of it: a page that saves is never reloaded for saving.
+pub fn card_key(parts: &[Value]) -> String {
+    let drawn: Vec<Value> = parts.iter().map(|p| { let mut p = p.clone(); if let Some(o) = p.as_object_mut() { o.remove("storage"); } p }).collect();
+    crate::premium::sha256_hex(Value::from(drawn).to_string().as_bytes())
+}
 
 /// One message from the shell. Anything else is ignored.
 #[derive(Debug, PartialEq)]
@@ -486,6 +490,8 @@ mod tests {
         let one = vec![json!({"kind": "button", "text": "Done", "tag": 55})];
         assert_eq!(card_key(&one), card_key(&one.clone()));
         assert_ne!(card_key(&one), card_key(&[json!({"kind": "button", "text": "Done", "tag": 56})]));
+        let mut saved = page(false); saved["storage"] = json!("{\"visits\":\"2\"}");
+        assert_eq!(card_key(&[page(false)]), card_key(&[saved]), "a page that saves is not reloaded for it");
     }
 
     #[test]

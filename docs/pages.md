@@ -71,6 +71,9 @@ way to move the card. It can only ask the shell, in either language:
 - **rapp-cartridge/1.0** (`rapp:get_cartridge`, `rapp:invoke`, `rapp:chat`, `rapp:workspace:*`). `rapp:fetch` is
   refused: an application says which sites it uses instead.
 
+`localStorage` works too: a page in its sandbox has none of its own, so the shell gives it one that is kept in the
+page's own files (`localStorage.json`) and given back when it opens again. A page that saves is never reloaded for it.
+
 A page keeps its own files (`rapp:workspace:list`, `read`, `write`, `delete`) in a folder of its own under
 `~/.openrappter/ui/workspace/`: one per application, plain file names only, at most 200 files, 1 MB each and 5 MB in
 all.
@@ -89,3 +92,9 @@ then reports what happened: each way out was refused. The proof also adds a cont
 application's sites, each on a press in the card; answers a card that needs you, steers one by typing, and asks by
 typing in the card's box. No run takes the keyboard or pointer, and each picture is of the card's own window only.
 `cargo test --test ui_page --test mind` checks the reader's verdicts on the spec's own example files.
+
+`scripts/page-quality.sh` scores the pages a real model makes: a copy of the creature's own kernel runs on its own port
+with only ShowPage, six everyday asks go through `/chat`, and each page is checked (made a page, self-contained, under
+60 KB, light and dark) and then shown in the real card for script errors and width. It scored 34/36 at first (a
+checklist that used localStorage, a timer with one look only), and 36/36 once localStorage worked in the card and
+ShowPage's guide named the two lines that follow light and dark.

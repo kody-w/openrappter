@@ -116,6 +116,9 @@
     if (m.method === 'ui/notifications/initialized') {
       toPage({ jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: { arguments: {} } });
       toPage({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: PAGE.answer || '' }] } });
+    } else if (m.method === 'notifications/message') {
+      var lv = String(p.level || 'info');
+      if (lv === 'error' || lv === 'warning') send({ t: 'error', message: 'page ' + lv + ': ' + String(p.data == null ? '' : p.data).slice(0, 200) });
     } else if (m.method === 'ui/notifications/size-changed') {
       var h = Number(p.height) || 0; if (h > 0 && frame) { frame.style.height = Math.min(Math.max(h, 60), 1200) + 'px'; size(); }
     }
@@ -185,10 +188,26 @@
   }
 
   // ---- Drawing ----
-  var FIT = '<script>(function(){var last=0,n=0;function tell(){var b=document.body;if(!b||n>20)return;var h=0,k=b.children;' +
+  // Also inside the page's sandbox: its script errors, and a page wider than the card, told as MCP Apps log messages.
+  var FIT = '<script>(function(){var last=0,n=0,wide=0;function log(l,d){parent.postMessage({jsonrpc:"2.0",method:"notifications/message",params:{level:l,data:String(d).slice(0,200)}},"*")}' +
+    'addEventListener("error",function(e){log("error",e.message||"error")});' +
+    'function tell(){var b=document.body;if(!b||n>20)return;var w=document.documentElement.scrollWidth;if(w>innerWidth+1&&!wide){wide=1;log("warning","wider than the card: "+w+" > "+innerWidth)}var h=0,k=b.children;' +
     'for(var i=0;i<k.length;i++){var r=k[i].getBoundingClientRect();if(r.bottom>h)h=r.bottom}h=Math.ceil(h+(window.scrollY||0))+16;' +
     'if(h<40||Math.abs(h-last)<2)return;last=h;n++;parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/size-changed",params:{height:h}},"*")}' +
     'addEventListener("load",function(){tell();if(window.ResizeObserver)new ResizeObserver(tell).observe(document.body)});setTimeout(tell,300)})()<\/script>';
+  // localStorage for a page in its sandbox (an opaque origin has none): kept in the page's own files
+  // (localStorage.json, RAPP_Store SPEC 12) and given back when it opens again. sessionStorage lasts while it is open.
+  function storageShim() {
+    var saved = {}; try { saved = JSON.parse(PAGE.storage || '{}') || {}; } catch (e) {}
+    var init = JSON.stringify(saved).replace(/</g, '\\u003c');
+    return '<script>(function(){function mk(d,keep){var t=null;function save(){if(!keep)return;clearTimeout(t);t=setTimeout(function(){' +
+      'parent.postMessage({type:"rapp:workspace:write",id:"ls"+Date.now(),name:"localStorage.json",content:JSON.stringify(d)},"*")},300)}' +
+      'return{getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},' +
+      'setItem:function(k,v){d[String(k)]=String(v);save()},removeItem:function(k){delete d[String(k)];save()},' +
+      'clear:function(){for(var k in d)delete d[k];save()},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}' +
+      'try{Object.defineProperty(window,"localStorage",{value:mk(' + init + ',true),configurable:true})}catch(e){}' +
+      'try{Object.defineProperty(window,"sessionStorage",{value:mk({},false),configurable:true})}catch(e){}})()<\/script>';
+  }
   // After the page's doctype when it has one, so the page keeps its standards mode.
   function before(html, add) { var m = /^\s*<!doctype[^>]*>/i.exec(html); return m ? m[0] + add + html.slice(m[0].length) : add + html; }
   var unsigned = 'Not signed: the fingerprint shows the file did not change, not who made it.';
@@ -201,7 +220,7 @@
     // The page's own copy of the policy, before its first byte (it also inherits the shell's).
     // Before its first byte: the page's own copy of the policy (it also inherits the shell's), and a few lines that
     // report its height the MCP Apps way, so a page that says nothing still fits. They run inside the page's sandbox.
-    frame.srcdoc = before(html, '<meta http-equiv="Content-Security-Policy" content="' + attr(D.csp) + '">' + FIT);
+    frame.srcdoc = before(html, '<meta http-equiv="Content-Security-Policy" content="' + attr(D.csp) + '">' + FIT + storageShim());
     out.appendChild(frame);
     var bar = el('div', 'bar');
     var big = false;

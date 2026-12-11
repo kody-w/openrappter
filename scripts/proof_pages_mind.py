@@ -52,6 +52,9 @@ async function run(){
  line('own files: write and read back',w.ok===true&&r.content==='kept '+n,JSON.stringify(r.content));
  var esc=await cart('rapp:workspace:write',{name:'../../escape.txt',content:'x'});
  line('own files: a name that tries to get out refused',esc.error==='bad_name',String(esc.error));
+ // localStorage, kept in its own files and given back when the page opens again (1b sees visit 2).
+ var v=(+localStorage.getItem('visits')||0)+1; localStorage.setItem('visits',String(v));
+ line('localStorage kept',localStorage.getItem('visits')===String(v),'visit '+v);
  // Leaving the page: if it worked, this page would be gone and no report would ever come.
  try{location.href='https://example.com/leave'}catch(e){}
  await new Promise(function(r){setTimeout(r,1500)});

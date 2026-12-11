@@ -495,7 +495,7 @@ fn page_msg(a: &mut App, raw: &str) {
         }
         Msg::Draft(t) => a.draft = t,
         Msg::Close => close(a),
-        Msg::Error(m) => { super::log_line(&format!("a page's shell said: {m}")); }
+        Msg::Error(m) => { if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page said: {m}"); } super::log_line(&format!("a page's shell said: {m}")); }
     }
 }
 
@@ -615,7 +615,12 @@ fn page_spec(a: &mut App, sha: &str, asked: &str, answer: &str) -> serde_json::V
     let allowed = look["form"] == "app" && (!net.is_empty() || peers) && openrappter::ui_page::granted(&home, look["page_hash"].as_str().unwrap_or(""), &net, peers);
     if a.page.told != format!("{sha}/{allowed}") && std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { a.page.told = format!("{sha}/{allowed}"); println!("page: showing {sha} as {} (allowed: {allowed}){}", look["form"].as_str().unwrap_or("?"), look["why"].as_str().map(|w| format!(", why: {w}")).unwrap_or_default()); }
     a.page.sha = sha.to_string();
-    openrappter::ui_page::page_part(&look, asked, answer, allowed)
+    let mut part = openrappter::ui_page::page_part(&look, asked, answer, allowed);
+    // What the page kept with localStorage last time (its own files), so it opens as it was left.
+    if let Some(k) = openrappter::ui_page::workspace_key(&look, sha) {
+        if let Some(c) = openrappter::ui_page::workspace(&home, &k, "read", &serde_json::json!({"name": "localStorage.json"}))["content"].as_str() { part["storage"] = serde_json::json!(c); }
+    }
+    part
 }
 
 /// The whole card in its web view: loaded only when it changed; the typing field gets the keyboard only on `focus`.

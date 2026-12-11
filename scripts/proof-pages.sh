@@ -45,6 +45,7 @@ OPENRAPPTER_OPEN_PAST="show me a live page" "$BIN" > "$OUT/1b.log" 2>&1 & APP=$!
 for _ in $(seq 1 40); do grep -q '^page: showing' "$OUT/1b.log" && break; sleep 0.5; done
 sleep 2; shot "$OUT/1b.log" "$OUT/1b-earlier-ask-page.png"; kill $APP 2>/dev/null; wait $APP 2>/dev/null
 if grep -q "^page: showing $(grep -o 'page: showing [0-9a-f]*' "$OUT/1.log" | head -1 | cut -d' ' -f3)" "$OUT/1b.log"; then echo "ok: the opened ask shows its page"; else echo "NO: the page did not come back with the ask"; fi
+if grep 'Use the Report tool' "$OUT/chat.log" | tail -1 | grep -q 'visit 2'; then echo "ok: the page's localStorage was kept and given back when it opened again"; else echo "NO: localStorage was not kept"; fi
 
 for n in 2 3 4; do
   case $n in

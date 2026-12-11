@@ -17,9 +17,11 @@ GUIDE = (
     "small game or other interactive view would help the person more than words alone, you may show one page under "
     "your words: call the ShowPage tool with one complete HTML document, or end your reply with |||UI||| followed by "
     "that document. Rules for the page: one self-contained file (inline <style> and <script> only); no outside "
-    "scripts, styles, fonts, pictures or requests, because it runs with no internet; fit 360 pixels wide; follow "
-    "prefers-color-scheme for light and dark; keep it under 60 KB. Words still come first and must answer on their "
-    "own; the page does not count toward the word limit. Only show a page when it truly helps."
+    "scripts, styles, fonts, pictures or requests, because it runs with no internet; fit 360 pixels wide (no fixed "
+    "widths over 340px); keep it under 60 KB. Light and dark: start the style with "
+    "':root{color-scheme:light dark}' and pick any colors of your own inside @media (prefers-color-scheme:dark). "
+    "localStorage works and is kept for the person. Words still come first and must answer on their own; the page "
+    "does not count toward the word limit. Only show a page when it truly helps."
 )
 
 

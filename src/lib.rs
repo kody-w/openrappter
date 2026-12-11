@@ -71,3 +71,5 @@ pub mod rappid;
 pub mod distro;
 pub mod swap;
 pub mod pack_engine;
+pub mod hold;
+pub mod verify;

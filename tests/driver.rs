@@ -396,4 +396,15 @@ fn a_slow_clipboard_never_holds_up_the_code_card() {
     creature.send(CreatureEvent::SignIn);
     until("the code card shows", || card_id(&creature) == "creature:signing-in" && creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
     assert!(t.elapsed() < Duration::from_secs(2), "the card waited for the clipboard: {:?}", t.elapsed());
+
+#[test]
+fn ready_is_seen_from_any_thread_only_once_the_mind_is_signed_in() {
+    let (needs, chats) = { let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(); let d = std::env::temp_dir().join(format!("drr-{n}")); (d.join("needs"), d.join("chats")) };
+    std::fs::create_dir_all(&needs).unwrap();
+    let ok = Driver::start(Arc::new(Pretend), needs, chats, Arc::new(|| {}));
+    let probe = ok.ready_probe();
+    until("a signed-in mind is ready", || probe());
+    let hungry = hungry_creature(Hungry::new(true, true));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!hungry.ready_probe()(), "a mind that is not signed in is not ready");
 }

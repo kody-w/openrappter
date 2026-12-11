@@ -83,7 +83,7 @@ pub fn finish_draft(home: &Path, job: &crate::jobs::Job, said: &str) -> Result<S
 
 /// Card actions the creature carries out itself (jobs and night cards).
 pub fn is_own_card(action: &str) -> bool {
-    #[allow(unused_mut)] let mut kinds = vec!["jobs:", "nightly:", "shelf:", "accounts:", "doing:", "estate:"];
+    #[allow(unused_mut)] let mut kinds = vec!["jobs:", "nightly:", "shelf:", "accounts:", "doing:", "estate:", "feed:"];
     kinds.iter().any(|k| action.starts_with(k))
 }
 

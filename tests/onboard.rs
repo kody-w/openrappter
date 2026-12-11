@@ -114,8 +114,9 @@ fn a_fresh_install_picks_watches_hatches_on_its_own_file_and_logs_the_wow_locall
     assert!(s.contains("put away"), "{s}");
     assert_eq!(onboard::hatched(&oh), vec!["day-crew"]);
     welcome(&home, &["swap", "code-crew"]);
-    assert_eq!(onboard::hatched(&oh), vec!["code-crew"]);
-    assert_eq!(std::fs::read_dir(oh.join("synapse/homes")).unwrap().count(), 3, "the same three homes came back");
+    assert_eq!(onboard::hatched(&oh), vec!["code-crew", "research-desk"], "the whole combined pack comes back");
+    let away: Vec<String> = std::fs::read_dir(oh.join("synapse/put-away")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(away, vec!["day-crew"]);
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -180,5 +181,20 @@ fn a_starter_pack_folder_is_read_and_preferred_over_the_built_in() {
     assert!(d.sample.is_some(), "borrows the built-in sample for its kind of work");
     let r = recommend(&all, Some("code"), Some("claude-code"), None).unwrap();
     assert_eq!((r.pack.id.as_str(), r.also.map(|a| a.id)), ("dev", Some("code-crew".to_string())));
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn sound_like_me_picks_the_personal_twin_pack_on_disk_over_the_built_in() {
+    let home = fresh("twin");
+    let tw = home.join("packs/personal-twin");
+    std::fs::create_dir_all(&tw).unwrap();
+    std::fs::write(tw.join("pack.json"), r#"{"schema":"openrappter-pack/1.0","id":"personal-twin","name":"Personal Twin Pack","tagline":"t","for":"anyone","promise":"p",
+        "rooms":[{"role":"twin","title":"Twin","soul":"Write like me."},{"role":"checker","title":"Checker","soul":"Check it."}]}"#).unwrap();
+    let all = packs(&home);
+    for from in [None, Some("nothing"), Some("chatbot"), Some("personal-agent"), Some("claude-code"), Some("copilot-cli")] {
+        let r = recommend(&all, Some("sound-like-me"), from, None).unwrap();
+        assert_eq!(r.pack.id, "personal-twin", "from {from:?}");
+    }
     let _ = std::fs::remove_dir_all(home);
 }

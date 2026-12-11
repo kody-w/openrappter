@@ -177,7 +177,9 @@ pub fn recommend(packs: &[Pack], help: Option<&str>, from: Option<&str>, sample:
         let h = want.is_some_and(|w| p.helps.iter().any(|x| x == w)) as i32 * 10;
         let f = from.is_some_and(|w| p.fits_from.iter().any(|x| x == w)) as i32 * 3;
         let s = looks.is_some_and(|w| p.helps.iter().any(|x| x == w)) as i32 * 2;
-        h + f + s + (!p.builtin) as i32
+        // A pack on disk wins ties on the kind of help: its bonus outweighs any built-in's `from`/sample points.
+        let disk = (!p.builtin) as i32 * if h > 0 { 6 } else { 1 };
+        h + f + s + disk
     };
     let mut ranked: Vec<&Pack> = packs.iter().collect();
     ranked.sort_by(|a, b| score(b).cmp(&score(a)).then(a.id.cmp(&b.id)));
@@ -821,11 +823,22 @@ pub fn answer(home: &Path, text: &str) -> Option<String> {
     if first == "swap pack" { return Some(with_page("Pick the pack to swap to. The one you have now is put away, not deleted.", packs_page(home, "Swap pack", "Swap pack"))); }
     if let Some(rest) = rest_after(t, &first, "swap pack") {
         let pack = find_pack(home, rest)?;
-        let from: Vec<String> = hatched(home).into_iter().filter(|h| *h != pack.id).collect();
+        // Swapping back to a pack that was put away together with others brings the whole combined pack back.
+        let mut st = state(home);
+        let mut group: Vec<String> = st["put_away_with"][&pack.id].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        if !group.contains(&pack.id) { group.insert(0, pack.id.clone()); }
+        let from: Vec<String> = hatched(home).into_iter().filter(|h| !group.contains(h)).collect();
         for h in &from { put_away(home, h); feed(home, None, "sleep", &format!("{h} put away")); }
-        bring_back(home, &pack.id);
-        hatch_files(home, &pack);
-        log(home, "swapped", json!({"from": from, "to": pack.id}));
+        let mut away = st["put_away_with"].as_object().cloned().unwrap_or_default();
+        for g in &group { away.remove(g); }
+        for h in &from { away.insert(h.clone(), json!(from)); }
+        st["put_away_with"] = json!(away);
+        save_state(home, &st);
+        for g in &group {
+            bring_back(home, g);
+            if let Some(p) = if *g == pack.id { Some(pack.clone()) } else { find_pack(home, g) } { hatch_files(home, &p); }
+        }
+        log(home, "swapped", json!({"from": from, "to": pack.id, "with": group}));
         return Some(format!("Swapped to {}. {} put away; say \"swap pack: {}\" to bring it back as it was.", pack.name, if from.is_empty() { "Nothing was".to_string() } else { from.join(", ") }, from.first().map(String::as_str).unwrap_or(&pack.id)));
     }
     if first == "bring my stuff" { return Some(with_page("Bring notes and memory from plain files. Nothing is kept until you say yes.", import_page(&[], 0))); }

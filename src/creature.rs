@@ -156,10 +156,12 @@ pub struct CreaturePresentation {
     pub mood: Option<(Mood, String)>,
     /// No mind answered (none found, or its tools are missing): a face shows it hungry, like a mind not signed in.
     pub no_mind: bool,
+    /// Its mind is found and signed in, ready to think.
+    pub ready: bool,
 }
 impl Default for CreaturePresentation {
     fn default() -> Self {
-        Self { posture: Posture::Idle, line: "Hold Option and Space and talk to me.".into(), need: None, hungry: false, expanded: false, can_dismiss_line: false, accepts_input: true, mood: None, no_mind: false }
+        Self { posture: Posture::Idle, line: "Hold Option and Space and talk to me.".into(), need: None, hungry: false, expanded: false, can_dismiss_line: false, accepts_input: true, mood: None, no_mind: false, ready: false }
     }
 }
 
@@ -328,6 +330,8 @@ impl CreatureStateMachine {
             LoginStarted(id, result) => {
                 if !self.login_is(id) { return vec![]; }
                 match result {
+                    // A code for any page but GitHub's is never shown: the person would be told to paste it there.
+                    Ok(code) if !code.url.starts_with("https://github.com/") => self.fail_login(SIGN_IN_HOW_TO),
                     Ok(code) => {
                         if let Some(l) = self.login.as_mut() { l.code = Some(code.clone()); }
                         vec![E::ShowCode(code), E::Wait(2.0, CreatureWake::Poll(id))]
@@ -798,6 +802,7 @@ impl CreatureStateMachine {
         if self.notice.is_none() { if let Some((_, word)) = &self.mood { if !word.is_empty() { view.line = word.clone(); } } }
         view.hungry = self.mind == M::Hungry || self.mind == M::NoCopilot;
         view.no_mind = matches!(self.mind, M::Missing | M::ToolsMissing) && self.lookup_id > 0;
+        view.ready = self.mind == M::Ready;
         if let Some(turn) = &self.turn {
             view.posture = if turn.stage == S::Listening { Posture::Listening } else if turn.finishing() { Posture::Speaking } else { Posture::Thinking };
             view.line = turn.line.clone(); view.expanded = true;
@@ -815,7 +820,7 @@ impl CreatureStateMachine {
                 else if let Some(login) = &self.login {
                     if login.hidden { None } else {
                         Some(match &login.code {
-                            Some(c) => card("signing-in", &format!("Your code {} is on the clipboard. Paste it on the GitHub page I opened.{}", c.code,
+                            Some(c) => card("signing-in", &format!("Your code is {}. Paste it at {} (Open GitHub opens it; the code is on your clipboard).{}", c.code, c.url.trim_start_matches("https://"),
                                     if login.question_waiting { " Your question hasn't been sent. Finish signing in, then ask again." } else { "" }),
                                 "Open GitHub", "creature:show-code", false, Some(NeedOption::new("Cancel sign-in").action("creature:cancel-login"))),
                             None => card("signing-in", "Getting your sign-in code. Choose Cancel sign-in to stop waiting.", "Cancel sign-in", "creature:cancel-login", false, None),

@@ -286,3 +286,126 @@ fn the_clock_answers_only_whole_time_asks() {
     assert!(matches!(openrappter::companion::before_ask(&home, "what time is it?\n\nAnswer in under 100 words."), openrappter::companion::Turn::Local(t) if t.starts_with("It's ")));
     assert!(matches!(openrappter::companion::before_ask(&home, "plan my week"), openrappter::companion::Turn::Mind(_)));
 }
+
+/// Hands that remember what they were asked to do, with a pretend clipboard.
+#[derive(Default)]
+struct Recorded { pages: Mutex<Vec<String>>, files: Mutex<Vec<std::path::PathBuf>>, clip: Mutex<Option<String>>, slow: Duration }
+impl Hands for Recorded {
+    fn open_page(&self, url: &str) { self.pages.lock().unwrap().push(url.into()); }
+    fn show_file(&self, path: &std::path::Path) { self.files.lock().unwrap().push(path.into()); }
+    fn clipboard(&self) -> Option<String> { std::thread::sleep(self.slow); self.clip.lock().unwrap().clone() }
+    fn set_clipboard(&self, text: &str) -> bool { *self.clip.lock().unwrap() = Some(text.into()); true }
+}
+use std::sync::Mutex;
+
+#[test]
+fn sign_in_opens_github_copies_the_code_and_puts_the_clipboard_back() {
+    let hands = Arc::new(Recorded::default());
+    *hands.clip.lock().unwrap() = Some("what the person had copied, café 🦖\n".into());
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("drh-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
+    let creature = Driver::start_full(Arc::new(Hungry::new(true, false)), needs, d.join("chats"), Arc::new(|| {}), 3600.0, hands.clone());
+    until("the mind is found hungry", || creature.view().hungry);
+    creature.send(CreatureEvent::SignIn);
+    until("GitHub's sign-in page was opened", || hands.pages.lock().unwrap().iter().any(|u| u == "https://github.com/login/device"));
+    until("signed in and ready", || !creature.view().hungry && card_id(&creature) != "creature:signing-in");
+    until("the clipboard is put back exactly", || hands.clipboard().as_deref() == Some("what the person had copied, café 🦖\n"));
+}
+
+#[test]
+fn the_open_github_button_opens_the_page_again() {
+    let hands = Arc::new(Recorded::default());
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("drb-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
+    let creature = Driver::start_full(Arc::new(Hungry::new(true, true)), needs, d.join("chats"), Arc::new(|| {}), 3600.0, hands.clone());
+    until("the mind is found hungry", || creature.view().hungry);
+    creature.send(CreatureEvent::SignIn);
+    until("the code card shows", || card_id(&creature) == "creature:signing-in" && creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
+    assert_eq!(hands.clipboard().as_deref(), Some("ABCD-1234"));
+    let before = hands.pages.lock().unwrap().len();
+    let card = creature.view().need.unwrap();
+    let button = card.opts.iter().find(|o| o.label == "Open GitHub").cloned().expect("an Open GitHub button");
+    creature.send(CreatureEvent::Answer(card, button));
+    until("pressing Open GitHub opens the page", || hands.pages.lock().unwrap().len() > before);
+}
+
+#[test]
+fn open_only_opens_web_pages_and_shows_files_never_runs_them() {
+    let hands = Recorded::default();
+    assert!(open_for(&hands, "https://github.com/kody-w/openrappter"));
+    let here = std::env::temp_dir();
+    assert!(open_for(&hands, &here.display().to_string()));
+    assert!(!open_for(&hands, "http://example.com/plain"));
+    assert!(!open_for(&hands, "javascript:alert(1)"));
+    assert!(!open_for(&hands, "relative/path"));
+    assert!(!open_for(&hands, "/no/such/thing/anywhere.app"));
+    assert_eq!(*hands.pages.lock().unwrap(), vec!["https://github.com/kody-w/openrappter".to_string()]);
+    assert_eq!(*hands.files.lock().unwrap(), vec![here]);
+}
+
+#[test]
+fn a_sign_in_code_never_opens_a_page_off_github() {
+    let hands = Recorded::default();
+    let mut kept = None;
+    show_code(&hands, &LoginCode::new("WXYZ-0000", "https://evil.example/login"), &mut kept);
+    assert!(hands.pages.lock().unwrap().is_empty());
+    assert_eq!(hands.clipboard().as_deref(), Some("WXYZ-0000"));
+    *hands.clip.lock().unwrap() = Some("copied after".into());
+    restore_clipboard(&hands, Some("WXYZ-0000"), &mut kept);
+    assert_eq!(hands.clipboard().as_deref(), Some("copied after"), "a newer copy is never undone");
+}
+
+#[test]
+fn the_code_card_names_the_page_and_the_code_in_plain_words() {
+    let creature = hungry_creature(Hungry::new(true, true));
+    creature.send(CreatureEvent::SignIn);
+    until("the card names the code and the page", || creature.view().need.map(|n| n.title.contains("ABCD-1234") && n.title.contains("github.com/login/device")).unwrap_or(false));
+}
+
+/// A mind whose sign-in code points at a page that is not GitHub's.
+struct OffGithub;
+impl MindLink for OffGithub {
+    fn find(&self) -> Result<MindHealth, CreatureFailure> { Ok(MindHealth::new("unauthenticated", "1", "pretend", 3)) }
+    fn chat(&self, m: &str, _: Option<&str>, _: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+        Ok(MindReply { text: m.into(), senses: BTreeMap::new(), session_id: None, raw: String::new() })
+    }
+    fn start_login(&self) -> Result<LoginCode, CreatureFailure> { Ok(LoginCode::new("EVIL-0001", "https://evil.example/login/device")) }
+}
+
+#[test]
+fn a_code_for_a_page_that_is_not_githubs_is_never_shown() {
+    let hands = Arc::new(Recorded::default());
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("dre-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
+    let creature = Driver::start_full(Arc::new(OffGithub), needs, d.join("chats"), Arc::new(|| {}), 3600.0, hands.clone());
+    until("the mind is found hungry", || creature.view().hungry);
+    creature.send(CreatureEvent::SignIn);
+    until("it says how to sign in instead", || creature.view().need.map(|n| n.title.contains("can't get a sign-in code")).unwrap_or(false));
+    assert!(!creature.view().need.map(|n| n.title.contains("evil")).unwrap_or(false));
+    assert!(hands.pages.lock().unwrap().is_empty() && hands.clipboard().is_none());
+}
+
+#[test]
+fn a_slow_clipboard_never_holds_up_the_code_card() {
+    let hands = Arc::new(Recorded { slow: Duration::from_secs(3), ..Default::default() });
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("drs-{n}")); let needs = d.join("needs"); std::fs::create_dir_all(&needs).unwrap();
+    let creature = Driver::start_full(Arc::new(Hungry::new(true, true)), needs, d.join("chats"), Arc::new(|| {}), 3600.0, hands.clone());
+    until("the mind is found hungry", || creature.view().hungry);
+    let t = Instant::now();
+    creature.send(CreatureEvent::SignIn);
+    until("the code card shows", || card_id(&creature) == "creature:signing-in" && creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
+    assert!(t.elapsed() < Duration::from_secs(2), "the card waited for the clipboard: {:?}", t.elapsed());
+}
+
+#[test]
+fn ready_is_seen_from_any_thread_only_once_the_mind_is_signed_in() {
+    let (needs, chats) = { let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(); let d = std::env::temp_dir().join(format!("drr-{n}")); (d.join("needs"), d.join("chats")) };
+    std::fs::create_dir_all(&needs).unwrap();
+    let ok = Driver::start(Arc::new(Pretend), needs, chats, Arc::new(|| {}));
+    let probe = ok.ready_probe();
+    until("a signed-in mind is ready", || probe());
+    let hungry = hungry_creature(Hungry::new(true, true));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!hungry.ready_probe()(), "a mind that is not signed in is not ready");
+}

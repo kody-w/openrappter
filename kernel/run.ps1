@@ -40,9 +40,18 @@ if (-not (Test-Path (Join-Path $Venv ".ready")) -or -not (Test-Path $VPy)) {
     & $Py.Source @PyArgs -m venv $Build; if ($LASTEXITCODE) { exit 3 }
     & (Join-Path $Build "Scripts\python.exe") -m pip install -q -r (Join-Path $App "requirements.txt"); if ($LASTEXITCODE) { exit 3 }
     New-Item -ItemType File (Join-Path $Build ".ready") | Out-Null
-    if (Test-Path $Venv) { Rename-Item $Venv ("env-$Sha-incomplete-" + $PID) }
-    Move-Item $Build $Venv
+    if ((Test-Path (Join-Path $Venv ".ready")) -and (Test-Path $VPy)) {
+        # Another start finished first: use its environment and let ours go.
+        Remove-Item -Recurse -Force $Build -ErrorAction SilentlyContinue
+    } else {
+        if (Test-Path $Venv) { Rename-Item $Venv ("env-$Sha-incomplete-" + $PID) }
+        Move-Item $Build $Venv
+    }
 }
+# Leftovers from earlier starts: set-aside environments, and builds over an hour old (one still going is younger).
+Get-ChildItem $KHome -Directory -Filter "env-*-incomplete-*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem (Join-Path $KHome "environments") -Directory -Filter "build.*" -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 $EnvFile = Join-Path $App ".env"
 if (-not (Test-Path $EnvFile)) { (Get-Content (Join-Path $App ".env.example")) -replace '^PORT=.*', "PORT=$Port" | Set-Content $EnvFile }
 Set-Location $App

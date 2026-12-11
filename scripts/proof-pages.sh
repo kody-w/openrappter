@@ -109,5 +109,6 @@ echo "web content $WPID used $((${RSS:-0} / 1024)) MB while the card was open"
 if grep -q 'web view let go' "$OUT/10.log" && ! ps -p "$WPID" > /dev/null 2>&1; then echo "ok: let go once the card was away, and its web content process ended"; else echo "NO: the web content stayed"; fi
 
 # The owner's keyboard and pointer are never taken: the card is never the focused window in any run here.
-if grep -h 'panel shown:' "$OUT"/*.log | grep -q 'key: true'; then echo "NO: a run took the keyboard"; else echo "ok: no run took the keyboard or pointer ($(grep -h 'panel shown:' "$OUT"/*.log | wc -l | tr -d ' ') looks)"; fi
+# (A person clicking the card while a run shows it makes it active, and that is theirs to do: only "by itself" fails.)
+if grep -hq '^became key: by itself' "$OUT"/*.log; then echo "NO: a run took the keyboard by itself"; else echo "ok: no run took the keyboard or pointer ($(grep -h 'panel shown:' "$OUT"/*.log | wc -l | tr -d ' ') looks, $(grep -h '^became key: a click' "$OUT"/*.log | wc -l | tr -d ' ') clicks by someone)"; fi
 echo "done: $OUT"

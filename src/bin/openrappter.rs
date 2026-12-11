@@ -263,6 +263,7 @@ fn uninstall() -> bool {
     let gone = !dry && me.as_ref().map(|p| std::fs::remove_file(p).is_ok()).unwrap_or(false);
     #[cfg(windows)]
     let gone = false;   // Windows cannot delete a running program; the line below says which file to delete.
+    if !dry && openrappter::cli_link::remove(&openrappter::needs::home()) { println!("Took away the openrappter command."); }
     let kept = openrappter::needs::home().join(".openrappter");
     if gone { println!("OpenRappter is removed."); } else if let Some(p) = me { println!("Delete this file to finish: {}", p.display()); }
     println!("Kept everything it saved: {}", kept.display());
@@ -299,6 +300,8 @@ fn say() -> bool {
     let Some(words) = args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1)) else { return false };
     use openrappter::driver::{save_turn_from, sent_by_check, Brainstems, MindLink};
     let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
+    // The mind the person chose (another Brainstem, or a helper like Copilot CLI) answers here too.
+    if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { minds.choice = Some(openrappter::needs::home().join(".openrappter")); }
     let home = openrappter::needs::home().join(".openrappter");
     // None answering: start the creature's own from the kernel the app carries, as the Mac face does. Only when it has
     // a Copilot sign-in: a mind with no sign-in cannot think, and starting one fetched and left a kernel running.
@@ -620,11 +623,16 @@ mod win {
         DefWindowProcW(h, m, w, l)
     }
 
-    /// Start this creature's own Brainstem if it has one and it is not up: `<home>\.openrappter\kernel\start.cmd`.
-    fn start_mind(root: &std::path::Path) {
+    /// Start this creature's own Brainstem when it is not up: a person's own `<home>\.openrappter\kernel\start.cmd` if
+    /// there is one, else the pinned kernel that came in the zip beside this program (as the Mac face does). Nothing
+    /// made start.cmd on a new computer, so a fresh install never started its mind (found by judge v3 on a clean runner).
+    fn start_mind(root: &std::path::Path, own: Option<&openrappter::mind::MindRunner>) {
         use std::os::windows::process::CommandExt;
         let start = root.join("kernel").join("start.cmd");
-        if start.exists() { let _ = std::process::Command::new("cmd").arg("/c").arg(&start).creation_flags(0x0800_0000 | 0x0000_0200).spawn(); }
+        if start.exists() { let _ = std::process::Command::new("cmd").arg("/c").arg(&start).creation_flags(0x0800_0000 | 0x0000_0200).spawn(); return; }
+        // One runner for the whole run: a first start takes minutes (clone, then install), and asking again while it
+        // is still going must not start a second.
+        if let Some(r) = own { let _ = r.launch(); }
     }
 
     pub fn run() {
@@ -642,8 +650,12 @@ mod win {
         openrappter::device::install(&server);
         let _line = DoorLine::start(server, &root.join("doors.sock"));
         // The mind: the one named for this run, else this creature's own Brainstem, started if it is down.
-        let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect());
-        let r2 = root.clone(); minds.start = Some(Box::new(move || start_mind(&r2)));
+        let mut minds = Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([openrappter::mind::own_mind_url()]).collect());
+        let own = openrappter::mind::app_kernel_dir().map(|d| Arc::new(openrappter::mind::MindRunner::new(d)));
+        let r2 = root.clone(); minds.start = Some(Box::new(move || start_mind(&r2, own.as_deref())));
+        // Not pinned to one mind for this run: the chosen Brainstem comes first, and others here are offered once.
+        if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { minds.choice = Some(root.clone()); openrappter::estate::offer_on_load(root.clone()); }
+        minds.own = Some((openrappter::mind::own_mind_url(), home().join(".openrappter").join("kernel"), root.clone()));
         unsafe {
             let inst = GetModuleHandleW(null()); let class = wide("OpenRappterCard");
             let c = WNDCLASSW { style: 0, proc_, cls: 0, wnd: 0, inst, icon: LoadIconW(0, 32512 as *const u16), cursor: LoadCursorW(0, 32512 as *const u16), back: 6, menu: null(), name: class.as_ptr() };
@@ -653,7 +665,8 @@ mod win {
             let big = CreateFontW(-px(20), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             let small = CreateFontW(-px(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             tray(hwnd, 0, "OpenRappter");
-            let creature = Driver::start(Arc::new(minds), needs, root.join("chats"), Arc::new(move || { PostMessageW(hwnd, WM_CHANGED, 0, 0); }));
+            let creature = Driver::start_with_hands(Arc::new(minds), needs, root.join("chats"), Arc::new(move || { PostMessageW(hwnd, WM_CHANGED, 0, 0); }), Arc::new(openrappter::driver::DeviceHands));
+            if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
             APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new() }); });
             SetTimer(hwnd, 1, 2000, null());
             let mut m: MSG = std::mem::zeroed();

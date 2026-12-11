@@ -176,7 +176,14 @@ define_class!(
         /// A click anywhere else closes the box. A card stays until it is answered.
         /// The card became the active window: the person clicked into it (a button, the page, the box). A look.
         #[unsafe(method(windowDidBecomeKey:))]
-        fn did_become_key(&self, _n: &NSNotification) { with_app(engaged); }
+        fn did_become_key(&self, _n: &NSNotification) {
+            // Proofs tell a person's click (a fine reason) from the card taking the keyboard by itself (never fine).
+            if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() {
+                let clicked = NSApplication::sharedApplication(mtm()).currentEvent().map(|e| matches!(e.r#type(), objc2_app_kit::NSEventType::LeftMouseDown | objc2_app_kit::NSEventType::RightMouseDown | objc2_app_kit::NSEventType::OtherMouseDown | objc2_app_kit::NSEventType::LeftMouseUp)).unwrap_or(false);
+                println!("became key: {}", if clicked { "a click" } else { "by itself" });
+            }
+            with_app(engaged);
+        }
         #[unsafe(method(windowDidResignKey:))]
         fn did_resign_key(&self, _n: &NSNotification) { with_app(|a| if a.open && a.proof.ask.is_none() && std::env::var("OPENRAPPTER_FIND_CARD").is_err() && std::env::var("OPENRAPPTER_KEEP_CARD").is_err() && a.creature.view().need.is_none() { close(a) }); }
     }
@@ -1537,8 +1544,13 @@ pub fn run() {
     let named = std::env::var("OPENRAPPTER_MIND").ok().filter(|s| !s.is_empty());
     let own = named.is_none();
     let mut minds = Brainstems::new(named.map(|m| vec![m]).unwrap_or_else(|| vec![openrappter::mind::own_mind_url()]));
+    // Not pinned to one mind: the Brainstem the person chose (estate.rs) comes first, and every other Brainstem on
+    // this Mac is offered once, on load, so the person only ever talks to the creature.
+    if own { minds.choice = Some(root.clone()); openrappter::estate::offer_on_load(root.clone()); }
     // No Brainstem answering: start the creature's own, from the kernel folder the app carries (with its own Python).
     if own {
+        // Its own mind thinks with the strongest model the account can use, unless the person chose one.
+        minds.own = Some((openrappter::mind::own_mind_url(), home().join(".openrappter").join("kernel"), root.clone()));
         if let Some(dir) = openrappter::mind::app_kernel_dir() {
             minds.start = Some(Box::new(move || { let _ = openrappter::mind::MindRunner::new(dir.clone()).launch(); }));
         }
@@ -1546,7 +1558,9 @@ pub fn run() {
     // Proof: `OPENRAPPTER_ERRAND="<words>"` gives it one errand to do on its own, the way a person would.
     if let Some(w) = std::env::var("OPENRAPPTER_ERRAND").ok().filter(|s| !s.is_empty()) { let j = openrappter::jobs::JobBox::new(&root).add(&w, None); println!("errand queued: {}", j.id); }
     let mind = Arc::new(minds);
-    let creature = Driver::start(mind.clone(), needs, root.join("chats"), Arc::new(|| {}));
+    let creature = Driver::start_with_hands(mind.clone(), needs, root.join("chats"), Arc::new(|| {}), Arc::new(openrappter::driver::DeviceHands));
+    // The first win: once its mind is ready, one card shows what it can be fed (feed.rs).
+    if own { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
 
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);   // no Dock icon: it lives in the menu bar

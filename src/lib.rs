@@ -35,6 +35,7 @@ pub mod narrate;
 pub mod watch;
 pub mod voice;
 pub mod settings;
+pub mod cli_link;
 pub mod name;
 pub mod factbook;
 pub mod notebook;

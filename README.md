@@ -69,6 +69,12 @@ first real result. Say "feed me" to see it again.
 - `openrappter --skills` lists every ability once: ready, on a shelf (brought down when an ask needs it), or from a
   skill. The full reference for AI agents is [skills.md](skills.md).
 
+## Other products, through controllers
+
+OpenRappter takes in other products (first: [herdr](https://herdr.dev), to run and steer every coding AI) without
+changing itself. Each product is operated by one Brainstem controller in `~/.openrappter/controllers/<name>/`;
+remove that folder and the product is disconnected. The rule and how it works: [CONTROLLERS.md](CONTROLLERS.md).
+
 ## When something is wrong
 
 Say "something's wrong" (or run `openrappter --report`). It writes a report with nothing private in it (no words

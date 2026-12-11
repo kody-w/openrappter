@@ -96,6 +96,17 @@ for _ in $(seq 1 60); do grep -q '"typed in the card' "$OUT/chat.log" && break; 
 kill $APP 2>/dev/null; wait $APP 2>/dev/null
 if grep -q '^typed: typed in the card' "$OUT/9.log" && grep -q '"typed in the card' "$OUT/chat.log"; then echo "ok: an ask typed in the HTML box went through /chat"; else echo "NO: the typed ask did not go through"; fi
 
+echo "== 10. memory: what the card costs while open, and nothing once it has been away"
+"$BIN" --show tests/fixtures/rapp-html/in-place/plain.html > /dev/null
+OPENRAPPTER_RELEASE_AFTER=3 OPENRAPPTER_PAGE_PRESS="Done" "$BIN" > "$OUT/10.log" 2>&1 & APP=$!
+for _ in $(seq 1 40); do grep -q '^page: web content [0-9]' "$OUT/10.log" && break; sleep 0.25; done
+WPID=$(grep -o '^page: web content [0-9]*' "$OUT/10.log" | head -1 | awk '{print $4}')
+RSS=$(ps -o rss= -p "$WPID" 2>/dev/null | tr -d ' ')
+for _ in $(seq 1 40); do grep -q 'web view let go' "$OUT/10.log" && break; sleep 0.5; done
+sleep 3; kill $APP 2>/dev/null; wait $APP 2>/dev/null
+echo "web content $WPID used $((${RSS:-0} / 1024)) MB while the card was open"
+if grep -q 'web view let go' "$OUT/10.log" && ! ps -p "$WPID" > /dev/null 2>&1; then echo "ok: let go once the card was away, and its web content process ended"; else echo "NO: the web content stayed"; fi
+
 # The owner's keyboard and pointer are never taken: the card is never the focused window in any run here.
 if grep -h 'panel shown:' "$OUT"/*.log | grep -q 'key: true'; then echo "NO: a run took the keyboard"; else echo "ok: no run took the keyboard or pointer ($(grep -h 'panel shown:' "$OUT"/*.log | wc -l | tr -d ' ') looks)"; fi
 echo "done: $OUT"

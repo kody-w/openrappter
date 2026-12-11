@@ -82,7 +82,7 @@ struct App {
 }
 /// What the page view holds: which page and shell are loaded, how tall it is, and whether its web content died.
 #[derive(Default)]
-struct PageState { field: bool, told: String, key: String, sha: String, height: f64, look: Option<(String, serde_json::Value)>, crashed: bool, hc: Option<Retained<objc2_app_kit::NSLayoutConstraint>> }
+struct PageState { hidden_since: Option<Instant>, field: bool, told: String, key: String, sha: String, height: f64, look: Option<(String, serde_json::Value)>, crashed: bool, hc: Option<Retained<objc2_app_kit::NSLayoutConstraint>> }
 /// Answers for a page's questions, made off the main thread and handed to the shell on the next tick.
 static PAGE_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static PAGE_ASKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -302,8 +302,36 @@ fn page_show(a: &mut App, sha: &str, asked: &str, answer: &str) -> Option<Retain
 
 fn page_js(a: &App, js: &str) { if let Some(w) = &a.page_web { unsafe { w.evaluateJavaScript_completionHandler(&NSString::from_str(js), None) } } }
 
+/// The card's web content, let go after the card has been hidden this long (OPENRAPPTER_RELEASE_AFTER seconds for
+/// proofs): nothing of WebKit stays in memory while the card is away. The next card makes it again.
+fn release_after() -> Duration { Duration::from_secs(std::env::var("OPENRAPPTER_RELEASE_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(90)) }
+
+/// The web content process behind the card's web view, for proofs (WebKit's own number for it).
+fn web_pid(w: &objc2_web_kit::WKWebView) -> i32 { unsafe { msg_send![w, _webProcessIdentifier] } }
+
+fn release_web(a: &mut App) {
+    let Some(w) = a.page_web.take() else { return };
+    let pid = web_pid(&w);
+    w.removeFromSuperview();
+    unsafe { w.configuration().userContentController().removeScriptMessageHandlerForName(&NSString::from_str("rappter")); }
+    a.page_bridge = None;
+    a.page = PageState { crashed: a.page.crashed, ..Default::default() };
+    // The hidden card holds the old views: give it an empty one so nothing keeps the web view alive.
+    a.panel.setContentView(Some(&NSView::new(mtm()))); a.shown.clear();
+    if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page: web view let go (web content {pid})"); }
+}
+
 /// Every tick: hand finished answers to the shell, and open the card for a page the person asked to see.
 fn page_tick(a: &mut App) {
+    if a.panel.isVisible() { a.page.hidden_since = None; }
+    else if a.page_web.is_some() {
+        let since = *a.page.hidden_since.get_or_insert_with(Instant::now);
+        if since.elapsed() > release_after() { release_web(a); }
+    }
+    if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() {
+        static TOLD: std::sync::Mutex<i32> = std::sync::Mutex::new(0);
+        if let Some(w) = &a.page_web { let pid = web_pid(w); let mut t = TOLD.lock().unwrap(); if pid > 0 && *t != pid { *t = pid; println!("page: web content {pid}"); } }
+    }
     // Proof only: `OPENRAPPTER_PAGE_DISMISS=1` closes each card that showed by itself, 1.5 s after it shows, without a
     // look (the same close a click elsewhere does), and says what waits once cards are quiet.
     if std::env::var("OPENRAPPTER_PAGE_DISMISS").is_ok() {

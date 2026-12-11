@@ -19,6 +19,8 @@ The whole card is one HTML document in one web view: the box you type in, what y
 cards that need you (their options and the line you can type to steer them), and the menu's cards (Your helpers,
 Tidy, Record). Buttons, boxes and fields are real controls: Tab moves between them, Return sends, Escape closes, and
 VoiceOver reads them. If the web view ever stops, the same card is drawn natively instead, so it is never missing.
+The web view costs about 30 MB while the card is open; 90 seconds after the card goes away it is let go, and its web
+content process ends, so nothing of it stays in memory.
 
 ## Where a page comes from
 

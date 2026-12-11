@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The card is HTML: the box, the answer, its page, cards that need you and the menu's cards are one HTML card (real buttons and fields: Tab, Return, Escape, VoiceOver). If its web view ever stops, the native card stands in.
 - Pages in the card: the rappter can show you a page under its words, like a timer, a chart, a table, a form or a small game. It is one HTML file that runs with no internet. Open Earlier asks and the page is there again. See docs/pages.md.
 - Add to my abilities: a checked rapp-html/1 file that carries an agent or a skill can be added from the card, on your press, bound to exactly the bytes checked.
 - A page keeps its own files in a folder of its own, within set limits.

@@ -192,14 +192,33 @@ media-src data: blob:{web}; font-src data:{web}; connect-src{conn}; frame-src 'n
         conn = if ok.is_empty() { " 'none'".to_string() } else { format!("{web}{sockets}") })
 }
 
-/// The shell with what it shows: the checked page (or parts), the answer, and whether its sites are allowed.
-pub fn shell(look: &Value, asked: &str, answer: &str, allowed: bool) -> String {
-    let sites: Vec<String> = if allowed { look["network"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default() } else { vec![] };
-    let data = json!({"look": look, "asked": asked, "answer": answer, "allowed": allowed, "csp": csp(&sites)});
+/// The page part of a card: the checked page (or parts), the answer it came with, and whether its sites are allowed.
+pub fn page_part(look: &Value, asked: &str, answer: &str, allowed: bool) -> Value {
+    json!({"kind": "page", "look": look, "asked": asked, "answer": answer, "allowed": allowed})
+}
+
+/// The sites a card's page may reach: an application's declared sites, once the person allowed them; else none.
+fn card_sites(parts: &[Value]) -> Vec<String> {
+    parts.iter().find(|p| p["kind"] == "page" && p["allowed"] == json!(true))
+        .and_then(|p| p["look"]["network"].as_array())
+        .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// The whole card as one HTML document: its parts in order (labels, buttons, boxes, fields, a page), under one
+/// content policy. `focus`: the person opened it, so its typing field may take the keyboard.
+pub fn card(parts: &[Value], focus: bool) -> String {
+    let sites = card_sites(parts);
+    let data = json!({"parts": parts, "focus": focus, "csp": csp(&sites)});
     // Inside a script element: `<` never appears raw, so no text in the data can end the element.
     let text = data.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026");
     SHELL.replace("__CSP__", &csp(&sites)).replace("/*__DATA__*/{}", &text)
 }
+
+/// The shell with one page in it (a card that is only that page).
+pub fn shell(look: &Value, asked: &str, answer: &str, allowed: bool) -> String { card(&[page_part(look, asked, answer, allowed)], false) }
+
+/// What makes two cards the same drawing (focus aside), so an unchanged card is never reloaded.
+pub fn card_key(parts: &[Value]) -> String { crate::premium::sha256_hex(Value::from(parts.to_vec()).to_string().as_bytes()) }
 
 /// One message from the shell. Anything else is ignored.
 #[derive(Debug, PartialEq)]
@@ -224,6 +243,14 @@ pub enum Msg {
     Add,
     /// A script error in the shell or the page.
     Error(String),
+    /// The person pressed a button (or ticked a box) on the card: the same tag the native card uses.
+    Press(isize),
+    /// The person pressed Return in a field on the card: its tag and words.
+    Type { tag: isize, text: String },
+    /// What is typed so far, kept so a redraw never loses it.
+    Draft(String),
+    /// Escape: close the card, as the native card does.
+    Close,
 }
 
 /// Read one message from the shell. Sizes are bounded; words are capped so a page cannot flood the mind.
@@ -248,6 +275,10 @@ pub fn parse(raw: &str) -> Option<Msg> {
             Some(Msg::Workspace { id: s("id", 64)?, op, msg })
         }
         "error" => Some(Msg::Error(s("message", 300).unwrap_or_default())),
+        "press" => v["tag"].as_i64().filter(|t| (0..100_000).contains(t)).map(|t| Msg::Press(t as isize)),
+        "type" => Some(Msg::Type { tag: v["tag"].as_i64().filter(|t| (0..100_000).contains(t))? as isize, text: s("text", 4000)? }),
+        "draft" => Some(Msg::Draft(s("text", 4000).unwrap_or_default())),
+        "close" => Some(Msg::Close),
         _ => None,
     }
 }
@@ -448,6 +479,16 @@ mod tests {
     }
 
     #[test]
+    fn a_card_allows_sites_only_for_its_allowed_application_and_reloads_only_when_it_changed() {
+        let page = |allowed| page_part(&json!({"form": "app", "network": ["api.example.org"]}), "q", "a", allowed);
+        assert!(card(&[json!({"kind": "label", "text": "hi"}), page(false)], false).contains("connect-src 'none'"));
+        assert!(card(&[page(true)], true).contains("connect-src https://api.example.org"));
+        let one = vec![json!({"kind": "button", "text": "Done", "tag": 55})];
+        assert_eq!(card_key(&one), card_key(&one.clone()));
+        assert_ne!(card_key(&one), card_key(&[json!({"kind": "button", "text": "Done", "tag": 56})]));
+    }
+
+    #[test]
     fn the_shell_carries_its_data_so_no_text_can_end_the_script() {
         let s = shell(&json!({"form": "plain", "page_b64": ""}), "q", "</script><script>alert(1)</script>", false);
         assert!(!s.contains("</script><script>alert(1)"));
@@ -462,6 +503,10 @@ mod tests {
         assert_eq!(parse(r#"{"t":"install","files":["x"]}"#), None);
         assert_eq!(parse(r#"{"t":"add","files":["evil"]}"#), Some(Msg::Add), "the add names nothing: the app adds the bytes it checked");
         assert_eq!(parse("not json"), None);
+        assert_eq!(parse(r#"{"t":"press","tag":55}"#), Some(Msg::Press(55)));
+        assert_eq!(parse(r#"{"t":"press","tag":-1}"#), None);
+        assert_eq!(parse(r#"{"t":"type","tag":51,"text":"hi"}"#), Some(Msg::Type { tag: 51, text: "hi".into() }));
+        assert_eq!(parse(r#"{"t":"close"}"#), Some(Msg::Close));
         assert_eq!(tool_words("Weather", &json!({"city": "Paris"})), Some(r#"Use the Weather tool with {"city":"Paris"}"#.into()));
         assert_eq!(tool_words("x; rm -rf", &json!({})), None);
     }

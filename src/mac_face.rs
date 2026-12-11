@@ -77,10 +77,12 @@ struct App {
     mind: Arc<Brainstems>,
     /// The card on screen showed by itself (the person did not open it), and quiet cards (quiet.rs).
     unasked: bool, quiet: openrappter::quiet::Quiet,
+    /// What is typed in the HTML card's box so far, so a redraw never loses it.
+    draft: String,
 }
 /// What the page view holds: which page and shell are loaded, how tall it is, and whether its web content died.
 #[derive(Default)]
-struct PageState { key: String, sha: String, height: f64, look: Option<(String, serde_json::Value)>, crashed: bool, hc: Option<Retained<objc2_app_kit::NSLayoutConstraint>> }
+struct PageState { field: bool, told: String, key: String, sha: String, height: f64, look: Option<(String, serde_json::Value)>, crashed: bool, hc: Option<Retained<objc2_app_kit::NSLayoutConstraint>> }
 /// Answers for a page's questions, made off the main thread and handed to the shell on the next tick.
 static PAGE_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static PAGE_ASKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -111,7 +113,10 @@ define_class!(
 
     impl Face {
         #[unsafe(method(tick:))]
-        fn tick(&self, _t: &AnyObject) { send_waiting(); look_for_left_running(); paid_recheck(); with_app(|a| { page_tick(a); check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
+        fn tick(&self, _t: &AnyObject) {
+            let later: Vec<isize> = DEFERRED.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
+            for tag in later { if tag == EXPORT { export_record(); } else if tag == OPEN_GITHUB { with_app(open_github); } }
+            send_waiting(); look_for_left_running(); paid_recheck(); with_app(|a| { page_tick(a); check_perms(a); find_card_proof(a); refresh(a, false); if a.panel.isVisible() { place(a); } tell_ids(a); prove(a); }); }
         #[unsafe(method(iconClicked:))]
         fn icon_clicked(&self, _s: &AnyObject) {
             let app = NSApplication::sharedApplication(mtm());
@@ -161,7 +166,7 @@ define_class!(
             // The save panel waits for the person, so it runs outside the app's borrow.
             if tag == EXPORT { export_record(); return; }
             if tag == OPEN_GITHUB { with_app(open_github); return; }
-            with_app(|a| if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) });
+            with_app(|a| { engaged(a); press(a, tag) });
         }
     }
 
@@ -323,6 +328,16 @@ fn page_tick(a: &mut App) {
             a.ais = None; a.asked = q.clone(); a.open = true; a.creature.send(CreatureEvent::Submit(TalkMode::Ask, q)); refresh(a, false);
         }
     }
+    // Proof only: `OPENRAPPTER_CARD_TYPE="<words>"` types into the card's field and presses Return there, once the
+    // card has drawn, with no keyboard taken (the words go in by script, as a person's typing would arrive).
+    if let (Ok(words), true) = (std::env::var("OPENRAPPTER_CARD_TYPE"), a.page.height != 160.0 && !a.page.key.is_empty() && a.panel.isVisible()
+        && a.page.field) {
+        static TYPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !TYPED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            println!("card: typing {words}");
+            page_js(a, &format!("(function(){{var f=document.querySelector('input.field:not([disabled])');if(f){{f.value={};f.dispatchEvent(new KeyboardEvent('keydown',{{key:'Enter',bubbles:true}}));}}}})()", serde_json::json!(words)));
+        }
+    }
     // Proof only: `OPENRAPPTER_PAGE_PRESS="<button>"` presses that button in the shell once the page has drawn, the
     // way a person's click would (pressed again after a reload, e.g. after Allow, when the button is there again).
     if let (Ok(label), true) = (std::env::var("OPENRAPPTER_PAGE_PRESS"), a.page.height != 160.0 && !a.page.key.is_empty()) {
@@ -441,6 +456,17 @@ fn page_msg(a: &mut App, raw: &str) {
             if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page: workspace {op} -> {r}"); }
             page_js(a, &openrappter::ui_page::workspace_script(&id, &r));
         }
+        Msg::Press(tag) => {
+            engaged(a);
+            if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("card: pressed {tag}"); }
+            if tag == EXPORT || tag == OPEN_GITHUB { if let Ok(mut l) = DEFERRED.lock() { l.push(tag); } } else { press(a, tag); }
+        }
+        Msg::Type { tag, text } => {
+            engaged(a);
+            if tag == ASK { println!("typed: {text}"); submit_text(a, text); } else if tag == STEER { send_steer(a, &text); }
+        }
+        Msg::Draft(t) => a.draft = t,
+        Msg::Close => close(a),
         Msg::Error(m) => { super::log_line(&format!("a page's shell said: {m}")); }
     }
 }
@@ -539,13 +565,51 @@ fn button(a: &App, title: &str, tag: isize, first: bool) -> Retained<NSView> {
 
 /// Draw what the creature wants seen: a card that needs an answer, or (after a click on the icon) the box with the
 /// creature's line or answer under it. Called on a short timer, like the Windows face.
+/// A label, on the native card and as a part of the HTML one.
+fn put_label(parts: &mut Vec<Retained<NSView>>, spec: &mut Vec<serde_json::Value>, text: &str, size: f64, bold: bool, lines: isize) {
+    parts.push(label(text, size, bold, lines));
+    spec.push(serde_json::json!({"kind": "label", "text": text, "size": size, "bold": bold, "lines": lines}));
+}
+/// A button, on the native card and as a part of the HTML one (the same tag either way).
+fn put_button(a: &App, parts: &mut Vec<Retained<NSView>>, spec: &mut Vec<serde_json::Value>, title: &str, tag: isize, first: bool) {
+    parts.push(button(a, title, tag, first));
+    spec.push(serde_json::json!({"kind": "button", "text": title, "tag": tag, "primary": first}));
+}
+/// The card is HTML, unless its web view stopped (then the native card, as before) or a run asks for the native one.
+fn card_html(a: &App) -> bool { !a.page.crashed && std::env::var("OPENRAPPTER_NATIVE_CARD").is_err() }
+
+/// A page as a part of the card: checked by the pinned reader first (its verdict kept beside it).
+fn page_spec(a: &mut App, sha: &str, asked: &str, answer: &str) -> serde_json::Value {
+    let home = creature_home();
+    let look = match &a.page.look { Some((s, v)) if s == sha => v.clone(), _ => { let v = openrappter::ui_page::look(&home, sha); a.page.look = Some((sha.to_string(), v.clone())); v } };
+    let net: Vec<String> = look["network"].as_array().map(|n| n.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
+    let peers = look["peers"].as_bool().unwrap_or(false);
+    let allowed = look["form"] == "app" && (!net.is_empty() || peers) && openrappter::ui_page::granted(&home, look["page_hash"].as_str().unwrap_or(""), &net, peers);
+    if a.page.told != format!("{sha}/{allowed}") && std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { a.page.told = format!("{sha}/{allowed}"); println!("page: showing {sha} as {} (allowed: {allowed}){}", look["form"].as_str().unwrap_or("?"), look["why"].as_str().map(|w| format!(", why: {w}")).unwrap_or_default()); }
+    a.page.sha = sha.to_string();
+    openrappter::ui_page::page_part(&look, asked, answer, allowed)
+}
+
+/// The whole card in its web view: loaded only when it changed; the typing field gets the keyboard only on `focus`.
+fn card_show(a: &mut App, spec: &[serde_json::Value], focus: bool) -> Retained<NSView> {
+    let web = page_web(a);
+    let key = openrappter::ui_page::card_key(spec);
+    if a.page.key != key {
+        a.page.key = key;
+        a.page.field = spec.iter().any(|p| p["kind"] == "input" && p["enabled"] != serde_json::json!(false));
+        if !spec.iter().any(|p| p["kind"] == "page") { a.page.sha.clear(); }
+        unsafe { let _ = web.loadHTMLString_baseURL(&NSString::from_str(&openrappter::ui_page::card(spec, focus)), None); }
+    } else if focus { page_js(a, "window.rappter && window.rappter.focusInput && window.rappter.focusInput();"); }
+    unsafe { Retained::cast_unchecked(web) }
+}
+
 fn refresh(a: &mut App, focus: bool) {
     set_icon(a);
     let v = a.creature.view();
     let ais_now: Option<Option<Sheet>> = a.ais.as_ref().map(|s| s.lock().map(|g| g.clone()).unwrap_or(None));
     let key = format!("{:?}|{}|{:?}|{:?}|{}|{}|{}|{:?}", ais_now.as_ref().map(|o| o.as_ref().map(Sheet::key)), a.details, a.perm, v.need.as_ref().map(|n| &n.id), v.line, a.open, v.accepts_input, v.posture);
     if key == a.shown && !focus { return; }
-    let keep = a.input.as_ref().map(|t| t.stringValue().to_string()).unwrap_or_default();
+    let keep = a.input.as_ref().map(|t| t.stringValue().to_string()).unwrap_or_else(|| a.draft.clone());
     a.shown = key; a.input = None; a.steer_field = None;
     // A suggestion never pops open by itself: it is there when the person opens the box.
     if a.perm.is_none() && v.need.as_ref().map(|n| n.is_quiet()).unwrap_or(true) && !a.open { a.panel.orderOut(None); return; }
@@ -553,70 +617,78 @@ fn refresh(a: &mut App, focus: bool) {
     if a.quiet.quiet && !a.open { a.panel.orderOut(None); return; }
     if !a.open && !a.panel.isVisible() { a.unasked = true; }
     let mut parts: Vec<Retained<NSView>> = vec![];
+    // The same card as parts the shell draws (ui/shell.html): the card is HTML unless its web view stopped.
+    let mut spec: Vec<serde_json::Value> = vec![];
+    let mut embeds: Vec<Retained<NSView>> = vec![];
+    let html = card_html(a);
     if let (Some(list), None, None) = (&ais_now, a.perm, &v.need) {
         // Your AIs: one line per kind, the where behind Details. Tidy: what could be switched off, and why.
         match list {
-            None => parts.push(label("Looking at this computer\u{2026}", 15.0, true, 2)),
+            None => put_label(&mut parts, &mut spec, "Looking at this computer\u{2026}", 15.0, true, 2),
             Some(Sheet::Ais(found, plugs)) => {
-                parts.push(label(&openrappter::find::headline(found.len()), 15.0, true, 2));
-                for l in openrappter::find::summary(found, plugs) { parts.push(label(&l, 13.0, false, 2)); }
-                for l in DOING.lock().map(|l| l.clone()).unwrap_or_default() { parts.push(label(&l, 13.0, false, 2)); }
+                put_label(&mut parts, &mut spec, &openrappter::find::headline(found.len()), 15.0, true, 2);
+                for l in openrappter::find::summary(found, plugs) { put_label(&mut parts, &mut spec, &l, 13.0, false, 2); }
+                for l in DOING.lock().map(|l| l.clone()).unwrap_or_default() { put_label(&mut parts, &mut spec, &l, 13.0, false, 2); }
                 let accounts = ACCOUNTS.lock().map(|l| l.clone()).unwrap_or_default();
-                if let Some(l) = accounts.first() { parts.push(label(l, 13.0, false, 2)); }
-                if a.details { for l in accounts.iter().skip(1) { parts.push(label(l, 11.0, false, 2)); } }
-                if a.details { for f in found { parts.push(label(&openrappter::find::line(f), 11.0, false, 3)); } }
-                parts.push(button(a, "Done", DONE, true));
-                parts.push(button(a, if a.details { "Hide details" } else { "Details" }, DETAILS, false));
+                if let Some(l) = accounts.first() { put_label(&mut parts, &mut spec, l, 13.0, false, 2); }
+                if a.details { for l in accounts.iter().skip(1) { put_label(&mut parts, &mut spec, l, 11.0, false, 2); } }
+                if a.details { for f in found { put_label(&mut parts, &mut spec, &openrappter::find::line(f), 11.0, false, 3); } }
+                put_button(a, &mut parts, &mut spec, "Done", DONE, true);
+                put_button(a, &mut parts, &mut spec, if a.details { "Hide details" } else { "Details" }, DETAILS, false);
             }
             Some(Sheet::Tidy(items)) => {
-                parts.push(label(&openrappter::tidy::headline(items.len()), 15.0, true, 2));
+                put_label(&mut parts, &mut spec, &openrappter::tidy::headline(items.len()), 15.0, true, 2);
                 // One checkbox per thing, named in plain words; only temporary-folder leftovers start ticked.
                 for (n, i) in items.iter().enumerate() {
                     let c = unsafe { NSButton::checkboxWithTitle_target_action(&NSString::from_str(&i.what), Some(&a.face), Some(sel!(pressed:)), mtm()) };
                     c.setTag(TICK + n as isize);
                     c.setState(if i.ticked { 1 } else { 0 });
                     parts.push(view_of(c));
-                    parts.push(label(&i.why, 11.0, false, 3));
+                    spec.push(serde_json::json!({"kind": "check", "text": i.what, "tag": TICK + n as isize, "on": i.ticked}));
+                    put_label(&mut parts, &mut spec, &i.why, 11.0, false, 3);
                 }
-                if items.is_empty() { parts.push(button(a, "Done", DONE, true)); }
+                if items.is_empty() { put_button(a, &mut parts, &mut spec, "Done", DONE, true); }
                 else {
                     let n = items.iter().filter(|i| i.ticked).count();
                     let t = match n { 0 => "Tick what to switch off".to_string(), 1 => "Switch off the ticked one".into(), n => format!("Switch off the {n} ticked") };
-                    parts.push(button(a, &t, SWITCH_OFF, true)); parts.push(button(a, "Not now", DONE, false));
+                    put_button(a, &mut parts, &mut spec, &t, SWITCH_OFF, true); put_button(a, &mut parts, &mut spec, "Not now", DONE, false);
                 }
             }
             Some(Sheet::Record(text)) => {
-                parts.push(label("The Record: the last 24 hours", 15.0, true, 2));
-                parts.push(label(text, 11.0, false, 30));
-                parts.push(button(a, "Done", DONE, true));
-                parts.push(button(a, "Export\u{2026}", EXPORT, false));
+                put_label(&mut parts, &mut spec, "The Record: the last 24 hours", 15.0, true, 2);
+                put_label(&mut parts, &mut spec, text, 11.0, false, 30);
+                put_button(a, &mut parts, &mut spec, "Done", DONE, true);
+                put_button(a, &mut parts, &mut spec, "Export\u{2026}", EXPORT, false);
             }
             Some(Sheet::Unlock(title, line, url)) => {
-                parts.push(label(title, 15.0, true, 2));
-                if !line.is_empty() { parts.push(label(line, 13.0, false, 4)); }
-                if url.is_some() { parts.push(button(a, "Open GitHub", OPEN_GITHUB, true)); parts.push(button(a, "Not now", DONE, false)); }
-                else { parts.push(button(a, "Done", DONE, true)); }
+                put_label(&mut parts, &mut spec, title, 15.0, true, 2);
+                if !line.is_empty() { put_label(&mut parts, &mut spec, line, 13.0, false, 4); }
+                if url.is_some() { put_button(a, &mut parts, &mut spec, "Open GitHub", OPEN_GITHUB, true); put_button(a, &mut parts, &mut spec, "Not now", DONE, false); }
+                else { put_button(a, &mut parts, &mut spec, "Done", DONE, true); }
             }
             Some(Sheet::Past(pv)) => {
                 // Past asks are drawn by the frame: the history page (ui/history.html, or the person's own copy) and
                 // its data from past.rs. Done stays a real button so the card always closes, whatever the page does.
                 let d = openrappter::past::data(&pv.turns, pv.page, pv.tests, pv.open, &pv.today);
-                parts.push(frame_show(a, "history", d));
+                { let fv = frame_show(a, "history", d); embeds.push(fv.clone()); parts.push(fv); }
                 // The opened ask's page, when one came with it.
                 if let Some(t) = pv.open.and_then(|i| pv.turns.get(i)) {
-                    if let Some(sha) = openrappter::ui_page::for_answer(&creature_home(), &t.said) { if let Some(p) = page_show(a, &sha, &t.asked, &t.said) { parts.push(p); } }
+                    if let Some(sha) = openrappter::ui_page::for_answer(&creature_home(), &t.said) {
+                        if html { spec.push(page_spec(a, &sha, &t.asked, &t.said)); } else if let Some(p) = page_show(a, &sha, &t.asked, &t.said) { parts.push(p); }
+                    }
                 }
-                parts.push(button(a, "Done", DONE, false));
+                put_button(a, &mut parts, &mut spec, "Done", DONE, false);
             }
             Some(Sheet::Page(sha, title)) => {
-                parts.push(label(title, 15.0, true, 2));
-                match page_show(a, sha, "", "") { Some(p) => parts.push(p), None => parts.push(label("This page could not be shown here.", 13.0, false, 2)) }
-                parts.push(button(a, "Done", DONE, true));
+                put_label(&mut parts, &mut spec, title, 15.0, true, 2);
+                if html { spec.push(page_spec(a, sha, "", "")); }
+                else { match page_show(a, sha, "", "") { Some(p) => parts.push(p), None => put_label(&mut parts, &mut spec, "This page could not be shown here.", 13.0, false, 2) } }
+                put_button(a, &mut parts, &mut spec, "Done", DONE, true);
             }
             Some(Sheet::Tidied(items, said)) => {
-                parts.push(label(&said, 15.0, true, 3));
-                parts.push(button(a, "Done", DONE, true));
-                if !items.is_empty() { parts.push(button(a, "Undo", UNDO, false)); }
+                put_label(&mut parts, &mut spec, &said, 15.0, true, 3);
+                put_button(a, &mut parts, &mut spec, "Done", DONE, true);
+                if !items.is_empty() { put_button(a, &mut parts, &mut spec, "Undo", UNDO, false); }
             }
         }
     } else if let Some(show) = a.perm {
@@ -624,28 +696,28 @@ fn refresh(a: &mut App, focus: bool) {
         // one card for the first thing macOS took away.
         match show {
             Show::Open => {
-                parts.push(label("Open the rappter", 17.0, true, 1));
-                parts.push(label("macOS will ask you once for three things. After that I won't ask again.", 13.0, false, 3));
-                for p in perms::ALL { parts.push(label(&format!("{}: lets me {}.{}", p.name(), p.lets_me(), if p == Perm::Microphone { " Optional; everything else works without it." } else { "" }), 13.0, false, 3)); }
-                parts.push(button(a, "Open the rappter", OPEN, true));
-                parts.push(button(a, "Later", LATER, false));
+                put_label(&mut parts, &mut spec, "Open the rappter", 17.0, true, 1);
+                put_label(&mut parts, &mut spec, "macOS will ask you once for three things. After that I won't ask again.", 13.0, false, 3);
+                for p in perms::ALL { put_label(&mut parts, &mut spec, &format!("{}: lets me {}.{}", p.name(), p.lets_me(), if p == Perm::Microphone { " Optional; everything else works without it." } else { "" }), 13.0, false, 3); }
+                put_button(a, &mut parts, &mut spec, "Open the rappter", OPEN, true);
+                put_button(a, &mut parts, &mut spec, "Later", LATER, false);
             }
             Show::Fix(p) => {
                 let (t, line) = perms::fix_words(p);
-                let w = label("Needs you", 12.0, false, 1); unsafe { let _: () = msg_send![&*w, setTextColor: &*NSColor::systemOrangeColor()]; } parts.push(w);
-                parts.push(label(&t, 15.0, true, 2));
-                parts.push(label(&line, 13.0, false, 4));
-                parts.push(button(a, "Turn it back on", FIX, true));
-                parts.push(button(a, "Later", LATER, false));
+                let w = label("Needs you", 12.0, false, 1); unsafe { let _: () = msg_send![&*w, setTextColor: &*NSColor::systemOrangeColor()]; } parts.push(w); spec.push(serde_json::json!({"kind": "label", "text": "Needs you", "size": 12, "tone": "attention"}));
+                put_label(&mut parts, &mut spec, &t, 15.0, true, 2);
+                put_label(&mut parts, &mut spec, &line, 13.0, false, 4);
+                put_button(a, &mut parts, &mut spec, "Turn it back on", FIX, true);
+                put_button(a, &mut parts, &mut spec, "Later", LATER, false);
             }
         }
     } else if let Some(n) = &v.need {
         // The words "needs you" live on the card (and in the tooltip), never in the bar. A job's receipt is not a need.
-        if look(&v, false, false) == Look::NeedsYou { let w = label("Needs you", 12.0, false, 1); unsafe { let _: () = msg_send![&*w, setTextColor: &*NSColor::systemOrangeColor()]; } parts.push(w); }
-        parts.push(label(&for_this_device(&n.title), 15.0, true, 4));
-        if let Some(ctx) = n.ctx.as_deref().filter(|c| !c.is_empty()) { parts.push(label(&for_this_device(ctx), 13.0, false, 6)); }
+        if look(&v, false, false) == Look::NeedsYou { let w = label("Needs you", 12.0, false, 1); unsafe { let _: () = msg_send![&*w, setTextColor: &*NSColor::systemOrangeColor()]; } parts.push(w); spec.push(serde_json::json!({"kind": "label", "text": "Needs you", "size": 12, "tone": "attention"})); }
+        put_label(&mut parts, &mut spec, &for_this_device(&n.title), 15.0, true, 4);
+        if let Some(ctx) = n.ctx.as_deref().filter(|c| !c.is_empty()) { put_label(&mut parts, &mut spec, &for_this_device(ctx), 13.0, false, 6); }
         let first = n.opts.iter().position(|o| o.rec == Some(true)).unwrap_or(0);
-        for (i, o) in n.opts.iter().enumerate() { parts.push(button(a, &for_this_device(&o.label), 100 + i as isize, i == first)); }
+        for (i, o) in n.opts.iter().enumerate() { put_button(a, &mut parts, &mut spec, &for_this_device(&o.label), 100 + i as isize, i == first); }
         // A card that can be steered takes one typed line too; Return sends it. It gets the keyboard only when clicked.
         if n.steer.is_some() {
             let t = NSTextField::textFieldWithString(&NSString::from_str(""), mtm());
@@ -654,6 +726,7 @@ fn refresh(a: &mut App, focus: bool) {
             t.setTag(STEER);
             parts.push(view_of(t.clone()));
             a.steer_field = Some(t);
+            spec.push(serde_json::json!({"kind": "input", "tag": STEER, "placeholder": "Or say what to do instead", "size": 13, "clears": true}));
         }
     } else {
         let t = NSTextField::textFieldWithString(&NSString::from_str(&keep), mtm());
@@ -665,28 +738,33 @@ fn refresh(a: &mut App, focus: bool) {
         t.setEditable(v.accepts_input);
         parts.push(view_of(t.clone()));
         a.input = Some(t);
+        spec.push(serde_json::json!({"kind": "input", "tag": ASK, "placeholder": "Ask me anything", "value": keep, "enabled": v.accepts_input, "size": 18, "clears": true, "draft": true}));
         let line = plain(&for_this_device(&v.line));
         if v.posture == Posture::Thinking || worth_showing(&line) {
             let rule = objc2_app_kit::NSBox::new(mtm()); rule.setBoxType(objc2_app_kit::NSBoxType::Separator);
             parts.push(view_of(rule));
+            spec.push(serde_json::json!({"kind": "rule"}));
         }
         if !a.asked.is_empty() && (v.posture == Posture::Thinking || worth_showing(&line)) {
             let q = NSTextField::wrappingLabelWithString(&NSString::from_str(&a.asked), mtm());
             q.setFont(Some(&NSFont::systemFontOfSize(13.0))); q.setTextColor(Some(&NSColor::secondaryLabelColor()));
             q.setPreferredMaxLayoutWidth(WIDTH); q.setMaximumNumberOfLines(2);
             parts.push(view_of(q));
+            spec.push(serde_json::json!({"kind": "label", "text": a.asked, "size": 13, "tone": "secondary", "lines": 2}));
         }
-        if v.posture == Posture::Thinking { parts.push(label("Thinking\u{2026}", 13.0, false, 1)); }
+        if v.posture == Posture::Thinking { put_label(&mut parts, &mut spec, "Thinking\u{2026}", 13.0, false, 1); }
         else if worth_showing(&line) {
-            parts.push(label(&line, 14.0, false, 10));
+            put_label(&mut parts, &mut spec, &line, 14.0, false, 10);
             // The page that came with this answer, drawn under it (ui_page.rs). The words stay: they are the answer.
             if let Some(sha) = openrappter::ui_page::for_answer(&creature_home(), &v.line) {
                 let asked = a.asked.clone();
-                if let Some(p) = page_show(a, &sha, &asked, &v.line) { parts.push(p); }
+                if html { spec.push(page_spec(a, &sha, &asked, &v.line)); } else if let Some(p) = page_show(a, &sha, &asked, &v.line) { parts.push(p); }
             }
         }
-        if v.posture != Posture::Thinking { parts.push(button(a, "Earlier asks", EARLIER, false)); }
+        if v.posture != Posture::Thinking { put_button(a, &mut parts, &mut spec, "Earlier asks", EARLIER, false); }
     }
+    // The HTML card: the shell draws every part (the past-asks view, already HTML, sits above it).
+    let parts = if html { let mut v = embeds; v.push(card_show(a, &spec, focus)); v } else { parts };
     let views = NSArray::from_retained_slice(&parts);
     let stack = NSStackView::stackViewWithViews(&views, mtm());
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -717,7 +795,8 @@ fn refresh(a: &mut App, focus: bool) {
     if focus {
         NSApplication::sharedApplication(mtm()).activate();
         a.panel.makeKeyAndOrderFront(None);
-        if let Some(t) = &a.input { a.panel.makeFirstResponder(Some(t)); }
+        if let Some(t) = a.input.as_ref().filter(|_| !html) { a.panel.makeFirstResponder(Some(t)); }
+        else if let (true, Some(w)) = (html, a.page_web.clone()) { a.panel.makeFirstResponder(Some(&w)); }
     } else {
         a.panel.orderFrontRegardless();   // seen, but the keyboard stays where the person is working
         if let (Some(t), true) = (&a.input, a.panel.isKeyWindow()) { a.panel.makeFirstResponder(Some(t)); }
@@ -1153,6 +1232,22 @@ fn engaged(a: &mut App) {
     if a.quiet.in_row > 0 { a.quiet.engaged(); a.quiet.save(&creature_home()); }
 }
 
+/// A button or box on the card, by its tag (the native card's buttons and the HTML card's both come here).
+fn press(a: &mut App, tag: isize) {
+    if tag == ASK { send_typed(a) } else if tag == STEER { steer(a) } else if tag == OPEN { open_rappter(a) } else if tag == FIX { fix_perm(a) } else if tag == LATER { perm_later(a) } else if tag == EARLIER { show_past(a) } else if tag == BACK { past_back(a) } else if tag == OLDER { past_page(a, true) } else if tag == NEWER { past_page(a, false) } else if tag == TESTS { past_tests(a) } else if (ROW..ROW + 100).contains(&tag) { past_open(a, (tag - ROW) as usize) } else if tag == AGAIN { ask_again(a) } else if tag == DONE { a.ais = None; close(a) } else if tag == DETAILS { a.details = !a.details; refresh(a, true) } else if tag == SWITCH_OFF { switch_off(a) } else if tag == UNDO { undo_tidy(a) } else if tag >= TICK { tick(a, (tag - TICK) as usize) } else { choose(a, tag - 100) }
+}
+
+/// Asked from the HTML card's box: the same as Return in the native one.
+fn submit_text(a: &mut App, text: String) {
+    let text = text.trim().to_string();
+    if text.is_empty() { return; }
+    a.asked = text.clone(); a.draft.clear();
+    a.creature.send(CreatureEvent::Submit(TalkMode::Ask, text));
+}
+
+/// Presses that wait for the person (a save panel) or open a page run outside the face's own borrow, on the tick.
+static DEFERRED: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+
 fn open_box(a: &mut App) { a.open = true; a.creature.send(CreatureEvent::ShowInput); refresh(a, true); }
 fn close(a: &mut App) {
     if std::mem::take(&mut a.unasked) {
@@ -1353,8 +1448,8 @@ fn prove(a: &mut App) {
     if let Some(q) = a.proof.ask.clone() {
         if !a.proof.sent && a.started.elapsed() > Duration::from_secs(2) && v.posture == Posture::Idle && v.need.is_none() {
             open_box(a);
-            if let Some(t) = &a.input { t.setStringValue(&NSString::from_str(&q)); }
-            send_typed(a); a.proof.sent = true; println!("typed: {q}");
+            match &a.input { Some(t) if !card_html(a) => { t.setStringValue(&NSString::from_str(&q)); send_typed(a); } _ => submit_text(a, q.clone()) }
+            a.proof.sent = true; println!("typed: {q}");
         } else if a.proof.sent && v.posture == Posture::Thinking { a.proof.saw_thinking = true; }
         else if a.proof.saw_thinking && v.posture != Posture::Thinking && a.proof.done_at.is_none() {
             println!("answered: {}", v.line.replace('\n', " "));
@@ -1366,7 +1461,7 @@ fn prove(a: &mut App) {
             let at = *a.proof.card_at.get_or_insert_with(Instant::now);
             if !a.proof.told && at.elapsed().as_secs_f64() > 0.5 { println!("card: {}", n.title); tell_where(a); a.proof.told = true; }
             if !a.proof.pressed && at.elapsed().as_secs_f64() > a.proof.hold {
-                if let (Some(w), Some(t)) = (a.proof.steer.clone(), a.steer_field.clone()) { t.setStringValue(&NSString::from_str(&w)); steer(a); a.proof.pressed = true; }
+                if let (Some(w), true) = (a.proof.steer.clone(), n.steer.is_some()) { send_steer(a, &w); a.proof.pressed = true; }
                 else if let Some(i) = n.opts.iter().position(|o| o.label == p) { choose(a, i as isize); a.proof.pressed = true; }
             }
         } else if a.proof.pressed && a.proof.done_at.is_none() { println!("card answered and gone"); a.proof.done_at = Some(Instant::now()); }
@@ -1470,7 +1565,7 @@ pub fn run() {
     let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
     let proof = Proof { ask: env("OPENRAPPTER_TYPE"), press: env("OPENRAPPTER_PRESS"), steer: env("OPENRAPPTER_STEER"), exit: env("OPENRAPPTER_DEMO_EXIT").is_some(), hold: env("OPENRAPPTER_DEMO_HOLD").and_then(|s| s.parse().ok()).unwrap_or(2.0), ..Default::default() };
     let timer_target = face.clone();
-    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, web: None, frame: Default::default(), page_web: None, page_bridge: None, page: Default::default(), mind, unasked: false, quiet: openrappter::quiet::Quiet::load(&root) }));
+    APP.with(|c| *c.borrow_mut() = Some(App { creature, open: false, shown: String::new(), item, dino, _perch: perch, root: root.clone(), perm: None, perms_fake: env("OPENRAPPTER_PERMS_FAKE").map(|s| Granted::parse(&s)), perms_at: None, perms_later: vec![], ids_told: String::new(), panel, input: None, steer_field: None, shown_title: String::new(), proud_since: None, idle_since: Instant::now(), pokes: 0, poked_at: None, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7), face, started: Instant::now(), proof, asked: String::new(), shot: Default::default(), ais: None, details: false, web: None, frame: Default::default(), page_web: None, page_bridge: None, page: Default::default(), mind, unasked: false, quiet: openrappter::quiet::Quiet::load(&root), draft: String::new() }));
     click_elsewhere_closes();
     unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.25, &timer_target, sel!(tick:), None, true); }
     app.run();

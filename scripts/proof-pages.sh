@@ -13,16 +13,16 @@ BIN=${BIN:-target/release/openrappter}   # release: debug builds stop on a type 
 OUT=${OUT:-/tmp/openrappter-pages-proof}
 PORT=${PORT:-18911}
 rm -rf "$OUT"; mkdir -p "$OUT/home"
-export HOME="$OUT/home" OPENRAPPTER_MIND="http://127.0.0.1:$PORT" OPENRAPPTER_PERMS_FAKE="mic,screen,ax" OPENRAPPTER_PAGE_PROOF=1 OPENRAPPTER_CHECK=1 OPENRAPPTER_KEEP_CARD=1   # a click elsewhere meanwhile (someone working) never closes a card here
+export HOME="$OUT/home" OPENRAPPTER_MIND="http://127.0.0.1:$PORT" OPENRAPPTER_PERMS_FAKE="mic,screen,ax" OPENRAPPTER_PAGE_PROOF=1 OPENRAPPTER_CHECK=1 OPENRAPPTER_KEEP_CARD=1 OPENRAPPTER_WINDOW_IDS=1   # a click elsewhere meanwhile (someone working) never closes a card here
 python3 scripts/proof_pages_mind.py "$PORT" "$OUT/report.json" & MIND=$!
 trap 'kill $MIND 2>/dev/null' EXIT
 sleep 1
 
-shot() {   # $1 log, $2 picture: the last "panel at" the run printed, only while the card says it is showing
-  local r; r=$(grep '^panel at' "$1" | tail -1 | sed 's/panel at //')
-  # Never a picture of whatever else is on the screen: no card showing, no picture.
-  grep 'panel shown:' "$1" | tail -1 | grep -q 'panel shown: true' || { echo "no picture: the card was not showing"; return; }
-  [ -n "$r" ] && screencapture -x -R"$r" "$2" && echo "picture: $2"
+shot() {   # $1 log, $2 picture: only OpenRappter's own card window, by its window number (screencapture -l).
+  # Never a rectangle of the screen: whatever else is on the screen (other apps, a private window) is never taken.
+  local id; id=$(grep '^windows:' "$1" | tail -1 | sed -n 's/.* panel=\([0-9]*\) shown=true.*/\1/p')
+  [ -n "$id" ] && [ "$id" != 0 ] || { echo "no picture: the card was not showing"; return; }
+  screencapture -x -o -l"$id" "$2" && echo "picture: $2"
 }
 
 # First run in a new home: marked as opened (perms.rs mark_opened), so no run here needs a press or the keyboard.
@@ -73,6 +73,29 @@ OPENRAPPTER_PAGE_PRESS="Allow these sites" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OU
 for _ in $(seq 1 40); do grep -q 'allowed: true' "$OUT/6.log" && break; sleep 0.5; done
 kill $APP 2>/dev/null; wait $APP 2>/dev/null
 if grep -q 'as app (allowed: true)' "$OUT/6.log"; then echo "ok: allowed, and shown again with exactly those sites"; else echo "NO: not allowed"; fi
+echo "== 7. a card that needs an answer: its option, pressed in the HTML card"
+mkdir -p "$HOME/.openrappter/needs"
+printf '{"id":"proof-choice","title":"Keep the old notes?","ctx":"A card drawn by the HTML card.","opts":[{"label":"Keep them","rec":true,"action":"keep"},{"label":"Let them go","action":"go"}],"steer":"steer"}' > "$HOME/.openrappter/needs/proof-choice.json"
+OPENRAPPTER_PAGE_PRESS="Let them go" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OUT/7.log" 2>&1 & APP=$!
+for _ in $(seq 1 40); do [ -f "$HOME/.openrappter/needs/proof-choice.answer.json" ] && break; sleep 0.5; done
+kill $APP 2>/dev/null; wait $APP 2>/dev/null
+if grep -q '"label":"Let them go"' "$HOME/.openrappter/needs/proof-choice.answer.json" 2>/dev/null; then echo "ok: the option pressed in the HTML card answered the card"; else echo "NO: the card was not answered"; fi
+
+echo "== 8. the same kind of card, steered by typing in its field"
+rm -f "$HOME/.openrappter/needs/"proof-*.json
+printf '{"id":"proof-steer","title":"Tidy the downloads folder?","opts":[{"label":"Yes","rec":true,"action":"yes"}],"steer":"steer"}' > "$HOME/.openrappter/needs/proof-steer.json"
+OPENRAPPTER_CARD_TYPE="only the installers" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OUT/8.log" 2>&1 & APP=$!
+for _ in $(seq 1 40); do [ -f "$HOME/.openrappter/needs/proof-steer.answer.json" ] && break; sleep 0.5; done
+kill $APP 2>/dev/null; wait $APP 2>/dev/null
+if grep -q '"label":"only the installers"' "$HOME/.openrappter/needs/proof-steer.answer.json" 2>/dev/null; then echo "ok: words typed in the HTML card steered it"; else echo "NO: not steered"; fi
+
+echo "== 9. an ask typed in the HTML card's box"
+rm -f "$HOME/.openrappter/needs/"proof-*.json
+OPENRAPPTER_PAGE_ASK="show me a live page" OPENRAPPTER_CARD_TYPE="typed in the card" OPENRAPPTER_DEMO_EXIT=1 "$BIN" > "$OUT/9.log" 2>&1 & APP=$!
+for _ in $(seq 1 60); do grep -q '"typed in the card' "$OUT/chat.log" && break; sleep 0.5; done
+kill $APP 2>/dev/null; wait $APP 2>/dev/null
+if grep -q '^typed: typed in the card' "$OUT/9.log" && grep -q '"typed in the card' "$OUT/chat.log"; then echo "ok: an ask typed in the HTML box went through /chat"; else echo "NO: the typed ask did not go through"; fi
+
 # The owner's keyboard and pointer are never taken: the card is never the focused window in any run here.
 if grep -h 'panel shown:' "$OUT"/*.log | grep -q 'key: true'; then echo "NO: a run took the keyboard"; else echo "ok: no run took the keyboard or pointer ($(grep -h 'panel shown:' "$OUT"/*.log | wc -l | tr -d ' ') looks)"; fi
 echo "done: $OUT"

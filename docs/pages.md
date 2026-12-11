@@ -13,6 +13,13 @@ gets a small dot, and its tooltip says how many wait. Click the creature when yo
 Doing anything in a card (a button, a click into the page) counts as a look and starts the count again. To have
 cards pop up again, right-click the creature and choose **Let cards pop up again**.
 
+## The card is HTML
+
+The whole card is one HTML document in one web view: the box you type in, what you asked, the answer, its page,
+cards that need you (their options and the line you can type to steer them), and the menu's cards (Your helpers,
+Tidy, Record). Buttons, boxes and fields are real controls: Tab moves between them, Return sends, Escape closes, and
+VoiceOver reads them. If the web view ever stops, the same card is drawn natively instead, so it is never missing.
+
 ## Where a page comes from
 
 - **An answer.** The model ends its reply with `|||UI|||` and one HTML document, or calls the `ShowPage` tool with
@@ -77,5 +84,6 @@ is dropped.
 hands, asks one tool through `/chat`, keeps a file of its own, and tries every way out (the internet, a picture, the
 shell, the top window, the app's message handler, a new window, a file name outside its folder, leaving the page). It
 then reports what happened: each way out was refused. The proof also adds a container's agent and allows an
-application's sites, each on a press in the card, and takes pictures only while the card is showing.
+application's sites, each on a press in the card; answers a card that needs you, steers one by typing, and asks by
+typing in the card's box. No run takes the keyboard or pointer, and each picture is of the card's own window only.
 `cargo test --test ui_page --test mind` checks the reader's verdicts on the spec's own example files.

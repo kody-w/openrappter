@@ -338,6 +338,9 @@ fn say() -> bool {
 fn main() {
     quiet_when_cut_short();
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    // Holds and fingerprint checks answer first and fast: other programs call them in their own hot paths.
+    if let Some(code) = openrappter::hold::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::verify::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     // Read-only measure for tidy: answered before anything else, so it never makes or touches ~/.openrappter.
     if let Some(code) = openrappter::space::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
@@ -412,6 +415,9 @@ mod mac;
 #[cfg(windows)]
 fn main() {
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::line()); return; }
+    // Holds and fingerprint checks answer first and fast: other programs call them in their own hot paths.
+    if let Some(code) = openrappter::hold::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::verify::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     // Read-only measure for tidy: answered before anything else, so it never makes or touches ~/.openrappter.
     if let Some(code) = openrappter::space::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }

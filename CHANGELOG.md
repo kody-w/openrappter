@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Holds: `openrappter --hold <thing> --who <w> --why <y> [--wait <seconds>]`, `--release <thing> --who <w> [--force --reason <r>]` and `--holds`. One small file per hold, made with an exclusive create so only one caller wins; `~/x` and `/Users/me/x` are one hold. A stale hold (a day old) is let go only with `--force` and a reason. Holds live in `~/.openrappter/holds` (or `OPENRAPPTER_HOLDS`, or the `holdsFolder` setting).
+- Fingerprints: `openrappter --verify <file> --sha256 <hex>`, and `--install <file> --to <folder> --sha256 <hex>` puts a file in place in one step only when it matches, keeping the old one as `<name>.before-<sha8>`.
 - Your chats are kept: `openrappter --keep-chats` keeps every talk you had with Copilot on this computer as a Brainstem chat file you own in `~/.openrappter/chats/kept` (open one in any Brainstem with Import). Copilot's own logs are only read; helper steps and throwaway test runs are left out; each new or longer talk is one Record line.
 - The keeper is part of OpenRappter now (`keeper/`, `docs/keeper/`), no longer a separate paid repo. It reads your kept chats directly: `PYTHONPATH=keeper python3 -m keeper freeze --n 3 --out set.json`.
 - The card is HTML: the box, the answer, its page, cards that need you and the menu's cards are one HTML card (real buttons and fields: Tab, Return, Escape, VoiceOver). If its web view ever stops, the native card stands in.

@@ -2,7 +2,7 @@
 //! fell through every door and started a second face on the screen.
 
 /// Every word some part of the app reads. A test checks this list against the code, so a new word cannot be forgotten.
-pub const KNOWN: &[&str] = &["--account","--accounts","--add","--agents","--apply","--at-sign-in","--box","--brainstem","--call","--call-list","--caller","--card","--chats","--check","--depth","--details","--doing","--drop","--dry","--estate","--event","--every","--env-from","--export","--find","--folder","--format","--from","--give","--go","--home","--hook","--host","--job","--job-answer","--json","--keep-chats","--kernel","--knock","--label","--launchd","--layer","--logs","--loop","--max-time","--model","--next-job","--night-school","--night-shift","--no-cone","--no-open","--open","--out","--port","--query","--record","--record-lines","--root","--say","--send","--serve","--share","--shelf","--since","--site","--skills","--speak","--unwatch","--watch","--watch-now","--watches","--speak-to","--statusline","--take-back","--tidy","--tidy-offers","--ai-leftovers","--tidy-report","--tidy-map","--to","--undo","--uninstall","--unlock-check","--stack","--stack-off","--pair-link","--summon-serve","--context","--shadow-check","--teach-round","--distro-out","--distro-key","--privacy-score","--summon-distro","--update","--version","--wait","--waiting","--yes","--zygote","--report","--cli","--take-in","--show"];
+pub const KNOWN: &[&str] = &["--account","--accounts","--add","--agents","--apply","--at-sign-in","--box","--brainstem","--call","--call-list","--caller","--card","--chats","--check","--depth","--details","--doing","--drop","--dry","--estate","--event","--every","--env-from","--export","--find","--folder","--format","--from","--give","--go","--home","--hook","--host","--job","--job-answer","--json","--keep-chats","--kernel","--knock","--label","--launchd","--layer","--logs","--loop","--max-time","--model","--next-job","--night-school","--night-shift","--no-cone","--no-open","--open","--out","--port","--query","--record","--record-lines","--root","--say","--send","--serve","--share","--shelf","--since","--site","--skills","--speak","--unwatch","--watch","--watch-now","--watches","--speak-to","--statusline","--take-back","--tidy","--tidy-offers","--ai-leftovers","--tidy-report","--tidy-map","--to","--undo","--uninstall","--unlock-check","--stack","--stack-off","--pair-link","--summon-serve","--context","--shadow-check","--teach-round","--distro-out","--distro-key","--privacy-score","--summon-distro","--update","--version","--wait","--waiting","--yes","--zygote","--report","--cli","--take-in","--show","--hold","--release","--holds","--who","--why","--force","--reason","--max-age","--verify","--sha256","--install"];
 
 /// None: carry on. Some((code, words)): say the words and leave with that code.
 pub fn check(args: &[String]) -> Option<(i32, String)> {
@@ -48,6 +48,8 @@ pub fn help() -> String {
      "  --next-job   the oldest job waiting for a helper",
      "  --job-answer <id> '<words>'  finish that job",
      "  --report     something is wrong: a report with nothing private in it, to send on GitHub",
+     "  --hold <thing> --who <w> --why <y>  say you are changing it (--release, --holds)",
+     "  --verify <file> --sha256 <hex>  check a file's fingerprint (--install <file> --to <folder>)",
      "  --cli        use me from a terminal by name (openrappter)",
      "  --uninstall  take it off this computer (keeps what it saved)",
      "  --version    which build this is"].join("\n")

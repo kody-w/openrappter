@@ -91,6 +91,10 @@ if (-not (Test-Path $Left) -and -not (Test-Path $Old)) { Step "a restart cleans 
 
 Get-Process openrappter -ErrorAction SilentlyContinue | Stop-Process -Force
 $total = $script:pass + $script:fail
+# When the mind never came up, show why: the end of its own log (nothing private is written there).
+$KLog = Join-Path $env:USERPROFILE ".openrappter\kernel\logs\kernel.log"
+if ($script:fail -gt 0 -and (Test-Path $KLog)) { Write-Output "--- end of kernel.log"; Get-Content $KLog -Tail 40 | ForEach-Object { Write-Output "  $_" } }
+elseif ($script:fail -gt 0) { Write-Output "--- no kernel.log: the kernel was never started" }
 Write-Output "SCORE $($script:pass)/$total ($($script:skip) skipped: need a person)"
 @{ judge = "v3"; system = "windows"; steps = $script:rows } | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 "v3-windows.json"
 if ($script:fail -gt 0) { exit 1 }

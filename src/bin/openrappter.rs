@@ -644,6 +644,7 @@ mod win {
         let r2 = root.clone(); minds.start = Some(Box::new(move || start_mind(&r2)));
         // Not pinned to one mind for this run: the chosen Brainstem comes first, and others here are offered once.
         if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { minds.choice = Some(root.clone()); openrappter::estate::offer_on_load(root.clone()); }
+        minds.own = Some(("http://127.0.0.1:18790".to_string(), home().join(".openrappter").join("kernel"), root.clone()));
         unsafe {
             let inst = GetModuleHandleW(null()); let class = wide("OpenRappterCard");
             let c = WNDCLASSW { style: 0, proc_, cls: 0, wnd: 0, inst, icon: LoadIconW(0, 32512 as *const u16), cursor: LoadCursorW(0, 32512 as *const u16), back: 6, menu: null(), name: class.as_ptr() };

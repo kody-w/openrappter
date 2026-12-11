@@ -132,19 +132,33 @@ fn hand_worker(hands: Arc<dyn Hands>) -> Sender<E> {
 
 /// Brainstems to try, in order. If none answers and there is a way to start one, it is started and waited for.
 /// `choice`: a home whose settings may name the mind the person chose (estate.rs); it is tried first, every look.
-pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, pub choice: Option<PathBuf>, found: Mutex<Option<String>>, last_choice: Mutex<Option<String>> }
+/// `own`: (its own Brainstem's address, that Brainstem's home, the app's home). Once it answers signed in, it is
+/// given the strongest model the account can use, once per run (mind::prefer_strongest).
+pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, pub choice: Option<PathBuf>, pub own: Option<(String, PathBuf, PathBuf)>, found: Mutex<Option<String>>, last_choice: Mutex<Option<String>>, tuned: Arc<std::sync::atomic::AtomicBool> }
 impl Brainstems {
-    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, choice: None, found: Mutex::new(None), last_choice: Mutex::new(None) } }
+    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, choice: None, own: None, found: Mutex::new(None), last_choice: Mutex::new(None), tuned: Default::default() } }
     fn chosen(&self) -> Option<String> { self.choice.as_deref().and_then(crate::estate::chosen) }
     fn look(&self) -> Option<MindHealth> {
         // The chosen Brainstem only counts while the folder answering on its port is the one the person chose.
         let chosen = self.choice.as_deref().and_then(crate::estate::chosen_checked);
         *self.last_choice.lock().unwrap() = self.chosen();
         for a in chosen.iter().chain(self.addresses.iter()) {
-            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() { *self.found.lock().unwrap() = Some(a.clone()); return Some(h); }
+            if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() {
+                *self.found.lock().unwrap() = Some(a.clone());
+                if let Some((url, kernel_home, home)) = self.own.clone().filter(|(u, _, _)| u == a && h.status == "ok") {
+                    if !self.tuned.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        // Not ready yet (no real model list before sign-in finishes): the next look tries again.
+                        let tuned = self.tuned.clone();
+                        std::thread::spawn(move || { if crate::mind::prefer_strongest(&MindClient::with_timeout(&url, Duration::from_secs(30)), &kernel_home, &home).is_err() { tuned.store(false, std::sync::atomic::Ordering::SeqCst); } });
+                    }
+                }
+                return Some(h);
+            }
         }
         None
     }
+    /// For tests: whether the own mind was given its model this run.
+    pub fn tuned(&self) -> bool { self.tuned.load(std::sync::atomic::Ordering::SeqCst) }
 }
 impl Brainstems {
     /// Where the next ask goes: the mind found last, unless the person changed the chosen mind since (to another

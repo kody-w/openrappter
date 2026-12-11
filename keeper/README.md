@@ -17,3 +17,13 @@ Rules: the grail is never edited (agent files, soul and layers only); real Brain
 won; every change has an Undo written first; work/customer content never lands here.
 
 Run from the repo root: `PYTHONPATH=keeper python3 -m keeper --help`. Tests: `python3 -m unittest discover -s keeper/tests -t keeper`.
+
+## Settings
+
+The keeper has no personal folders built in. Set them in `~/.openrappter/keeper/settings.json`
+(or the file named by `KEEPER_SETTINGS`), or with environment variables, which win:
+
+| Setting | Env var | Default |
+|---|---|---|
+| `brainstem_src` — Brainstem folder the throwaway copies come from | `KEEPER_BRAINSTEM_SRC` | `~/.openrappter/brainstem` |
+| `stay_up` — stay-up record watched for leaks during a trial | `KEEPER_STAY_UP` | `~/.openrappter/stay-up` |

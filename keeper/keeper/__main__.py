@@ -24,6 +24,7 @@ def carry_main(argv):
     from .carry import Change, carry
     from .overnight import IdleGate, run_overnight
     from .trial import StubTrial, TwinTrial
+    from . import settings
     p = argparse.ArgumentParser(prog="keeper")
     p.add_argument("cmd", choices=["carry", "overnight", "gate"])
     p.add_argument("--home", required=False)
@@ -34,7 +35,7 @@ def carry_main(argv):
     p.add_argument("--poll", type=float, default=60)
     p.add_argument("--give-up", type=float, default=8 * 3600)
     p.add_argument("--set", help="replay set from `keeper freeze`: use the real trial (shadow twin)")
-    p.add_argument("--src", default="~/.airaptr/claude-brainstem", help="Brainstem folder the throwaway copies come from")
+    p.add_argument("--src", default=None, help="Brainstem folder the throwaway copies come from (default: settings brainstem_src)")
     p.add_argument("--out", default="keeper-trials", help="where the trial evidence goes")
     p.add_argument("--ai", default="claude -p --model haiku")
     p.add_argument("--python", default=None, help="python that runs the throwaway Brainstem copies")
@@ -42,7 +43,7 @@ def carry_main(argv):
     a = p.parse_args(argv)
     import os
     if a.set and not a.stub:
-        trial = TwinTrial(json.load(open(a.set)), os.path.expanduser(a.src), os.path.abspath(a.out), ai=a.ai, python=a.python)
+        trial = TwinTrial(json.load(open(a.set)), os.path.expanduser(a.src or settings.brainstem_src()), os.path.abspath(a.out), ai=a.ai, python=a.python)
     else:
         trial = StubTrial()
     gate = IdleGate(max_cpu=a.max_cpu, idle_minutes=a.idle_min)

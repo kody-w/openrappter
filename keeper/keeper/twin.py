@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import claims, judge
+from . import claims, judge, settings
 
 FORBIDDEN_PORTS = {7071}
 GRAIL_FILES = {"brainstem.py", "local_storage.py", "index.html", "VERSION", "requirements.txt"}
@@ -96,7 +96,8 @@ def http(method, url, payload=None, timeout=10):
     return {"status": status, "body": body, "error": None}
 
 
-REAL_PLACES = ["~/.airaptr/stay-up", "~/.openrappter/needs", "~/.openrappter/record"]
+def real_places():
+    return [settings.stay_up(), "~/.openrappter/needs", "~/.openrappter/record"]
 
 
 def seal_home(tmp):
@@ -125,7 +126,7 @@ def sealed_ai(ai, settings):
 
 def real_snapshot():
     """The owner's real places a leaking copy could write to. Any change here fails the whole trial."""
-    return claims.snapshot(*[os.path.expanduser(p) for p in REAL_PLACES])
+    return claims.snapshot(*[os.path.expanduser(p) for p in real_places()])
 
 
 def trial_entries(tmp):
@@ -133,7 +134,7 @@ def trial_entries(tmp):
     real_tmp = os.path.realpath(tmp)
     out = []
     for f in ("chats.json", "log.jsonl"):
-        p = os.path.expanduser(f"~/.airaptr/stay-up/{f}")
+        p = os.path.join(settings.stay_up(), f)
         try:
             text = open(p, encoding="utf-8", errors="replace").read()
         except OSError:
@@ -301,7 +302,8 @@ def run(replay_set, src, change, out, ai="claude -p --model haiku", python=None,
         ev["outside_from_trial"] = trial_entries(tmp)
         # stay-up is rewritten all day by the owner's own live sessions, so a change there fails the trial only when
         # an entry came from this trial (its folder is inside the temp folder). Needs and the Record fail on any change.
-        leaked = [c for c in changed if "/.airaptr/stay-up/" not in c["path"]] + ev["outside_from_trial"]
+        stay_up = os.path.join(settings.stay_up(), "")
+        leaked = [c for c in changed if not c["path"].startswith(stay_up)] + ev["outside_from_trial"]
         if leaked:
             ev["verdict"]["ready"] = False
             ev["verdict"]["failed"] = f"{len(leaked)} place(s) outside the temp home changed during the trial"

@@ -7,7 +7,7 @@ import json
 import os
 import sys
 
-from . import replayset, twin
+from . import replayset, settings, twin
 
 HOME = os.path.expanduser
 
@@ -28,7 +28,7 @@ def main(argv=None):
     c.add_argument("--pool", default=replayset.POOL)
     t = sub.add_parser("twin")
     t.add_argument("--set", required=True)
-    t.add_argument("--src", default=HOME("~/.airaptr/claude-brainstem"))
+    t.add_argument("--src", default=settings.brainstem_src(), help="Brainstem folder the copies come from (settings: brainstem_src)")
     g = t.add_mutually_exclusive_group(required=True)
     g.add_argument("--agent")
     g.add_argument("--soul")

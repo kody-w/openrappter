@@ -292,6 +292,15 @@ fn page_js(a: &App, js: &str) { if let Some(w) = &a.page_web { unsafe { w.evalua
 
 /// Every tick: hand finished answers to the shell, and open the card for a page the person asked to see.
 fn page_tick(a: &mut App) {
+    // Proof only: `OPENRAPPTER_OPEN_PAST=1` opens Earlier asks and the newest ask in it, once.
+    if std::env::var("OPENRAPPTER_OPEN_PAST").is_ok() && a.started.elapsed() > Duration::from_secs(2) {
+        static DONE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+        match DONE.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => { DONE.store(1, std::sync::atomic::Ordering::Relaxed); show_past(a); }
+            1 => if let Some(p) = past_now(a) { if let Some(newest) = p.turns.len().checked_sub(1) { DONE.store(2, std::sync::atomic::Ordering::Relaxed); println!("opened past ask: {}", p.turns[newest].asked); past_set(a, |p| p.open = Some(newest)); } },
+            _ => {}
+        }
+    }
     let ready: Vec<String> = PAGE_JS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
     for js in ready { page_js(a, &js); }
     if a.ais.is_none() && a.creature.view().need.is_none() {
@@ -327,12 +336,13 @@ fn page_msg(a: &mut App, raw: &str) {
     if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() && !matches!(m, Msg::Size(_)) { println!("page: {m:?}"); }
     match m {
         Msg::Size(h) => {
+            if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page: shell is {h} tall"); }
             let h = h.min(page_max());
             if (h - a.page.height).abs() >= 1.0 {
                 a.page.height = h;
                 if let Some(c) = &a.page.hc { c.setConstant(h); }
-                if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page: height {h}"); }
                 a.shown.clear(); refresh(a, false);
+                if std::env::var("OPENRAPPTER_PAGE_PROOF").is_ok() { println!("page: height {h}"); tell_where(a); }
             }
         }
         Msg::Ask(t) => { println!("asked by a page: {t}"); a.ais = None; a.asked = t.clone(); a.open = true; a.creature.send(CreatureEvent::Submit(TalkMode::Ask, t)); refresh(a, true); }

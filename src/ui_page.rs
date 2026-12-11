@@ -104,7 +104,10 @@ pub fn look(home: &Path, sha: &str) -> Value {
 /// The words a page is named by: the first line of its answer, short.
 pub fn title_of(answer: &str) -> String {
     let l = answer.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("An answer");
-    l.chars().take(80).collect()
+    let plain: String = l.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '#')).collect();
+    let first = plain.split_inclusive(['.', '!', '?']).next().unwrap_or(&plain).trim().trim_end_matches('.');
+    let t: String = first.chars().take(60).collect();
+    if t.is_empty() { "An answer".into() } else { t }
 }
 
 /// Keep one page exactly as given and return its fingerprint. A page kept before is not written again.
@@ -316,6 +319,12 @@ mod tests {
         assert_eq!(extract(None, logs), Some("<!doctype html><html><p>w</p></html>".into()));
         assert_eq!(extract(Some("no page here"), "nothing"), None);
         assert_eq!(extract(None, &format!("{MARK}<p>{}</p>", "x".repeat(MAX))), None);
+    }
+
+    #[test]
+    fn a_page_is_named_by_the_first_sentence_of_its_answer_in_plain_words() {
+        assert_eq!(title_of("I've added a **10-second** timer below. Tap **Start**."), "I've added a 10-second timer below");
+        assert_eq!(title_of("\n\n"), "An answer");
     }
 
     #[test]

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Pages in the card: the rappter can show you a page under its words, like a timer, a chart, a table, a form or a small game. It is one HTML file that runs with no internet. Open Earlier asks and the page is there again. See docs/pages.md.
+- `openrappter --show <file.html>` puts any single-file page in the card. A rapp-html/1 file is checked first: a container shows its parts, an application asks before it uses any site, and a changed file is refused whole.
+
 ## 3.3.0
 
 - It tells you what your AIs are doing, out loud if you want: a short spoken line when an AI starts or finishes something, using your computer's own voice. Off until you turn it on.

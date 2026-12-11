@@ -41,7 +41,8 @@
   function bytes(b64) { var s = atob(b64 || ''), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
   function text(b64) { return new TextDecoder('utf-8').decode(bytes(b64)); }
   function attr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-  function size() { send({ t: 'size', h: Math.ceil(document.documentElement.scrollHeight) }); }
+  // The content's own height (the document's scroll height is never less than the view, so it could only grow).
+  function size() { send({ t: 'size', h: Math.ceil(document.body.getBoundingClientRect().height) + 4 }); }
   function kb(n) { return n < 1024 ? n + ' bytes' : (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB'; }
   function button(label, primary, act) { var b = el('button', primary ? 'primary' : '', label); b.type = 'button'; b.addEventListener('click', act); return b; }
   function validName(n) { return typeof n === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(n); }
@@ -125,6 +126,12 @@
   });
 
   // ---- Drawing ----
+  var FIT = '<script>(function(){var last=0,n=0;function tell(){var b=document.body;if(!b||n>20)return;var h=0,k=b.children;' +
+    'for(var i=0;i<k.length;i++){var r=k[i].getBoundingClientRect();if(r.bottom>h)h=r.bottom}h=Math.ceil(h+(window.scrollY||0))+16;' +
+    'if(h<40||Math.abs(h-last)<2)return;last=h;n++;parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/size-changed",params:{height:h}},"*")}' +
+    'addEventListener("load",function(){tell();if(window.ResizeObserver)new ResizeObserver(tell).observe(document.body)});setTimeout(tell,300)})()<\/script>';
+  // After the page's doctype when it has one, so the page keeps its standards mode.
+  function before(html, add) { var m = /^\s*<!doctype[^>]*>/i.exec(html); return m ? m[0] + add + html.slice(m[0].length) : add + html; }
   var unsigned = 'Not signed: the fingerprint shows the file did not change, not who made it.';
   function badge(words) { out.appendChild(el('p', 'badge', words)); }
   function mount(html, label) {
@@ -133,7 +140,9 @@
     frame.setAttribute('title', label || 'page');
     frame.setAttribute('referrerpolicy', 'no-referrer');
     // The page's own copy of the policy, before its first byte (it also inherits the shell's).
-    frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="' + attr(D.csp) + '">' + html;
+    // Before its first byte: the page's own copy of the policy (it also inherits the shell's), and a few lines that
+    // report its height the MCP Apps way, so a page that says nothing still fits. They run inside the page's sandbox.
+    frame.srcdoc = before(html, '<meta http-equiv="Content-Security-Policy" content="' + attr(D.csp) + '">' + FIT);
     out.appendChild(frame);
     var bar = el('div', 'bar');
     var big = false;
@@ -152,7 +161,7 @@
     if (f.text != null && /\.html?$/.test(f.path)) {
       // A carried page is shown still: an empty sandbox runs none of its scripts and gives it no way out.
       var s = el('iframe', 'page still'); s.setAttribute('sandbox', ''); s.setAttribute('title', f.path);
-      s.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">' + f.text;
+      s.srcdoc = before(f.text, '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">');
       out.appendChild(s);
     } else if (f.text != null) {
       out.appendChild(el('pre', '', f.text.length > 6000 ? f.text.slice(0, 6000) + '\n\u2026' : f.text));

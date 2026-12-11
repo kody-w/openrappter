@@ -476,7 +476,8 @@ pub fn carry_hands(kernel_home: &Path) -> bool {
     if !agents.is_dir() { return false; }
     let Some((name, src)) = crate::jobs::AGENT_FILES.iter().find(|(n, _)| *n == "shelf_agent.py") else { return false };
     // The controller shelf: finds an already built Brainstem controller on this computer only when no other tool fits.
-    [(*name, *src), CONTROLLER_SHELF].iter().all(|(name, src)| {
+    // ShowPage: the card can show a page, not only words (ui_page.rs).
+    [(*name, *src), CONTROLLER_SHELF, SHOW_PAGE].iter().all(|(name, src)| {
         let to = agents.join(name);
         fs::read_to_string(&to).ok().as_deref() == Some(*src) || fs::write(&to, src.as_bytes()).is_ok()
     })
@@ -501,6 +502,8 @@ pub fn kernel_dir_for(exe: &Path) -> Option<PathBuf> {
 
 /// The one tool a new creature's mind gets beyond the kernel's own and the Shelf: the controller shelf.
 pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include_str!("../agents/controller_shelf_agent.py"));
+/// The card's pages: tells the model each turn that it may show one self-contained HTML page under its words.
+pub const SHOW_PAGE: (&str, &str) = ("show_page_agent.py", include_str!("../agents/show_page_agent.py"));
 
 /// The standard home for this computer's controllers: `<openrappter home>/controllers` with its `registry.json`,
 /// the one list of every controller by name. Made on first start when missing; what is there is never touched.

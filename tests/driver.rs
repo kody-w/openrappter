@@ -396,6 +396,7 @@ fn a_slow_clipboard_never_holds_up_the_code_card() {
     creature.send(CreatureEvent::SignIn);
     until("the code card shows", || card_id(&creature) == "creature:signing-in" && creature.view().need.map(|n| n.title.contains("ABCD-1234")).unwrap_or(false));
     assert!(t.elapsed() < Duration::from_secs(2), "the card waited for the clipboard: {:?}", t.elapsed());
+}
 
 #[test]
 fn ready_is_seen_from_any_thread_only_once_the_mind_is_signed_in() {

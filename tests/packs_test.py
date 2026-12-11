@@ -91,6 +91,16 @@ class AgentExams(Scratch):
         self.assertEqual(r["results"][0]["cite"], "a.md:1")
         self.assertIn("2021, not 2020", r["results"][1]["why"])
 
+    def test_fact_checker_ignores_line_numbers_in_inline_citations(self):
+        self.write("src/project-history.md", "# History\n\nThe project started in 2019.\nVersion 1.0 shipped in March 2021.\n")
+        r = run(fact_checker_agent.FactCheckerAgent(), sources=os.path.join(self.dir, "src"), claims=[
+            "Version 1.0 shipped in March 2021 [project-history.md:4].",
+            "Version 1.0 shipped in March 2021 (project-history.md:4-5).",
+            "Version 1.0 shipped in March 2020 [project-history.md:4]."])
+        self.assertEqual([x["status"] for x in r["results"]], ["verified", "verified", "contradicted"])
+        self.assertEqual(r["results"][0]["cite"], "project-history.md:4")
+        self.assertIn("2021, not 2020", r["results"][2]["why"])
+
     def test_summarizer_keeps_only_verified(self):
         r = summarizer_agent.summarize({"results": [{"claim": "A.", "status": "verified", "cite": "x:1"},
                                                     {"claim": "B.", "status": "unsupported", "why": "none"}]})
@@ -208,6 +218,16 @@ class ContentExams(Scratch):
         bad = scrubber_agent.scan([leak, unlabeled])
         self.assertFalse(bad["ok"])
         self.assertEqual([p["file"] for p in bad["problems"]], ["a.srt", "b.srt"])
+
+    def test_scrubber_scrubs_every_exported_field_including_the_title(self):
+        script = {"title": "My Bluebird run, mail ann@example.com", "cast": ["N"], "beats": [{"what": "Bluebird"}],
+                  "lines": [{"who": "N", "text": "hello", "beat": "Bluebird"}]}
+        r = scrubber_agent.scrub(script, extra=("Bluebird",))
+        self.assertNotIn("Bluebird", json.dumps(r["script"]))
+        self.assertNotIn("ann@example.com", r["script"]["title"])
+        timed = narrator_agent.cast(r["script"], available=["V1"])
+        ed = editor_agent.edit(timed, os.path.join(self.dir, "ex2"), title=r["script"]["title"])
+        self.assertTrue(scrubber_agent.scan(ed["files"], extra=("Bluebird",))["ok"])
 
     def test_director_finds_the_catch(self):
         root = os.path.join(self.dir, "root")

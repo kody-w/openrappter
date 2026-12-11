@@ -33,6 +33,11 @@ STOP = set("a an the and or but if of to in on at for with from by is are was we
            "could should would will just about into than then there here have has had also which".split())
 NUM = re.compile(r"\d+(?:[.,]\d+)*%?")
 VERIFY_AT = 0.6
+CITE = re.compile(r"[\[(]\s*[^\[\]()\s]+\.(?:md|txt)(?::\d+(?:\s*[-\u2013,]\s*\d+)*)?\s*[\])]")
+
+
+def strip_cites(text):
+    return CITE.sub(" ", text)
 
 
 def words(text):
@@ -55,7 +60,8 @@ def lines(folder):
 
 
 def check_claim(claim, src):
-    cw, cn = words(claim) - numbers(claim), numbers(claim)
+    bare = strip_cites(claim)
+    cw, cn = words(bare) - numbers(bare), numbers(bare)
     best = None
     for cite, text in src:
         overlap = len(cw & words(text)) / (len(cw) or 1)
@@ -103,7 +109,7 @@ class FactCheckerAgent(BasicAgent):
             if not (sources and os.path.isdir(os.path.expanduser(sources))):
                 raise ValueError(f"no sources folder {sources!r}")
             if not claims and draft:
-                claims = [p.strip() for p in re.split(r"(?<=[.!])\s+", draft) if len(words(p)) >= 3]
+                claims = [p.strip() for p in re.split(r"(?<=[.!])\s+", draft) if len(words(strip_cites(p))) >= 3]
             result = check(list(claims or []), sources)
         except Exception as e:
             result = {"error": f"{type(e).__name__}: {e}"}

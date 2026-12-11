@@ -244,13 +244,18 @@ type Reply = (&'static str, &'static str, Vec<u8>);
 /// Serves the Pack view on 127.0.0.1 only, until the process is stopped. `engine` comes from `pack_engine::load`.
 /// Each connection is read on its own thread, so a browser's idle spare connections never hold up the page; this
 /// thread keeps the engine and answers one request at a time.
-pub fn serve(root: &Path, port: u16, mut engine: Box<dyn PackEngine>) -> Result<(), String> {
-    use std::io::Write;
-    use std::sync::mpsc;
+pub fn serve(root: &Path, port: u16, engine: Box<dyn PackEngine>) -> Result<(), String> {
     let port = check_port(port)?;
     let l = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| e.to_string())?;
     let addr = l.local_addr().map_err(|e| e.to_string())?;
     println!("Pack view: http://{addr}/");
+    serve_listener(l, root, engine)
+}
+
+/// `serve` on a listener the caller already bound (the Pack app binds port 0 and opens its window on the address).
+pub fn serve_listener(l: std::net::TcpListener, root: &Path, mut engine: Box<dyn PackEngine>) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::mpsc;
     let (tx, rx) = mpsc::channel::<(String, mpsc::Sender<Reply>)>();
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
@@ -263,6 +268,10 @@ pub fn serve(root: &Path, port: u16, mut engine: Box<dyn PackEngine>) -> Result<
                 if n == 0 { return; }
                 let req = String::from_utf8_lossy(&buf[..n]);
                 let path = req.split_whitespace().nth(1).unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+                // Writes come only from the page itself: a POST with a custom header (which a foreign page can't send
+                // without a CORS preflight this server never answers).
+                let post = req.starts_with("POST ") && req.lines().any(|l| l.trim().eq_ignore_ascii_case("x-pack: 1"));
+                let path = if post { format!("POST {path}") } else { path };
                 let (rtx, rrx) = mpsc::channel();
                 if tx.send((path, rtx)).is_err() { return; }
                 let Ok((status, ctype, body)) = rrx.recv() else { return };
@@ -281,6 +290,26 @@ pub fn serve(root: &Path, port: u16, mut engine: Box<dyn PackEngine>) -> Result<
 pub fn route(root: &Path, path: &str, engine: &mut dyn PackEngine, kept: &mut Vec<FeedItem>) -> Reply {
     const JSON: &str = "application/json";
     if path == "/" { return ("200 OK", "text/html; charset=utf-8", PAGE.as_bytes().to_vec()); }
+    if path == "/api/packs" { return ("200 OK", JSON, serde_json::to_vec(&packs_dir().map(|d| list_packs(&d)).unwrap_or_default()).unwrap_or_default()); }
+    if path == "/api/update" {
+        let v = std::fs::read_to_string(update_file()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+        return ("200 OK", JSON, v.to_string().into_bytes());
+    }
+    if let Some(m) = path.strip_prefix("POST /api/mark/") {
+        // The first run's milestones (picker shown, first answer shown), kept on this Mac only, for timing.
+        if !matches!(m, "picker" | "answer") { return ("404 Not Found", JSON, b"{}".to_vec()); }
+        let f = crate::record::default_home().join("pack/firstrun.log");
+        let _ = std::fs::create_dir_all(f.parent().unwrap_or(root));
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        use std::io::Write;
+        if let Ok(mut w) = std::fs::OpenOptions::new().create(true).append(true).open(&f) { let _ = writeln!(w, "{t:.3} {m}"); }
+        return ("200 OK", JSON, b"{}".to_vec());
+    }
+    if let Some(id) = path.strip_prefix("POST /api/try/") {
+        let Some(dir) = packs_dir() else { return ("404 Not Found", JSON, b"{\"error\":\"no starter packs in this build\"}".to_vec()) };
+        if !list_packs(&dir).iter().any(|p| p.id == id) { return ("404 Not Found", JSON, b"{\"error\":\"no such pack\"}".to_vec()) }
+        return ("200 OK", JSON, try_pack(&dir, root, id).to_string().into_bytes());
+    }
     if path == "/api/pack" { return ("200 OK", JSON, serde_json::to_vec(&state_for(root, engine, kept)).unwrap_or_default()); }
     if let Some(h) = path.strip_prefix("/api/book/") {
         let Some(p) = book_for(root, h) else { return ("404 Not Found", JSON, b"{\"error\":\"no such Brainstem\"}".to_vec()) };
@@ -293,3 +322,54 @@ pub fn route(root: &Path, path: &str, engine: &mut dyn PackEngine, kept: &mut Ve
     }
     ("404 Not Found", "text/plain", b"not found".to_vec())
 }
+
+/// One starter pack, as the picker shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StarterPack { pub id: String, pub name: String, pub promise: String, pub r#for: String, pub rooms: Vec<String> }
+
+/// Where the starter packs are: `OPENRAPPTER_PACKS`, else `Contents/Resources/packs` beside the running app.
+pub fn packs_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("OPENRAPPTER_PACKS") { return Some(PathBuf::from(d)).filter(|d| d.join("pack.py").is_file()); }
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.parent()?.join("Resources/packs")).filter(|d| d.join("pack.py").is_file())
+}
+
+/// Every `<dir>/<id>/pack.json` that reads, by id.
+pub fn list_packs(dir: &Path) -> Vec<StarterPack> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    for e in rd.flatten() {
+        let id = e.file_name().to_string_lossy().into_owned();
+        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { continue; }
+        let Some(m) = std::fs::read_to_string(e.path().join("pack.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+        let s = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let rooms = m.get("rooms").and_then(Value::as_array).map(|r| r.iter().filter_map(|x| x.get("title").and_then(Value::as_str).map(String::from)).collect()).unwrap_or_default();
+        out.push(StarterPack { name: s("name"), promise: s("promise"), r#for: s("for"), rooms, id });
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// The Python that runs the packs: the app's own (kernel/bundle-*), else `python3` on PATH.
+pub fn python_for(packs: &Path) -> PathBuf {
+    let kernel = packs.parent().map(|r| r.join("kernel")).unwrap_or_default();
+    std::fs::read_dir(&kernel).into_iter().flatten().flatten()
+        .map(|e| e.path().join("python/bin/python3"))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("python3"))
+}
+
+/// Installs a starter pack into `root` and runs its first run; the reply carries what it said and how long it took.
+pub fn try_pack(dir: &Path, root: &Path, id: &str) -> Value {
+    let t0 = std::time::Instant::now();
+    let out = std::process::Command::new(python_for(dir)).arg(dir.join("pack.py")).args(["try", id, "--root"]).arg(root).output();
+    let secs = t0.elapsed().as_secs_f64();
+    match out {
+        Ok(o) => serde_json::json!({"ok": o.status.success(), "pack": id, "secs": secs,
+            "out": String::from_utf8_lossy(&o.stdout), "err": clip(&String::from_utf8_lossy(&o.stderr), 4000)}),
+        Err(e) => serde_json::json!({"ok": false, "pack": id, "secs": secs, "out": "", "err": format!("could not start Python: {e}")}),
+    }
+}
+
+/// Where the update check (off unless turned on) leaves what it found.
+pub fn update_file() -> PathBuf { crate::record::default_home().join("pack/update.json") }

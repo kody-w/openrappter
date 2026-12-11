@@ -125,13 +125,44 @@ def read_int(path):
         return None
 
 
-def nonce():
-    """This digest's current herdr server: every card and every press names it, so an answer meant for one server
-    never presses a key on another (pane ids and question numbers start again with each server)."""
+def sess_dir():
+    """What belongs to the herdr session itself (one per computer, whichever copy of this file runs it): its server's
+    pid, its nonce, and which file owns it."""
+    return os.path.join(needs_dir(), ".herd-" + SESSION)
+
+
+def sess_read(name):
     try:
-        return open(os.path.join(STATE, "server.nonce")).read().strip()
+        with open(os.path.join(sess_dir(), name), encoding="utf-8") as f:
+            return f.read().strip()
     except OSError:
         return ""
+
+
+def sess_write(name, text):
+    os.makedirs(sess_dir(), exist_ok=True)
+    p = os.path.join(sess_dir(), name)
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(p + ".tmp", p)
+
+
+def nonce():
+    """This session's current herdr server: every card and every press names it, so an answer meant for one server
+    never presses a key on another (pane ids and question numbers start again with each server)."""
+    return sess_read("server.nonce")
+
+
+def me():
+    return os.path.abspath(__file__)
+
+
+def owner_conflict():
+    """Another copy of this file, still there, already runs this session: this copy does not steer it."""
+    owner = sess_read("owner")
+    if owner and owner != me() and os.path.exists(owner):
+        return "Another Herd already runs herdr here (%s). Use that one, or delete it to switch to this one." % owner
+    return None
 
 
 def o(word):
@@ -407,7 +438,14 @@ def server_up():
 
 def up():
     """This digest's own herdr server, started if needed. It never starts or stops a herdr the person runs."""
+    conflict = owner_conflict()
+    if conflict:
+        raise RuntimeError(conflict)
     if server_up():
+        # Running already (this copy's, a removed copy's, or an older version's): this copy owns it from now on.
+        sess_write("owner", me())
+        if not nonce():
+            sess_write("server.nonce", hashlib.sha256(os.urandom(16)).hexdigest()[:12])
         watch()
         return
     b = carry()
@@ -415,10 +453,9 @@ def up():
     log = open(os.path.join(STATE, "logs", "server.log"), "ab")
     kw = {"start_new_session": True} if os.name != "nt" else {"creationflags": 0x08000000 | 0x00000200}
     p = subprocess.Popen([b, o("session"), SESSION, "server"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, **kw)
-    with open(os.path.join(STATE, "server.pid"), "w") as f:
-        f.write(str(p.pid))
-    with open(os.path.join(STATE, "server.nonce"), "w") as f:
-        f.write(hashlib.sha256(os.urandom(16)).hexdigest()[:12])
+    sess_write("server.pid", str(p.pid))
+    sess_write("server.nonce", hashlib.sha256(os.urandom(16)).hexdigest()[:12])
+    sess_write("owner", me())
     for _ in range(40):
         time.sleep(0.25)
         if server_up():
@@ -433,7 +470,8 @@ def watch_pid_path():
 
 
 def watching():
-    return ours(read_int(watch_pid_path()), "herd_agent.py", "--watch")
+    # Only a watcher of this very file counts; a watcher of a removed copy ends by itself.
+    return ours(read_int(watch_pid_path()), me(), "--watch")
 
 
 def watch():
@@ -487,10 +525,16 @@ def _watch_loop():
     server_pid = None
     while True:
         # The newest server this digest started; kept in memory, so it is known after the folder is gone.
-        server_pid = read_int(os.path.join(STATE, "server.pid")) or server_pid
-        if not os.path.exists(me):
-            # The controller was removed: disconnect. Its herdr and its open cards go with it.
-            disconnect(server_pid)
+        server_pid = read_int(os.path.join(sess_dir(), "server.pid")) or server_pid
+        if not os.path.exists(me) or sess_read("owner") not in ("", me):
+            # The controller was removed (or another copy took the session over): this watcher ends. Only the owner
+            # being removed disconnects herdr.
+            if not os.path.exists(me) and sess_read("owner") in ("", me):
+                disconnect(server_pid)
+                try:
+                    os.remove(os.path.join(sess_dir(), "owner"))
+                except OSError:
+                    pass
             return
         try:
             offer(listing(), lambda a: read_text(a["pane"], [o("source"), "visible"]))
@@ -615,8 +659,7 @@ def self_check():
     os.environ["OPENRAPPTER_HOME"] = home
     STATE = os.path.join(home, "state")
     os.makedirs(STATE)
-    with open(os.path.join(STATE, "server.nonce"), "w") as f:
-        f.write("n1")
+    sess_write("server.nonce", "n1")
     plain = lambda t: not any(w in ("AI", "AIs") for w in re.split(r"[^A-Za-z0-9]+", t))
     agent = lambda st, seq, kind="claude", pane="w1:p1": {"kind": kind, "name": kind + "-1", "status": st, "cwd": "/tmp/app", "pane": pane, "seq": seq}
 
@@ -654,8 +697,7 @@ def self_check():
         assert "isn't one I can press" in press("herd:key:n1:w1:p1:7:y")
         assert "isn't one I asked about" in press("herd:key:n1:w1:p1:7:9")
         assert "isn't one I asked about" in press("herd:key:n1:w2:p1:7:1")
-        with open(os.path.join(STATE, "server.nonce"), "w") as f:
-            f.write("n2")
+        sess_write("server.nonce", "n2")
         assert "since stopped" in press("herd:key:n1:w1:p1:7:1")
         assert "keeps waiting" in press("herd:no:") and press("estate:no:") is None
 
@@ -678,6 +720,17 @@ def self_check():
             assert len(PIN["sha256"][p]) == 64, p
         assert plat() in PIN["assets"] and own_bin().startswith(OWN)
 
+    def one_copy_owns_the_session():
+        other = os.path.join(home, "other_herd_agent.py")
+        with open(other, "w") as f:
+            f.write("# another copy")
+        sess_write("owner", other)
+        assert "Another Herd already runs herdr here" in (owner_conflict() or "")
+        assert "Another Herd" in json.loads(HerdAgent().perform(action="start", kind="copilot", folder="/tmp"))["words"]
+        os.remove(other)
+        assert owner_conflict() is None, "a removed owner is taken over"
+        os.remove(os.path.join(sess_dir(), "owner"))
+
     def start_says_plainly_what_is_missing():
         assert "Say which helper" in start("notreal", "/tmp")[1]
         assert "isn't a folder here" in start("claude", "/no/such/folder")[1]
@@ -685,7 +738,7 @@ def self_check():
     try:
         for fn in (reads_a_real_question, one_card_never_answers_itself, a_question_answered_elsewhere_comes_down,
                    presses_only_what_was_asked_on_this_server, takes_each_answer_once, leaves_no_card_behind, plain_words,
-                   pinned_everywhere_and_kept_beside_this_file, start_says_plainly_what_is_missing):
+                   pinned_everywhere_and_kept_beside_this_file, one_copy_owns_the_session, start_says_plainly_what_is_missing):
             try:
                 fn()
                 checks.append((True, fn.__name__.replace("_", " ")))
@@ -787,6 +840,9 @@ class HerdAgent(BasicAgent):
 
     def perform(self, action="show", who="", kind="", folder="", words="", **kwargs):
         try:
+            conflict = owner_conflict() if action not in ("check",) else None
+            if conflict:
+                return json.dumps({"ok": False, "words": conflict})
             if action == "setup":
                 ok, said = setup()
             elif action == "check":

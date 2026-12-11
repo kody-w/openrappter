@@ -397,7 +397,7 @@ pub fn next_for_mind(home: &Path) -> Option<Value> {
         "agents": if draft { vec![] } else { agents_on_offer(home) },
         // Plain SKILL.md files: instructions for the mind to follow itself, never run as code.
         "skills": if draft { vec![] } else { crate::skills::instructions(home) },
-        "how": "openrappter --job-answer <id> '<words>' finishes it; '{\"tool_calls\": [{\"function\": {\"name\": \"<Agent>\", \"arguments\": {}}}]}' runs an agent file and prints what it said; '{\"failed\": \"<one plain line>\"}' hands it back as needs-you.",
+        "how": "openrappter --job-answer <id> - with the answer on standard input (a quoted heredoc; never put job text inside quotes on the command line) finishes it; '{\"tool_calls\": [{\"function\": {\"name\": \"<Agent>\", \"arguments\": {}}}]}' runs an agent file and prints what it said; '{\"failed\": \"<one plain line>\"}' hands it back as needs-you.",
     }))
 }
 

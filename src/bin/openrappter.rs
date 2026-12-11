@@ -654,6 +654,7 @@ mod win {
             let small = CreateFontW(-px(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
             tray(hwnd, 0, "OpenRappter");
             let creature = Driver::start(Arc::new(minds), needs, root.join("chats"), Arc::new(move || { PostMessageW(hwnd, WM_CHANGED, 0, 0); }));
+            if std::env::var("OPENRAPPTER_MIND").map(|s| s.is_empty()).unwrap_or(true) { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
             APP.with(|cell| { *cell.borrow_mut() = Some(App { creature, open: false, shown: String::new(), parts: vec![], edit: 0, big, small, hwnd, tip: String::new() }); });
             SetTimer(hwnd, 1, 2000, null());
             let mut m: MSG = std::mem::zeroed();

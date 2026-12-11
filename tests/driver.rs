@@ -286,3 +286,15 @@ fn the_clock_answers_only_whole_time_asks() {
     assert!(matches!(openrappter::companion::before_ask(&home, "what time is it?\n\nAnswer in under 100 words."), openrappter::companion::Turn::Local(t) if t.starts_with("It's ")));
     assert!(matches!(openrappter::companion::before_ask(&home, "plan my week"), openrappter::companion::Turn::Mind(_)));
 }
+
+#[test]
+fn ready_is_seen_from_any_thread_only_once_the_mind_is_signed_in() {
+    let (needs, chats) = { let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(); let d = std::env::temp_dir().join(format!("drr-{n}")); (d.join("needs"), d.join("chats")) };
+    std::fs::create_dir_all(&needs).unwrap();
+    let ok = Driver::start(Arc::new(Pretend), needs, chats, Arc::new(|| {}));
+    let probe = ok.ready_probe();
+    until("a signed-in mind is ready", || probe());
+    let hungry = hungry_creature(Hungry::new(true, true));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!hungry.ready_probe()(), "a mind that is not signed in is not ready");
+}

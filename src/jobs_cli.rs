@@ -49,7 +49,9 @@ pub fn cli(args: &[String]) -> Option<i32> {
         }
     }
     if let Some(id) = after(args, "--job-answer") {
-        let said = args.iter().position(|a| a == "--job-answer").and_then(|i| args.get(i + 2)).cloned().unwrap_or_default();
+        let mut said = args.iter().position(|a| a == "--job-answer").and_then(|i| args.get(i + 2)).cloned().unwrap_or_default();
+        // `-`: the answer comes on standard input, so no words ever have to be quoted on a command line.
+        if said == "-" { said.clear(); use std::io::Read; let _ = std::io::stdin().read_to_string(&mut said); }
         return Some(match crate::jobs::answer_from_mind(&home, id, &said, &nightly::finish_draft) {
             Ok(v) => { println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()); 0 }
             Err(e) => { eprintln!("{e}"); 1 }

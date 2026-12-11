@@ -245,7 +245,7 @@ impl Driver {
                                         if action == crate::checkin::OFF { if let Err(e) = crate::checkin::turn_off(&home) { eprintln!("openrappter: could not turn the morning check-in off: {e}"); } }
                                         if crate::nightly::is_own_card(&action) {
                                             let label = option.label.clone();
-                                            std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::estate::apply(&home, &action)).or_else(|| crate::nightly::apply(&home, &action)); });
+                                            std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::estate::apply(&home, &action)).or_else(|| crate::feed::apply(&home, &crate::needs::home(), &action)).or_else(|| crate::nightly::apply(&home, &action)); });
                                         }
                                     }
                                 }
@@ -300,6 +300,8 @@ impl Driver {
     }
     pub fn send(&self, event: CreatureEvent) { let _ = self.tx.send(event); }
     pub fn view(&self) -> CreaturePresentation { self.view.lock().unwrap().clone() }
+    /// Whether its mind is ready, from any thread (for work that waits for that, like the first-win card).
+    pub fn ready_probe(&self) -> impl Fn() -> bool + Send + 'static { let v = self.view.clone(); move || v.lock().map(|p| p.ready).unwrap_or(false) }
 }
 
 /// The creature's look on the icon by the clock (or in the menu bar): the dino of the old OpenRappterBar, one set of

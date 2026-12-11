@@ -196,8 +196,11 @@ impl MindLink for Brainstems {
         // mind and none answers, start it again (as finding it does) and ask once more; the talk so far is kept (#483).
         if matches!(r, Err(MindError::Unreachable(_)) | Err(MindError::BadStatus(_))) {
             *self.found.lock().unwrap() = None;
-            let mut back = self.look().and_then(|_| self.found.lock().unwrap().clone());
-            if back.is_none() && self.is_own(&a) {
+            let now = self.look().and_then(|_| self.found.lock().unwrap().clone());
+            // The same mind still answering means it was slow or failed, not gone: it may have done the ask's work
+            // already, so it is not asked twice.
+            let mut back = now.clone().filter(|b| *b != a);
+            if now.is_none() && self.is_own(&a) {
                 if let Some(start) = &self.start {
                     start();
                     for _ in 0..30 { std::thread::sleep(Duration::from_secs(2)); if self.look().is_some() { back = self.found.lock().unwrap().clone(); break; } }

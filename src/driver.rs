@@ -21,14 +21,28 @@ pub trait MindLink: Send + Sync {
 }
 
 /// Brainstems to try, in order. If none answers and there is a way to start one, it is started and waited for.
-pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, found: Mutex<Option<String>> }
+/// `choice`: a home whose settings may name the mind the person chose (estate.rs); it is tried first, every look.
+pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, pub choice: Option<PathBuf>, found: Mutex<Option<String>>, last_choice: Mutex<Option<String>> }
 impl Brainstems {
-    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, found: Mutex::new(None) } }
+    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, choice: None, found: Mutex::new(None), last_choice: Mutex::new(None) } }
+    fn chosen(&self) -> Option<String> { self.choice.as_deref().and_then(crate::estate::chosen) }
     fn look(&self) -> Option<MindHealth> {
-        for a in &self.addresses {
+        // The chosen Brainstem only counts while the folder answering on its port is the one the person chose.
+        let chosen = self.choice.as_deref().and_then(crate::estate::chosen_checked);
+        *self.last_choice.lock().unwrap() = self.chosen();
+        for a in chosen.iter().chain(self.addresses.iter()) {
             if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() { *self.found.lock().unwrap() = Some(a.clone()); return Some(h); }
         }
         None
+    }
+}
+impl Brainstems {
+    /// Where the next ask goes: the mind found last, unless the person changed the chosen mind since (to another
+    /// Brainstem, or back to my own), then whichever answers first now.
+    pub fn address_for_ask(&self) -> Option<String> {
+        let mut found = self.found.lock().unwrap().clone();
+        if *self.last_choice.lock().unwrap() != self.chosen() { found = None; }
+        found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone()))
     }
 }
 impl MindLink for Brainstems {
@@ -44,13 +58,18 @@ impl MindLink for Brainstems {
         let home = crate::needs::home().join(".openrappter");
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
         let still = |signed_in: bool| { let t = crate::still::answer_as(&home, message, clock_words(), signed_in); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t }) };
-        let found = self.found.lock().unwrap().clone();
-        let Some(a) = found.or_else(|| self.look().and_then(|_| self.found.lock().unwrap().clone())) else { return still(true) };
+        let Some(mut a) = self.address_for_ask() else { return still(true) };
         let words = crate::layers::before_ask(&home, message);
         // Ability shelves: the abilities this ask needs come down from their shelves first (shelves.rs).
         let _ = crate::shelves::before_ask(&home, message);
-        let r = MindClient::with_timeout(&a, Duration::from_secs(180)).chat(&words, session, history)
-            .map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
+        let ask = |at: &str| MindClient::with_timeout(at, Duration::from_secs(180)).chat(&words, session, history);
+        let mut r = ask(&a);
+        // The mind went away (a chosen Brainstem stopped): look again once and ask whichever answers now.
+        if matches!(r, Err(MindError::Unreachable(_)) | Err(MindError::BadStatus(_))) {
+            *self.found.lock().unwrap() = None;
+            if self.look().is_some() { if let Some(b) = self.found.lock().unwrap().clone().filter(|b| *b != a) { a = b; r = ask(&a); } }
+        }
+        let r = r.map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
         // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).
         if let Ok(reply) = &r { let (h, m, t) = (home.clone(), message.to_string(), reply.text.clone()); std::thread::spawn(move || crate::shadow::record(&h, &m, &t)); }
         // Not signed in: answer with no model (paid layers first, then the saved-chat engine and the basics).
@@ -226,7 +245,7 @@ impl Driver {
                                         if action == crate::checkin::OFF { if let Err(e) = crate::checkin::turn_off(&home) { eprintln!("openrappter: could not turn the morning check-in off: {e}"); } }
                                         if crate::nightly::is_own_card(&action) {
                                             let label = option.label.clone();
-                                            std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::nightly::apply(&home, &action)); });
+                                            std::thread::spawn(move || { let _ = crate::jobs::apply(&home, &action, &label).or_else(|| crate::estate::apply(&home, &action)).or_else(|| crate::nightly::apply(&home, &action)); });
                                         }
                                     }
                                 }

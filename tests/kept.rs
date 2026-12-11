@@ -65,3 +65,28 @@ fn since_leaves_out_older_talks_and_cli_checks_the_day() {
     assert_eq!(cli(&home, &args(&["openrappter", "--keep-chats", "--since", "yesterday"])), Some(2));
     assert_eq!(cli(&home, &args(&["openrappter", "--record"])), None);
 }
+
+#[test]
+fn keeping_again_reads_only_changed_talks() {
+    let (home, sessions) = (tmp("again-home"), tmp("again-sessions"));
+    let u1 = user("first talk", "2026-12-11T10:00:01Z");
+    session(&sessions, "bbbbbbbb-2222", "/Users/me/a", None, &[START, &u1]);
+    let mut k = Keeper::new();
+    assert_eq!(k.pass(&home, &sessions, None).unwrap().len(), 1);
+    // Nothing changed: nothing done.
+    assert!(k.pass(&home, &sessions, None).unwrap().is_empty());
+    // The talk grows: kept again.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let u2 = user("more", "2026-12-11T10:02:00Z");
+    session(&sessions, "bbbbbbbb-2222", "/Users/me/a", None, &[START, &u1, &u2]);
+    let f = sessions.join("bbbbbbbb-2222").join("events.jsonl");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options().write(true).open(&f).unwrap().set_modified(later).unwrap();
+    let d = k.pass(&home, &sessions, None).unwrap();
+    assert!(matches!(&d[..], [Kept::Grew(_, 2, _)]), "{d:?}");
+    // A throwaway run is still left out.
+    let temp = std::env::temp_dir().join("tmp.probe").display().to_string();
+    session(&sessions, "cccccccc-3333", &temp, None, &[START, &u1]);
+    assert!(k.pass(&home, &sessions, None).unwrap().is_empty());
+    assert!(EVERY <= std::time::Duration::from_secs(120));
+}

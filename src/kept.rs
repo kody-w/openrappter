@@ -98,14 +98,22 @@ pub enum Kept { New(String, usize, PathBuf), Grew(String, usize, PathBuf) }
 /// Keep every talk in `sessions` (Copilot's session folder) that started on or after `since` (YYYY-MM-DD, or all).
 /// Unchanged talks are left alone; new and grown ones are written and get one Record line each.
 pub fn keep(home: &Path, sessions: &Path, since: Option<&str>) -> Result<Vec<Kept>, String> {
+    let mut folders = session_folders(sessions);
+    folders.sort();
+    keep_these(home, &folders, since)
+}
+
+fn session_folders(sessions: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(sessions).map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default()
+}
+
+fn keep_these(home: &Path, folders: &[PathBuf], since: Option<&str>) -> Result<Vec<Kept>, String> {
     let kept = dir(home);
     std::fs::create_dir_all(&kept).map_err(|e| format!("I couldn't make {}: {e}", kept.display()))?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o700)); }
-    let mut folders: Vec<PathBuf> = std::fs::read_dir(sessions).map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
-    folders.sort();
     let mut done = vec![];
     for f in folders {
-        let Some(t) = read_copilot(&f) else { continue };
+        let Some(t) = read_copilot(f) else { continue };
         if since.is_some_and(|s| t.started.get(..10).unwrap_or("") < s) { continue; }
         let path = target(&kept, &t);
         let body = json!({"source": "copilot", "session_id": t.id, "title": t.title, "started": t.started, "updated_at": t.updated, "turns": t.turns});
@@ -121,13 +129,62 @@ pub fn keep(home: &Path, sessions: &Path, since: Option<&str>) -> Result<Vec<Kep
     Ok(done)
 }
 
-/// `--keep-chats [--since YYYY-MM-DD] [--from <session folder>]`. Some(exit code) when `--keep-chats` was given.
+/// How often the running app looks for changed chats.
+pub const EVERY: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Keeps chats over and over, cheaply: a talk is read again only when its log changed since the last look.
+#[derive(Default)]
+pub struct Keeper { seen: std::collections::HashMap<PathBuf, std::time::SystemTime> }
+
+impl Keeper {
+    pub fn new() -> Self { Self::default() }
+    /// One look: keep only the talks whose log changed. Nothing changed: nothing is read or written.
+    pub fn pass(&mut self, home: &Path, sessions: &Path, since: Option<&str>) -> Result<Vec<Kept>, String> {
+        let mut changed = vec![];
+        for f in session_folders(sessions) {
+            let Ok(m) = std::fs::metadata(f.join("events.jsonl")).and_then(|m| m.modified()) else { continue };
+            if self.seen.get(&f) != Some(&m) { changed.push((f, m)); }
+        }
+        if changed.is_empty() { return Ok(vec![]); }
+        changed.sort();
+        let folders: Vec<PathBuf> = changed.iter().map(|(f, _)| f.clone()).collect();
+        let done = keep_these(home, &folders, since)?;
+        self.seen.extend(changed);
+        Ok(done)
+    }
+}
+
+/// While the app runs: a quiet thread of its own that keeps changed chats every `EVERY`. Never asks a model.
+pub fn start_keeping(home: PathBuf) {
+    if std::env::var_os("OPENRAPPTER_NO_KEEP_CHATS").is_some() { return; }
+    std::thread::spawn(move || {
+        let mut k = Keeper::new();
+        loop {
+            let _ = k.pass(&home, &copilot_sessions(), None);
+            std::thread::sleep(EVERY);
+        }
+    });
+}
+
+/// `--keep-chats [--since YYYY-MM-DD] [--from <session folder>] [--watch [--every <seconds>]]`. Some(exit code) when `--keep-chats` was given.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     if !args.iter().any(|a| a == "--keep-chats") { return None; }
     let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).filter(|a| !a.starts_with("--"));
     let since = after("--since").map(String::as_str);
     if since.is_some_and(|s| s.len() != 10 || s.as_bytes().get(4) != Some(&b'-')) { eprintln!("--since takes a day like 2026-12-11"); return Some(2); }
     let from = after("--from").map(PathBuf::from).unwrap_or_else(copilot_sessions);
+    if args.iter().any(|a| a == "--watch") {
+        let every = after("--every").and_then(|s| s.parse::<u64>().ok()).map(std::time::Duration::from_secs).unwrap_or(EVERY).min(EVERY);
+        println!("Keeping your chats as they change, looking every {} seconds. Stop with Ctrl-C.", every.as_secs());
+        let mut k = Keeper::new();
+        loop {
+            match k.pass(home, &from, since) {
+                Ok(d) => for x in &d { match x { Kept::New(t, n, _) => println!("Kept \"{t}\" ({n} turns)."), Kept::Grew(t, n, _) => println!("Kept more of \"{t}\" ({n} turns).") } },
+                Err(e) => eprintln!("{e}"),
+            }
+            std::thread::sleep(every);
+        }
+    }
     match keep(home, &from, since) {
         Ok(d) if d.is_empty() => { println!("Nothing new to keep. Your chats are in {}.", dir(home).display()); Some(0) }
         Ok(d) => {

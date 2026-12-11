@@ -366,6 +366,8 @@ impl Driver {
     }
     /// The app's way: with real hands, so Open buttons and the sign-in code work on this computer.
     pub fn start_with_hands(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, hands: Arc<dyn Hands>) -> Self {
+        // The running app keeps your chats as they change (kept.rs); no separate job needed.
+        if let Some(home) = needs_dir.parent() { crate::kept::start_keeping(home.to_path_buf()); }
         Self::start_full(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY, hands)
     }
     /// The same, with how often (seconds) a signed-out mind is looked at again. Tests make it short.

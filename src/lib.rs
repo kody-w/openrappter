@@ -35,6 +35,7 @@ pub mod narrate;
 pub mod watch;
 pub mod voice;
 pub mod settings;
+pub mod trouble;
 pub mod name;
 pub mod factbook;
 pub mod notebook;

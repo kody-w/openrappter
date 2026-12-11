@@ -57,6 +57,7 @@ pub mod name;
 pub mod factbook;
 pub mod notebook;
 pub mod checkin;
+pub mod feedback;
 pub mod cpu_guard;
 pub mod companion;
 pub mod premium;

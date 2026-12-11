@@ -346,6 +346,7 @@ fn main() {
     if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::report::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::report::map_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::feedback::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if unlock_check() { return; }
     // First start: the standard controllers home and its registry, made once, never overwritten.
     let _ = openrappter::mind::controllers_home(&openrappter::needs::home().join(".openrappter"));
@@ -423,6 +424,7 @@ fn main() {
     if let Some(code) = openrappter::space::leftovers_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::report::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if let Some(code) = openrappter::report::map_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::feedback::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if unlock_check() { return; }
     // First start: the standard controllers home and its registry, made once, never overwritten.
     let _ = openrappter::mind::controllers_home(&openrappter::needs::home().join(".openrappter"));

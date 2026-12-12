@@ -365,22 +365,29 @@ class Loop:
         """One hold for a whole command, so a tick, an approval and a rollback never overwrite each other."""
         p = self.p("hold.lock")
         os.makedirs(self.dir, exist_ok=True)
-        for _ in range(2):
-            try:
-                fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                break
-            except FileExistsError:
-                h = load(p, {})
-                try:
-                    os.kill(int(h.get("pid", 0)), 0)
-                    alive = int(h.get("pid", 0)) > 0
-                except (OSError, ValueError):
-                    alive = False
-                if alive:
-                    raise SystemExit(f"the loop is held by pid {h.get('pid')} since {h.get('ts')}; try again when it finishes")
-                os.remove(p)
-        with os.fdopen(fd, "w") as f:
+        tmp = p + ".%d" % os.getpid()
+        with open(tmp, "w") as f:
             json.dump({"pid": os.getpid(), "ts": now()}, f)
+        try:
+            for _ in range(2):
+                try:
+                    os.link(tmp, p)  # the lock appears whole, pid included
+                    break
+                except FileExistsError:
+                    h = load(p, None)
+                    pid = int((h or {}).get("pid", 0) or 0)
+                    try:
+                        os.kill(pid, 0)
+                        alive = pid > 0
+                    except OSError:
+                        alive = False
+                    if alive or h is None:
+                        raise SystemExit(f"the loop is held by pid {pid or '?'}; try again when it finishes")
+                    os.remove(p)
+            else:
+                raise SystemExit("could not take the hold")
+        finally:
+            os.remove(tmp)
         self.state = load(self.state_p, {})
         self.held = p
         return p

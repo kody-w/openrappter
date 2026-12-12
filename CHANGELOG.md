@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Improve (`openrappter --improve`): OpenRappter improves a whole Brainstem by itself, one frame at a time. It freezes the frame, mutates it into child frames, and runs them side by side against the parent on locked data. Each run has an A/A noise floor, a bootstrap CI and planted-lie probes. A child is promoted only if its win is beyond the noise, it adds no new false accepts and every verdict carries an executed receipt. Every promotion lands with rollback, and an approval card asks you about anything public or risky. See packs/improve/README.md.
+
 ## Pack rc1 (release candidate)
 
 The first release candidate of OpenRappter Pack. It may still change before the final release.

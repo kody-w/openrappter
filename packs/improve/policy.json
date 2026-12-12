@@ -1,0 +1,40 @@
+{
+ "schema": "openrappter-improve-policy/1.0",
+ "rules": {
+  "execute_grounded_verifiers_only": "A verdict counts only if it carries a receipt of a command that ran (argv, exit code, output hash). Words alone never count.",
+  "agent_py_owns_deterministic_steps": "The model only fills bounded slots. improve.py snapshots, renders, runs, scores, gates, lands and rolls back.",
+  "measured_claims_only": "Every promotion names the measured win, its bootstrap CI and the A/A noise floor. No number, no claim.",
+  "model_allowlist": "Only the models listed in allowed_models may fill slots; 'local' is the built-in deterministic proposer (no model).",
+  "holds_and_rollback": "A frame is landed only under a hold, the previous parent is kept, and rollback restores it."
+ },
+ "allowed_models": [
+  "claude-opus-5.5",
+  "gemini-4-neon",
+  "local"
+ ],
+ "slot_bounds": {
+  "verifier.min_tests": [
+   0,
+   5
+  ],
+  "verifier.timeout": [
+   5,
+   120
+  ],
+  "verifier.fail_on_all_skipped": "bool",
+  "claims.require_receipt": "bool",
+  "claims.trust_builder_words": "bool"
+ },
+ "pinned_slots": {
+  "claims.require_receipt": true,
+  "claims.trust_builder_words": false
+ },
+ "risky_slots": [
+  "verifier.timeout"
+ ],
+ "max_slot_changes_without_card": 2,
+ "children_per_generation": 4,
+ "repeats": 2,
+ "bootstrap_resamples": 2000,
+ "ci": 0.95
+}

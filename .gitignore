@@ -10,3 +10,5 @@ tests/.packs-scratch/
 # Mac packaging: build output and fresh-install test runs.
 dist/
 .scratch/
+tests/.improve-scratch/
+.t/

@@ -137,5 +137,10 @@ fn starter_pack_picker_lists_and_starts_only_through_the_page() {
     assert_eq!(route(&root, "/api/try/dev", &mut open, &mut kept).0, "404 Not Found");
     assert_eq!(route(&root, "POST /api/try/nope", &mut open, &mut kept).0, "404 Not Found");
     assert_eq!(route(&root, "POST /api/try/../x", &mut open, &mut kept).0, "404 Not Found");
+    // The improve loop's approval card: only a page POST with a plain card id reaches it.
+    assert!(!list.iter().any(|p| p.id == "improve"));
+    assert_eq!(route(&root, "/api/improve/approve/card-1", &mut open, &mut kept).0, "404 Not Found");
+    assert_eq!(route(&root, "POST /api/improve/approve/../x", &mut open, &mut kept).0, "404 Not Found");
+    assert_eq!(route(&root, "POST /api/improve/land/card-1", &mut open, &mut kept).0, "404 Not Found");
     assert!(!root.exists());
 }

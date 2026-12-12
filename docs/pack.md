@@ -36,3 +36,4 @@ Nothing to do. To keep every install working, these stay as they were:
 Finder shows the new name because the app's display name changed; the folder on disk is the same.
 
 ![The About card](pack-about.png)
+- [Improve: the frame-level improvement loop](../packs/improve/README.md): `openrappter --improve`

@@ -310,6 +310,20 @@ pub fn route(root: &Path, path: &str, engine: &mut dyn PackEngine, kept: &mut Ve
         if !list_packs(&dir).iter().any(|p| p.id == id) { return ("404 Not Found", JSON, b"{\"error\":\"no such pack\"}".to_vec()) }
         return ("200 OK", JSON, try_pack(&dir, root, id).to_string().into_bytes());
     }
+    if path == "/api/improve" || path.starts_with("POST /api/improve/") {
+        let Some(dir) = packs_dir() else { return ("404 Not Found", JSON, b"{\"error\":\"no improve loop in this build\"}".to_vec()) };
+        let args: Vec<String> = match path.strip_prefix("POST /api/improve/").map(|r| r.split_once('/')) {
+            None => vec!["status".into()],
+            Some(Some((v @ ("approve" | "reject"), card))) if card.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => vec![v.into(), card.into()],
+            Some(_) => return ("404 Not Found", JSON, b"{}".to_vec()),
+        };
+        let (ok, out) = improve(&dir, root, &args);
+        return (if ok { "200 OK" } else { "409 Conflict" }, JSON, out.into_bytes());
+    }
+    if path == "/improve" {
+        let html = std::fs::read(root.join("improve/report.html")).unwrap_or_else(|_| b"<p>No generation yet. Run: openrappter --improve run</p>".to_vec());
+        return ("200 OK", "text/html; charset=utf-8", html);
+    }
     if path == "/api/pack" { return ("200 OK", JSON, serde_json::to_vec(&state_for(root, engine, kept)).unwrap_or_default()); }
     if let Some(h) = path.strip_prefix("/api/book/") {
         let Some(p) = book_for(root, h) else { return ("404 Not Found", JSON, b"{\"error\":\"no such Brainstem\"}".to_vec()) };
@@ -369,6 +383,26 @@ pub fn try_pack(dir: &Path, root: &Path, id: &str) -> Value {
             "out": String::from_utf8_lossy(&o.stdout), "err": clip(&String::from_utf8_lossy(&o.stderr), 4000)}),
         Err(e) => serde_json::json!({"ok": false, "pack": id, "secs": secs, "out": "", "err": format!("could not start Python: {e}")}),
     }
+}
+
+/// Runs the frame-level improvement loop (`packs/improve/improve.py`) on `root`; (succeeded, what it printed).
+pub fn improve(dir: &Path, root: &Path, args: &[String]) -> (bool, String) {
+    let out = std::process::Command::new(python_for(dir)).arg(dir.join("improve/improve.py")).args(args).arg("--root").arg(root).output();
+    match out {
+        Ok(o) => (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), clip(&String::from_utf8_lossy(&o.stderr), 4000))),
+        Err(e) => (false, serde_json::json!({"error": format!("could not start Python: {e}")}).to_string()),
+    }
+}
+
+/// `openrappter --improve [init|run|status|approve CARD|reject CARD|rollback|schedule --every 6h|tick] [...]`.
+pub fn improve_cli(home: &Path, args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--improve")?;
+    let Some(dir) = packs_dir() else { eprintln!("This build has no starter packs (set OPENRAPPTER_PACKS to a packs folder)."); return Some(1) };
+    let mut rest: Vec<String> = args[i + 1..].to_vec();
+    if rest.is_empty() { rest.push("run".into()); }
+    let (ok, out) = improve(&dir, &crate::onboard::pack_root(home), &rest);
+    println!("{}", out.trim_end());
+    Some(if ok { 0 } else { 1 })
 }
 
 /// Where the update check (off unless turned on) leaves what it found.

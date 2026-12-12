@@ -1,0 +1,35 @@
+# Improve: the frame-level improvement loop
+
+OpenRappter improves a whole Brainstem by itself. You don't need an outside coordinator, and none of it needs a network unless you pick a model.
+
+A **frame** is one whole Brainstem: its `agents/`, `config.json` and static `data/`. Every frame is frozen: it is content-hashed (its id is that hash) and made read-only. Each **generation**:
+
+1. Mutates the whole parent frame into child frames. The proposer (`local` by default, or an allowed model) fills only the bounded slots in `policy.json`. `improve.py` validates them, refuses pinned slots and renders and freezes each child.
+2. Runs the children side by side against the parent on **locked data** (`tasks.json`, frozen at `init`). It runs the smoke tier first and then the full tier, with repeats and a replay cache keyed by frame id. Planted-lie probes are tasks whose claim is false, such as an exit code of 0 when no tests ran, or every test skipped. An **A/A** rerun of the parent sets the noise floor, and a paired **bootstrap CI** gives each child's delta.
+3. Gates the promotion. A child passes only if all of these hold:
+   - the CI's lower bound is above the noise floor
+   - it adds 0 new false accepts
+   - every verdict carries an executed receipt (argv, exit code and output hash)
+   - the model is on the allowlist
+   - the child frame's own tests pass
+4. Lands the winner as the next parent, under a hold, and keeps the lineage. If a change is public or risky, the loop waits for an **owner approval card** instead.
+5. Logs the decision to `decisions.jsonl` and writes `report.html`. A generation that stops partway resumes where it stopped.
+
+```
+openrappter --improve run [--generations N] [--model claude-opus-5.5|gemini-4-neon] [--live] [--public]
+openrappter --improve status | approve CARD | reject CARD | rollback
+openrappter --improve schedule --every 6h     # then `--improve tick` (for example from launchd) runs one when it is due
+```
+
+The Pack view shows a pending card with Approve and Reject buttons. `/improve` serves the lineage report.
+State is kept in `~/.openrappter/synapse/improve/`. To start from your own Brainstem instead of the starter frame, run `packs/improve/improve.py init --from DIR`.
+
+## The built-in rules (`policy.json`)
+
+- **Execute-grounded verifiers only.** Words never count as evidence.
+- **`improve.py` owns every deterministic step.** The model only fills bounded slots.
+- **Measured claims only.** Every promotion names its delta, its CI and the noise floor.
+- **Model allowlist.** Only `claude-opus-5.5`, `gemini-4-neon` or `local` (no model) may fill slots.
+- **Holds and rollback.** A promotion lands only under a hold, and `rollback` restores the previous parent.
+
+The bench engine is `builtin-frame-bench/1`. Once the Swapbench engine has proven itself, it plugs in at the same seam. Its proofs are an A/A run, a broken swap that gets caught, and replay that matches live.

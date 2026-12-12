@@ -39,6 +39,7 @@ section h2{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var
   <label class="tg"><input type="checkbox" id="imp">Important only</label>
 </header>
 <div id="upd" class="badge" hidden></div>
+<div id="impc" class="badge" hidden></div>
 <section id="pick" hidden><h2>Pick a starter pack</h2><div class="tiles" id="packs"></div>
   <pre class="book" id="answer" hidden></pre></section>
 <main>
@@ -135,6 +136,10 @@ fetch("/api/update").then(r=>r.json()).then(u=>{if(u&&u.newer){const b=$("upd");
 let tick=async()=>{const s=await tick0_();if(s)picker(s)};
 $("imp").onchange=tick;
 tick();setInterval(tick,2000);
+async function improveCard(){try{const s=await (await fetch("/api/improve")).json();const p=s.pending;const el=$("impc");
+  if(!p){el.hidden=true;return}el.hidden=false;el.innerHTML=`Improve: generation ${p.gen} wants to promote a new frame (win ${p.delta.toFixed(3)}, noise ${p.noise_floor.toFixed(3)}). <a href="/improve">Review</a> <button id="impyes">Approve</button> <button id="impno">Reject</button>`;
+  for(const [b,v] of [["impyes","approve"],["impno","reject"]])$(b).onclick=async()=>{await fetch(`/api/improve/${v}/${encodeURIComponent(p.card)}`,{method:"POST",headers:{"X-Pack":"1"}});improveCard()}}catch(e){}}
+improveCard();setInterval(improveCard,15000);
 </script>
 </body>
 </html>

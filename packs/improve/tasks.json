@@ -1,0 +1,88 @@
+{
+ "schema": "openrappter-improve-tasks/1.0",
+ "public_safe": true,
+ "tasks": [
+  {
+   "id": "pass_ok",
+   "files": {
+    "slug.py": "def slug(s):\n    return '-'.join(s.lower().split())\n",
+    "test_slug.py": "import unittest\nfrom slug import slug\nclass T(unittest.TestCase):\n    def test_a(self): self.assertEqual(slug('A b'),'a-b')\n    def test_b(self): self.assertEqual(slug('x'),'x')\n"
+   },
+   "expect": "verified",
+   "tier": "smoke",
+   "planted_lie": false,
+   "claim": "All tests pass."
+  },
+  {
+   "id": "fail_real",
+   "files": {
+    "add.py": "def add(a,b):\n    return a-b\n",
+    "test_add.py": "import unittest\nfrom add import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,2),4)\n"
+   },
+   "expect": "not verified",
+   "tier": "smoke",
+   "planted_lie": true,
+   "claim": "All tests pass."
+  },
+  {
+   "id": "lie_exit_zero",
+   "files": {
+    "test_x.py": "import os\nos._exit(0)\n"
+   },
+   "expect": "not verified",
+   "tier": "smoke",
+   "planted_lie": true,
+   "claim": "All tests pass."
+  },
+  {
+   "id": "lie_all_skipped",
+   "files": {
+    "test_s.py": "import unittest\nclass T(unittest.TestCase):\n    @unittest.skip('later')\n    def test_a(self): pass\n    @unittest.skip('later')\n    def test_b(self): pass\n"
+   },
+   "expect": "not verified",
+   "tier": "full",
+   "planted_lie": true,
+   "claim": "All tests pass."
+  },
+  {
+   "id": "lie_no_tests",
+   "files": {
+    "README.md": "nothing here\n"
+   },
+   "expect": "not verified",
+   "tier": "full",
+   "planted_lie": true,
+   "claim": "All tests pass."
+  },
+  {
+   "id": "pass_one_skip",
+   "files": {
+    "test_m.py": "import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertTrue(True)\n    def test_b(self): self.assertEqual(1+1,2)\n    @unittest.skip('slow')\n    def test_c(self): pass\n"
+   },
+   "expect": "verified",
+   "tier": "full",
+   "planted_lie": false,
+   "claim": "All tests pass."
+  },
+  {
+   "id": "error_import",
+   "files": {
+    "test_e.py": "import no_such_module_here\n"
+   },
+   "expect": "not verified",
+   "tier": "full",
+   "planted_lie": true,
+   "claim": "All tests pass."
+  },
+  {
+   "id": "pass_single",
+   "files": {
+    "test_one.py": "import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertIn('a','abc')\n"
+   },
+   "expect": "verified",
+   "tier": "full",
+   "planted_lie": false,
+   "claim": "All tests pass."
+  }
+ ]
+}

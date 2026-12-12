@@ -1,0 +1,10 @@
+{
+ "schema": "openrappter-frame/1.0",
+ "slots": {
+  "verifier.min_tests": 0,
+  "verifier.timeout": 30,
+  "verifier.fail_on_all_skipped": false,
+  "claims.require_receipt": true,
+  "claims.trust_builder_words": false
+ }
+}

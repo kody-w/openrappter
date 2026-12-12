@@ -5,13 +5,14 @@ OpenRappter improves a whole Brainstem by itself. You don't need an outside coor
 A **frame** is one whole Brainstem: its `agents/`, `config.json` and static `data/`. Every frame is frozen: it is content-hashed (its id is that hash) and made read-only. Each **generation**:
 
 1. Mutates the whole parent frame into child frames. The proposer (`local` by default, or an allowed model) fills only the bounded slots in `policy.json`. `improve.py` validates them, refuses pinned slots and renders and freezes each child.
-2. Runs the children side by side against the parent on **locked data** (`tasks.json`, frozen at `init`). It runs the smoke tier first and then the full tier, with repeats and a replay cache keyed by frame id. Planted-lie probes are tasks whose claim is false, such as an exit code of 0 when no tests ran, or every test skipped. An **A/A** rerun of the parent sets the noise floor, and a paired **bootstrap CI** gives each child's delta.
+2. **Micro first:** a child must beat the parent on the micro (smoke) tier before it touches the full tier. Then the loop runs the children side by side against the parent on **locked data** (`tasks.json`, frozen at `init`). It runs the smoke tier first and then the full tier, with repeats and a replay cache keyed by frame id. Planted-lie probes are tasks whose claim is false, such as an exit code of 0 when no tests ran, or every test skipped. An **A/A** rerun of the parent sets the noise floor, and a paired **bootstrap CI** gives each child's delta.
 3. Gates the promotion. A child passes only if all of these hold:
    - the CI's lower bound is above the noise floor
    - it adds 0 new false accepts
    - every verdict carries an executed receipt (argv, exit code and output hash)
    - the model is on the allowlist
    - the child frame's own tests pass
+   - the locked genesis rails (`test_lock.py`) are green
 4. Lands the winner as the next parent, under a hold, and keeps the lineage. If a change is public or risky, the loop waits for an **owner approval card** instead.
 5. Logs the decision to `decisions.jsonl` and writes `report.html`. A generation that stops partway resumes where it stopped.
 
@@ -35,8 +36,12 @@ BasicAgent:
 - `execute()`, `run()` and `score()` are the deterministic rails. They are sandboxed (`python -I`, a scratch folder, a bare environment) and every result carries a receipt.
 - `mutate()` and `generation()` make whole-frame children and pick a winner: the A/A noise floor must be beaten and the winner must have 0 false accepts.
 
-`python3 packs/improve/basic_frame.py --offline` runs one generation with a canned model. Without `--offline` it uses
-`claude-opus-5.5` (or `gemini-4-neon`). Each frozen frame carries a `frame.py`; the starter frame is
+`basic_frame.py` is the locked genesis base. Its bytes must match `genesis/LOCK.json`, and the rails in `test_lock.py` must
+stay green; the loop's gate runs them for every promotion. The rails judge only by a secret nonce that goes to the
+harness over stdin and is printed only after the test passes, so a model or test that prints PASS, or exits early with
+0, can't fake a pass. The starter frame's verifier uses the same sealed harness. One known gap remains: code running
+inside the harness process can still introspect the nonce (see `known_gaps` in `LOCK.json`).
+`python3 packs/improve/basic_frame.py --offline` runs one generation with a canned model. Each frozen frame carries a `frame.py`; the starter frame is
 `StarterFrame(BasicFrame)`, and the loop runs every task through that subclass's `run()`.
 
 ## The built-in rules (`policy.json`)
@@ -48,3 +53,5 @@ BasicAgent:
 - **Holds and rollback.** A promotion lands only under a hold, and `rollback` restores the previous parent.
 
 The bench engine is `builtin-frame-bench/1`. Once the Swapbench engine has proven itself, it plugs in at the same seam. Its proofs are an A/A run, a broken swap that gets caught, and replay that matches live.
+
+The RAR side of this stack (the locked BasicFrame genesis and its rails) is [kody-w/RAR#1873](https://github.com/kody-w/RAR/pull/1873).

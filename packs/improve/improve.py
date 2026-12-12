@@ -82,6 +82,15 @@ def lock_tree(d):
     os.chmod(d, 0o555)
 
 
+def lock_green():
+    """The locked genesis rails (test_lock.py) must stay green: base-frame bytes, its data, the nonce-sealed rails."""
+    r = subprocess.run([sys.executable, "-c", "import sys, test_lock as t\n"
+                        "for n in sorted(dir(t)):\n    if n.startswith('test_') and n != 'test_disallowed_model_refused': getattr(t, n)()\n"
+                        "t.test_disallowed_model_refused()\nprint('LOCK-GREEN')"],
+                       cwd=HERE, capture_output=True, text=True, timeout=300)
+    return r.returncode == 0 and r.stdout.rstrip().endswith("LOCK-GREEN")
+
+
 class Loop:
     def __init__(self, root):
         self.root = os.path.abspath(os.path.expanduser(root))
@@ -301,8 +310,9 @@ class Loop:
                 smoke = self.arm(c["frame"], "smoke", 1, live)
                 a = {"frame": c["frame"], "changes": c["changes"], "slots": c["slots"], "tier": "smoke",
                      "smoke_fa": self.false_accepts(smoke), "receipts_ok": self.executed(smoke)}
-                if a["smoke_fa"] or sum(self.score(smoke)) < sum(self.score(base_smoke)):
-                    a["dropped"] = "smoke: worse than parent or a false accept"
+                # Micro first: a child touches the full tier only after it wins on the micro tier.
+                if a["smoke_fa"] or sum(self.score(smoke)) <= sum(self.score(base_smoke)):
+                    a["dropped"] = "micro: did not beat the parent, or a false accept"
                     arms.append(a)
                     continue
                 full = self.arm(c["frame"], "full", R, live)
@@ -320,14 +330,14 @@ class Loop:
         if g["step"] == "gate":
             b = g["bench"]
             allowed = g["proposal"]["model"] in POLICY["allowed_models"]
-            best = None
+            best, green = None, lock_green()
             for a in b["arms"]:
                 if a.get("dropped"):
                     continue
                 a["gate"] = {"win_beyond_noise": a["delta"] > 0 and a["ci"][0] > b["noise_floor"],
                              "no_new_false_accepts": not a["new_false_accepts"],
                              "every_verdict_has_executed_receipt": a["receipts_ok"] and b["parent_receipts_ok"],
-                             "allowed_model": allowed, "tests_pass": self.selftest(a["frame"])}
+                             "allowed_model": allowed, "tests_pass": self.selftest(a["frame"]), "lock_green": green}
                 a["passed"] = all(a["gate"].values())
                 if a["passed"] and (best is None or (a["delta"], -len(a["changes"])) > (best["delta"], -len(best["changes"]))):
                     best = a

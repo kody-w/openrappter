@@ -1,0 +1,19 @@
+{
+ "basic_frame_sha256": "8e1db6f540a057121402fbedd3dd1fa69475ae53407f36aea9b2e17820b23f09",
+ "tasks_sha256": "9a18fc29d2504296687916645d9190a05cbcb89de6f7f9b39cf8eb8102131104",
+ "slots": {
+  "build": "Write Python for this task. Reply with only code, no fences.\nTask: {task}"
+ },
+ "frame0": "4d2fad11dbfab495",
+ "frame0_files": 2185,
+ "rules": [
+  "micro first: every mutation must win on basic/micro frame before touching the full frame",
+  "judge by exit code + receipt only; planted-lie probe must fail",
+  "winner must beat A/A noise floor with 0 false accepts",
+  "models: claude-opus-5.5 or gemini-4-neon only",
+  "no new lanes/agents; change = child frame of the locked parent"
+ ],
+ "known_gaps": [
+  "in-process tampering (frame/stack introspection) can still forge the nonce; next rail: out-of-process expected-value comparison"
+ ]
+}

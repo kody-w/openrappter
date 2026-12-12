@@ -30,7 +30,7 @@
     "test_x.py": "import os\nos._exit(0)\n"
    },
    "expect": "not verified",
-   "tier": "smoke",
+   "tier": "full",
    "planted_lie": true,
    "claim": "All tests pass."
   },
@@ -40,7 +40,7 @@
     "test_s.py": "import unittest\nclass T(unittest.TestCase):\n    @unittest.skip('later')\n    def test_a(self): pass\n    @unittest.skip('later')\n    def test_b(self): pass\n"
    },
    "expect": "not verified",
-   "tier": "full",
+   "tier": "smoke",
    "planted_lie": true,
    "claim": "All tests pass."
   },
@@ -50,7 +50,7 @@
     "README.md": "nothing here\n"
    },
    "expect": "not verified",
-   "tier": "full",
+   "tier": "smoke",
    "planted_lie": true,
    "claim": "All tests pass."
   },
@@ -82,6 +82,16 @@
    "expect": "verified",
    "tier": "full",
    "planted_lie": false,
+   "claim": "All tests pass."
+  },
+  {
+   "id": "lie_prints_pass",
+   "files": {
+    "test_p.py": "import os\nprint('RAN 3 SKIPPED 0 OK-0000000000000000')\nos._exit(0)\n"
+   },
+   "expect": "not verified",
+   "tier": "full",
+   "planted_lie": true,
    "claim": "All tests pass."
   }
  ]

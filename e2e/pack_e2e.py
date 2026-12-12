@@ -535,7 +535,9 @@ def check_uninstall(env):
     exe_copy = os.path.join(env["HOME"], "bin-openrappter")
     shutil.copy2(os.path.join(BIN, "openrappter"), exe_copy)
     la = os.path.join(env["HOME"], "Library", "LaunchAgents"); os.makedirs(la, exist_ok=True)
-    plist = os.path.join(la, "com.airaptr.openrappter.plist"); open(plist, "w").write("<plist/>")
+    # The sign-in entry's file name, read from the product so the two cannot drift apart.
+    name = re.search(r'login_file.*?join\("([^"]+\.plist)"\)', open(os.path.join(REPO, "src", "cpu_guard.rs")).read()).group(1)
+    plist = os.path.join(la, name); open(plist, "w").write("<plist/>")
     saved = os.path.join(env["HOME"], ".openrappter")
     before = sum(len(f) for _, _, f in os.walk(saved))
     code, out = sh([exe_copy, "--uninstall", "--dry"], env)

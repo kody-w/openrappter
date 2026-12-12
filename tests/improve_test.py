@@ -18,9 +18,11 @@ class Improve(unittest.TestCase):
     def setUp(self):
         rm(SCRATCH)
         self.L = improve.Loop(SCRATCH)
+        self.L.hold()
         self.L.init()
 
     def tearDown(self):
+        self.L.unhold()
         rm(SCRATCH)
 
     def test_frame_frozen_and_content_addressed(self):
@@ -48,6 +50,29 @@ class Improve(unittest.TestCase):
         self.assertEqual(self.L.state["lineage"][-1]["from"], g["parent"])
         self.assertEqual(self.L.rollback(), g["parent"])
 
+    def test_second_command_waits_for_the_hold(self):
+        with self.assertRaises(SystemExit):
+            improve.Loop(SCRATCH).hold()
+
+    def test_approval_kept_if_landing_fails(self):
+        self.L.state["pending"] = {"card": "c1", "gen": 1, "frame": "nope", "changes": []}
+        self.L.commit()
+        self.L.unhold()
+        with self.assertRaises(AssertionError):
+            self.L.decide("c1", True)
+        self.L.hold()
+        self.assertEqual(self.L.state["pending"]["card"], "c1")
+
+    def test_frames_extend_basic_frame(self):
+        import basic_frame
+        f = self.L.frame(self.L.state["parent"])
+        self.assertIsInstance(f, basic_frame.BasicFrame)
+        self.assertEqual(f.slots, self.L.slots(self.L.state["parent"]))
+        canned = lambda p: "def add(a, b):\n    return a + b" if "add" in p else "def f():\n    return 1"
+        s = basic_frame.BasicFrame(model=canned).score()
+        self.assertEqual(s["false_accepts"], 0)
+        self.assertTrue(all(isinstance(r["receipt"]["exit"], int) for r in s["rows"]))
+
     def test_policy_blocks_disallowed_model_and_pinned_slots(self):
         with self.assertRaises(SystemExit):
             self.L.propose(1, "some-other-model")
@@ -58,7 +83,17 @@ class Improve(unittest.TestCase):
     def test_resumes_half_done_generation_and_replays(self):
         self.L.state["current"] = {"gen": 1, "parent": self.L.state["parent"], "step": "propose", "started": "x"}
         self.L.commit()
-        g = improve.Loop(SCRATCH).generation()
+        self.L.state["current"]["public"] = True
+        self.L.commit()
+        self.L.unhold()
+        L2 = improve.Loop(SCRATCH)
+        L2.hold()
+        g = L2.generation()
+        L2.unhold()
+        self.L.hold()
+        self.assertTrue(g["public"])
+        if g.get("winner"):
+            self.assertTrue(self.L.state["pending"], "a resumed public generation still asks the owner")
         self.assertEqual(g["gen"], 1)
         again = self.L.run_task(g["parent"], self.L.tasks("smoke")[0], 0, False)
         self.assertTrue(again["replayed"])

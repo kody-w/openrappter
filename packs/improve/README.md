@@ -24,6 +24,21 @@ openrappter --improve schedule --every 6h     # then `--improve tick` (for examp
 The Pack view shows a pending card with Approve and Reject buttons. `/improve` serves the lineage report.
 State is kept in `~/.openrappter/synapse/improve/`. To start from your own Brainstem instead of the starter frame, run `packs/improve/improve.py init --from DIR`.
 
+## BasicFrame: the base class
+
+`basic_frame.py` is the smallest frame that can run, prove, mutate and select. Frames extend it the way agents extend
+BasicAgent:
+
+- `SLOTS` is the only part the model may change.
+- `TASKS` is the locked data, with a planted-lie probe.
+- `build()` is the model slot.
+- `execute()`, `run()` and `score()` are the deterministic rails. They are sandboxed (`python -I`, a scratch folder, a bare environment) and every result carries a receipt.
+- `mutate()` and `generation()` make whole-frame children and pick a winner: the A/A noise floor must be beaten and the winner must have 0 false accepts.
+
+`python3 packs/improve/basic_frame.py --offline` runs one generation with a canned model. Without `--offline` it uses
+`claude-opus-5.5` (or `gemini-4-neon`). Each frozen frame carries a `frame.py`; the starter frame is
+`StarterFrame(BasicFrame)`, and the loop runs every task through that subclass's `run()`.
+
 ## The built-in rules (`policy.json`)
 
 - **Execute-grounded verifiers only.** Words never count as evidence.

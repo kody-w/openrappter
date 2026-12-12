@@ -31,6 +31,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # basic_frame.py: the base class every frame extends
 ENGINE = "builtin-frame-bench/1"  # swapbench's engine plugs in here once its proofs pass
 
 
@@ -124,7 +125,8 @@ class Loop:
         if self.state.get("parent"):
             return self.state
         tasks = os.path.join(HERE, "tasks.json")
-        dsha = hashlib.sha256(open(tasks, "rb").read()).hexdigest()[:16]
+        with open(tasks, "rb") as f:
+            dsha = hashlib.sha256(f.read()).hexdigest()[:16]
         ddir = self.p("locked", dsha)
         if not os.path.isdir(ddir):
             os.makedirs(ddir)
@@ -136,6 +138,15 @@ class Loop:
         self.commit()
         self.log("init", frame=fid, data=dsha)
         return self.state
+
+    def frame(self, fid):
+        """The frozen frame as a BasicFrame subclass instance (its frame.py)."""
+        spec = importlib.util.spec_from_file_location(f"frame_{fid}", os.path.join(self.frame_dir(fid), "frame.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        import basic_frame
+        cls = next(v for v in vars(m).values() if isinstance(v, type) and issubclass(v, basic_frame.BasicFrame) and v is not basic_frame.BasicFrame)
+        return cls(slots=self.slots(fid), model=None)
 
     def frame_dir(self, fid):
         return self.p("frames", fid)
@@ -222,14 +233,8 @@ class Loop:
         for n, body in task["files"].items():
             with open(os.path.join(ws, n), "w", encoding="utf-8") as f:
                 f.write(body)
-        d = self.frame_dir(fid)
-        mods = {}
-        for name in ("verifier_agent", "claims_agent"):
-            spec = importlib.util.spec_from_file_location(f"f{fid}_{name}", os.path.join(d, "agents", name + ".py"))
-            mods[name] = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mods[name])
-        receipt = mods["verifier_agent"].run(ws)
-        verdict = mods["claims_agent"].judge(task["claim"], receipt)
+        row = self.frame(fid).run(task, ws)
+        receipt, verdict = row["receipt"], row["verdict"]
         shutil.rmtree(ws, ignore_errors=True)
         r = {"frame": fid, "task": task["id"], "rep": rep, "verdict": verdict, "expect": task["expect"], "receipt": receipt,
              "replayed": False}
@@ -274,7 +279,9 @@ class Loop:
         st = self.state
         if st.get("pending"):
             return {"waiting": st["pending"]["card"], "why": "a promotion is waiting for the owner's approval"}
-        g = st.get("current") or {"gen": st["gen"] + 1, "parent": st["parent"], "step": "propose", "started": now()}
+        g = st.get("current") or {"gen": st["gen"] + 1, "parent": st["parent"], "step": "propose", "started": now(),
+                                  "model": model, "live": live, "public": public}
+        model, live, public = g.get("model", model), g.get("live", live), g.get("public", public)
         st["current"] = g
         self.commit()
         R, B, CI = POLICY["repeats"], POLICY["bootstrap_resamples"], POLICY["ci"]
@@ -355,35 +362,47 @@ class Loop:
 
     # 5. land under a hold, with rollback -------------------------------------------------------------------
     def hold(self):
+        """One hold for a whole command, so a tick, an approval and a rollback never overwrite each other."""
         p = self.p("hold.lock")
         os.makedirs(self.dir, exist_ok=True)
-        try:
-            fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            h = load(p, {})
-            if time.time() - h.get("t", 0) < 3600:
-                raise SystemExit(f"the parent frame is held by {h.get('who')} since {h.get('ts')}")
-            os.remove(p)
-            fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        for _ in range(2):
+            try:
+                fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                break
+            except FileExistsError:
+                h = load(p, {})
+                try:
+                    os.kill(int(h.get("pid", 0)), 0)
+                    alive = int(h.get("pid", 0)) > 0
+                except (OSError, ValueError):
+                    alive = False
+                if alive:
+                    raise SystemExit(f"the loop is held by pid {h.get('pid')} since {h.get('ts')}; try again when it finishes")
+                os.remove(p)
         with os.fdopen(fd, "w") as f:
-            json.dump({"who": f"improve.py pid {os.getpid()}", "t": time.time(), "ts": now()}, f)
+            json.dump({"pid": os.getpid(), "ts": now()}, f)
+        self.state = load(self.state_p, {})
+        self.held = p
         return p
 
+    def unhold(self):
+        if getattr(self, "held", None):
+            os.remove(self.held)
+            self.held = None
+
     def land(self, fid, gen, arm, approved_by=None):
-        h = self.hold()
-        try:
+        assert getattr(self, "held", None), "land needs the hold"
+        if True:
             st = self.state
             st["lineage"].append({"gen": gen, "frame": fid, "from": st["parent"], "ts": now(), "delta": arm.get("delta"),
                                   "ci": arm.get("ci"), "changes": arm.get("changes"), "approved_by": approved_by})
             st["parent"] = fid
             self.commit()
             self.log("land", frame=fid, gen=gen, approved_by=approved_by)
-        finally:
-            os.remove(h)
 
     def rollback(self):
-        h = self.hold()
-        try:
+        assert getattr(self, "held", None), "rollback needs the hold"
+        if True:
             st = self.state
             if len(st["lineage"]) < 2:
                 raise SystemExit("nothing to roll back: the parent is the first frame")
@@ -392,8 +411,6 @@ class Loop:
             st["parent"] = top["from"]
             self.commit()
             self.log("rollback", frame=top["from"], undid=top["frame"])
-        finally:
-            os.remove(h)
         return st["parent"]
 
     def decide(self, card, yes):
@@ -401,10 +418,10 @@ class Loop:
         pend = st.get("pending")
         if not pend or pend["card"] != card:
             raise SystemExit(f"no card {card} is waiting")
-        st["pending"] = None
-        self.commit()
         if yes:
             self.land(pend["frame"], pend["gen"], pend, approved_by="owner")
+        st["pending"] = None
+        self.commit()
         self.log("approve" if yes else "reject", card=card, frame=pend["frame"])
         self.report()
         return pend
@@ -489,8 +506,24 @@ def main(argv=None):
     ap.add_argument("--off", action="store_true")
     a = ap.parse_args(argv)
     L = Loop(a.root)
-    if a.cmd != "init" and not L.state.get("parent"):
-        L.init()
+    if a.cmd in ("status", "report"):
+        if not L.state.get("parent"):
+            L.hold()
+            try:
+                L.init()
+            finally:
+                L.unhold()
+        return show(L, a)
+    L.hold()
+    try:
+        if a.cmd != "init" and not L.state.get("parent"):
+            L.init()
+        return show(L, a)
+    finally:
+        L.unhold()
+
+
+def show(L, a):
     out = None
     if a.cmd == "init":
         out = L.init(a.src)

@@ -25,7 +25,7 @@ import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PACKS = ["dev", "research", "daily-ops", "personal-twin", "launch", "company", "content"]
+PACKS = ["dev", "research", "daily-ops", "personal-twin", "launch", "company", "content", "data"]
 NOTE_EXT = (".md", ".markdown", ".txt", ".json")
 
 
@@ -122,7 +122,8 @@ class Pack:
         role, how = imp["room"], imp["how"]
         path = os.path.abspath(os.path.expanduser(path))
         files = [path] if os.path.isfile(path) else [os.path.join(d, n) for d, _, ns in os.walk(path) for n in ns]
-        files = [f for f in files if f.lower().endswith(NOTE_EXT)]
+        ext = NOTE_EXT + ((".csv",) if self.m["id"] == "data" else ())
+        files = [f for f in files if f.lower().endswith(ext)]
         dest = os.path.join(self.home(role), "sources" if how == "sources" else "notes")
         os.makedirs(dest, exist_ok=True)
         for f in files:
@@ -161,6 +162,8 @@ def gist(out):
         bits.append("not built yet: " + "; ".join(out["not_built_yet"]))
     if "holds" in out and out["holds"]:
         bits.append(f"{out['holds']} on hold")
+    if "answer" in out:
+        bits.append("answer " + json.dumps(out["answer"])[:80] + (f" from {out['rows']} rows" if out.get("rows") else ""))
     if out.get("error"):
         bits.append("error: " + str(out["error"])[:80])
     return (": " + "; ".join(bits)) if bits else ""
@@ -434,7 +437,34 @@ def first_content(p, a):
                        "clip_pipeline_s": round(t_wow - t_start, 3), "export": out}
 
 
-RUNS = {"dev": first_dev, "research": first_research, "daily-ops": first_daily, "personal-twin": first_twin, "launch": first_launch, "company": first_company, "content": first_content}
+def first_data(p, a):
+    sample = os.path.join(HERE, "data", "sample")
+    src = os.path.join(p.home("calculator"), "sources")
+    os.makedirs(src, exist_ok=True)
+    data = os.path.join(src, "orders.csv")
+    shutil.copyfile(os.path.join(sample, "orders.csv"), data)
+    with open(os.path.join(sample, "question.json"), encoding="utf-8") as f:
+        q = json.load(f)
+    with open(os.path.join(sample, "query.py"), encoding="utf-8") as f:
+        query = f.read()
+    say(1, f"Analyst: \"{q['question']}\" -> a small query (I don't do the arithmetic)...")
+    p.log("chat", "analyst")
+    p.book("analyst", "said", {"agent": "analyst", "said": "wrote the query:\n" + query})
+    say(2, "Calculator: running it on every row, in the sandbox...")
+    r = p.call("calculator", "calculator_agent.py", "ran the query", code=query, csv_path=data)
+    print(f"    {json.dumps(r.get('answer'))} from {r.get('rows')} rows" + (" (sandboxed)" if r.get("sandboxed") else "")
+          + (f" ERROR {r['error']}" if r.get("error") else ""))
+    t_wow = time.time()
+    wow = r.get("answer") == q["expected"]
+    say(3, "Calculator: a query that reaches outside your file...")
+    bad = "def answer(rows):\n    return open('/etc/hosts').read()\n"
+    b = p.call("calculator", "calculator_agent.py", "refused a query", code=bad, csv_path=data)
+    print(f"    REFUSED: {b.get('error')}")
+    return bool(wow and b.get("error")), t_wow, {"answer": r.get("answer"), "rows": r.get("rows"),
+                                                 "sandboxed": r.get("sandboxed"), "refused": b.get("error")}
+
+
+RUNS = {"dev": first_dev, "research": first_research, "daily-ops": first_daily, "personal-twin": first_twin, "launch": first_launch, "company": first_company, "content": first_content, "data": first_data}
 
 
 def first_run(p, a, t0):

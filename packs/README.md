@@ -24,6 +24,7 @@ view reads. The first runs use only Python's standard library: no model, no netw
 | **Personal Twin** | Voice, Notes | a chat bot that guesses | A reply in your greeting/sign-off from your notes; the one question your notes don't answer is asked, not guessed. |
 | **Launch** | Strategist, Channel Planner, Fact Checker, Scheduler | a chat bot that writes hype | Drop in a README: a phased plan, Show HN/PH/X/Reddit drafts, every claim marked verified or unverified, posts with unverified claims held. |
 | **Company** | Founder, Builder, Checker, Launcher, Ops | an idea and one chat bot | One sentence in: a prototype whose tests pass, a launch plan, and a claims sheet. What the pitch promises but the prototype doesn't do yet is marked UNVERIFIED. |
+| **Data** | Analyst, Calculator | pasting a spreadsheet into a chat bot | The Analyst writes a small query, the Calculator runs it on all 1,500 rows in a sandbox and gives the exact total with the code beside it; a query that reaches outside the file is refused. |
 | **Content** | Director, Writer, Narrator, Editor, Scrubber | wanting to show what your AIs did | After any pack run: a narrated, captioned clip (30 s vertical + a longer horizontal cut) of your AIs at work and the checker catching a mistake; private data scrubbed, labelled AI-generated, exported only, never uploaded. |
 
 Company Pack: *Turn any idea into an AI company. Every unicorn starts as an egg 🦖🥚* (`hatch` makes the pack).
@@ -66,6 +67,7 @@ kept as a tag); JSON may be a list of strings, a list of `{"text": ...}` objects
 | Personal Twin | Voice `notes/` | your voice (greeting, sign-off) and the facts it may use |
 | Launch | Fact Checker `sources/` | the evidence a launch claim must cite |
 | Company | Founder |
+| Data | Calculator `sources/` | your CSV files (`.csv` is also taken for this pack) the Calculator runs queries on |
 | Content | Scrubber | your private words (one per line), removed from every export | what the Founder may answer from |
 
 ## Layout

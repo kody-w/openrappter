@@ -18,7 +18,8 @@
    "title": "Checker",
    "soul": "souls/checker.md",
    "agents": [
-    "checker_agent.py"
+    "checker_agent.py",
+    "sandbox_agent.py"
    ]
   },
   {

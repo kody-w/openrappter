@@ -52,6 +52,7 @@ The starter packs' first runs use only Python's standard library: no model, no n
 | [Personal Twin](docs/packs/personal-twin.md) | Voice, Notes | A reply in your voice; what your notes don't answer is asked, not guessed. |
 | [Launch](docs/packs/launch.md) | Strategist, Channel Planner, Fact Checker, Scheduler | Launch drafts with every claim marked; posts with unverified claims are held. |
 | [Company](docs/packs/company.md) | Founder, Builder, Checker, Launcher, Ops | One sentence in: a prototype, a launch plan and a claims sheet. |
+| [Data](docs/packs/data.md) | Analyst, Calculator | The model never does the arithmetic: a query runs on every row of your file in a sandbox, with the code beside the answer. |
 | [Content](docs/packs/content.md) | Director, Writer, Narrator, Editor, Scrubber | A captioned clip of your pack at work, scrubbed and labelled AI-generated. Export only. |
 
 ## Which AI runs it

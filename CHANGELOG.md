@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.9.0
+
+- The Sandbox (`packs/agents/sandbox_agent.py`): runs Python with no network, no other programs, no reading your home folder, `/tmp` or `/etc`, writes only in a scratch folder that is deleted afterwards, and CPU, time and file-size limits (macOS). `tests/sandbox_test.py` tries each way out.
+- New Data Pack (Analyst, Calculator): the model never does the arithmetic. The Analyst writes a small `answer(rows)` query; the Calculator checks it and runs it on every row of your CSV in the Sandbox, and returns the exact answer with the code beside it. `python3 packs/pack.py try data`. See docs/packs/data.md.
+- Dev Pack Checker: the default test run is deterministic (fixed hash seed) and runs in the Sandbox on a copy of your workspace; zero tests found is not verified; a failing run hands over each failure's traceback and the files it went through.
+- `e2e/pack_e2e.py`: real-model acceptance runs only allow-listed models (`claude-opus-5.5`, `gemini-4-neon`) and checks the model each answer reports; `--vs-single` compares a pack with one helper alone on the Dev and Data tasks.
+- Measured: on 4 questions over a 1,500-row CSV the Data Pack and a single helper were both right 12 of 12 times; the Data Pack took 32.4 s at the median, the single helper 158.4 s. Dev: a tie, 3 of 3 each. How it was measured: docs/claims.md.
+
 ## Pack rc1 (release candidate)
 
 The first release candidate of OpenRappter Pack. It may still change before the final release.

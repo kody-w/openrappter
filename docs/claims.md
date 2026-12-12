@@ -1,0 +1,36 @@
+# Claims
+
+Only measured numbers go here. Each claim names how it was measured; anything not measured is not claimed.
+
+## 3.9.0: Sandbox, Data Pack, sandboxed Dev Pack checker
+
+Measured 2026-12-11 on an Apple M4 Max laptop with `python3 e2e/pack_e2e.py --only dev,data --repeat 3 --vs-single`
+(model `claude-opus-5.5` for every call, 31 calls). Pack = the starter pack's rooms with a real model doing the role
+work. Single helper = the same model alone: one answer, no checker, no sandbox. Time = start until the answer is
+graded. Grading is by code, never by a model: the Dev task by the person's own tests (`packs/dev/sample/workspace/test_slug.py`),
+the Data task by truths computed in the harness from `packs/data/sample/orders.csv` (1,500 rows, 4 questions).
+
+| Task | Arm | Passed | Time p50 (max) |
+|---|---|---|---|
+| Data (4 questions over 1,500 rows) | Data Pack | 3 of 3 runs, 12 of 12 answers | 32.4 s (33.1 s) |
+| Data (4 questions over 1,500 rows) | single helper | 3 of 3 runs, 12 of 12 answers | 158.4 s (160.2 s) |
+| Dev (slugify, the person's 3 tests) | Dev Pack | 3 of 3 | 13.4 s (23.4 s) |
+| Dev (slugify, the person's 3 tests) | single helper | 3 of 3 | 13.4 s (16.5 s) |
+
+What this does and does not show:
+
+- Data: the pack and the single helper were both right every time; the pack was about 4.9x faster at the median, because
+  the model writes a short query instead of reading every row. Accuracy is a tie on this sample, so no accuracy
+  advantage is claimed.
+- Dev: a tie on both passing and median time. In 1 of 3 pack runs the model's first draft failed; the Checker said
+  NOT VERIFIED (it agreed with the grader every time), and the second draft passed. The single helper's answers said
+  they had not run the tests.
+- In every pack run the Checker and the Calculator ran inside the Sandbox.
+- 3 runs per arm is a small sample.
+
+## The Sandbox holds
+
+`python3 tests/sandbox_test.py`: 14 tests, all passing on macOS. Code in the Sandbox could not read the home folder,
+`/tmp`, `/etc` or the repository, write outside its scratch folder, open a network connection, run another program,
+fork, follow a symlink out of a copied workspace, see the caller's environment, run past its CPU limit, or write a
+file over 64 MB; its scratch folder is gone afterwards; the Checker's verdict was the same on 5 runs out of 5.

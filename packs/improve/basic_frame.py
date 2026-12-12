@@ -11,12 +11,19 @@ ALLOWED_MODELS = ("claude-opus-5.5", "gemini-4-neon")
 
 
 def copilot_model(prompt, model="claude-opus-5.5"):
-    """Default model slot filler, allowlisted models only: `claude -p` for Claude, `gemini -p` for Gemini."""
+    """Default model slot filler, allowlisted models only: `claude -p` for Claude, `gemini -p` for Gemini,
+    then the Copilot CLI when that CLI is missing or does not offer the model."""
     if model not in ALLOWED_MODELS:
         raise ValueError(f"model not allowed: {model}")
-    argv = ["claude", "-p", prompt, "--model", model] if model.startswith("claude") else ["gemini", "-m", model, "-p", prompt]
-    r = subprocess.run(argv, capture_output=True, text=True, timeout=300)
-    return r.stdout
+    first = ["claude", "-p", prompt, "--model", model] if model.startswith("claude") else ["gemini", "-m", model, "-p", prompt]
+    for argv in (first, ["copilot", "-p", prompt, "--model", model, "-s"]):
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+        except FileNotFoundError:
+            continue
+        if r.returncode == 0 and r.stdout.strip() and "issue with the selected model" not in r.stdout:
+            return r.stdout
+    return ""
 
 
 def sha(s):

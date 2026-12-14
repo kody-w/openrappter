@@ -1,11 +1,14 @@
 # RarKeeper brand
 
+Follows the family rules in `brand/FAMILY.md`: credit points down only, and RarKeeper is built on Brainstem, which is built on RAPP.
+
 ## The idea
 A **keeper** looks after a place so nobody else has to think about it: a lighthouse keeper, a groundskeeper, a librarian.
 RarKeeper is the keeper of your AI home. It knows where every agent lives, puts new ones where they belong,
 keeps your Brainstem running, and only knocks when something truly needs you.
 
-**Tagline:** Everything in its place.
+**Family saying (always first):** Your AI lives on.
+**RarKeeper tagline:** Everything in its place.
 **Line for the README and the store:** Install once. Your agents, your Brainstem and your AIs stay organized by themselves.
 **For AIs:** The one tool your AI calls to keep its user's agents organized.
 

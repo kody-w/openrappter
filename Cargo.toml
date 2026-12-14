@@ -1,0 +1,22 @@
+[package]
+name = "rar-keeper"
+version = "1.0.0"
+edition = "2021"
+description = "Install once and every agent and Brainstem on your computer stays filed in a RAR by itself. Headless, AI-first, MCP."
+license = "MIT"
+repository = "https://github.com/kody-w/rar-keeper"
+readme = "README.md"
+keywords = ["rapp", "brainstem", "registry", "mcp", "agents"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "rar-keeper"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+strip = true
+lto = true

@@ -1,0 +1,88 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  gates:
+    name: privacy, brand, dependency lint, contract, installer pin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Privacy grep
+        run: python3 scripts/privacy_check.py
+      - name: Dependency lint (nothing above RarKeeper is named in its source)
+        run: |
+          if grep -rniE 'open ?-?rappter' src wrapper template tests reference contracts; then
+            echo "Dependency lint failed: RarKeeper's source names a product built on top of it (LAYERS.md rule 1)."; exit 1; fi
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build
+      - name: Brand lint (FAMILY.md rule 1)
+        run: python3 scripts/brand_lint.py --binary target/debug/rar-keeper
+      - name: Contract matches the binary
+        run: python3 scripts/contract.py --binary target/debug/rar-keeper --check
+      - name: Brainstem installer pin (fails loudly if its questions change)
+        run: python3 scripts/installer_pin_check.py --upstream
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy, rustfmt" }
+      - run: cargo clippy --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --bins
+      - name: Integration tests (fake HOME, recorded Brainstem fake)
+        if: runner.os != 'Windows'
+        run: cargo test --test cli
+      - name: Parity with the Python reference
+        if: runner.os != 'Windows'
+        run: python3 tests/parity.py
+
+  standalone:
+    name: standalone (empty HOME, ${{ matrix.os }})
+    strategy:
+      matrix: { os: [ubuntu-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build
+      - name: RarKeeper with only the Brainstem fake below it
+        run: |
+          export HOME="$RUNNER_TEMP/empty-home"; mkdir -p "$HOME"
+          export RAR_KEEPER_OFFLINE=1
+          B="$GITHUB_WORKSPACE/target/debug/rar-keeper"
+          K="$HOME/.brainstem/src/rapp_brainstem"; mkdir -p "$K/agents"; echo '# kernel' > "$K/brainstem.py"; echo 'Hi.' > "$K/soul.md"
+          mkdir -p "$HOME/.rar-keeper"
+          printf '{"brainstem":{"url":"http://127.0.0.1:17999","keeper":"rar-keeper","start":"python3 %s 17999 %s"}}' "$GITHUB_WORKSPACE/tests/fixtures/fake_brainstem.py" "$K" > "$HOME/.rar-keeper/config.json"
+          "$B" init --no-service | tee out.txt
+          grep -q "All set. Your AI lives on. Everything is in its place." out.txt
+          "$B" ask "are you there?" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['exit']==0, d"
+          "$B" doctor --json > /dev/null
+          "$B" uninstall --yes
+          curl -sf http://127.0.0.1:17999/health > /dev/null && echo "Brainstem still healthy after RarKeeper is removed."
+
+  brainstem-from-scratch:
+    name: real Brainstem from scratch (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: Empty HOME, pinned official installer, unmodified, through a pty
+        run: |
+          export HOME="$RUNNER_TEMP/fresh-home"; mkdir -p "$HOME"
+          B="$GITHUB_WORKSPACE/target/release/rar-keeper"
+          "$B" brainstem ensure --json | tee ensure.json || true
+          test -f "$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
+          test -f "$HOME/.brainstem/src/rapp_brainstem/agents/rar_keeper_agent.py"
+          curl -sf http://127.0.0.1:7071/health
+          "$B" brainstem status
+          echo "Sign-in needs a person (device code) or a token secret; everything up to sign-in is checked above."
+          "$B" needs || true

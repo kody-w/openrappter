@@ -1,6 +1,8 @@
 # RarKeeper north star
 
 > **Nobody ever organizes their agents by hand again.**
+>
+> RarKeeper is built on Brainstem, which is built on RAPP. With those two below it, RarKeeper is a complete product.
 
 Everything we build is measured against this one picture. If a change doesn't move us toward it, it waits.
 
@@ -27,6 +29,8 @@ Claude mentions it in passing: "Saved and filed. RarKeeper has it."
 **Day 7.** A new Brainstem release comes out. RarKeeper backs up hers, upgrades it, checks it answers, and keeps it.
 Had the check failed, it would have rolled back on its own.
 
+**A year later.** Maya gets a new laptop and switches AI tools. One line restores her whole AI from her RAR: same agents, same memory, same answers.
+
 **Week 1 total:** Maya spent 0 minutes organizing and made 1 decision. Every agent she has lives in a RAR.
 
 ## Measures (shown in `rar-keeper doctor --json` and in CI)
@@ -41,6 +45,7 @@ Had the check failed, it would have rolled back on its own.
 | Secrets ever copied into a RAR | **0**, enforced by a CI gate |
 
 ## Principles (in order: when two conflict, the higher one wins)
+0. **Your AI lives on.** Its soul, agents, memory and RARs stay in open RAPP files the user owns, and they move with them.
 1. **Do it, then say so.** Act on the user's own things and leave a receipt and an undo. Ask only before touching someone else's things.
 2. **The AI is the interface.** People talk to their AI; the AI talks to RarKeeper. RarKeeper has no app to open.
 3. **Never leave anything orphaned.** That covers agents, Brainstems, RARs and RarKeeper itself (it updates itself).
@@ -48,9 +53,9 @@ Had the check failed, it would have rolled back on its own.
 5. **Boring and safe.** One binary, no telemetry, no secrets, everything logged, and every change reversible.
 
 ## Surfaces, in priority order
-1. **The user's AI**, over MCP: Copilot, Claude, Codex, Gemini, Cursor, Brainstem and OpenRappter.
+1. **The user's AI**, over MCP: Copilot, Claude, Codex, Gemini, Cursor, Brainstem, and any app built on RarKeeper.
 2. **One line of terminal output** at install, then silence.
-3. **OpenRappter**, as the rich face when a person wants to look.
+3. **Any app built on RarKeeper** that wants to show it richly, through its MCP and `needs` queue.
 4. **The CLI**, for AIs and power users. Everything is `--json`.
 
 ## Not now

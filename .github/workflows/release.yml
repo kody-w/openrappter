@@ -1,0 +1,37 @@
+name: release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: write }
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.target }}" }
+      - run: cargo build --release --target ${{ matrix.target }}
+      - name: Package (unix)
+        if: runner.os != 'Windows'
+        run: |
+          cd target/${{ matrix.target }}/release
+          tar -czf rar-keeper-${{ matrix.target }}.tar.gz rar-keeper
+          shasum -a 256 rar-keeper-${{ matrix.target }}.tar.gz > rar-keeper-${{ matrix.target }}.tar.gz.sha256
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cd target/${{ matrix.target }}/release
+          Compress-Archive rar-keeper.exe rar-keeper-${{ matrix.target }}.zip
+          "$((Get-FileHash rar-keeper-${{ matrix.target }}.zip -Algorithm SHA256).Hash.ToLower())  rar-keeper-${{ matrix.target }}.zip" | Out-File -Encoding ascii rar-keeper-${{ matrix.target }}.zip.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/${{ matrix.target }}/release/rar-keeper-${{ matrix.target }}.*

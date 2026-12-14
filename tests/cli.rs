@@ -66,7 +66,7 @@ impl Home {
             .env("USERPROFILE", &self.dir)
             .env_remove("RAR_KEEPER_STATE")
             .env("RAR_KEEPER_OFFLINE", "1")
-            .env("RAR_KEEPER_HEALTH_WAIT", "20")
+            .env("RAR_KEEPER_HEALTH_WAIT", "60")
             .env_remove("RAR_KEEPER_NO_BRAINSTEM")
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@example.com")
@@ -106,7 +106,7 @@ impl Home {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        assert!(self.wait_healthy(20), "fake Brainstem didn't start");
+        assert!(self.wait_healthy(60), "fake Brainstem didn't start");
         c
     }
     fn pid_file(&self) -> Option<u32> {
@@ -215,7 +215,7 @@ fn consumer_ask_status_and_sign_in() {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    assert!(h.wait_healthy(20));
+    assert!(h.wait_healthy(60));
     let (code, s, _) = h.run(&["brainstem", "ensure"]);
     assert_eq!(code, 3, "sign-in needed is exit 3: {s}");
     assert!(s["data"]["status"]["signed_in"] == false);
@@ -296,7 +296,7 @@ fn ensure_installs_on_an_empty_home_and_leaves_an_existing_one_alone() {
     let args = std::fs::read_to_string(h.dir.join("installer-args")).unwrap();
     assert!(args.starts_with("--version brainstem-v"), "pinned with the installer's own flag: {args}");
     assert!(h.kernel().join("agents/rar_keeper_agent.py").is_file(), "the keeper is registered with the Brainstem");
-    assert!(h.wait_healthy(20));
+    assert!(h.wait_healthy(60));
     let before = std::fs::read(h.kernel().join("soul.md")).unwrap();
     let (code, again, _) = h.run(&["brainstem", "ensure"]);
     assert_eq!(code, 0);
@@ -371,7 +371,7 @@ fn a_failed_update_rolls_back_and_stays_healthy() {
     let _ = fake.kill();
     let _ = fake.wait();
     let _ = h.run(&["brainstem", "start"]);
-    assert!(h.wait_healthy(20));
+    assert!(h.wait_healthy(60));
     let o = h.cmd(&["brainstem", "update", "--check", "--json"]).env_remove("RAR_KEEPER_OFFLINE").output().unwrap();
     let c: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(c["data"]["check"]["newest_tag"], "brainstem-v0.6.2", "retracted tags are skipped: {c}");

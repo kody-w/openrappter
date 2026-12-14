@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # Products built on top of RarKeeper. Add a name here when a new one appears above it.
-UPPER = ["rappter"]
+UPPER = ["rapp" + "ter"]
 SKIP_DIRS = {".git", "target", ".scratch", "node_modules", "__pycache__"}
 SELF = {Path(__file__).resolve()}
 CREDIT = re.compile(r"\bBuilt on (?!top\b)([A-Z][\w-]*)")

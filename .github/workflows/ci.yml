@@ -30,7 +30,7 @@ jobs:
         run: cargo test --bins --locked
       - name: Integration tests (throwaway HOME, recorded Brainstem fake)
         if: runner.os != 'Windows'
-        run: cargo test --test cli --locked
+        run: cargo test --test cli --locked -- --test-threads=4
       - name: Parity with the Python reference
         if: runner.os != 'Windows'
         run: python3 tests/parity.py

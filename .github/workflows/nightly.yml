@@ -1,0 +1,48 @@
+name: nightly
+on:
+  schedule: [{ cron: "17 7 * * *" }]
+  workflow_dispatch:
+permissions: { contents: read, issues: write }
+jobs:
+  drift-watch:
+    name: drift watch (upstream RAPP and the Brainstem installer, never patched)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer at upstream main
+        id: installer
+        run: python3 scripts/installer_pin_check.py --upstream > installer.txt 2>&1 || echo "drift=1" >> "$GITHUB_OUTPUT"; cat installer.txt
+      - name: RAPP card code at upstream main
+        id: rapp
+        run: python3 scripts/rapp_pin_check.py --upstream > rapp.txt 2>&1 || echo "drift=1" >> "$GITHUB_OUTPUT"; cat rapp.txt
+      - name: Open an issue on drift (we never patch upstream)
+        if: steps.installer.outputs.drift == '1' || steps.rapp.outputs.drift == '1'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          title="Drift watch: upstream changed ($(date -u +%F))"
+          if gh issue list --state open --search "in:title Drift watch" --json number -q '.[0].number' | grep -q .; then
+            gh issue comment "$(gh issue list --state open --search 'in:title Drift watch' --json number -q '.[0].number')" --body-file <(cat installer.txt rapp.txt)
+          else
+            gh issue create --title "$title" --label drift --body-file <(printf 'The nightly drift watch found a change upstream. We never patch upstream; re-pin after the contract tests pass.\n\n```\n'; cat installer.txt rapp.txt; printf '```\n') || gh issue create --title "$title" --body-file <(cat installer.txt rapp.txt)
+          fi
+
+  e2e:
+    name: nightly end to end · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked
+      - name: Clean install of the real pinned Brainstem (headless), then RarKeeper on top
+        run: |
+          export HOME="$RUNNER_TEMP/fresh-home"; mkdir -p "$HOME"
+          B="$GITHUB_WORKSPACE/target/release/rar-keeper"
+          timeout 900 "$B" brainstem ensure --json | tee ensure.json || true
+          test -f "$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
+          test -f "$HOME/.brainstem/src/rapp_brainstem/agents/rar_keeper_agent.py"
+          curl -sf http://127.0.0.1:7071/health
+          "$B" brainstem status
+          echo "Sign-in needs a person or a token; everything up to sign-in is checked above."

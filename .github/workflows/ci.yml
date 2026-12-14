@@ -1,28 +1,23 @@
 name: ci
-on: [push, pull_request]
+on:
+  pull_request:
+  push: { branches: [main] }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: always }
 jobs:
-  gates:
-    name: privacy, brand, dependency lint, contract, installer pin
+  build-lint:
+    name: "gate 1: build + lint"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Privacy grep
-        run: python3 scripts/privacy_check.py
-      - name: Dependency lint (nothing above RarKeeper is named in its source)
-        run: |
-          if grep -rniE 'rapp[t]er' src wrapper template tests reference contracts; then
-            echo "Dependency lint failed: RarKeeper's source names a product built on top of it (LAYERS.md rule 1)."; exit 1; fi
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build
-      - name: Brand lint (FAMILY.md rule 1)
-        run: python3 scripts/brand_lint.py --binary target/debug/rar-keeper
-      - name: Contract matches the binary
-        run: python3 scripts/contract.py --binary target/debug/rar-keeper --check
-      - name: Brainstem installer pin (fails loudly if its questions change)
-        run: python3 scripts/installer_pin_check.py --upstream
+        with: { components: "clippy, rustfmt" }
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo build --locked
 
-  test:
-    name: test (${{ matrix.os }})
+  unit:
+    name: "gate 2: unit + integration (≥85% on core) · ${{ matrix.os }}"
     strategy:
       fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
@@ -30,43 +25,102 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with: { components: "clippy, rustfmt" }
-      - run: cargo clippy --all-targets -- -D warnings
+        with: { components: llvm-tools-preview }
       - name: Unit tests
-        run: cargo test --bins
-      - name: Integration tests (fake HOME, recorded Brainstem fake)
+        run: cargo test --bins --locked
+      - name: Integration tests (throwaway HOME, recorded Brainstem fake)
         if: runner.os != 'Windows'
-        run: cargo test --test cli
+        run: cargo test --test cli --locked
       - name: Parity with the Python reference
         if: runner.os != 'Windows'
         run: python3 tests/parity.py
+      - uses: taiki-e/install-action@cargo-llvm-cov
+        if: runner.os == 'Linux'
+      - name: Coverage gate (core ≥ 85%, ADR 0005)
+        if: runner.os == 'Linux'
+        run: |
+          cargo llvm-cov --locked --json --summary-only --output-path cov.json
+          python3 scripts/coverage_gate.py cov.json
 
-  standalone:
-    name: standalone (empty HOME, ${{ matrix.os }})
-    strategy:
-      matrix: { os: [ubuntu-latest, macos-latest] }
-    runs-on: ${{ matrix.os }}
+  contract:
+    name: "gate 3: contract"
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build
-      - name: RarKeeper with only the Brainstem fake below it
-        run: |
-          export HOME="$RUNNER_TEMP/empty-home"; mkdir -p "$HOME"
-          export RAR_KEEPER_OFFLINE=1
-          B="$GITHUB_WORKSPACE/target/debug/rar-keeper"
-          K="$HOME/.brainstem/src/rapp_brainstem"; mkdir -p "$K/agents"; echo '# kernel' > "$K/brainstem.py"; echo 'Hi.' > "$K/soul.md"
-          mkdir -p "$HOME/.rar-keeper"
-          printf '{"brainstem":{"url":"http://127.0.0.1:17999","keeper":"rar-keeper","start":"python3 %s 17999 %s"}}' "$GITHUB_WORKSPACE/tests/fixtures/fake_brainstem.py" "$K" > "$HOME/.rar-keeper/config.json"
-          "$B" init --no-service | tee out.txt
-          grep -q "All set. Your AI lives on. Everything is in its place." out.txt
-          "$B" ask "are you there?" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['exit']==0, d"
-          "$B" doctor --json > /dev/null
-          "$B" uninstall --yes
-          curl -sf http://127.0.0.1:17999/health > /dev/null && echo "Brainstem still healthy after RarKeeper is removed."
+      - run: cargo build --locked
+      - run: contracts/tests/run.sh
+      - name: Brainstem installer pin (headless, --version, tag exists)
+        run: python3 scripts/installer_pin_check.py
 
-  brainstem-from-scratch:
-    name: real Brainstem from scratch (${{ matrix.os }})
+  layer-lint:
+    name: "gate 4: layer lint"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nothing above this layer is named in code, contracts or tests
+        run: |
+          if grep -rniE 'rapp[t]er' src wrapper template tests reference contracts fakes cards scripts --include='*' ; then
+            echo "Layer lint failed: this repo names a layer above it (LAYERS.md rule 1)."; exit 1; fi
+      - name: Imports only point down (no dependency on anything above)
+        run: |
+          if grep -nE '^(rapp[t]er|openrapp)' Cargo.toml; then echo "Layer lint failed: a dependency on an upper layer"; exit 1; fi
+          echo "Layer lint passed."
+
+  brand-lint:
+    name: "gate 5: brand lint"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked
+      - run: python3 scripts/brand_lint.py --binary target/debug/rar-keeper
+
+  privacy:
+    name: "gate 6: privacy grep"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/privacy_check.py
+
+  supply-chain:
+    name: "gate 7: supply chain + SBOM"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lockfile is committed
+        run: test -f Cargo.lock && git ls-files --error-unmatch Cargo.lock
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with: { command: check advisories bans licenses sources }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-cyclonedx }
+      - run: cargo cyclonedx --format json --override-filename sbom
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: sbom.json }
+
+  secret-scan:
+    name: "gate 8: secret scan"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: gitleaks
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks git --redact --no-banner .
+
+  docs:
+    name: "gate 9: docs check"
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: python3 scripts/docs_check.py origin/${{ github.base_ref }}
+
+  preflight:
+    name: "preflight: standalone · ${{ matrix.os }}"
     strategy:
       fail-fast: false
       matrix: { os: [ubuntu-latest, macos-latest] }
@@ -74,15 +128,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
-      - name: Empty HOME, pinned official installer, unmodified, through a pty
+      - run: cargo build --locked
+      - name: Fresh, empty HOME, Brainstem fake below, network to GitHub blocked (offline)
         run: |
-          export HOME="$RUNNER_TEMP/fresh-home"; mkdir -p "$HOME"
-          B="$GITHUB_WORKSPACE/target/release/rar-keeper"
-          "$B" brainstem ensure --json | tee ensure.json || true
-          test -f "$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
-          test -f "$HOME/.brainstem/src/rapp_brainstem/agents/rar_keeper_agent.py"
-          curl -sf http://127.0.0.1:7071/health
-          "$B" brainstem status
-          echo "Sign-in needs a person (device code) or a token secret; everything up to sign-in is checked above."
-          "$B" needs || true
+          export HOME="$RUNNER_TEMP/empty-home"; mkdir -p "$HOME"
+          export RAR_KEEPER_OFFLINE=1
+          B="$GITHUB_WORKSPACE/target/debug/rar-keeper"
+          K="$HOME/.brainstem/src/rapp_brainstem"; mkdir -p "$K/agents"; echo '# kernel' > "$K/brainstem.py"; echo 'Hi.' > "$K/soul.md"
+          mkdir -p "$HOME/.rar-keeper"
+          printf '{"brainstem":{"url":"http://127.0.0.1:17999","keeper":"rar-keeper","start":"python3 %s 17999 %s"}}' "$GITHUB_WORKSPACE/fakes/brainstem/fake_brainstem.py" "$K" > "$HOME/.rar-keeper/config.json"
+          "$B" init --no-service | tee out.txt
+          grep -q "All set. Your AI lives on. Everything is in its place." out.txt
+          "$B" ask "are you there?" --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['exit']==0, d"
+          "$B" uninstall --yes
+          curl -sf http://127.0.0.1:17999/health > /dev/null && echo "Brainstem still healthy after RarKeeper is removed."
+
+  powershell-5:
+    name: "preflight: install.ps1 parses on Windows PowerShell 5.1"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          $PSVersionTable.PSVersion
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count) { $errors; exit 1 } else { "install.ps1 parses on PowerShell $($PSVersionTable.PSVersion)" }

@@ -1,0 +1,437 @@
+//! Cards and decks (RAPP L0 formats, see RAR's CONSTITUTION and `contracts/rapp.v1.md`).
+//!
+//! A card (`x_agent.py.card`) is an agent plus a `__card__` shell; a deck card (`x_agent.py.card.<Deck>`) also says
+//! which deck it belongs to. A user's home RAR is a collection of cards, and a deck is a loadout. The Brainstem runs
+//! only bare `.py` files, so loading a deck *sheds* its cards into the Brainstem's `agents/` folder; the Brainstem is
+//! never changed and has no deck code.
+//!
+//! Card data comes from RAPP's own code: `rapp_sdk.py` from the RAR repo, pinned by commit and sha256 and run
+//! unmodified through `cards/rapp_cards_shim.py` (mint, extract, seven words). Shedding is the text operation the
+//! CONSTITUTION defines: drop the `__card__` assignment, keep everything else byte for byte.
+
+use crate::util::{self, Ctx};
+use crate::{brainstem, orphans, rars, Args, Out};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// RAPP's SDK, pinned (kody-w/RAR).
+pub const RAPP_SDK_COMMIT: &str = "fb8d8c81f446df7904829225b997bb66d22f3d24";
+pub const RAPP_SDK_SHA256: &str = "32bfe2b27357269671c3f0856eeb7a860e65d6a74da36f4af8e7324681e62f47";
+const SHIM: &str = include_str!("../cards/rapp_cards_shim.py");
+
+/// Where the pinned SDK is on this computer, fetching (and checking) it once if needed.
+fn sdk(ctx: &Ctx) -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("RAR_KEEPER_RAPP_SDK") {
+        return Ok(PathBuf::from(p));
+    }
+    let cached = ctx.cache().join(format!("rapp_sdk-{}.py", &RAPP_SDK_COMMIT[..12]));
+    if util::sha256_file(&cached).as_deref() == Some(RAPP_SDK_SHA256) {
+        return Ok(cached);
+    }
+    // A local RAR checkout at the pinned content works too, with no network.
+    for (_, rar) in rars::load(ctx) {
+        if let Some(dir) = rars::checkout(&rar) {
+            let p = dir.join("rapp_sdk.py");
+            if util::sha256_file(&p).as_deref() == Some(RAPP_SDK_SHA256) {
+                ctx.write_bytes(&cached, &std::fs::read(&p).map_err(|e| e.to_string())?)?;
+                return Ok(cached);
+            }
+        }
+    }
+    if ctx.offline {
+        return Err("RAPP's card code isn't on this computer yet and RarKeeper is offline".into());
+    }
+    let curl = util::which("curl").ok_or("curl is needed to fetch RAPP's card code")?;
+    let url = format!("https://raw.githubusercontent.com/kody-w/RAR/{RAPP_SDK_COMMIT}/rapp_sdk.py");
+    let r = util::run(Command::new(curl).args(["-fsSL", &url]), Duration::from_secs(120));
+    if !r.ok {
+        return Err(format!("couldn't fetch RAPP's card code: {}", r.err.trim()));
+    }
+    if util::sha256(r.out.as_bytes()) != RAPP_SDK_SHA256 {
+        return Err("RAPP's card code doesn't match its pinned checksum; not using it".into());
+    }
+    ctx.write_bytes(&cached, r.out.as_bytes())?;
+    Ok(cached)
+}
+
+/// Ask RAPP's card code something (see the shim's docstring).
+fn shim(ctx: &Ctx, cmd: &str, req: &Value) -> Result<Value, String> {
+    let sdk = sdk(ctx)?;
+    let shim = ctx.cache().join("rapp_cards_shim.py");
+    if std::fs::read_to_string(&shim).ok().as_deref() != Some(SHIM) {
+        util::write_atomic(&shim, SHIM.as_bytes())?;
+    }
+    let py = util::which("python3").or_else(|| util::which("python")).ok_or("Python is needed for cards")?;
+    let mut child = Command::new(py)
+        .arg(&shim)
+        .arg(&sdk)
+        .arg(cmd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    use std::io::Write;
+    child.stdin.take().ok_or("no stdin")?.write_all(req.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!("RAPP's card code failed: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("RAPP's card code answered oddly: {e}"))
+}
+
+/// The bare agent inside a card: the `__card__ = {...}` assignment removed, everything else unchanged.
+pub fn shed(text: &str) -> String {
+    match crate::rapp::literal_span(text, "__card__") {
+        Some((start, end)) => {
+            let mut s = text[..start].trim_end_matches([' ', '\n']).to_string();
+            s.push('\n');
+            let rest = text[end..].trim_start_matches('\n');
+            if !rest.is_empty() {
+                s.push('\n');
+                s.push_str(rest);
+            }
+            s
+        }
+        None => text.to_string(),
+    }
+}
+
+/// Seeds are up to 70 bits, so they're compared as exact decimal text, never as floats.
+fn seed_is(v: &Value, seed: &str) -> bool {
+    if let Some(s) = v.as_str() {
+        return s == seed;
+    }
+    let text = v.to_string();
+    v.is_number() && text == seed
+}
+
+pub fn has_card(text: &str) -> bool {
+    crate::rapp::literal_span(text, "__card__").is_some()
+}
+
+/// `x_agent.py.card.Genesis` -> ("x_agent", Some("Genesis")); `x_agent.py.card` -> ("x_agent", None).
+pub fn card_name(file: &str) -> Option<(String, Option<String>)> {
+    let (stem, rest) = file.split_once(".py.card")?;
+    let deck = rest.strip_prefix('.').filter(|d| !d.is_empty()).map(String::from);
+    (rest.is_empty() || deck.is_some()).then(|| (stem.to_string(), deck))
+}
+
+/// Re-shell agents that have no card (RAPP mints one from the manifest). Returns path -> card text, or the reason
+/// there's none (for example, no manifest). Files that already wear a card are returned as they are.
+pub fn reshell(ctx: &Ctx, paths: &[PathBuf]) -> BTreeMap<PathBuf, Result<String, String>> {
+    let mut out = BTreeMap::new();
+    if paths.is_empty() {
+        return out;
+    }
+    let req = json!({"paths": paths.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>()});
+    let answer = match shim(ctx, "cards", &req) {
+        Ok(a) => a,
+        Err(e) => {
+            for p in paths {
+                out.insert(p.clone(), Err(e.clone()));
+            }
+            return out;
+        }
+    };
+    for c in answer["cards"].as_array().into_iter().flatten() {
+        let p = PathBuf::from(c["path"].as_str().unwrap_or(""));
+        let src = std::fs::read_to_string(&p).unwrap_or_default();
+        let r = if c["had_card"] == true {
+            Ok(src)
+        } else if c["card"].is_object() {
+            shim(ctx, "shell", &json!({"source": src, "card": c["card"]}))
+                .and_then(|t| t["text"].as_str().map(String::from).ok_or_else(|| "no text".into()))
+        } else {
+            Err(c["problem"].as_str().unwrap_or("no card").to_string())
+        };
+        out.insert(p, r);
+    }
+    out
+}
+
+fn home_dir(ctx: &Ctx) -> Result<PathBuf, String> {
+    rars::home(ctx).and_then(|(_, _, f)| f).ok_or_else(|| "You don't have a RAR yet. Run rar-keeper init and I'll make one.".into())
+}
+
+/// Every card in the home RAR, with its deck (if any).
+pub fn all_cards(ctx: &Ctx) -> Vec<(PathBuf, String, Option<String>)> {
+    let Ok(dir) = home_dir(ctx) else { return vec![] };
+    let mut v = vec![];
+    let mut stack = vec![dir];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            let n = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                if n != ".git" {
+                    stack.push(p);
+                }
+                continue;
+            }
+            if let Some((stem, deck)) = card_name(&n) {
+                v.push((p, stem, deck));
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+pub fn cmd_deck(ctx: &Ctx, args: &Args) -> Out {
+    match args.cmd.get(1).map(String::as_str) {
+        Some("use") => match args.cmd.get(2).cloned().or_else(|| args.opt("deck").map(String::from)) {
+            Some(d) => deck_use(ctx, &d),
+            None => Out::err(2, "Say which deck: rar-keeper deck use <Deck>."),
+        },
+        _ => deck_list(ctx),
+    }
+}
+
+pub fn deck_list(ctx: &Ctx) -> Out {
+    let cards = all_cards(ctx);
+    let mut decks: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (_, stem, deck) in &cards {
+        if let Some(d) = deck {
+            decks.entry(d.clone()).or_default().push(stem.clone());
+        }
+    }
+    let active = util::read_json(&ctx.p("deck.json")).and_then(|v| v["active"].as_str().map(String::from));
+    let loose = cards.iter().filter(|(_, _, d)| d.is_none()).count();
+    let text = if decks.is_empty() {
+        format!("Your RAR holds {} cards and no decks yet.", cards.len())
+    } else {
+        let list: Vec<String> = decks
+            .iter()
+            .map(|(d, c)| format!("{d} ({} cards){}", c.len(), if active.as_deref() == Some(d) { ", in use" } else { "" }))
+            .collect();
+        format!("Your RAR holds {} cards. Decks: {}.", cards.len(), list.join(", "))
+    };
+    Out::ok(
+        text,
+        json!({"cards": cards.len(), "loose_cards": loose, "active": active,
+        "decks": decks.iter().map(|(d, c)| json!({"deck": d, "cards": c})).collect::<Vec<_>>()}),
+    )
+}
+
+/// Write bare agents into the Brainstem's agents folder, keeping whatever they replace so it can be undone.
+fn load_into_brainstem(ctx: &Ctx, items: &[(String, String)], keep: &Path) -> Result<(Vec<Value>, Vec<Value>), String> {
+    let dir = brainstem::agents_dir(ctx);
+    if !dir.is_dir() {
+        return Err(format!("{} isn't there", ctx.show(&dir)));
+    }
+    let (mut written, mut kept) = (vec![], vec![]);
+    for (stem, bare) in items {
+        let to = dir.join(format!("{stem}.py"));
+        if let Ok(old) = std::fs::read(&to) {
+            if old == bare.as_bytes() {
+                written.push(json!({"path": to, "sha256": util::sha256(bare.as_bytes()), "was_there": true}));
+                continue;
+            }
+            let k = keep.join(format!("{stem}.py"));
+            util::write_atomic(&k, &old)?;
+            kept.push(json!({"path": to, "kept": k}));
+        }
+        util::write_atomic(&to, bare.as_bytes())?;
+        written.push(json!({"path": to, "sha256": util::sha256(bare.as_bytes())}));
+    }
+    Ok((written, kept))
+}
+
+fn deck_use(ctx: &Ctx, deck: &str) -> Out {
+    let cards: Vec<_> = all_cards(ctx).into_iter().filter(|(_, _, d)| d.as_deref() == Some(deck)).collect();
+    if cards.is_empty() {
+        return Out::err(2, format!("There's no deck called {deck} in your RAR. rar-keeper deck list shows them."));
+    }
+    let items: Vec<(String, String)> =
+        cards.iter().filter_map(|(p, stem, _)| std::fs::read_to_string(p).ok().map(|t| (stem.clone(), shed(&t)))).collect();
+    if ctx.dry_run {
+        return Out::ok(
+            format!("Would load the {deck} deck ({} agents) into your Brainstem.", items.len()),
+            json!({"deck": deck, "agents": items.iter().map(|(s, _)| s).collect::<Vec<_>>(), "dry_run": true}),
+        );
+    }
+    // The deck in use before this one: its agents come out, unless the new deck has them too.
+    let prev = util::read_json(&ctx.p("deck.json")).unwrap_or_else(|| json!({}));
+    let keep = ctx.p("decks").join(util::stamp(util::now_secs()));
+    let mut removed = vec![];
+    for w in prev["written"].as_array().into_iter().flatten() {
+        let p = PathBuf::from(w["path"].as_str().unwrap_or(""));
+        let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        if w["was_there"] == true || items.iter().any(|(s, _)| *s == stem) {
+            continue;
+        }
+        if util::sha256_file(&p).as_deref() == w["sha256"].as_str() {
+            if let Ok(b) = std::fs::read(&p) {
+                let k = keep.join("unloaded").join(p.file_name().unwrap_or_default());
+                let _ = util::write_atomic(&k, &b);
+                removed.push(json!({"path": p, "kept": k}));
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+    let (written, kept) = match load_into_brainstem(ctx, &items, &keep) {
+        Ok(x) => x,
+        Err(e) => return Out::err(1, format!("Couldn't load the deck: {e}")),
+    };
+    let _ = ctx.write_json(&ctx.p("deck.json"), &json!({"active": deck, "at": util::iso(util::now_secs()), "written": written}));
+    let said = format!("Loaded the {deck} deck: {} agents are in your Brainstem now. (undo: rar-keeper undo --last)", written.len());
+    let id = orphans::record(
+        ctx,
+        "deck-use",
+        &said,
+        json!({"deck": deck, "previous": prev, "written": written, "kept": kept, "removed": removed}),
+    );
+    Out::ok(said, json!({"id": id, "deck": deck, "loaded": written.len(), "written": written, "replaced": kept, "unloaded": removed}))
+}
+
+/// Undo a `deck-use` or `summon`: take out what was written (if unchanged since) and put back what it replaced.
+pub fn undo(ctx: &Ctx, e: &Value) {
+    for w in e["written"].as_array().into_iter().flatten() {
+        if w["was_there"] == true {
+            continue;
+        }
+        let p = PathBuf::from(w["path"].as_str().unwrap_or(""));
+        if util::sha256_file(&p).as_deref() == w["sha256"].as_str() {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+    for k in e["kept"].as_array().into_iter().flatten().chain(e["removed"].as_array().into_iter().flatten()) {
+        let (to, from) = (PathBuf::from(k["path"].as_str().unwrap_or("")), PathBuf::from(k["kept"].as_str().unwrap_or("")));
+        if let Ok(b) = std::fs::read(&from) {
+            let _ = util::write_atomic(&to, &b);
+        }
+    }
+    if let Some(card) = e["card_file"].as_str() {
+        let _ = std::fs::remove_file(card);
+    }
+    if e["action"] == "deck-use" {
+        if e["previous"].is_object() && !e["previous"].as_object().map(|o| o.is_empty()).unwrap_or(true) {
+            let _ = ctx.write_json(&ctx.p("deck.json"), &e["previous"]);
+        } else {
+            let _ = std::fs::remove_file(ctx.p("deck.json"));
+        }
+    }
+}
+
+/// `summon <seed | seven words>`: find the card in the RARs you follow, check its sha256, file it in your RAR as a
+/// card, then load it into your Brainstem.
+pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
+    let said = args.rest(1);
+    let said = said.trim();
+    if said.is_empty() {
+        return Out::err(2, "Say a card's seed or its seven words: rar-keeper summon FORGE ANVIL BLADE RUNE SHARD SMELT TEMPER.");
+    }
+    let seed = if said.chars().all(|c| c.is_ascii_digit()) {
+        said.to_string()
+    } else {
+        match shim(ctx, "seed", &json!({"words": said})) {
+            Ok(v) => v["seed"].as_str().unwrap_or("").to_string(),
+            Err(e) => return Out::err(2, format!("Those words aren't a card's seven words ({e}).")),
+        }
+    };
+    let found = match rars::each(ctx, None, "all") {
+        Ok(x) => x,
+        Err(e) => return Out::err(1, e),
+    };
+    let mut hit = None;
+    for (rid, rar, reg) in found {
+        let Ok(reg) = reg else { continue };
+        for a in reg["agents"].as_array().into_iter().flatten() {
+            let same = seed_is(&a["_seed"], &seed) || a["_seed_aliases"].as_array().into_iter().flatten().any(|s| seed_is(s, &seed));
+            if same {
+                hit = Some((rid.clone(), rar.clone(), a.clone()));
+                break;
+            }
+        }
+        if hit.is_some() {
+            break;
+        }
+    }
+    let Some((rid, rar, entry)) = hit else {
+        return Out { text: "No RAR you follow has a card with that seed.".into(), data: json!({"seed": seed, "found": false}), code: 1 };
+    };
+    let name = entry["name"].as_str().unwrap_or("").to_string();
+    let file = match rars::agent_file(ctx, &rid, &rar, &entry) {
+        Ok(f) => f,
+        Err(e) => return Out::err(1, format!("I found {name} but couldn't get it safely: {e}.")),
+    };
+    let src = std::fs::read_to_string(&file).unwrap_or_default();
+    // Its card: the shell it already wears, the RAR's own card for it, or one minted by RAPP.
+    let card_text = if has_card(&src) {
+        src.clone()
+    } else {
+        let holo = rars::read(ctx, &rar, "cards/holo_cards.json").ok().and_then(|(b, _)| serde_json::from_slice::<Value>(&b).ok());
+        let short = name.trim_end_matches("_agent");
+        let card = holo.as_ref().and_then(|h| [name.as_str(), short].iter().find_map(|k| h.get(*k).cloned()));
+        match card {
+            Some(c) => shim(ctx, "shell", &json!({"source": src, "card": c}))
+                .ok()
+                .and_then(|t| t["text"].as_str().map(String::from))
+                .unwrap_or(src.clone()),
+            None => reshell(ctx, std::slice::from_ref(&file)).remove(&file).and_then(|r| r.ok()).unwrap_or(src.clone()),
+        }
+    };
+    let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let publisher = name.split('/').next().filter(|p| p.starts_with('@')).unwrap_or("@summoned");
+    if ctx.dry_run {
+        return Out::ok(
+            format!("Would summon {name} from {rid} (checked) and load it into your Brainstem."),
+            json!({"seed": seed, "name": name, "rar": rid, "dry_run": true}),
+        );
+    }
+    let card_file = match home_dir(ctx) {
+        Ok(d) if ctx.config()["file_by"] != "pr" => d.join("cards").join(publisher).join(format!("{stem}.py.card")),
+        _ => ctx.p("cards").join(publisher).join(format!("{stem}.py.card")),
+    };
+    let card_existed = card_file.exists();
+    if let Err(e) = util::write_atomic(&card_file, card_text.as_bytes()) {
+        return Out::err(1, e);
+    }
+    if let Some(d) = card_file.ancestors().find(|a| a.join(".git").exists()) {
+        util::git(d, &["add", &card_file.to_string_lossy()]);
+        util::git(d, &["commit", "-q", "-m", &format!("Summon {name} from {rid}")]);
+    }
+    let keep = ctx.p("summoned").join(util::stamp(util::now_secs()));
+    let (written, kept) = match load_into_brainstem(ctx, &[(stem.clone(), shed(&card_text))], &keep) {
+        Ok(x) => x,
+        Err(e) => return Out::err(1, format!("Filed the card, but couldn't load it: {e}")),
+    };
+    let said = format!(
+        "Summoned {} from {rid}: checked, filed as a card in your RAR, and loaded into your Brainstem. (undo: rar-keeper undo --last)",
+        entry["display_name"].as_str().unwrap_or(&name)
+    );
+    let id = orphans::record(
+        ctx,
+        "summon",
+        &said,
+        json!({"seed": seed, "name": name, "rar": rid, "card_file": if card_existed { Value::Null } else { json!(card_file) }, "written": written, "kept": kept}),
+    );
+    Out::ok(
+        said,
+        json!({"id": id, "seed": seed, "name": name, "rar": rid, "sha256": entry["_sha256"], "card": ctx.show(&card_file), "loaded": written}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shedding_drops_only_the_card() {
+        let bare = "import x\n\nclass A:\n    pass\n";
+        let card = format!("{bare}\n\n__card__ = {{'name': 'A', 'art': '}}{{', 'n': {{'k': 1}}}}\n");
+        assert_eq!(shed(&card), bare);
+        assert_eq!(shed(bare), bare, "a bare agent is unchanged");
+        let middle = "a = 1\n__card__ = {'x': 1}\nb = 2\n";
+        assert_eq!(shed(middle), "a = 1\n\nb = 2\n");
+    }
+    #[test]
+    fn card_file_names() {
+        assert_eq!(card_name("w_agent.py.card"), Some(("w_agent".into(), None)));
+        assert_eq!(card_name("w_agent.py.card.Genesis"), Some(("w_agent".into(), Some("Genesis".into()))));
+        assert_eq!(card_name("w_agent.py"), None);
+    }
+}

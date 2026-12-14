@@ -36,6 +36,8 @@ You don't have to do anything else. It only asks when something truly needs you.
 | `rar-keeper undo --last` | Put back the last thing it did |
 | `rar-keeper ask "…"` | Ask your Brainstem, with RarKeeper's facts attached |
 | `rar-keeper carry export` / `carry restore <bundle or RAR>` | Take your AI to another computer |
+| `rar-keeper deck list` / `deck use <Deck>` | Your cards and decks; load a deck into your Brainstem (undo any time) |
+| `rar-keeper summon <seven words>` | Bring in a card: checked, filed in your RAR, loaded |
 | `rar-keeper connect --dry-run` | Show exactly what it would add to your AIs' settings |
 | `rar-keeper doctor` | Is everything all set? |
 | `rar-keeper help` | Everything else |

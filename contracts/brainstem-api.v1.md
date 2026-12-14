@@ -1,59 +1,63 @@
-# Brainstem API, v1 (as RarKeeper uses it)
+# Brainstem API, v1: the "userspace" RarKeeper relies on
 
-This describes the global Brainstem (L0) from the outside. RarKeeper (L1) only reads this interface; it never changes
-the Brainstem, its kernel files or its installer. If the Brainstem changes, this document follows it, not the
-other way round. `tests/fixtures/fake_brainstem.py` is a recorded fake of exactly this surface, and the consumer tests
-in `tests/cli.rs` run RarKeeper against it.
+This describes the global Brainstem (L1) from the outside. It is exactly what the Brainstem itself promises never to
+break, its **userspace**, as defined in its own `RELEASING.md` (kody-w/rapp-installer at `542ad72`):
 
-## Where it lives
+> "Userspace" here means the `/chat` request/response contract, the installer one-liners, the on-disk layouts
+> (`~/.brainstem`, `.env`, `.copilot_token`, `.brainstem_data/`), and the agent contract (`*_agent.py` + `BasicAgent`
+> + `perform()`). A release may fix, harden, or polish — it may never change what users and agents already rely on.
 
-| What | Default | RarKeeper config (`~/.rar-keeper/config.json`) |
+RarKeeper (L2) uses only these four things. It never edits the Brainstem, its kernel files or its installer, and it
+never relies on anything outside userspace. `fakes/brainstem/fake_brainstem.py` is a recorded fake of this surface; the
+consumer tests in `tests/cli.rs` run RarKeeper against it.
+
+## 1. `/chat` and `/health` (from `rapp_brainstem/brainstem.py`)
+
+`POST /chat` with `{ user_input, conversation_history?, session_id? }`:
+- `user_input` (string, required, non-empty after trimming), else `400 {"error": ...}`.
+- `conversation_history` (optional array of `{role, content}` objects), else `400`.
+- `session_id` (optional; one is made if missing).
+- `200` with `{"response": "<text>", ...}`. RarKeeper reads only `response`; empty or missing counts as no answer.
+  It sends one question at a time with its own facts attached and no history.
+
+`GET /health`: status, model, loaded agents and token state. RarKeeper relies on `status` (`"ok"` when healthy),
+`copilot` (`"✓"` when signed in), `version` and `agents` (names). No answer or not `200` means "not answering".
+RarKeeper only ever talks to `127.0.0.1`, and never binds a port.
+
+## 2. The installer one-liners
+
+The official installer (`install.sh` / `install.ps1` / `install.cmd`) is run unmodified, pinned in `src/brainstem.rs`
+to commit `542ad72` and its sha256, with its own `--version brainstem-vX.Y.Z` flag to pin the Brainstem it installs. It
+asks no questions; when it finishes installing it runs the Brainstem in the foreground on whatever stdin it was given.
+RarKeeper runs it with no terminal, waits for `/health`, and then supervises the Brainstem. `scripts/installer_pin_check.py`
+re-checks all of this nightly against upstream `main` (drift watch) and opens an issue here on any change.
+
+**Distributions.** A Brainstem may come from another distribution of the same kernel (another repo with the same
+`rapp_brainstem/` layout). RarKeeper reads the checkout's `origin` and `rapp_brainstem/VERSION`, offers updates only
+from that same distribution's `brainstem-v*` tags (never `main`, never a retracted tag), and never downgrades.
+
+## 3. On-disk layout
+
+| Path | Meaning | What RarKeeper does with it |
 |---|---|---|
-| Kernel folder | `~/.brainstem/src/rapp_brainstem` (has `brainstem.py`) | `brainstem.dir` |
-| Agents folder | `<kernel>/agents` | `brainstem.agents_dir` |
-| Address | `http://127.0.0.1:7071` | `brainstem.url` |
-| Who keeps it running | its own launchd job if it has one, else `~/.local/bin/brainstem` | `brainstem.keeper`, `brainstem.start` |
-| A Brainstem with no kernel folder here | (none) | `brainstem.external: true` plus `brainstem.url` |
+| `~/.brainstem/src/rapp_brainstem/` | the kernel (has `brainstem.py`, `VERSION`) | reads `VERSION`; never edits |
+| `…/rapp_brainstem/agents/` | agents the Brainstem loads (configurable: `brainstem.agents_dir`) | adds one file, `rar_keeper_agent.py`; loads deck agents as bare `.py`; moves a file that won't parse aside, with undo |
+| `…/rapp_brainstem/soul.md` | the soul | backs it up and carries it |
+| `…/rapp_brainstem/.brainstem_data/` | memory | backs it up and carries it (no secrets) |
+| `…/rapp_brainstem/.env`, `.copilot_token` | secrets | never read, copied, logged or carried |
 
-RarKeeper only talks to `127.0.0.1`. It never binds a port.
+## 4. The agent contract
 
-## `GET /health`
+`*_agent.py` files with a class extending `BasicAgent` and a `perform()` that returns a string (see `rapp.v1.md`).
+The Brainstem runs only bare `.py` files: it has no card or deck code, and RarKeeper adds none to it. Loading a deck
+means *shedding* each card to a bare `.py` in the agents folder.
 
-`200` with JSON. RarKeeper relies on:
+## Tiers
 
-| Key | Meaning |
-|---|---|
-| `status` | `"ok"` when healthy |
-| `copilot` | `"✓"` when signed in; anything else (for example `"pending"`) means it needs sign-in |
-| `version` | the kernel version, e.g. `"0.6.17"` |
-| `agents` | list of loaded agent names |
-
-Anything else is ignored. No answer, or not `200`, means "not answering".
-
-## `POST /chat`
-
-Request: `{"user_input": "<text>", "conversation_history": [], "session_id": "<id>"}`.
-Response: `200` with `{"response": "<text>", ...}`. An empty or missing `response` counts as no answer.
-RarKeeper sends one question at a time with its own facts attached and does not keep history.
-
-## Agents folder
-
-A folder of `*_agent.py` files that the Brainstem loads. RarKeeper may add exactly one file there,
-`rar_keeper_agent.py` (a thin wrapper that calls the `rar-keeper` binary), and may move a file that won't even parse
-into `.rar-keeper-aside/` with an undo. It never edits other agents in place.
-
-## Installing and updating
-
-Only through the official installer, pinned in `src/brainstem.rs` (`kody-w/rapp-installer`, commit and sha256),
-run unmodified with its own `--version <commit>` option so the Brainstem it clones is pinned too. The installer asks
-on the terminal, so RarKeeper runs it in a pseudo-terminal (the system's `script`) and answers from a fixed table
-(`INSTALLER_ANSWERS`). It stops the installer once it prints `installed!`, because the installer would then run the
-Brainstem in the foreground and start a sign-in; RarKeeper starts it in the background instead and leaves sign-in to
-the Brainstem's own page. `scripts/installer_pin_check.py` fails CI if the pinned file's checksum or the questions it
-can ask ever change (`--upstream` also watches the installer's main branch). Before an update RarKeeper takes a backup (no secrets); if `/health` or a test `/chat` fails
-afterwards it puts the previous kernel commit back.
+L1 has three self-contained tiers: the local Brainstem (above), Hippocampus (Azure Functions) and Copilot Studio.
+RarKeeper looks after the local tier only. Carrying an AI to the Hippocampus tier is a later milestone.
 
 ## Sign-in
 
-Sign-in belongs to the Brainstem. When `/health` says it isn't signed in, RarKeeper puts one sentence on its own
-`needs` queue telling the person where to sign in; it never handles tokens.
+Sign-in belongs to the Brainstem (its own `/login` flow). When `/health` says it isn't signed in, RarKeeper puts one
+sentence on its own `needs` queue saying where to sign in; it never handles tokens.

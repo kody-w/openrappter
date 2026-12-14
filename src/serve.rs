@@ -13,13 +13,22 @@ use std::time::Duration;
 
 pub const LABEL: &str = "com.rar-keeper.serve";
 
-fn tick_secs() -> u64 { std::env::var("RAR_KEEPER_TICK").ok().and_then(|v| v.parse().ok()).unwrap_or(30) }
+fn tick_secs() -> u64 {
+    std::env::var("RAR_KEEPER_TICK").ok().and_then(|v| v.parse().ok()).unwrap_or(30)
+}
 
 /// Folders the keeper watches between daily sweeps: the Brainstem's agents and the usual places people make agents.
 pub fn watch_roots(ctx: &Ctx) -> Vec<PathBuf> {
-    if let Some(a) = ctx.config()["watch_roots"].as_array() { return a.iter().filter_map(|s| s.as_str()).map(|s| util::untilde(&ctx.home, s)).collect(); }
+    if let Some(a) = ctx.config()["watch_roots"].as_array() {
+        return a.iter().filter_map(|s| s.as_str()).map(|s| util::untilde(&ctx.home, s)).collect();
+    }
     let mut v = vec![brainstem::agents_dir(ctx)];
-    for d in ["src", "Documents", "Desktop", "Projects"] { let p = ctx.home.join(d); if p.is_dir() { v.push(p); } }
+    for d in ["src", "Documents", "Desktop", "Projects"] {
+        let p = ctx.home.join(d);
+        if p.is_dir() {
+            v.push(p);
+        }
+    }
     v.retain(|p| p.is_dir());
     v.dedup();
     v
@@ -28,23 +37,34 @@ pub fn watch_roots(ctx: &Ctx) -> Vec<PathBuf> {
 /// One pass of the keeper. Returns what people should hear (usually nothing).
 pub fn pass(ctx: &Ctx, full: bool) -> Vec<String> {
     let mut said = vec![];
-    if let Some(s) = brainstem::supervise(ctx) { said.push(s); }
+    if let Some(s) = brainstem::supervise(ctx) {
+        said.push(s);
+    }
     if let Some(h) = brainstem::health(ctx) {
-        if h["copilot"].as_str() == Some("pending") { said.push(sign_in_card(ctx)); }
+        if h["copilot"].as_str() == Some("pending") {
+            said.push(sign_in_card(ctx));
+        }
     }
     let roots = if full { vec![ctx.home.clone()] } else { watch_roots(ctx) };
     let roots_arg = roots.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join(",");
     if ctx.config()["auto_file"] != false && rars::home(ctx).is_some() {
         let a = crate::Args::parse(&["adopt".into(), "--roots".into(), roots_arg]);
         let o = orphans::cmd_adopt(ctx, &a);
-        if o.code == 0 && o.data["filed"].as_array().map(|f| !f.is_empty()).unwrap_or(false) { said.push(o.text); }
+        if o.code == 0 && o.data["filed"].as_array().map(|f| !f.is_empty()).unwrap_or(false) {
+            said.push(o.text);
+        }
     }
     said
 }
 
 fn sign_in_card(ctx: &Ctx) -> String {
     let line = "Your Brainstem needs you to sign in again. It's one click: [Sign in]".to_string();
-    crate::face::ask(ctx, "signin", "Your Brainstem needs you to sign in again. It's one click.", &[("Sign in", Some(format!("open:{}", brainstem::url(ctx)))), ("Later", None)]);
+    crate::face::ask(
+        ctx,
+        "signin",
+        "Your Brainstem needs you to sign in again. It's one click.",
+        &[("Sign in", Some(format!("open:{}", brainstem::url(ctx)))), ("Later", None)],
+    );
     line
 }
 
@@ -52,9 +72,13 @@ pub fn cmd_serve(ctx: &Ctx, args: &Args) -> Out {
     std::env::set_var("RAR_KEEPER_BY", "keeper");
     let lock = ctx.p("serve.pid");
     if let Some(pid) = std::fs::read_to_string(&lock).ok().and_then(|s| s.trim().parse::<u32>().ok()) {
-        if pid != std::process::id() && alive(pid) && !args.flag("once") { return Out::ok("RarKeeper is already keeping watch.", json!({"running": pid})); }
+        if pid != std::process::id() && alive(pid) && !args.flag("once") {
+            return Out::ok("RarKeeper is already keeping watch.", json!({"running": pid}));
+        }
     }
-    if !ctx.dry_run { let _ = ctx.write_bytes(&lock, std::process::id().to_string().as_bytes()); }
+    if !ctx.dry_run {
+        let _ = ctx.write_bytes(&lock, std::process::id().to_string().as_bytes());
+    }
     if args.flag("once") {
         let said = pass(ctx, args.flag("full"));
         return Out::ok(if said.is_empty() { "All set.".to_string() } else { said.join("\n") }, json!({"said": said}));
@@ -67,15 +91,24 @@ pub fn cmd_serve(ctx: &Ctx, args: &Args) -> Out {
             let _ = cmd_morning(ctx, args);
             last_morning = now;
         } else {
-            for line in pass(ctx, false) { eprintln!("{} {line}", util::iso(util::now_secs())); }
+            for line in pass(ctx, false) {
+                eprintln!("{} {line}", util::iso(util::now_secs()));
+            }
         }
-        if now.saturating_sub(last_tidy) >= 3600 { for line in brainstem::tidy_agents(ctx) { eprintln!("{line}"); } last_tidy = now; }
+        if now.saturating_sub(last_tidy) >= 3600 {
+            for line in brainstem::tidy_agents(ctx) {
+                eprintln!("{line}");
+            }
+            last_tidy = now;
+        }
         std::thread::sleep(Duration::from_secs(tick_secs()));
     }
 }
 
 fn alive(pid: u32) -> bool {
-    if cfg!(windows) { return true; }
+    if cfg!(windows) {
+        return true;
+    }
     util::run(Command::new("kill").args(["-0", &pid.to_string()]), Duration::from_secs(5)).ok
 }
 
@@ -85,7 +118,10 @@ pub fn cmd_morning(ctx: &Ctx, args: &Args) -> Out {
     let up = crate::setup::cmd_update_self(ctx, &Args::parse(&["update-self".into(), "--check".into()]));
     steps.push(json!({"step": "update-self", "said": up.text}));
     if !ctx.offline {
-        match rars::discover(ctx) { Ok((_, new, _)) => steps.push(json!({"step": "discover", "new": new})), Err(e) => steps.push(json!({"step": "discover", "error": e})) }
+        match rars::discover(ctx) {
+            Ok((_, new, _)) => steps.push(json!({"step": "discover", "new": new})),
+            Err(e) => steps.push(json!({"step": "discover", "error": e})),
+        }
     }
     let said = pass(ctx, true);
     steps.push(json!({"step": "sweep", "said": said}));
@@ -95,7 +131,10 @@ pub fn cmd_morning(ctx: &Ctx, args: &Args) -> Out {
     }
     let d = cmd_digest(ctx, args);
     steps.push(json!({"step": "digest", "said": d.text}));
-    if !ctx.dry_run { let _ = ctx.write_json(&ctx.p("morning.json"), &json!({"at_secs": util::now_secs(), "at": util::iso(util::now_secs()), "steps": steps})); }
+    if !ctx.dry_run {
+        let _ = ctx
+            .write_json(&ctx.p("morning.json"), &json!({"at_secs": util::now_secs(), "at": util::iso(util::now_secs()), "steps": steps}));
+    }
     Out::ok(d.text, json!({"steps": steps}))
 }
 
@@ -106,16 +145,27 @@ pub fn cmd_digest(ctx: &Ctx, _args: &Args) -> Out {
     let mut decisions = vec![];
     for (rid, rar) in rars::load(ctx) {
         let w = rars::watch(&rar).to_string();
-        if w == "mute" { continue; }
-        if w == "undecided" { decisions.push(format!("Follow {rid}?")); }
+        if w == "mute" {
+            continue;
+        }
+        if w == "undecided" {
+            decisions.push(format!("Follow {rid}?"));
+        }
         let Ok(reg) = rars::registry(ctx, &rar) else { continue };
-        let now: serde_json::Map<String, Value> = reg["agents"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str().map(|n| (n.to_string(), a["_sha256"].clone()))).collect();
+        let now: serde_json::Map<String, Value> = reg["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["name"].as_str().map(|n| (n.to_string(), a["_sha256"].clone())))
+            .collect();
         if w == "follow" {
             if let Some(old) = st["agents"][&rid].as_object() {
                 let new = now.keys().filter(|n| !old.contains_key(*n)).count();
                 let changed = now.iter().filter(|(n, s)| old.get(*n).map(|o| o != *s).unwrap_or(false)).count();
                 let removed = old.keys().filter(|n| !now.contains_key(*n)).count();
-                if new + changed + removed > 0 { changes.push(json!({"rar": rid, "new": new, "changed": changed, "removed": removed})); }
+                if new + changed + removed > 0 {
+                    changes.push(json!({"rar": rid, "new": new, "changed": changed, "removed": removed}));
+                }
             }
             st["agents"][&rid] = Value::Object(now);
         }
@@ -125,16 +175,40 @@ pub fn cmd_digest(ctx: &Ctx, _args: &Args) -> Out {
     st["decisions"] = json!(decisions);
     let log = orphans::log_entries(ctx);
     let since = st["log_seen"].as_u64().unwrap_or(0) as usize;
-    let filed: usize = log.iter().skip(since).filter(|e| e["action"] == "file" && e["undone"] != true).map(|e| e["files"].as_array().map(|f| f.len()).unwrap_or(0)).sum();
+    let filed: usize = log
+        .iter()
+        .skip(since)
+        .filter(|e| e["action"] == "file" && e["undone"] != true)
+        .map(|e| e["files"].as_array().map(|f| f.len()).unwrap_or(0))
+        .sum();
     st["log_seen"] = json!(log.len());
-    if !ctx.dry_run { let _ = ctx.write_json(&ctx.p("digest.json"), &st); }
+    if !ctx.dry_run {
+        let _ = ctx.write_json(&ctx.p("digest.json"), &st);
+    }
     let mut parts = vec![];
-    if filed > 0 { parts.push(format!("Filed {filed} new agents in your RAR.")); }
-    for c in &changes { parts.push(format!("{} has {} new, {} changed, {} removed.", c["rar"].as_str().unwrap_or(""), c["new"], c["changed"], c["removed"])); }
-    if parts.is_empty() && fresh.is_empty() { return Out::ok("All set. Nothing new today.", json!({"changes": [], "filed": 0, "decisions": [], "posted": null})); }
+    if filed > 0 {
+        parts.push(format!("Filed {filed} new agents in your RAR."));
+    }
+    for c in &changes {
+        parts.push(format!(
+            "{} has {} new, {} changed, {} removed.",
+            c["rar"].as_str().unwrap_or(""),
+            c["new"],
+            c["changed"],
+            c["removed"]
+        ));
+    }
+    if parts.is_empty() && fresh.is_empty() {
+        return Out::ok("All set. Nothing new today.", json!({"changes": [], "filed": 0, "decisions": [], "posted": null}));
+    }
     let posted = fresh.first().and_then(|q| {
         let rid = q.trim_start_matches("Follow ").trim_end_matches('?');
-        crate::face::ask(ctx, &format!("follow-{}", crate::orphans::slug(rid)), q, &[("Follow", Some(format!("run:follow --rar {rid}"))), ("Not now", Some(format!("run:mute --rar {rid}")))])
+        crate::face::ask(
+            ctx,
+            &format!("follow-{}", crate::orphans::slug(rid)),
+            q,
+            &[("Follow", Some(format!("run:follow --rar {rid}"))), ("Not now", Some(format!("run:mute --rar {rid}")))],
+        )
     });
     let text = [parts.join(" "), fresh.join(" ")].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
     Out::ok(text, json!({"changes": changes, "filed": filed, "decisions": fresh, "posted": posted}))
@@ -142,10 +216,16 @@ pub fn cmd_digest(ctx: &Ctx, _args: &Args) -> Out {
 
 // ---- the login service ----
 
-pub fn exe() -> PathBuf { std::env::current_exe().unwrap_or_else(|_| PathBuf::from("rar-keeper")) }
+pub fn exe() -> PathBuf {
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("rar-keeper"))
+}
 
-fn plist_path(ctx: &Ctx) -> PathBuf { ctx.home.join("Library/LaunchAgents").join(format!("{LABEL}.plist")) }
-fn unit_path(ctx: &Ctx) -> PathBuf { ctx.home.join(".config/systemd/user/rar-keeper.service") }
+fn plist_path(ctx: &Ctx) -> PathBuf {
+    ctx.home.join("Library/LaunchAgents").join(format!("{LABEL}.plist"))
+}
+fn unit_path(ctx: &Ctx) -> PathBuf {
+    ctx.home.join(".config/systemd/user/rar-keeper.service")
+}
 
 pub fn service_file(ctx: &Ctx) -> (PathBuf, String) {
     let exe = exe();
@@ -167,13 +247,33 @@ pub fn service_file(ctx: &Ctx) -> (PathBuf, String) {
 
 pub fn install_service(ctx: &Ctx) -> Out {
     let (path, body) = service_file(ctx);
-    if ctx.dry_run { return Out::ok(format!("Would start the keeper at login ({}).", ctx.show(&path)), json!({"would_write": ctx.show(&path)})); }
+    if ctx.dry_run {
+        return Out::ok(format!("Would start the keeper at login ({}).", ctx.show(&path)), json!({"would_write": ctx.show(&path)}));
+    }
     if cfg!(windows) {
-        let r = util::run(Command::new("schtasks").args(["/Create", "/F", "/SC", "ONLOGON", "/TN", "RarKeeper", "/TR", &format!("\"{}\" serve", exe().display())]), Duration::from_secs(30));
-        return if r.ok { Out::ok("The keeper starts at sign-in.", json!({"service": "schtasks"})) } else { Out::err(1, r.err.trim().to_string()) };
+        let r = util::run(
+            Command::new("schtasks").args([
+                "/Create",
+                "/F",
+                "/SC",
+                "ONLOGON",
+                "/TN",
+                "RarKeeper",
+                "/TR",
+                &format!("\"{}\" serve", exe().display()),
+            ]),
+            Duration::from_secs(30),
+        );
+        return if r.ok {
+            Out::ok("The keeper starts at sign-in.", json!({"service": "schtasks"}))
+        } else {
+            Out::err(1, r.err.trim().to_string())
+        };
     }
     if std::fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
-        if let Err(e) = ctx.write_bytes(&path, body.as_bytes()) { return Out::err(1, e); }
+        if let Err(e) = ctx.write_bytes(&path, body.as_bytes()) {
+            return Out::err(1, e);
+        }
     }
     start_service(ctx)
 }
@@ -182,13 +282,20 @@ fn start_service(ctx: &Ctx) -> Out {
     let r = if cfg!(target_os = "macos") {
         let dom = format!("gui/{}", util::run(Command::new("id").arg("-u"), Duration::from_secs(5)).out.trim());
         let loaded = util::run(Command::new("launchctl").args(["print", &format!("{dom}/{LABEL}")]), Duration::from_secs(10)).ok;
-        if loaded { util::run(Command::new("launchctl").args(["kickstart", &format!("{dom}/{LABEL}")]), Duration::from_secs(10)) }
-        else { util::run(Command::new("launchctl").args(["bootstrap", &dom, &plist_path(ctx).to_string_lossy()]), Duration::from_secs(10)) }
+        if loaded {
+            util::run(Command::new("launchctl").args(["kickstart", &format!("{dom}/{LABEL}")]), Duration::from_secs(10))
+        } else {
+            util::run(Command::new("launchctl").args(["bootstrap", &dom, &plist_path(ctx).to_string_lossy()]), Duration::from_secs(10))
+        }
     } else {
         let _ = util::run(Command::new("systemctl").args(["--user", "daemon-reload"]), Duration::from_secs(20));
         util::run(Command::new("systemctl").args(["--user", "enable", "--now", "rar-keeper.service"]), Duration::from_secs(20))
     };
-    if r.ok { Out::ok("The keeper is running and starts at login.", json!({"service": "running"})) } else { Out::err(1, format!("Couldn't start the keeper: {}", r.err.trim())) }
+    if r.ok {
+        Out::ok("The keeper is running and starts at login.", json!({"service": "running"}))
+    } else {
+        Out::err(1, format!("Couldn't start the keeper: {}", r.err.trim()))
+    }
 }
 
 pub fn service_status(ctx: &Ctx) -> Value {
@@ -199,15 +306,35 @@ pub fn service_status(ctx: &Ctx) -> Value {
 
 pub fn cmd_service(ctx: &Ctx, args: &Args) -> Out {
     match args.cmd.get(1).map(String::as_str).or(args.opt("action")).unwrap_or("status") {
-        "status" => { let s = service_status(ctx); Out::ok(if s["running"] == true { "The keeper is running." } else if s["installed"] == true { "The keeper is set to start at login but isn't running right now." } else { "The keeper isn't set up yet. rar-keeper init sets it up." }, s) }
+        "status" => {
+            let s = service_status(ctx);
+            Out::ok(
+                if s["running"] == true {
+                    "The keeper is running."
+                } else if s["installed"] == true {
+                    "The keeper is set to start at login but isn't running right now."
+                } else {
+                    "The keeper isn't set up yet. rar-keeper init sets it up."
+                },
+                s,
+            )
+        }
         "start" | "install" => install_service(ctx),
         "stop" => {
-            if ctx.dry_run { return Out::ok("Would stop the keeper.", json!({})); }
+            if ctx.dry_run {
+                return Out::ok("Would stop the keeper.", json!({}));
+            }
             let r = if cfg!(target_os = "macos") {
                 let dom = format!("gui/{}", util::run(Command::new("id").arg("-u"), Duration::from_secs(5)).out.trim());
                 util::run(Command::new("launchctl").args(["bootout", &format!("{dom}/{LABEL}")]), Duration::from_secs(10))
-            } else { util::run(Command::new("systemctl").args(["--user", "disable", "--now", "rar-keeper.service"]), Duration::from_secs(20)) };
-            if r.ok { Out::ok("Stopped the keeper. It starts again with rar-keeper service start.", json!({"stopped": true})) } else { Out::err(1, r.err.trim().to_string()) }
+            } else {
+                util::run(Command::new("systemctl").args(["--user", "disable", "--now", "rar-keeper.service"]), Duration::from_secs(20))
+            };
+            if r.ok {
+                Out::ok("Stopped the keeper. It starts again with rar-keeper service start.", json!({"stopped": true}))
+            } else {
+                Out::err(1, r.err.trim().to_string())
+            }
         }
         _ => Out::err(2, "service takes status, start or stop."),
     }

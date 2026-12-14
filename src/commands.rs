@@ -7,7 +7,13 @@ use serde_json::{json, Value};
 
 /// name, what it does (plain words for people), when an AI should call it, arguments (name, type, required, what),
 /// and whether it can change anything.
-pub struct Spec { pub name: &'static str, pub says: &'static str, pub when: &'static str, pub args: &'static [(&'static str, &'static str, bool, &'static str)], pub writes: bool }
+pub struct Spec {
+    pub name: &'static str,
+    pub says: &'static str,
+    pub when: &'static str,
+    pub args: &'static [(&'static str, &'static str, bool, &'static str)],
+    pub writes: bool,
+}
 
 const RAR: (&str, &str, bool, &str) = ("rar", "string", false, "limit to one RAR, e.g. owner/repo");
 const QUERY: (&str, &str, bool, &str) = ("query", "string", false, "words to find an agent by name, tag or description");
@@ -47,6 +53,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec { name: "update-self", says: "Update RarKeeper itself (checked before it swaps).", when: "The user asks to update RarKeeper.", args: &[], writes: true },
     Spec { name: "uninstall", says: "Remove RarKeeper and only the files it made. Your Brainstem and RARs stay.", when: "The user wants RarKeeper gone.", args: &[], writes: true },
     Spec { name: "carry", says: "Take your AI with you: your whole RAR plus your soul, memory and agents in one bundle (no secrets), restored anywhere.", when: "The user is moving computers, removing a tool, or wants to be sure nothing is lost. `carry export` makes the bundle; `carry restore <bundle|RAR>` brings it back and checks it answers.", args: &[("action", "string", true, "export | restore"), ("from", "string", false, "for restore: a bundle file, a RAR folder or owner/repo"), ("to", "string", false, "for export: where to write the bundle")], writes: true },
+    Spec { name: "deck-list", says: "Your cards and decks.", when: "The user asks what cards or decks their AI has, or which deck is in use.", args: &[], writes: false },
+    Spec { name: "deck-use", says: "Load a deck: its agents go into your Brainstem (undo any time).", when: "The user wants to switch what their AI can do to a named deck (a loadout of cards).", args: &[("deck", "string", true, "the deck's name, e.g. Genesis")], writes: true },
+    Spec { name: "summon", says: "Bring in a card by its seed or seven words: checked, filed in your RAR, loaded.", when: "The user says a card's seven words, scans its seed, or asks to summon a card.", args: &[("words", "string", true, "the seven words, or the seed number")], writes: true },
     Spec { name: "needs", says: "Anything that needs you (a real choice or a sign-in).", when: "Check this at the start of a chat or whenever RarKeeper exits 3; ask the user the one sentence with its buttons, then call decide with their pick.", args: &[], writes: false },
     Spec { name: "decide", says: "Pass on your answer to a question RarKeeper asked.", when: "The user picked a button for one of the open decisions.", args: &[("id", "string", true, "the decision id"), ("choice", "string", true, "the button label they picked")], writes: true },
     Spec { name: "help", says: "This list.", when: "You need the command list or schemas.", args: &[], writes: false },
@@ -58,32 +67,68 @@ pub fn help(args: &Args) -> Out {
         "args": c.args.iter().map(|(n, t, r, d)| json!({"name": n, "type": t, "required": r, "description": d})).collect::<Vec<_>>(),
     })).collect();
     let mut text = format!("{} RarKeeper: {}\nYour home RAR is your AI: its soul, agents and memory, in files you own. RarKeeper keeps every agent and Brainstem on this computer filed in it.\n\n", crate::SAYING, crate::TAGLINE);
-    for c in COMMANDS { text.push_str(&format!("  {:<12} {}\n", c.name, c.says)); }
+    for c in COMMANDS {
+        text.push_str(&format!("  {:<12} {}\n", c.name, c.says));
+    }
     text.push_str("\nBuilt on Brainstem · speaks RAPP. Add --json to any command for machine-readable output. Exit codes: 0 ok, 1 error, 2 bad usage, 3 needs you, 4 unfiled agents (--strict).");
     let _ = args;
-    Out::ok(text, json!({"version": crate::VERSION, "schema": crate::SCHEMA, "exit_codes": {"0": "ok", "1": "error", "2": "bad usage", "3": "needs a person", "4": "unfiled agents found (--strict)"}, "commands": cmds}))
+    Out::ok(
+        text,
+        json!({"version": crate::VERSION, "schema": crate::SCHEMA, "exit_codes": {"0": "ok", "1": "error", "2": "bad usage", "3": "needs a person", "4": "unfiled agents found (--strict)"}, "commands": cmds}),
+    )
 }
 
 /// `do "<request>"`: ask the host Brainstem which commands fit, then run the ones that only touch the user's own
 /// things. Anything else comes back as a plan to confirm (exit 3), never done silently.
 pub fn cmd_do(ctx: &Ctx, args: &Args) -> Out {
     let request = args.rest(1);
-    if request.trim().is_empty() { return Out::err(2, "Say what you want, e.g. rar-keeper do \"file my new agents\"."); }
+    if request.trim().is_empty() {
+        return Out::err(2, "Say what you want, e.g. rar-keeper do \"file my new agents\".");
+    }
     let names: Vec<&str> = COMMANDS.iter().map(|c| c.name).filter(|n| !matches!(*n, "serve" | "do" | "uninstall" | "help")).collect();
     let prompt = format!(
         "You plan commands for RarKeeper. Commands: {}. Reply with ONLY a JSON array of objects {{\"command\": name, \"args\": [words], \"outside_own_rar\": true|false}} for this request: {}",
         names.join(", "), request);
     let plan_text = match crate::brainstem::chat(ctx, &prompt) {
         Ok(t) => t,
-        Err(e) => return Out { text: format!("This needs your Brainstem to plan it, and it didn't answer ({e})."), data: json!({"error": e, "needs": "brainstem"}), code: 3 },
+        Err(e) => {
+            return Out {
+                text: format!("This needs your Brainstem to plan it, and it didn't answer ({e})."),
+                data: json!({"error": e, "needs": "brainstem"}),
+                code: 3,
+            }
+        }
     };
     let plan: Vec<Value> = extract_json_array(&plan_text).unwrap_or_default();
     let plan: Vec<Value> = plan.into_iter().filter(|p| p["command"].as_str().map(|c| names.contains(&c)).unwrap_or(false)).collect();
-    if plan.is_empty() { return Out { text: "I couldn't turn that into a plan. Try saying it another way.".into(), data: json!({"plan": [], "brainstem_said": plan_text}), code: 2 }; }
-    let risky = plan.iter().any(|p| p["outside_own_rar"].as_bool().unwrap_or(true) && COMMANDS.iter().any(|c| Some(c.name) == p["command"].as_str() && c.writes));
-    let lines: Vec<String> = plan.iter().map(|p| format!("rar-keeper {} {}", p["command"].as_str().unwrap_or(""), p["args"].as_array().map(|a| a.iter().filter_map(|w| w.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default()).trim().to_string()).collect();
+    if plan.is_empty() {
+        return Out {
+            text: "I couldn't turn that into a plan. Try saying it another way.".into(),
+            data: json!({"plan": [], "brainstem_said": plan_text}),
+            code: 2,
+        };
+    }
+    let risky = plan.iter().any(|p| {
+        p["outside_own_rar"].as_bool().unwrap_or(true) && COMMANDS.iter().any(|c| Some(c.name) == p["command"].as_str() && c.writes)
+    });
+    let lines: Vec<String> = plan
+        .iter()
+        .map(|p| {
+            format!(
+                "rar-keeper {} {}",
+                p["command"].as_str().unwrap_or(""),
+                p["args"].as_array().map(|a| a.iter().filter_map(|w| w.as_str()).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+            )
+            .trim()
+            .to_string()
+        })
+        .collect();
     if (risky && !ctx.yes) || ctx.dry_run {
-        return Out { text: format!("Here's the plan; say yes to go ahead:\n  {}", lines.join("\n  ")), data: json!({"plan": plan, "done": false, "needs": if ctx.dry_run { "nothing: dry run" } else { "a yes: this touches something outside your own RAR" }}), code: if ctx.dry_run { 0 } else { 3 } };
+        return Out {
+            text: format!("Here's the plan; say yes to go ahead:\n  {}", lines.join("\n  ")),
+            data: json!({"plan": plan, "done": false, "needs": if ctx.dry_run { "nothing: dry run" } else { "a yes: this touches something outside your own RAR" }}),
+            code: if ctx.dry_run { 0 } else { 3 },
+        };
     }
     let mut results = vec![];
     let mut said = vec![];
@@ -109,7 +154,9 @@ mod tests {
     use super::*;
     #[test]
     fn every_command_says_when_to_use_it() {
-        for c in COMMANDS { assert!(!c.when.is_empty() && !c.says.is_empty(), "{}", c.name); }
+        for c in COMMANDS {
+            assert!(!c.when.is_empty() && !c.says.is_empty(), "{}", c.name);
+        }
     }
     #[test]
     fn plans_are_read_out_of_chatty_answers() {

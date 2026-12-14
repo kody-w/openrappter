@@ -539,6 +539,41 @@
       },
       {
         "args": [],
+        "name": "deck-list",
+        "says": "Your cards and decks.",
+        "when_to_use": "The user asks what cards or decks their AI has, or which deck is in use.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "the deck's name, e.g. Genesis",
+            "name": "deck",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "deck-use",
+        "says": "Load a deck: its agents go into your Brainstem (undo any time).",
+        "when_to_use": "The user wants to switch what their AI can do to a named deck (a loadout of cards).",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "the seven words, or the seed number",
+            "name": "words",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "summon",
+        "says": "Bring in a card by its seed or seven words: checked, filed in your RAR, loaded.",
+        "when_to_use": "The user says a card's seven words, scans its seed, or asks to summon a card.",
+        "writes": true
+      },
+      {
+        "args": [],
         "name": "needs",
         "says": "Anything that needs you (a real choice or a sign-in).",
         "when_to_use": "Check this at the start of a chat or whenever RarKeeper exits 3; ask the user the one sentence with its buttons, then call decide with their pick.",
@@ -1505,6 +1540,72 @@
           "type": "object"
         },
         "name": "carry"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Your cards and decks. When to use: The user asks what cards or decks their AI has, or which deck is in use.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "deck_list"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Load a deck: its agents go into your Brainstem (undo any time). When to use: The user wants to switch what their AI can do to a named deck (a loadout of cards).",
+        "inputSchema": {
+          "properties": {
+            "deck": {
+              "description": "the deck's name, e.g. Genesis",
+              "type": "string"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "deck"
+          ],
+          "type": "object"
+        },
+        "name": "deck_use"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Bring in a card by its seed or seven words: checked, filed in your RAR, loaded. When to use: The user says a card's seven words, scans its seed, or asks to summon a card.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "words": {
+              "description": "the seven words, or the seed number",
+              "type": "string"
+            }
+          },
+          "required": [
+            "words"
+          ],
+          "type": "object"
+        },
+        "name": "summon"
       },
       {
         "annotations": {

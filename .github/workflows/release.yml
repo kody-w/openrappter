@@ -1,7 +1,9 @@
 name: release
+# Every artifact is built here from a tag, never on a laptop: binaries for each platform, sha256 checksums, an SBOM,
+# and Sigstore cosign signatures (keyless, tied to this workflow's identity).
 on:
   push: { tags: ["v*"] }
-permissions: { contents: write }
+permissions: { contents: write, id-token: write }
 jobs:
   build:
     strategy:
@@ -17,12 +19,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "${{ matrix.target }}" }
-      - run: cargo build --release --target ${{ matrix.target }}
+      - name: Reproducible build
+        env: { SOURCE_DATE_EPOCH: "0", CARGO_INCREMENTAL: "0", RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=." }
+        run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         run: |
           cd target/${{ matrix.target }}/release
-          tar -czf rar-keeper-${{ matrix.target }}.tar.gz rar-keeper
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf rar-keeper-${{ matrix.target }}.tar.gz rar-keeper 2>/dev/null || tar -czf rar-keeper-${{ matrix.target }}.tar.gz rar-keeper
           shasum -a 256 rar-keeper-${{ matrix.target }}.tar.gz > rar-keeper-${{ matrix.target }}.tar.gz.sha256
       - name: Package (windows)
         if: runner.os == 'Windows'
@@ -31,7 +35,40 @@ jobs:
           cd target/${{ matrix.target }}/release
           Compress-Archive rar-keeper.exe rar-keeper-${{ matrix.target }}.zip
           "$((Get-FileHash rar-keeper-${{ matrix.target }}.zip -Algorithm SHA256).Hash.ToLower())  rar-keeper-${{ matrix.target }}.zip" | Out-File -Encoding ascii rar-keeper-${{ matrix.target }}.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with: { name: "dist-${{ matrix.target }}", path: "target/${{ matrix.target }}/release/rar-keeper-${{ matrix.target }}.*" }
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-cyclonedx }
+      - name: SBOM
+        run: cargo cyclonedx --format json --override-filename sbom && mv sbom.json dist/rar-keeper-sbom.cdx.json
+      - name: Checksums
+        run: cd dist && sha256sum rar-keeper-*.tar.gz rar-keeper-*.zip rar-keeper-sbom.cdx.json > SHA256SUMS
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign with cosign (keyless)
+        run: |
+          cd dist
+          for f in rar-keeper-*.tar.gz rar-keeper-*.zip SHA256SUMS rar-keeper-sbom.cdx.json; do
+            cosign sign-blob --yes "$f" --output-signature "$f.sig" --output-certificate "$f.pem"
+          done
+      - name: Verify what we're about to publish
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          cosign verify-blob SHA256SUMS --signature SHA256SUMS.sig --certificate SHA256SUMS.pem \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/tags/" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            target/${{ matrix.target }}/release/rar-keeper-${{ matrix.target }}.*
+          files: dist/*
+          body: |
+            Verify: `sha256sum -c SHA256SUMS` and
+            `cosign verify-blob SHA256SUMS --signature SHA256SUMS.sig --certificate SHA256SUMS.pem --certificate-identity-regexp '^https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/tags/' --certificate-oidc-issuer https://token.actions.githubusercontent.com`

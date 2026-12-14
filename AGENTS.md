@@ -18,6 +18,8 @@ AI-first: call it as an MCP server (`rar-keeper mcp`, stdio) or from the shell w
 - Is everything filed? `orphans` ("orphans" = agents in no RAR). Undo anything: `log`, then `undo <id>` or `undo --last`.
 - Thinking questions: `ask "<question>"`; plain requests: `do "<request>"` (shows the plan before acting outside the
   user's own RAR).
+- Cards and decks: `deck-list`; `deck-use <Deck>` loads a deck's agents into the Brainstem (undoable);
+  `summon <seven words | seed>` brings in a card (sha256-checked, filed as a card, loaded). The Brainstem runs bare `.py` only.
 - Moving or dropping a tool: `carry export`, then `carry restore <bundle | RAR folder | owner/repo>`.
 - Start of a chat or any exit 3: `needs`; ask the user its one sentence with its buttons, then `decide <id> <button>`.
 - Brainstem: `brainstem status|ensure|start|stop|restart|update --check|backup`.

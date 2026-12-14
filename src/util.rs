@@ -21,7 +21,8 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn from_env() -> Ctx {
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let home =
+            std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
         let state = std::env::var_os("RAR_KEEPER_STATE").map(PathBuf::from).unwrap_or_else(|| home.join(".rar-keeper"));
         Ctx {
             home,
@@ -32,14 +33,30 @@ impl Ctx {
             yes: false,
         }
     }
-    pub fn p(&self, name: &str) -> PathBuf { self.state.join(name) }
-    pub fn rars_path(&self) -> PathBuf { self.p("rars.json") }
-    pub fn seen_path(&self) -> PathBuf { self.p("seen.json") }
-    pub fn config_path(&self) -> PathBuf { self.p("config.json") }
-    pub fn log_path(&self) -> PathBuf { self.p("logs").join("filed.jsonl") }
-    pub fn cache(&self) -> PathBuf { self.p("cache") }
-    pub fn config(&self) -> Value { read_json(&self.config_path()).unwrap_or_else(|| json!({})) }
-    pub fn save_config(&self, v: &Value) -> Result<(), String> { self.write_json(&self.config_path(), v) }
+    pub fn p(&self, name: &str) -> PathBuf {
+        self.state.join(name)
+    }
+    pub fn rars_path(&self) -> PathBuf {
+        self.p("rars.json")
+    }
+    pub fn seen_path(&self) -> PathBuf {
+        self.p("seen.json")
+    }
+    pub fn config_path(&self) -> PathBuf {
+        self.p("config.json")
+    }
+    pub fn log_path(&self) -> PathBuf {
+        self.p("logs").join("filed.jsonl")
+    }
+    pub fn cache(&self) -> PathBuf {
+        self.p("cache")
+    }
+    pub fn config(&self) -> Value {
+        read_json(&self.config_path()).unwrap_or_else(|| json!({}))
+    }
+    pub fn save_config(&self, v: &Value) -> Result<(), String> {
+        self.write_json(&self.config_path(), v)
+    }
     /// Every file RarKeeper writes goes through here (or `write_bytes`), so `doctor` can list them and `uninstall`
     /// can remove exactly those.
     pub fn write_json(&self, path: &Path, v: &Value) -> Result<(), String> {
@@ -53,7 +70,9 @@ impl Ctx {
     }
     pub fn note_written(&self, path: &Path) {
         let list = self.p("written.json");
-        if path == list { return; }
+        if path == list {
+            return;
+        }
         let mut v = read_json(&list).unwrap_or_else(|| json!({"files": []}));
         let s = path.to_string_lossy().to_string();
         if let Some(a) = v["files"].as_array_mut() {
@@ -64,7 +83,9 @@ impl Ctx {
         }
     }
     /// A path shown to people and AIs: `~/...` under HOME, so reports never carry a user name.
-    pub fn show(&self, p: &Path) -> String { tilde(&self.home, p) }
+    pub fn show(&self, p: &Path) -> String {
+        tilde(&self.home, p)
+    }
 }
 
 pub fn env_flag(name: &str) -> bool {
@@ -80,8 +101,13 @@ pub fn tilde(home: &Path, p: &Path) -> String {
 }
 
 pub fn untilde(home: &Path, s: &str) -> PathBuf {
-    if s == "~" { return home.to_path_buf(); }
-    match s.strip_prefix("~/") { Some(r) => home.join(r), None => PathBuf::from(s) }
+    if s == "~" {
+        return home.to_path_buf();
+    }
+    match s.strip_prefix("~/") {
+        Some(r) => home.join(r),
+        None => PathBuf::from(s),
+    }
 }
 
 pub fn read_json(p: &Path) -> Option<Value> {
@@ -89,7 +115,9 @@ pub fn read_json(p: &Path) -> Option<Value> {
 }
 
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
-    if let Some(d) = path.parent() { std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?; }
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     std::fs::write(&tmp, data).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
@@ -100,11 +128,15 @@ pub fn sha256(data: &[u8]) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn sha256_file(p: &Path) -> Option<String> { std::fs::read(p).ok().map(|b| sha256(&b)) }
+pub fn sha256_file(p: &Path) -> Option<String> {
+    std::fs::read(p).ok().map(|b| sha256(&b))
+}
 
 /// Seconds since 1970.
 pub fn now_secs() -> u64 {
-    std::env::var("RAR_KEEPER_NOW").ok().and_then(|v| v.parse().ok())
+    std::env::var("RAR_KEEPER_NOW")
+        .ok()
+        .and_then(|v| v.parse().ok())
         .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
 }
 
@@ -116,7 +148,9 @@ pub fn iso(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem / 60) % 60, rem % 60)
 }
 
-pub fn stamp(secs: u64) -> String { iso(secs).replace(['-', ':'], "").replace('T', "-").trim_end_matches('Z').to_string() }
+pub fn stamp(secs: u64) -> String {
+    iso(secs).replace(['-', ':'], "").replace('T', "-").trim_end_matches('Z').to_string()
+}
 
 fn civil(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
@@ -135,18 +169,27 @@ fn civil(z: i64) -> (i64, u32, u32) {
 pub fn which(name: &str) -> Option<PathBuf> {
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat", ""] } else { &[""] };
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    if let Some(h) = std::env::var_os("HOME") { dirs.push(PathBuf::from(h).join(".local/bin")); }
+    if let Some(h) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(h).join(".local/bin"));
+    }
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].iter().map(PathBuf::from));
     for d in dirs {
         for e in exts {
             let p = d.join(format!("{name}{e}"));
-            if p.is_file() { return Some(p); }
+            if p.is_file() {
+                return Some(p);
+            }
         }
     }
     None
 }
 
-pub struct Ran { pub ok: bool, pub code: i32, pub out: String, pub err: String }
+pub struct Ran {
+    pub ok: bool,
+    pub code: i32,
+    pub out: String,
+    pub err: String,
+}
 
 /// Run a program with a time limit; past it the program is stopped and the run counts as failed.
 pub fn run(cmd: &mut Command, limit: Duration) -> Ran {
@@ -154,71 +197,45 @@ pub fn run(cmd: &mut Command, limit: Duration) -> Ran {
     let Ok(mut child) = cmd.spawn() else { return Ran { ok: false, code: -1, out: String::new(), err: "could not start it".into() } };
     let mut out = child.stdout.take();
     let mut err = child.stderr.take();
-    let to = std::thread::spawn(move || { let mut s = String::new(); if let Some(o) = out.as_mut() { let _ = o.read_to_string(&mut s); } s });
-    let te = std::thread::spawn(move || { let mut s = String::new(); if let Some(e) = err.as_mut() { let _ = e.read_to_string(&mut s); } s });
+    let to = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(o) = out.as_mut() {
+            let _ = o.read_to_string(&mut s);
+        }
+        s
+    });
+    let te = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(e) = err.as_mut() {
+            let _ = e.read_to_string(&mut s);
+        }
+        s
+    });
     let end = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
-            _ => { let _ = child.kill(); let _ = child.wait(); break None; }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
         }
     };
     let out = to.join().unwrap_or_default();
     let mut err = te.join().unwrap_or_default();
-    if status.is_none() { err.push_str("\n(stopped: it took too long)"); }
+    if status.is_none() {
+        err.push_str("\n(stopped: it took too long)");
+    }
     let code = status.and_then(|s| s.code()).unwrap_or(-1);
     Ran { ok: status.map(|s| s.success()).unwrap_or(false), code, out, err }
 }
 
-/// Run a program that may ask questions: whenever its output shows one of `answers`' texts, type the answer (once per
-/// appearance). Stop it, successfully, once `done` appears; otherwise wait for it to finish or time out.
-pub fn drive(cmd: &mut Command, answers: &[(&str, &str)], done: &str, limit: Duration) -> Ran {
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(unix)]
-    { use std::os::unix::process::CommandExt; cmd.process_group(0); }
-    let Ok(mut child) = cmd.spawn() else { return Ran { ok: false, code: -1, out: String::new(), err: "could not start it".into() } };
-    let mut stdin = child.stdin.take();
-    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
-    for mut r in [child.stdout.take().map(|o| Box::new(o) as Box<dyn Read + Send>), child.stderr.take().map(|e| Box::new(e) as Box<dyn Read + Send>)].into_iter().flatten() {
-        let tx = tx.clone();
-        std::thread::spawn(move || { let mut b = [0u8; 4096]; while let Ok(n) = r.read(&mut b) { if n == 0 || tx.send(b[..n].to_vec()).is_err() { break; } } });
-    }
-    drop(tx);
-    let end = Instant::now() + limit;
-    let mut seen = String::new();
-    let mut answered = 0usize;
-    let mut finished_ok = false;
-    let status = loop {
-        while let Ok(chunk) = rx.try_recv() { seen.push_str(&String::from_utf8_lossy(&chunk)); }
-        let fresh = &seen[answered.min(seen.len())..];
-        if let Some((pos, ans)) = answers.iter().filter_map(|(q, a)| fresh.find(q).map(|p| (p + q.len(), *a))).min_by_key(|(p, _)| *p) {
-            if let Some(i) = stdin.as_mut() { let _ = i.write_all(ans.as_bytes()); let _ = i.flush(); }
-            answered += pos;
-        }
-        if seen.contains(done) { finished_ok = true; stop_group(&mut child); break child.wait().ok(); }
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
-            _ => { stop_group(&mut child); break None; }
-        }
-    };
-    drop(stdin);
-    while let Ok(chunk) = rx.recv_timeout(Duration::from_millis(200)) { seen.push_str(&String::from_utf8_lossy(&chunk)); }
-    let code = status.and_then(|s| s.code()).unwrap_or(-1);
-    let mut err = String::new();
-    if status.is_none() { err.push_str("(stopped: it took too long)"); }
-    Ran { ok: finished_ok || status.map(|s| s.success()).unwrap_or(false), code: if finished_ok { 0 } else { code }, out: seen, err }
-}
-
-fn stop_group(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    { let _ = Command::new("kill").args(["-TERM", &format!("-{}", child.id())]).status(); std::thread::sleep(Duration::from_millis(300)); }
-    let _ = child.kill();
-}
-
 pub fn gh(ctx: &Ctx, args: &[&str], limit: u64) -> Option<String> {
-    if ctx.offline { return None; }
+    if ctx.offline {
+        return None;
+    }
     let g = std::env::var_os("RAR_KEEPER_GH").map(PathBuf::from).or_else(|| which("gh"))?;
     let r = run(Command::new(g).args(args), Duration::from_secs(limit));
     r.ok.then_some(r.out)
@@ -234,7 +251,9 @@ pub fn http_local(url: &str, method: &str, body: Option<&str>, limit: Duration) 
     let rest = url.strip_prefix("http://").ok_or("only http://127.0.0.1 or localhost addresses")?;
     let (hostport, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((rest, "/".into()));
     let host = hostport.split(':').next().unwrap_or("");
-    if host != "127.0.0.1" && host != "localhost" { return Err("only Brainstems on this computer are called".into()); }
+    if host != "127.0.0.1" && host != "localhost" {
+        return Err("only Brainstems on this computer are called".into());
+    }
     let addr = if host == "localhost" { hostport.replacen("localhost", "127.0.0.1", 1) } else { hostport.to_string() };
     let sock: std::net::SocketAddr = addr.parse().map_err(|_| format!("bad address {addr}"))?;
     let mut s = std::net::TcpStream::connect_timeout(&sock, Duration::from_secs(3)).map_err(|e| e.to_string())?;
@@ -257,7 +276,9 @@ fn dechunk(s: &str) -> String {
     let mut rest = s;
     while let Some((size, after)) = rest.split_once("\r\n") {
         let n = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
-        if n == 0 || after.len() < n { break; }
+        if n == 0 || after.len() < n {
+            break;
+        }
         out.push_str(&after[..n]);
         rest = after[n..].trim_start_matches("\r\n");
     }
@@ -267,15 +288,27 @@ fn dechunk(s: &str) -> String {
 /// Files that must never be read into a RAR, a backup or a report (safety rule 1).
 pub fn is_secret_path(p: &Path) -> bool {
     let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    n == ".env" || n.starts_with(".env.") || n.starts_with(".copilot") || n.ends_with(".pem") || n.ends_with(".key")
-        || n.contains("token") || n.contains("secret") || n.contains("credential") || n == "id_rsa" || n == "id_ed25519"
+    n == ".env"
+        || n.starts_with(".env.")
+        || n.starts_with(".copilot")
+        || n.ends_with(".pem")
+        || n.ends_with(".key")
+        || n.contains("token")
+        || n.contains("secret")
+        || n.contains("credential")
+        || n == "id_rsa"
+        || n == "id_ed25519"
 }
 
 pub fn host_name() -> String {
     let r = run(&mut Command::new("hostname"), Duration::from_secs(5));
     let h = r.out.trim().split('.').next().unwrap_or("this-computer").to_lowercase();
     let h: String = h.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect();
-    if h.is_empty() { "this-computer".into() } else { h }
+    if h.is_empty() {
+        "this-computer".into()
+    } else {
+        h
+    }
 }
 
 #[cfg(test)]

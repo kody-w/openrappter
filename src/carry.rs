@@ -23,7 +23,9 @@ fn enc(data: &[u8]) -> Value {
 }
 
 fn dec(v: &Value) -> Option<Vec<u8>> {
-    let data = if let Some(t) = v["text"].as_str() { t.as_bytes().to_vec() } else {
+    let data = if let Some(t) = v["text"].as_str() {
+        t.as_bytes().to_vec()
+    } else {
         let h = v["hex"].as_str()?;
         (0..h.len()).step_by(2).map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?
     };
@@ -31,7 +33,9 @@ fn dec(v: &Value) -> Option<Vec<u8>> {
 }
 
 /// Is this file safe to carry? Never secrets: secret-looking names or contents are left behind and listed.
-fn carryable(p: &Path, data: &[u8]) -> bool { !util::is_secret_path(p) && !orphans::secret_text(&String::from_utf8_lossy(data)) }
+fn carryable(p: &Path, data: &[u8]) -> bool {
+    !util::is_secret_path(p) && !orphans::secret_text(&String::from_utf8_lossy(data))
+}
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
@@ -40,7 +44,13 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let p = e.path();
             let n = e.file_name().to_string_lossy().to_string();
-            if p.is_dir() { if !matches!(n.as_str(), "__pycache__" | ".git" | ".rar-keeper-aside") { stack.push(p); } } else { out.push(p); }
+            if p.is_dir() {
+                if !matches!(n.as_str(), "__pycache__" | ".git" | ".rar-keeper-aside") {
+                    stack.push(p);
+                }
+            } else {
+                out.push(p);
+            }
         }
     }
     out.sort();
@@ -53,17 +63,29 @@ type Files = Vec<(String, Vec<u8>)>;
 fn collect(ctx: &Ctx) -> (Files, Files, Option<Vec<u8>>, Vec<String>) {
     let k = brainstem::kernel_dir(ctx);
     let mut left = vec![];
-    let soul = std::fs::read(k.join("soul.md")).ok().filter(|d| { let ok = carryable(&k.join("soul.md"), d); if !ok { left.push("soul.md".into()); } ok });
+    let soul = std::fs::read(k.join("soul.md")).ok().filter(|d| {
+        let ok = carryable(&k.join("soul.md"), d);
+        if !ok {
+            left.push("soul.md".into());
+        }
+        ok
+    });
     let mut memory = vec![];
     for p in walk(&k.join(".brainstem_data")) {
         let rel = p.strip_prefix(&k).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-        match std::fs::read(&p) { Ok(d) if carryable(&p, &d) => memory.push((rel, d)), _ => left.push(rel) }
+        match std::fs::read(&p) {
+            Ok(d) if carryable(&p, &d) => memory.push((rel, d)),
+            _ => left.push(rel),
+        }
     }
     let mut agents = vec![];
     let ad = brainstem::agents_dir(ctx);
     for p in walk(&ad).into_iter().filter(|p| p.extension().map(|x| x == "py").unwrap_or(false)) {
         let rel = p.strip_prefix(&ad).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-        match std::fs::read(&p) { Ok(d) if carryable(&p, &d) => agents.push((rel, d)), _ => left.push(format!("agents/{rel}")) }
+        match std::fs::read(&p) {
+            Ok(d) if carryable(&p, &d) => agents.push((rel, d)),
+            _ => left.push(format!("agents/{rel}")),
+        }
     }
     (memory, agents, soul, left)
 }
@@ -80,29 +102,46 @@ pub fn cmd(ctx: &Ctx, args: &Args) -> Out {
 }
 
 fn export(ctx: &Ctx, args: &Args) -> Out {
-    if !brainstem::kernel_dir(ctx).is_dir() { return Out::err(1, "There's no Brainstem here to carry."); }
+    if !brainstem::kernel_dir(ctx).is_dir() {
+        return Out::err(1, "There's no Brainstem here to carry.");
+    }
     let (memory, agents, soul, left) = collect(ctx);
     let mut left_rar: Vec<String> = vec![];
     let machine = util::host_name();
     let day = util::iso(util::now_secs())[..10].to_string();
-    let to = args.opt("to").map(|t| util::untilde(&ctx.home, t)).unwrap_or_else(|| ctx.p("carry").join(format!("my-ai-{machine}-{day}.rar-carry.json")));
-    let agent_list: Vec<Value> = agents.iter().map(|(rel, d)| {
-        let stem = Path::new(rel).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let mut v = enc(d);
-        v["path"] = json!(rel);
-        v["rapp"] = crate::rapp::verdict(d, &stem)["rapp"].clone();
-        v
-    }).collect();
+    let to = args
+        .opt("to")
+        .map(|t| util::untilde(&ctx.home, t))
+        .unwrap_or_else(|| ctx.p("carry").join(format!("my-ai-{machine}-{day}.rar-carry.json")));
+    let agent_list: Vec<Value> = agents
+        .iter()
+        .map(|(rel, d)| {
+            let stem = Path::new(rel).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let mut v = enc(d);
+            v["path"] = json!(rel);
+            v["rapp"] = crate::rapp::verdict(d, &stem)["rapp"].clone();
+            v
+        })
+        .collect();
     let bundle = json!({"schema": SCHEMA, "made": util::iso(util::now_secs()), "machine": machine, "by": format!("rar-keeper {}", crate::VERSION),
         "home_rar": rars::home(ctx).map(|(id, _, _)| id), "soul": soul.as_deref().map(enc),
         "memory": memory.iter().map(|(rel, d)| { let mut v = enc(d); v["path"] = json!(rel); v }).collect::<Vec<_>>(),
         "agents": agent_list, "rar": home_rar_files(ctx, &mut left_rar), "left_behind": left});
     if ctx.dry_run {
         let n_rar = bundle["rar"]["files"].as_array().map(|a| a.len()).unwrap_or(0);
-        return Out::ok(format!("Would carry your AI (your RAR's {n_rar} files, your soul, {} memory files and {} agents) into {} (no secrets).", memory.len(), agents.len(), ctx.show(&to)),
-            json!({"to": ctx.show(&to), "agents": agents.len(), "memory": memory.len(), "soul": soul.is_some(), "left_behind": bundle["left_behind"], "dry_run": true}));
+        return Out::ok(
+            format!(
+                "Would carry your AI (your RAR's {n_rar} files, your soul, {} memory files and {} agents) into {} (no secrets).",
+                memory.len(),
+                agents.len(),
+                ctx.show(&to)
+            ),
+            json!({"to": ctx.show(&to), "agents": agents.len(), "memory": memory.len(), "soul": soul.is_some(), "left_behind": bundle["left_behind"], "dry_run": true}),
+        );
     }
-    if let Err(e) = util::write_atomic(&to, (serde_json::to_string_pretty(&bundle).unwrap_or_default() + "\n").as_bytes()) { return Out::err(1, e); }
+    if let Err(e) = util::write_atomic(&to, (serde_json::to_string_pretty(&bundle).unwrap_or_default() + "\n").as_bytes()) {
+        return Out::err(1, e);
+    }
     // The same AI, kept in the user's own RAR too, so the RAR alone can bring it back.
     let mut in_rar = false;
     if rars::home(ctx).is_some() {
@@ -110,26 +149,41 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
         let _ = orphans::cmd_adopt(ctx, &Args::parse(&["adopt".into(), "--roots".into(), ad.to_string_lossy().to_string()]));
         let b = brainstem::backup(ctx);
         in_rar = b.data["in_rar"] == true;
-        if in_rar { carry_agents_into_rar(ctx, &agents); }
+        if in_rar {
+            carry_agents_into_rar(ctx, &agents);
+        }
     }
     orphans::record(ctx, "carry-export", &format!("Carried your AI into {}.", ctx.show(&to)), json!({"to": to, "agents": agents.len()}));
     let tail = if in_rar { " It's in your RAR too." } else { "" };
     let n_rar = bundle["rar"]["files"].as_array().map(|a| a.len()).unwrap_or(0);
-    Out::ok(format!("Carried your AI: your RAR ({n_rar} files), your soul, {} memory files and {} agents, into {} (no secrets).{tail}", memory.len(), agents.len(), ctx.show(&to)),
-        json!({"to": ctx.show(&to), "schema": SCHEMA, "rar_files": n_rar, "agents": agents.len(), "memory": memory.len(), "soul": soul.is_some(), "in_rar": in_rar, "left_behind": bundle["left_behind"], "rar_left_behind": left_rar}))
+    Out::ok(
+        format!(
+            "Carried your AI: your RAR ({n_rar} files), your soul, {} memory files and {} agents, into {} (no secrets).{tail}",
+            memory.len(),
+            agents.len(),
+            ctx.show(&to)
+        ),
+        json!({"to": ctx.show(&to), "schema": SCHEMA, "rar_files": n_rar, "agents": agents.len(), "memory": memory.len(), "soul": soul.is_some(), "in_rar": in_rar, "left_behind": bundle["left_behind"], "rar_left_behind": left_rar}),
+    )
 }
 
 /// Every file of the home RAR (its git history stays with git), so the bundle is the whole AI.
 fn home_rar_files(ctx: &Ctx, left: &mut Vec<String>) -> Value {
     let Some((id, _, Some(dir))) = rars::home(ctx) else { return Value::Null };
-    let files: Vec<Value> = walk(&dir).into_iter().filter_map(|p| {
-        let rel = p.strip_prefix(&dir).ok()?.to_string_lossy().replace('\\', "/");
-        let d = std::fs::read(&p).ok()?;
-        if !carryable(&p, &d) { left.push(rel); return None; }
-        let mut v = enc(&d);
-        v["path"] = json!(rel);
-        Some(v)
-    }).collect();
+    let files: Vec<Value> = walk(&dir)
+        .into_iter()
+        .filter_map(|p| {
+            let rel = p.strip_prefix(&dir).ok()?.to_string_lossy().replace('\\', "/");
+            let d = std::fs::read(&p).ok()?;
+            if !carryable(&p, &d) {
+                left.push(rel);
+                return None;
+            }
+            let mut v = enc(&d);
+            v["path"] = json!(rel);
+            Some(v)
+        })
+        .collect();
     json!({"id": id, "files": files})
 }
 
@@ -141,8 +195,12 @@ fn carry_agents_into_rar(ctx: &Ctx, agents: &[(String, Vec<u8>)]) {
     let machine = util::host_name();
     let mut wrote = false;
     for (rel, d) in agents {
-        if have.contains_key(&util::sha256(d)) { continue; }
-        if util::write_atomic(&f.join("brainstems").join(&machine).join("agents").join(rel), d).is_ok() { wrote = true; }
+        if have.contains_key(&util::sha256(d)) {
+            continue;
+        }
+        if util::write_atomic(&f.join("brainstems").join(&machine).join("agents").join(rel), d).is_ok() {
+            wrote = true;
+        }
     }
     if wrote && f.join(".git").exists() && ctx.config()["file_by"] != "pr" {
         util::git(&f, &["add", "brainstems"]);
@@ -151,18 +209,34 @@ fn carry_agents_into_rar(ctx: &Ctx, agents: &[(String, Vec<u8>)]) {
 }
 
 fn shas_in(dir: &Path) -> BTreeMap<String, PathBuf> {
-    walk(dir).into_iter().filter(|p| p.extension().map(|x| x == "py").unwrap_or(false))
-        .filter_map(|p| util::sha256_file(&p).map(|s| (s, p))).collect()
+    walk(dir)
+        .into_iter()
+        .filter(|p| p.extension().map(|x| x == "py").unwrap_or(false))
+        .filter_map(|p| util::sha256_file(&p).map(|s| (s, p)))
+        .collect()
 }
 
 /// Turn a RAR folder into the same shape as a bundle: the newest backup's soul and memory, and every agent listed in
 /// its agents.json, found by sha256 anywhere in the RAR.
 fn bundle_from_rar(dir: &Path) -> Result<Value, String> {
-    let snaps: Vec<PathBuf> = std::fs::read_dir(dir.join("brainstems")).map_err(|_| "that RAR has no Brainstem backups yet".to_string())?
-        .flatten().map(|m| m.path()).filter(|m| m.is_dir())
-        .flat_map(|m| std::fs::read_dir(&m).into_iter().flatten().flatten().map(|d| d.path()).filter(|d| d.join("agents.json").is_file()).collect::<Vec<_>>())
+    let snaps: Vec<PathBuf> = std::fs::read_dir(dir.join("brainstems"))
+        .map_err(|_| "that RAR has no Brainstem backups yet".to_string())?
+        .flatten()
+        .map(|m| m.path())
+        .filter(|m| m.is_dir())
+        .flat_map(|m| {
+            std::fs::read_dir(&m)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|d| d.path())
+                .filter(|d| d.join("agents.json").is_file())
+                .collect::<Vec<_>>()
+        })
         .collect();
-    let snap = snaps.into_iter().max_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+    let snap = snaps
+        .into_iter()
+        .max_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
         .ok_or("that RAR has no Brainstem backups yet")?;
     let by_sha = shas_in(dir);
     let list = util::read_json(&snap.join("agents.json")).unwrap_or_default();
@@ -171,56 +245,90 @@ fn bundle_from_rar(dir: &Path) -> Result<Value, String> {
     for a in list["agents"].as_array().into_iter().flatten() {
         let (Some(name), Some(sha)) = (a["name"].as_str(), a["sha256"].as_str()) else { continue };
         match by_sha.get(sha).and_then(|p| std::fs::read(p).ok()) {
-            Some(d) => { let mut v = enc(&d); v["path"] = json!(name); agents.push(v); }
+            Some(d) => {
+                let mut v = enc(&d);
+                v["path"] = json!(name);
+                agents.push(v);
+            }
             None => missing.push(name.to_string()),
         }
     }
-    let memory: Vec<Value> = walk(&snap.join(".brainstem_data")).into_iter().filter_map(|p| {
-        let d = std::fs::read(&p).ok()?;
-        let mut v = enc(&d);
-        v["path"] = json!(p.strip_prefix(&snap).ok()?.to_string_lossy().replace('\\', "/"));
-        Some(v)
-    }).collect();
-    let rar_files: Vec<Value> = walk(dir).into_iter().filter_map(|p| {
-        let d = std::fs::read(&p).ok()?;
-        let mut v = enc(&d);
-        v["path"] = json!(p.strip_prefix(dir).ok()?.to_string_lossy().replace('\\', "/"));
-        Some(v)
-    }).collect();
-    Ok(json!({"schema": SCHEMA, "from_rar": dir, "snapshot": snap, "rar": {"id": Value::Null, "files": rar_files}, "soul": std::fs::read(snap.join("soul.md")).ok().as_deref().map(enc),
-        "memory": memory, "agents": agents, "missing": missing}))
+    let memory: Vec<Value> = walk(&snap.join(".brainstem_data"))
+        .into_iter()
+        .filter_map(|p| {
+            let d = std::fs::read(&p).ok()?;
+            let mut v = enc(&d);
+            v["path"] = json!(p.strip_prefix(&snap).ok()?.to_string_lossy().replace('\\', "/"));
+            Some(v)
+        })
+        .collect();
+    let rar_files: Vec<Value> = walk(dir)
+        .into_iter()
+        .filter_map(|p| {
+            let d = std::fs::read(&p).ok()?;
+            let mut v = enc(&d);
+            v["path"] = json!(p.strip_prefix(dir).ok()?.to_string_lossy().replace('\\', "/"));
+            Some(v)
+        })
+        .collect();
+    Ok(
+        json!({"schema": SCHEMA, "from_rar": dir, "snapshot": snap, "rar": {"id": Value::Null, "files": rar_files}, "soul": std::fs::read(snap.join("soul.md")).ok().as_deref().map(enc),
+        "memory": memory, "agents": agents, "missing": missing}),
+    )
 }
 
 fn load(ctx: &Ctx, from: &str) -> Result<Value, String> {
     let p = util::untilde(&ctx.home, from);
     if p.is_file() {
         let v = util::read_json(&p).ok_or("that file isn't a carry bundle")?;
-        if v["schema"] != SCHEMA { return Err(format!("that file isn't a {SCHEMA} bundle")); }
+        if v["schema"] != SCHEMA {
+            return Err(format!("that file isn't a {SCHEMA} bundle"));
+        }
         return Ok(v);
     }
-    if p.is_dir() { return bundle_from_rar(&p); }
+    if p.is_dir() {
+        return bundle_from_rar(&p);
+    }
     if from.split('/').count() == 2 && !from.starts_with('.') {
         let dest = ctx.p("cache").join("carry").join(from.replace('/', "__"));
         if !dest.join(".git").exists() {
-            util::gh(ctx, &["repo", "clone", from, &dest.to_string_lossy(), "--", "-q"], 300).ok_or(format!("couldn't get {from} from GitHub"))?;
-        } else { util::git(&dest, &["pull", "-q"]); }
+            util::gh(ctx, &["repo", "clone", from, &dest.to_string_lossy(), "--", "-q"], 300)
+                .ok_or(format!("couldn't get {from} from GitHub"))?;
+        } else {
+            util::git(&dest, &["pull", "-q"]);
+        }
         return bundle_from_rar(&dest);
     }
     Err(format!("{from} isn't a bundle file, a RAR folder or owner/repo"))
 }
 
 fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
-    let b = match load(ctx, from) { Ok(b) => b, Err(e) => return Out::err(1, format!("I couldn't read that: {e}.")) };
+    let b = match load(ctx, from) {
+        Ok(b) => b,
+        Err(e) => return Out::err(1, format!("I couldn't read that: {e}.")),
+    };
     let agents = b["agents"].as_array().cloned().unwrap_or_default();
     let memory = b["memory"].as_array().cloned().unwrap_or_default();
     if ctx.dry_run {
-        return Out::ok(format!("Would make sure you have a Brainstem, then bring back your soul, {} memory files and {} agents.", memory.len(), agents.len()),
-            json!({"dry_run": true, "agents": agents.len(), "memory": memory.len(), "soul": !b["soul"].is_null(), "missing": b["missing"]}));
+        return Out::ok(
+            format!(
+                "Would make sure you have a Brainstem, then bring back your soul, {} memory files and {} agents.",
+                memory.len(),
+                agents.len()
+            ),
+            json!({"dry_run": true, "agents": agents.len(), "memory": memory.len(), "soul": !b["soul"].is_null(), "missing": b["missing"]}),
+        );
     }
     // 1. Ensure the Brainstem (L1) first.
     if !brainstem::present(ctx) {
         let e = brainstem::ensure(ctx);
-        if e.code == 1 { return Out { text: format!("I need a Brainstem to bring your AI back, and couldn't set one up: {}", e.text), data: json!({"step": "brainstem", "said": e.text}), code: 1 }; }
+        if e.code == 1 {
+            return Out {
+                text: format!("I need a Brainstem to bring your AI back, and couldn't set one up: {}", e.text),
+                data: json!({"step": "brainstem", "said": e.text}),
+                code: 1,
+            };
+        }
     }
     let k = brainstem::kernel_dir(ctx);
     let ad = brainstem::agents_dir(ctx);
@@ -228,7 +336,9 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     let keep = ctx.p("carry").join(format!("before-restore-{}", util::now_secs()));
     let put = |dest: PathBuf, data: Vec<u8>, kept: &mut Vec<Value>| -> bool {
         if let Ok(old) = std::fs::read(&dest) {
-            if old == data { return true; }
+            if old == data {
+                return true;
+            }
             let rel = dest.strip_prefix(&ctx.home).unwrap_or(&dest).to_string_lossy().to_string();
             let _ = util::write_atomic(&keep.join(&rel), &old);
             kept.push(json!({"path": dest, "kept": keep.join(&rel)}));
@@ -237,18 +347,39 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     };
     let mut kept = vec![];
     let mut bad = vec![];
-    let soul = b["soul"].as_object().is_some() && match dec(&b["soul"]) { Some(d) => put(k.join("soul.md"), d, &mut kept), None => { bad.push("soul.md".to_string()); false } };
+    let soul = b["soul"].as_object().is_some()
+        && match dec(&b["soul"]) {
+            Some(d) => put(k.join("soul.md"), d, &mut kept),
+            None => {
+                bad.push("soul.md".to_string());
+                false
+            }
+        };
     let mut n_mem = 0;
     for m in &memory {
         let rel = m["path"].as_str().unwrap_or("");
-        if rel.contains("..") || !rel.starts_with(".brainstem_data/") { bad.push(rel.into()); continue; }
-        if dec(m).map(|d| put(k.join(rel), d, &mut kept)).unwrap_or(false) { n_mem += 1 } else { bad.push(rel.into()) }
+        if rel.contains("..") || !rel.starts_with(".brainstem_data/") {
+            bad.push(rel.into());
+            continue;
+        }
+        if dec(m).map(|d| put(k.join(rel), d, &mut kept)).unwrap_or(false) {
+            n_mem += 1
+        } else {
+            bad.push(rel.into())
+        }
     }
     let mut names = vec![];
     for a in &agents {
         let rel = a["path"].as_str().unwrap_or("");
-        if rel.contains("..") || !rel.ends_with(".py") { bad.push(rel.into()); continue; }
-        if dec(a).map(|d| put(ad.join(rel), d, &mut kept)).unwrap_or(false) { names.push(rel.to_string()) } else { bad.push(rel.into()) }
+        if rel.contains("..") || !rel.ends_with(".py") {
+            bad.push(rel.into());
+            continue;
+        }
+        if dec(a).map(|d| put(ad.join(rel), d, &mut kept)).unwrap_or(false) {
+            names.push(rel.to_string())
+        } else {
+            bad.push(rel.into())
+        }
     }
     // The home RAR itself: if this computer has none yet, the carried one becomes it.
     let mut rar_back = 0usize;
@@ -257,29 +388,55 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
             let dir = ctx.p("home-rar");
             for f in files {
                 let rel = f["path"].as_str().unwrap_or("");
-                if rel.is_empty() || rel.contains("..") { continue; }
-                if dec(f).map(|d| util::write_atomic(&dir.join(rel), &d).is_ok()).unwrap_or(false) { rar_back += 1; }
+                if rel.is_empty() || rel.contains("..") {
+                    continue;
+                }
+                if dec(f).map(|d| util::write_atomic(&dir.join(rel), &d).is_ok()).unwrap_or(false) {
+                    rar_back += 1;
+                }
             }
-            if !dir.join(".git").exists() { util::git(&dir, &["init", "-q", "-b", "main"]); util::git(&dir, &["add", "-A"]); util::git(&dir, &["commit", "-q", "-m", "Your RAR, carried here"]); }
+            if !dir.join(".git").exists() {
+                util::git(&dir, &["init", "-q", "-b", "main"]);
+                util::git(&dir, &["add", "-A"]);
+                util::git(&dir, &["commit", "-q", "-m", "Your RAR, carried here"]);
+            }
             let mut cfg = ctx.config();
             cfg["home_rar"] = json!(ctx.show(&dir));
-            if let Some(id) = b["rar"]["id"].as_str() { cfg["carried_from"] = json!(id); }
+            if let Some(id) = b["rar"]["id"].as_str() {
+                cfg["carried_from"] = json!(id);
+            }
             let _ = ctx.save_config(&cfg);
         }
     }
     let _ = brainstem::register_wrapper(ctx);
-    let id = orphans::record(ctx, "carry-restore", &format!("Brought back your soul, {n_mem} memory files and {} agents.", names.len()),
-        json!({"from": from, "kept": kept, "agents": names}));
+    let id = orphans::record(
+        ctx,
+        "carry-restore",
+        &format!("Brought back your soul, {n_mem} memory files and {} agents.", names.len()),
+        json!({"from": from, "kept": kept, "agents": names}),
+    );
     // 2. Check it answers (healing it if it isn't).
     let _ = brainstem::heal(ctx);
     let h = brainstem::health(ctx);
     let loaded = h.as_ref().and_then(|h| h["agents"].as_array().cloned()).unwrap_or_default();
     let answer = brainstem::chat(ctx, "Reply with the single word: ready");
     let ok = h.is_some() && answer.is_ok();
-    let text = if ok { format!("Your AI is back: {}soul{}, {n_mem} memory files and {} agents, and it answers. (undo: rar-keeper undo {id})", if rar_back > 0 { "your RAR, " } else { "" }, if soul { "" } else { " (none saved)" }, names.len()) }
-        else { format!("I brought back {} agents and {n_mem} memory files, but your Brainstem isn't answering yet.", names.len()) };
-    Out { text, data: json!({"id": id, "rar_files": rar_back, "soul": soul, "memory": n_mem, "agents": names, "missing": b["missing"], "unreadable": bad, "kept": kept,
-        "brainstem_agents": loaded, "answers": ok, "answer": answer.ok()}), code: if ok { 0 } else { 3 } }
+    let text = if ok {
+        format!(
+            "Your AI is back: {}soul{}, {n_mem} memory files and {} agents, and it answers. (undo: rar-keeper undo {id})",
+            if rar_back > 0 { "your RAR, " } else { "" },
+            if soul { "" } else { " (none saved)" },
+            names.len()
+        )
+    } else {
+        format!("I brought back {} agents and {n_mem} memory files, but your Brainstem isn't answering yet.", names.len())
+    };
+    Out {
+        text,
+        data: json!({"id": id, "rar_files": rar_back, "soul": soul, "memory": n_mem, "agents": names, "missing": b["missing"], "unreadable": bad, "kept": kept,
+        "brainstem_agents": loaded, "answers": ok, "answer": answer.ok()}),
+        code: if ok { 0 } else { 3 },
+    }
 }
 
 #[cfg(test)]
@@ -287,7 +444,9 @@ mod tests {
     use super::*;
     #[test]
     fn files_round_trip_as_text_or_hex() {
-        for data in [b"hello\n".to_vec(), vec![0u8, 255, 10, 128]] { assert_eq!(dec(&enc(&data)).unwrap(), data); }
+        for data in [b"hello\n".to_vec(), vec![0u8, 255, 10, 128]] {
+            assert_eq!(dec(&enc(&data)).unwrap(), data);
+        }
         let mut v = enc(b"x");
         v["sha256"] = json!("0");
         assert!(dec(&v).is_none(), "a damaged file is refused");

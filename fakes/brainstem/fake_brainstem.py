@@ -73,4 +73,6 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if KERNEL and os.path.exists(os.path.join(KERNEL, "BROKEN")):
+        sys.exit("this build is broken")
     HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()

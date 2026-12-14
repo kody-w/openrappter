@@ -17,6 +17,8 @@ or the shell; every command takes `--json` (envelope: `{"schema":"rar-keeper/1",
 - "What did you do?": `log`. "Put it back": `undo --last` or `undo <id>`.
 - A question that needs thinking: `ask "<question>"` (answered by their Brainstem with RarKeeper's facts).
 - A request in plain words: `do "<what they said>"` (shows the plan first for anything outside their own RAR).
+- Cards and decks: `deck-list`; `deck-use <Deck>` loads a deck's agents into the Brainstem (undoable);
+  `summon <seven words | seed>` brings in a card (sha256-checked, filed as a card, loaded). The Brainstem runs bare `.py` only.
 - Moving computers, dropping a tool, or "make sure nothing is lost": `carry export`; on the new computer
   `carry restore <bundle | RAR folder | owner/repo>` (brings back soul, memory and agents, and checks it answers).
 - At the start of a chat, or when a call exits 3: `needs`; ask the user the one sentence with its buttons,

@@ -7,6 +7,7 @@
 //! Exit codes: 0 ok · 1 error · 2 bad usage · 3 needs a person · 4 unfiled agents found (with --strict).
 
 mod brainstem;
+mod cards;
 mod carry;
 mod commands;
 mod connect;
@@ -29,10 +30,16 @@ pub const SAYING: &str = "Your AI lives on.";
 pub const TAGLINE: &str = "Everything in its place.";
 
 /// What a command hands back: plain words for people, data for AIs, and an exit code.
-pub struct Out { pub text: String, pub data: Value, pub code: i32 }
+pub struct Out {
+    pub text: String,
+    pub data: Value,
+    pub code: i32,
+}
 
 impl Out {
-    pub fn ok(text: impl Into<String>, data: Value) -> Out { Out { text: text.into(), data, code: 0 } }
+    pub fn ok(text: impl Into<String>, data: Value) -> Out {
+        Out { text: text.into(), data, code: 0 }
+    }
     pub fn err(code: i32, text: impl Into<String>) -> Out {
         let t = text.into();
         Out { data: json!({"error": t}), text: t, code }
@@ -41,7 +48,11 @@ impl Out {
 
 /// The parsed command line: the words, and the `--name value` / `--flag` options.
 #[derive(Default, Clone, Debug)]
-pub struct Args { pub cmd: Vec<String>, pub opts: std::collections::BTreeMap<String, String>, pub json: bool }
+pub struct Args {
+    pub cmd: Vec<String>,
+    pub opts: std::collections::BTreeMap<String, String>,
+    pub json: bool,
+}
 
 impl Args {
     pub fn parse(raw: &[String]) -> Args {
@@ -50,23 +61,38 @@ impl Args {
         while i < raw.len() {
             let w = &raw[i];
             if let Some(name) = w.strip_prefix("--") {
-                if let Some((k, v)) = name.split_once('=') { a.opts.insert(k.into(), v.into()); }
-                else if FLAGS.contains(&name) { a.opts.insert(name.into(), "true".into()); }
-                else if i + 1 < raw.len() && !raw[i + 1].starts_with("--") { a.opts.insert(name.into(), raw[i + 1].clone()); i += 1; }
-                else { a.opts.insert(name.into(), "true".into()); }
-            } else { a.cmd.push(w.clone()); }
+                if let Some((k, v)) = name.split_once('=') {
+                    a.opts.insert(k.into(), v.into());
+                } else if FLAGS.contains(&name) {
+                    a.opts.insert(name.into(), "true".into());
+                } else if i + 1 < raw.len() && !raw[i + 1].starts_with("--") {
+                    a.opts.insert(name.into(), raw[i + 1].clone());
+                    i += 1;
+                } else {
+                    a.opts.insert(name.into(), "true".into());
+                }
+            } else {
+                a.cmd.push(w.clone());
+            }
             i += 1;
         }
         a.json = a.flag("json");
         a
     }
-    pub fn flag(&self, k: &str) -> bool { self.opts.get(k).map(|v| v != "false" && v != "0").unwrap_or(false) }
-    pub fn opt(&self, k: &str) -> Option<&str> { self.opts.get(k).map(|s| s.as_str()) }
+    pub fn flag(&self, k: &str) -> bool {
+        self.opts.get(k).map(|v| v != "false" && v != "0").unwrap_or(false)
+    }
+    pub fn opt(&self, k: &str) -> Option<&str> {
+        self.opts.get(k).map(|s| s.as_str())
+    }
     /// The words after the command (and sub-command), joined: a query, a path, a question.
-    pub fn rest(&self, skip: usize) -> String { self.cmd.iter().skip(skip).cloned().collect::<Vec<_>>().join(" ") }
+    pub fn rest(&self, skip: usize) -> String {
+        self.cmd.iter().skip(skip).cloned().collect::<Vec<_>>().join(" ")
+    }
 }
 
-const FLAGS: &[&str] = &["json", "dry-run", "no-brainstem", "no-service", "strict", "all", "last", "yes", "private", "force", "quiet", "no-pr"];
+const FLAGS: &[&str] =
+    &["json", "dry-run", "no-brainstem", "no-service", "strict", "all", "last", "yes", "private", "force", "quiet", "no-pr"];
 
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -89,7 +115,11 @@ pub fn emit(name: &str, args: &Args, out: &Out) {
     if args.json {
         println!("{}", serde_json::to_string_pretty(&envelope(name, out)).unwrap_or_default());
     } else if !out.text.is_empty() {
-        if out.code == 0 || out.code == 3 || out.code == 4 { println!("{}", out.text); } else { eprintln!("{}", out.text); }
+        if out.code == 0 || out.code == 3 || out.code == 4 {
+            println!("{}", out.text);
+        } else {
+            eprintln!("{}", out.text);
+        }
     }
 }
 
@@ -99,17 +129,41 @@ pub fn envelope(name: &str, out: &Out) -> Value {
 
 /// Run one command by name. Unknown words print help and exit 0 (the RAR contract for standalone runs).
 pub fn run(ctx: &Ctx, name: &str, args: &Args) -> Out {
-    let first_use = !matches!(name, "help" | "version" | "--help" | "-h" | "brainstem" | "init" | "doctor" | "uninstall" | "mcp" | "connect" | "disconnect" | "log" | "undo" | "needs" | "decide");
-    if first_use { setup::migrate_state(ctx); }
+    let first_use = !matches!(
+        name,
+        "help"
+            | "version"
+            | "--help"
+            | "-h"
+            | "brainstem"
+            | "init"
+            | "doctor"
+            | "uninstall"
+            | "mcp"
+            | "connect"
+            | "disconnect"
+            | "log"
+            | "undo"
+            | "needs"
+            | "decide"
+    );
+    if first_use {
+        setup::migrate_state(ctx);
+    }
     // Ensure, then heal (LAYERS.md rule 3): RarKeeper requires the Brainstem, so it makes sure one is there and
     // answering before it starts. If that fails it says so in one line and carries on; only ask/do need its answer.
     if first_use && !ctx.no_brainstem && !ctx.dry_run && (!brainstem::present(ctx) || brainstem::health(ctx).is_none()) {
         let r = brainstem::ensure(ctx);
-        if r.code == 1 { eprintln!("{}", r.text); }
+        if r.code == 1 {
+            eprintln!("{}", r.text);
+        }
     }
     match name {
         "help" | "--help" | "-h" => commands::help(args),
-        "version" | "--version" | "-V" => Out::ok(format!("Your AI lives on. RarKeeper {VERSION}: everything in its place. Built on Brainstem · speaks RAPP."), json!({"version": VERSION, "saying": SAYING, "tagline": TAGLINE, "built_on": ["Brainstem"], "speaks": ["RAPP"]})),
+        "version" | "--version" | "-V" => Out::ok(
+            format!("Your AI lives on. RarKeeper {VERSION}: everything in its place. Built on Brainstem · speaks RAPP."),
+            json!({"version": VERSION, "saying": SAYING, "tagline": TAGLINE, "built_on": ["Brainstem"], "speaks": ["RAPP"]}),
+        ),
         "rars" => rars::cmd_rars(ctx, args),
         "discover" => rars::cmd_discover(ctx, args),
         "follow" => rars::cmd_watch(ctx, args, "follow"),
@@ -143,6 +197,14 @@ pub fn run(ctx: &Ctx, name: &str, args: &Args) -> Out {
         "publish" => setup::cmd_publish(ctx, args),
         "do" => commands::cmd_do(ctx, args),
         "carry" => carry::cmd(ctx, args),
+        "deck" => cards::cmd_deck(ctx, args),
+        "deck-list" => cards::deck_list(ctx),
+        "deck-use" => {
+            let mut a = args.clone();
+            a.cmd = vec!["deck".into(), "use".into()].into_iter().chain(args.cmd.iter().skip(1).cloned()).collect();
+            cards::cmd_deck(ctx, &a)
+        }
+        "summon" => cards::cmd_summon(ctx, args),
         "needs" => face::cmd_needs(ctx, args),
         "decide" => face::cmd_decide(ctx, args),
         _ => commands::help(args),

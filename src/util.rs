@@ -245,6 +245,12 @@ pub fn git(dir: &Path, args: &[&str]) -> Ran {
     run(Command::new("git").arg("-C").arg(dir).args(args), Duration::from_secs(300))
 }
 
+/// The git repository a path belongs to: the nearest folder at or above it with a `.git` (folder, or file for a
+/// worktree). It may be an ancestor, so callers check it is the repo they mean before committing into it.
+pub fn repo_root(p: &Path) -> Option<PathBuf> {
+    p.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf)
+}
+
 /// A plain HTTP/1.1 call to a Brainstem on this computer (127.0.0.1 only; nothing leaves the machine).
 /// Returns (status, body).
 pub fn http_local(url: &str, method: &str, body: Option<&str>, limit: Duration) -> Result<(u16, String), String> {

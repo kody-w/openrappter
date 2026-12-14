@@ -14,6 +14,14 @@ All notable changes, newest first. Versions follow semver; a contract change (`c
   no pseudo-terminal. Updates are distribution-aware: only that Brainstem's own `brainstem-v*` tags, never `main`,
   never a retracted tag, never a downgrade.
 - Contract: `contracts/brainstem-api.v1.md` now states the Brainstem's own userspace (from its RELEASING.md).
+### Fixed
+- A Brainstem answering `/health` with `status: "unauthenticated"` (running, no GitHub token yet) counts as healthy and
+  not signed in (exit 3), instead of not answering.
+- `deck use`, `summon`, the wrapper and carry use the Brainstem's own `AGENTS_PATH` (kernel `.env`, that line only).
+- `deck use` loads only cards that wear a `__card__` and follow RAPP; the rest come back in `skipped`. A deck with
+  nothing runnable changes nothing (exit 1).
+- `doctor` checks that your RAR folder is its own git repo and names any repo above it; `summon` commits only into
+  your RAR's own repo, never an ancestor repo.
 
 ## 0.1.0
 - First public cut: filing, orphans, log/undo, needs, Brainstem steward, connect/disconnect, MCP, contracts, parity with the Python reference.

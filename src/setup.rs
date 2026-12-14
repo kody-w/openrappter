@@ -279,11 +279,13 @@ pub fn cmd_doctor(ctx: &Ctx, _args: &Args) -> Out {
         {"measure": "Changes without an undo", "target": "0", "value": no_undo, "ok": no_undo == 0},
         {"measure": "Secrets ever copied into a RAR", "target": "0", "value": secrets_in_rar, "ok": secrets_in_rar == 0},
     ]);
+    let rar_repo = rar_repo(ctx);
     let checks = json!([
         {"check": "Brainstem installed", "ok": b["installed"] == true || b["healthy"] == true},
         {"check": "Brainstem answering", "ok": b["healthy"] == true},
         {"check": "Brainstem signed in", "ok": b["signed_in"] == true},
         {"check": "Your RAR is set", "ok": rars::home(ctx).is_some()},
+        {"check": "Your RAR has its own repo", "ok": rar_repo["ok"] == true, "detail": rar_repo["say"]},
         {"check": "The keeper starts at login", "ok": svc["installed"] == true},
         {"check": "The keeper is running", "ok": svc["running"] == true},
         {"check": "RarKeeper is in your Brainstem", "ok": b["wrapper_registered"] == true},
@@ -305,8 +307,29 @@ pub fn cmd_doctor(ctx: &Ctx, _args: &Args) -> Out {
     };
     Out::ok(
         text,
-        json!({"ok": all_ok, "checks": checks, "measures": measures, "brainstem": b, "service": svc, "connected": connect::connected(ctx), "files_written": written, "version": crate::VERSION}),
+        json!({"ok": all_ok, "checks": checks, "measures": measures, "brainstem": b, "service": svc, "connected": connect::connected(ctx), "rar_repo": rar_repo, "files_written": written, "version": crate::VERSION}),
     )
+}
+
+/// Which git repo holds your RAR. Filing commits there, so a RAR folder that only sits inside some other repo above
+/// it (a projects folder, a versioned home folder) is reported rather than committed into.
+fn rar_repo(ctx: &Ctx) -> Value {
+    let Some(folder) = rars::home(ctx).and_then(|(_, _, f)| f) else {
+        return json!({"ok": true, "own_repo": null, "say": "Your RAR has no folder on this computer; nothing is committed here."});
+    };
+    if !folder.is_dir() {
+        return json!({"ok": false, "folder": ctx.show(&folder), "own_repo": false, "say": format!("Your RAR folder {} isn't there.", ctx.show(&folder))});
+    }
+    match util::repo_root(&folder) {
+        Some(r) if r == folder => {
+            json!({"ok": true, "folder": ctx.show(&folder), "repo": ctx.show(&r), "own_repo": true, "say": "Your RAR is its own repo."})
+        }
+        Some(r) => json!({"ok": false, "folder": ctx.show(&folder), "repo": ctx.show(&r), "own_repo": false, "inside_other_repo": true,
+            "say": format!("Your RAR folder {} sits inside another repo ({}), so I won't commit filings there.", ctx.show(&folder), ctx.show(&r))}),
+        None => {
+            json!({"ok": false, "folder": ctx.show(&folder), "own_repo": false, "say": format!("Your RAR folder {} isn't a git repo yet.", ctx.show(&folder))})
+        }
+    }
 }
 
 fn count_secret_files(dir: &Path) -> usize {

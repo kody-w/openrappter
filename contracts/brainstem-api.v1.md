@@ -42,16 +42,17 @@ from that same distribution's `brainstem-v*` tags (never `main`, never a retract
 | Path | Meaning | What RarKeeper does with it |
 |---|---|---|
 | `~/.brainstem/src/rapp_brainstem/` | the kernel (has `brainstem.py`, `VERSION`) | reads `VERSION`; never edits |
-| `…/rapp_brainstem/agents/` | agents the Brainstem loads (configurable: `brainstem.agents_dir`) | adds one file, `rar_keeper_agent.py`; loads deck agents as bare `.py`; moves a file that won't parse aside, with undo |
+| `…/rapp_brainstem/agents/` | agents the Brainstem loads: its own `AGENTS_PATH` setting when set (relative = under the kernel folder, as the Brainstem resolves it), else RarKeeper's `brainstem.agents_dir`, else `agents/` | adds one file, `rar_keeper_agent.py`; loads deck agents as bare `.py`; moves a file that won't parse aside, with undo |
 | `…/rapp_brainstem/soul.md` | the soul | backs it up and carries it |
 | `…/rapp_brainstem/.brainstem_data/` | memory | backs it up and carries it (no secrets) |
-| `…/rapp_brainstem/.env`, `.copilot_token` | secrets | never read, copied, logged or carried |
+| `…/rapp_brainstem/.env`, `.copilot_token` | secrets | never copied, logged or carried; from `.env` RarKeeper reads only the `AGENTS_PATH` line, nothing else |
 
 ## 4. The agent contract
 
 `*_agent.py` files with a class extending `BasicAgent` and a `perform()` that returns a string (see `rapp.v1.md`).
 The Brainstem runs only bare `.py` files: it has no card or deck code, and RarKeeper adds none to it. Loading a deck
-means *shedding* each card to a bare `.py` in the agents folder.
+means *shedding* each card to a bare `.py` in the agents folder. Only deck cards that wear a `__card__` and whose
+shed agent follows RAPP (so the Brainstem's `*_agent.py` loader runs it) are loaded; the rest are listed as `skipped`.
 
 ## Tiers
 

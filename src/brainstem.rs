@@ -28,8 +28,38 @@ fn cfg(ctx: &Ctx) -> Value {
 pub fn kernel_dir(ctx: &Ctx) -> PathBuf {
     cfg(ctx)["dir"].as_str().map(|s| util::untilde(&ctx.home, s)).unwrap_or_else(|| ctx.home.join(".brainstem/src/rapp_brainstem"))
 }
+/// Where the Brainstem loads agents from: its own `AGENTS_PATH` (kernel `.env`) when set, since that is what it really
+/// reads; else RarKeeper's `brainstem.agents_dir` setting (for a Brainstem whose `.env` RarKeeper can't see); else
+/// `<kernel>/agents`.
 pub fn agents_dir(ctx: &Ctx) -> PathBuf {
-    cfg(ctx)["agents_dir"].as_str().map(|s| util::untilde(&ctx.home, s)).unwrap_or_else(|| kernel_dir(ctx).join("agents"))
+    let k = kernel_dir(ctx);
+    if let Some(v) = env_setting(&k.join(".env"), "AGENTS_PATH") {
+        let p = PathBuf::from(&v);
+        return if p.is_absolute() { p } else { k.join(v.trim_start_matches("./")) };
+    }
+    cfg(ctx)["agents_dir"].as_str().map(|s| util::untilde(&ctx.home, s)).unwrap_or_else(|| k.join("agents"))
+}
+
+/// One setting from a dotenv file, read the way the Brainstem's loader reads it. Only the asked-for key is kept;
+/// nothing else in the file (it holds secrets) is returned or logged. Empty counts as unset.
+pub fn env_setting(file: &Path, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let mut found = None;
+    for line in text.lines() {
+        let l = line.trim();
+        let l = l.strip_prefix("export ").map(str::trim_start).unwrap_or(l);
+        let Some((k, v)) = l.split_once('=') else { continue };
+        if k.trim() != key {
+            continue;
+        }
+        let v = v.trim();
+        let v = match v.chars().next() {
+            Some(q @ ('"' | '\'')) => v[1..].split(q).next().unwrap_or("").to_string(),
+            _ => v.split(" #").next().unwrap_or("").trim().to_string(),
+        };
+        found = (!v.is_empty()).then_some(v);
+    }
+    found
 }
 pub fn url(ctx: &Ctx) -> String {
     cfg(ctx)["url"].as_str().unwrap_or("http://127.0.0.1:7071").trim_end_matches('/').to_string()
@@ -749,5 +779,28 @@ pub fn cmd(ctx: &Ctx, args: &Args) -> Out {
         },
         "ask" => cmd_ask(ctx, &args.opt("question").map(String::from).unwrap_or_else(|| args.rest(2))),
         _ => Out::err(2, "brainstem takes one of: status, ensure, install, start, stop, restart, update, rollback, backup, ask."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::env_setting;
+
+    #[test]
+    fn env_setting_reads_one_key_the_way_dotenv_does() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/unit-tmp").join(format!("rk-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join(".env");
+        let read = |body: &str| {
+            std::fs::write(&f, body).unwrap();
+            env_setting(&f, "AGENTS_PATH")
+        };
+        assert_eq!(read("AGENTS_PATH=./agents\n"), Some("./agents".into()));
+        assert_eq!(read("export AGENTS_PATH = '/a b/agents' # x\n"), Some("/a b/agents".into()));
+        assert_eq!(read("AGENTS_PATH=/x # mine\nOTHER=1\n"), Some("/x".into()));
+        assert_eq!(read("AGENTS_PATH=\nX_AGENTS_PATH=/no\n# AGENTS_PATH=/commented\n"), None);
+        assert_eq!(read("AGENTS_PATH=/first\nAGENTS_PATH=/last\n"), Some("/last".into()));
+        assert_eq!(env_setting(&dir.join("missing"), "AGENTS_PATH"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

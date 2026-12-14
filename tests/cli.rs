@@ -564,6 +564,79 @@ fn sdk_words(seed: &str) -> String {
 }
 
 #[test]
+fn deck_use_loads_into_the_brainstems_agents_path_and_only_conformant_cards() {
+    let (h, mut fake) = ready("deckpath", "I am the deck path test.");
+    let card = |agent: &str| format!("{agent}\n\n__card__ = {{\"seed\": 7, \"name\": \"x\"}}\n");
+    let good = GOOD_AGENT.replace("hello_agent", "good_agent");
+    let cards = home_rar(&h).join("cards/@me");
+    write(&cards.join("good_agent.py.card.Starter"), &card(&good));
+    write(&cards.join("bare_agent.py.card.Starter"), &GOOD_AGENT.replace("hello_agent", "bare_agent"));
+    write(&cards.join("odd.py.card.Starter"), &card(ODD_AGENT));
+    write(&cards.join("odd_agent.py.card.Broken"), &card(ODD_AGENT));
+    // The Brainstem's own setting decides where it loads agents from (relative = under its folder, as it resolves it).
+    write(&h.kernel().join(".env"), "PORT=1\nAGENTS_PATH=\"./custom_agents\"  # where my agents live\n");
+    std::fs::create_dir_all(h.kernel().join("custom_agents")).unwrap();
+
+    let (code, v, _) = h.run(&["deck", "use", "Starter", "--dry-run"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["agents"], json!(["good_agent"]), "{v}");
+    let (code, v, _) = h.run(&["deck", "use", "Starter"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["loaded"], 1, "{v}");
+    let skipped = v["data"]["skipped"].as_array().unwrap();
+    let why = |a: &str| skipped.iter().find(|s| s["agent"] == a).map(|s| s["problems"].to_string()).unwrap_or_default();
+    assert!(why("bare_agent").contains("no __card__"), "{v}");
+    assert!(why("odd").contains("_agent.py"), "{v}");
+    let loaded = h.kernel().join("custom_agents/good_agent.py");
+    assert_eq!(std::fs::read_to_string(&loaded).unwrap(), good, "the bare agent, card shed, in AGENTS_PATH");
+    assert!(!h.kernel().join("agents/good_agent.py").exists(), "not in the default folder");
+    assert!(!h.kernel().join("custom_agents/odd.py").exists());
+    let (_, s, _) = h.run(&["brainstem", "status"]);
+    assert!(s["data"]["agents_dir"].as_str().unwrap().ends_with("custom_agents"), "{s}");
+
+    let abs = h.dir.join("elsewhere/agents");
+    std::fs::create_dir_all(&abs).unwrap();
+    write(&h.kernel().join(".env"), &format!("export AGENTS_PATH={}\n", abs.display()));
+    let (code, v, _) = h.run(&["deck", "use", "Starter"]);
+    assert_eq!(code, 0, "{v}");
+    assert!(abs.join("good_agent.py").exists(), "absolute AGENTS_PATH is used as is");
+
+    let (code, v, _) = h.run(&["deck", "use", "Broken"]);
+    assert_eq!(code, 1, "a deck with nothing runnable changes nothing: {v}");
+    assert!(!abs.join("odd_agent.py").exists());
+    let _ = fake.kill();
+}
+
+#[test]
+fn doctor_spots_a_rar_folder_inside_another_repo_and_filing_stays_out_of_it() {
+    let (h, mut fake) = ready("doctorrepo", "I am the doctor repo test.");
+    let outer = h.dir.join("projects");
+    let rar = outer.join("myrar");
+    std::fs::create_dir_all(&rar).unwrap();
+    assert!(Command::new("git").args(["init", "-q"]).arg(&outer).status().unwrap().success());
+    h.configure(json!({"home_rar": rar.to_string_lossy()}));
+    let check =
+        |v: &Value| v["data"]["checks"].as_array().unwrap().iter().find(|c| c["check"] == "Your RAR has its own repo").cloned().unwrap();
+
+    let (_, v, _) = h.run(&["doctor"]);
+    assert_eq!(check(&v)["ok"], false, "{v}");
+    assert_eq!(v["data"]["rar_repo"]["inside_other_repo"], true, "{v}");
+    assert!(v["data"]["rar_repo"]["repo"].as_str().unwrap().ends_with("projects"), "{v}");
+    write(&h.dir.join("src/proj/good_agent.py"), &GOOD_AGENT.replace("hello_agent", "good_agent"));
+    let roots = h.dir.join("src").to_string_lossy().to_string();
+    let (code, a, _) = h.run(&["adopt", "--roots", &roots]);
+    assert_eq!(code, 0, "{a}");
+    let log = Command::new("git").arg("-C").arg(&outer).args(["rev-list", "--all", "--count"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "0", "nothing committed into the repo above the RAR");
+
+    assert!(Command::new("git").args(["init", "-q"]).arg(&rar).status().unwrap().success());
+    let (_, v, _) = h.run(&["doctor"]);
+    assert_eq!(check(&v)["ok"], true, "{v}");
+    assert_eq!(v["data"]["rar_repo"]["own_repo"], true, "{v}");
+    let _ = fake.kill();
+}
+
+#[test]
 fn cards_summon_shed_reshell_decks_and_undo() {
     let (h, mut fake) = ready("cards", "I am the cards test.");
     let sdk = rapp_sdk();

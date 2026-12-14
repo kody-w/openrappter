@@ -246,12 +246,18 @@ fn deck_use(ctx: &Ctx, deck: &str) -> Out {
     if cards.is_empty() {
         return Out::err(2, format!("There's no deck called {deck} in your RAR. rar-keeper deck list shows them."));
     }
-    let items: Vec<(String, String)> =
-        cards.iter().filter_map(|(p, stem, _)| std::fs::read_to_string(p).ok().map(|t| (stem.clone(), shed(&t)))).collect();
+    let (items, skipped) = deck_items(&cards);
+    if items.is_empty() {
+        return Out {
+            text: format!("None of the {deck} deck's cards can run in your Brainstem, so nothing changed."),
+            data: json!({"deck": deck, "loaded": 0, "skipped": skipped}),
+            code: 1,
+        };
+    }
     if ctx.dry_run {
         return Out::ok(
             format!("Would load the {deck} deck ({} agents) into your Brainstem.", items.len()),
-            json!({"deck": deck, "agents": items.iter().map(|(s, _)| s).collect::<Vec<_>>(), "dry_run": true}),
+            json!({"deck": deck, "agents": items.iter().map(|(s, _)| s).collect::<Vec<_>>(), "skipped": skipped, "dry_run": true}),
         );
     }
     // The deck in use before this one: its agents come out, unless the new deck has them too.
@@ -278,14 +284,45 @@ fn deck_use(ctx: &Ctx, deck: &str) -> Out {
         Err(e) => return Out::err(1, format!("Couldn't load the deck: {e}")),
     };
     let _ = ctx.write_json(&ctx.p("deck.json"), &json!({"active": deck, "at": util::iso(util::now_secs()), "written": written}));
-    let said = format!("Loaded the {deck} deck: {} agents are in your Brainstem now. (undo: rar-keeper undo --last)", written.len());
+    let mut said = format!("Loaded the {deck} deck: {} agents are in your Brainstem now.", written.len());
+    if !skipped.is_empty() {
+        said.push_str(&format!(" {} cards were left out because they can't run there.", skipped.len()));
+    }
+    said.push_str(" (undo: rar-keeper undo --last)");
     let id = orphans::record(
         ctx,
         "deck-use",
         &said,
-        json!({"deck": deck, "previous": prev, "written": written, "kept": kept, "removed": removed}),
+        json!({"deck": deck, "previous": prev, "written": written, "kept": kept, "removed": removed, "skipped": skipped}),
     );
-    Out::ok(said, json!({"id": id, "deck": deck, "loaded": written.len(), "written": written, "replaced": kept, "unloaded": removed}))
+    Out::ok(
+        said,
+        json!({"id": id, "deck": deck, "loaded": written.len(), "written": written, "replaced": kept, "unloaded": removed, "skipped": skipped}),
+    )
+}
+
+/// A deck's cards as (stem, bare agent) ready for the Brainstem, and the ones that aren't, with why. A deck card must
+/// wear a `__card__` shell, and the agent inside must follow RAPP, so the Brainstem (which loads `*_agent.py`) runs it.
+fn deck_items(cards: &[(PathBuf, String, Option<String>)]) -> (Vec<(String, String)>, Vec<Value>) {
+    let (mut items, mut skipped) = (vec![], vec![]);
+    for (p, stem, _) in cards {
+        let Ok(text) = std::fs::read_to_string(p) else {
+            skipped.push(json!({"card": p, "agent": stem, "problems": ["it can't be read"]}));
+            continue;
+        };
+        let mut problems = vec![];
+        if !has_card(&text) {
+            problems.push("it has no __card__".to_string());
+        }
+        let bare = shed(&text);
+        problems.extend(crate::rapp::problems(&bare, stem));
+        if problems.is_empty() {
+            items.push((stem.clone(), bare));
+        } else {
+            skipped.push(json!({"card": p, "agent": stem, "problems": problems}));
+        }
+    }
+    (items, skipped)
 }
 
 /// Undo a `deck-use` or `summon`: take out what was written (if unchanged since) and put back what it replaced.
@@ -391,9 +428,11 @@ pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
     if let Err(e) = util::write_atomic(&card_file, card_text.as_bytes()) {
         return Out::err(1, e);
     }
-    if let Some(d) = card_file.ancestors().find(|a| a.join(".git").exists()) {
-        util::git(d, &["add", &card_file.to_string_lossy()]);
-        util::git(d, &["commit", "-q", "-m", &format!("Summon {name} from {rid}")]);
+    // Commit only into your RAR's own repo, never into some repo that happens to sit above the file.
+    let own = home_dir(ctx).ok().and_then(|d| util::repo_root(&d).filter(|r| *r == d));
+    if let Some(d) = own.filter(|d| card_file.starts_with(d)) {
+        util::git(&d, &["add", &card_file.to_string_lossy()]);
+        util::git(&d, &["commit", "-q", "-m", &format!("Summon {name} from {rid}")]);
     }
     let keep = ctx.p("summoned").join(util::stamp(util::now_secs()));
     let (written, kept) = match load_into_brainstem(ctx, &[(stem.clone(), shed(&card_text))], &keep) {

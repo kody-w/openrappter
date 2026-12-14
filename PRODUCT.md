@@ -1,0 +1,119 @@
+# RarKeeper — product definition (v1.0, approved to build 2026-12-14)
+
+## One line
+**Install once, and from then on everything stays organized by itself.** One command gives anyone their own Brainstem plus an always-on keeper that files every agent and Brainstem on their computer into a RAR. Users never organize anything by hand.
+
+## What it is: a service, not a tool
+RarKeeper is the background service end users rely on from day one. The commands exist for AIs and power users. A normal user installs it and never has to touch it again.
+- **Watches:** it notices new or changed `*_agent.py` files and new Brainstems as they appear, with a daily full sweep as backup.
+- **Files automatically:** anything new goes into the user's own home RAR straight away, with its source, sha and date recorded. No prompt is needed, because it is the user's own private RAR, and it is undoable with `rar-keeper undo`.
+- **Keeps itself current:** it updates itself, keeps its Brainstem healthy, and repairs anything missing.
+- **Only interrupts for real decisions:** sharing into someone else's RAR, sign-in, or a conflict. Each is one plain sentence plus buttons, delivered through the Brainstem or OpenRappter.
+
+## Plugs into any AI (the AI does it for the user)
+Users don't have to learn RarKeeper. Whatever AI they already use can run it for them.
+- **`rar-keeper connect [ai|--all]`:** finds the AI tools installed on the computer and adds RarKeeper as an MCP server, plus a short skill or instruction file, to each one's own config:
+  - Copilot CLI and VS Code Copilot
+  - Claude Code and Claude Desktop
+  - Codex CLI, Gemini CLI, Cursor and Windsurf
+  - OpenRappter and any Brainstem
+  - anything that speaks MCP, via `rar-keeper mcp`
+
+  `init` runs `connect --all` automatically. `disconnect` removes exactly what it added. It never overwrites other entries in those configs.
+- **AI-shaped tools:** every command is an MCP tool with a plain description of when to use it. Examples: "the user made a new agent, call `adopt`"; "the user asks what agents they have, call `summary`"; "the user asks to clean up, call `morning`".
+- **Ask in plain words:** `rar-keeper do "<anything the user said>"` turns a request ("organize my agents", "share my weather agent with the team RAR") into the right commands. It uses the host Brainstem's reasoning, and shows the plan first for anything outside the user's own RAR.
+- **Decisions go through the user's AI:** when RarKeeper needs a person, the connected AI asks them in chat, using one sentence plus buttons where the AI supports it. The AI then answers RarKeeper on their behalf. The user never opens RarKeeper itself.
+- **Proof:** CI connects to Copilot CLI and Claude Code configs in an empty HOME, starts the MCP server, has a scripted AI client call `summary`, `adopt` and `undo`, and checks `disconnect` leaves the configs exactly as they were.
+
+## Who it's for
+1. **AIs first.** Copilot CLI, Claude Code, Codex, OpenRappter and Brainstem agents drive it headless: JSON in, JSON out, MCP.
+2. **People second.** Someone with no setup runs one line and ends up with a working Brainstem, a private RAR and a keeper that watches them.
+3. **Kody's own machines.** These need no special-case code, only config: his own private RAR as the home RAR, plus his followed and muted RARs.
+
+## The three promises
+| # | Promise | Proof (automated) |
+|---|---|---|
+| P1 | **From scratch to a working Brainstem in one command.** | CI on clean macOS and Linux with an empty HOME: install, Brainstem healthy, `ask` answers. |
+| P2 | **No orphans, with no work from the user.** Every Brainstem and every `*_agent.py` on the device is filed into a RAR automatically, within a minute of appearing. | CI: drop a new `x_agent.py`; within 60 seconds `orphans --json` shows 0 and `log` shows it was filed. |
+| P3 | **Safe by default.** Reads first. It writes only to the user's own RAR, never touches secrets, never takes someone else's port, and changes other people's RARs only through draft PRs. | Test suite plus a privacy-grep CI gate. |
+
+## What ships (one public repo: `kody-w/rar-keeper`, MIT like kody-w/RAR)
+| Piece | What it is |
+|---|---|
+| `rar-keeper` | One Rust binary, headless, with no runtime dependencies. Release builds for mac-arm64, mac-x64, linux-x64, linux-arm64 and win-x64. |
+| `install.sh` / `install.ps1` | One-liners: download the binary, check its checksum, then run `rar-keeper init`. |
+| `rar_keeper_agent.py` | A thin Brainstem agent that calls the binary, so a Brainstem can use RarKeeper by chat. It is the same file every new RAR ships. |
+| `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, `llms.txt` | Onboarding for any AI: what it is, the commands, the JSON shapes and the safety rules. |
+| `template/` | What `rar-keeper new-rar` puts into a new RAR: registry.json, rar.config.json, RarKeeper agent, AI files, CI contract test. |
+| `PRODUCT.md` | This file. It is the source of truth; changes to it come by PR. |
+
+## Install flow (`rar-keeper init`, idempotent; also runs on first use of any command)
+1. **Brainstem:** run `ensure` (below). The user ends up with a Brainstem.
+2. **Home RAR:** if the user has none, create one, as a local folder plus an optional private GitHub repo (local folder first, see D2). Write `rar.config.json` and state under `~/.rar-keeper/`.
+3. **Register:** put `rar_keeper_agent.py` into the Brainstem's `agents/` folder. That is the agents folder only; kernel files are never touched.
+4. **First scan:** run `discover`, then `orphans`, then print a one-screen summary with next steps (sign-in if needed, and how many orphans there are to adopt).
+4b. **Connect AIs:** run `connect --all`, so every AI on the computer can drive RarKeeper for the user.
+5. **Run as a service:** `rar-keeper serve` is a small background service that starts at login (launchd on mac, a systemd user service on Linux, a Task Scheduler entry on Windows). It watches for new agents and Brainstems and files them, runs the `morning` sweep daily, and restarts if it crashes. `--no-service` skips this.
+
+Flags: `--dry-run`, which shows every step and changes nothing; `--no-brainstem`; `--no-service`; `--home-rar <owner/repo|path>`; `--json`.
+
+## Brainstem: its own, from scratch (the host intelligence)
+- **`rar-keeper brainstem status | ensure | install | ask`**
+- **Detect:** a Brainstem at `~/.brainstem/src/rapp_brainstem` (or a configured `host_url`) that answers `/health`. If one is there, use it and never reinstall over it.
+- **Install:** run the official rapp-installer `install.sh`/`install.ps1`, pinned to a release and checked against its sha256 checksum. It is never forked or patched: RarKeeper builds around Grail, not in it.
+- **Sign in:** handled by the Brainstem's own device-code flow. RarKeeper only reports `needs_sign_in` with the exact step to take and never stores tokens.
+- **Host intelligence:** `rar-keeper ask "<question>"` posts to the Brainstem's `/chat` with RarKeeper's facts attached (RARs, orphans, installed agents) and returns the answer. Every other command works without the Brainstem; it only adds reasoning.
+- **Two-way:** the Brainstem can call RarKeeper through `rar_keeper_agent.py`.
+
+## Commands (all accept `--json`; `help --json` lists the schema; `mcp` exposes them all as tools)
+| Group | Commands |
+|---|---|
+| Setup | `init`, `connect`, `disconnect`, `doctor`, `update-self`, `uninstall` (leaves the Brainstem and RARs alone; disconnects every AI) |
+| Plain words | `do "<request>"` |
+| Brainstem | `brainstem status/ensure/install/ask` |
+| RARs | `rars`, `discover`, `follow`, `mute`, `unmute`, `dedupe` |
+| Contents | `summary`, `list`, `show <agent>`, `changes`, `installed`, `federation`, `search <words>` |
+| Orphans | `orphans` (every Brainstem and `*_agent.py` on the device: accounted for by sha, by name only, or orphan), `adopt <path or --all>` |
+| New RARs | `new-rar <name>`, which scaffolds a RAR from `template/` with RarKeeper built in |
+| Service | `serve` (the background service), `service status/start/stop`, `undo <adoption id or --last>`, `log` (everything it filed and why) |
+| Daily | `morning` (discover, changes, orphans, digest), `digest` |
+| Trusted only | `progress`, which runs an agent's own `status`, only for RARs marked trusted |
+
+**Exit codes:** 0 ok · 1 error · 2 bad usage · 3 needs a person (sign-in or a decision) · 4 orphans found (with `--strict`).
+
+## Orphan rules
+- **Scan:** home, `~/src` and Brainstem roots, skipping noise: `.git`, `node_modules`, venvs, build output, caches and worktree duplicates (configurable).
+- **Accounted for:** the file's sha matches some known RAR entry. Name-only matches are reported as **drifted**, not as accounted for.
+- **Brainstems:** each Brainstem install found (`brainstem.py` plus `agents/`) is listed. Each must have a home RAR recorded in `brainstems.json`.
+- **Adopt (automatic):** the service copies the file unchanged into the user's home RAR under `orphans/@<owner>/`, with `index.json` (source path, sha, date) and a registry section. It is logged and undoable. RARs the user doesn't own change only through a draft PR, and only after the user says yes.
+- **Never adopted:** secrets, files that look like credentials, and paths the user has excluded.
+
+## Safety rules (enforced in code and tests)
+1. Never read, copy or print secrets (`.env`, tokens, `.copilot_session`), and never put them into a RAR.
+2. Never bind or disturb a port it doesn't own. The Brainstem's port belongs to the Brainstem.
+3. Never modify Brainstem kernel files or another person's RAR directly.
+4. Never run `federate.py submit`, push to someone else's repo or publish without being asked.
+5. Every file it writes is listed in `doctor --json`. `uninstall` removes exactly those files.
+
+## State
+`~/.rar-keeper/` holds config.json, rars.json, seen.json, cache/ and logs/. On first run it migrates from `~/.openrappter/rar/` if that exists.
+
+## Distribution and integration
+- **New RARs:** kody-w/RAR's new-RAR path and `rar-keeper new-rar` both use `template/`. This reaches kody-w/RAR only through a draft PR.
+- **OpenRappter:** bundles the binary and calls it for its RAR panel. On Kody's Mac the installed app is rebuilt and signed with "OpenRappter Local Signing".
+- **Updates:** `update-self` checks GitHub Releases and verifies the checksum before swapping the binary.
+
+## Done means
+- **CI green:** clean-machine install on mac/linux/windows, Python/Rust parity, clean clippy, privacy grep.
+- **Clean-machine demo:** empty HOME, then the one-liner, then a healthy Brainstem, `ask` answering and the service running. A new agent file is filed by itself, and `undo` reverses it.
+- **Kody's Mac:** every Brainstem and agent accounted for or adopted by draft PR, and a report card posted with a re-run check for each claim.
+
+## Out of scope for v1
+- No GUI. OpenRappter is the face.
+- No hosted service and no telemetry.
+- No editing agents' code; adopt copies files exactly as they are.
+
+## Decisions (defaults taken 2026-12-14 while Kody was away; each is one config switch to change)
+- **D1 — RarKeeper's brain on Kody's Mac:** it gets its own Brainstem. On Kody's Mac that Brainstem runs as a Synapse home on its own port, so his Brainstem on 7071 is never touched. For new users, the Brainstem that `init` installs *is* their Brainstem. Switch: `host_url` in config.
+- **D2 — A new user's home RAR:** a local folder first (`~/.rar-keeper/home-rar`, a git repo with no account needed); `rar-keeper publish --private` puts it on GitHub when they choose. Kody's Mac uses his existing private RAR. Switch: `--home-rar`.
+- ~~D3~~ **Decided 2026-12-14:** agents are filed into the user's own RAR automatically, with undo available. Kody: "this will be the service that end users will eventually use to keep everything organized out of the gate so they are not doing things by hand."

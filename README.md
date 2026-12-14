@@ -7,6 +7,8 @@
 **One helper on your computer that answers you, and a pack of helpers behind it that do the work, check each other,
 and ask you before anything new happens.**
 
+⭐ If OpenRappter helped you, [a star](https://github.com/kody-w/openrappter) helps other people find it.
+
 [![test](https://github.com/kody-w/openrappter/actions/workflows/test.yml/badge.svg)](https://github.com/kody-w/openrappter/actions/workflows/test.yml)
 
 > [!NOTE]

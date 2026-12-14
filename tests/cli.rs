@@ -384,6 +384,8 @@ fn carry_from_the_rar_alone_brings_back_the_same_ai() {
     assert_eq!(r["data"]["answers"], true);
     assert!(b.kernel().join("agents/notes_agent.py").is_file());
     assert!(!b.kernel().join(".env").exists());
+    assert!(r["data"]["rar_files"].as_u64().unwrap() > 0, "the home RAR itself came back: {r}");
+    assert!(b.dir.join(".rar-keeper/home-rar/orphans/index.json").is_file());
     let (_, after, _) = b.run(&["ask", question]);
     assert_eq!(after["data"]["answer"], before["data"]["answer"], "the same AI answers the same way");
 }

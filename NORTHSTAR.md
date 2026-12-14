@@ -45,7 +45,7 @@ Had the check failed, it would have rolled back on its own.
 | Secrets ever copied into a RAR | **0**, enforced by a CI gate |
 
 ## Principles (in order: when two conflict, the higher one wins)
-0. **Your AI lives on.** Its soul, agents, memory and RARs stay in open RAPP files the user owns, and they move with them.
+0. **Your AI lives on.** Your home RAR *is* your AI: its soul, agents and memory, in open RAPP files you own. It moves with you.
 1. **Do it, then say so.** Act on the user's own things and leave a receipt and an undo. Ask only before touching someone else's things.
 2. **The AI is the interface.** People talk to their AI; the AI talks to RarKeeper. RarKeeper has no app to open.
 3. **Never leave anything orphaned.** That covers agents, Brainstems, RARs and RarKeeper itself (it updates itself).

@@ -3,7 +3,7 @@
 Your AI lives on. RarKeeper: everything in its place.
 
 RarKeeper (`rar-keeper`) keeps every RAPP agent (`*_agent.py`) and Brainstem on the user's computer filed in their own
-RAR (RAPP Agent Registry), runs their global Brainstem, and carries their AI between computers. It is headless and
+RAR (RAPP Agent Registry), runs their global Brainstem, and carries their AI between computers. The user's home RAR **is** their AI (soul, agents, memory as RAPP files they own); `carry` moves the whole of it. It is headless and
 AI-first: call it as an MCP server (`rar-keeper mcp`, stdio) or from the shell with `--json`.
 
 ## Calling it

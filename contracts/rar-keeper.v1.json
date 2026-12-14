@@ -533,7 +533,7 @@
           }
         ],
         "name": "carry",
-        "says": "Take your AI with you: export one bundle (soul, memory, agents; no secrets), or restore it anywhere.",
+        "says": "Take your AI with you: your whole RAR plus your soul, memory and agents in one bundle (no secrets), restored anywhere.",
         "when_to_use": "The user is moving computers, removing a tool, or wants to be sure nothing is lost. `carry export` makes the bundle; `carry restore <bundle|RAR>` brings it back and checks it answers.",
         "writes": true
       },
@@ -1479,7 +1479,7 @@
           "destructiveHint": false,
           "readOnlyHint": false
         },
-        "description": "Take your AI with you: export one bundle (soul, memory, agents; no secrets), or restore it anywhere. When to use: The user is moving computers, removing a tool, or wants to be sure nothing is lost. `carry export` makes the bundle; `carry restore <bundle|RAR>` brings it back and checks it answers.",
+        "description": "Take your AI with you: your whole RAR plus your soul, memory and agents in one bundle (no secrets), restored anywhere. When to use: The user is moving computers, removing a tool, or wants to be sure nothing is lost. `carry export` makes the bundle; `carry restore <bundle|RAR>` brings it back and checks it answers.",
         "inputSchema": {
           "properties": {
             "action": {

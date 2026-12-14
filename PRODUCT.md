@@ -27,7 +27,7 @@ Users don't have to learn RarKeeper. Whatever AI they already use can run it for
 - **Proof:** CI connects to Copilot CLI and Claude Code configs in an empty HOME, starts the MCP server, has a scripted AI client call `summary`, `adopt` and `undo`, and checks `disconnect` leaves the configs exactly as they were.
 
 ## Why it exists
-**Your AI lives on.** RarKeeper is the part of the stack that makes this true. It keeps the user's whole AI (soul, agents, memory, RARs) filed in open RAPP formats in places the user owns, so it can be carried to a new machine, a new model or a new tool.
+**Your AI lives on.** RarKeeper is the part of the stack that makes this true. **A user's home RAR is their AI**: its soul, agents and memory, kept in open RAPP files in a place the user owns. RarKeeper keeps that AI whole and filed, so it can be carried to a new machine, a new model or a new tool. It never decides what the AI is; the layer above, or the user, seeds that.
 - `rar-keeper carry export` writes one portable bundle (no secrets), and `rar-keeper carry restore <bundle or RAR>` brings it back on any machine. It ensures the Brainstem first, then puts back the soul, agents and memory, and checks that the agents answer.
 
 ## Where it sits

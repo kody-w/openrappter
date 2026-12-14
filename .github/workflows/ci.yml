@@ -10,7 +10,7 @@ jobs:
         run: python3 scripts/privacy_check.py
       - name: Dependency lint (nothing above RarKeeper is named in its source)
         run: |
-          if grep -rniE 'open ?-?rappter' src wrapper template tests reference contracts; then
+          if grep -rniE 'rapp[t]er' src wrapper template tests reference contracts; then
             echo "Dependency lint failed: RarKeeper's source names a product built on top of it (LAYERS.md rule 1)."; exit 1; fi
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build

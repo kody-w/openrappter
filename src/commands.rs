@@ -46,7 +46,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec { name: "publish", says: "Put your local RAR on GitHub (private by default).", when: "The user wants their RAR on GitHub.", args: &[("private", "boolean", false, "private repo (default)")], writes: true },
     Spec { name: "update-self", says: "Update RarKeeper itself (checked before it swaps).", when: "The user asks to update RarKeeper.", args: &[], writes: true },
     Spec { name: "uninstall", says: "Remove RarKeeper and only the files it made. Your Brainstem and RARs stay.", when: "The user wants RarKeeper gone.", args: &[], writes: true },
-    Spec { name: "carry", says: "Take your AI with you: export one bundle (soul, memory, agents; no secrets), or restore it anywhere.", when: "The user is moving computers, removing a tool, or wants to be sure nothing is lost. `carry export` makes the bundle; `carry restore <bundle|RAR>` brings it back and checks it answers.", args: &[("action", "string", true, "export | restore"), ("from", "string", false, "for restore: a bundle file, a RAR folder or owner/repo"), ("to", "string", false, "for export: where to write the bundle")], writes: true },
+    Spec { name: "carry", says: "Take your AI with you: your whole RAR plus your soul, memory and agents in one bundle (no secrets), restored anywhere.", when: "The user is moving computers, removing a tool, or wants to be sure nothing is lost. `carry export` makes the bundle; `carry restore <bundle|RAR>` brings it back and checks it answers.", args: &[("action", "string", true, "export | restore"), ("from", "string", false, "for restore: a bundle file, a RAR folder or owner/repo"), ("to", "string", false, "for export: where to write the bundle")], writes: true },
     Spec { name: "needs", says: "Anything that needs you (a real choice or a sign-in).", when: "Check this at the start of a chat or whenever RarKeeper exits 3; ask the user the one sentence with its buttons, then call decide with their pick.", args: &[], writes: false },
     Spec { name: "decide", says: "Pass on your answer to a question RarKeeper asked.", when: "The user picked a button for one of the open decisions.", args: &[("id", "string", true, "the decision id"), ("choice", "string", true, "the button label they picked")], writes: true },
     Spec { name: "help", says: "This list.", when: "You need the command list or schemas.", args: &[], writes: false },
@@ -57,7 +57,7 @@ pub fn help(args: &Args) -> Out {
         "name": c.name, "says": c.says, "when_to_use": c.when, "writes": c.writes,
         "args": c.args.iter().map(|(n, t, r, d)| json!({"name": n, "type": t, "required": r, "description": d})).collect::<Vec<_>>(),
     })).collect();
-    let mut text = format!("{} RarKeeper: {}\nIt keeps every agent and Brainstem on this computer filed in your RAR.\n\n", crate::SAYING, crate::TAGLINE);
+    let mut text = format!("{} RarKeeper: {}\nYour home RAR is your AI: its soul, agents and memory, in files you own. RarKeeper keeps every agent and Brainstem on this computer filed in it.\n\n", crate::SAYING, crate::TAGLINE);
     for c in COMMANDS { text.push_str(&format!("  {:<12} {}\n", c.name, c.says)); }
     text.push_str("\nBuilt on Brainstem · speaks RAPP. Add --json to any command for machine-readable output. Exit codes: 0 ok, 1 error, 2 bad usage, 3 needs you, 4 unfiled agents (--strict).");
     let _ = args;

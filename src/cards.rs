@@ -435,3 +435,57 @@ mod tests {
         assert_eq!(card_name("w_agent.py"), None);
     }
 }
+
+/// Fuzzing (ENGINEERING.md §4): untrusted agent and card files must never panic the parsers, and shedding is
+/// idempotent and never grows a file. Deterministic (xorshift), so a failure always reproduces.
+#[cfg(test)]
+mod fuzz {
+    use super::*;
+    fn next(s: &mut u64) -> u64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        *s
+    }
+    const PIECES: &[&str] = &[
+        "__card__",
+        " = ",
+        "{",
+        "}",
+        "'",
+        "\"",
+        "\\",
+        "\n",
+        "__manifest__",
+        "class X",
+        "Agent(BasicAgent):",
+        "def perform(",
+        "#",
+        "é",
+        "{'a': '}'}",
+        "\"\"\"",
+        "rapp-agent/1.0",
+        "\"name\": \"@me/x_agent\"",
+        "\t",
+        "]",
+        "[",
+        ":",
+        ",",
+        "\u{0}",
+        "🦖",
+    ];
+    #[test]
+    fn parsers_survive_random_files() {
+        let mut s = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..20_000 {
+            let n = (next(&mut s) % 40) as usize;
+            let text: String = (0..n).map(|_| PIECES[(next(&mut s) % PIECES.len() as u64) as usize]).collect();
+            let once = shed(&text);
+            assert_eq!(shed(&once), once, "shedding is idempotent: {text:?}");
+            assert!(once.len() <= text.len() + 1, "shedding never grows a file: {text:?}");
+            let _ = crate::rapp::problems(&text, "x_agent");
+            let _ = has_card(&text);
+            let _ = card_name(&text);
+        }
+    }
+}

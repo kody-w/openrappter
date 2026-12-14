@@ -9,6 +9,7 @@ RarKeeper is the background service end users rely on from day one. The commands
 - **Files automatically:** anything new goes into the user's own home RAR straight away, with its source, sha and date recorded. No prompt is needed, because it is the user's own private RAR, and it is undoable with `rar-keeper undo`.
 - **Keeps itself current:** it updates itself, keeps its Brainstem healthy, and repairs anything missing.
 - **Only interrupts for real decisions:** sharing into someone else's RAR, sign-in, or a conflict. Each is one plain sentence plus buttons, delivered through the Brainstem or OpenRappter.
+- **Runs the global Brainstem:** keeps it installed, running, updated, backed up and its agents filed. The user never has to maintain it.
 
 ## Plugs into any AI (the AI does it for the user)
 Users don't have to learn RarKeeper. Whatever AI they already use can run it for them.
@@ -65,12 +66,22 @@ Flags: `--dry-run`, which shows every step and changes nothing; `--no-brainstem`
 - **Host intelligence:** `rar-keeper ask "<question>"` posts to the Brainstem's `/chat` with RarKeeper's facts attached (RARs, orphans, installed agents) and returns the answer. Every other command works without the Brainstem; it only adds reasoning.
 - **Two-way:** the Brainstem can call RarKeeper through `rar_keeper_agent.py`.
 
+## Brainstem steward (RarKeeper runs the global Brainstem so the user never has to)
+The global Brainstem is managed, not abandoned. The `serve` service takes charge of it:
+- **Keeps it running:** starts it at login, health-checks `/health` every few minutes, and restarts it if it dies. It runs on the Brainstem's own port; RarKeeper supervises the process and never binds that port itself. If a Brainstem is already running, RarKeeper adopts it as it is, without a restart.
+- **Keeps it updated:** checks for new rapp-installer releases and upgrades only through the official installer, pinned and checksum-checked. It backs up first and rolls back automatically if the upgraded Brainstem fails its health check or a test `ask`. Kernel files are never patched by RarKeeper.
+- **Keeps its agents organized:** every agent in the Brainstem's `agents/` folder is filed into a RAR. Agents installed from a RAR are kept at the RAR's version. Drifted copies are reported, and refreshed only if they are unmodified. Broken agents (import errors) are moved aside with undo, and the user is told in one line.
+- **Keeps it signed in:** watches sign-in status. If it lapses, the user's connected AI or the Brainstem UI asks them to sign in again with the exact step. Tokens are never read or stored by RarKeeper.
+- **Backs it up:** soul.md, `.brainstem_data/` and its agent list go into the home RAR's `brainstems/<machine>/` snapshot daily. Secrets (`.env`, `.copilot_*`) are never included.
+- **Commands:** `brainstem status | ensure | install | start | stop | restart | update | rollback | backup | ask`.
+- **Proof:** CI kills the Brainstem and checks it comes back within 2 minutes. It also forces a failed update and checks the automatic rollback leaves a healthy Brainstem.
+
 ## Commands (all accept `--json`; `help --json` lists the schema; `mcp` exposes them all as tools)
 | Group | Commands |
 |---|---|
 | Setup | `init`, `connect`, `disconnect`, `doctor`, `update-self`, `uninstall` (leaves the Brainstem and RARs alone; disconnects every AI) |
 | Plain words | `do "<request>"` |
-| Brainstem | `brainstem status/ensure/install/ask` |
+| Brainstem | `brainstem status/ensure/install/start/stop/restart/update/rollback/backup/ask` |
 | RARs | `rars`, `discover`, `follow`, `mute`, `unmute`, `dedupe` |
 | Contents | `summary`, `list`, `show <agent>`, `changes`, `installed`, `federation`, `search <words>` |
 | Orphans | `orphans` (every Brainstem and `*_agent.py` on the device: accounted for by sha, by name only, or orphan), `adopt <path or --all>` |
@@ -90,7 +101,7 @@ Flags: `--dry-run`, which shows every step and changes nothing; `--no-brainstem`
 
 ## Safety rules (enforced in code and tests)
 1. Never read, copy or print secrets (`.env`, tokens, `.copilot_session`), and never put them into a RAR.
-2. Never bind or disturb a port it doesn't own. The Brainstem's port belongs to the Brainstem.
+2. Never bind a port itself. It supervises the global Brainstem on that Brainstem's own port (7071 by default) and leaves any other process alone.
 3. Never modify Brainstem kernel files or another person's RAR directly.
 4. Never run `federate.py submit`, push to someone else's repo or publish without being asked.
 5. Every file it writes is listed in `doctor --json`. `uninstall` removes exactly those files.
@@ -114,6 +125,6 @@ Flags: `--dry-run`, which shows every step and changes nothing; `--no-brainstem`
 - No editing agents' code; adopt copies files exactly as they are.
 
 ## Decisions (defaults taken 2026-12-14 while Kody was away; each is one config switch to change)
-- **D1 — RarKeeper's brain on Kody's Mac:** it gets its own Brainstem. On Kody's Mac that Brainstem runs as a Synapse home on its own port, so his Brainstem on 7071 is never touched. For new users, the Brainstem that `init` installs *is* their Brainstem. Switch: `host_url` in config.
+- **D1 — RarKeeper's brain:** ~~its own Brainstem~~ **Decided by Kody 2026-12-14: RarKeeper takes control of the global Brainstem**, so the Brainstem is never left orphaned for the user to maintain by hand. On every machine, including Kody's Mac, the global Brainstem is RarKeeper's brain and its job to look after (see "Brainstem steward"). There is no second Brainstem.
 - **D2 — A new user's home RAR:** a local folder first (`~/.rar-keeper/home-rar`, a git repo with no account needed); `rar-keeper publish --private` puts it on GitHub when they choose. Kody's Mac uses his existing private RAR. Switch: `--home-rar`.
 - ~~D3~~ **Decided 2026-12-14:** agents are filed into the user's own RAR automatically, with undo available. Kody: "this will be the service that end users will eventually use to keep everything organized out of the gate so they are not doing things by hand."

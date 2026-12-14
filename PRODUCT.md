@@ -26,6 +26,13 @@ Users don't have to learn RarKeeper. Whatever AI they already use can run it for
 - **Decisions go through the user's AI:** when RarKeeper needs a person, the connected AI asks them in chat, using one sentence plus buttons where the AI supports it. The AI then answers RarKeeper on their behalf. The user never opens RarKeeper itself.
 - **Proof:** CI connects to Copilot CLI and Claude Code configs in an empty HOME, starts the MCP server, has a scripted AI client call `summary`, `adopt` and `undo`, and checks `disconnect` leaves the configs exactly as they were.
 
+## Cards and decks (RAPP L0 formats, kept by RarKeeper)
+Every agent in a user's AI can wear a **RAR card** (`.py.card`: the same agent plus a `__card__` shell with name, art, rarity and abilities, and a seed with a seven-word incantation). A **deck** (`.py.card.<Deck>`) is a named set of cards. A user's home RAR is their AI, and it is a collection of cards.
+- **File:** new agents are filed with their card. If one has none, RarKeeper re-shells it from the registry or generates a card. Cards are never stripped from the RAR.
+- **Load a deck:** Brainstem runs only bare `.py`. `rar-keeper deck use <Deck>` sheds the deck's cards into the Brainstem's `agents/` (logged, undoable). Brainstem is never changed.
+- **Summon:** `rar-keeper summon <seed | seven words>` resolves the card through the user's followed RARs, checks its sha256, files it, then loads it.
+- **Carry:** `carry export` writes the whole AI as cards plus soul and memory. Dropping the cards into any RAPP `agents/` folder runs them anywhere.
+
 ## Why it exists
 **Your AI lives on.** RarKeeper is the part of the stack that makes this true. **A user's home RAR is their AI**: its soul, agents and memory, kept in open RAPP files in a place the user owns. RarKeeper keeps that AI whole and filed, so it can be carried to a new machine, a new model or a new tool. It never decides what the AI is; the layer above, or the user, seeds that.
 - `rar-keeper carry export` writes one portable bundle (no secrets), and `rar-keeper carry restore <bundle or RAR>` brings it back on any machine. It ensures the Brainstem first, then puts back the soul, agents and memory, and checks that the agents answer.
@@ -68,7 +75,7 @@ Flags: `--dry-run`, which shows every step and changes nothing; `--no-brainstem`
 ## Brainstem: its own, from scratch (the host intelligence)
 - **`rar-keeper brainstem status | ensure | install | ask`**
 - **Detect:** a Brainstem at `~/.brainstem/src/rapp_brainstem` (or a configured `host_url`) that answers `/health`. If one is there, use it and never reinstall over it.
-- **Install:** run the official rapp-installer `install.sh`/`install.ps1`, pinned to a release and checked against its sha256 checksum. It is never forked or patched: RarKeeper builds around Grail, not in it.
+- **Install:** run the official Brainstem one-liner (`install.sh`/`install.ps1`) unmodified, pinned with its own `--version brainstem-vX.Y.Z` flag and checksum-checked. The installer asks no questions, and its own CI installs it headless. It ends by starting the server in the foreground, so RarKeeper runs it with no terminal attached, waits for `/health`, then supervises the server. It is never forked or patched: RarKeeper builds around Grail, not in it.
 - **Sign in:** handled by the Brainstem's own device-code flow. RarKeeper only reports `needs_sign_in` with the exact step to take and never stores tokens.
 - **Host intelligence:** `rar-keeper ask "<question>"` posts to the Brainstem's `/chat` with RarKeeper's facts attached (RARs, orphans, installed agents) and returns the answer. Every other command works without the Brainstem; it only adds reasoning.
 - **Two-way:** the Brainstem can call RarKeeper through `rar_keeper_agent.py`.
@@ -76,10 +83,13 @@ Flags: `--dry-run`, which shows every step and changes nothing; `--no-brainstem`
 ## Brainstem steward (RarKeeper runs the global Brainstem so the user never has to)
 The global Brainstem is managed, not abandoned. The `serve` service takes charge of it:
 - **Keeps it running:** starts it at login, health-checks `/health` every few minutes, and restarts it if it dies. It runs on the Brainstem's own port; RarKeeper supervises the process and never binds that port itself. If a Brainstem is already running, RarKeeper adopts it as it is, without a restart.
-- **Keeps it updated:** checks for new rapp-installer releases and upgrades only through the official installer, pinned and checksum-checked. It backs up first and rolls back automatically if the upgraded Brainstem fails its health check or a test `ask`. Kernel files are never patched by RarKeeper.
+- **Knows which Brainstem it has:** a Brainstem comes from a *distribution*: the upstream installer, or a downstream one that ships the same engine under tags (for example, a vendor's agents library). RarKeeper reads the checkout's own remote and `rapp_brainstem/VERSION`, and updates only from that same distribution, by tag, never from `main`. It **never downgrades**; if the other channel is behind, it waits.
+- **Keeps it updated:** checks that distribution for new `brainstem-v*` tags and upgrades only through the official installer, pinned and checksum-checked. It backs up first and rolls back automatically if the upgraded Brainstem fails its health check or a test `ask`. Kernel files are never patched by RarKeeper.
 - **Keeps its agents organized:** every agent in the Brainstem's `agents/` folder is filed into a RAR. Agents installed from a RAR are kept at the RAR's version. Drifted copies are reported, and refreshed only if they are unmodified. Broken agents (import errors) are moved aside with undo, and the user is told in one line.
 - **Keeps it signed in:** watches sign-in status. If it lapses, the user's connected AI or the Brainstem UI asks them to sign in again with the exact step. Tokens are never read or stored by RarKeeper.
 - **Backs it up:** soul.md, `.brainstem_data/` and its agent list go into the home RAR's `brainstems/<machine>/` snapshot daily. Secrets (`.env`, `.copilot_*`) are never included.
+- **Contract:** RarKeeper relies only on what the Brainstem itself promises never to break, its *userspace*: the `/chat` request and response, `/health`, the install one-liners, the on-disk layout (`~/.brainstem`, `.env`, `.brainstem_data/`), and the agent contract (`*_agent.py`, `BasicAgent`, `perform()`). See `contracts/brainstem-api.v1.md`.
+- **Tiers:** the Brainstem engine has three self-contained tiers: the local Brainstem, a cloud tier (Azure Functions, with persistent memory) and an M365 tier (Copilot Studio). RarKeeper stewards the local tier. The same agent files run on every tier, so later `carry` can move a user's AI to the cloud tier too.
 - **Commands:** `brainstem status | ensure | install | start | stop | restart | update | rollback | backup | ask`.
 - **Proof:** CI kills the Brainstem and checks it comes back within 2 minutes. It also forces a failed update and checks the automatic rollback leaves a healthy Brainstem.
 

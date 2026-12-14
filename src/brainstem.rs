@@ -54,8 +54,13 @@ pub fn health(ctx: &Ctx) -> Option<Value> {
     serde_json::from_str(&body).ok()
 }
 
+/// Running and answering, signed in or not: a Brainstem with no GitHub token says `"unauthenticated"`.
+fn answering(h: &Value) -> bool {
+    matches!(h["status"].as_str(), Some("ok") | Some("unauthenticated"))
+}
+
 fn signed_in(h: &Value) -> bool {
-    matches!(h["copilot"].as_str(), Some("\u{2713}") | Some("ok") | Some("signed_in"))
+    h["status"] == "ok" && matches!(h["copilot"].as_str(), Some("\u{2713}") | Some("ok") | Some("signed_in"))
 }
 
 /// Who keeps the Brainstem process alive: an existing launchd job (adopted as is) or RarKeeper itself.
@@ -93,7 +98,7 @@ fn uid() -> String {
 pub fn status(ctx: &Ctx) -> Value {
     let h = health(ctx);
     json!({"installed": kernel_dir(ctx).join("brainstem.py").is_file(), "dir": ctx.show(&kernel_dir(ctx)), "agents_dir": ctx.show(&agents_dir(ctx)),
-        "url": url(ctx), "healthy": h.as_ref().map(|h| h["status"] == "ok").unwrap_or(false), "signed_in": h.as_ref().map(signed_in).unwrap_or(false),
+        "url": url(ctx), "healthy": h.as_ref().map(answering).unwrap_or(false), "signed_in": h.as_ref().map(signed_in).unwrap_or(false),
         "version": h.as_ref().and_then(|h| h["version"].as_str()).map(String::from).or_else(|| std::fs::read_to_string(kernel_dir(ctx).join("VERSION")).ok().map(|s| s.trim().to_string())),
         "agents": h.as_ref().map(|h| h["agents"].clone()).unwrap_or(Value::Null), "keeper": keeper(ctx),
         "wrapper_registered": agents_dir(ctx).join("rar_keeper_agent.py").is_file(),

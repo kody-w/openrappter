@@ -50,7 +50,10 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/health":
             h = dict(RECORDED, agents=agents())
             if os.environ.get("FAKE_BRAINSTEM_SIGNED_OUT"):
-                h["copilot"] = "pending"
+                # The real Brainstem with no GitHub token answers this way (brainstem-v0.6.16 /health).
+                h["status"] = "unauthenticated"
+                h.pop("copilot", None)
+                h["auth_error"] = None
             return self.send(200, h)
         if self.path == "/agents":
             return self.send(200, {"agents": [{"name": n} for n in agents()]})

@@ -85,7 +85,7 @@ impl Home {
     }
     fn healthy(&self) -> bool {
         std::net::TcpStream::connect_timeout(&format!("127.0.0.1:{}", self.port).parse().unwrap(), Duration::from_millis(300)).is_ok()
-            && http_get(self.port, "/health").map(|v| v["status"] == "ok").unwrap_or(false)
+            && http_get(self.port, "/health").map(|v| matches!(v["status"].as_str(), Some("ok") | Some("unauthenticated"))).unwrap_or(false)
     }
     fn wait_healthy(&self, secs: u64) -> bool {
         let end = Instant::now() + Duration::from_secs(secs);
@@ -219,6 +219,7 @@ fn consumer_ask_status_and_sign_in() {
     let (code, s, _) = h.run(&["brainstem", "ensure"]);
     assert_eq!(code, 3, "sign-in needed is exit 3: {s}");
     assert!(s["data"]["status"]["signed_in"] == false);
+    assert_eq!(s["data"]["status"]["healthy"], true, "running without a token still counts as answering: {s}");
     let _ = signed_out.kill();
     let _ = signed_out.wait();
 }

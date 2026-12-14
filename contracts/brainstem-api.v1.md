@@ -20,8 +20,9 @@ consumer tests in `tests/cli.rs` run RarKeeper against it.
 - `200` with `{"response": "<text>", ...}`. RarKeeper reads only `response`; empty or missing counts as no answer.
   It sends one question at a time with its own facts attached and no history.
 
-`GET /health`: status, model, loaded agents and token state. RarKeeper relies on `status` (`"ok"` when healthy),
-`copilot` (`"✓"` when signed in), `version` and `agents` (names). No answer or not `200` means "not answering".
+`GET /health`: status, model, loaded agents and token state. RarKeeper relies on `status` (`"ok"` when signed
+in to GitHub, `"unauthenticated"` when running without a token; both mean it is answering), `copilot` (`"✓"` when
+signed in to Copilot), `version` and `agents` (names). No answer or not `200` means "not answering".
 RarKeeper only ever talks to `127.0.0.1`, and never binds a port.
 
 ## 2. The installer one-liners

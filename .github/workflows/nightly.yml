@@ -37,10 +37,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked
       - name: Clean install of the real pinned Brainstem (headless), then RarKeeper on top
+        timeout-minutes: 20
         run: |
           export HOME="$RUNNER_TEMP/fresh-home"; mkdir -p "$HOME"
           B="$GITHUB_WORKSPACE/target/release/rar-keeper"
-          timeout 900 "$B" brainstem ensure --json | tee ensure.json || true
+          set +e
+          "$B" brainstem ensure --json > ensure.json
+          code=$?
+          set -e
+          cat ensure.json
+          # 0 = installed and signed in; 3 = installed, waiting for a person to sign in. Anything else is a failure.
+          if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then echo "brainstem ensure failed with exit $code"; cat "$HOME/.rar-keeper/logs/installer.log" 2>/dev/null | tail -40; exit "$code"; fi
+          if [ "$code" -eq 3 ]; then python3 -c "import json; d=json.load(open('ensure.json')); assert d['data']['status']['healthy'] is True and d['data']['status']['signed_in'] is False, d"; fi
           test -f "$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
           test -f "$HOME/.brainstem/src/rapp_brainstem/agents/rar_keeper_agent.py"
           curl -sf http://127.0.0.1:7071/health

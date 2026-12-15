@@ -1,0 +1,27 @@
+{
+  "id": "fca5aa83287d4f6e",
+  "schema": "doublejump.certificate/1",
+  "goal": "OpenRappter's gateway should stream chat replies. Today chat.send waits for the whole answer and emits one chat event with state 'final'. Make it emit chat events with state 'delta' while the reply is being generated (the Copilot provider already has a streaming API that the assistant can use), then the same 'final' event, whose text must equal the streamed text. The menu bar app's speaking mood depends on these deltas. Keep every existing test passing and add tests for streaming. Change only typescript/src (and typescript/ui/src if the web UI needs it). Do not change version numbers, tags, CI or anything outside the repo.",
+  "proof": "bash /Users/rappterone/climb-judges/openrappter-stream/judge.sh",
+  "workdir": "/Users/rappterone/Documents/GitHub/openrappter-wt/climb-stream",
+  "climb": null,
+  "commit": "edb70f9ea88b89b64a86f2a8523d4daf7e8073b3",
+  "tree": "fa80e335da3a3441543efac93440fda7c36cf9ecd6dd1d064e406aa0cd8ed19f",
+  "clean": true,
+  "dirty": [],
+  "pins": [
+    {
+      "path": "/Users/rappterone/climb-judges/openrappter-stream",
+      "kind": "git",
+      "commit": "2db1cf551dfc88c9b4b14af719fa0a8489663bd1",
+      "clean": true
+    }
+  ],
+  "proof_writes": [],
+  "rounds": 1,
+  "started": "2026-12-14T23:33:32-05:00",
+  "passed": "2026-12-14T23:38:10-05:00",
+  "muscle": "/Users/rappterone/Wildhaven/doublejump/guard-muscle.sh",
+  "proof_tail": "tune 1 rc=0 {\"deltas\":33,\"nonEmpty\":33,\"deltasBeforeFinal\":true,\"joinedEqualsFinal\":true,\"finalChars\":167}\ntune 2 rc=0 {\"deltas\":76,\"nonEmpty\":76,\"deltasBeforeFinal\":true,\"joinedEqualsFinal\":true,\"finalChars\":297}\nheld 1 rc=0 {\"deltas\":73,\"nonEmpty\":73,\"deltasBeforeFinal\":true,\"joinedEqualsFinal\":true,\"finalChars\":388}\nheld 2 rc=0 {\"deltas\":199,\"nonEmpty\":199,\"deltasBeforeFinal\":true,\"joinedEqualsFinal\":true,\"finalChars\":918}\nstreamed 4 of 4 chats\n/Users/rappterone/climb-judges/openrappter-stream/judge.sh: line 22: 59370 Terminated: 15          env -i HOME=\"$H\" PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin OPENRAPPTER_PORT=$PORT OPENRAPPTER_BRAINSTEM_TOKEN_FILE=\"$HOME/.brainstem/src/rapp_brainstem/.copilot_token\" python3 -c \"import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])\" node dist/index.js --daemon > \"$H/gw.log\" 2>&1\n",
+  "reproduce": "doublejump verify /Users/rappterone/Wildhaven/doublejump/runs/openrappter-stream/certificate.json"
+}

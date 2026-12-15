@@ -1,0 +1,42 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Proof certificate fca5aa83287d4f6e</title>
+<style>body{margin:0;font:18px/1.55 -apple-system,system-ui;background:#fafaf7;color:#1d1d1f}main{max-width:760px;margin:0 auto;padding:56px 24px}
+.seal{display:inline-block;padding:6px 16px;border-radius:20px;background:#d8f5dc;font-weight:600}h1{font-size:30px;margin:18px 0 8px}
+.goal{font-size:22px}dl{display:grid;grid-template-columns:140px 1fr;gap:6px 16px}dt{color:#777}
+details{margin-top:28px}summary{cursor:pointer;color:#666}pre{white-space:pre-wrap;background:#fff;border:1px solid #e5e5e0;border-radius:10px;padding:14px;font-size:13px}</style></head>
+<body><main><span class="seal">Proof passed</span><h1>Certificate fca5aa83287d4f6e</h1><p class="goal">OpenRappter&#x27;s gateway should stream chat replies. Today chat.send waits for the whole answer and emits one chat event with state &#x27;final&#x27;. Make it emit chat events with state &#x27;delta&#x27; while the reply is being generated (the Copilot provider already has a streaming API that the assistant can use), then the same &#x27;final&#x27; event, whose text must equal the streamed text. The menu bar app&#x27;s speaking mood depends on these deltas. Keep every existing test passing and add tests for streaming. Change only typescript/src (and typescript/ui/src if the web UI needs it). Do not change version numbers, tags, CI or anything outside the repo.</p>
+<dl><dt>Passed</dt><dd>2026-12-14T23:38:10-05:00</dd><dt>AI rounds</dt><dd>1</dd>
+<dt>Code version</dt><dd>edb70f9ea88b</dd><dt>Check</dt><dd><code>bash /Users/rappterone/climb-judges/openrappter-stream/judge.sh</code></dd></dl>
+<details><summary>Details: fingerprints, check output, how to re-prove</summary><ul><li><b>openrappter-stream</b> 2db1cf551dfc</li></ul><pre>tune 1 rc=0 {&quot;deltas&quot;:33,&quot;nonEmpty&quot;:33,&quot;deltasBeforeFinal&quot;:true,&quot;joinedEqualsFinal&quot;:true,&quot;finalChars&quot;:167}
+tune 2 rc=0 {&quot;deltas&quot;:76,&quot;nonEmpty&quot;:76,&quot;deltasBeforeFinal&quot;:true,&quot;joinedEqualsFinal&quot;:true,&quot;finalChars&quot;:297}
+held 1 rc=0 {&quot;deltas&quot;:73,&quot;nonEmpty&quot;:73,&quot;deltasBeforeFinal&quot;:true,&quot;joinedEqualsFinal&quot;:true,&quot;finalChars&quot;:388}
+held 2 rc=0 {&quot;deltas&quot;:199,&quot;nonEmpty&quot;:199,&quot;deltasBeforeFinal&quot;:true,&quot;joinedEqualsFinal&quot;:true,&quot;finalChars&quot;:918}
+streamed 4 of 4 chats
+/Users/rappterone/climb-judges/openrappter-stream/judge.sh: line 22: 59370 Terminated: 15          env -i HOME=&quot;$H&quot; PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin OPENRAPPTER_PORT=$PORT OPENRAPPTER_BRAINSTEM_TOKEN_FILE=&quot;$HOME/.brainstem/src/rapp_brainstem/.copilot_token&quot; python3 -c &quot;import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])&quot; node dist/index.js --daemon &gt; &quot;$H/gw.log&quot; 2&gt;&amp;1
+</pre>
+<p>Re-prove it yourself:</p><pre>doublejump verify /Users/rappterone/Wildhaven/doublejump/runs/openrappter-stream/certificate.json</pre><pre>{
+  &quot;id&quot;: &quot;fca5aa83287d4f6e&quot;,
+  &quot;schema&quot;: &quot;doublejump.certificate/1&quot;,
+  &quot;goal&quot;: &quot;OpenRappter&#x27;s gateway should stream chat replies. Today chat.send waits for the whole answer and emits one chat event with state &#x27;final&#x27;. Make it emit chat events with state &#x27;delta&#x27; while the reply is being generated (the Copilot provider already has a streaming API that the assistant can use), then the same &#x27;final&#x27; event, whose text must equal the streamed text. The menu bar app&#x27;s speaking mood depends on these deltas. Keep every existing test passing and add tests for streaming. Change only typescript/src (and typescript/ui/src if the web UI needs it). Do not change version numbers, tags, CI or anything outside the repo.&quot;,
+  &quot;proof&quot;: &quot;bash /Users/rappterone/climb-judges/openrappter-stream/judge.sh&quot;,
+  &quot;workdir&quot;: &quot;/Users/rappterone/Documents/GitHub/openrappter-wt/climb-stream&quot;,
+  &quot;climb&quot;: null,
+  &quot;commit&quot;: &quot;edb70f9ea88b89b64a86f2a8523d4daf7e8073b3&quot;,
+  &quot;tree&quot;: &quot;fa80e335da3a3441543efac93440fda7c36cf9ecd6dd1d064e406aa0cd8ed19f&quot;,
+  &quot;clean&quot;: true,
+  &quot;dirty&quot;: [],
+  &quot;pins&quot;: [
+    {
+      &quot;path&quot;: &quot;/Users/rappterone/climb-judges/openrappter-stream&quot;,
+      &quot;kind&quot;: &quot;git&quot;,
+      &quot;commit&quot;: &quot;2db1cf551dfc88c9b4b14af719fa0a8489663bd1&quot;,
+      &quot;clean&quot;: true
+    }
+  ],
+  &quot;proof_writes&quot;: [],
+  &quot;rounds&quot;: 1,
+  &quot;started&quot;: &quot;2026-12-14T23:33:32-05:00&quot;,
+  &quot;passed&quot;: &quot;2026-12-14T23:38:10-05:00&quot;,
+  &quot;muscle&quot;: &quot;/Users/rappterone/Wildhaven/doublejump/guard-muscle.sh&quot;,
+  &quot;proof_tail&quot;: &quot;tune 1 rc=0 {\&quot;deltas\&quot;:33,\&quot;nonEmpty\&quot;:33,\&quot;deltasBeforeFinal\&quot;:true,\&quot;joinedEqualsFinal\&quot;:true,\&quot;finalChars\&quot;:167}\ntune 2 rc=0 {\&quot;deltas\&quot;:76,\&quot;nonEmpty\&quot;:76,\&quot;deltasBeforeFinal\&quot;:true,\&quot;joinedEqualsFinal\&quot;:true,\&quot;finalChars\&quot;:297}\nheld 1 rc=0 {\&quot;deltas\&quot;:73,\&quot;nonEmpty\&quot;:73,\&quot;deltasBeforeFinal\&quot;:true,\&quot;joinedEqualsFinal\&quot;:true,\&quot;finalChars\&quot;:388}\nheld 2 rc=0 {\&quot;deltas\&quot;:199,\&quot;nonEmpty\&quot;:199,\&quot;deltasBeforeFinal\&quot;:true,\&quot;joinedEqualsFinal\&quot;:true,\&quot;finalChars\&quot;:918}\nstreamed 4 of 4 chats\n/Users/rappterone/climb-judges/openrappter-stream/judge.sh: line 22: 59370 Terminated: 15          env -i HOME=\&quot;$H\&quot; PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin OPENRAPPTER_PORT=$PORT OPENRAPPTER_BRAINSTEM_TOKEN_FILE=\&quot;$HOME/.brainstem/src/rapp_brainstem/.copilot_token\&quot; python3 -c \&quot;import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])\&quot; node dist/index.js --daemon &gt; \&quot;$H/gw.log\&quot; 2&gt;&amp;1\n&quot;,
+  &quot;reproduce&quot;: &quot;doublejump verify /Users/rappterone/Wildhaven/doublejump/runs/openrappter-stream/certificate.json&quot;
+}</pre></details></main></body></html>

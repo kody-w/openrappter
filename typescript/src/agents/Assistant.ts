@@ -94,6 +94,10 @@ export class Assistant {
     return this.config.model ?? COPILOT_DEFAULT_MODEL;
   }
 
+  isAvailable(): Promise<boolean> {
+    return this.provider.isAvailable();
+  }
+
   /** Hot-swap the model without restarting. Takes effect on the next message. */
   setModel(model: string): void {
     this.config.model = model;
@@ -152,7 +156,8 @@ export class Assistant {
     }
 
     // Add user message
-    history.push({ role: 'user', content: message });
+    const userMessage: Message = { role: 'user', content: message };
+    history.push(userMessage);
 
     // Tool-call loop
     let rounds = 0;
@@ -161,10 +166,17 @@ export class Assistant {
     while (rounds < maxRounds) {
       rounds++;
 
-      const response = await this.provider.chat(history, {
-        model: this.config.model,
-        tools: tools.length > 0 ? tools : undefined,
-      });
+      let response;
+      try {
+        response = await this.provider.chat(history, {
+          model: this.config.model,
+          tools: tools.length > 0 ? tools : undefined,
+        });
+      } catch (error) {
+        // A deferred first turn will be submitted again when the model recovers.
+        if (history.at(-1) === userMessage) history.pop();
+        throw error;
+      }
 
       // If the LLM responded with tool calls, execute them
       if (response.tool_calls && response.tool_calls.length > 0) {

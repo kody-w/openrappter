@@ -9,9 +9,11 @@ export function registerGatewayCommand(program: Command): void {
     .option('--token <token>', 'Auth token')
     .action(async (options) => {
       const { GatewayServer } = await import('../gateway/server.js');
+      const { doorsEnabled } = await import('../gateway/doors.js');
       const port = parseInt(options.port, 10);
       const token = options.token || process.env.OPENRAPPTER_TOKEN;
       const server = new GatewayServer({
+        doors: await doorsEnabled(),
         port,
         bind: options.bind as 'loopback' | 'all',
         auth: token ? { mode: 'token', tokens: [token] } : { mode: 'none' },

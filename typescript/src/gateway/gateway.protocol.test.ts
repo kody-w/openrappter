@@ -3,7 +3,13 @@
  * frame-based messaging, chat.send → agent wiring, and event broadcasting.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { answer, listOpen } from '../needs/index.js';
+import { RPC_ERROR } from './types.js';
+import { drainLater, saveForLater } from './later.js';
 import { WebSocket } from 'ws';
 import { GatewayServer } from './server.js';
 import type { AgentRequest, AgentResponse, StreamingResponse } from './types.js';
@@ -58,7 +64,7 @@ function collectEvents(ws: WebSocket, eventName: string, count: number): Promise
 }
 
 /** Helper: perform a full connect handshake */
-async function connectHandshake(ws: WebSocket, opts?: { token?: string }): Promise<Record<string, unknown>> {
+async function connectHandshake(ws: WebSocket, opts?: { token?: string; id?: string }): Promise<Record<string, unknown>> {
   const res = await rpc(ws, {
     type: 'req',
     id: 'connect-1',
@@ -66,7 +72,7 @@ async function connectHandshake(ws: WebSocket, opts?: { token?: string }): Promi
     params: {
       minProtocol: 3,
       maxProtocol: 3,
-      client: { id: 'test', displayName: 'Test Client', version: '1.0.0', platform: 'test', mode: 'test' },
+      client: { id: opts?.id ?? 'cli', displayName: 'Test Client', version: '1.0.0', platform: 'test', mode: 'test' },
       ...(opts?.token ? { auth: { token: opts.token } } : {}),
     },
   });
@@ -75,8 +81,12 @@ async function connectHandshake(ws: WebSocket, opts?: { token?: string }): Promi
 
 describe('Gateway Protocol (openclaw-compatible)', () => {
   let server: GatewayServer;
+  let home: string;
 
   beforeAll(async () => {
+    home = await mkdtemp(join(tmpdir(), 'gateway-'));
+    vi.stubEnv('OPENRAPPTER_HOME', home);
+    vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
     server = new GatewayServer({
       port: TEST_PORT,
       bind: 'loopback',
@@ -106,6 +116,72 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
 
   afterAll(async () => {
     await server.stop();
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function handshake(id: string) {
+    const ws = await connectWs();
+    try {
+      return await connectHandshake(ws, { id, token: TEST_TOKEN });
+    } finally {
+      ws.close();
+    }
+  }
+
+  it.each(['cli', 'tui', 'openrappter-bar', 'openrappter-ui', 'webchat-ui'])('trusts %s', async id => {
+    expect((await handshake(id)).ok).toBe(true);
+  });
+
+  it('delivers a deferred web chat to its session as a final event', async () => {
+    const ws = await connectWs();
+    try {
+      await connectHandshake(ws, { token: TEST_TOKEN, id: 'openrappter-ui' });
+      const sessionId = 'deferred';
+      await rpc(ws, { type: 'req', id: 'session', method: 'chat.session', params: { sessionId } });
+      saveForLater({ channel: 'webchat', conversationId: sessionId, sessionId, text: 'hello' });
+      const events = collectEvents(ws, 'chat', 1);
+      await drainLater({
+        isAvailable: async () => true,
+        getResponse: async () => ({ content: 'Back online', agentLogs: [] }),
+      }, { getStatusList: () => [], sendMessage: vi.fn() }, server);
+      expect(await events).toMatchObject([{ sessionKey: sessionId, state: 'final' }]);
+      const history = await rpc(ws, { type: 'req', id: 'messages', method: 'chat.messages', params: { sessionId } });
+      expect(JSON.stringify(history.payload)).toContain('Back online');
+    } finally {
+      ws.close();
+    }
+  });
+
+  it.each(['Allow once', 'Always', 'No'])('applies the %s decision on reconnect', async label => {
+    const id = `external-${label}`;
+    const responses = await Promise.all([handshake(id), handshake(id)]);
+    const cards = (await listOpen()).filter(card => card.title === `${id} (test) wants to use OpenRappter`);
+    expect(cards).toHaveLength(1);
+    const [card] = cards;
+    expect(card.ctx).toContain('1.0.0');
+    expect(card.opts.map(option => option.label)).toEqual(['Allow once', 'Always', 'No']);
+    for (const response of responses) {
+      expect(response).toMatchObject({ ok: false, error: {
+        code: RPC_ERROR.UNAUTHORIZED, message: `Waiting for your approval (card ${card.id})`,
+      } });
+    }
+    await answer(card.id, card.opts.findIndex(option => option.label === label) + 1, 'cli');
+    expect((await handshake(id)).ok).toBe(label !== 'No');
+    expect((await handshake(id)).ok).toBe(label === 'Always');
+    const log = await readFile(join(home, 'doors-decisions.jsonl'), 'utf8');
+    expect(log.split('\n').filter(line => line.includes(id))).toHaveLength(1);
+    if (label === 'Always') expect(JSON.parse(await readFile(join(home, 'doors-allow.json'), 'utf8'))).toContain(id);
+    if (label === 'No') {
+      expect((await listOpen()).some(c => c.title.startsWith(id))).toBe(false);
+      vi.setSystemTime(Date.now() + 86_400_001);
+      try {
+        expect((await handshake(id)).ok).toBe(false);
+        expect((await listOpen()).some(c => c.title.startsWith(id))).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
   });
 
   // ── Connect Handshake ──────────────────────────────────────────────────
@@ -157,8 +233,9 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
       }
     });
 
-    it('should allow connect without token when auth mode is none', async () => {
+    it('allows an unknown client without a token when auth and doors are disabled', async () => {
       const noAuthServer = new GatewayServer({
+        doors: false,
         port: TEST_PORT + 1,
         bind: 'loopback',
         auth: { mode: 'none' },
@@ -167,7 +244,7 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
       await noAuthServer.start();
       try {
         const ws = await connectWs(TEST_PORT + 1);
-        const res = await connectHandshake(ws);
+        const res = await connectHandshake(ws, { id: 'unlisted' });
         expect(res.ok).toBe(true);
         ws.close();
       } finally {

@@ -194,7 +194,7 @@ def test_failed_brainstem_turn_remains_retryable(tmp_path):
 
     def runner(*_):
         attempts["count"] += 1
-        if attempts["count"] == 1:
+        if attempts["count"] <= 2:
             raise RuntimeError("synthetic")
         return {"response": "recovered"}
 
@@ -205,9 +205,17 @@ def test_failed_brainstem_turn_remains_retryable(tmp_path):
     )
     message = owner_message(guid="RETRY", rowid=10)
     assert service.process_message(message) == "brainstem_failed"
+    assert service.process_message(message) == "brainstem_failed"
     assert service.state.cursor_rowid is None
     assert service.process_message(message) == "replied"
     assert service.state.cursor_rowid == 10
+    sends = [params for method, params, _ in service.supervisor.requests if method == "send"]
+    assert len(sends) == 2
+    assert sends[0]["text"] == (
+        "I can't think right now: no AI is connected. "
+        "I saved your question and I'll answer it when I can."
+    )
+    assert sends[1]["text"].endswith("recovered")
 
 
 def test_never_seen_stale_backlog_is_dropped_without_model_call(tmp_path):

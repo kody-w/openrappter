@@ -35,6 +35,7 @@ export interface ChannelConfig {
 }
 
 export interface GatewayConfig {
+  doors?: boolean;
   port: number;
   bind: BindMode;
   allowedOrigins?: string[];

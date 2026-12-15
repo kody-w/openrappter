@@ -37,6 +37,7 @@ export const RPC_ERROR = {
 } as const;
 
 export interface GatewayConfig {
+  doors?: boolean;
   port: number;
   bind: 'loopback' | 'all';
   allowedOrigins?: string[];

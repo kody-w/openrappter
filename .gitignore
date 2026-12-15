@@ -1,13 +1,26 @@
-target/
-.claude/worktrees/
-kernel/bundle*/
-
-# Own Python per chip, built by scripts/build-mind-bundle.sh; never committed.
-kernel/bundle-*/
-__pycache__/
-tests/.packs-scratch/
-
-# Mac packaging: build output and fresh-install test runs.
+# Dependency directories
+node_modules/
+# Editor config
+.vscode/
+.idea/
+# OS files
+.DS_Store
+Thumbs.db
+# Build artifacts
 dist/
-.scratch/
-e2e/.runs/
+build/
+# Logs & temp
+*.log
+*.swp
+# Python envs
+__pycache__/
+*.pyc
+.venv/
+# Misc
+ObsidianVault/
+
+# Local user data (stays on machine, not in repo)
+memory.json
+
+# Competitor reference copy (submodule removed, kept locally for reference)
+openclaw/

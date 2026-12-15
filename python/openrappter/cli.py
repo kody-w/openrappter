@@ -692,8 +692,9 @@ Examples:
     # ClawHub subcommands
     subparsers = parser.add_subparsers(dest='command', help='Commands')
 
-    from openrappter import needs
+    from openrappter import needs, tidy
     needs.add_commands(subparsers.add_parser('needs', help='Manage approval cards'))
+    tidy.add_commands(subparsers.add_parser('tidy', help='Find disk space and request approval'))
 
     # clawhub search
     clawhub_parser = subparsers.add_parser('clawhub', help='ClawHub skill management')
@@ -727,6 +728,8 @@ Examples:
 
     if args.command == 'needs':
         return needs.run(args)
+    if args.command == 'tidy':
+        return tidy.run(args)
 
     # Handle clawhub commands before full initialization
     if args.command == 'clawhub':

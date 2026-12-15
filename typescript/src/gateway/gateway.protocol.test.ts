@@ -5,6 +5,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answer, listOpen } from '../needs/index.js';
@@ -173,6 +174,66 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
     expect(sessions).toContainEqual(expect.objectContaining({
       id: sessionId,
       messages: [expect.objectContaining({ content: offlineReply }), expect.objectContaining({ content: 'Yes!' })],
+    }));
+  });
+
+  it('recovers a queued question with no prior history and does not duplicate a replay', async () => {
+    const sessionId = 'legacy';
+    saveForLater({ channel: 'webchat', conversationId: sessionId, sessionId, text: 'Still there?' });
+    const queue = await readFile(join(home, 'later.jsonl'), 'utf8');
+    const assistant = { isAvailable: async () => true, getResponse: async () => ({ content: 'Yes', agentLogs: [] }) };
+    await drainLater(assistant, { getStatusList: () => [], sendMessage: vi.fn() }, new GatewayServer());
+    const restarted = new GatewayServer();
+    restarted.deliverChat(sessionId, JSON.parse(queue).id, 'Yes');
+    const sessions = JSON.parse(await readFile(join(home, 'sessions.json'), 'utf8'));
+    expect(sessions).toContainEqual(expect.objectContaining({
+      id: sessionId, messages: [
+        expect.objectContaining({ role: 'user', content: 'Still there?' }),
+        expect.objectContaining({ role: 'assistant', content: 'Yes' }),
+      ],
+    }));
+  });
+
+  it('does not recreate a session deleted while the deferred answer is running', async () => {
+    const ws = await connectWs();
+    try {
+      await connectHandshake(ws, { token: TEST_TOKEN });
+      const sessionId = 'delete-during-retry';
+      await rpc(ws, { type: 'req', id: 'init', method: 'chat.session', params: { sessionId } });
+      saveForLater({ channel: 'webchat', conversationId: sessionId, sessionId, text: 'pending' });
+      const getResponse = vi.fn(async () => {
+        await rpc(ws, { type: 'req', id: 'delete', method: 'chat.delete', params: { sessionId } });
+        return { content: 'too late', agentLogs: [] };
+      });
+      await drainLater({ isAvailable: async () => true, getResponse }, { getStatusList: () => [], sendMessage: vi.fn() }, server);
+      expect(getResponse).toHaveBeenCalledOnce();
+      expect(await readFile(join(home, 'later.jsonl'), 'utf8')).toBe('');
+      const history = await rpc(ws, { type: 'req', id: 'deleted', method: 'chat.messages', params: { sessionId } });
+      expect(history.ok).toBe(false);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('preserves long UTF-8 messages split inside a character across parallel HTTP conversations', async () => {
+    await Promise.all(['alpha', 'beta'].map(async sessionId => {
+      const message = sessionId + '\u{1f30d}'.repeat(40_000);
+      const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: sessionId, method: 'agent', params: { sessionId, message } }));
+      const split = body.indexOf(0xf0) + 1;
+      const response = await new Promise<string>((resolve, reject) => {
+        const req = request(`http://127.0.0.1:${TEST_PORT}`, {
+          method: 'POST', headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+        }, res => {
+          let data = '';
+          res.setEncoding('utf8');
+          res.on('data', chunk => { data += chunk; });
+          res.on('end', () => resolve(data));
+        });
+        req.on('error', reject);
+        req.write(body.subarray(0, split));
+        req.end(body.subarray(split));
+      });
+      expect(JSON.parse(response).result).toMatchObject({ sessionId, content: `Echo: ${message}` });
     }));
   });
 

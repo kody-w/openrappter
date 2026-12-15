@@ -56,23 +56,36 @@ function entries(path: string): Entry[] {
   return readFileSync(path, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
 }
 
+function writeEntries(path: string, rows: Entry[]) {
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, rows.map(row => JSON.stringify(row) + '\n').join(''), { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+export function cancelDeferredChat(sessionId: string) {
+  const path = file();
+  if (!existsSync(path)) return;
+  const rows = entries(path);
+  const remaining = rows.filter(row => row.channel !== 'webchat' || row.sessionId !== sessionId);
+  if (remaining.length !== rows.length) writeEntries(path, remaining);
+}
+
 // Re-read after each await so questions appended during inference or delivery survive.
 function update(path: string, id: string, answer?: string) {
   const rows = entries(path);
   const index = rows.findIndex(row => row.id === id);
-  if (index === -1) throw new Error(`Missing deferred question ${id}`);
+  if (index === -1) return false; // The conversation was deleted while inference ran.
   if (answer === undefined) rows.splice(index, 1);
   else rows[index].answer = answer;
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(tmp, rows.map(row => JSON.stringify(row) + '\n').join(''), { mode: 0o600 });
-  renameSync(tmp, path);
+  writeEntries(path, rows);
+  return true;
 }
 
 let draining = false;
 export async function drainLater(
   assistant: Pick<Assistant, 'isAvailable' | 'getResponse'>,
   channels: Pick<ChannelRegistry, 'getStatusList' | 'sendMessage'>,
-  server: Pick<GatewayServer, 'getConnections' | 'deliverChat'> & Partial<Pick<GatewayServer, 'hasChatSession'>>,
+  server: Pick<GatewayServer, 'getConnections' | 'deliverChat'> & Partial<Pick<GatewayServer, 'deliverDeferredChat'>>,
 ) {
   const path = file();
   if (draining || !existsSync(path)) return;
@@ -83,18 +96,23 @@ export async function drainLater(
     for (const entry of queue) {
       const { channel, conversationId, sessionId, id } = entry;
       const connected = () => channel === 'webchat'
-        ? server.hasChatSession?.(sessionId) || server.getConnections().some(conn => conn.authenticated)
+        ? !!server.deliverDeferredChat || server.getConnections().some(conn => conn.authenticated)
         : channels.getStatusList().some(ch => (ch.type === channel || ch.id === channel) && ch.connected);
       try {
         if (!entry.answer) {
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
           entry.answer = await answer(assistant, entry);
-          update(path, id, entry.answer);
+          if (!update(path, id, entry.answer)) continue;
         }
         if (!connected()) continue;
-        if (channel === 'webchat') server.deliverChat(sessionId, id, entry.answer);
-        else await channels.sendMessage({ channelId: channel, conversationId, content: entry.answer.split('|||VOICE|||')[0].trim() });
+        if (channel === 'webchat') {
+          if (!entries(path).some(row => row.id === id)) continue;
+          if (server.deliverDeferredChat) server.deliverDeferredChat(sessionId, id, entry.answer, entry.text, entry.at);
+          else server.deliverChat(sessionId, id, entry.answer);
+        } else {
+          await channels.sendMessage({ channelId: channel, conversationId, content: entry.answer.split('|||VOICE|||')[0].trim() });
+        }
       } catch (error) {
         console.error(`Deferred reply ${id} failed:`, error);
         continue;

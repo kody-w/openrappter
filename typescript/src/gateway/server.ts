@@ -33,6 +33,7 @@ import { checkDoor } from './doors.js';
 import type { RappterManager } from './rappter-manager.js';
 import { VERSION } from '../version.js';
 import { modelState } from './model-state.js';
+import { cancelDeferredChat } from './later.js';
 
 const DEFAULT_PORT = 18790;
 const DEFAULT_HEARTBEAT_INTERVAL = 30000;
@@ -942,6 +943,7 @@ export class GatewayServer {
     this.registerMethod('chat.delete', async (params: { sessionId: string }) => {
       const session = this.sessionStore.get(params.sessionId);
       if (!session) return { deleted: false };
+      cancelDeferredChat(params.sessionId);
       this.sessionStore.delete(params.sessionId);
       try {
         this.saveSessions();
@@ -1168,7 +1170,7 @@ export class GatewayServer {
         stream === false ? undefined : onStream,
       );
 
-      if (this.hasChatSession(sessionKey)) this.deliverChat(sessionKey, runId, result.content || '');
+      if (this.sessionStore.has(sessionKey)) this.deliverChat(sessionKey, runId, result.content || '');
     } catch (error) {
       this.broadcastEvent(GatewayEvents.CHAT, {
         runId, sessionKey,
@@ -1181,8 +1183,12 @@ export class GatewayServer {
     }
   }
 
-  hasChatSession(sessionKey: string): boolean {
-    return this.sessionStore.has(sessionKey);
+  deliverDeferredChat(sessionKey: string, runId: string, raw: string, question: string, at: string): void {
+    // Legacy agent requests can queue a question without creating a chat session.
+    if (!this.sessionStore.has(sessionKey)) {
+      this.appendMessage(sessionKey, { id: `question_${runId}`, role: 'user', content: question, timestamp: at });
+    }
+    this.deliverChat(sessionKey, runId, raw);
   }
 
   deliverChat(sessionKey: string, runId: string, raw: string): void {

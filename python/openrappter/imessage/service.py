@@ -253,6 +253,9 @@ class IMessageService:
                 self._dropped_count += 1
                 return "mention_required"
 
+            target = {"chat_id": parsed["chat_id"]} if parsed["chat_id"] is not None else {
+                "chat_guid": parsed["chat_guid"]
+            }
             staged = self.state.staged_dispatch(guid)
             if staged:
                 response_text = str(staged["response"])
@@ -266,20 +269,23 @@ class IMessageService:
                     try:
                         result = self.chat_runner(prompt, history, key, trust_context)
                     except Exception:
-                        self.state.mark_retryable(rowid, guid)
-                        self._failed_count += 1
-                        return "brainstem_failed"
-                    response_text = str(result.get("response") or "").strip()
+                        failure = "brainstem_failed"
+                    else:
+                        response_text = str(result.get("response") or "").strip()
+                        failure = "empty_response"
                     if not response_text:
                         self.state.mark_retryable(rowid, guid)
                         self._failed_count += 1
-                        return "empty_response"
+                        if self.state.retry_attempts(guid) == 1:
+                            self._send(
+                                guid, key, target,
+                                "I can't think right now: no AI is connected. "
+                                "I saved your question and I'll answer it when I can.",
+                            )
+                        return failure
                 self.state.stage_brainstem_result(guid, key, prompt, response_text)
 
             outbound = f"{self.config.reply_prefix}{self._text_reply(response_text)}".strip()
-            target = {"chat_id": parsed["chat_id"]} if parsed["chat_id"] is not None else {
-                "chat_guid": parsed["chat_guid"]
-            }
             status = self._send(guid, key, target, outbound)
             if status == "not_sent":
                 self.state.mark_retryable(rowid, guid)

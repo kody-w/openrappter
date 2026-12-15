@@ -29,6 +29,7 @@ import { registerRappterMethods } from './methods/rappter-methods.js';
 import { registerAuthMethods } from './methods/auth-methods.js';
 import { registerBackupMethods } from './methods/backup-methods.js';
 import { registerNeedsMethods, watchNeeds } from './methods/needs-methods.js';
+import { checkDoor } from './doors.js';
 import type { RappterManager } from './rappter-manager.js';
 import { VERSION } from '../version.js';
 
@@ -127,6 +128,7 @@ export class GatewayServer {
 
   constructor(config?: Partial<GatewayConfig>) {
     this.config = {
+      doors: config?.doors ?? true,
       port: config?.port ?? DEFAULT_PORT,
       bind: config?.bind ?? 'loopback',
       allowedOrigins: config?.allowedOrigins,
@@ -142,7 +144,7 @@ export class GatewayServer {
   /* ---- persistence ---- */
 
   private get dataDir(): string {
-    const dir = path.join(os.homedir(), '.openrappter');
+    const dir = process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return dir;
   }
@@ -744,6 +746,20 @@ export class GatewayServer {
       }
     }
 
+    if (this.config.doors) {
+      const message = await checkDoor({
+        id: client.id, platform: client.platform, version: client.version, mode: client.mode,
+      }).catch(error => {
+        console.error('Gateway approval check failed:', error);
+        return 'Could not verify approval';
+      });
+      if (message) {
+        this.sendFrame(ws, { type: 'res', id: frame.id, ok: false, error: { code: RPC_ERROR.UNAUTHORIZED, message } });
+        ws.close(1008, 'Approval required');
+        return;
+      }
+    }
+
     // Handshake succeeded
     info.authenticated = true;
     info.metadata = {
@@ -1087,34 +1103,34 @@ export class GatewayServer {
         { message, sessionId: sessionKey },
       );
 
-      // Send final response only (no streaming deltas — avoids duplication from multi-turn tool-call loops)
-      const raw = result.content || '';
-      const { text: finalText, voiceText } = parseVoiceDelimiter(raw);
-      this.broadcastEvent(GatewayEvents.CHAT, {
-        runId, sessionKey,
-        state: 'final',
-        message: finalText ? { role: 'assistant', content: [{ type: 'text', text: finalText }], timestamp: Date.now() } : undefined,
-        voiceText: voiceText || undefined,
-      });
-
-      // Store assistant message
-      const session = this.sessionStore.get(sessionKey);
-      if (session) {
-        session.messages.push({
-          id: `msg_${randomUUID().slice(0, 8)}`,
-          role: 'assistant',
-          content: finalText,
-          timestamp: new Date().toISOString(),
-        });
-        session.updatedAt = new Date().toISOString();
-        this.saveSessions();
-      }
+      this.deliverChat(sessionKey, runId, result.content || '');
     } catch (error) {
       this.broadcastEvent(GatewayEvents.CHAT, {
         runId, sessionKey,
         state: 'error',
         errorMessage: (error as Error).message,
       });
+    }
+  }
+
+  deliverChat(sessionKey: string, runId: string, raw: string): void {
+    const { text: finalText, voiceText } = parseVoiceDelimiter(raw);
+    this.broadcastEvent(GatewayEvents.CHAT, {
+      runId, sessionKey,
+      state: 'final',
+      message: finalText ? { role: 'assistant', content: [{ type: 'text', text: finalText }], timestamp: Date.now() } : undefined,
+      voiceText: voiceText || undefined,
+    });
+    const session = this.sessionStore.get(sessionKey);
+    if (session) {
+      session.messages.push({
+        id: `msg_${randomUUID().slice(0, 8)}`,
+        role: 'assistant',
+        content: finalText,
+        timestamp: new Date().toISOString(),
+      });
+      session.updatedAt = new Date().toISOString();
+      this.saveSessions();
     }
   }
 

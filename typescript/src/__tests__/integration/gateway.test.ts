@@ -40,7 +40,7 @@ function rpc(ws: WebSocket, method: string, params?: Record<string, unknown>): P
 /** Helper: perform the connect handshake */
 async function doConnect(ws: WebSocket, auth?: Record<string, unknown>): Promise<Record<string, unknown>> {
   return rpc(ws, 'connect', {
-    client: { id: 'test-client', version: '1.0.0', platform: 'node', mode: 'test' },
+    client: { id: 'cli', version: '1.0.0', platform: 'node', mode: 'test' },
     ...(auth ? { auth } : {}),
   });
 }

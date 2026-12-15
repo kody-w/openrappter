@@ -61,6 +61,7 @@ export const channelConfigSchema = z.object({
 });
 
 export const gatewayConfigSchema = z.object({
+  doors: z.boolean().default(true),
   port: z.number().default(18790),
   bind: z.enum(['loopback', 'all']).default('loopback'),
   allowedOrigins: z.array(z.string()).optional(),

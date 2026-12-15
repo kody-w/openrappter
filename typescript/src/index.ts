@@ -13,6 +13,8 @@ import { ensureHomeDir, loadEnv, saveEnv, loadConfig, saveConfig, HOME_DIR, CONF
 import { hasCopilotAvailable, autoAuthIfNeeded, saveGitHubToken } from './copilot-check.js';
 import { chat, displayResult } from './chat.js';
 import { VERSION } from './version.js';
+import { doorsEnabled } from './gateway/doors.js';
+import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 
 const execAsync = promisify(exec);
@@ -60,6 +62,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const log = (...args: unknown[]) => { if (!silent) console.log(...args); };
 
   const server = new GatewayServer({
+    doors: await doorsEnabled(),
     port,
     bind: 'loopback',
     auth: token ? { mode: 'token', tokens: [token] } : { mode: 'none' },
@@ -322,8 +325,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         const errMsg = (err as Error).message || 'Unknown error';
         console.error(`${EMOJI} iMessage reply error:`, errMsg);
 
-        const isAuthError = errMsg.includes('401') || errMsg.includes('403') || errMsg.includes('Copilot');
-        if (isAuthError) {
+        if (/(?:401|403|Copilot token|does not have Copilot)/i.test(errMsg)) {
           // ── Self-healing: auto-refresh token, or send device code via iMessage ──
           try {
             log(`${EMOJI} Auth error detected — attempting auto-refresh…`);
@@ -389,9 +391,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
             process.env.GITHUB_TOKEN = newToken;
             process.env.COPILOT_GITHUB_TOKEN = newToken;
 
+            assistant.setGithubToken(newToken);
+            const retry = await assistant.getResponse(incoming.content, undefined, undefined, `imessage_${incoming.conversationId || 'self'}`);
             await imessage.send(incoming.conversationId!, {
               channel: 'imessage',
-              content: `${EMOJI} ✅ Re-authenticated! I'm back online. What were you saying?`,
+              content: `${EMOJI} ${retry.content.split('|||VOICE|||')[0].trim()}`,
             });
             log(`${EMOJI} Token refreshed via iMessage device code flow`);
             return;
@@ -400,16 +404,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
           }
         }
 
-        // Fallback: send error message
-        try {
-          const reply = isAuthError
-            ? 'My brain is offline — I tried to auto-fix but couldn\'t. Run `openrappter onboard` on your Mac to re-auth.'
-            : 'Something went wrong processing that. Try again in a moment.';
-          await imessage.send(incoming.conversationId!, {
-            channel: 'imessage',
-            content: `${EMOJI} ${reply}`,
-          });
-        } catch { /* don't loop on send failure */ }
+        const conversationId = incoming.conversationId || 'self';
+        const content = modelUnavailable(err)
+          ? saveForLater({ channel: 'imessage', conversationId, sessionId: `imessage_${conversationId}`, text: incoming.content })
+          : `${EMOJI} Something went wrong processing that. Try again in a moment.`;
+        await imessage.send(conversationId, { channel: 'imessage', content });
       }
     });
 
@@ -429,9 +428,10 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
       const chatId = `telegram_${incoming.conversationId || 'default'}`;
       log(`${EMOJI} Telegram ← ${incoming.senderName}: ${incoming.content}`);
 
-      const result = await assistant.getResponse(incoming.content, undefined, undefined, chatId);
+      let reply = await chatReply(assistant, {
+        text: incoming.content, channel: 'telegram', conversationId: incoming.conversationId!, sessionId: chatId,
+      });
       // Strip |||VOICE||| delimiter — only send the formatted part
-      let reply = result.content;
       const voiceIdx = reply.indexOf('|||VOICE|||');
       if (voiceIdx !== -1) {
         reply = reply.substring(0, voiceIdx).trim();
@@ -476,16 +476,17 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
-    const result = await assistant.getResponse(
-      req.message,
-      // Forward streaming deltas
+    const content = await chatReply(
+      assistant,
+      {
+        text: req.message, channel: req.channelId || 'webchat',
+        conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
+      },
       stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined,
-      undefined,
-      conversationKey,
     );
     return {
       sessionId: req.sessionId ?? 'default',
-      content: result.content,
+      content,
       finishReason: 'stop' as const,
     };
   });
@@ -497,6 +498,12 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   });
 
   await server.start();
+  const drain = () => drainLater(assistant, channelRegistry, server).catch(error => {
+    console.error('Could not drain deferred questions:', error);
+  });
+  void drain();
+  const laterTimer = setInterval(drain, 5 * 60_000);
+  laterTimer.unref();
 
   // ── Cron Service — load jobs and start scheduler ──
   try {
@@ -730,6 +737,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Clean shutdown
   const cleanup = async () => {
+    clearInterval(laterTimer);
     await channelRegistry.disconnectAll();
     await assistant.stop();
     await server.stop();

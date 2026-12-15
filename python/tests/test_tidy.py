@@ -587,6 +587,16 @@ def test_dependencies_skip_unsafe_and_incomplete_trees(home, tmp_path):
     assert not paths()
 
 
+def test_kept_dependency_does_not_hide_its_siblings(home):
+    first = folder(home / "src/app/node_modules", 300, 20)
+    second = folder(home / "src/server/.venv", 200, 20)
+    tidy._save("decisions", {str(first): "keep"})
+    assert paths() == [str(second)]
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+    tidy.settle()
+    assert first.exists() and not second.exists()
+
+
 def test_duplicate_downloads_compare_content_and_keep_newest(home, tmp_path):
     downloads = home / "Downloads"
     downloads.mkdir()
@@ -612,6 +622,35 @@ def test_duplicate_downloads_compare_content_and_keep_newest(home, tmp_path):
         needs.answer(card["id"], 1, "cli")
     assert all("Moved" in r["result"] for r in tidy.settle())
     assert original.exists() and not paths()
+
+
+def test_download_scan_avoids_unique_and_recent_reads(home, monkeypatch):
+    downloads = home / "Downloads"
+    downloads.mkdir()
+    for name, data in (("one", b"a"), ("two", b"a"), ("three", b"bbb")):
+        (downloads / name).write_bytes(data)
+    os.utime(downloads / "three", (1, 1))
+    monkeypatch.setattr(tidy, "_digest", lambda *args: pytest.fail("unnecessary file read"))
+    assert not paths()
+
+
+def test_duplicate_rechecks_original_after_open_file_scan(home, monkeypatch):
+    downloads = home / "Downloads"
+    downloads.mkdir()
+    original = downloads / "original"
+    copy = downloads / "copy"
+    for path in (original, copy):
+        path.write_bytes(b"same")
+    os.utime(copy, (1, 1))
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+
+    def changed():
+        original.write_bytes(b"changed")
+        return set()
+
+    monkeypatch.setattr(tidy, "_open_files", changed)
+    assert "download changed" in tidy.settle()[0]["result"]
+    assert copy.exists()
 
 
 def test_timestamp_fallback_and_future_dates(home):

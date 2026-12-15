@@ -189,7 +189,7 @@ def _targets(rules, decisions, skipped):
                         if path.resolve() != path or not path.is_dir() or path.is_mount():
                             raise _Skip("personal folder")
                     else:
-                        _check_path(path, root, decisions, group=_grouped(path, kind))
+                        _check_path(path, root, decisions, group=_grouped(path, kind) or kind == "stale")
                     if _overlap(path, needs_dir):
                         skipped[str(path)] = "personal folder"
                         continue
@@ -309,11 +309,10 @@ def _candidate(path, kind, rules, opened, sizes, *, approved=None, dependencies=
         raise _Skip("sensitive name")
     dependency = _dependency(path, kind)
     developer = str(path.relative_to(root)) in DEV_CACHES
-    if action == "trash" and (approved is not None or kind == "duplicate" or dependency or developer):
-        if None in info["git"].values():
-            raise _Skip("local git work")
     if (developer or kind == "duplicate") and info["git"]:
         raise _Skip("git work")
+    if action == "trash" and (approved is not None or dependency) and None in info["git"].values():
+        raise _Skip("local git work")
     if dependency:
         if info["partial"] or age <= rules["stale_days"]:
             raise _Skip("too recent or incomplete")
@@ -352,7 +351,9 @@ def _download(path, decisions, opened):
 
 def _digest(path, st, deadline):
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        if not os.path.samestat(st, os.fstat(stream.fileno())):
+            raise _Skip("download changed")
         while True:
             if deadline is not None and time.monotonic() >= deadline:
                 raise _Skip("download comparison budget exhausted")
@@ -374,23 +375,24 @@ def _duplicates(folder, rules, decisions, opened, skipped):
             if time.monotonic() >= deadline:
                 skipped[str(folder)] = "download comparison budget exhausted"
                 break
-            path = Path(entry.path)
             try:
                 if entry.is_file(follow_symlinks=False):
-                    st = _download(path, decisions, opened)
-                    by_size.setdefault(st.st_size, []).append((path, st))
-            except (OSError, _Skip) as exc:
-                skipped[str(path)] = str(exc)
+                    st = entry.stat(follow_symlinks=False)
+                    if st.st_size and st.st_nlink == 1:
+                        by_size.setdefault(st.st_size, []).append((Path(entry.path), st.st_mtime_ns))
+            except OSError as exc:
+                skipped[entry.path] = str(exc)
     cutoff = time.time() - rules["stale_days"] * DAY
     for files in by_size.values():
-        if len(files) < 2 or all(st.st_mtime >= cutoff for _, st in files):
+        if len(files) < 2 or all(mtime >= cutoff * 1e9 for _, mtime in files):
             continue
         keep = {}
-        for path, st in sorted(files, key=lambda pair: (-pair[1].st_mtime_ns, len(pair[0].name), pair[0])):
+        for path, _ in sorted(files, key=lambda pair: (-pair[1], len(pair[0].name), pair[0])):
             if time.monotonic() >= deadline:
                 skipped[str(folder)] = "download comparison budget exhausted"
                 return
             try:
+                st = _download(path, decisions, opened)
                 digest = _digest(path, st, deadline)
                 if digest not in keep:
                     keep[digest] = path
@@ -453,6 +455,8 @@ def scan():
                     _check_path(child, _root(), decisions, child=True)
                 item = _candidate(child, kind, rules, set() if group else opened, sizes,
                                   dependencies=dependencies if kind == "stale" else None)
+                if kind == "stale":
+                    _check_path(child, _root(), decisions)
             except _Skip as exc:
                 skipped[str(child)] = str(exc)
                 continue
@@ -709,6 +713,8 @@ def _validate(item, decisions, rules):
     skipped = {}
     targets = _targets(rules, decisions, skipped)
     kind = targets.get(path)
+    if kind == "stale":
+        _check_path(path, _root(), decisions)
     if item["kind"] == "duplicate" and targets.get(path.parent) == "duplicate":
         kind = "duplicate"
     elif (rules["cache"] and _dependency(path, item["kind"])
@@ -746,18 +752,24 @@ def _act(item, decisions):
 
     results = []
     if ready:
+        verified = {}
         if kind == "duplicate":
-            if time.time() - path.stat().st_mtime <= rules["stale_days"] * DAY:
-                raise _Skip("too recent")
             for copy in (path, Path(item["original"])):
                 st = _download(copy, decisions, set())
+                if copy == path and not 0 < st.st_mtime < time.time() - rules["stale_days"] * DAY:
+                    raise _Skip("too recent or unknown age")
                 if copy == path and [st.st_dev, st.st_ino] != item["identity"]:
                     raise _Skip("download changed")
                 if _digest(copy, st, None) != item["digest"]:
                     raise _Skip("download changed")
+                verified[copy] = st
+            if len(verified) != 2:
+                raise _Skip("missing original")
         opened = _open_files()
-        if kind == "duplicate":
-            _download(Path(item["original"]), decisions, opened)
+        for copy, before in verified.items():
+            after = _download(copy, decisions, opened)
+            if not os.path.samestat(before, after) or before.st_ctime_ns != after.st_ctime_ns:
+                raise _Skip("download changed")
         for fresh in ready:
             target = Path(fresh["path"])
             try:

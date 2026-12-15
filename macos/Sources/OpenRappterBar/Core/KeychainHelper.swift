@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 // MARK: - Keychain Helper
@@ -6,6 +7,12 @@ import Security
 /// Simple keychain wrapper for storing auth tokens and secrets.
 public enum KeychainHelper {
     private static let service = AppConstants.bundleId
+
+    static func noninteractiveContext() -> LAContext {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return context
+    }
 
     /// Save a string value to the keychain.
     public static func save(key: String, value: String) throws {
@@ -44,6 +51,7 @@ public enum KeychainHelper {
             kSecAttrAccount as String: key,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationContext as String: noninteractiveContext(),
         ]
 
         var result: AnyObject?

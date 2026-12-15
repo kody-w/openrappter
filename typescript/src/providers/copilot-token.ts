@@ -155,7 +155,7 @@ function authHeaderForGithubToken(token: string): string {
 // ── Main resolver ────────────────────────────────────────────────────────────
 
 /**
- * Exchange a GitHub token for a Copilot API token.
+ * Use modern credentials directly or exchange a legacy GitHub token.
  *
  * - Returns a cached token if it's still valid (with 5-min safety margin)
  * - Otherwise exchanges via `https://api.github.com/copilot_internal/v2/token`
@@ -167,6 +167,15 @@ export async function resolveCopilotApiToken(params: {
   cachePath?: string;
   fetchImpl?: typeof fetch;
 }): Promise<ResolvedCopilotToken> {
+  if (params.githubToken.startsWith('gho_') || params.githubToken.startsWith('github_pat_')) {
+    return {
+      token: params.githubToken,
+      expiresAt: Date.now() + 3600 * 1000,
+      source: 'direct',
+      baseUrl: process.env.OPENRAPPTER_COPILOT_CAPI_URL ?? 'https://api.githubcopilot.com',
+    };
+  }
+
   const cachePath = params.cachePath ?? getDefaultCachePath();
   const fetchImpl = params.fetchImpl ?? fetch;
 

@@ -254,6 +254,7 @@ public final class GitHubAuthService {
             kSecAttrAccount as String: Self.keychainAccount,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationContext as String: KeychainHelper.noninteractiveContext(),
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
@@ -268,6 +269,7 @@ public final class GitHubAuthService {
             kSecAttrService as String: Self.keychainService,
             kSecAttrAccount as String: Self.keychainAccount,
             kSecValueData as String: token.data(using: .utf8)!,
+            kSecUseAuthenticationContext as String: KeychainHelper.noninteractiveContext(),
         ]
         SecItemAdd(query as CFDictionary, nil)
     }
@@ -277,6 +279,7 @@ public final class GitHubAuthService {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.keychainService,
             kSecAttrAccount as String: Self.keychainAccount,
+            kSecUseAuthenticationContext as String: KeychainHelper.noninteractiveContext(),
         ]
         SecItemDelete(query as CFDictionary)
     }

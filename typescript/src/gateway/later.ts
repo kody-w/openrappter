@@ -5,6 +5,7 @@ import { HOME_DIR } from '../env.js';
 import type { Assistant } from '../agents/Assistant.js';
 import type { ChannelRegistry } from '../channels/registry.js';
 import type { GatewayServer } from './server.js';
+import { markModel } from './model-state.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
@@ -28,9 +29,12 @@ export function saveForLater(question: Question) {
 
 export async function chatReply(assistant: Pick<Assistant, 'getResponse'>, question: Question, onDelta?: (delta: string) => void) {
   try {
-    return (await assistant.getResponse(question.text, onDelta, undefined, question.sessionId)).content;
+    const content = (await assistant.getResponse(question.text, onDelta, undefined, question.sessionId)).content;
+    markModel(true);
+    return content;
   } catch (error) {
     if (!modelUnavailable(error)) throw error;
+    markModel(false);
     return saveForLater(question);
   }
 }

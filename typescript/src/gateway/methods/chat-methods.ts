@@ -119,10 +119,12 @@ export function registerChatMethods(server: MethodRegistrar, deps?: ChatMethodsD
   );
 
   // Get messages for a session
-  server.registerMethod<{ sessionId: string; limit?: number }, ChatMessage[]>(
+  server.registerMethod<{ sessionId?: string; sessionKey?: string; limit?: number }, ChatMessage[]>(
     'chat.messages',
     async (params) => {
-      const { sessionId, limit } = params;
+      // chat.send answers with sessionKey, so accept it here too.
+      const sessionId = params.sessionId ?? params.sessionKey ?? '';
+      const { limit } = params;
       const session = sessionStore.get(sessionId);
       if (!session) {
         throw new Error(`Session not found: ${sessionId}`);

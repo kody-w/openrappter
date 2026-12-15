@@ -48,3 +48,9 @@ def sample_memories(tmp_memory_file):
     }
     tmp_memory_file.write_text(json.dumps(memories, indent=2))
     return tmp_memory_file
+
+
+@pytest.fixture(autouse=True)
+def _never_borrow_real_brainstem_token(monkeypatch):
+    """Tests must never read the real global brainstem sign-in on this machine."""
+    monkeypatch.setenv("OPENRAPPTER_BORROW_BRAINSTEM", "0")

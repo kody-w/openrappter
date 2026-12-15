@@ -1,5 +1,5 @@
 /**
- * TUI-based OpenRappter Bar
+ * TUI-based OpenRappter
  *
  * ⚠️  EXPERIMENTAL: Subject to change. Use at your own risk.
  *
@@ -81,7 +81,7 @@ function renderStatusBar(state: TuiState, width: number): string {
   const uptimeStr = formatUptime(state.uptime);
   const view = chalk.yellow(`[${state.view}]`);
 
-  const left = `${EMOJI} OpenRappter Bar  ${status}  ${agents}  ${uptimeStr}`;
+  const left = `${EMOJI} OpenRappter  ${status}  ${agents}  ${uptimeStr}`;
   const right = `${view}  Tab:switch  q:quit`;
 
   const leftStripped = left.replace(/\x1B\[[0-9;]*m/g, '');

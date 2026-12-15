@@ -35,15 +35,15 @@ jobs:
       - name: Upload DMG as release asset
         uses: softprops/action-gh-release@v2
         with:
-          name: "OpenRappter Bar ${{ steps.version.outputs.version }}"
+          name: "OpenRappter ${{ steps.version.outputs.version }}"
           body: |
-            ## OpenRappter Bar ${{ steps.version.outputs.version }}
+            ## OpenRappter ${{ steps.version.outputs.version }}
 
-            macOS menu bar companion for the OpenRappter gateway.
+            OpenRappter for macOS lives in your menu bar.
 
             ### Install
-            1. Download `OpenRappter-Bar-${{ steps.version.outputs.version }}.dmg`
-            2. Open the DMG and drag **OpenRappter Bar** to Applications
+            1. Download `OpenRappter-${{ steps.version.outputs.version }}.dmg`
+            2. Open the DMG and drag **OpenRappter** to Applications
             3. **First launch:** Right-click → Open (Gatekeeper bypass for unsigned app)
             4. The app appears in your menu bar and connects to the gateway at `localhost:18790`
 
@@ -53,8 +53,8 @@ jobs:
 
             ### Homebrew
             ```bash
-            brew tap openrappter/tap
-            brew install --cask openrappter-bar
+            brew tap kody-w/tap
+            brew install --cask openrappter
             ```
-          files: macos/dist/OpenRappter-Bar-${{ steps.version.outputs.version }}.dmg
+          files: macos/dist/OpenRappter-${{ steps.version.outputs.version }}.dmg
           fail_on_unmatched_files: true

@@ -16,6 +16,7 @@ from pathlib import Path
 import plistlib
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -32,15 +33,17 @@ TOOLS = {".copilot/session-state": "copilot-cli", ".claude/projects": "claude-co
 DEFAULTS = {
     "ai-exhaust": list(TOOLS),
     "cache": ["Library/Caches", ".cache", ".npm/_cacache"],
-    "refetchable": [".ollama/models", ".rapp/mirror*"],
+    "refetchable": [".ollama/models", ".rapp/mirror*", ".rapp/hub"],
     "stale": ["*"],
-    "stale_days": 14, "stale_gb": 1, "budget_seconds": 3, "free_percent": 20,
+    "stale_days": 7, "stale_gb": 1, "budget_seconds": 20, "free_percent": 20,
 }
 WHY = {
     "cache": "Rebuildable cache. Move it to Trash; applications can regenerate it.",
     "refetchable": "Local models or mirrors. Move to Trash; they can be downloaded again.",
     "ai-exhaust": "AI session history. Lungs shelves sessions and releases only verified old copies.",
     "stale": "Inactive folder, possibly unique. Cold storage requires a verified shelf copy.",
+    "only-here-git": ("This folder has git work that exists only here; cold storage would back it up "
+                      "encrypted; nothing is deleted until it's verified on the shelf."),
 }
 ERRORS = (OSError, ValueError, subprocess.SubprocessError, needs.NeedError)
 LOG = logging.getLogger("openrappter.tidy")
@@ -102,41 +105,79 @@ def _sensitive(name):
     return any(word in name.casefold() for word in ("credential", "secret", "token", "keychain"))
 
 
-def _allowed(path, root, held):
+class _Skip(ValueError):
+    pass
+
+
+def _grouped(path, kind):
+    return kind == "cache" and str(path.relative_to(_root())) in (".cache", "Library/Caches")
+
+
+def _check_path(path, root, decisions, *, child=False, group=False):
     rel = path.relative_to(root)
     if not rel.parts or ".." in rel.parts or _sensitive(str(rel)):
-        return False
+        raise _Skip("sensitive name")
+    for other, until in decisions.items():
+        if _overlap(path, Path(other)) and not (group and path in Path(other).parents):
+            if until == "keep":
+                raise _Skip("kept")
+            if until > time.time():
+                raise _Skip("snoozed")
     top = rel.parts[0].casefold()
     if top in {"documents", "desktop", "pictures", "movies", "music", ".ssh",
                ".gnupg", ".config", ".openrappter", ".trash"}:
-        return False
+        raise _Skip("personal folder")
     if top == "library" and rel.parts[:2] != ("Library", "Caches"):
-        return False
-    return (not any(_overlap(path, other) for other in held)
-            and not path.is_symlink() and path.is_dir() and not path.is_mount())
+        raise _Skip("personal folder")
+    if rel.parts == ("Library", "Caches", "ms-playwright") or path.name == ".git":
+        raise _Skip("personal folder")
+    if not path.exists():
+        raise _Skip("not found")
+    if (path.resolve() != path or path.is_mount()
+            or not (path.is_dir() or child and path.is_file())):
+        raise _Skip("personal folder")
 
 
-def _targets(rules, decisions):
+def _targets(rules, decisions, skipped):
     root = _root()
-    held = [_home(), Path(os.getenv("OPENRAPPTER_NEEDS_DIR") or _home() / "needs").expanduser().resolve()]
-    held.extend(Path(path) for path, until in decisions.items()
-                if until == "keep" or until > time.time())
+    held = [_home(), root / ".openrappter", root / ".exhaust-keys-repo", *root.glob(".lungs*")]
+    if _lungs().exists():
+        held.append(_lungs().resolve())
+    if os.getenv("LUNGS_PACKS"):
+        held.append(Path(os.environ["LUNGS_PACKS"]).expanduser().resolve())
+    wildhaven = root / "Wildhaven"
+    if wildhaven.is_dir() and not wildhaven.is_symlink():
+        held.extend(wildhaven.glob("lungs*"))
+        held.extend(wildhaven.glob("exhaust*"))
+    needs_dir = Path(os.getenv("OPENRAPPTER_NEEDS_DIR") or _home() / "needs").expanduser().resolve()
     targets = {}
-    for kind in WHY:
-        for pattern in rules[kind]:
+    for kind in ("ai-exhaust", "cache", "refetchable", "stale"):
+        for pattern in sorted(rules[kind], key=lambda p: len(Path(p.removeprefix("~/")).parts)):
             rel = Path(pattern.removeprefix("~/"))
             if rel.is_absolute() or ".." in rel.parts or not rel.name or rel.name == "**":
                 raise ValueError(f"Invalid Tidy path: {pattern}")
             parent = root / rel.parent
-            if not parent.is_dir() or parent.resolve() != parent:
-                continue
-            for path in parent.glob(rel.name):
-                if not _allowed(path, root, held):
+            matches = list(parent.glob(rel.name)) if parent.is_dir() and parent.resolve() == parent else []
+            if not matches:
+                skipped[str(root / rel)] = "not found"
+            for path in matches:
+                if path in targets or (kind == "stale" and path.is_file()):
+                    continue
+                try:
+                    if any(_overlap(path, other) for other in held):
+                        raise _Skip("cold storage's own work area")
+                    _check_path(path, root, decisions, group=_grouped(path, kind))
+                    if _overlap(path, needs_dir):
+                        skipped[str(path)] = "personal folder"
+                        continue
+                    if any(_overlap(path, other) for other in targets):
+                        continue
+                except _Skip as exc:
+                    skipped[str(path)] = str(exc)
                     continue
                 if kind == "ai-exhaust" and str(path.relative_to(root)) not in TOOLS:
                     raise ValueError(f"No lungs tool for {path}")
                 targets[path] = kind
-                held.append(path)
     return targets
 
 
@@ -151,73 +192,95 @@ def _open_files():
     return opened
 
 
-def _git_safe(path):
+def _git_state(path):
+    """Record both tips; None means local work or no verifiable upstream."""
     for args in (("status", "--porcelain", "--untracked-files=all"),
                  ("rev-list", "@{u}..HEAD")):
         proc = subprocess.run(["git", "--no-optional-locks", "-C", str(path), *args],
                               timeout=10, capture_output=True)
         if proc.returncode or proc.stdout:
-            return False
-    return True
+            return None
+    return subprocess.check_output(
+        ["git", "-C", str(path), "rev-parse", "HEAD", "@{u}"], timeout=10, text=True
+    ).splitlines()
 
 
-def _measure(path, budget, cached, check_age):
+def _measure(path, budget, cached):
     """Bound size/mtime sampling; never infer safety from a partial sample."""
     st = path.stat()
     identity = [st.st_dev, st.st_ino]
     now = time.time()
-    reuse = cached.get("identity") == identity and 0 <= now - cached["at"] < DAY / 4
-    size = cached["bytes"] if reuse else 0
-    partial = cached["partial"] if reuse else False
-    newest = max(st.st_mtime, cached["newest"]) if reuse else st.st_mtime
-    deadline = time.monotonic() + budget
-    pending = [path]
+    reuse = (budget is not None and cached.get("identity") == identity
+             and not cached["partial"] and 0 <= now - cached["at"] < DAY / 4)
+    size = cached["bytes"] if reuse else (st.st_size if stat.S_ISREG(st.st_mode) else 0)
+    partial = sensitive = False
+    git = {}
+    if (path / ".git").exists():
+        git[str(path)] = _git_state(path)
+    # Age = the newest of the user's own files. Folder times and git's bookkeeping (.git/index,
+    # FETCH_HEAD touched by background fetches) would make an untouched repo look busy forever.
+    base = st.st_mtime if stat.S_ISREG(st.st_mode) else 0
+    newest = max(base, cached["newest"]) if reuse else base
+    deadline = time.monotonic() + budget if budget is not None else None
+    pending = [path] if stat.S_ISDIR(st.st_mode) else []
     while pending:
         folder = pending.pop()
         with os.scandir(folder) as entries:
             for entry in entries:
-                if _sensitive(entry.name):
-                    return None
-                if entry.name == ".git" and not _git_safe(folder):
-                    return None
+                sensitive |= _sensitive(entry.name)
+                if entry.name == ".git" and str(folder) not in git:
+                    git[str(folder)] = _git_state(folder)
                 directory = entry.is_dir(follow_symlinks=False)
                 if directory:
                     if entry.stat(follow_symlinks=False).st_dev != st.st_dev:
-                        return None
+                        raise _Skip("personal folder")
                     pending.append(Path(entry.path))
-                if time.monotonic() >= deadline:
-                    partial = partial or not reuse
-                    # Finish checking names and repositories, or fail closed.
-                    if time.monotonic() > deadline + 5:
-                        return None
-                    continue
-                if reuse and not check_age:
-                    continue
                 info = entry.stat(follow_symlinks=False)
-                newest = max(newest, info.st_mtime)
-                if not reuse and entry.is_file(follow_symlinks=False):
+                regular = entry.is_file(follow_symlinks=False)
+                if regular and ".git" not in Path(entry.path).relative_to(path).parts:
+                    newest = max(newest, info.st_mtime)
+                if not reuse and regular:
                     size += info.st_size
+                if deadline is not None and time.monotonic() >= deadline:
+                    partial = True
+                    pending.clear()
+                    break
     return {"identity": identity, "at": cached["at"] if reuse else now,
-            "bytes": size, "partial": partial, "newest": newest}
+            "bytes": size, "partial": partial, "newest": newest,
+            "sensitive": sensitive, "git": git}
 
 
-def _candidate(path, kind, rules, opened, sizes):
-    if path in opened:
-        return None
-    for parent in path.parents:
-        if (parent / ".git").exists() and not _git_safe(parent):
-            return None
-        if parent == _root():
-            break
+def _candidate(path, kind, rules, opened, sizes, *, approved=None):
+    if kind != "ai-exhaust" and path in opened:
+        raise _Skip("open files")
     key = str(path)
-    info = _measure(path, rules["budget_seconds"], sizes.get(key, {}), kind == "stale")
-    if not info or not info["bytes"]:
-        return None
+    budget = rules["budget_seconds"] if approved is None else None
+    info = _measure(path, budget, sizes.get(key, {}))
+    root = _root()
+    for parent in path.parents:
+        if (parent / ".git").exists():
+            info["git"][str(parent)] = _git_state(parent)
+        if parent == root:
+            break
+    if approved is not None:
+        if info["identity"] != approved["identity"]:
+            raise _Skip("folder changed")
+        if info["git"] != approved.get("git", {}):
+            raise _Skip("git state changed")
     sizes[key] = info
     age = (time.time() - info["newest"]) / DAY
-    if kind == "stale" and (age <= rules["stale_days"] or info["bytes"] <= rules["stale_gb"] * GB):
-        return None
     action = "trash" if kind in ("cache", "refetchable") else "cold-store"
+    if action == "trash" and info["sensitive"]:
+        raise _Skip("sensitive name")
+    if not info["bytes"] or (kind == "stale" and info["bytes"] <= rules["stale_gb"] * GB):
+        raise _Skip("too small")
+    if kind == "stale":
+        local_git = None in info["git"].values()
+        # A sampled scan is good enough to SUGGEST; settle() re-checks the whole tree before acting.
+        if age <= rules["stale_days"]:
+            raise _Skip("active git work" if local_git else "too recent")
+        if local_git:
+            kind, action = "only-here-git", "back up first"
     return dict(info, path=key, kind=kind, action=action, days=int(age))
 
 
@@ -229,18 +292,46 @@ def _disk():
 def scan():
     rules = _rules()
     sizes = _load("sizes")
+    decisions = _load("decisions")
     opened = _open_files()
     found = []
-    for path, kind in _targets(rules, _load("decisions")).items():
+    skipped = {}
+    for path, kind in _targets(rules, decisions, skipped).items():
+        group = _grouped(path, kind)
         try:
-            item = _candidate(path, kind, rules, opened, sizes)
-        except (OSError, subprocess.SubprocessError) as exc:
+            children = list(path.iterdir()) if group else [path]
+            st = path.stat()
+        except OSError as exc:
             LOG.warning("Skipping %s: %s", path, exc)
+            skipped[str(path)] = "not found"
             continue
-        if item:
-            found.append(item)
+        caches = []
+        if not children:
+            skipped[str(path)] = "too small"
+        for child in children:
+            try:
+                if group:
+                    _check_path(child, _root(), decisions, child=True)
+                item = _candidate(child, kind, rules, set() if group else opened, sizes)
+            except _Skip as exc:
+                skipped[str(child)] = str(exc)
+                continue
+            except (OSError, subprocess.SubprocessError) as exc:
+                LOG.warning("Skipping %s: %s", child, exc)
+                skipped[str(child)] = "not found"
+                continue
+            if group:
+                caches.append(item)
+            else:
+                found.append(item)
+        if caches:
+            found.append(dict(path=str(path), identity=[st.st_dev, st.st_ino], kind=kind, action="trash",
+                              children=caches, days=min(c["days"] for c in caches),
+                              bytes=sum(c["bytes"] for c in caches),
+                              partial=any(c["partial"] for c in caches)))
     _save("sizes", sizes)
-    return dict(_disk(), candidates=sorted(found, key=lambda item: -item["bytes"]))
+    return dict(_disk(), candidates=sorted(found, key=lambda item: -item["bytes"]),
+                skipped=[dict(path=p, reason=r) for p, r in skipped.items()])
 
 
 def _title(item):
@@ -248,8 +339,13 @@ def _title(item):
     amount = f"{size:.3g} GB" if size >= .001 else f"{item['bytes']} bytes"
     if item["partial"]:
         amount = "at least " + amount
-    age = f" (untouched {item['days']} days)" if item["kind"] == "stale" else ""
-    return f"Free {amount}: ~/{Path(item['path']).relative_to(_root())}{age}"
+    path = f"~/{Path(item['path']).relative_to(_root())}"
+    what = {"ai-exhaust": "AI session history", "cache": "app caches, rebuilt on demand",
+            "refetchable": "can be downloaded again"}.get(item["kind"])
+    if what:
+        return f"Free {amount}: {path} ({what})"
+    days = max(0, item["days"])  # a file dated in the future must not read as "-1203 days"
+    return f"Free {amount}: {path} (untouched {days} days)"
 
 
 def _lungs():
@@ -283,10 +379,18 @@ def suggest():
                 continue
             cold = item["action"] == "cold-store"
             ctx = WHY[item["kind"]]
+            if item["partial"]:
+                ctx += " Size and activity were sampled."
+            if item.get("sensitive"):
+                ctx += " This folder contains files named like credentials; the packer refuses real secrets."
+            if "children" in item:
+                ctx += " Only listed caches without open files will move."
             note = notes.get(path) or (cold and _cold_limit(item))
             if note:
                 ctx += " " + note
-            opts = [{"label": "Cold-store it" if cold else "Move to Trash", "action": item["action"]},
+            label = {"cold-store": "Cold-store it", "trash": "Move to Trash",
+                     "back up first": "Back up first"}[item["action"]]
+            opts = [{"label": label, "action": item["action"]},
                     {"label": "Keep", "action": "keep"},
                     {"label": "Ask me in a week", "action": "week"}]
             # Reserve the mapping before publishing a card another client can answer.
@@ -320,13 +424,60 @@ def _move(item):
     return f"Ran lungs land and letgo for {tool}"
 
 
+def _act(item, decisions):
+    rules = _rules()
+    path = Path(item["path"])
+    if not path.exists():
+        raise _Skip("not found")
+    skipped = {}
+    kind = _targets(rules, decisions, skipped).get(path)
+    if kind != item["kind"]:
+        raise _Skip(skipped.get(str(path), "rules changed"))
+    group = _grouped(path, kind)
+    st = path.stat()
+    if group != ("children" in item) or [st.st_dev, st.st_ino] != item["identity"]:
+        raise _Skip("folder changed")
+
+    ready, failures = [], []
+    for child in item.get("children", [item]):
+        target = Path(child["path"])
+        try:
+            if group:
+                if target.parent != path:
+                    raise _Skip("invalid cache child")
+                _check_path(target, _root(), decisions, child=True)
+            fresh = _candidate(target, kind, rules, set(), {}, approved=child)
+            if fresh["action"] != item["action"] or fresh["kind"] != kind:
+                raise _Skip("action changed")
+            ready.append(fresh)
+        except ERRORS as exc:
+            failures.append(f"{target}: {exc}")
+
+    results = []
+    if ready:
+        opened = _open_files()
+        for fresh in ready:
+            target = Path(fresh["path"])
+            try:
+                if kind != "ai-exhaust" and target in opened:
+                    raise _Skip("open files")
+                st = target.lstat()
+                if target.resolve() != target or [st.st_dev, st.st_ino] != fresh["identity"]:
+                    raise _Skip("folder changed")
+                results.append(_move(fresh))
+            except ERRORS as exc:
+                failures.append(f"{target}: {exc}")
+    if failures:
+        raise _Skip("; ".join(failures + results))
+    return "; ".join(results)
+
+
 def settle():
     with _lock("cards"):
         state = _load("state")
         decisions = _load("decisions")
         notes = state.setdefault("notes", {})
         receipts = []
-        opened = None
         for cid, item in list(state.get("cards", {}).items()):
             answer = needs.read_answer(cid)
             if not answer:
@@ -345,22 +496,13 @@ def settle():
                     decisions[path] = "keep" if action == "keep" else time.time() + 7 * DAY
                     _save("decisions", decisions)
                     result = "Kept" if action == "keep" else "Snoozed for a week"
+                elif action == "back up first":
+                    result = "needs fleet-vault backup"
                 else:
-                    rules = _rules()
-                    target = Path(path)
-                    if opened is None:
-                        opened = _open_files()
-                    kind = _targets(rules, decisions).get(target)
-                    fresh = kind and _candidate(target, kind, rules, opened, {})
-                    if (not fresh or kind != item["kind"] or fresh["identity"] != item["identity"]
-                            or fresh["action"] != action):
-                        raise ValueError("Skipped: folder changed or no longer safe")
-                    result = _move(fresh)
-                    if action == "cold-store":
-                        opened = None  # Lungs can run for many minutes.
+                    result = _act(item, decisions)
                 notes.pop(path, None)
             except ERRORS as exc:
-                result = str(exc)
+                result = "Skipped: " + str(exc)
                 notes[path] = "Previous attempt: " + result
             receipt = {"path": path, "bytes": item["bytes"], "action": action,
                        "result": result, "utc": datetime.now(timezone.utc).isoformat()}
@@ -408,7 +550,7 @@ def install_launchd(dry_run=False):
     label = "com.openrappter.tidy"
     path = _root() / "Library/LaunchAgents" / (label + ".plist")
     env = {key: os.environ[key] for key in ("OPENRAPPTER_HOME", "OPENRAPPTER_NEEDS_DIR",
-                                           "TIDY_HOME_ROOT", "LUNGS_HOME") if key in os.environ}
+                                           "TIDY_HOME_ROOT", "LUNGS_HOME", "LUNGS_PACKS") if key in os.environ}
     env["PATH"] = f"{Path(sys.executable).parent}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     data = plistlib.dumps(dict(Label=label, RunAtLoad=True, KeepAlive=True,
                                ProgramArguments=[sys.executable, "-m", "openrappter.tidy", "watch"],
@@ -425,7 +567,9 @@ def install_launchd(dry_run=False):
 
 def add_commands(parser):
     sub = parser.add_subparsers(dest="tidy_command", required=True)
-    sub.add_parser("scan").add_argument("--json", action="store_true")
+    scan_parser = sub.add_parser("scan")
+    scan_parser.add_argument("--json", action="store_true")
+    scan_parser.add_argument("--all", action="store_true")
     for name in ("suggest", "settle", "status"):
         sub.add_parser(name)
     sub.add_parser("watch").add_argument("--free-percent", type=float)
@@ -441,8 +585,14 @@ def run(args):
     data = {"scan": scan, "suggest": suggest, "settle": settle, "status": status}[cmd]()
     if cmd == "scan" and not args.json:
         print(f"{data['free'] / GB:.1f} GB free ({data['free_percent']:.1f}%)")
-        for item in data["candidates"]:
-            print(_title(item), "-", item["action"])
+        for item in data["candidates"][:15]:
+            print(f"{_title(item)}  [{item['action']}]")
+        if args.all:
+            print("Skipped:")
+            for skip in data["skipped"]:
+                print(skip["path"], "-", skip["reason"])
+        else:
+            print(f"Skipped: {len(data['skipped'])} folders (use --all to list)")
     else:
         print(json.dumps(data, indent=2))
 

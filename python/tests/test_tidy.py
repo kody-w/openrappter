@@ -20,6 +20,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENRAPPTER_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("OPENRAPPTER_NEEDS_DIR", raising=False)
     monkeypatch.setenv("LUNGS_HOME", str(tmp_path / "lungs"))
+    monkeypatch.delenv("LUNGS_PACKS", raising=False)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     lsof = tmp_path / "lsof"
     lsof.write_text('#!/bin/sh\n[ "$1" = -Fn ] || exit 2\necho call >> "$0.calls"\ncat "$0.files"\n')
@@ -48,7 +49,7 @@ def paths():
 def test_findings_and_card_limit(home, tmp_path):
     stale = folder(home / "onemachine-render", 11 * tidy.GB, 16)
     folder(home / ".old", 4 * tidy.GB, 77)
-    folder(home / "recent", 2 * tidy.GB, 13)
+    folder(home / "recent", 2 * tidy.GB, 6)
     folder(home / "boundary", tidy.GB, 20)
     for name in (*tidy.TOOLS, ".rapp/mirror-a", ".ollama/models", ".cache",
                  "Library/Caches", ".npm/_cacache"):
@@ -91,29 +92,154 @@ def test_git_safety_even_nested_and_cached(home):
     git("init")
     git("add", "data")
     git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-m", "initial")
-    assert paths() == []  # No upstream.
+    assert paths() == [str(home / ".cache")]  # No upstream.
     git("branch", "remote-copy")
     git("branch", "--set-upstream-to=remote-copy")
     assert paths() == [str(home / ".cache")]
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+    git("-c", "user.name=test", "-c", "user.email=test@example.org",
+        "commit", "--allow-empty", "-m", "synced")
+    git("branch", "-f", "remote-copy", "HEAD")
+    assert "git state changed" in tidy.settle()[0]["result"]
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
     (repo / "untracked").touch()
-    assert paths() == []
+    assert "git state changed" in tidy.settle()[0]["result"]
+    assert paths() == [str(home / ".cache")]
     git("add", "untracked")
     git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-m", "local")
-    assert paths() == []
+    assert paths() == [str(home / ".cache")]
+
+
+def test_only_here_git_requires_stale_size_and_newest_mtime(home, monkeypatch):
+    active = folder(home / "Wildhaven", 5 * tidy.GB)
+    small = folder(home / "tiny", 50_000_000)
+    repo = folder(home / "onemachine-render", 11_600_000_000)
+    for path in (active, small, repo):
+        (path / ".git").mkdir()
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 16 * tidy.DAY)
+    os.utime(active / "data", (now + 9 * tidy.DAY,) * 2)
+    report = tidy.scan()
+    skipped = {s["path"]: s["reason"] for s in report["skipped"]}
+    assert skipped[str(active)] == "active git work"
+    assert skipped[str(small)] == "too small"
+    item, = report["candidates"]
+    assert item["kind"] == "only-here-git" and item["action"] == "back up first"
+    card, = tidy.suggest()
+    assert card["title"] == "Free 11.6 GB: ~/onemachine-render (untouched 16 days)"
+    assert card["opts"][0]["label"] == "Back up first"
+    assert "has git work that exists only here" in card["ctx"]
+    needs.answer(card["id"], 1, "cli")
+    assert tidy.settle()[0]["result"] == "needs fleet-vault backup"
+    assert repo.exists()
+
+
+def test_explicit_kinds_own_nested_git_and_grouped_children(home):
+    for name in (".cache/uv", ".ollama/models", ".copilot/session-state"):
+        (folder(home / name) / ".git").mkdir()
+    tidy._save("rules", {"cache": [".cache/uv", ".cache", ".copilot/session-state"]})
+    items = tidy.scan()["candidates"]
+    assert {i["path"]: i["kind"] for i in items} == {
+        str(home / ".cache"): "cache", str(home / ".ollama/models"): "refetchable",
+        str(home / ".copilot/session-state"): "ai-exhaust"}
+    group = next(i for i in items if i["kind"] == "cache")
+    assert [c["path"] for c in group["children"]] == [str(home / ".cache/uv")]
+
+
+@pytest.mark.parametrize("custom_packs", [False, True])
+def test_cold_storage_work_areas_are_never_candidates(home, monkeypatch, custom_packs):
+    names = [".lungs-staging", ".lungs-other", ".lungs-packs", ".exhaust-keys-repo",
+             "Wildhaven/lungs-dev", "Wildhaven/exhaust-tools", "state"]
+    if custom_packs:
+        names.append("archive/packs")
+        monkeypatch.setenv("LUNGS_PACKS", str(home / "archive/packs"))
+    for name in names:
+        folder(home / name, 2 * tidy.GB, 16)
+    monkeypatch.setenv("OPENRAPPTER_HOME", str(home / "state"))
+    tidy._save("rules", {"cache": names})
+    report = tidy.scan()
+    assert not report["candidates"]
+    skipped = {s["path"]: s["reason"] for s in report["skipped"]}
+    for name in [*names, "Wildhaven"]:
+        assert skipped[str(home / name)] == "cold storage's own work area"
 
 
 def test_cache_and_partial_size(home, monkeypatch):
-    cache = folder(home / ".cache")
+    cache = folder(home / ".cache/app")
     assert tidy.scan()["candidates"][0]["bytes"] == 100
     (cache / "second").write_bytes(b"x" * 100)
     assert tidy.scan()["candidates"][0]["bytes"] == 100
     now = time.time()
     monkeypatch.setattr(time, "time", lambda: now + tidy.DAY / 4)
     assert tidy.scan()["candidates"][0]["bytes"] == 200
-    ticks = iter([0, 1, 4, 4])
-    monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
-    item = tidy._candidate(cache, "cache", tidy.DEFAULTS, set(), {})
+    tidy._save("rules", {"budget_seconds": 1e-12})
+    tidy._save("sizes", {})
+    item, = tidy.scan()["candidates"]
     assert item["bytes"] == 100 and "at least" in tidy._title(item)
+
+
+def test_partial_stale_and_full_recheck(home):
+    old = folder(home / "old", 2 * tidy.GB, 8)
+    tidy._save("rules", {"budget_seconds": 1e-12})
+    card, = tidy.suggest()
+    assert "at least 2 GB" in card["title"] and "sampled" in card["ctx"]
+    needs.answer(card["id"], 1, "cli")
+    (old / "recent").touch()
+    os.utime(old, (old.joinpath("data").stat().st_mtime,) * 2)
+    assert "too recent" in tidy.settle()[0]["result"]
+    assert old.exists()
+
+
+def test_missing_stale_target_is_reasked_when_restored(home):
+    old = folder(home / "old", 2 * tidy.GB, 8)
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+    moved = old.rename(home / "other")
+    assert "not found" in tidy.settle()[0]["result"]
+    moved.rename(old)
+    card, = tidy.suggest()
+    assert "Previous attempt: Skipped: not found" in card["ctx"]
+
+
+def test_sensitive_inside_cold_but_not_trash(home):
+    sessions = folder(home / ".copilot/session-state")
+    cache = folder(home / ".cache/app")
+    for path in (sessions, cache):
+        (path / "credentials.json").touch()
+    folder(home / "secret-project", 2 * tidy.GB, 12)
+    card, = tidy.suggest()
+    assert ".copilot/session-state" in card["title"]
+    assert "contains files named like credentials; the packer refuses real secrets" in card["ctx"]
+    skipped = {s["path"]: s["reason"] for s in tidy.scan()["skipped"]}
+    assert skipped[str(cache)] == skipped[str(home / "secret-project")] == "sensitive name"
+
+
+@pytest.mark.parametrize("name", ["Library/Caches", ".cache"])
+def test_cache_group_acts_only_on_approved_safe_children(home, tmp_path, name):
+    root = home / name
+    active = folder(root / "active", tidy.GB)
+    idle = folder(root / "idle", 900_000_000)
+    (tmp_path / "lsof.files").write_text(f"n{active}/data\n")
+    card, = tidy.suggest()
+    assert card["title"] == f"Free 1.9 GB: ~/{name} (app caches, rebuilt on demand)"
+    new = folder(root / "new")
+    needs.answer(card["id"], 1, "cli")
+    result = tidy.settle()[0]["result"]
+    assert "open files" in result and "Moved" in result
+    assert active.exists() and new.exists() and not idle.exists()
+    retry, = tidy.suggest()
+    assert "Previous attempt" in retry["ctx"]
+
+
+def test_trash_unbounded_sensitive_and_missing_recheck(home):
+    tidy._save("rules", {"budget_seconds": 1e-12})
+    cache = folder(home / ".cache/app")
+    missing = folder(home / ".cache/missing")
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+    folder(cache / "deep/inside/secret")
+    missing.rename(home / "moved")
+    result = tidy.settle()[0]["result"]
+    assert "sensitive name" in result and "not found" in result
+    assert cache.exists()
 
 
 def test_nested_activity_and_failed_open_file_check(home, tmp_path):
@@ -139,6 +265,7 @@ def test_keep_and_week(home, monkeypatch):
     needs.answer(second["id"], 3, "cli")
     assert tidy.suggest() == []
     assert len(tidy.settle()) == 2 and not paths()
+    assert {"kept", "snoozed"} <= {s["reason"] for s in tidy.scan()["skipped"]}
     now = time.time()
     monkeypatch.setattr(time, "time", lambda: now + 8 * tidy.DAY)
     assert paths() == [str(model)]
@@ -159,8 +286,8 @@ def test_trash_requires_yes_and_fresh_checks(home, tmp_path):
     assert "Skipped" in tidy.settle()[0]["result"]
     needs.answer(tidy.suggest()[0]["id"], 1, "cli")
     assert tidy.settle()[0]["action"] == "trash"
-    assert not cache.exists() and tidy.settle() == []
-    assert len(list((home / ".Trash").glob("*/data"))) == 1
+    assert cache.exists() and not (cache / "data").exists() and tidy.settle() == []
+    assert len(list((home / ".Trash").glob("data-*"))) == 1
     lines = (tmp_path / "state/tidy/receipts.jsonl").read_text().splitlines()
     assert len(lines) == 3 and json.loads(lines[-1])["path"] == str(cache)
 
@@ -168,6 +295,7 @@ def test_trash_requires_yes_and_fresh_checks(home, tmp_path):
 @pytest.mark.parametrize("name,tool", tidy.TOOLS.items())
 def test_lungs_missing_retry_and_sequence(home, tmp_path, name, tool):
     folder(home / name)
+    (tmp_path / "lsof.files").write_text(f"n{home}/{name}/data\n")
     needs.answer(tidy.suggest()[0]["id"], 1, "cli")
     assert "Missing lungs" in tidy.settle()[0]["result"]
     lungs = tmp_path / "lungs"
@@ -220,13 +348,37 @@ def test_watch_cadence_and_lock(home, monkeypatch):
     assert events == ["settle", "scan", "settle", "settle", "scan", "settle", "scan"]
 
 
-def test_cli_agent_and_launchd_dry_run(home, monkeypatch, capsys):
+def test_cli_agent_and_launchd_dry_run(home, tmp_path, monkeypatch, capsys):
     from openrappter import cli
 
     folder(home / ".cache")
+    folder(home / ".rapp/hub", 20)
+    folder(home / "Documents")
+    folder(home / "little")
+    folder(home / "recent", 2 * tidy.GB)
+    active = folder(home / "active", 2 * tidy.GB, 12)
+    (tmp_path / "lsof.files").write_text(f"n{active}/data\n")
     monkeypatch.setattr(sys, "argv", ["openrappter", "tidy", "scan", "--json"])
     cli.main()
-    assert json.loads(capsys.readouterr().out)["candidates"][0]["kind"] == "cache"
+    report = json.loads(capsys.readouterr().out)
+    assert [i["kind"] for i in report["candidates"]] == ["cache", "refetchable"]
+    assert {"personal folder", "too small", "too recent", "open files", "not found"} <= {
+        s["reason"] for s in report["skipped"]}
+    for i in range(16):
+        folder(home / f"old-{i}", (i + 2) * tidy.GB, 16)
+    monkeypatch.setattr(sys, "argv", ["openrappter", "tidy", "scan"])
+    cli.main()
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 17
+    assert lines[1] == "Free 17 GB: ~/old-15 (untouched 16 days)  [cold-store]"
+    assert lines[-2] == "Free 3 GB: ~/old-1 (untouched 16 days)  [cold-store]"
+    assert lines[-1] == f"Skipped: {len(report['skipped'])} folders (use --all to list)"
+    monkeypatch.setattr(sys, "argv", ["openrappter", "tidy", "scan", "--all"])
+    cli.main()
+    candidates, skipped = capsys.readouterr().out.split("Skipped:")
+    assert candidates.count("Free ") == 15
+    for skip in report["skipped"]:
+        assert f"{skip['path']} - {skip['reason']}" in skipped
     agent = TidyAgent()
     assert json.loads(agent.perform(query="what's filling my disk?"))["result"]["candidates"]
     assert json.loads(agent.perform(action="settle"))["status"] == "error"
@@ -237,3 +389,17 @@ def test_cli_agent_and_launchd_dry_run(home, monkeypatch, capsys):
     assert plist["RunAtLoad"] and plist["KeepAlive"] and "/usr/sbin" in plist["EnvironmentVariables"]["PATH"]
     assert plist["StandardOutPath"] == plist["StandardErrorPath"] == str(tidy._log())
     assert "com.openrappter.tidy.plist" in command and not (home / "Library").exists()
+
+
+def test_git_bookkeeping_does_not_make_an_untouched_repo_look_active(tmp_path, monkeypatch):
+    """A background fetch touching .git/FETCH_HEAD must not hide a stale folder."""
+    import os, time
+    from openrappter import tidy
+    root = tmp_path / "home"; repo = root / "old-render" / "proj"
+    (repo / ".git").mkdir(parents=True)
+    big = repo / "out.bin"; big.write_bytes(b"x" * 2048)
+    old = time.time() - 60 * 86400
+    os.utime(big, (old, old))
+    (repo / ".git" / "FETCH_HEAD").write_text("fresh")  # touched just now
+    info = tidy._measure(root / "old-render", None, {})
+    assert (time.time() - info["newest"]) / 86400 > 59

@@ -27,14 +27,27 @@ export function saveForLater(question: Question) {
   return offlineReply;
 }
 
-export async function chatReply(assistant: Pick<Assistant, 'getResponse'>, question: Question, onDelta?: (delta: string) => void) {
+type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming'>>;
+
+async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void) {
   try {
-    const content = (await assistant.getResponse(question.text, onDelta, undefined, question.sessionId)).content;
+    const { content } = onDelta && assistant.getResponseStreaming
+      ? await assistant.getResponseStreaming(question.text, onDelta, question.sessionId)
+      : await assistant.getResponse(question.text, onDelta, undefined, question.sessionId);
+    if (!content?.trim() || content === offlineReply) throw new Error('Empty model response');
     markModel(true);
     return content;
   } catch (error) {
+    if (modelUnavailable(error)) markModel(false);
+    throw error;
+  }
+}
+
+export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void) {
+  try {
+    return await answer(assistant, question, onDelta);
+  } catch (error) {
     if (!modelUnavailable(error)) throw error;
-    markModel(false);
     return saveForLater(question);
   }
 }
@@ -59,25 +72,24 @@ let draining = false;
 export async function drainLater(
   assistant: Pick<Assistant, 'isAvailable' | 'getResponse'>,
   channels: Pick<ChannelRegistry, 'getStatusList' | 'sendMessage'>,
-  server: Pick<GatewayServer, 'getConnections' | 'deliverChat'>,
+  server: Pick<GatewayServer, 'getConnections' | 'deliverChat'> & Partial<Pick<GatewayServer, 'hasChatSession'>>,
 ) {
   const path = file();
   if (draining || !existsSync(path)) return;
   draining = true;
   try {
     const queue = entries(path);
-    if (!queue.length || !await assistant.isAvailable()) return;
+    let available: boolean | undefined;
     for (const entry of queue) {
-      const { channel, conversationId, sessionId, text, id } = entry;
+      const { channel, conversationId, sessionId, id } = entry;
       const connected = () => channel === 'webchat'
-        ? server.getConnections().some(conn => conn.authenticated)
+        ? server.hasChatSession?.(sessionId) || server.getConnections().some(conn => conn.authenticated)
         : channels.getStatusList().some(ch => (ch.type === channel || ch.id === channel) && ch.connected);
-      if (!connected()) continue;
       try {
         if (!entry.answer) {
-          const result = await assistant.getResponse(text, undefined, undefined, sessionId);
-          if (!result.content) throw new Error('Empty model response');
-          entry.answer = result.content;
+          available ??= await assistant.isAvailable();
+          if (!available || !connected()) continue;
+          entry.answer = await answer(assistant, entry);
           update(path, id, entry.answer);
         }
         if (!connected()) continue;

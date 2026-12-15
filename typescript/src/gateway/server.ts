@@ -77,6 +77,15 @@ function safeCompare(a: string, b: string): boolean {
 
 type StreamCallback = (response: StreamingResponse) => void;
 
+class InvalidParams extends Error {}
+
+function rpcError(error: unknown) {
+  return {
+    code: error instanceof InvalidParams ? RPC_ERROR.INVALID_PARAMS : RPC_ERROR.INTERNAL_ERROR,
+    message: error instanceof Error ? error.message : String(error),
+  };
+}
+
 /** Parsed incoming frame — either new protocol or legacy JSON-RPC */
 interface ParsedFrame {
   type: 'req';
@@ -168,14 +177,21 @@ export class GatewayServer {
           }
         }
       }
-    } catch { /* ignore corrupt file */ }
+    } catch (error) {
+      console.error('Could not load chat sessions:', error);
+    }
   }
 
   private saveSessions() {
+    const destination = this.sessionsPath;
+    const tmp = `${destination}.${randomUUID()}.tmp`;
     try {
-      const data = Array.from(this.sessionStore.values());
-      fs.writeFileSync(this.sessionsPath, JSON.stringify(data, null, 2));
-    } catch { /* ignore write errors */ }
+      fs.writeFileSync(tmp, JSON.stringify(Array.from(this.sessionStore.values())), { mode: 0o600 });
+      fs.renameSync(tmp, destination);
+    } catch (error) {
+      fs.rmSync(tmp, { force: true });
+      throw error;
+    }
   }
 
   private loadConfig(): string {
@@ -435,7 +451,8 @@ export class GatewayServer {
       res.setHeader('Content-Type', 'application/json');
       const authenticated = this.authenticateHttp(req);
       let body = '';
-      req.on('data', (chunk: Buffer) => { body += chunk.toString(); });
+      req.setEncoding('utf8');
+      req.on('data', (chunk: string) => { body += chunk; });
       req.on('end', async () => {
         try {
           const parsed = JSON.parse(body);
@@ -460,7 +477,7 @@ export class GatewayServer {
               } catch (error) {
                 res.end(JSON.stringify({
                   jsonrpc: '2.0', id: parsed.id,
-                  error: { code: RPC_ERROR.INTERNAL_ERROR, message: (error as Error).message },
+                  error: rpcError(error),
                 }));
               }
             } else {
@@ -699,7 +716,7 @@ export class GatewayServer {
       const result = await method.handler(frame.params ?? {}, info);
       this.sendFrame(ws, { type: 'res', id: frame.id, ok: true, payload: result });
     } catch (error) {
-      this.sendFrame(ws, { type: 'res', id: frame.id, ok: false, error: { code: RPC_ERROR.INTERNAL_ERROR, message: (error as Error).message } });
+      this.sendFrame(ws, { type: 'res', id: frame.id, ok: false, error: rpcError(error) });
     }
   }
 
@@ -845,32 +862,38 @@ export class GatewayServer {
     // chat.send — primary chat entry point (openclaw-compatible)
     this.registerMethod(
       'chat.send',
-      async (params: { sessionKey?: string; message?: string; idempotencyKey?: string }, conn) => {
-        const message = params.message?.trim();
-        if (!message) throw new Error('message required');
+      async (params: { sessionKey?: string; sessionId?: string; message?: string; stream?: boolean; idempotencyKey?: string }) => {
+        if (typeof params.message !== 'string' || !params.message.trim()) {
+          throw new InvalidParams('message required: expected a non-empty string');
+        }
+        const key = params.sessionKey ?? params.sessionId;
+        if (key !== undefined && (typeof key !== 'string' || !key.trim())) {
+          throw new InvalidParams('sessionKey must be a non-empty string');
+        }
+        if (params.stream !== undefined && typeof params.stream !== 'boolean') {
+          throw new InvalidParams('stream must be a boolean');
+        }
+        const message = params.message.trim();
         if (!this.agentHandler) throw new Error('Agent handler not configured');
 
-        const sessionKey = params.sessionKey || `session_${randomUUID().slice(0, 8)}`;
+        const sessionKey = key ?? `session_${randomUUID().slice(0, 8)}`;
         const runId = `run_${randomUUID().slice(0, 8)}`;
 
         // Store user message in session
-        const session = this.getOrCreateSession(sessionKey);
         const userMsg: ChatMessage = {
           id: `msg_${randomUUID().slice(0, 8)}`,
           role: 'user',
           content: message,
           timestamp: new Date().toISOString(),
         };
-        session.messages.push(userMsg);
-        session.updatedAt = new Date().toISOString();
-        this.saveSessions();
+        this.appendMessage(sessionKey, userMsg);
 
         // Respond immediately with acceptance
         const accepted = { runId, sessionKey, status: 'accepted' as const, acceptedAt: Date.now() };
 
         // Execute agent asynchronously — defer to ensure response is sent first
         setTimeout(() => {
-          void this.executeAgentWithEvents(sessionKey, runId, message, conn.id);
+          void this.executeAgentWithEvents(sessionKey, runId, message, params.stream);
         }, 0);
 
         return accepted;
@@ -917,9 +940,16 @@ export class GatewayServer {
     });
 
     this.registerMethod('chat.delete', async (params: { sessionId: string }) => {
-      const result = { deleted: this.sessionStore.delete(params.sessionId) };
-      this.saveSessions();
-      return result;
+      const session = this.sessionStore.get(params.sessionId);
+      if (!session) return { deleted: false };
+      this.sessionStore.delete(params.sessionId);
+      try {
+        this.saveSessions();
+      } catch (error) {
+        this.sessionStore.set(params.sessionId, session);
+        throw error;
+      }
+      return { deleted: true };
     }, { requiresAuth: true });
 
     // Channel methods
@@ -1098,43 +1128,76 @@ export class GatewayServer {
 
   // ── Agent Execution with Chat Events ─────────────────────────────────
 
-  private async executeAgentWithEvents(sessionKey: string, runId: string, message: string, _connId: string): Promise<void> {
+  private async executeAgentWithEvents(sessionKey: string, runId: string, message: string, stream?: boolean): Promise<void> {
     if (!this.agentHandler) return;
 
+    let pending = '';
+    let finished = false;
+    let timer: NodeJS.Timeout | undefined;
+    const flush = () => {
+      timer = undefined;
+      if (!pending) return;
+      this.broadcastEvent(GatewayEvents.CHAT, {
+        runId, sessionKey, state: 'delta',
+        message: { role: 'assistant', content: [{ type: 'text', text: pending }], timestamp: Date.now() },
+      });
+      pending = '';
+    };
+    let tail = '';
+    const onStream: StreamCallback = ({ chunk }) => {
+      if (finished || !chunk) return;
+      const text = tail + chunk;
+      const delimiter = text.indexOf(VOICE_DELIMITER);
+      if (delimiter >= 0) {
+        finished = true;
+        pending += text.slice(0, delimiter);
+      } else {
+        // Hold back a possible voice delimiter split across chunks.
+        let n = VOICE_DELIMITER.length - 1;
+        while (n && !text.endsWith(VOICE_DELIMITER.slice(0, n))) n--;
+        tail = text.slice(text.length - n);
+        pending += text.slice(0, text.length - n);
+      }
+      // Instant replies need only a final frame unless streaming was explicitly requested.
+      if (stream) flush();
+      else timer ??= setTimeout(flush, 25);
+    };
     try {
       const result = await this.agentHandler(
         { message, sessionId: sessionKey },
+        stream === false ? undefined : onStream,
       );
 
-      this.deliverChat(sessionKey, runId, result.content || '');
+      if (this.hasChatSession(sessionKey)) this.deliverChat(sessionKey, runId, result.content || '');
     } catch (error) {
       this.broadcastEvent(GatewayEvents.CHAT, {
         runId, sessionKey,
         state: 'error',
         errorMessage: (error as Error).message,
       });
+    } finally {
+      finished = true;
+      clearTimeout(timer);
     }
+  }
+
+  hasChatSession(sessionKey: string): boolean {
+    return this.sessionStore.has(sessionKey);
   }
 
   deliverChat(sessionKey: string, runId: string, raw: string): void {
     const { text: finalText, voiceText } = parseVoiceDelimiter(raw);
+    const id = `msg_${runId}`;
+    if (this.sessionStore.get(sessionKey)?.messages.some(message => message.id === id)) return;
+    this.appendMessage(sessionKey, {
+      id, role: 'assistant', content: finalText, timestamp: new Date().toISOString(),
+    });
     this.broadcastEvent(GatewayEvents.CHAT, {
       runId, sessionKey,
       state: 'final',
       message: finalText ? { role: 'assistant', content: [{ type: 'text', text: finalText }], timestamp: Date.now() } : undefined,
       voiceText: voiceText || undefined,
     });
-    const session = this.sessionStore.get(sessionKey);
-    if (session) {
-      session.messages.push({
-        id: `msg_${randomUUID().slice(0, 8)}`,
-        role: 'assistant',
-        content: finalText,
-        timestamp: new Date().toISOString(),
-      });
-      session.updatedAt = new Date().toISOString();
-      this.saveSessions();
-    }
   }
 
   /** Map channel config keys to env var names */
@@ -1194,19 +1257,40 @@ export class GatewayServer {
     await fs.promises.writeFile(envFile, lines.join('\n'));
   }
 
+  private appendMessage(sessionId: string, message: ChatMessage) {
+    const previous = this.sessionStore.get(sessionId);
+    const session = previous ?? this.newSession(sessionId);
+    this.storeSession({ ...session, messages: [...session.messages, message], updatedAt: message.timestamp });
+  }
+
+  private storeSession(session: ChatSession) {
+    const previous = this.sessionStore.get(session.id);
+    this.sessionStore.set(session.id, session);
+    try {
+      this.saveSessions();
+    } catch (error) {
+      if (previous) this.sessionStore.set(session.id, previous);
+      else this.sessionStore.delete(session.id);
+      throw error;
+    }
+  }
+
+  private newSession(sessionId: string, agentId?: string): ChatSession {
+    return {
+      id: sessionId,
+      agentId: agentId ?? 'default',
+      messages: [],
+      metadata: {},
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
   private getOrCreateSession(sessionId: string, agentId?: string): ChatSession {
     let session = this.sessionStore.get(sessionId);
     if (!session) {
-      session = {
-        id: sessionId,
-        agentId: agentId ?? 'default',
-        messages: [],
-        metadata: {},
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      this.sessionStore.set(sessionId, session);
-      this.saveSessions();
+      session = this.newSession(sessionId, agentId);
+      this.storeSession(session);
     }
     return session;
   }

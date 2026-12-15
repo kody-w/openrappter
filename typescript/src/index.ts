@@ -492,16 +492,18 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     };
   });
 
+  const drain = () => drainLater(assistant, channelRegistry, server).catch(error => {
+    console.error('Could not drain deferred questions:', error);
+  });
+
   // Wire auth profile token updates → live provider refresh (no restart needed)
   server.setAuthTokenCallback((token) => {
     assistant.setGithubToken(token);
     log(`${EMOJI} Copilot token updated from profile store`);
+    void drain();
   });
 
   await server.start();
-  const drain = () => drainLater(assistant, channelRegistry, server).catch(error => {
-    console.error('Could not drain deferred questions:', error);
-  });
   void drain();
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();

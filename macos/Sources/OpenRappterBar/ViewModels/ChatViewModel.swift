@@ -10,6 +10,7 @@ public final class ChatViewModel {
     public var messages: [ChatMessage] = []
     public var streamingText: String = ""
     public var chatState: ChatState = .idle
+    public private(set) var modelAvailable: Bool?
     public var chatInput: String = ""
     public var currentSessionKey: String?
 
@@ -55,6 +56,12 @@ public final class ChatViewModel {
 
     public func clearConfiguration() {
         rpcClient = nil
+        resetRun()
+    }
+
+    func resetRun() {
+        streamingText = ""
+        chatState = .idle
     }
 
     var isRpcClientConfigured: Bool {
@@ -85,6 +92,8 @@ public final class ChatViewModel {
 
             do {
                 let accepted = try await rpc.sendChat(message: text, sessionKey: currentSessionKey)
+                // Acceptance starts the agent; a fast final may already have ended it.
+                if case .sending = chatState { chatState = .streaming }
                 currentSessionKey = accepted.sessionKey
 
                 // Update the user message with correct sessionKey if it changed
@@ -104,8 +113,8 @@ public final class ChatViewModel {
 
                 // Ensure session exists
                 await sessionStore?.ensureSession(sessionKey: accepted.sessionKey)
-                chatState = .streaming
             } catch {
+                noteModelError(error.localizedDescription)
                 chatState = .error(error.localizedDescription)
                 let errMsg = ChatMessage(
                     role: .error,
@@ -139,6 +148,7 @@ public final class ChatViewModel {
             chatState = .streaming
 
         case .final_:
+            modelAvailable = true
             let finalText = payload.messageText ?? streamingText
             if !finalText.isEmpty {
                 let msg = ChatMessage(
@@ -154,6 +164,7 @@ public final class ChatViewModel {
 
         case .error:
             let errorMsg = payload.errorMessage ?? "Unknown error"
+            noteModelError(errorMsg)
             streamingText = ""
 
             if isCopilotAuthError(errorMsg), let trigger = onAuthRequired {
@@ -204,6 +215,14 @@ public final class ChatViewModel {
         isAutoReauthing = false
         if succeeded {
             lastAuthCompletedAt = Date()
+        }
+    }
+
+    private func noteModelError(_ text: String) {
+        let lower = text.lowercased()
+        if lower.contains("copilot") || lower.contains("token") || lower.contains("auth")
+            || lower.contains("agent handler not configured") {
+            modelAvailable = false
         }
     }
 

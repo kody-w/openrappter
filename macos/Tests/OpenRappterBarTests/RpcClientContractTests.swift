@@ -70,6 +70,30 @@ private func withDeferredResponse<T: Sendable>(
 }
 
 func runRpcClientContractTests() async {
+    await suite("Approval cards") {
+        await test("lists card options and sends a one-based answer for the selected id") {
+            let (conn, mock, rpc) = try await makeConnectedClient()
+            let cards = try await withDeferredResponse(
+                mock: mock,
+                response: try makeOkResponse(id: "rpc-2", payload: [
+                    "needs": [["id": "abc", "title": "Continue?", "opts": [["label": "Yes"], ["label": "No"]]]],
+                ])
+            ) { try await rpc.listNeeds() }
+            try expectEqual(try await lastSentJSON(mock)?["method"] as? String, "needs.list")
+            try expectEqual(cards.first?.opts.map(\.label), ["Yes", "No"])
+
+            try await withDeferredResponse(
+                mock: mock, response: try makeOkResponse(id: "rpc-3", payload: ["choice": 2]), sentCount: 3
+            ) { try await rpc.answerNeed(id: "abc", choice: 2) }
+            let request = try await lastSentJSON(mock)
+            try expectEqual(request?["method"] as? String, "needs.answer")
+            let params = request?["params"] as? [String: Any]
+            try expectEqual(params?["id"] as? String, "abc")
+            try expectEqual(params?["choice"] as? Int, 2)
+            await conn.disconnect()
+        }
+    }
+
     await suite("RpcClient Channel Contract") {
         await test("listChannels maps canonical status DTOs into UI channels") {
             let (conn, mock, rpc) = try await makeConnectedClient()

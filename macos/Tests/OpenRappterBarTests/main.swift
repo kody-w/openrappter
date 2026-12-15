@@ -4,6 +4,7 @@ print("OpenRappter — Test Suite")
 print("========================================\n")
 
 await runTestHarnessTests()
+runDinoStatusIconTests()
 try runAppConstantsTests()
 try runRpcTypesTests()
 try await runGatewayConnectionTests()

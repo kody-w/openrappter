@@ -141,9 +141,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if event.type == .rightMouseUp {
             showContextMenu()
         } else {
-            // Poke the dino! Then open the panel
             dino.poke()
-            windowManager.togglePanel(relativeTo: statusItem.button)
+            if restingMood == .needsYou {
+                showContextMenu()
+            } else {
+                windowManager.togglePanel(relativeTo: statusItem.button)
+            }
         }
     }
 
@@ -158,6 +161,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.isEnabled = false
         menu.addItem(statusItem)
         menu.addItem(NSMenuItem.separator())
+
+        for card in viewModel.openNeeds {
+            menu.addItem(withTitle: card.title, action: nil, keyEquivalent: "")
+            for (index, option) in card.opts.enumerated() {
+                let item = menu.addItem(withTitle: "\(index + 1). \(option.label)",
+                                        action: #selector(menuAnswerNeed(_:)), keyEquivalent: "")
+                item.representedObject = card.id
+                item.tag = index + 1
+            }
+            menu.addItem(.separator())
+        }
 
         // Connection
         if viewModel.connectionState == .disconnected {
@@ -206,6 +220,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Menu Actions
+
+    @objc private func menuAnswerNeed(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        viewModel.answerNeed(id: id, choice: sender.tag)
+    }
 
     @objc private func menuConnect() {
         viewModel.connectToGateway(
@@ -303,23 +322,33 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - ViewModel Observation
 
-    /// Observes the AppViewModel's state changes and updates the status item icon.
+    private var restingMood: DinoStatusIcon.Mood {
+        let chat = viewModel.chatViewModel
+        let auth = settingsViewModel.accountViewModel.authService.authState
+        let busy: Bool
+        let waiting: Bool
+        switch chat.chatState {
+        case .sending: (busy, waiting) = (false, true)
+        case .streaming: (busy, waiting) = (true, false)
+        case .idle, .error: (busy, waiting) = (false, false)
+        }
+        return DinoStatusIcon.restingMood(
+            connected: viewModel.connectionState == .connected,
+            openCards: viewModel.openNeeds.count,
+            modelAvailable: chat.modelAvailable ?? (auth != .unauthenticated),
+            streaming: busy && !chat.streamingText.isEmpty, busy: busy, waiting: waiting
+        )
+    }
+
     private func observeViewModel() {
-        withObservationTracking {
-            _ = viewModel.connectionState
-            _ = viewModel.processState
-            _ = viewModel.menuBarUptime
+        let mood = withObservationTracking {
+            restingMood
         } onChange: { [weak self] in
             Task { @MainActor in
-                self?.updateStatusItem()
                 self?.observeViewModel()
             }
         }
-    }
-
-    private func updateStatusItem() {
-        // Update dino mood based on connection state
-        dino.setConnectionState(connected: viewModel.connectionState == .connected)
+        dino.setRestingMood(mood)
     }
 
     // MARK: - Login Item (auto-start on boot)

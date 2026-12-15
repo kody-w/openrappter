@@ -76,6 +76,8 @@ public final class AppViewModel {
     public let channelsViewModel = ChannelsViewModel()
     public let cronViewModel = CronViewModel()
     public let approvalViewModel = ApprovalViewModel()
+    public private(set) var openNeeds: [NeedCard] = []
+    private var needsTask: Task<Void, Never>?
 
     // Fleet live data
     public let fleetViewModel = FleetViewModel()
@@ -291,6 +293,12 @@ public final class AppViewModel {
                       generation == self.connectGeneration,
                       self.connection === conn else { return }
                 self.connectionState = state
+                if state == .connected {
+                    self.refreshNeeds()
+                } else {
+                    self.clearNeeds()
+                    self.chatViewModel.resetRun()
+                }
             }
         }
         guard isCurrentConnection(conn, generation: generation) else {
@@ -341,6 +349,7 @@ public final class AppViewModel {
             return
         }
 
+        refreshNeeds()
         await fetchStatus(rpcClient: rpc, connection: conn, generation: generation)
         guard isCurrentConnection(conn, generation: generation) else {
             await abandonConnection(conn)
@@ -601,6 +610,7 @@ public final class AppViewModel {
     private func clearRpcClientReferences() {
         let hadClient = rpcClient != nil || childViewModelsHaveRpcClient
         rpcClient = nil
+        clearNeeds()
         chatViewModel.clearConfiguration()
         sessionsViewModel.clearConfiguration()
         channelsViewModel.clearConfiguration()
@@ -634,10 +644,48 @@ public final class AppViewModel {
             approvalViewModel.isRpcClientConfigured
     }
 
+    // MARK: - Approval cards
+
+    private func clearNeeds() {
+        needsTask?.cancel()
+        openNeeds = []
+    }
+
+    private func refreshNeeds() {
+        guard connectionState == .connected, let rpc = rpcClient else { return }
+        needsTask?.cancel()
+        needsTask = Task { [weak self] in
+            do {
+                let cards = try await rpc.listNeeds()
+                guard !Task.isCancelled else { return }
+                self?.openNeeds = cards
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.addActivity(type: .error, text: "Loading cards failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    public func answerNeed(id: String, choice: Int) {
+        guard let rpc = rpcClient, let conn = connection,
+              openNeeds.contains(where: { $0.id == id }) else { return }
+        Task {
+            do {
+                try await rpc.answerNeed(id: id, choice: choice)
+            } catch {
+                guard connection === conn else { return }
+                addActivity(type: .error, text: "Answer failed: \(error.localizedDescription)")
+            }
+            if connection === conn { refreshNeeds() }
+        }
+    }
+
     // MARK: - Event Handling
 
     func handleEvent(event: String, payload: Any) {
         switch event {
+        case "needs.changed":
+            refreshNeeds()
         case "chat":
             guard let chatPayload = ChatEventPayload.parse(from: payload) else { return }
             chatViewModel.handleChatEvent(chatPayload)

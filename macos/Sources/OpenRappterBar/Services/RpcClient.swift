@@ -69,6 +69,16 @@ private struct GatewayChannelDTO: Decodable {
 
 // MARK: - RPC Client
 
+public struct NeedCard: Decodable, Sendable {
+    public struct Option: Decodable, Sendable {
+        public let label: String
+    }
+
+    public let id: String
+    public let title: String
+    public let opts: [Option]
+}
+
 /// Typed RPC method wrapper around GatewayConnection.
 /// No longer needs actor isolation — the connection actor handles thread safety.
 public struct RpcClient: RpcClientProtocol, Sendable {
@@ -423,6 +433,24 @@ public struct RpcClient: RpcClientProtocol, Sendable {
                 duration = endDate.timeIntervalSince(timestamp)
             }
             return CronExecutionLog(id: id, jobId: jobId, timestamp: timestamp, result: result, output: output, duration: duration)
+        }
+    }
+
+    func listNeeds() async throws -> [NeedCard] {
+        struct Result: Decodable { let needs: [NeedCard] }
+        let response = try await connection.sendRequest(method: "needs.list")
+        let result: Result = try decodePayload(response)
+        return result.needs
+    }
+
+    func answerNeed(id: String, choice: Int) async throws {
+        let response = try await connection.sendRequest(method: "needs.answer", params: [
+            "id": AnyCodable(id), "choice": AnyCodable(choice),
+        ])
+        guard response.ok else {
+            throw GatewayConnectionError.serverError(
+                code: response.error?.code ?? -1, message: response.error?.message ?? "Could not answer card"
+            )
         }
     }
 

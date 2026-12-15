@@ -13,6 +13,7 @@ import { ensureHomeDir, loadEnv, saveEnv, loadConfig, saveConfig, HOME_DIR, CONF
 import { hasCopilotAvailable, autoAuthIfNeeded, saveGitHubToken } from './copilot-check.js';
 import { chat, displayResult } from './chat.js';
 import { VERSION } from './version.js';
+import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 
 const execAsync = promisify(exec);
 
@@ -853,27 +854,15 @@ program
         console.log(`${EMOJI} The menu bar app is macOS only.`);
         return;
       }
-      const appPath = '/Applications/OpenRappter Bar.app';
-      if (fs.existsSync(appPath)) {
-        await execAsync(`pgrep -x OpenRappterBar || open "${appPath}"`).catch(() => {});
-        console.log(`\n${EMOJI} OpenRappter hatched into your menu bar!\n`);
-        return;
-      }
-      console.log(`\n${EMOJI} Hatching into your menu bar...\n`);
       try {
-        const dmgUrl = 'https://github.com/kody-w/openrappter/releases/download/v1.8.0-bar/OpenRappter-Bar-1.8.0.dmg';
-        const tmpDmg = '/tmp/OpenRappter-Bar.dmg';
-        const mountPoint = '/tmp/openrappter-bar-mount';
-        await execAsync(`curl -sL "${dmgUrl}" -o "${tmpDmg}"`, { timeout: 60000 });
-        await execAsync(`hdiutil attach "${tmpDmg}" -mountpoint "${mountPoint}" -nobrowse -quiet`, { timeout: 15000 });
-        await execAsync(`cp -R "${mountPoint}/OpenRappter Bar.app" "/Applications/"`, { timeout: 15000 });
-        await execAsync(`hdiutil detach "${mountPoint}" -quiet`, { timeout: 10000 });
-        try { fs.unlinkSync(tmpDmg); } catch {}
-        await execAsync(`xattr -rd com.apple.quarantine "/Applications/OpenRappter Bar.app"`, { timeout: 5000 }).catch(() => {});
-        await execAsync(`open "/Applications/OpenRappter Bar.app"`, { timeout: 5000 });
+        if (!resolveAppPath()) {
+          console.log(`\n${EMOJI} Hatching into your menu bar...\n`);
+          await installBarApp();
+        }
+        if (!(await isBarRunning())) await execAsync(BAR_OPEN_COMMAND, { timeout: 5000 });
         console.log(`${EMOJI} OpenRappter hatched into your menu bar!`);
       } catch (err) {
-        console.error(`${EMOJI} Install failed: ${(err as Error).message}`);
+        console.error(`${EMOJI} Could not start OpenRappter: ${(err as Error).message}`);
         console.log(`${EMOJI} Download manually: https://github.com/kody-w/openrappter/releases/tag/v1.8.0-bar`);
       }
       return;
@@ -1333,8 +1322,7 @@ program
     // ── Hatch: Install & launch menubar app (macOS only) ─────────────────
     let menubarInstalled = false;
     if (process.platform === 'darwin') {
-      const appPath = '/Applications/OpenRappter Bar.app';
-      const hasApp = fs.existsSync(appPath);
+      const hasApp = resolveAppPath();
 
       if (!hasApp) {
         const installBar = await confirm({
@@ -1346,26 +1334,8 @@ program
           const s = spinner();
           s.start('Hatching into your menu bar…');
           try {
-            const dmgUrl = 'https://github.com/kody-w/openrappter/releases/download/v1.8.0-bar/OpenRappter-Bar-1.8.0.dmg';
-            const tmpDmg = '/tmp/OpenRappter-Bar.dmg';
-            const mountPoint = '/tmp/openrappter-bar-mount';
-
-            // Download DMG
-            await execAsync(`curl -sL "${dmgUrl}" -o "${tmpDmg}"`, { timeout: 60000 });
-
-            // Mount, copy, unmount
-            await execAsync(`hdiutil attach "${tmpDmg}" -mountpoint "${mountPoint}" -nobrowse -quiet`, { timeout: 15000 });
-            await execAsync(`cp -R "${mountPoint}/OpenRappter Bar.app" "/Applications/"`, { timeout: 15000 });
-            await execAsync(`hdiutil detach "${mountPoint}" -quiet`, { timeout: 10000 });
-
-            // Cleanup
-            try { fs.unlinkSync(tmpDmg); } catch {}
-
-            // Remove quarantine so Gatekeeper doesn't block it
-            await execAsync(`xattr -rd com.apple.quarantine "/Applications/OpenRappter Bar.app"`, { timeout: 5000 }).catch(() => {});
-
-            // Launch it
-            await execAsync(`open "/Applications/OpenRappter Bar.app"`, { timeout: 5000 });
+            await installBarApp();
+            await execAsync(BAR_OPEN_COMMAND, { timeout: 5000 });
 
             menubarInstalled = true;
             s.stop('OpenRappter hatched into your menu bar! 🦖');
@@ -1376,11 +1346,12 @@ program
           }
         }
       } else {
-        menubarInstalled = true;
-        // Make sure it's running
         try {
-          await execAsync('pgrep -x "OpenRappter Bar" || open "/Applications/OpenRappter Bar.app"', { timeout: 5000 });
-        } catch {}
+          if (!(await isBarRunning())) await execAsync(BAR_OPEN_COMMAND, { timeout: 5000 });
+          menubarInstalled = true;
+        } catch (err) {
+          log.warn(`Could not launch OpenRappter: ${(err as Error).message}`);
+        }
       }
     }
 
@@ -1392,7 +1363,7 @@ program
       `Daemon:     ${daemonStarted ? '✅ Running on port ' + daemonPort : '⬚  Not started'}`,
       `Cron Jobs:  ${daemonStarted ? '✅ Scheduled' : '⬚  Waiting for daemon'}`,
       `Auto-start: ${process.platform === 'darwin' ? '✅ Installed (launchd)' : '⬚  Manual'}`,
-      ...(menubarInstalled ? [`Menu Bar:   ✅ OpenRappter Bar running`] : []),
+      ...(menubarInstalled ? [`Menu Bar:   ✅ OpenRappter running`] : []),
       '',
       `Chat:       openrappter "hello"`,
       `Status:     openrappter --status`,
@@ -1500,7 +1471,7 @@ async function interactiveMode(): Promise<void> {
 // Bar command — launch macOS bar app or TUI bar
 program
   .command('bar')
-  .description('Launch the OpenRappter Bar (macOS menu bar app or TUI)')
+  .description('Launch OpenRappter (macOS menu bar app or TUI)')
   .option('--tui', 'Launch terminal-based bar instead of macOS app')
   .option('--build', 'Build the macOS app from source')
   .option('--no-gateway', "Don't auto-start the gateway daemon")
@@ -1511,7 +1482,6 @@ program
     for (const [key, val] of Object.entries(envVars)) {
       if (!process.env[key]) process.env[key] = val;
     }
-    const { launchBar } = await import('./cli/bar.js');
     await launchBar(options);
   });
 

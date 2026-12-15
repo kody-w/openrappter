@@ -1,6 +1,6 @@
 import Foundation
 
-print("OpenRappter Bar — Test Suite")
+print("OpenRappter — Test Suite")
 print("========================================\n")
 
 await runTestHarnessTests()

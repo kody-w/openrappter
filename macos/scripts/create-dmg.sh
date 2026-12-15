@@ -4,11 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 DIST_DIR="$PROJECT_DIR/dist"
-APP_NAME="OpenRappter Bar"
+APP_NAME="OpenRappter"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
-DMG_NAME="OpenRappterBar"
-VERSION="1.0.0"
-DMG_PATH="$DIST_DIR/$DMG_NAME-$VERSION.dmg"
+VERSION="${VERSION:-1.0.0}"
+DMG_PATH="$DIST_DIR/$APP_NAME-$VERSION.dmg"
 
 if [ ! -d "$APP_DIR" ]; then
     echo "Error: $APP_DIR not found. Run build-mac-app.sh first."

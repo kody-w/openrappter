@@ -10,10 +10,10 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 DIST_DIR="$PROJECT_DIR/dist"
-APP_NAME="OpenRappter Bar"
+APP_NAME="OpenRappter"
 BUNDLE_ID="com.openrappter.bar"
 
-echo "==> Building OpenRappter Bar v${VERSION} (universal binary)..."
+echo "==> Building OpenRappter v${VERSION} (universal binary)..."
 
 cd "$PROJECT_DIR"
 
@@ -91,7 +91,7 @@ elif [ "${REQUIRE_SIGNING:-0}" = "1" ]; then
 fi
 
 # Create DMG
-DMG_NAME="OpenRappter-Bar-${VERSION}.dmg"
+DMG_NAME="${APP_NAME}-${VERSION}.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 DMG_STAGING="$DIST_DIR/dmg-staging"
 
@@ -107,10 +107,10 @@ ln -s /Applications "$DMG_STAGING/Applications"
 # Include installation instructions that reflect the artifact's trust state.
 if [ -n "${CODESIGN_IDENTITY:-}" ]; then
     cat > "$DMG_STAGING/READ ME FIRST.txt" << 'README'
-OpenRappter Bar — macOS Menu Bar Companion
+OpenRappter — the 🦖 in your menu bar
 
 INSTALL:
-  1. Drag "OpenRappter Bar" to Applications
+  1. Drag "OpenRappter" to Applications
   2. Launch it normally from Applications
   3. The dinosaur icon appears in the menu bar
 
@@ -119,7 +119,7 @@ Gateway:  The app connects to the OpenRappter gateway at localhost:18790
 README
 else
     cat > "$DMG_STAGING/READ ME FIRST.txt" << 'README'
-OpenRappter Bar — Local Unsigned Build
+OpenRappter — Local Unsigned Build
 
 This image was built without a Developer ID identity and is intended only for
 local development. Public release images are signed and notarized by Apple.
@@ -129,7 +129,7 @@ fi
 # Create DMG via hdiutil
 echo "==> Creating DMG..."
 hdiutil create \
-    -volname "OpenRappter Bar" \
+    -volname "$APP_NAME" \
     -srcfolder "$DMG_STAGING" \
     -ov \
     -format UDZO \

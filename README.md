@@ -96,9 +96,9 @@ openrappter --exec Shell "ls -la"
 | **30-Day Onboarding** | Daily tip notifications that teach one feature per day with a command to try |
 | **Dino Tamagotchi** | Animated 🦖 menu bar icon that looks around, reacts to pokes, and reflects system state |
 
-## macOS Menu Bar Companion
+## OpenRappter for macOS
 
-A native Swift menu bar app with an animated 🦖 tamagotchi icon.
+OpenRappter lives in your menu bar as an animated 🦖 by default.
 
 **Two ways to get started — same result:**
 
@@ -130,13 +130,13 @@ First-time users see a step-by-step setup wizard right in the menu bar panel —
 
 ```bash
 brew tap kody-w/tap
-brew install --cask openrappter-bar
+brew install --cask openrappter
 ```
 
 ### Install via DMG
 
 1. Download the latest DMG from [Releases](https://github.com/kody-w/openrappter/releases?q=bar)
-2. Open the DMG and drag **OpenRappter Bar** to Applications
+2. Open the DMG and drag **OpenRappter** to Applications
 3. **First launch:** Right-click the app → Open, then click "Open" in the Gatekeeper dialog
 4. The app appears in your menu bar and auto-connects to `localhost:18790`
 
@@ -193,7 +193,7 @@ node dist/index.js "ls"
 
 ### macOS Menu Bar App
 
-Download **OpenRappter Bar** from [Releases](https://github.com/kody-w/openrappter/releases) — it's a `.dmg` with a drag-to-Applications installer.
+Download **OpenRappter** from [Releases](https://github.com/kody-w/openrappter/releases) — it's a `.dmg` with a drag-to-Applications installer.
 
 > **First launch:** macOS may show "unidentified developer" since the app isn't notarized. To open it, **right-click the app → Open → Open**. You only need to do this once.
 
@@ -204,7 +204,7 @@ cd macos
 ./scripts/build-mac-app.sh
 ./scripts/codesign-mac-app.sh
 ./scripts/create-dmg.sh
-# DMG created at macos/dist/OpenRappterBar-1.0.0.dmg
+# DMG created at macos/dist/OpenRappter-1.0.0.dmg
 ```
 
 ## Built-in Agents
@@ -377,7 +377,7 @@ After setup, you receive one native notification per day at 9am teaching a new f
 - **Week 3:** Customization — LearnNew, soul templates, pipelines, self-healing, marketplace
 - **Week 4:** Advanced — Watchmaker evolution, data sloshing, channels, browser, skills
 
-Each notification is **clickable** — opens the OpenRappter Bar app (or web dashboard) so you can try the feature immediately.
+Each notification is **clickable** — opens the OpenRappter app (or web dashboard) so you can try the feature immediately.
 
 ```bash
 # Preview all tips

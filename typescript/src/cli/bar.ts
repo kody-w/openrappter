@@ -1,45 +1,85 @@
 /**
  * CLI command: `openrappter bar`
  *
- * Bootstraps the OpenRappter Bar (macOS menu bar app) from the command line.
+ * Launches OpenRappter for macOS from the command line.
  * Also supports `--tui` for a terminal-based bar experience.
  */
 
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { exec } from 'child_process';
+import { exec, execFile, spawnSync } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const EMOJI = '🦖';
 
-/** Resolve the macOS app path */
-function resolveAppPath(): string | null {
+export const BAR_OPEN_COMMAND = 'open -b com.openrappter.bar';
+
+/** An unrelated app also ships as OpenRappter.app. Never trust the filename alone. */
+export function resolveAppPath(): string | null {
   const candidates = [
-    path.resolve(__dirname, '../../../macos/dist/OpenRappter Bar.app'),
+    '/Applications/OpenRappter.app',
+    path.join(os.homedir(), 'Applications/OpenRappter.app'),
+    path.resolve(__dirname, '../../../macos/dist/OpenRappter.app'),
     '/Applications/OpenRappter Bar.app',
     path.join(os.homedir(), 'Applications/OpenRappter Bar.app'),
     process.env.OPENRAPPTER_BAR_PATH,
-  ].filter(Boolean) as string[];
+  ];
 
   for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
+    if (!p || !fs.existsSync(p)) continue;
+    const result = spawnSync('plutil', [
+      '-extract', 'CFBundleIdentifier', 'raw', path.join(p, 'Contents/Info.plist'),
+    ], { encoding: 'utf8', timeout: 5000 });
+    if (result.error) throw result.error;
+    if (result.status === 0 && result.stdout.trim() === 'com.openrappter.bar') return p;
   }
   return null;
 }
 
 /** Check if the bar app is already running */
-async function isBarRunning(): Promise<boolean> {
+export async function isBarRunning(): Promise<boolean> {
   try {
-    const { stdout } = await execAsync('pgrep -f "OpenRappter Bar" 2>/dev/null');
+    const { stdout } = await execAsync('pgrep -x OpenRappterBar');
     return stdout.trim().length > 0;
-  } catch {
-    return false;
+  } catch (err) {
+    if (err instanceof Error && 'code' in err && err.code === 1) return false;
+    throw err;
   }
+}
+
+export async function installBarApp(): Promise<void> {
+  const dmgUrl = 'https://github.com/kody-w/openrappter/releases/download/v1.8.0-bar/OpenRappter-Bar-1.8.0.dmg';
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'openrappter-'));
+  const dmg = path.join(temp, 'OpenRappter.dmg');
+  const mount = path.join(temp, 'mount');
+  try {
+    await execFileAsync('curl', ['-fsSL', dmgUrl, '-o', dmg], { timeout: 60000 });
+    await execFileAsync('hdiutil', ['attach', dmg, '-mountpoint', mount, '-nobrowse', '-quiet'], { timeout: 15000 });
+    try {
+      // Older releases use a different bundle filename. Don't merge into an unrelated app.
+      await execFileAsync('sh', ['-c', `
+        set -- "$1"/*.app
+        [ "$#" -eq 1 ] && [ -d "$1" ] || { echo "Expected one app in the DMG" >&2; exit 1; }
+        dest="/Applications/\${1##*/}"
+        if [ -e "$dest" ] || [ -L "$dest" ]; then echo "$dest already exists" >&2; exit 1; fi
+        cp -R "$1" /Applications/
+      `, 'install', mount], { timeout: 15000 });
+    } finally {
+      await execFileAsync('hdiutil', ['detach', mount, '-quiet'], { timeout: 10000 });
+    }
+  } finally {
+    fs.rmSync(dmg, { force: true });
+    fs.rmdirSync(temp);
+  }
+  const appPath = resolveAppPath();
+  if (!appPath) throw new Error('Installed app does not match com.openrappter.bar');
+  await execFileAsync('xattr', ['-rd', 'com.apple.quarantine', appPath], { timeout: 5000 });
 }
 
 /** Check if gateway is running on the default port */
@@ -84,14 +124,14 @@ export async function launchBar(options: BarOptions): Promise<void> {
 
 async function launchMacBar(port: number, autoStartGateway: boolean): Promise<void> {
   if (process.platform !== 'darwin') {
-    console.log(`${EMOJI} macOS Bar is only available on macOS. Use --tui for the terminal version.`);
+    console.log(`${EMOJI} The menu bar app requires macOS. Use --tui for the terminal version.`);
     console.log('  openrappter bar --tui');
     return;
   }
 
   const appPath = resolveAppPath();
   if (!appPath) {
-    console.log(`${EMOJI} OpenRappter Bar not found. Options:`);
+    console.log(`${EMOJI} OpenRappter not found. Options:`);
     console.log('  1. Build from source:  openrappter bar --build');
     console.log('  2. Use the TUI:        openrappter bar --tui');
     console.log('  3. Set custom path:    OPENRAPPTER_BAR_PATH=/path/to/app openrappter bar');
@@ -99,7 +139,7 @@ async function launchMacBar(port: number, autoStartGateway: boolean): Promise<vo
   }
 
   if (await isBarRunning()) {
-    console.log(`${EMOJI} OpenRappter Bar is already running.`);
+    console.log(`${EMOJI} OpenRappter is already running.`);
     return;
   }
 
@@ -121,10 +161,10 @@ async function launchMacBar(port: number, autoStartGateway: boolean): Promise<vo
     console.log(`${EMOJI} Gateway started.`);
   }
 
-  console.log(`${EMOJI} Launching OpenRappter Bar…`);
+  console.log(`${EMOJI} Launching OpenRappter…`);
   try {
-    await execAsync(`open "${appPath}"`);
-    console.log(`${EMOJI} OpenRappter Bar is running in your menu bar.`);
+    await execAsync(BAR_OPEN_COMMAND);
+    console.log(`${EMOJI} OpenRappter is running in your menu bar.`);
   } catch (err) {
     console.error(`${EMOJI} Failed to launch: ${(err as Error).message}`);
   }
@@ -142,7 +182,7 @@ async function buildMacApp(): Promise<void> {
     return;
   }
 
-  console.log(`${EMOJI} Building OpenRappter Bar…`);
+  console.log(`${EMOJI} Building OpenRappter…`);
   try {
     const { stdout, stderr } = await execAsync(`bash "${scriptPath}"`, {
       cwd: path.resolve(__dirname, '../../../macos'),

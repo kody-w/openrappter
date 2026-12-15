@@ -76,7 +76,7 @@ export const experimentalConfigSchema = z.object({
     useSqlite: z.boolean().default(true),
   }).default(iMessageTwinDefaults),
 
-  /** TUI-based OpenRappter Bar */
+  /** TUI-based OpenRappter */
   tuiBar: z.object({
     enabled: z.boolean().default(false),
     /** Refresh interval in ms for status updates */

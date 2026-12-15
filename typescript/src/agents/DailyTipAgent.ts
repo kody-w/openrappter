@@ -10,7 +10,8 @@
  * Actions: tip (show today's), preview (show all), send (force specific day)
  */
 
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
+import { BAR_OPEN_COMMAND, resolveAppPath } from '../cli/bar.js';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
@@ -115,25 +116,19 @@ export class DailyTipAgent extends BasicAgent {
   private sendNotification(title: string, body: string, command: string): void {
     const port = process.env.OPENRAPPTER_PORT ?? '18790';
     const webUrl = `http://127.0.0.1:${port}`;
-    const barApp = '/Applications/OpenRappter Bar.app';
-    const hasBar = (() => { try { return require('fs').existsSync(barApp); } catch { return false; } })();
     const hasTerminalNotifier = (() => { try { execSync('which terminal-notifier', { stdio: 'pipe' }); return true; } catch { return false; } })();
 
     if (process.platform === 'darwin' && hasTerminalNotifier) {
       // Clickable notification — opens web UI or menu bar app on click
-      const openTarget = hasBar ? barApp : webUrl;
-      const subtitle = hasBar ? 'Click to open OpenRappter Bar' : 'Click to open web dashboard';
-      const escapedTitle = title.replace(/"/g, '\\"');
-      const escapedBody = `${body}\n\n💡 Try: ${command}`.replace(/"/g, '\\"');
-      const escapedSubtitle = subtitle.replace(/"/g, '\\"');
       try {
-        const iconFlag = hasBar
-          ? `-appIcon "${barApp}/Contents/Resources/AppIcon.icns"`
-          : '';
-        execSync(
-          `terminal-notifier -title "${escapedTitle}" -subtitle "${escapedSubtitle}" -message "${escapedBody}" -open "${openTarget}" ${iconFlag} -group openrappter`,
-          { timeout: 5000, stdio: 'pipe' },
-        );
+        const barApp = resolveAppPath();
+        const target = barApp
+          ? ['-execute', BAR_OPEN_COMMAND, '-appIcon', `${barApp}/Contents/Resources/AppIcon.icns`]
+          : ['-open', webUrl];
+        execFileSync('terminal-notifier', [
+          '-title', title, '-subtitle', barApp ? 'Click to open OpenRappter' : 'Click to open web dashboard',
+          '-message', `${body}\n\n💡 Try: ${command}`, ...target, '-group', 'openrappter',
+        ], { timeout: 5000, stdio: 'pipe' });
       } catch {
         // Fall back to osascript
         this.sendOsascriptNotification(title, body, command);

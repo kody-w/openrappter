@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 DIST_DIR="$PROJECT_DIR/dist"
-APP_NAME="OpenRappter Bar"
+APP_NAME="OpenRappter"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
 
 IDENTITY="${CODESIGN_IDENTITY:-}"

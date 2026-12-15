@@ -137,7 +137,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // ── iMessage persona routing ──
   // IMESSAGE_PERSONAS format: "contact:name:emoji:description, ..."
-  // e.g. "rappter2@icloud.com:Rex:🦕:a witty dinosaur companion, rappter1@icloud.com:Nova:🌟:a curious stargazer AI"
+  // e.g. "rex@example.com:Rex:🦕:a witty dinosaur companion, nova@example.com:Nova:🌟:a curious stargazer AI"
   // Contacts without a persona use the default assistant.
   const personaAssistants = new Map<string, { assistant: InstanceType<typeof Assistant>; emoji: string }>();
   const personaConfig = process.env.IMESSAGE_PERSONAS || '';

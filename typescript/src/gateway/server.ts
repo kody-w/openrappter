@@ -127,6 +127,7 @@ export class GatewayServer {
     this.config = {
       port: config?.port ?? DEFAULT_PORT,
       bind: config?.bind ?? 'loopback',
+      allowedOrigins: config?.allowedOrigins,
       auth: config?.auth ?? { mode: 'none' },
       heartbeatInterval: config?.heartbeatInterval ?? DEFAULT_HEARTBEAT_INTERVAL,
       connectionTimeout: config?.connectionTimeout ?? DEFAULT_CONNECTION_TIMEOUT,
@@ -260,12 +261,18 @@ export class GatewayServer {
 
   async start(): Promise<void> {
     if (this.wss) return;
+    if (this.config.bind !== 'loopback' && this.config.auth?.mode === 'none') {
+      throw new Error('Non-loopback gateway binding requires token or password authentication');
+    }
 
     const host = this.config.bind === 'loopback' ? '127.0.0.1' : '0.0.0.0';
 
     this.httpServer = createServer((req, res) => this.handleHttpRequest(req, res));
 
-    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss = new WebSocketServer({
+      server: this.httpServer,
+      verifyClient: ({ req }, done) => done(this.isRequestAllowed(req), 403),
+    });
     this.startedAt = Date.now();
 
     this.wss.on('connection', (ws, req) => this.handleConnection(ws, req));
@@ -275,7 +282,11 @@ export class GatewayServer {
     this.startHeartbeat();
 
     await new Promise<void>((resolve, reject) => {
-      this.httpServer!.listen(this.config.port, host, () => resolve());
+      this.httpServer!.listen(this.config.port, host, () => {
+        const address = this.httpServer!.address();
+        if (address && typeof address !== 'string') this.config.port = address.port;
+        resolve();
+      });
       this.httpServer!.on('error', reject);
     });
 
@@ -360,59 +371,94 @@ export class GatewayServer {
     '.map': 'application/json',
   };
 
+  private isRequestAllowed(req: IncomingMessage): boolean {
+    const { host, origin } = req.headers;
+    if (this.config.bind === 'loopback' && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host ?? '')) {
+      return false;
+    }
+    if (origin === undefined) return true;
+    const port = this.config.port === 80 ? '' : `:${this.config.port}`;
+    return ['127.0.0.1', 'localhost', '[::1]'].some(name => origin === `http://${name}${port}`)
+      || (origin !== '*' && !!this.config.allowedOrigins?.includes(origin));
+  }
+
+  private authenticateHttp(req: IncomingMessage): boolean {
+    const auth = this.config.auth;
+    if (!auth || auth.mode === 'none') return true;
+    const secret = /^Bearer +(.+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    if (!secret) return false;
+    if (auth.mode === 'token') return !!auth.tokens?.some(token => safeCompare(token, secret));
+    return auth.mode === 'password' && !!auth.password && safeCompare(auth.password, secret);
+  }
+
   private handleHttpRequest(req: IncomingMessage, res: ServerResponse): void {
-    // CORS headers — allow local browser apps to connect (Amendment VII: Parent's Porch)
-    const corsHeaders: Record<string, string> = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    };
+    res.setHeader('Vary', 'Origin');
+    if (!this.isRequestAllowed(req)) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    if (req.headers.origin) res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
 
     // Handle CORS preflight
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, corsHeaders);
+      res.writeHead(204, {
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      });
       res.end();
       return;
     }
 
     if (req.url === '/health' && req.method === 'GET') {
       const health = this.getHealthResponse();
-      res.writeHead(health.status === 'ok' ? 200 : 503, { 'Content-Type': 'application/json', ...corsHeaders });
+      res.writeHead(health.status === 'ok' ? 200 : 503, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(health));
       return;
     }
     if (req.url === '/status' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'application/json', ...corsHeaders });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(this.getStatus()));
       return;
     }
 
     // JSON-RPC over HTTP POST — allows browser games and local apps to call the gateway
     if (req.method === 'POST') {
+      res.setHeader('Content-Type', 'application/json');
+      const authenticated = this.authenticateHttp(req);
       let body = '';
       req.on('data', (chunk: Buffer) => { body += chunk.toString(); });
       req.on('end', async () => {
         try {
           const parsed = JSON.parse(body);
-          if (parsed.jsonrpc === '2.0' && parsed.method) {
-            const method = this.methods.get(parsed.method);
+          const isRpc = parsed?.jsonrpc === '2.0' && parsed.method;
+          const method = isRpc ? this.methods.get(parsed.method) : undefined;
+          if (!authenticated && (method?.requiresAuth || this.config.auth?.mode !== 'none')) {
+            res.writeHead(401, { 'WWW-Authenticate': 'Bearer' });
+            res.end(JSON.stringify({
+              jsonrpc: '2.0', id: parsed?.id ?? null,
+              error: { code: RPC_ERROR.UNAUTHORIZED, message: 'Authentication required' },
+            }));
+            return;
+          }
+          if (isRpc) {
             if (method) {
-              const result = await method.handler(parsed.params || {}, { id: "http", connectedAt: new Date().toISOString(), authenticated: true, subscriptions: new Set(), lastActivity: Date.now(), metadata: {} } as any);
-              res.writeHead(200, { 'Content-Type': 'application/json', ...corsHeaders });
+              const result = await method.handler(parsed.params || {}, {
+                id: 'http', connectedAt: new Date().toISOString(), authenticated,
+                subscriptions: new Set(), lastActivity: Date.now(), metadata: {},
+              });
               res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result }));
             } else {
-              res.writeHead(200, { 'Content-Type': 'application/json', ...corsHeaders });
               res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32601, message: `Method not found: ${parsed.method}` } }));
             }
           } else {
             // Plain chat message (backwards compatible)
             const chatMsg = parsed.message || parsed.query || body;
             const status = this.getStatus();
-            res.writeHead(200, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ response: `Received: ${chatMsg}`, status }));
           }
         } catch {
-          res.writeHead(400, { 'Content-Type': 'application/json', ...corsHeaders });
+          res.writeHead(400);
           res.end(JSON.stringify({ error: 'Invalid JSON' }));
         }
       });
@@ -425,7 +471,7 @@ export class GatewayServer {
       return;
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
+    res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Not found' }));
   }
 

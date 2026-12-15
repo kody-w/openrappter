@@ -1,11 +1,16 @@
-import { requestDeviceCode, pollForAccessToken } from '../dist/providers/copilot-auth.js';
-import { saveGitHubToken } from '../dist/copilot-check.js';
-import { loadEnv, saveEnv } from '../dist/env.js';
 import { createCipheriv, randomBytes } from 'crypto';
 import { writeFileSync } from 'fs';
 import { execSync } from 'child_process';
 
-const recipient = process.argv[2] || 'rappter1@icloud.com';
+const recipient = process.argv[2];
+if (!recipient) {
+  console.error('Usage: node scripts/auth-egg.mjs <recipient>');
+  process.exit(1);
+}
+
+const { requestDeviceCode, pollForAccessToken } = await import('../dist/providers/copilot-auth.js');
+const { saveGitHubToken } = await import('../dist/copilot-check.js');
+const { loadEnv, saveEnv } = await import('../dist/env.js');
 
 // 1. Get device code
 const device = await requestDeviceCode();

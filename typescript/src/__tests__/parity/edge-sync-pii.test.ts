@@ -32,8 +32,8 @@ describe('PIIStripper', () => {
   });
 
   it('strips iCloud addresses', () => {
-    const result = stripper.strip('Send it to rappter1@icloud.com');
-    expect(result.stripped).not.toContain('rappter1@icloud.com');
+    const result = stripper.strip('Send it to someone@example.com');
+    expect(result.stripped).not.toContain('someone@example.com');
     expect(result.piiCount).toBe(1);
   });
 

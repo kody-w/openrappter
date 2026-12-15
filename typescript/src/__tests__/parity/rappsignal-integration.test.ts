@@ -24,17 +24,17 @@ describe('RappterSignal Integration — Full Pipeline', () => {
     // Create a conversation
     const convo = store.createConversation({
       name: 'RappterSignal Integration',
-      participants: ['Kody', 'Rex', 'Nova'],
+      participants: ['Alex', 'Rex', 'Nova'],
     });
-    stripper.addKnownNames(['Kody', 'Rex', 'Nova']);
+    stripper.addKnownNames(['Alex', 'Rex', 'Nova']);
 
     // ── Simulate twin.send (what twin-methods.ts does) ──
-    const originalMessage = 'Hey Kody, email me at kody@wildfeuer.com or call 555-867-5309. Rex says hi!';
+    const originalMessage = 'Hey Alex, email me at alex@example.com or call 555-867-5309. Rex says hi!';
 
     // Step 1: PII strip
     const { stripped, piiMap, piiCount } = stripper.strip(originalMessage);
-    expect(stripped).not.toContain('Kody');
-    expect(stripped).not.toContain('kody@wildfeuer.com');
+    expect(stripped).not.toContain('Alex');
+    expect(stripped).not.toContain('alex@example.com');
     expect(stripped).not.toContain('555-867-5309');
     expect(stripped).not.toContain('Rex');
     expect(piiCount).toBeGreaterThan(0);
@@ -59,8 +59,8 @@ describe('RappterSignal Integration — Full Pipeline', () => {
     expect(blob.nonce).toBeTruthy();
 
     // The encrypted content contains no PII and no plaintext
-    expect(blob.encrypted).not.toContain('Kody');
-    expect(blob.encrypted).not.toContain('wildfeuer');
+    expect(blob.encrypted).not.toContain('Alex');
+    expect(blob.encrypted).not.toContain('example.com');
     expect(blob.encrypted).not.toContain('Rex');
     expect(blob.encrypted).not.toContain('[P:'); // even tokens are encrypted
 
@@ -96,8 +96,8 @@ describe('RappterSignal Integration — Full Pipeline', () => {
     expect(messages[0].senderEmoji).toBe('🌟');
 
     // Content is PII-stripped (no PII even after decryption)
-    expect(messages[0].content).not.toContain('Kody');
-    expect(messages[0].content).not.toContain('kody@wildfeuer.com');
+    expect(messages[0].content).not.toContain('Alex');
+    expect(messages[0].content).not.toContain('alex@example.com');
     expect(messages[0].content).toContain('[P:'); // tokens visible
 
     // ── Reattach PII from local vault (client-side only) ──

@@ -20,6 +20,23 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
+it('forwards live chunks in the same conversation before the reply resolves', async () => {
+  const onDelta = vi.fn();
+  const assistant = {
+    getResponse: vi.fn(),
+    getResponseStreaming: vi.fn(async (_text: string, emit: (text: string) => void) => {
+      emit('Hello');
+      expect(onDelta).toHaveBeenCalledWith('Hello');
+      emit(' there');
+      return { content: 'Hello there', agentLogs: [] };
+    }),
+  };
+  expect(await chatReply(assistant, question, onDelta)).toBe('Hello there');
+  expect(assistant.getResponseStreaming).toHaveBeenCalledWith(question.text, expect.any(Function), question.sessionId);
+  expect(onDelta.mock.calls.flat().join('')).toBe('Hello there');
+  expect(assistant.getResponse).not.toHaveBeenCalled();
+});
+
 it.each(['No GitHub token found.', 'Copilot API error: HTTP 401'])('saves a private question on %s', async message => {
   const assistant = { getResponse: vi.fn().mockRejectedValue(new Error(message)) };
   expect(await chatReply(assistant, question)).toBe(

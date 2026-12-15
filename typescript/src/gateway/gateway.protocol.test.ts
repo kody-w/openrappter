@@ -3,7 +3,7 @@
  * frame-based messaging, chat.send → agent wiring, and event broadcasting.
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -94,11 +94,13 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
       heartbeatInterval: 60000, // slow heartbeat to avoid noise
     });
 
-    // Wire a simple echo agent
+    await server.start();
+  });
+
+  beforeEach(() => {
     server.setAgentHandler(async (req: AgentRequest, stream?: (r: StreamingResponse) => void) => {
       const reply = `Echo: ${req.message}`;
       if (stream) {
-        // Simulate streaming: send two chunks then done
         for (const word of reply.split(' ')) {
           stream({ id: 'stream', streaming: true, chunk: word + ' ' });
         }
@@ -110,8 +112,6 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
         finishReason: 'stop',
       } as AgentResponse;
     });
-
-    await server.start();
   });
 
   afterAll(async () => {
@@ -309,7 +309,7 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
       await connectHandshake(ws, { token: TEST_TOKEN });
 
       // Start listening for events BEFORE sending (agent executes async)
-      const eventsPromise = collectEvents(ws, 'chat', 1); // 1 final event (no streaming deltas)
+      const eventsPromise = collectEvents(ws, 'chat', 4);
 
       const res = await rpc(ws, {
         type: 'req',
@@ -327,9 +327,11 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
 
       try {
         const events = await eventsPromise;
-        const finalEvent = events.find((e) => (e as Record<string, unknown>).state === 'final') as Record<string, unknown> | undefined;
-        expect(finalEvent).toBeDefined();
-        expect(finalEvent!.message).toBeDefined();
+        const { runId } = res.payload as { runId: string };
+        expect(events).toMatchObject(['Echo:', ' Hello', ' agent', 'Echo: Hello agent'].map((text, i) => ({
+          runId, sessionKey: 'test-session', state: i === 3 ? 'final' : 'delta',
+          message: { role: 'assistant', content: [{ type: 'text', text }] },
+        })));
       } finally {
         ws.close();
       }
@@ -352,7 +354,38 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
       }
     });
 
-    it('should send only final event (no streaming deltas)', async () => {
+    it('streams before completion without revealing a split voice marker', async () => {
+      const ws = await connectWs();
+      await connectHandshake(ws, { token: TEST_TOKEN });
+      let resume!: () => void;
+      const pause = new Promise<void>(resolve => { resume = resolve; });
+      server.setAgentHandler(async (req, stream) => {
+        stream?.({ id: 'a', streaming: true, chunk: '  First ' });
+        await pause;
+        stream?.({ id: 'a', streaming: true, chunk: 'line. \n|||VO' });
+        stream?.({ id: 'a', streaming: true, chunk: 'ICE|||Spoken.' });
+        return { sessionId: req.sessionId!, content: '  First line. \n|||VOICE|||Spoken.', finishReason: 'stop' };
+      });
+      try {
+        const first = collectEvents(ws, 'chat', 1);
+        await rpc(ws, { type: 'req', id: 'voice', method: 'chat.send', params: { message: 'Read aloud' } });
+        expect(await first).toMatchObject([{ state: 'delta', message: { content: [{ text: 'First' }] } }]);
+        const rest = collectEvents(ws, 'chat', 2);
+        resume();
+        expect(await rest).toMatchObject([
+          { state: 'delta', message: { content: [{ text: ' line.' }] } },
+          { state: 'final', message: { content: [{ text: 'First line.' }] }, voiceText: 'Spoken.' },
+        ]);
+      } finally {
+        resume();
+        ws.close();
+      }
+    });
+
+    it('should send only final for a non-streaming handler', async () => {
+      server.setAgentHandler(async req => ({
+        sessionId: req.sessionId!, content: 'Complete reply', finishReason: 'stop',
+      }));
       const ws = await connectWs();
       await connectHandshake(ws, { token: TEST_TOKEN });
 
@@ -366,7 +399,7 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
           method: 'chat.send',
           params: {
             sessionKey: 'test-session-2',
-            message: 'Stream me',
+            message: 'Hello',
             idempotencyKey: 'idem-3',
           },
         });

@@ -1102,11 +1102,45 @@ export class GatewayServer {
     if (!this.agentHandler) return;
 
     try {
+      let raw = '';
+      let emitted = 0;
+      let inVoice = false;
+      const emitText = (text: string) => {
+        if (!text) return;
+        this.broadcastEvent(GatewayEvents.CHAT, {
+          runId, sessionKey, state: 'delta',
+          message: { role: 'assistant', content: [{ type: 'text', text }], timestamp: Date.now() },
+        });
+      };
       const result = await this.agentHandler(
         { message, sessionId: sessionKey },
+        ({ chunk }) => {
+          if (!chunk) return;
+          raw += raw ? chunk : chunk.trimStart();
+          if (inVoice) return;
+
+          // Hold trailing whitespace and any possible start of a split voice marker.
+          const pending = raw.slice(emitted);
+          const marker = pending.indexOf(VOICE_DELIMITER);
+          inVoice = marker !== -1;
+          let end = inVoice ? marker : pending.length;
+          if (!inVoice) {
+            for (let n = Math.min(end, VOICE_DELIMITER.length - 1); n > 0; n--) {
+              if (pending.endsWith(VOICE_DELIMITER.slice(0, n))) {
+                end -= n;
+                break;
+              }
+            }
+          }
+          const text = pending.slice(0, end).trimEnd();
+          emitted += text.length;
+          emitText(text);
+        },
       );
 
-      this.deliverChat(sessionKey, runId, result.content || '');
+      if (!inVoice) emitText(raw.slice(emitted).trimEnd());
+      // Tool rounds can stream narration before the last model response.
+      this.deliverChat(sessionKey, runId, raw || result.content || '');
     } catch (error) {
       this.broadcastEvent(GatewayEvents.CHAT, {
         runId, sessionKey,

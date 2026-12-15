@@ -974,10 +974,8 @@ export class OpenRappterChat extends LitElement {
         .map((c) => c.text ?? '')
         .join('') ?? '';
 
+      if (text) this.updateStreamingMessage(data.runId, text, data.state === 'delta');
       if (data.state === 'final') {
-        if (text) {
-          this.updateStreamingMessage(data.runId, text);
-        }
         this.finishStreaming(data.runId);
       }
     }
@@ -1177,12 +1175,12 @@ export class OpenRappterChat extends LitElement {
     }
   }
 
-  private updateStreamingMessage(runId: string, text: string) {
+  private updateStreamingMessage(runId: string, text: string, append: boolean) {
     const idx = this.messages.findIndex((m) => m.id === runId);
     if (idx < 0) return;
 
     const messages = [...this.messages];
-    messages[idx] = { ...messages[idx], content: text };
+    messages[idx] = { ...messages[idx], content: append ? messages[idx].content + text : text };
     this.messages = messages;
     this.scrollToBottom();
   }

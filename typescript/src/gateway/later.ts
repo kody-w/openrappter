@@ -27,14 +27,25 @@ export function saveForLater(question: Question) {
   return offlineReply;
 }
 
-export async function chatReply(assistant: Pick<Assistant, 'getResponse'>, question: Question, onDelta?: (delta: string) => void) {
+export async function chatReply(
+  assistant: Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming'>>,
+  question: Question,
+  onDelta?: (delta: string) => void,
+) {
+  let started = false;
   try {
-    const content = (await assistant.getResponse(question.text, onDelta, undefined, question.sessionId)).content;
+    const { content } = onDelta && assistant.getResponseStreaming
+      ? await assistant.getResponseStreaming(question.text, delta => {
+          if (delta) started = true;
+          onDelta(delta);
+        }, question.sessionId)
+      : await assistant.getResponse(question.text, onDelta, undefined, question.sessionId);
     markModel(true);
     return content;
   } catch (error) {
     if (!modelUnavailable(error)) throw error;
     markModel(false);
+    if (started) throw error;
     return saveForLater(question);
   }
 }

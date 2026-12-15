@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 
 /// Animated dinosaur tamagotchi for the menu bar.
 /// Cycles through emoji states: idle (looking around), happy (after poke), sleeping, etc.
@@ -18,6 +17,22 @@ public final class DinoStatusIcon {
         case sleeping
         case thinking
         case excited
+        case needsYou
+        case hungry
+        case busy
+        case speaking
+    }
+
+    public nonisolated static func restingMood(
+        connected: Bool, openCards: Int, modelAvailable: Bool,
+        streaming: Bool, busy: Bool, waiting: Bool
+    ) -> Mood {
+        if !connected { return .sleeping }
+        if openCards > 0 { return .needsYou }
+        if !modelAvailable { return .hungry }
+        if streaming { return .speaking }
+        if busy { return .busy }
+        return waiting ? .thinking : .idle
     }
 
     /// Emoji frames for each mood — the dino "animates" by cycling these
@@ -29,6 +44,10 @@ public final class DinoStatusIcon {
         .sleeping:  ["🦖💤", "🦖😴", "🦖💤"],
         .thinking:  ["🦖💭", "🦖🤔", "🦖💭"],
         .excited:   ["🦖🎉", "🦖⚡", "🦖🔥", "🦖⚡"],
+        .needsYou:  ["🦖❗"],
+        .hungry:    ["🦖🍽️"],
+        .busy:      ["🦖⚙️"],
+        .speaking:  ["🦖💬"],
     ]
 
     // MARK: - State
@@ -37,9 +56,10 @@ public final class DinoStatusIcon {
     private var timer: Timer?
     private var idleTimer: Timer?
     private var frameIndex = 0
-    private var currentMood: Mood = .idle
+    private var restingMood: Mood = .sleeping
+    private var currentMood: Mood = .sleeping
+    private var restoreTimer: Timer?
     private var pokeCount = 0
-    private var lastPokeTime: Date = .distantPast
 
     /// How often frames change (seconds)
     private let frameInterval: TimeInterval = 1.5
@@ -52,14 +72,13 @@ public final class DinoStatusIcon {
     /// Attach to a status bar button
     public func attach(to button: NSStatusBarButton) {
         self.button = button
-        updateDisplay()
+        setMood(restingMood)
         startIdleBehavior()
     }
 
     /// Called when user clicks the dino — tamagotchi poke!
     public func poke() {
         pokeCount += 1
-        lastPokeTime = Date()
 
         // React based on how much they poke
         if pokeCount >= 5 && pokeCount.isMultiple(of: 5) {
@@ -69,22 +88,11 @@ public final class DinoStatusIcon {
         }
     }
 
-    /// Update mood based on connection state
-    public func setConnectionState(connected: Bool) {
-        if connected {
-            setMood(.happy, duration: 2.0)
-        } else {
-            setMood(.sleeping, duration: 0) // stays until reconnected
-        }
-    }
-
-    /// Flash thinking when processing a request
-    public func setThinking(_ thinking: Bool) {
-        if thinking {
-            setMood(.thinking, duration: 0)
-        } else {
-            setMood(.idle, duration: 0)
-        }
+    public func setRestingMood(_ mood: Mood) {
+        guard restingMood != mood else { return }
+        restingMood = mood
+        guard currentMood != .happy, currentMood != .excited else { return }
+        setMood(mood)
     }
 
     /// Stop all timers
@@ -93,11 +101,14 @@ public final class DinoStatusIcon {
         timer = nil
         idleTimer?.invalidate()
         idleTimer = nil
+        restoreTimer?.invalidate()
+        restoreTimer = nil
     }
 
     // MARK: - Mood Control
 
-    private func setMood(_ mood: Mood, duration: TimeInterval) {
+    private func setMood(_ mood: Mood, duration: TimeInterval = 0) {
+        restoreTimer?.invalidate()
         currentMood = mood
         frameIndex = 0
         updateDisplay()
@@ -105,13 +116,12 @@ public final class DinoStatusIcon {
         // Start animation if multi-frame
         startAnimation()
 
-        // Return to idle after duration (0 = stay until changed)
         if duration > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
-                guard let self, self.currentMood == mood else { return }
-                self.currentMood = .idle
-                self.frameIndex = 0
-                self.updateDisplay()
+            restoreTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.setMood(self.restingMood)
+                }
             }
         }
     }
@@ -161,9 +171,6 @@ public final class DinoStatusIcon {
             setMood(.lookLeft, duration: 2.0)
         case 1:
             setMood(.lookRight, duration: 2.0)
-        case 2:
-            // Rare: fall asleep briefly
-            setMood(.sleeping, duration: 4.0)
         default:
             // Stay idle — just chill
             break

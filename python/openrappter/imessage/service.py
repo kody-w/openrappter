@@ -23,6 +23,7 @@ from .rpc import (
     ImsgRpcSupervisor,
 )
 from .state import IMessageState
+from openrappter import needs
 from openrappter.agents.context_memory_agent import ContextMemoryAgent
 
 
@@ -57,6 +58,9 @@ class IMessageService:
         self.chat_runner = chat_runner or self._default_chat_runner
         self.log = logger or logging.getLogger("openrappter.imessage")
         self._stop = threading.Event()
+        self._announcer: threading.Thread | None = None
+        self._announced: dict[str, int] = {}
+        self._needs_lock = threading.Lock()
         self._conversation_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._executor = ThreadPoolExecutor(
@@ -134,6 +138,8 @@ class IMessageService:
         return context
 
     def start(self) -> None:
+        if not self.config.owner_chat_ids:
+            self._diagnostic("approval announcements disabled: no owner chat")
         preflight = self.preflight()
         if not preflight["ok"]:
             raise IMessageServiceError("; ".join(preflight["errors"]))
@@ -142,6 +148,11 @@ class IMessageService:
         self._stop.clear()
         self._publish_status("starting")
         self.supervisor.start()
+        if self.config.owner_chat_ids:
+            self._announcer = threading.Thread(
+                target=self._poll_needs, name="openrappter-imessage-needs", daemon=True
+            )
+            self._announcer.start()
 
     def run_forever(self) -> None:
         self.start()
@@ -159,6 +170,8 @@ class IMessageService:
             return
         self._stop.set()
         self.supervisor.stop()
+        if self._announcer:
+            self._announcer.join()
         self._executor.shutdown(wait=True, cancel_futures=False)
         self._publish_status("stopped")
         self.state.release_lease(self._lease_holder)
@@ -244,76 +257,128 @@ class IMessageService:
             if staged:
                 response_text = str(staged["response"])
             else:
-                history = self.state.get_history(key)
-                trust_context = self._trust_context(parsed, conversation)
-                try:
-                    result = self.chat_runner(prompt, history, key, trust_context)
-                except Exception:
-                    self.state.mark_retryable(rowid, guid)
-                    self._failed_count += 1
-                    return "brainstem_failed"
-                response_text = str(result.get("response") or "").strip()
+                response_text = ""
+                if conversation["type"] == "owner" and re.fullmatch(r"[1-9]", prompt):
+                    response_text = self._answer_need(int(prompt))
                 if not response_text:
-                    self.state.mark_retryable(rowid, guid)
-                    self._failed_count += 1
-                    return "empty_response"
+                    history = self.state.get_history(key)
+                    trust_context = self._trust_context(parsed, conversation)
+                    try:
+                        result = self.chat_runner(prompt, history, key, trust_context)
+                    except Exception:
+                        self.state.mark_retryable(rowid, guid)
+                        self._failed_count += 1
+                        return "brainstem_failed"
+                    response_text = str(result.get("response") or "").strip()
+                    if not response_text:
+                        self.state.mark_retryable(rowid, guid)
+                        self._failed_count += 1
+                        return "empty_response"
                 self.state.stage_brainstem_result(guid, key, prompt, response_text)
 
             outbound = f"{self.config.reply_prefix}{self._text_reply(response_text)}".strip()
-            record_id = self.state.begin_outbound(guid, key, outbound)
             target = {"chat_id": parsed["chat_id"]} if parsed["chat_id"] is not None else {
                 "chat_guid": parsed["chat_guid"]
             }
-            params: dict[str, object] = {
-                **target,
-                "text": outbound,
-                "service": "imessage",
-            }
-            try:
-                send_result = self.supervisor.request(
-                    "send",
-                    params,
-                    timeout=max(180.0, self.config.request_timeout_seconds),
-                )
-            except ImsgRpcAmbiguous:
-                # The Apple Event may have succeeded. Never retry an ambiguous send.
-                self.state.finish_outbound(record_id, status="unknown")
-                self.state.mark_decision(rowid, guid, "send_unknown")
-                self._failed_count += 1
-                self._send_ready = None
-                return "send_unknown"
-            except ImsgRpcNotSent:
-                self.state.finish_outbound(record_id, status="not_sent")
+            status = self._send(guid, key, target, outbound)
+            if status == "not_sent":
                 self.state.mark_retryable(rowid, guid)
                 self._failed_count += 1
-                self._send_ready = False
                 return "send_not_sent"
-            except ImsgRpcError:
-                # Remote errors can occur after Messages accepted a send
-                # (for example Tahoe ghost-row verification). Never resend.
-                self.state.finish_outbound(record_id, status="unknown")
+            if status == "unknown":
                 self.state.mark_decision(rowid, guid, "send_unknown")
                 self._failed_count += 1
-                self._send_ready = False
                 return "send_unknown"
-
-            result_map = send_result if isinstance(send_result, Mapping) else {}
-            if result_map.get("ok") is not True:
-                self.state.finish_outbound(record_id, status="unknown")
-                self.state.mark_decision(rowid, guid, "send_unknown")
-                self._failed_count += 1
-                self._send_ready = False
-                return "send_unknown"
-            outbound_guid = result_map.get("guid")
-            self.state.finish_outbound(
-                record_id,
-                status="submitted",
-                outbound_guid=str(outbound_guid) if outbound_guid else None,
-            )
-            self._send_ready = True
             self.state.mark_decision(rowid, guid, "replied")
             self._processed_count += 1
             return "replied"
+
+    def _send(self, guid: str, key: str, target: Mapping[str, object], text: str) -> str:
+        record_id = self.state.begin_outbound(guid, key, text)
+        outbound_guid = None
+        # Messages may have accepted a failed request. Only retry explicit not_sent.
+        status = "unknown"
+        try:
+            result = self.supervisor.request(
+                "send",
+                {**target, "text": text, "service": "imessage"},
+                timeout=max(180.0, self.config.request_timeout_seconds),
+            )
+        except ImsgRpcAmbiguous:
+            self._send_ready = None
+        except ImsgRpcNotSent:
+            status = "not_sent"
+            self._send_ready = False
+        except ImsgRpcError:
+            self._send_ready = False
+        else:
+            if isinstance(result, Mapping) and result.get("ok") is True:
+                status = "submitted"
+                outbound_guid = result.get("guid")
+            self._send_ready = status == "submitted"
+        self.state.finish_outbound(
+            record_id, status=status, outbound_guid=str(outbound_guid) if outbound_guid else None
+        )
+        return status
+
+    def _announcement_time(self, card_id: str) -> int:
+        if card_id not in self._announced:
+            try:
+                marker = needs.needs_dir() / f"{card_id}.imessage"
+                self._announced[card_id] = marker.stat().st_mtime_ns
+            except FileNotFoundError:
+                return 0
+        return self._announced[card_id]
+
+    def _answer_need(self, choice: int) -> str:
+        with self._needs_lock:
+            # Only a card that was texted to the owner can be answered by a bare number,
+            # so a stray "2" never approves something the owner has not seen.
+            cards = [c for c in needs.list_open() if self._announcement_time(c["id"])]
+            if not cards:
+                return ""
+            card = max(cards, key=lambda c: self._announcement_time(c["id"]))
+            try:
+                answer = needs.answer(card["id"], choice, by="imessage")
+            except needs.NeedClosed:
+                return "That one was already answered."
+            except ValueError:
+                return f"Please reply with a number from 1 to {len(card['opts'])}."
+            return f"✓ {card['title']}: {answer['label']}"
+
+    def _poll_needs(self) -> None:
+        while not self._stop.is_set():
+            try:
+                if self.supervisor.is_ready:
+                    self._announce_needs()
+            except Exception:
+                self._diagnostic("approval announcement poll failed")
+            self._stop.wait(2)
+
+    def _announce_needs(self) -> None:
+        chat = self.config.owner_chat_ids[0]
+        target = {"chat_id": int(chat)} if chat.isdecimal() else {"chat_guid": chat}
+        key = self.state.owner_session_key()
+        for card in needs.list_open():
+            if self._stop.is_set():
+                return
+            card_id = card["id"]
+            with self._needs_lock:
+                if self._announcement_time(card_id) or time.time() - card["created"] > 15 * 60:
+                    continue
+                if self._stop.is_set() or not self.supervisor.is_ready:
+                    return
+                text = needs.format_card_text(card)
+                marker = needs.needs_dir() / f"{card_id}.imessage"
+                # Claim before sending so a restart cannot replay an ambiguous send.
+                marker.touch(mode=0o600, exist_ok=False)
+                status = self._send(f"need:{card_id}", key, target, text)
+                if status == "not_sent":
+                    marker.unlink(missing_ok=True)
+                else:
+                    self._announced[card_id] = marker.stat().st_mtime_ns
+                if status != "submitted":
+                    self._diagnostic(f"approval announcement send: {status}")
 
     def _on_ready(self, client: Any) -> None:
         self._refresh_chat_catalog(client)

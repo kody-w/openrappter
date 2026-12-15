@@ -1,0 +1,57 @@
+# Approval cards (`needs/`)
+
+An approval card is a question that waits for you: "Claude Code wants to run `rm -rf build`: Allow once / No / Always". Any program can open one by writing a file. You answer it from whatever is closest: a numbered iMessage reply, the menu bar, or the CLI. The first answer wins, and the program that asked reads it back.
+
+Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all take part, and nothing has to be running for a card to wait.
+
+## Folder
+
+`$OPENRAPPTER_NEEDS_DIR`, or `~/.openrappter/needs/` if that is not set. The folder is created mode `0700` and its files mode `0600`.
+
+## Card: `<id>.json`
+
+```json
+{
+  "v": 1,
+  "id": "cc-1a2b3c4d-1765760000000",
+  "title": "Claude Code in openrappter wants to run Bash",
+  "ctx": "rm -rf build",
+  "opts": [
+    {"label": "Allow once", "action": "allow", "rec": true},
+    {"label": "No", "action": "deny"},
+    {"label": "Always", "action": "allow-always"}
+  ],
+  "source": "claude-code",
+  "created": 1765760000.0,
+  "expires": 1765760055.0
+}
+```
+
+- `id` matches `^[A-Za-z0-9._-]{1,80}$`.
+- `opts` holds 1 to 9 options, so a reply can be a single digit. `action` is optional: a machine-readable value that is copied into the answer. `rec` marks the recommended option.
+- `ctx`, `source` and `expires` are optional; `expires` is epoch seconds or null.
+
+## Answer: `<id>.answer.json`
+
+```json
+{"v": 1, "id": "cc-…", "choice": 1, "label": "Allow once", "action": "allow", "by": "imessage", "answered": 1765760012.3}
+```
+
+- `choice` is 1-based.
+- `by` names the channel that answered: `imessage`, `menubar`, `cli` or `gateway`.
+
+## Rules
+
+- **Open:** the card exists, there is no answer file, and it has not expired.
+- **Atomic writes:** write `<file>.tmp`, then rename it into place. The answer file is created exclusively (`O_EXCL`, or link-then-unlink), so two channels answering at once cannot both win. The second one gets "already answered".
+- **Withdraw:** whoever opened a card may delete it, for example when its own timeout runs out. A withdrawn card is closed.
+- **Prune:** answered, withdrawn and expired cards older than 7 days may be deleted by any participant.
+
+## Participants
+
+| Part | Where |
+|---|---|
+| Python library and CLI: `openrappter needs list/show/answer/create/prune` | `python/openrappter/needs.py` |
+| Claude Code hook (PermissionRequest, Notification, Stop) and its installer: `openrappter needs install-claude-hook` | `python/openrappter/needs.py` |
+| iMessage: new cards are sent to the owner as a numbered list, and a bare-number reply answers the most recently sent open card | `python/openrappter/imessage/service.py` |
+| TypeScript library and the gateway RPCs `needs.list`, `needs.answer`, `needs.create`, plus a `needs.changed` event | `typescript/src/needs/` |

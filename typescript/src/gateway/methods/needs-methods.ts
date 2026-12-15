@@ -1,0 +1,45 @@
+import { answer, create, listOpen, type CreateOptions, type Option } from '../../needs/index.js';
+
+interface MethodRegistrar {
+  registerMethod<P, R>(
+    name: string,
+    handler: (params: P) => Promise<R>,
+    options?: { requiresAuth?: boolean }
+  ): void;
+}
+
+type CreateParams = Omit<CreateOptions, 'id'> & { title: string; opts: (string | Option)[] };
+
+export function registerNeedsMethods(server: MethodRegistrar): void {
+  const auth = { requiresAuth: true };
+  server.registerMethod('needs.list', async () => ({ needs: await listOpen() }), auth);
+  server.registerMethod('needs.answer', ({ id, choice }: { id: string; choice: number }) =>
+    answer(id, choice, 'gateway'), auth);
+  server.registerMethod('needs.create', ({ title, opts, ctx, source, ttl }: CreateParams) =>
+    create(title, opts, { ctx, source, ttl }), auth);
+}
+
+export async function watchNeeds(onChange: () => void): Promise<() => void> {
+  let previous: string | undefined;
+  let stopped = false;
+  let polling = false;
+  async function poll() {
+    if (polling) return;
+    polling = true;
+    try {
+      const ids = (await listOpen()).map(card => card.id).sort().join(',');
+      if (!stopped && previous !== undefined && ids !== previous) onChange();
+      previous = ids;
+    } catch (error) {
+      console.warn('Failed to poll approval cards:', error);
+    } finally {
+      polling = false;
+    }
+  }
+  await poll();
+  const timer = setInterval(poll, 2000);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}

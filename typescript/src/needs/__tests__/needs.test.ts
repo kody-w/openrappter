@@ -1,0 +1,153 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GatewayServer } from '../../gateway/server.js';
+import {
+  answer, create, formatCardText, get, listOpen, NeedClosed, NeedError, needsDir,
+  prune, readAnswer, wait, withdraw,
+} from '../index.js';
+
+let root: string;
+let dir: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'openrappter-needs-'));
+  dir = join(root, 'needs');
+  vi.stubEnv('OPENRAPPTER_NEEDS_DIR', dir);
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  await rm(root, { recursive: true, force: true });
+});
+
+describe('approval cards', () => {
+  it('writes private files, formats recommendations and lists oldest first despite malformed files', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const first = await create('Proceed?', [{ label: 'Allow once', action: 'allow', rec: true }, 'No'],
+      { id: 'z-1', ctx: 'Build', source: 'cli', ttl: 60 });
+    expect(first.expires).toBe(first.created + 60);
+    expect(first.opts[1]).toEqual({ label: 'No' });
+    expect(formatCardText(first)).toBe('Proceed?\nBuild\n1. Allow once (recommended)\n2. No\nReply with a number.');
+    expect((await stat(dir)).mode & 0o777).toBe(0o700);
+    const path = join(dir, 'z-1.json');
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(first);
+    vi.setSystemTime(Date.now() + 1000);
+    const second = await create('Next?', ['OK'], { id: 'a' });
+    expect(second).not.toHaveProperty('ctx');
+    await expect(create('Replace?', ['OK'], { id: 'a' })).rejects.toThrow(NeedError);
+    await writeFile(join(dir, 'bad.json'), '{');
+    await writeFile(join(dir, 'empty.json'), '{}');
+    expect(await listOpen()).toEqual([first, second]);
+    const result = await answer(first.id, 1, 'cli');
+    expect(result).toMatchObject({ v: 1, id: first.id, choice: 1, label: 'Allow once', action: 'allow', by: 'cli' });
+    expect((await stat(join(dir, 'z-1.answer.json'))).mode & 0o777).toBe(0o600);
+    expect(await wait(first.id, 0)).toEqual(result);
+    expect(await listOpen()).toEqual([second]);
+  });
+
+  it('publishes exactly one complete answer during a race', async () => {
+    const { id } = await create('Pick', ['One', 'Two']);
+    const results = await Promise.allSettled([answer(id, 1, 'cli'), answer(id, 2, 'gateway')]);
+    const winner = await readAnswer(id);
+    expect(winner).not.toBeNull();
+    expect(winner).not.toHaveProperty('action');
+    expect(results).toEqual(expect.arrayContaining([
+      { status: 'fulfilled', value: winner },
+      { status: 'rejected', reason: expect.any(NeedClosed) },
+    ]));
+    await expect(answer(id, 1, 'cli')).rejects.toThrow(NeedClosed);
+  });
+
+  it('closes expired, withdrawn and missing cards and times out without answering', async () => {
+    const card = await create('Expired', ['OK'], { ttl: 0 });
+    const other = await create('Withdraw', ['OK']);
+    expect(await wait(other.id, 0.01)).toBeNull();
+    await withdraw(other.id);
+    expect(await get(other.id)).toBeNull();
+    for (const id of [card.id, other.id, 'missing']) {
+      await expect(answer(id, 1, 'cli')).rejects.toThrow(NeedClosed);
+    }
+    expect(await listOpen()).toEqual([]);
+  });
+
+  it('prunes only old closed cards and orphan answers', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const open = await create('Open', ['OK']);
+    const expired = await create('Expired', ['OK'], { ttl: 1 });
+    const done = await create('Done', ['OK']);
+    await answer(done.id, 1, 'cli');
+    const orphan = await create('Withdrawn', ['OK']);
+    await answer(orphan.id, 1, 'cli');
+    await withdraw(orphan.id);
+    vi.setSystemTime(Date.now() + 8 * 86400_000);
+    const recent = await create('Recent', ['OK'], { ttl: 0 });
+    expect(await prune()).toBe(3);
+    expect(await get(expired.id)).toBeNull();
+    expect(await get(done.id)).toBeNull();
+    expect(await readAnswer(done.id)).toBeNull();
+    expect(await readAnswer(orphan.id)).toBeNull();
+    expect(await get(recent.id)).toEqual(recent);
+    expect(await listOpen()).toEqual([open]);
+  });
+
+  it('rejects invalid ids, options and non-1-based choices', async () => {
+    for (const id of ['', '../bad', 'x'.repeat(81)]) {
+      await expect(create('Pick', ['OK'], { id })).rejects.toThrow(NeedError);
+    }
+    for (const opts of [[], Array<string>(10).fill('Yes')]) {
+      await expect(create('Pick', opts)).rejects.toThrow(NeedError);
+    }
+    const { id } = await create('Pick', ['Yes']);
+    for (const choice of [0, 1.5, 2]) {
+      await expect(answer(id, choice, 'cli')).rejects.toThrow(RangeError);
+    }
+    expect(await readAnswer(id)).toBeNull();
+  });
+});
+
+describe('gateway approval RPCs', () => {
+  it('creates, lists and answers over HTTP, and reports a closed card as an RPC error', async () => {
+    const server = new GatewayServer({ port: 0 });
+    await server.start();
+    async function rpc(method: string, params = {}) {
+      const response = await fetch(`http://127.0.0.1:${server.getStatus().port}`, {
+        method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+      return response.json();
+    }
+    try {
+      const { result: card } = await rpc('needs.create', { title: 'Pick', opts: ['A', 'B'], ctx: 'Test', ttl: 30 });
+      expect(card).toMatchObject({ title: 'Pick', ctx: 'Test', source: 'openrappter' });
+      expect(await rpc('needs.list')).toMatchObject({ result: { needs: [card] } });
+      const params = { id: card.id, choice: 2 };
+      expect(await rpc('needs.answer', params)).toMatchObject({ result: { label: 'B', by: 'gateway' } });
+      expect(await rpc('needs.answer', params)).toMatchObject({ id: 1, error: { message: expect.stringMatching(/already answered/i) } });
+      expect(await rpc('needs.list')).toMatchObject({ result: { needs: [] } });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('broadcasts external open-set changes and stops polling on shutdown', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const server = new GatewayServer({ port: 0 });
+    const broadcast = vi.spyOn(server, 'broadcast');
+    await server.start();
+    try {
+      const card = { v: 1, id: 'external', title: 'Pick', opts: [{ label: 'OK' }], created: 1 };
+      await writeFile(join(await needsDir(), 'external.json'), JSON.stringify(card));
+      await vi.advanceTimersByTimeAsync(2000);
+      await vi.waitFor(() => expect(broadcast).toHaveBeenCalledWith('needs.changed', {}));
+      await withdraw(card.id);
+      await vi.advanceTimersByTimeAsync(2000);
+      await vi.waitFor(() => expect(broadcast).toHaveBeenCalledTimes(2));
+    } finally {
+      await server.stop();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

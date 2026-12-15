@@ -24,6 +24,7 @@ import { registerExperimentalMethods } from './experimental-methods.js';
 import { registerAuthMethods } from './auth-methods.js';
 import { registerZenMethods } from './zen-methods.js';
 import { registerBackupMethods } from './backup-methods.js';
+import { registerNeedsMethods } from './needs-methods.js';
 import { registerTwinMethods } from './twin-methods.js';
 
 interface MethodRegistrar {
@@ -65,6 +66,7 @@ export function registerAllMethods(
   registerAuthMethods(server, deps);
   registerZenMethods(server, deps);
   registerBackupMethods(server, deps);
+  registerNeedsMethods(server);
   registerTwinMethods(server, deps);
 }
 
@@ -92,5 +94,6 @@ export {
   registerAuthMethods,
   registerZenMethods,
   registerBackupMethods,
+  registerNeedsMethods,
   registerTwinMethods,
 };

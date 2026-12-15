@@ -1,0 +1,211 @@
+from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
+import json
+import shlex
+import stat
+import subprocess
+import sys
+import time
+
+import pytest
+
+from openrappter import needs
+
+
+@pytest.fixture(autouse=True)
+def folder(tmp_path, monkeypatch):
+    path = tmp_path / "needs"
+    monkeypatch.setenv("OPENRAPPTER_NEEDS_DIR", str(path))
+    return path
+
+
+def test_cards(folder):
+    card = needs.create("Proceed?", [{"label": "Yes", "rec": True, "action": "allow"},
+                                     {"label": "No"}], id="z.1", ctx="Build")
+    other = needs.create("Next?", ["OK"], id="a")
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert stat.S_IMODE((folder / "z.1.json").stat().st_mode) == 0o600
+    assert needs.get("z.1") == card
+    assert other["opts"] == [{"label": "OK"}]
+    assert needs.format_card_text(card) == "Proceed?\nBuild\n1. Yes (recommended)\n2. No\nReply with a number."
+    (folder / "broken.json").write_text("{")
+    (folder / "bad.json").write_text('{"v":1,"id":"bad","opts":[]}')
+    assert needs.list_open() == [card, other]
+    reply = needs.answer("z.1", 1, "imessage")
+    assert reply == {"v": 1, "id": "z.1", "choice": 1, "label": "Yes", "action": "allow",
+                     "by": "imessage", "answered": reply["answered"]}
+    assert needs.read_answer("z.1") == needs.wait("z.1", 0) == reply
+    assert stat.S_IMODE((folder / "z.1.answer.json").stat().st_mode) == 0o600
+    assert needs.list_open() == [other]
+
+
+def test_first_answer_wins():
+    cid = needs.create("Choose", ["A", "B"])["id"]
+
+    def attempt(choice):
+        try:
+            return needs.answer(cid, choice, "cli")
+        except needs.NeedClosed:
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(attempt, [1, 2]))
+    assert results.count(None) == 1
+    assert needs.read_answer(cid) in [r for r in results if r]
+
+
+def test_answer_filename_collision():
+    needs.create("First", ["OK"], id="card")
+    with pytest.raises(needs.NeedError):
+        needs.create("Second", ["OK"], id="card.answer")
+    assert needs.prune(0) == 0
+    needs.withdraw("card")
+    second = needs.create("Second", ["OK"], id="card.answer")
+    assert needs.prune(0) == 0
+    assert needs.list_open() == [second]
+
+
+def test_closed():
+    needs.create("Expired", ["OK"], id="expired", ttl=-1)
+    needs.create("Withdrawn", ["OK"], id="gone")
+    needs.withdraw("gone")
+    assert needs.get("gone") is None
+    assert needs.list_open() == []
+    for cid in ("expired", "gone", "missing"):
+        with pytest.raises(needs.NeedClosed):
+            needs.answer(cid, 1, "cli")
+        assert needs.wait(cid, 1) is None
+
+
+def test_prune(monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now - 8 * 86400)
+    for cid in ("answered", "withdrawn", "open"):
+        needs.create("Old", ["OK"], id=cid)
+    needs.create("Expired", ["OK"], id="expired", ttl=10)
+    needs.answer("answered", 1, "cli")
+    needs.answer("withdrawn", 1, "cli")
+    needs.withdraw("withdrawn")
+    monkeypatch.setattr(time, "time", lambda: now)
+    needs.create("Recent", ["OK"], id="recent", ttl=-1)
+    assert needs.prune() == 3
+    assert needs.get("open") and needs.get("recent")
+    assert not needs.get("answered") and not needs.get("expired")
+    assert not needs.read_answer("answered") and not needs.read_answer("withdrawn")
+    assert needs.prune() == 0
+
+
+@pytest.mark.parametrize("cid", ["", "../x", "a/b", "a\n", "a" * 81])
+def test_bad_id(cid):
+    with pytest.raises(ValueError):
+        needs.create("Test", ["OK"], id=cid)
+    with pytest.raises(ValueError):
+        needs.read_answer(cid)
+
+
+def test_options():
+    for opts in ([], ["a"] * 10, [{}]):
+        with pytest.raises(ValueError):
+            needs.create("Bad", opts)
+    cid = needs.create("Valid", ["a"] * 9)["id"]
+    for choice in (0, -1, 10, True, 1.5):
+        with pytest.raises(ValueError):
+            needs.answer(cid, choice, "cli")
+    assert needs.answer(cid, 9, "cli")["choice"] == 9
+
+
+def hook(monkeypatch, **event):
+    monkeypatch.setattr(sys, "stdin", StringIO(json.dumps({"cwd": "/tmp/project", **event})))
+    needs.main(["claude-hook"])
+
+
+@pytest.mark.parametrize("choice", [1, 2, 3])
+def test_permission(monkeypatch, capsys, choice):
+    monkeypatch.setattr(needs, "HOOK_TIMEOUT", 3)
+    suggestions = [{"type": "addRules", "behavior": "allow"}]
+
+    def respond():
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            cards = needs.list_open()
+            if cards:
+                card = cards[0]
+                assert card["title"] == "Claude Code in project wants to run Bash"
+                assert card["ctx"] == "pwd" and card["source"] == "claude-code"
+                assert [o["label"] for o in card["opts"]] == ["Allow once", "No", "Always"]
+                return needs.answer(card["id"], choice, "cli")
+            time.sleep(0.01)
+        pytest.fail("Permission card never appeared")
+
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(respond)
+        hook(monkeypatch, hook_event_name="PermissionRequest", tool_name="Bash",
+             tool_input={"command": "pwd"}, permission_suggestions=suggestions)
+        pending.result()
+    decision = {1: {"behavior": "allow"},
+                2: {"behavior": "deny", "message": "The user said no from OpenRappter."},
+                3: {"behavior": "allow", "updatedPermissions": suggestions}}[choice]
+    assert json.loads(capsys.readouterr().out) == {
+        "hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}
+
+
+@pytest.mark.parametrize("notification", ["idle_prompt", "agent_needs_input", "elicitation_dialog"])
+def test_notification(monkeypatch, capsys, notification):
+    hook(monkeypatch, hook_event_name="Notification", notification_type=notification, message="Hi")
+    card, = needs.list_open()
+    assert card["title"].endswith("waiting for you") and card["ctx"] == "Hi"
+    assert card["opts"] == [{"label": "Seen", "rec": True}]
+    assert not capsys.readouterr().out
+
+
+def test_stop(monkeypatch, capsys):
+    hook(monkeypatch, hook_event_name="Notification", notification_type="other")
+    hook(monkeypatch, hook_event_name="Stop", stop_hook_active=True)
+    assert not needs.list_open()
+    hook(monkeypatch, hook_event_name="Stop", last_assistant_message="All\ndone")
+    card, = needs.list_open()
+    assert card["title"].endswith("finished") and card["ctx"] == "All done"
+    assert card["opts"][0]["label"] == "OK"
+    assert not capsys.readouterr().out
+
+
+def test_timeout_and_malformed(monkeypatch, capsys, folder):
+    monkeypatch.setattr(needs, "HOOK_TIMEOUT", 0.01)
+    hook(monkeypatch, hook_event_name="PermissionRequest", tool_name="Read")
+    for raw in ("", "{", "null", "[]", '{"hook_event_name":"Stop","last_assistant_message":1}'):
+        monkeypatch.setattr(sys, "stdin", StringIO(raw))
+        needs.main(["claude-hook"])
+    assert not list(folder.iterdir())
+    assert capsys.readouterr() == ("", "")
+
+
+def test_installer(tmp_path, capsys):
+    settings = tmp_path / "settings.json"
+    backup = tmp_path / "settings.json.bak"
+    args = ["install-claude-hook", "--settings", str(settings)]
+    existing = {"matcher": "Bash", "hooks": [{"type": "command", "command": "other"}]}
+    original = json.dumps({"theme": "dark", "hooks": {"Stop": [existing], "Other": []}})
+    settings.write_text(original)
+    needs.main([*args, "--dry-run"])
+    preview = json.loads(capsys.readouterr().out)
+    assert settings.read_text() == original and not backup.exists()
+    needs.main(args)
+    needs.main(args)
+    assert backup.read_text() == original
+    assert json.loads(settings.read_text()) == preview
+    assert preview["theme"] == "dark" and preview["hooks"]["Other"] == []
+    command = f"{shlex.quote(sys.executable)} -m openrappter.needs claude-hook"
+    for kind in ("Stop", "PermissionRequest", "Notification"):
+        before = [existing] if kind == "Stop" else []
+        assert preview["hooks"][kind] == before + [{"hooks": [{"type": "command", "command": command}]}]
+
+
+def test_cli():
+    def run(*args):
+        return subprocess.check_output([sys.executable, "-m", *args], text=True).strip()
+
+    cid = run("openrappter.needs", "create", "--title", "Ready?", "--opt", "Go", "--opt", "Wait")
+    assert run("openrappter.cli", "needs", "list") == f"{cid}\tReady?"
+    assert "2. Wait" in run("openrappter.needs", "show", cid)
+    assert json.loads(run("openrappter.cli", "needs", "answer", cid, "2"))["by"] == "cli"
+    assert run("openrappter.needs", "prune") == "0"

@@ -693,6 +693,8 @@ Examples:
     subparsers = parser.add_subparsers(dest='command', help='Commands')
 
     from openrappter import needs, tidy
+    from openrappter.agents import climb_agent
+    climb_agent.add_commands(subparsers.add_parser('climb', help='Manage approved overnight climbs'))
     needs.add_commands(subparsers.add_parser('needs', help='Manage approval cards'))
     tidy.add_commands(subparsers.add_parser('tidy', help='Find disk space and request approval'))
 
@@ -730,6 +732,8 @@ Examples:
         return needs.run(args)
     if args.command == 'tidy':
         return tidy.run(args)
+    if args.command == 'climb':
+        return climb_agent.run(args)
 
     # Handle clawhub commands before full initialization
     if args.command == 'clawhub':

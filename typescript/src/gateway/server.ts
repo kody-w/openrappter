@@ -28,6 +28,7 @@ import { registerShowcaseMethods } from './methods/showcase-methods.js';
 import { registerRappterMethods } from './methods/rappter-methods.js';
 import { registerAuthMethods } from './methods/auth-methods.js';
 import { registerBackupMethods } from './methods/backup-methods.js';
+import { registerNeedsMethods, watchNeeds } from './methods/needs-methods.js';
 import type { RappterManager } from './rappter-manager.js';
 import { VERSION } from '../version.js';
 
@@ -91,6 +92,7 @@ export class GatewayServer {
   private config: GatewayConfig;
   private startedAt: number | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
+  private stopNeedsWatcher?: () => void;
 
   // Rappter multi-soul manager
   private rappterManager?: RappterManager;
@@ -290,10 +292,13 @@ export class GatewayServer {
       this.httpServer!.on('error', reject);
     });
 
+    this.stopNeedsWatcher = await watchNeeds(() => this.broadcast('needs.changed', {}));
     console.log(`Gateway server started on ${host}:${this.config.port}`);
   }
 
   async stop(): Promise<void> {
+    this.stopNeedsWatcher?.();
+    this.stopNeedsWatcher = undefined;
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;
@@ -443,11 +448,18 @@ export class GatewayServer {
           }
           if (isRpc) {
             if (method) {
-              const result = await method.handler(parsed.params || {}, {
-                id: 'http', connectedAt: new Date().toISOString(), authenticated,
-                subscriptions: new Set(), lastActivity: Date.now(), metadata: {},
-              });
-              res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result }));
+              try {
+                const result = await method.handler(parsed.params || {}, {
+                  id: 'http', connectedAt: new Date().toISOString(), authenticated,
+                  subscriptions: new Set(), lastActivity: Date.now(), metadata: {},
+                });
+                res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result }));
+              } catch (error) {
+                res.end(JSON.stringify({
+                  jsonrpc: '2.0', id: parsed.id,
+                  error: { code: RPC_ERROR.INTERNAL_ERROR, message: (error as Error).message },
+                }));
+              }
             } else {
               res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32601, message: `Method not found: ${parsed.method}` } }));
             }
@@ -1057,6 +1069,7 @@ export class GatewayServer {
 
     // Backup & restore methods
     registerBackupMethods(this);
+    registerNeedsMethods(this);
 
     // Rappter multi-soul methods
     if (this.rappterManager) {

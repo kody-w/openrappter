@@ -1,0 +1,218 @@
+import { randomUUID } from 'node:crypto';
+import { access, link, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+export class NeedError extends Error {}
+export class NeedClosed extends NeedError {}
+
+export interface Option {
+  label: string;
+  action?: unknown;
+  rec?: boolean;
+}
+
+export interface Card {
+  v: 1;
+  id: string;
+  title: string;
+  opts: Option[];
+  ctx?: string | null;
+  source?: string;
+  created: number;
+  expires?: number | null;
+}
+
+export interface Answer {
+  v: 1;
+  id: string;
+  choice: number;
+  label: string;
+  action?: unknown;
+  by: string;
+  answered: number;
+}
+
+export interface CreateOptions {
+  id?: string;
+  ctx?: string | null;
+  source?: string;
+  ttl?: number | null;
+}
+
+const now = () => Date.now() / 1000;
+const validId = (id: string) => typeof id === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(id);
+const expired = (card: Card) => card.expires != null && card.expires <= now();
+
+export async function needsDir(): Promise<string> {
+  const dir = (process.env.OPENRAPPTER_NEEDS_DIR || '~/.openrappter/needs').replace(/^~(?=\/|$)/, homedir());
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+async function pathFor(id: string, answer = false): Promise<string> {
+  if (!validId(id)) throw new NeedError('Invalid need id');
+  return join(await needsDir(), id + (answer ? '.answer.json' : '.json'));
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+async function read(path: string) {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'));
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function publish(path: string, value: Card | Answer, exclusive = false) {
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+    // A hard link publishes the complete answer without replacing another channel's win.
+    if (exclusive) await link(tmp, path);
+    else await rename(tmp, path);
+  } catch (error) {
+    if (exclusive && (error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new NeedClosed('Already answered');
+    }
+    throw error;
+  } finally {
+    await rm(tmp, { force: true });
+  }
+}
+
+function validOptions(opts: Option[]): boolean {
+  return Array.isArray(opts) && opts.length >= 1 && opts.length <= 9 &&
+    opts.every(opt => typeof opt?.label === 'string');
+}
+
+export async function create(title: string, opts: (string | Option)[], {
+  id = randomUUID().replaceAll('-', ''), ctx = null, source = 'openrappter', ttl = null,
+}: CreateOptions = {}): Promise<Card> {
+  const path = await pathFor(id);
+  if (typeof title !== 'string') throw new NeedError('Missing title');
+  if (ctx != null && typeof ctx !== 'string') throw new NeedError('Invalid context');
+  if (typeof source !== 'string') throw new NeedError('Invalid source');
+  if (ttl != null && !Number.isFinite(ttl)) throw new NeedError('Invalid ttl');
+  const options = Array.isArray(opts) ? opts.map(opt => typeof opt === 'string' ? { label: opt } : opt) : [];
+  if (!validOptions(options)) throw new NeedError('Expected 1 to 9 labeled options');
+  if (await exists(path) || await exists(await pathFor(id, true))) {
+    throw new NeedError(`Card already exists: ${id}`);
+  }
+  const created = now();
+  const card: Card = {
+    v: 1, id, title, opts: options, source, created,
+    expires: ttl == null ? null : created + ttl,
+  };
+  if (ctx != null) card.ctx = ctx;
+  await publish(path, card);
+  return card;
+}
+
+export async function get(id: string): Promise<Card | null> {
+  const card = await read(await pathFor(id));
+  if (card?.v !== 1 || card.id !== id || typeof card.title !== 'string' ||
+      !validOptions(card.opts) || !Number.isFinite(card.created) ||
+      (card.expires != null && !Number.isFinite(card.expires)) ||
+      (card.ctx != null && typeof card.ctx !== 'string')) return null;
+  return card;
+}
+
+async function files(): Promise<Set<string>> {
+  const entries = await readdir(await needsDir(), { withFileTypes: true });
+  return new Set(entries.filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+    .map(entry => entry.name.slice(0, -5)));
+}
+
+export async function listOpen(): Promise<Card[]> {
+  const cards: Card[] = [];
+  const ids = await files();
+  for (const id of ids) {
+    if (!validId(id) || ids.has(`${id}.answer`)) continue;
+    const card = await get(id);
+    if (card && !expired(card)) cards.push(card);
+  }
+  return cards.sort((a, b) => a.created - b.created);
+}
+
+export async function answer(id: string, choice: number, by: string): Promise<Answer> {
+  const card = await get(id);
+  const path = await pathFor(id, true);
+  if (!card || expired(card) || await exists(path)) throw new NeedClosed(`Card closed or already answered: ${id}`);
+  if (!Number.isInteger(choice) || choice < 1 || choice > card.opts.length) {
+    throw new RangeError('Invalid choice');
+  }
+  const { label, action } = card.opts[choice - 1];
+  const result: Answer = { v: 1, id, choice, label, by, answered: now() };
+  if (action !== undefined) result.action = action;
+  await publish(path, result, true);
+  return result;
+}
+
+export async function readAnswer(id: string): Promise<Answer | null> {
+  const result = await read(await pathFor(id, true));
+  return result?.v === 1 && result.id === id && Number.isInteger(result.choice) &&
+    Number.isFinite(result.answered) ? result : null;
+}
+
+export async function wait(id: string, timeout: number, poll = 0.25): Promise<Answer | null> {
+  const deadline = performance.now() + timeout * 1000;
+  while (true) {
+    const result = await readAnswer(id);
+    if (result) return result;
+    const card = await get(id);
+    const remaining = deadline - performance.now();
+    if (!card || expired(card) || remaining <= 0) return null;
+    await sleep(Math.min(poll * 1000, remaining));
+  }
+}
+
+export async function withdraw(id: string): Promise<void> {
+  if (await get(id)) await rm(await pathFor(id), { force: true });
+}
+
+export async function prune(maxAgeDays = 7): Promise<number> {
+  const cutoff = now() - maxAgeDays * 86400;
+  let count = 0;
+  const ids = await files();
+  for (const id of ids) {
+    if (id.endsWith('.answer')) {
+      const owner = id.slice(0, -7);
+      if (validId(owner) && !ids.has(owner)) {
+        const orphan = await readAnswer(owner);
+        if (orphan && orphan.answered < cutoff) {
+          await rm(await pathFor(owner, true), { force: true });
+          count++;
+          continue;
+        }
+      }
+    }
+    if (!validId(id)) continue;
+    const card = await get(id);
+    if (!card || card.created >= cutoff) continue;
+    const answered = ids.has(`${id}.answer`);
+    if (!answered && !expired(card)) continue;
+    await rm(await pathFor(id), { force: true });
+    if (answered) await rm(await pathFor(id, true), { force: true });
+    count++;
+  }
+  return count;
+}
+
+export function formatCardText(card: Card): string {
+  const lines = [card.title];
+  if (card.ctx) lines.push(card.ctx);
+  card.opts.forEach((opt, i) => lines.push(`${i + 1}. ${opt.label}${opt.rec ? ' (recommended)' : ''}`));
+  return [...lines, 'Reply with a number.'].join('\n');
+}

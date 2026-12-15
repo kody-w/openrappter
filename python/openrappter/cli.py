@@ -676,6 +676,9 @@ Examples:
     # ClawHub subcommands
     subparsers = parser.add_subparsers(dest='command', help='Commands')
 
+    from openrappter import needs
+    needs.add_commands(subparsers.add_parser('needs', help='Manage approval cards'))
+
     # clawhub search
     clawhub_parser = subparsers.add_parser('clawhub', help='ClawHub skill management')
     clawhub_sub = clawhub_parser.add_subparsers(dest='clawhub_command')
@@ -705,6 +708,9 @@ Examples:
     rh_uninstall_parser.add_argument('agent', help='Agent name to uninstall')
     
     args = parser.parse_args()
+
+    if args.command == 'needs':
+        return needs.run(args)
 
     # Handle clawhub commands before full initialization
     if args.command == 'clawhub':

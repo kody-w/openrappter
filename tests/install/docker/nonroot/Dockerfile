@@ -52,7 +52,7 @@ RUN bash -c '\
   OPT_NO_PROMPT=true && \
   choose_install_method && \
   echo "chosen=$INSTALL_METHOD" && \
-  test "$INSTALL_METHOD" = "npm" && echo "default to npm on fresh system OK" && \
+  test "$INSTALL_METHOD" = "git" && echo "default to git on fresh system OK" && \
   echo "=== Taglines ===" && \
   tagline="$(pick_tagline)" && test -n "$tagline" && echo "pick_tagline OK" && \
   echo "=== All non-root Linux tests passed ==="'

@@ -47,6 +47,27 @@ describe('copilot-token', () => {
   });
 
   describe('resolveCopilotApiToken', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each([
+      ['gho_modern', undefined],
+      ['github_pat_modern', 'https://api.example'],
+    ])('uses %s directly instead of the exchange cache', async (githubToken, endpoint) => {
+      const { resolveCopilotApiToken } = await import('../copilot-token.js');
+      vi.stubEnv('OPENRAPPTER_COPILOT_CAPI_URL', endpoint);
+      const cachePath = path.join(tmpDir, 'cached-token.json');
+      const cached = JSON.stringify({ token: 'legacy', expiresAt: Date.now() + 3600000 });
+      fs.writeFileSync(cachePath, cached);
+      const fetchImpl = vi.fn();
+
+      const result = await resolveCopilotApiToken({ githubToken, cachePath, fetchImpl });
+
+      expect(result.token).toBe(githubToken);
+      expect(result.baseUrl).toBe(endpoint ?? 'https://api.githubcopilot.com');
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(fs.readFileSync(cachePath, 'utf8')).toBe(cached);
+    });
+
     it('should return cached token if still valid', async () => {
       const { resolveCopilotApiToken } = await import('../copilot-token.js');
       const cachePath = path.join(tmpDir, 'cached-token.json');

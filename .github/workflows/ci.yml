@@ -7,7 +7,19 @@ on:
     branches: [main]
 
 jobs:
+  boundary:
+    name: Boundary check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/boundary_check.py "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
   typescript:
+    needs: boundary
     name: TypeScript (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     strategy:
@@ -30,8 +42,9 @@ jobs:
       - run: npm test
 
   macos-menu-bar:
+    needs: boundary
     name: macOS Menu Bar App
-    runs-on: macos-14
+    runs-on: macos-latest
     defaults:
       run:
         working-directory: macos
@@ -44,6 +57,7 @@ jobs:
       - run: swift build --product RunTests && .build/debug/RunTests
 
   python:
+    needs: boundary
     name: Python (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:

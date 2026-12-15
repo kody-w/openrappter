@@ -284,8 +284,11 @@ def _http_form(url, data, timeout=15):
         return json.loads(resp.read().decode("utf-8"))
 
 
+_DIRECT_CAPI_PREFIXES = ("gho_", "github_pat_")
+
+
 def _github_token():
-    """Env → saved token file → gh CLI (ghu_ only — gho_ tokens can't exchange)."""
+    """Env → saved token file → consumer profile → gh CLI."""
     token = (
         os.environ.get("COPILOT_GITHUB_TOKEN")
         or os.environ.get("GITHUB_TOKEN")
@@ -309,6 +312,7 @@ def _github_token():
     try:
         out = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=10)
         cli = out.stdout.strip() if out.returncode == 0 else ""
+        # gh CLI gho_ tokens are not Copilot-approved; only accept exchangeable ghu_.
         if cli.startswith("ghu_"):
             return cli
     except (OSError, subprocess.SubprocessError):
@@ -383,9 +387,20 @@ def _atomic_private_json(path, value):
             os.unlink(temporary)
 
 
+def _direct_capi_session(token):
+    import time
+
+    _copilot_cache.update(
+        token=token,
+        endpoint=os.environ.get("OPENRAPPTER_COPILOT_CAPI_URL", "https://api.githubcopilot.com"),
+        expires_at=time.time() + 3600,
+        direct_capi=True,
+    )
+    return _copilot_cache
+
+
 def copilot_session():
-    """Short-lived Copilot API token + endpoint, cached with a 60s expiry
-    buffer like the kernel; re-exchanged from the GitHub token when stale."""
+    """Resolve a direct or exchanged Copilot session with a 60s expiry buffer."""
     import time
 
     if _copilot_cache["token"] and time.time() < _copilot_cache["expires_at"] - 60:
@@ -393,6 +408,8 @@ def copilot_session():
     gh = _github_token()
     if not gh:
         return None
+    if gh.startswith(_DIRECT_CAPI_PREFIXES):
+        return _direct_capi_session(gh)
     prefix = "token" if gh.startswith("ghu_") else "Bearer"
     try:
         status, data = _http_json(
@@ -412,6 +429,8 @@ def copilot_session():
         refreshed = refresh_github_token()
         if not refreshed:
             return None
+        if refreshed.startswith(_DIRECT_CAPI_PREFIXES):
+            return _direct_capi_session(refreshed)
         prefix = "token" if refreshed.startswith("ghu_") else "Bearer"
         try:
             status, data = _http_json(
@@ -434,6 +453,7 @@ def copilot_session():
     _copilot_cache["token"] = data.get("token")
     _copilot_cache["endpoint"] = (data.get("endpoints") or {}).get("api", "https://api.githubcopilot.com")
     _copilot_cache["expires_at"] = data.get("expires_at") or 0
+    _copilot_cache["direct_capi"] = False
     return _copilot_cache
 
 
@@ -498,6 +518,9 @@ def llm_chat(messages, tools):
     session = copilot_session()
     if not session:
         raise RuntimeError("Copilot not authenticated — set GITHUB_TOKEN or run `gh auth login`")
+    payload = {"model": MODEL, "messages": messages, "tools": tools or None}
+    if not session.get("direct_capi"):
+        payload["max_tokens"] = 2000
     try:
         status, data = _http_json(
             f"{session['endpoint']}/chat/completions",
@@ -509,7 +532,7 @@ def llm_chat(messages, tools):
                 "Copilot-Integration-Id": "vscode-chat",
                 "Content-Type": "application/json",
             },
-            payload={"model": MODEL, "messages": messages, "tools": tools or None, "max_tokens": 2000},
+            payload=payload,
             timeout=120,
         )
     except urllib.error.HTTPError as e:

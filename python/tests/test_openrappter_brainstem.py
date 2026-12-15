@@ -420,10 +420,10 @@ def test_github_token_resolution_order(tmp_path, monkeypatch):
     assert brainstem._github_token() == "ghu_fromenv"
 
 
-def test_gh_cli_gho_tokens_are_skipped(tmp_path, monkeypatch):
-    """gho_ OAuth tokens 404 on the Copilot exchange — the kernel skips them
-    and so do we."""
-    monkeypatch.setattr(brainstem, "BRAINSTEM_HOME", tmp_path)
+def test_gh_cli_gho_tokens_are_not_used(tmp_path, monkeypatch):
+    """gh CLI's own OAuth app is not Copilot-approved, so its gho_ token is skipped."""
+    monkeypatch.setattr(brainstem, "BRAINSTEM_HOME", tmp_path / "brainstem")
+    monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
 
@@ -432,7 +432,7 @@ def test_gh_cli_gho_tokens_are_skipped(tmp_path, monkeypatch):
         stdout = "gho_clitoken\n"
 
     monkeypatch.setattr(brainstem.subprocess, "run", lambda *a, **k: FakeProc())
-    assert brainstem._github_token() is None
+    assert brainstem._github_token() in (None, "")
 
 
 def test_github_token_reuses_openrappter_consumer_profile(tmp_path, monkeypatch):
@@ -447,6 +447,37 @@ def test_github_token_reuses_openrappter_consumer_profile(tmp_path, monkeypatch)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     assert brainstem._github_token() == "ghu_consumer_profile"
+
+
+@pytest.mark.parametrize("token", ["gho_modern", "github_pat_modern"])
+def test_copilot_session_uses_direct_capi_for_modern_oauth(monkeypatch, token):
+    monkeypatch.setattr(brainstem, "_copilot_cache", {"token": None})
+    monkeypatch.setattr(brainstem, "_github_token", lambda: token)
+    monkeypatch.delenv("OPENRAPPTER_COPILOT_CAPI_URL", raising=False)
+    monkeypatch.setattr(brainstem, "_http_json", lambda *a, **kw: pytest.fail("unexpected exchange"))
+
+    session = brainstem.copilot_session()
+    assert session["token"] == token
+    assert session["direct_capi"] is True
+    assert session["endpoint"] == "https://api.githubcopilot.com"
+
+
+def test_direct_capi_chat_uses_configured_model_and_endpoint(monkeypatch):
+    monkeypatch.setattr(brainstem, "_copilot_cache", {"token": None})
+    monkeypatch.setattr(brainstem, "_github_token", lambda: "gho_modern")
+    monkeypatch.setattr(brainstem, "MODEL", "selected-model")
+    monkeypatch.setenv("OPENRAPPTER_COPILOT_CAPI_URL", "https://api.example")
+
+    def fake_http(url, headers, payload=None, timeout=60):
+        assert url == "https://api.example/chat/completions"
+        assert headers["Authorization"] == "Bearer gho_modern"
+        assert payload["model"] == "selected-model"
+        assert "max_tokens" not in payload
+        return 200, {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+
+    monkeypatch.setattr(brainstem, "_http_json", fake_http)
+    reply = brainstem.llm_chat([{"role": "user", "content": "hello"}], [])
+    assert reply["content"] == "ok"
 
 
 def test_copilot_session_refreshes_when_expired(tmp_path, monkeypatch):

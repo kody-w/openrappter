@@ -14,6 +14,8 @@ import tempfile
 import time
 import uuid
 
+from openrappter import home_dir
+
 
 class NeedError(Exception):
     """An approval card operation failed."""
@@ -28,7 +30,7 @@ HOOK_TIMEOUT = 55
 
 
 def needs_dir() -> Path:
-    folder = Path(os.getenv("OPENRAPPTER_NEEDS_DIR") or "~/.openrappter/needs").expanduser()
+    folder = Path(os.getenv("OPENRAPPTER_NEEDS_DIR") or home_dir() / "needs").expanduser()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     return folder
 

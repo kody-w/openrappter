@@ -34,7 +34,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Optional
 
-from openrappter import __version__
+from openrappter import __version__, home_dir
 
 # Package root for agent discovery
 PACKAGE_ROOT = Path(__file__).parent
@@ -73,6 +73,7 @@ class AgentRegistry:
 
     def __init__(self, agents_dir: Path = None):
         self.agents_dir = agents_dir or PACKAGE_ROOT / "agents"
+        self.user_agents_dir = home_dir() / "agents" if agents_dir is None else None
         self._agents = {}
         self._clawhub_agents = {}
         self._loaded = False
@@ -89,29 +90,44 @@ class AgentRegistry:
         # Import BasicAgent for type checking
         try:
             from openrappter.agents.basic_agent import BasicAgent
+            # RAR agents import this shorter path, sometimes with a fallback stub.
+            sys.modules.setdefault("agents.basic_agent", sys.modules[BasicAgent.__module__])
         except ImportError:
             BasicAgent = None
         
         # Scan for agent files
-        for file_path in self.agents_dir.glob("*_agent.py"):
+        files = list(self.agents_dir.glob("*_agent.py"))
+        if self.user_agents_dir:
+            files.extend(self.user_agents_dir.glob("*_agent.py"))
+        for file_path in files:
             if file_path.name.startswith("_") or file_path.name == "basic_agent.py":
                 continue
             
             try:
-                module_name = file_path.stem
+                user_agent = file_path.parent == self.user_agents_dir
+                module_name = f"user_{file_path.stem}" if user_agent else file_path.stem
                 spec = importlib.util.spec_from_file_location(
                     f"agents.{module_name}", 
                     file_path
                 )
                 module = importlib.util.module_from_spec(spec)
                 sys.modules[f"agents.{module_name}"] = module
-                spec.loader.exec_module(module)
+                if user_agent:
+                    # A replacement after undo must never run stale bytecode.
+                    exec(compile(file_path.read_bytes(), str(file_path), "exec"), module.__dict__)
+                else:
+                    spec.loader.exec_module(module)
                 
                 for name, obj in inspect.getmembers(module, inspect.isclass):
+                    if user_agent and obj.__module__ != module.__name__:
+                        continue
                     if BasicAgent and issubclass(obj, BasicAgent) and obj is not BasicAgent:
                         try:
                             agent_instance = obj()
                             agent_name = getattr(agent_instance, 'name', name)
+                            if user_agent and agent_name in self._agents:
+                                logging.warning(f"Skipping duplicate user agent {agent_name}")
+                                continue
                             self._agents[agent_name] = {
                                 'class': obj,
                                 'instance': agent_instance,
@@ -121,7 +137,7 @@ class AgentRegistry:
                             }
                         except Exception as e:
                             logging.warning(f"Failed to instantiate {name}: {e}")
-                    elif hasattr(obj, 'metadata') and hasattr(obj, 'perform'):
+                    elif not user_agent and hasattr(obj, 'metadata') and hasattr(obj, 'perform'):
                         try:
                             agent_instance = obj()
                             agent_name = getattr(agent_instance, 'name', name)

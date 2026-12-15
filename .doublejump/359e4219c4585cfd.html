@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Proof certificate 359e4219c4585cfd</title>
+<style>body{margin:0;font:18px/1.55 -apple-system,system-ui;background:#fafaf7;color:#1d1d1f}main{max-width:760px;margin:0 auto;padding:56px 24px}
+.seal{display:inline-block;padding:6px 16px;border-radius:20px;background:#d8f5dc;font-weight:600}h1{font-size:30px;margin:18px 0 8px}
+.goal{font-size:22px}dl{display:grid;grid-template-columns:140px 1fr;gap:6px 16px}dt{color:#777}
+details{margin-top:28px}summary{cursor:pointer;color:#666}pre{white-space:pre-wrap;background:#fff;border:1px solid #e5e5e0;border-radius:10px;padding:14px;font-size:13px}</style></head>
+<body><main><span class="seal">Proof passed</span><h1>Certificate 359e4219c4585cfd</h1><p class="goal">Polish OpenRappter&#x27;s TypeScript gateway (typescript/src/gateway and what it uses): make it more reliable for the people and apps that talk to it, without loosening its safety (doors, origin and host checks, honest health and honest offline replies). Good directions: questions saved while no AI was connected should be answered and delivered into the same conversation once AI is back; replies should stream; bad requests (like an empty message) should get clear errors; very long messages and several conversations at once should just work; conversation history should survive a restart. Keep every existing test passing and add tests for what you change. Change only typescript/src.</p>
+<dl><dt>Passed</dt><dd>2026-12-15T00:06:24-05:00</dd><dt>AI rounds</dt><dd>1</dd>
+<dt>Code version</dt><dd>526446aa1ad1</dd><dt>Check</dt><dd><code>bash /Users/rappterone/Wildhaven/doublejump/ratchet.sh --target /Users/rappterone/climb-judges/openrappter-gateway --keep /Users/rappterone/climb-judges/openrappter-tidy </code></dd></dl>
+<details><summary>Details: fingerprints, check output, how to re-prove</summary><ul><li><b>openrappter-tidy</b> 4ac907b79b54</li><li><b>openrappter-gateway</b> 8fe70153be36</li></ul><pre>
+&gt; openrappter@3.9.1 build
+&gt; node -e &quot;require(&#x27;fs&#x27;).rmSync(&#x27;dist&#x27;,{recursive:true,force:true})&quot; &amp;&amp; tsc
+
+target openrappter-gateway: 24 of 24 (best was 22); held
+keep openrappter-tidy: 11 of 17 (best was 11); held
+</pre>
+<p>Re-prove it yourself:</p><pre>doublejump verify /Users/rappterone/Wildhaven/doublejump/runs/polish-openrappter-gateway-20261214/certificate.json</pre><pre>{
+  &quot;id&quot;: &quot;359e4219c4585cfd&quot;,
+  &quot;schema&quot;: &quot;doublejump.certificate/1&quot;,
+  &quot;goal&quot;: &quot;Polish OpenRappter&#x27;s TypeScript gateway (typescript/src/gateway and what it uses): make it more reliable for the people and apps that talk to it, without loosening its safety (doors, origin and host checks, honest health and honest offline replies). Good directions: questions saved while no AI was connected should be answered and delivered into the same conversation once AI is back; replies should stream; bad requests (like an empty message) should get clear errors; very long messages and several conversations at once should just work; conversation history should survive a restart. Keep every existing test passing and add tests for what you change. Change only typescript/src.&quot;,
+  &quot;proof&quot;: &quot;bash /Users/rappterone/Wildhaven/doublejump/ratchet.sh --target /Users/rappterone/climb-judges/openrappter-gateway --keep /Users/rappterone/climb-judges/openrappter-tidy &quot;,
+  &quot;workdir&quot;: &quot;/Users/rappterone/Documents/GitHub/openrappter-climbs/polish-openrappter-gateway-20261214&quot;,
+  &quot;climb&quot;: null,
+  &quot;commit&quot;: &quot;526446aa1ad1f88367823eecd7ab1519113a18ad&quot;,
+  &quot;tree&quot;: &quot;8f1a82db23abe8c68c08886ac64ee1dc1eaad9746622944453f8e40fb31309b7&quot;,
+  &quot;clean&quot;: true,
+  &quot;dirty&quot;: [],
+  &quot;pins&quot;: [
+    {
+      &quot;path&quot;: &quot;/Users/rappterone/climb-judges/openrappter-tidy&quot;,
+      &quot;kind&quot;: &quot;git&quot;,
+      &quot;commit&quot;: &quot;4ac907b79b54865d66e197e6767471132980055f&quot;,
+      &quot;clean&quot;: true
+    },
+    {
+      &quot;path&quot;: &quot;/Users/rappterone/climb-judges/openrappter-gateway&quot;,
+      &quot;kind&quot;: &quot;git&quot;,
+      &quot;commit&quot;: &quot;8fe70153be36db3f18e9be1fb23363db1c36505b&quot;,
+      &quot;clean&quot;: true
+    }
+  ],
+  &quot;proof_writes&quot;: [],
+  &quot;rounds&quot;: 1,
+  &quot;started&quot;: &quot;2026-12-14T23:58:52-05:00&quot;,
+  &quot;passed&quot;: &quot;2026-12-15T00:06:24-05:00&quot;,
+  &quot;muscle&quot;: &quot;/Users/rappterone/Wildhaven/doublejump/guard-muscle.sh&quot;,
+  &quot;proof_tail&quot;: &quot;\n&gt; openrappter@3.9.1 build\n&gt; node -e \&quot;require(&#x27;fs&#x27;).rmSync(&#x27;dist&#x27;,{recursive:true,force:true})\&quot; &amp;&amp; tsc\n\ntarget openrappter-gateway: 24 of 24 (best was 22); held\nkeep openrappter-tidy: 11 of 17 (best was 11); held\n&quot;,
+  &quot;reproduce&quot;: &quot;doublejump verify /Users/rappterone/Wildhaven/doublejump/runs/polish-openrappter-gateway-20261214/certificate.json&quot;
+}</pre></details></main></body></html>

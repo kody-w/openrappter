@@ -73,8 +73,9 @@ export async function hasCopilotAvailable(): Promise<boolean> {
  * 2. Cached credentials file (~/.openrappter/credentials/github-token.json)
  * 3. Auth profiles store (~/.openrappter/auth-profiles.json — copilot provider)
  * 4. ~/.openrappter/.env file (saved by onboard/installer device code flow)
- * 5. GH_TOKEN / GITHUB_TOKEN env vars (may be from gh CLI — different OAuth app)
- * 6. gh CLI token (least preferred — usually doesn't have Copilot access)
+ * 5. The global RAPP Brainstem's sign-in (~/.brainstem/…/.copilot_token), borrowed read-only
+ * 6. GH_TOKEN / GITHUB_TOKEN env vars (may be from gh CLI — different OAuth app)
+ * 7. gh CLI token (least preferred — usually doesn't have Copilot access)
  *
  * Note: Steps 2-4 are prioritized over generic env vars because the
  * onboard/installer device code flow produces tokens with Copilot access,
@@ -118,11 +119,16 @@ export async function resolveGithubToken(): Promise<string | null> {
     }
   } catch { /* no .env file */ }
 
-  // 5. Generic env vars (may not have Copilot access)
+  // 5. Borrow the global RAPP Brainstem's sign-in (read-only, never copied)
+  const { readBorrowedBrainstemToken } = await import('./providers/borrowed-token.js');
+  const borrowed = readBorrowedBrainstemToken();
+  if (borrowed) candidates.push({ token: borrowed, source: 'brainstem' });
+
+  // 6. Generic env vars (may not have Copilot access)
   const envToken = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
   if (envToken) candidates.push({ token: envToken, source: 'env:GH_TOKEN|GITHUB_TOKEN' });
 
-  // 6. gh CLI token (least preferred — usually different OAuth app)
+  // 7. gh CLI token (least preferred — usually different OAuth app)
   try {
     const { stdout } = await execAsync('gh auth token 2>/dev/null');
     if (stdout.trim()) candidates.push({ token: stdout.trim(), source: 'gh-cli' });
@@ -141,8 +147,11 @@ export async function resolveGithubToken(): Promise<string | null> {
     try {
       const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
       await resolveCopilotApiToken({ githubToken: candidate.token });
-      // This token works — sync it to all sources so they stay consistent
-      if (candidate.source !== 'credentials') {
+      // This token works — sync it to all sources so they stay consistent.
+      // A borrowed brainstem token is never copied: the brainstem refreshes it.
+      if (candidate.source === 'brainstem') {
+        console.log('🦖 Using the global brainstem\'s Copilot sign-in');
+      } else if (candidate.source !== 'credentials') {
         saveGitHubToken(candidate.token, 'device_code');
       }
       return candidate.token;

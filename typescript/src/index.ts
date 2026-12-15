@@ -339,6 +339,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
               const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
               try {
                 await resolveCopilotApiToken({ githubToken: refreshedToken });
+                // Switch the live provider too, or the retry reuses the rejected token.
+                assistant.setGithubToken(refreshedToken);
                 log(`${EMOJI} Token auto-refreshed — retrying message…`);
                 // Retry the AI call using default assistant
                 const retryResult = await assistant.getResponse(

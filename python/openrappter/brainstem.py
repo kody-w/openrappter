@@ -287,8 +287,34 @@ def _http_form(url, data, timeout=15):
 _DIRECT_CAPI_PREFIXES = ("gho_", "github_pat_")
 
 
+def read_borrowed_brainstem_token():
+    """Borrow the global RAPP Brainstem's Copilot sign-in, read-only.
+
+    The brainstem owns and refreshes this file, so it is read fresh every time
+    and never copied. Path: OPENRAPPTER_BRAINSTEM_TOKEN_FILE, else
+    ~/.brainstem/src/rapp_brainstem/.copilot_token. Off: OPENRAPPTER_BORROW_BRAINSTEM=0.
+    """
+    if os.environ.get("OPENRAPPTER_BORROW_BRAINSTEM", "").strip().lower() in ("0", "false"):
+        return None
+    path = os.environ.get("OPENRAPPTER_BRAINSTEM_TOKEN_FILE") or os.path.expanduser(
+        "~/.brainstem/src/rapp_brainstem/.copilot_token"
+    )
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = handle.read().strip()
+    except OSError:
+        return None
+    if raw.startswith("{"):
+        try:
+            token = json.loads(raw).get("access_token")
+        except ValueError:
+            return None
+        return token.strip() if isinstance(token, str) and token.strip() else None
+    return raw.split()[0] if raw else None
+
+
 def _github_token():
-    """Env → saved token file → consumer profile → gh CLI."""
+    """Env → saved token file → consumer profile → global brainstem (borrowed) → gh CLI."""
     token = (
         os.environ.get("COPILOT_GITHUB_TOKEN")
         or os.environ.get("GITHUB_TOKEN")
@@ -309,6 +335,9 @@ def _github_token():
             return profile_token.strip()
     except (OSError, ValueError):
         pass
+    borrowed = read_borrowed_brainstem_token()
+    if borrowed:
+        return borrowed
     try:
         out = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=10)
         cli = out.stdout.strip() if out.returncode == 0 else ""
@@ -427,6 +456,10 @@ def copilot_session():
         if error.code not in (401, 403, 404):
             return None
         refreshed = refresh_github_token()
+        if not refreshed:
+            # Our own sign-in is rejected and can't refresh: borrow the brainstem's.
+            borrowed = read_borrowed_brainstem_token()
+            refreshed = borrowed if borrowed and borrowed != gh else None
         if not refreshed:
             return None
         if refreshed.startswith(_DIRECT_CAPI_PREFIXES):

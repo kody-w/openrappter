@@ -9,6 +9,7 @@
  */
 
 import type { LLMProvider, Message, ChatOptions, ProviderResponse, Tool, ToolCall, StreamDelta } from './types.js';
+import { readBorrowedBrainstemToken } from './borrowed-token.js';
 import {
   resolveCopilotApiToken,
   clearCachedCopilotToken,
@@ -139,6 +140,7 @@ export class CopilotProvider implements LLMProvider {
 
   private githubToken: string | null = null;
   private resolvedToken: ResolvedCopilotToken | null = null;
+  private borrowed = false;
 
   constructor(options?: { githubToken?: string }) {
     this.githubToken = options?.githubToken ?? null;
@@ -151,6 +153,14 @@ export class CopilotProvider implements LLMProvider {
   setGithubToken(token: string): void {
     this.githubToken = token;
     this.resolvedToken = null;
+    this.borrowed = token === readBorrowedBrainstemToken();
+  }
+
+  /** A borrowed brainstem token is refreshed by the brainstem; pick up its newest one. */
+  private refreshBorrowedToken(): void {
+    if (!this.borrowed) return;
+    const latest = readBorrowedBrainstemToken();
+    if (latest && latest !== this.githubToken) this.githubToken = latest;
   }
 
   /** Resolve the GitHub token from constructor, env, or gh CLI */
@@ -162,8 +172,14 @@ export class CopilotProvider implements LLMProvider {
       process.env.COPILOT_GITHUB_TOKEN ??
       process.env.GH_TOKEN ??
       process.env.GITHUB_TOKEN ??
-      null
+      this.borrowFallback()
     );
+  }
+
+  private borrowFallback(): string | null {
+    const token = readBorrowedBrainstemToken();
+    this.borrowed = token !== null;
+    return token;
   }
 
   /** Invalidate the cached Copilot API token so the next call re-exchanges */
@@ -274,6 +290,7 @@ export class CopilotProvider implements LLMProvider {
       // token expired or was revoked server-side.
       if ((res.status === 401 || res.status === 403) && !options?._isRetry) {
         this.invalidateToken();
+        this.refreshBorrowedToken();
         return this.chat(messages, { ...options, _isRetry: true } as ChatOptions);
       }
       throw new Error(`Copilot API error: HTTP ${res.status}${errBody ? ` — ${errBody}` : ''}`);
@@ -351,6 +368,7 @@ export class CopilotProvider implements LLMProvider {
       const errBody = await res.text().catch(() => '');
       if ((res.status === 401 || res.status === 403) && !options?._isRetry) {
         this.invalidateToken();
+        this.refreshBorrowedToken();
         yield* this.chatStream(messages, { ...options, _isRetry: true } as ChatOptions);
         return;
       }

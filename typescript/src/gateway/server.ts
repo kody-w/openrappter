@@ -32,6 +32,7 @@ import { registerNeedsMethods, watchNeeds } from './methods/needs-methods.js';
 import { checkDoor } from './doors.js';
 import type { RappterManager } from './rappter-manager.js';
 import { VERSION } from '../version.js';
+import { modelState } from './model-state.js';
 
 const DEFAULT_PORT = 18790;
 const DEFAULT_HEARTBEAT_INTERVAL = 30000;
@@ -558,7 +559,8 @@ export class GatewayServer {
         storage: true,
         channels: !!this.channelRegistry,
         agents: !!this.agentHandler,
-        copilot: !!this.onAuthTokenUpdate,
+        // Did a model actually answer? Unknown until the first attempt or the startup sign-in check.
+        copilot: modelState() ?? !!this.onAuthTokenUpdate,
       },
     };
   }
@@ -905,8 +907,9 @@ export class GatewayServer {
       }));
     });
 
-    this.registerMethod('chat.messages', async (params: { sessionId: string; limit?: number }) => {
-      const session = this.sessionStore.get(params.sessionId);
+    this.registerMethod('chat.messages', async (params: { sessionId?: string; sessionKey?: string; limit?: number }) => {
+      // chat.send answers with sessionKey, so accept it here too.
+      const session = this.sessionStore.get(params.sessionId ?? params.sessionKey ?? '');
       if (!session) throw new Error('Session not found');
       let msgs = session.messages;
       if (params.limit) msgs = msgs.slice(-params.limit);

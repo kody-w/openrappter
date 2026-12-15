@@ -81,6 +81,8 @@ export async function hasCopilotAvailable(): Promise<boolean> {
  * onboard/installer device code flow produces tokens with Copilot access,
  * while GH_TOKEN/GITHUB_TOKEN from gh CLI typically do not.
  */
+let borrowNoticeShown = false;
+
 export async function resolveGithubToken(): Promise<string | null> {
   // Collect all candidate tokens in priority order, validate the first one that works
   const candidates: { token: string; source: string }[] = [];
@@ -150,7 +152,8 @@ export async function resolveGithubToken(): Promise<string | null> {
       // This token works — sync it to all sources so they stay consistent.
       // A borrowed brainstem token is never copied: the brainstem refreshes it.
       if (candidate.source === 'brainstem') {
-        console.log('🦖 Using the global brainstem\'s Copilot sign-in');
+        if (!borrowNoticeShown) console.log('🦖 Using the global brainstem\'s Copilot sign-in');
+        borrowNoticeShown = true;
       } else if (candidate.source !== 'credentials') {
         saveGitHubToken(candidate.token, 'device_code');
       }

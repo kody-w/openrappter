@@ -74,6 +74,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // Auto-authenticate: try cached token first, then inline device code flow
   const githubToken = await autoAuthIfNeeded({ silent: opts?.silent });
+  (await import('./gateway/model-state.js')).markModel(!!githubToken);
   if (githubToken) {
     log(`${EMOJI} Copilot token validated`);
   } else {

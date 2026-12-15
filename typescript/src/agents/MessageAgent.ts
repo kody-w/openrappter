@@ -19,7 +19,7 @@ export class MessageAgent extends BasicAgent {
       name: 'Message',
       description:
         'Send messages to people via iMessage, Telegram, Slack, Discord, and more. ' +
-        'For iMessage, use channelId "imessage" and set recipient to the person\'s email or phone number (e.g. "rappter1@icloud.com" or "+15551234567"). ' +
+        'For iMessage, use channelId "imessage" and set recipient to the person\'s email or phone number (e.g. "friend@example.com" or "+15551234567"). ' +
         'For Telegram, use channelId "telegram" with the chat ID.',
       parameters: {
         type: 'object',

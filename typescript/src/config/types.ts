@@ -37,6 +37,7 @@ export interface ChannelConfig {
 export interface GatewayConfig {
   port: number;
   bind: BindMode;
+  allowedOrigins?: string[];
   auth?: {
     mode: AuthMode;
     password?: string;

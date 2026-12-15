@@ -39,6 +39,7 @@ export const RPC_ERROR = {
 export interface GatewayConfig {
   port: number;
   bind: 'loopback' | 'all';
+  allowedOrigins?: string[];
   auth?: {
     mode: 'none' | 'password' | 'token';
     password?: string;

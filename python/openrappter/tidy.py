@@ -19,6 +19,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -42,8 +43,8 @@ WHY = {
     "refetchable": "Local models or mirrors. Move to Trash; they can be downloaded again.",
     "ai-exhaust": "AI session history. Lungs shelves sessions and releases only verified old copies.",
     "stale": "Inactive folder, possibly unique. Cold storage requires a verified shelf copy.",
-    "only-here-git": ("This folder has git work that exists only here; cold storage would back it up "
-                      "encrypted; nothing is deleted until it's verified on the shelf."),
+    "only-here-git": "Git work that exists only here stays put. Everything else goes to the shelf.",
+    "released-trash": "Permanently delete only the listed cold-storage copies older than seven days.",
 }
 ERRORS = (OSError, ValueError, subprocess.SubprocessError, needs.NeedError)
 LOG = logging.getLogger("openrappter.tidy")
@@ -280,13 +281,27 @@ def _candidate(path, kind, rules, opened, sizes, *, approved=None):
         if age <= rules["stale_days"]:
             raise _Skip("active git work" if local_git else "too recent")
         if local_git:
-            kind, action = "only-here-git", "back up first"
+            kind, action = "only-here-git", "Cold-store the rest"
     return dict(info, path=key, kind=kind, action=action, days=int(age))
 
 
 def _disk():
     usage = shutil.disk_usage("/")
     return {"free": usage.free, "total": usage.total, "free_percent": 100 * usage.free / usage.total}
+
+
+def _released(path, decisions):
+    trash = _root() / ".Trash"
+    if (path.parent != trash or not path.name.startswith("lungs-released-")
+            or path.resolve() != path or not path.is_dir() or path.is_mount()):
+        raise _Skip("unsafe Trash entry")
+    st = path.lstat()
+    if st.st_mtime >= time.time() - 7 * DAY:
+        raise _Skip("too recent")
+    until = decisions.get(str(path), 0)
+    if until == "keep" or until > time.time():
+        raise _Skip("kept or snoozed")
+    return [st.st_dev, st.st_ino, st.st_mtime_ns]
 
 
 def scan():
@@ -329,6 +344,20 @@ def scan():
                               children=caches, days=min(c["days"] for c in caches),
                               bytes=sum(c["bytes"] for c in caches),
                               partial=any(c["partial"] for c in caches)))
+    trash = _root() / ".Trash"
+    copies = []
+    if trash.is_dir() and trash.resolve() == trash:
+        for path in trash.glob("lungs-released-*"):
+            try:
+                identity = _released(path, decisions)
+                info = _measure(path, rules["budget_seconds"], {})
+                copies.append(dict(path=str(path), identity=identity, bytes=info["bytes"],
+                                   partial=info["partial"]))
+            except ERRORS as exc:
+                skipped[str(path)] = str(exc)
+    if copies:
+        found.append(dict(path=str(trash), kind="released-trash", action="empty", children=copies,
+                          bytes=sum(c["bytes"] for c in copies), partial=any(c["partial"] for c in copies)))
     _save("sizes", sizes)
     return dict(_disk(), candidates=sorted(found, key=lambda item: -item["bytes"]),
                 skipped=[dict(path=p, reason=r) for p, r in skipped.items()])
@@ -336,9 +365,11 @@ def scan():
 
 def _title(item):
     size = item["bytes"] / GB
-    amount = f"{size:.3g} GB" if size >= .001 else f"{item['bytes']} bytes"
+    amount = f"{size:.3g} GB" if size >= .001 or item["kind"] == "released-trash" else f"{item['bytes']} bytes"
     if item["partial"]:
         amount = "at least " + amount
+    if item["kind"] == "released-trash":
+        return f"Free {amount}: copies already safe in cold storage, waiting in the Trash"
     path = f"~/{Path(item['path']).relative_to(_root())}"
     what = {"ai-exhaust": "AI session history", "cache": "app caches, rebuilt on demand",
             "refetchable": "can be downloaded again"}.get(item["kind"])
@@ -353,11 +384,10 @@ def _lungs():
 
 
 def _cold_limit(item):
-    script = "cold.py" if item["kind"] == "stale" else "lungs.py"
-    if not (_lungs() / script).is_file():
-        return f"Missing lungs: {_lungs() / script}"
-    if item["kind"] == "stale":
-        return "Blocked: cold.py only supports Hatch climb-runs and rounds, not arbitrary folders."
+    scripts = ("lungs.py",) if item["kind"] == "ai-exhaust" else ("cold.py", "lungs.py")
+    for script in scripts:
+        if not (_lungs() / script).is_file():
+            return f"Missing lungs: {_lungs() / script}"
     return None
 
 
@@ -377,21 +407,23 @@ def suggest():
             path = item["path"]
             if any(_overlap(Path(path), Path(old["path"])) for old in cards.values()):
                 continue
-            cold = item["action"] == "cold-store"
+            cold = item["kind"] in ("stale", "only-here-git", "ai-exhaust")
             ctx = WHY[item["kind"]]
             if item["partial"]:
                 ctx += " Size and activity were sampled."
             if item.get("sensitive"):
                 ctx += " This folder contains files named like credentials; the packer refuses real secrets."
-            if "children" in item:
+            if item["kind"] == "released-trash":
+                ctx += "\n" + "\n".join(c["path"] for c in item["children"])
+            elif "children" in item:
                 ctx += " Only listed caches without open files will move."
             note = notes.get(path) or (cold and _cold_limit(item))
             if note:
                 ctx += " " + note
             label = {"cold-store": "Cold-store it", "trash": "Move to Trash",
-                     "back up first": "Back up first"}[item["action"]]
+                     "Cold-store the rest": "Cold-store the rest", "empty": "Empty them"}[item["action"]]
             opts = [{"label": label, "action": item["action"]},
-                    {"label": "Keep", "action": "keep"},
+                    {"label": "Keep for now" if item["kind"] == "released-trash" else "Keep", "action": "keep"},
                     {"label": "Ask me in a week", "action": "week"}]
             # Reserve the mapping before publishing a card another client can answer.
             cid = "tidy-" + uuid.uuid4().hex
@@ -403,41 +435,155 @@ def suggest():
         return created
 
 
-def _move(item):
-    path = Path(item["path"])
-    if item["action"] == "trash":
-        trash = _root() / ".Trash"
-        trash.mkdir(mode=0o700, exist_ok=True)
-        if trash.resolve() != trash:
-            raise ValueError("Unsafe Trash location")
-        dest = trash / (path.name[:48] + "-" + uuid.uuid4().hex)
-        path.rename(dest)
-        return f"Moved to {dest}"
-    limit = _cold_limit(item)
-    if limit:
-        raise ValueError(limit)
-    tool = TOOLS[str(path.relative_to(_root()))]
-    for command in ("land", "letgo"):
-        subprocess.run(["python3", str(_lungs() / "lungs.py"), command, "--tool", tool],
-                       check=True, timeout=1800, stdout=subprocess.DEVNULL,
-                       env={**os.environ, "HOME": str(_root())})
-    return f"Ran lungs land and letgo for {tool}"
+def _move(path):
+    trash = _root() / ".Trash"
+    trash.mkdir(mode=0o700, exist_ok=True)
+    if trash.resolve() != trash:
+        raise ValueError("Unsafe Trash location")
+    dest = trash / (path.name[:48] + "-" + uuid.uuid4().hex)
+    path.rename(dest)
+    return f"Moved to {dest}"
 
 
-def _act(item, decisions):
-    rules = _rules()
+def _empty(item, decisions):
+    removed, failures = 0, []
+    for child in item["children"]:
+        path = Path(child["path"])
+        try:
+            if _released(path, decisions) != child["identity"]:
+                raise _Skip("Trash entry changed")
+            shutil.rmtree(path)
+            removed += 1
+        except ERRORS as exc:
+            failures.append(f"{path}: {exc}")
+    result = f"Emptied {removed} released folders"
+    if failures:
+        raise _Skip("; ".join(failures + [result]))
+    return result
+
+
+def _run_lungs(step, args, receipt):
+    script = _lungs() / ("cold.py" if step in ("stage", "release") else "lungs.py")
+    if not script.is_file():
+        raise ValueError(f"Missing lungs: {script}")
+    brew = Path("/opt/homebrew/bin/python3.13")
+    python = os.getenv("LUNGS_PYTHON") or (str(brew) if brew.is_file() else sys.executable)
+    cmd = [python, str(script), step, *args]
+    timeout = {"stage": 1800, "land": 7200, "restore": 3600, "release": 1800, "letgo": 1800}[step]
+    _log().parent.mkdir(parents=True, exist_ok=True)
+    with _log().open("a") as log:
+        print(shlex.join(cmd), file=log, flush=True)
+        proc = subprocess.run(cmd, timeout=timeout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=log, env={**os.environ, "HOME": str(_root())})
+        output = os.fsdecode(proc.stdout).strip()
+        print(output, file=log)
+    # cold prints a single line; lungs pretty-prints its final object.
+    try:
+        data = json.loads(output[output.rfind("\n{") + 1:])
+    except json.JSONDecodeError:
+        proc.check_returncode()
+        raise
+    if not isinstance(data, dict):
+        raise ValueError("Expected a Lungs receipt")
+    receipt["lungs"] = data
+    proc.check_returncode()
+    outcome = str(data.get("outcome", ""))
+    ok = data.get("ok")
+    if "ok" not in data:
+        if step in ("stage", "release"):
+            ok = outcome.startswith("staged " if step == "stage" else "released ")
+        elif step == "land":
+            verify = data.get("verify")
+            ok = isinstance(verify, dict) and verify.get("ok") is True and bool(data.get("landed"))
+            if args[-1] != "staged" and outcome == "nothing new has gone quiet":
+                ok = True  # letgo can still release previously proven sessions.
+        elif step == "letgo":
+            ok = data.get("spec") == "lungs-letgo/1" and data.get("dry_run") is False
+    if ok is not True or data.get("dry_run") or outcome.startswith("refused"):
+        raise ValueError(data.get("error") or outcome or f"{step} failed")
+    return data
+
+
+def _fetched(job):
+    base = _home() / "tidy/fetched"
+    base.mkdir(mode=0o700, exist_ok=True)
+    if base.resolve() != base:
+        raise ValueError("Unsafe fetch location")
+    if "fetched" not in job and job["step"] == "restore" and not job["restored"]:
+        job["fetched"] = tempfile.mkdtemp(dir=base)
+    path = Path(job.get("fetched", ""))
+    if path.parent != base or path.resolve() != path or not path.is_dir():
+        raise ValueError("Missing or unsafe fetched directory")
+    return path
+
+
+def _advance(item, job, receipt, rules):
+    step = job["step"]
+    path = item["path"]
+    ai = item["kind"] == "ai-exhaust"
+    tool = job["tool"]
+    if step == "stage":
+        data = _run_lungs(step, ["folder", "--path", path, "--quiet-days", str(rules["stale_days"])], receipt)
+        job["held"] = data.get("held", 0)
+        job["step"] = "land" if data.get("staged") != 0 else "done"
+    elif step == "land":
+        data = _run_lungs(step, ["--tool", tool], receipt)
+        if ai:
+            job["step"] = "letgo"
+        else:
+            tags = data.get("tags") or [data.get("tag")]
+            if not isinstance(tags, list) or not all(isinstance(t, str) and t.strip() for t in tags):
+                raise ValueError("Missing landing tag")
+            job.update(step="restore", tags=list(dict.fromkeys(tags)), restored=0)
+    elif step == "restore":
+        index = job["restored"]
+        tag = job["tags"][index]
+        dest = _fetched(job)
+        if len(job["tags"]) > 1:
+            dest /= str(index)
+        if dest.exists() and any(dest.iterdir()):
+            shutil.rmtree(dest)  # Only an incomplete attempt at this tag.
+        dest.mkdir(exist_ok=True)
+        data = _run_lungs(step, ["--tag", tag, "--into", str(dest)], receipt)
+        if data.get("tag", tag) != tag:
+            raise ValueError("Wrong restored tag")
+        job["restored"] += 1
+        if job["restored"] == len(job["tags"]):
+            job["step"] = "release"
+    elif step == "release":
+        data = _run_lungs(step, ["folder", "--path", path, "--fetched", str(_fetched(job))], receipt)
+        job["held"] += data.get("kept_count", len(data.get("kept", [])))
+        job["step"] = "cleanup"
+    elif step == "letgo":
+        data = _run_lungs(step, ["--tool", tool, "--older-than", "0"], receipt)
+        job["step"] = "done"
+    else:
+        raise ValueError("Unknown cold-storage step")
+    if not ai:
+        receipt["held"] = job["held"]
+    return data.get("outcome") or f"{step} succeeded"
+
+
+def _validate(item, decisions, rules):
     path = Path(item["path"])
     if not path.exists():
         raise _Skip("not found")
     skipped = {}
     kind = _targets(rules, decisions, skipped).get(path)
-    if kind != item["kind"]:
+    expected = "stale" if item["kind"] == "only-here-git" else item["kind"]
+    if kind != expected:
         raise _Skip(skipped.get(str(path), "rules changed"))
     group = _grouped(path, kind)
     st = path.stat()
     if group != ("children" in item) or [st.st_dev, st.st_ino] != item["identity"]:
         raise _Skip("folder changed")
+    return kind, group
 
+
+def _act(item, decisions):
+    rules = _rules()
+    kind, group = _validate(item, decisions, rules)
+    path = Path(item["path"])
     ready, failures = [], []
     for child in item.get("children", [item]):
         target = Path(child["path"])
@@ -464,7 +610,7 @@ def _act(item, decisions):
                 st = target.lstat()
                 if target.resolve() != target or [st.st_dev, st.st_ino] != fresh["identity"]:
                     raise _Skip("folder changed")
-                results.append(_move(fresh))
+                results.append(_move(target))
             except ERRORS as exc:
                 failures.append(f"{target}: {exc}")
     if failures:
@@ -472,18 +618,50 @@ def _act(item, decisions):
     return "; ".join(results)
 
 
+def _record(receipts, receipt):
+    receipt["utc"] = datetime.now(timezone.utc).isoformat()
+    with (_home() / "tidy/receipts.jsonl").open("a") as out:
+        out.write(json.dumps(receipt) + "\n")
+    receipts.append(receipt)
+
+
+def _cold_job(item, jobs, decisions, rules):
+    path = item["path"]
+    kind, _ = _validate(item, decisions, rules)
+    ai = kind == "ai-exhaust"
+    tool = TOOLS[str(Path(path).relative_to(_root()))] if ai else "staged"
+    job = jobs.get(path)
+    if job and job["identity"] == item["identity"] and job["tool"] == tool:
+        return job
+    fresh = _candidate(Path(path), kind, rules, set(), {}, approved=item)
+    if fresh["action"] != item["action"] or fresh["kind"] != item["kind"]:
+        raise _Skip("action changed")
+    job = jobs[path] = dict(identity=item["identity"], step="land" if ai else "stage", tool=tool)
+    return job
+
+
 def settle():
     with _lock("cards"):
         state = _load("state")
         decisions = _load("decisions")
         notes = state.setdefault("notes", {})
+        jobs = state.setdefault("jobs", {})
         receipts = []
-        for cid, item in list(state.get("cards", {}).items()):
-            answer = needs.read_answer(cid)
+        # land --tool staged is global. Give each folder its own stage/land pair.
+        cards = state.get("cards", {})
+        answers = {cid: needs.read_answer(cid) for cid in cards}
+        staging = next((c["path"] for cid, c in cards.items() if answers[cid]
+                        and (j := jobs.get(c["path"])) and j["tool"] == "staged"
+                        and j["step"] in ("stage", "land")), None)
+        for cid, answer in answers.items():
             if not answer:
                 continue
+            item = cards[cid]
             path = item["path"]
             action = answer.get("action")
+            base = {"path": path, "bytes": item["bytes"], "action": action}
+            receipt = base.copy()
+            pending = False
             try:
                 card = needs.get(cid)
                 choice = answer["choice"]
@@ -493,24 +671,61 @@ def settle():
                         or card["opts"][choice - 1].get("action") != action):
                     raise ValueError("Invalid approval")
                 if action in ("keep", "week"):
-                    decisions[path] = "keep" if action == "keep" else time.time() + 7 * DAY
+                    targets = item["children"] if item["kind"] == "released-trash" else [item]
+                    for target in targets:
+                        decisions[target["path"]] = "keep" if action == "keep" else time.time() + 7 * DAY
                     _save("decisions", decisions)
                     result = "Kept" if action == "keep" else "Snoozed for a week"
-                elif action == "back up first":
-                    result = "needs fleet-vault backup"
-                else:
+                elif action == "empty" and item["kind"] == "released-trash":
+                    result = _empty(item, decisions)
+                elif action == "trash" and item["kind"] in ("cache", "refetchable"):
                     result = _act(item, decisions)
+                elif action in ("cold-store", "Cold-store the rest"):
+                    if (staging and staging != path and item["kind"] != "ai-exhaust"
+                            and jobs.get(path, {}).get("step", "stage") in ("stage", "land")):
+                        continue
+                    rules = _rules()
+                    job = _cold_job(item, jobs, decisions, rules)
+                    if job["tool"] == "staged" and job["step"] in ("stage", "land"):
+                        staging = path
+                    receipt = dict(base, step=job["step"])
+                    if job["step"] != "cleanup":
+                        result = _advance(item, job, receipt, rules)
+                        job.pop("tries", None)
+                    if job["step"] == "letgo":
+                        _save("state", state)
+                        _record(receipts, dict(receipt, result=result))
+                        receipt = dict(base, step=job["step"])
+                        result = _advance(item, job, receipt, rules)
+                    if job["step"] == "cleanup":
+                        _save("state", state)
+                        shutil.rmtree(_fetched(job))
+                        job["step"] = "done"
+                        if receipt["step"] == "cleanup":
+                            result = "Removed fetched copies"
+                    pending = job["step"] != "done"
+                    if not pending:
+                        del jobs[path]
+                else:
+                    raise ValueError("Action changed; new approval required")
                 notes.pop(path, None)
             except ERRORS as exc:
                 result = "Skipped: " + str(exc)
                 notes[path] = "Previous attempt: " + result
-            receipt = {"path": path, "bytes": item["bytes"], "action": action,
-                       "result": result, "utc": datetime.now(timezone.utc).isoformat()}
-            with (_home() / "tidy/receipts.jsonl").open("a") as out:
-                out.write(json.dumps(receipt) + "\n")
-            receipts.append(receipt)
-            del state["cards"][cid]
+                if "step" in receipt:
+                    job = jobs[path]
+                    job["tries"] = job.get("tries", 0) + 1
+                    receipt["attempt"] = job["tries"]
+                    pending = job["tries"] < 3
+                    if not pending:
+                        job.pop("tries")
+                    _log().parent.mkdir(parents=True, exist_ok=True)
+                    with _log().open("a") as log:
+                        print(path, receipt["step"], result, file=log)
+            if not pending:
+                del state["cards"][cid]
             _save("state", state)
+            _record(receipts, dict(receipt, result=result))
         return receipts
 
 
@@ -535,7 +750,8 @@ def watch(free_percent=None):
                     receipts = settle()
                     threshold = _rules()["free_percent"] if free_percent is None else free_percent
                     now = time.time()
-                    if _disk()["free_percent"] < threshold or now - _load("watch").get("last_scan", 0) >= DAY:
+                    if (any(r.get("attempt") == 3 for r in receipts) or _disk()["free_percent"] < threshold
+                            or now - _load("watch").get("last_scan", 0) >= DAY):
                         LOG.info("Opened %d cards", len(suggest()))
                         _save("watch", {"last_scan": now})
                     LOG.info("Settled %d cards", len(receipts))
@@ -550,7 +766,8 @@ def install_launchd(dry_run=False):
     label = "com.openrappter.tidy"
     path = _root() / "Library/LaunchAgents" / (label + ".plist")
     env = {key: os.environ[key] for key in ("OPENRAPPTER_HOME", "OPENRAPPTER_NEEDS_DIR",
-                                           "TIDY_HOME_ROOT", "LUNGS_HOME", "LUNGS_PACKS") if key in os.environ}
+                                           "TIDY_HOME_ROOT", "LUNGS_HOME", "LUNGS_PYTHON",
+                                           "LUNGS_PACKS") if key in os.environ}
     env["PATH"] = f"{Path(sys.executable).parent}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     data = plistlib.dumps(dict(Label=label, RunAtLoad=True, KeepAlive=True,
                                ProgramArguments=[sys.executable, "-m", "openrappter.tidy", "watch"],

@@ -46,6 +46,60 @@ def paths():
     return [item["path"] for item in tidy.scan()["candidates"]]
 
 
+@pytest.fixture
+def lungs(tmp_path, monkeypatch):
+    monkeypatch.setenv("LUNGS_PYTHON", sys.executable)
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(tmp_path / "pycache"))
+    root = tmp_path / "lungs"
+    root.mkdir()
+    script = """
+import json, sys
+from pathlib import Path
+root = Path(__file__).parent
+step, *args = sys.argv[1:]
+with (root / 'calls').open('a') as f:
+    print(json.dumps(sys.argv[1:]), file=f)
+assert Path(__file__).name == ('cold.py' if step in ('stage', 'release') else 'lungs.py')
+if step == 'stage':
+    data = dict(kind='folder', staged=2, of=4, held=2, holds={'repo':'git: no upstream', 'busy':'open file'},
+                outcome='staged 2 of 4')
+elif step == 'land':
+    data = dict(spec='lungs-land/1', tag='pack1', landed=1, verify={'ok': True},
+                outcome='landed 1 session(s) as pack1, verified')
+    if (root / 'multi').exists():
+        del data['tag']
+        data['tags'] = ['pack1', 'pack2']
+    if (root / 'quiet').exists():
+        data = dict(landed=0, outcome='nothing new has gone quiet')
+elif step == 'restore':
+    dest = Path(args[3])
+    (dest / 'manifest.json').write_text(args[1])
+    data = dict(ok=True, bad=[])
+elif step == 'release':
+    dest = Path(args[4])
+    tags = sorted(p.read_text() for p in dest.rglob('manifest.json'))
+    assert tags == (['pack1', 'pack2'] if (root / 'multi').exists() else ['pack1'])
+    data = dict(kind='folder', released=1, of=2, kept_count=1, kept=[['changed','changed since staging']],
+                tags=tags, dry_run=False, outcome='released 1 of 2')
+elif step == 'letgo':
+    data = dict(spec='lungs-letgo/1', proven=1, dry_run=False, evicted_bytes=123,
+                outcome='let go of 1 landed session(s), 123 bytes (to the Trash)')
+if (root / ('fail-' + step)).exists():
+    data = dict(ok=False, error='shelf offline')
+if (root / 'refuse').exists() and step == 'release':
+    data = dict(released=0, of=0, outcome='refused: missing or mismatched folder index (0 of 0)')
+print('working')
+print(json.dumps(data, indent=None if step in ('stage', 'release') else 1))
+"""
+    for name in ("lungs.py", "cold.py"):
+        (root / name).write_text(script)
+    return root
+
+
+def calls(lungs):
+    return [json.loads(line) for line in (lungs / "calls").read_text().splitlines()]
+
+
 def test_findings_and_card_limit(home, tmp_path):
     stale = folder(home / "onemachine-render", 11 * tidy.GB, 16)
     folder(home / ".old", 4 * tidy.GB, 77)
@@ -110,7 +164,7 @@ def test_git_safety_even_nested_and_cached(home):
     assert paths() == [str(home / ".cache")]
 
 
-def test_only_here_git_requires_stale_size_and_newest_mtime(home, monkeypatch):
+def test_only_here_git_requires_stale_size_and_newest_mtime(home, monkeypatch, lungs):
     active = folder(home / "Wildhaven", 5 * tidy.GB)
     small = folder(home / "tiny", 50_000_000)
     repo = folder(home / "onemachine-render", 11_600_000_000)
@@ -124,13 +178,14 @@ def test_only_here_git_requires_stale_size_and_newest_mtime(home, monkeypatch):
     assert skipped[str(active)] == "active git work"
     assert skipped[str(small)] == "too small"
     item, = report["candidates"]
-    assert item["kind"] == "only-here-git" and item["action"] == "back up first"
+    assert item["kind"] == "only-here-git" and item["action"] == "Cold-store the rest"
     card, = tidy.suggest()
     assert card["title"] == "Free 11.6 GB: ~/onemachine-render (untouched 16 days)"
-    assert card["opts"][0]["label"] == "Back up first"
-    assert "has git work that exists only here" in card["ctx"]
+    assert card["opts"][0]["label"] == "Cold-store the rest"
+    assert "git work that exists only here stays put" in card["ctx"].lower()
     needs.answer(card["id"], 1, "cli")
-    assert tidy.settle()[0]["result"] == "needs fleet-vault backup"
+    assert tidy.settle()[0]["held"] == 2
+    assert [tidy.settle()[0]["step"] for _ in range(3)] == ["land", "restore", "release"]
     assert repo.exists()
 
 
@@ -293,37 +348,117 @@ def test_trash_requires_yes_and_fresh_checks(home, tmp_path):
 
 
 @pytest.mark.parametrize("name,tool", tidy.TOOLS.items())
-def test_lungs_missing_retry_and_sequence(home, tmp_path, name, tool):
+def test_ai_land_and_letgo(home, tmp_path, lungs, name, tool):
     folder(home / name)
     (tmp_path / "lsof.files").write_text(f"n{home}/{name}/data\n")
     needs.answer(tidy.suggest()[0]["id"], 1, "cli")
-    assert "Missing lungs" in tidy.settle()[0]["result"]
-    lungs = tmp_path / "lungs"
-    lungs.mkdir()
-    (lungs / "lungs.py").write_text(
-        "import sys, pathlib\n"
-        "with pathlib.Path(__file__).with_name('calls').open('a') as f:\n"
-        "    print(*sys.argv[1:], file=f)\n"
-        "    if pathlib.Path(__file__).with_name('fail').exists(): sys.exit(1)\n")
-    card, = tidy.suggest()
-    assert "Missing lungs" in card["ctx"]
-    needs.answer(card["id"], 1, "cli")
-    tidy.settle()
-    (lungs / "fail").touch()
-    retry = next(c for c in tidy.suggest() if name in c["title"])
-    needs.answer(retry["id"], 1, "cli")
-    assert "non-zero" in tidy.settle()[0]["result"]
-    assert (lungs / "calls").read_text().splitlines() == [
-        f"land --tool {tool}", f"letgo --tool {tool}", f"land --tool {tool}"]
+    land, letgo = tidy.settle()
+    assert land["lungs"]["tag"] == "pack1" and letgo["lungs"]["evicted_bytes"] == 123
+    assert calls(lungs) == [["land", "--tool", tool], ["letgo", "--tool", tool, "--older-than", "0"]]
+    assert not tidy.settle()
 
 
-def test_no_unrelated_cold_release(home, tmp_path):
-    old = folder(home / "rounds", 2 * tidy.GB, 17)
-    lungs = tmp_path / "lungs"
-    lungs.mkdir()
-    (lungs / "cold.py").write_text("raise AssertionError('wrong workspace')")
+def test_ai_failure_gates_letgo_and_retries_only_failed_step(home, lungs):
+    folder(home / ".codex/sessions")
     needs.answer(tidy.suggest()[0]["id"], 1, "cli")
-    assert "Blocked" in tidy.settle()[0]["result"] and old.exists()
+    (lungs / "fail-land").touch()
+    assert "shelf offline" in tidy.settle()[0]["result"]
+    assert [c[0] for c in calls(lungs)] == ["land"]
+    (lungs / "fail-land").unlink()
+    (lungs / "quiet").touch()
+    (lungs / "fail-letgo").touch()
+    land, letgo = tidy.settle()
+    assert land["lungs"]["landed"] == 0 and letgo["attempt"] == 1
+    (lungs / "fail-letgo").unlink()
+    assert tidy.settle()[0]["lungs"]["proven"] == 1
+    assert [c[0] for c in calls(lungs)] == ["land", "land", "letgo", "letgo"]
+
+
+def test_staged_landings_do_not_consume_another_approval(home, lungs):
+    first = folder(home / "first", 3 * tidy.GB, 17)
+    second = folder(home / "second", 2 * tidy.GB, 17)
+    for card in tidy.suggest():
+        needs.answer(card["id"], 1, "cli")
+    for _ in range(3):
+        tidy.settle()
+    assert [c[0] for c in calls(lungs)] == ["stage", "land", "restore", "stage"]
+    assert [c[3] for c in calls(lungs) if c[0] == "stage"] == [str(first), str(second)]
+
+
+def test_folder_pipeline(home, tmp_path, lungs):
+    old = folder(home / "old runs", 2 * tidy.GB, 17)
+    tidy._save("rules", {"stale_days": 12})
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+    stage, = tidy.settle()
+    assert stage["held"] == 2 and not tidy.suggest()
+    assert tidy.settle()[0]["lungs"]["tag"] == "pack1"
+    assert tidy.settle()[0]["lungs"]["ok"]
+    fetched, = (tmp_path / "state/tidy/fetched").iterdir()
+    release, = tidy.settle()
+    assert release["held"] == 3 and release["lungs"]["released"] == 1
+    assert not fetched.exists() and not tidy.settle()
+    assert calls(lungs) == [
+        ["stage", "folder", "--path", str(old), "--quiet-days", "12"],
+        ["land", "--tool", "staged"],
+        ["restore", "--tag", "pack1", "--into", str(fetched)],
+        ["release", "folder", "--path", str(old), "--fetched", str(fetched)]]
+    assert "released 1 of 2" in tidy._log().read_text()
+
+
+def test_retry_only_failed_tag_and_refused_release(home, lungs):
+    folder(home / "old", 2 * tidy.GB, 17)
+    (lungs / "multi").touch()
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+    for step in ("stage", "land", "restore"):
+        assert tidy.settle()[0]["step"] == step
+    (lungs / "fail-restore").touch()
+    assert "shelf offline" in tidy.settle()[0]["result"]
+    assert not tidy.suggest()
+    (lungs / "fail-restore").unlink()
+    assert tidy.settle()[0]["lungs"]["ok"]
+    (lungs / "refuse").touch()
+    assert "refused" in tidy.settle()[0]["result"]
+    (lungs / "refuse").unlink()
+    assert tidy.settle()[0]["lungs"]["released"] == 1
+    assert [c[2] for c in calls(lungs) if c[0] == "restore"] == ["pack1", "pack2", "pack2"]
+    assert [c[0] for c in calls(lungs)] == ["stage", "land", "restore", "restore", "restore",
+                                          "release", "release"]
+
+
+def test_reask_resumes_after_three_failures(home, lungs):
+    folder(home / "old", 2 * tidy.GB, 17)
+    (lungs / "quiet").touch()
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+    tidy.settle()
+    for attempt in range(1, 4):
+        assert not tidy.suggest()
+        assert tidy.settle()[0]["attempt"] == attempt
+    assert not tidy.settle()
+    retry, = tidy.suggest()
+    assert "nothing new has gone quiet" in retry["ctx"]
+    (lungs / "quiet").unlink()
+    needs.answer(retry["id"], 1, "cli")
+    assert tidy.settle()[0]["step"] == "land"
+    assert [c[0] for c in calls(lungs)] == ["stage"] + ["land"] * 4
+
+
+def test_released_trash_only_approved_old_directories(home):
+    trash = home / ".Trash"
+    old = folder(trash / "lungs-released-1", tidy.GB, 8)
+    other = folder(trash / "lungs-released-2", tidy.GB, 10)
+    recent = folder(trash / "lungs-released-3", days=6)
+    unrelated = folder(trash / "other", days=12)
+    (trash / "lungs-released-link").symlink_to(unrelated)
+    card, = tidy.suggest()
+    assert card["title"] == "Free 2 GB: copies already safe in cold storage, waiting in the Trash"
+    assert [o["label"] for o in card["opts"]] == ["Empty them", "Keep for now", "Ask me in a week"]
+    late = folder(trash / "lungs-released-late", days=9)
+    other.rename(trash / "moved")
+    other.symlink_to(unrelated)
+    needs.answer(card["id"], 1, "cli")
+    assert "unsafe Trash entry" in tidy.settle()[0]["result"]
+    assert not old.exists()
+    assert all(p.exists() for p in (other, recent, unrelated, late))
 
 
 def test_watch_cadence_and_lock(home, monkeypatch):

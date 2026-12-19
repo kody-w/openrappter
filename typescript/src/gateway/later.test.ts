@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chatReply, drainLater, saveForLater } from './later.js';
+import { modelState } from './model-state.js';
 
 const question = { channel: 'telegram', conversationId: '42', sessionId: 'telegram_42', text: 'Hello\nthere' };
 let home: string;
@@ -27,6 +28,39 @@ it.each(['No GitHub token found.', 'Copilot API error: HTTP 401'])('saves a priv
   );
   expect(statSync(path).mode & 0o777).toBe(0o600);
   expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ ...question, id: expect.any(String), at: expect.any(String) });
+});
+
+it('streams from the provider with the original conversation key', async () => {
+  const getResponseStreaming = vi.fn(async (_text: string, emit: (text: string) => void) => {
+    emit('one');
+    emit(' two');
+    return { content: 'one two', agentLogs: [] };
+  });
+  const delta = vi.fn();
+  expect(await chatReply({ getResponse: vi.fn(), getResponseStreaming }, question, delta)).toBe('one two');
+  expect(getResponseStreaming).toHaveBeenCalledWith(question.text, delta, question.sessionId);
+  expect(delta.mock.calls).toEqual([['one'], [' two']]);
+});
+
+it('retries a cached answer even if the model is back offline', async () => {
+  saveForLater(question);
+  const assistant = {
+    isAvailable: vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false),
+    getResponse: vi.fn().mockResolvedValue({ content: 'Recovered', agentLogs: [] }),
+  };
+  const channels = {
+    getStatusList: vi.fn().mockReturnValue([{ type: 'telegram', connected: true }]),
+    sendMessage: vi.fn().mockRejectedValueOnce(new Error('disconnected')).mockResolvedValue(undefined),
+  };
+  const server = { getConnections: () => [], deliverChat: vi.fn() };
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await drainLater(assistant, channels, server);
+  expect(modelState()).toBe(true);
+  expect(JSON.parse(readFileSync(path, 'utf8')).answer).toBe('Recovered');
+  await drainLater(assistant, channels, server);
+  expect(assistant.getResponse).toHaveBeenCalledTimes(1);
+  expect(channels.sendMessage).toHaveBeenCalledTimes(2);
+  expect(readFileSync(path, 'utf8')).toBe('');
 });
 
 it('waits for a model and channel, preserves concurrent additions and retries delivery without answering twice', async () => {

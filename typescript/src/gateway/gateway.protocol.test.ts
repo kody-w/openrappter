@@ -5,11 +5,13 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answer, listOpen } from '../needs/index.js';
 import { RPC_ERROR } from './types.js';
-import { drainLater, saveForLater } from './later.js';
+import { chatReply, drainLater, offlineReply, saveForLater } from './later.js';
+import { modelState } from './model-state.js';
 import { WebSocket } from 'ws';
 import { GatewayServer } from './server.js';
 import type { AgentRequest, AgentResponse, StreamingResponse } from './types.js';
@@ -151,6 +153,88 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
     } finally {
       ws.close();
     }
+  });
+
+  it('persists an offline reply after restart without requiring an open socket', async () => {
+    const sessionId = 'restart';
+    const question = { sessionId, conversationId: sessionId, channel: 'webchat', text: 'Remember me?' };
+    const offline = await chatReply({
+      getResponse: async () => { throw new Error('No GitHub token found'); },
+    }, question);
+    expect(offline).toBe(offlineReply);
+    server.deliverChat(sessionId, 'offline', offline);
+    const restarted = new GatewayServer({ port: 0 });
+    const getResponse = vi.fn().mockResolvedValue({ content: 'Yes!|||VOICE|||Yes', agentLogs: [] });
+    await drainLater({ isAvailable: async () => true, getResponse },
+      { getStatusList: () => [], sendMessage: vi.fn() }, restarted);
+    expect(getResponse).toHaveBeenCalledWith(question.text, undefined, undefined, sessionId);
+    expect(modelState()).toBe(true);
+    expect(await readFile(join(home, 'later.jsonl'), 'utf8')).toBe('');
+    const sessions = JSON.parse(await readFile(join(home, 'sessions.json'), 'utf8'));
+    expect(sessions).toContainEqual(expect.objectContaining({
+      id: sessionId,
+      messages: [expect.objectContaining({ content: offlineReply }), expect.objectContaining({ content: 'Yes!' })],
+    }));
+  });
+
+  it('recovers a queued question with no prior history and does not duplicate a replay', async () => {
+    const sessionId = 'legacy';
+    saveForLater({ channel: 'webchat', conversationId: sessionId, sessionId, text: 'Still there?' });
+    const queue = await readFile(join(home, 'later.jsonl'), 'utf8');
+    const assistant = { isAvailable: async () => true, getResponse: async () => ({ content: 'Yes', agentLogs: [] }) };
+    await drainLater(assistant, { getStatusList: () => [], sendMessage: vi.fn() }, new GatewayServer());
+    const restarted = new GatewayServer();
+    restarted.deliverChat(sessionId, JSON.parse(queue).id, 'Yes');
+    const sessions = JSON.parse(await readFile(join(home, 'sessions.json'), 'utf8'));
+    expect(sessions).toContainEqual(expect.objectContaining({
+      id: sessionId, messages: [
+        expect.objectContaining({ role: 'user', content: 'Still there?' }),
+        expect.objectContaining({ role: 'assistant', content: 'Yes' }),
+      ],
+    }));
+  });
+
+  it('does not recreate a session deleted while the deferred answer is running', async () => {
+    const ws = await connectWs();
+    try {
+      await connectHandshake(ws, { token: TEST_TOKEN });
+      const sessionId = 'delete-during-retry';
+      await rpc(ws, { type: 'req', id: 'init', method: 'chat.session', params: { sessionId } });
+      saveForLater({ channel: 'webchat', conversationId: sessionId, sessionId, text: 'pending' });
+      const getResponse = vi.fn(async () => {
+        await rpc(ws, { type: 'req', id: 'delete', method: 'chat.delete', params: { sessionId } });
+        return { content: 'too late', agentLogs: [] };
+      });
+      await drainLater({ isAvailable: async () => true, getResponse }, { getStatusList: () => [], sendMessage: vi.fn() }, server);
+      expect(getResponse).toHaveBeenCalledOnce();
+      expect(await readFile(join(home, 'later.jsonl'), 'utf8')).toBe('');
+      const history = await rpc(ws, { type: 'req', id: 'deleted', method: 'chat.messages', params: { sessionId } });
+      expect(history.ok).toBe(false);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('preserves long UTF-8 messages split inside a character across parallel HTTP conversations', async () => {
+    await Promise.all(['alpha', 'beta'].map(async sessionId => {
+      const message = sessionId + '\u{1f30d}'.repeat(40_000);
+      const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: sessionId, method: 'agent', params: { sessionId, message } }));
+      const split = body.indexOf(0xf0) + 1;
+      const response = await new Promise<string>((resolve, reject) => {
+        const req = request(`http://127.0.0.1:${TEST_PORT}`, {
+          method: 'POST', headers: { Authorization: `Bearer ${TEST_TOKEN}` },
+        }, res => {
+          let data = '';
+          res.setEncoding('utf8');
+          res.on('data', chunk => { data += chunk; });
+          res.on('end', () => resolve(data));
+        });
+        req.on('error', reject);
+        req.write(body.subarray(0, split));
+        req.end(body.subarray(split));
+      });
+      expect(JSON.parse(response).result).toMatchObject({ sessionId, content: `Echo: ${message}` });
+    }));
   });
 
   it.each(['Allow once', 'Always', 'No'])('applies the %s decision on reconnect', async label => {
@@ -304,6 +388,45 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
   // ── Chat Send ──────────────────────────────────────────────────────────
 
   describe('chat.send → agent execution', () => {
+    it('streams tagged chunks, then stores just the final reply in the requested session', async () => {
+      const ws = await connectWs();
+      try {
+        await connectHandshake(ws, { token: TEST_TOKEN });
+        const events = collectEvents(ws, 'chat', 4);
+        const sessionId = 'streaming';
+        const res = await rpc(ws, {
+          type: 'req', id: 'streaming', method: 'chat.send',
+          params: { sessionId, message: 'Hello world', stream: true },
+        });
+        const frames = await events;
+        expect(frames.map(frame => frame.state)).toEqual(['delta', 'delta', 'delta', 'final']);
+        for (const frame of frames) {
+          expect(res.payload).toMatchObject({ runId: frame.runId, sessionKey: sessionId });
+          expect(frame.sessionKey).toBe(sessionId);
+        }
+        expect(frames[0].message).toMatchObject({ content: [{ type: 'text', text: 'Echo: ' }] });
+        const history = await rpc(ws, { type: 'req', id: 'history', method: 'chat.messages', params: { sessionId } });
+        expect(history.payload).toMatchObject([
+          { role: 'user', content: 'Hello world' }, { role: 'assistant', content: 'Echo: Hello world' },
+        ]);
+      } finally {
+        ws.close();
+      }
+    });
+
+    it.each(['   ', 42, {}])('reports invalid message %j as invalid params', async message => {
+      const ws = await connectWs();
+      try {
+        await connectHandshake(ws, { token: TEST_TOKEN });
+        const res = await rpc(ws, { type: 'req', id: 'bad', method: 'chat.send', params: { message } });
+        expect(res).toMatchObject({
+          ok: false, error: { code: RPC_ERROR.INVALID_PARAMS, message: expect.stringContaining('message') },
+        });
+      } finally {
+        ws.close();
+      }
+    });
+
     it('should accept chat.send and broadcast chat events', async () => {
       const ws = await connectWs();
       await connectHandshake(ws, { token: TEST_TOKEN });

@@ -538,3 +538,127 @@ def test_git_bookkeeping_does_not_make_an_untouched_repo_look_active(tmp_path, m
     (repo / ".git" / "FETCH_HEAD").write_text("fresh")  # touched just now
     info = tidy._measure(root / "old-render", None, {})
     assert (time.time() - info["newest"]) / 86400 > 59
+
+
+def test_developer_caches_are_narrow_and_rechecked(home, tmp_path):
+    developer = home / "Library/Developer"
+    build = folder(developer / "Xcode/DerivedData", 300)
+    sims = folder(developer / "CoreSimulator/Caches", 200)
+    archives = folder(developer / "Xcode/Archives", 2 * tidy.GB, 30)
+    devices = folder(developer / "CoreSimulator/Devices", 2 * tidy.GB, 30)
+    assert paths() == [str(build), str(sims)]
+    for card in tidy.suggest():
+        needs.answer(card["id"], 1, "cli")
+    (tmp_path / "lsof.files").write_text(f"n{sims}/data\n")
+    tidy.settle()
+    assert not build.exists() and sims.exists() and archives.exists() and devices.exists()
+    assert not paths()
+
+
+def test_old_dependencies_are_separate_from_project_and_rechecked(home):
+    project = home / "src/work/app"
+    modules = folder(project / "node_modules", 2 * tidy.GB, 30)
+    env = folder(project / ".venv", 500, 21)
+    fresh = folder(project / "venv", 400, 2)
+    assert paths() == [str(modules), str(env)]
+    cards = tidy.suggest()
+    assert "reinstall" in cards[0]["ctx"].lower()
+    for card in cards:
+        needs.answer(card["id"], 1, "cli")
+    (env / "new.py").touch()
+    tidy.settle()
+    assert not modules.exists() and env.exists() and fresh.exists()
+    assert project.exists() and not paths()
+
+
+def test_dependencies_skip_unsafe_and_incomplete_trees(home, tmp_path):
+    folder(home / "Documents/code/node_modules", 2 * tidy.GB, 30)
+    folder(home / "src/.ssh/.venv", days=30)
+    private = folder(home / "src/private/node_modules", days=30)
+    (private / ".env").touch()
+    busy = folder(home / "busy/node_modules", days=30)
+    (tmp_path / "lsof.files").write_text(f"n{busy}/data\n")
+    local = folder(home / "other/.venv", days=30)
+    (local / ".git").mkdir()
+    (home / "src/node_modules").symlink_to(home / "Documents")
+    assert not paths()
+    folder(home / "old/.venv", days=30)
+    tidy._save("rules", {"budget_seconds": 0})
+    assert not paths()
+
+
+def test_kept_dependency_does_not_hide_its_siblings(home):
+    first = folder(home / "src/app/node_modules", 300, 20)
+    second = folder(home / "src/server/.venv", 200, 20)
+    tidy._save("decisions", {str(first): "keep"})
+    assert paths() == [str(second)]
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+    tidy.settle()
+    assert first.exists() and not second.exists()
+
+
+def test_duplicate_downloads_compare_content_and_keep_newest(home, tmp_path):
+    downloads = home / "Downloads"
+    downloads.mkdir()
+    stamp = time.time() - 15 * tidy.DAY
+    for name in ("installer.dmg", "copy.dmg", "other.dmg", "access.key", "busy", "unfinished.part"):
+        path = downloads / name
+        path.write_bytes(b"abc" if name != "other.dmg" else b"xyz")
+        os.utime(path, (stamp, stamp))
+    (tmp_path / "lsof.files").write_text(f"n{downloads}/busy\n")
+    (downloads / "link").symlink_to(downloads / "installer.dmg")
+    original = downloads / "new.dmg"
+    original.write_bytes(b"abc")
+    assert set(paths()) == {str(downloads / name) for name in ("installer.dmg", "copy.dmg")}
+    cards = tidy.suggest()
+    assert all(str(original) in card["ctx"] for card in cards)
+    for card in cards:
+        needs.answer(card["id"], 1, "cli")
+    original.write_bytes(b"def")
+    assert all("download changed" in r["result"] for r in tidy.settle())
+    assert (downloads / "installer.dmg").exists() and (downloads / "copy.dmg").exists()
+    original.write_bytes(b"abc")
+    for card in tidy.suggest():
+        needs.answer(card["id"], 1, "cli")
+    assert all("Moved" in r["result"] for r in tidy.settle())
+    assert original.exists() and not paths()
+
+
+def test_download_scan_avoids_unique_and_recent_reads(home, monkeypatch):
+    downloads = home / "Downloads"
+    downloads.mkdir()
+    for name, data in (("one", b"a"), ("two", b"a"), ("three", b"bbb")):
+        (downloads / name).write_bytes(data)
+    os.utime(downloads / "three", (1, 1))
+    monkeypatch.setattr(tidy, "_digest", lambda *args: pytest.fail("unnecessary file read"))
+    assert not paths()
+
+
+def test_duplicate_rechecks_original_after_open_file_scan(home, monkeypatch):
+    downloads = home / "Downloads"
+    downloads.mkdir()
+    original = downloads / "original"
+    copy = downloads / "copy"
+    for path in (original, copy):
+        path.write_bytes(b"same")
+    os.utime(copy, (1, 1))
+    needs.answer(tidy.suggest()[0]["id"], 1, "cli")
+
+    def changed():
+        original.write_bytes(b"changed")
+        return set()
+
+    monkeypatch.setattr(tidy, "_open_files", changed)
+    assert "download changed" in tidy.settle()[0]["result"]
+    assert copy.exists()
+
+
+def test_timestamp_fallback_and_future_dates(home):
+    future = folder(home / ".cache/future", days=-100)
+    item, = tidy.scan()["candidates"]
+    assert item["days"] == item["children"][0]["days"] == 0
+    os.utime(future / "data", (0, 0))
+    assert tidy.scan()["candidates"][0]["days"] == 0
+    repo = home / "repo"
+    folder(repo / ".git", 2 * tidy.GB, 90)
+    assert str(repo) not in paths()

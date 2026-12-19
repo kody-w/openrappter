@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 import logging
 import os
@@ -31,15 +32,19 @@ GB = 1_000_000_000
 LSOF = "/usr/sbin/lsof"
 TOOLS = {".copilot/session-state": "copilot-cli", ".claude/projects": "claude-code",
          ".codex/sessions": "codex"}
+DEV_CACHES = ("Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator/Caches")
+DEPENDENCIES = {"node_modules", ".venv", "venv"}
 DEFAULTS = {
     "ai-exhaust": list(TOOLS),
-    "cache": ["Library/Caches", ".cache", ".npm/_cacache"],
+    "cache": ["Library/Caches", ".cache", ".npm/_cacache", *DEV_CACHES],
+    "duplicate": ["Downloads"],
     "refetchable": [".ollama/models", ".rapp/mirror*", ".rapp/hub"],
     "stale": ["*"],
     "stale_days": 7, "stale_gb": 1, "budget_seconds": 20, "free_percent": 20,
 }
 WHY = {
     "cache": "Rebuildable cache. Move it to Trash; applications can regenerate it.",
+    "duplicate": "Move only this old duplicate to Trash. An identical download stays at ",
     "refetchable": "Local models or mirrors. Move to Trash; they can be downloaded again.",
     "ai-exhaust": "AI session history. Lungs shelves sessions and releases only verified old copies.",
     "stale": "Inactive folder, possibly unique. Cold storage requires a verified shelf copy.",
@@ -103,7 +108,10 @@ def _overlap(a, b):
 
 
 def _sensitive(name):
-    return any(word in name.casefold() for word in ("credential", "secret", "token", "keychain"))
+    name = name.casefold()
+    return (any(word in name for word in ("credential", "secret", "token", "keychain"))
+            or name in {".env", ".ssh", ".gnupg", ".aws", ".netrc", ".npmrc", "id_rsa", "id_ed25519"}
+            or name.startswith(".env.") or name.endswith((".pem", ".key", ".p12", ".pfx")))
 
 
 class _Skip(ValueError):
@@ -114,9 +122,13 @@ def _grouped(path, kind):
     return kind == "cache" and str(path.relative_to(_root())) in (".cache", "Library/Caches")
 
 
+def _dependency(path, kind):
+    return kind == "cache" and path.name in DEPENDENCIES
+
+
 def _check_path(path, root, decisions, *, child=False, group=False):
     rel = path.relative_to(root)
-    if not rel.parts or ".." in rel.parts or _sensitive(str(rel)):
+    if not rel.parts or ".." in rel.parts or any(map(_sensitive, rel.parts)):
         raise _Skip("sensitive name")
     for other, until in decisions.items():
         if _overlap(path, Path(other)) and not (group and path in Path(other).parents):
@@ -126,9 +138,12 @@ def _check_path(path, root, decisions, *, child=False, group=False):
                 raise _Skip("snoozed")
     top = rel.parts[0].casefold()
     if top in {"documents", "desktop", "pictures", "movies", "music", ".ssh",
-               ".gnupg", ".config", ".openrappter", ".trash"}:
+               ".gnupg", ".config", ".openrappter", ".trash", "public", "dropbox", "onedrive"}:
         raise _Skip("personal folder")
-    if top == "library" and rel.parts[:2] != ("Library", "Caches"):
+    if top == "downloads" and not (child and len(rel.parts) == 2 and path.is_file()):
+        raise _Skip("personal folder")
+    if (top == "library" and rel.parts[:2] != ("Library", "Caches")
+            and str(rel) not in DEV_CACHES):
         raise _Skip("personal folder")
     if rel.parts == ("Library", "Caches", "ms-playwright") or path.name == ".git":
         raise _Skip("personal folder")
@@ -152,9 +167,12 @@ def _targets(rules, decisions, skipped):
         held.extend(wildhaven.glob("exhaust*"))
     needs_dir = Path(os.getenv("OPENRAPPTER_NEEDS_DIR") or _home() / "needs").expanduser().resolve()
     targets = {}
-    for kind in ("ai-exhaust", "cache", "refetchable", "stale"):
+    ancestors = set()
+    for kind in ("ai-exhaust", "cache", "refetchable", "duplicate", "stale"):
         for pattern in sorted(rules[kind], key=lambda p: len(Path(p.removeprefix("~/")).parts)):
             rel = Path(pattern.removeprefix("~/"))
+            if kind == "duplicate" and rel != Path("Downloads"):
+                raise ValueError("Duplicate checks are restricted to Downloads")
             if rel.is_absolute() or ".." in rel.parts or not rel.name or rel.name == "**":
                 raise ValueError(f"Invalid Tidy path: {pattern}")
             parent = root / rel.parent
@@ -167,18 +185,28 @@ def _targets(rules, decisions, skipped):
                 try:
                     if any(_overlap(path, other) for other in held):
                         raise _Skip("cold storage's own work area")
-                    _check_path(path, root, decisions, group=_grouped(path, kind))
+                    if kind == "duplicate":
+                        if path.resolve() != path or not path.is_dir() or path.is_mount():
+                            raise _Skip("personal folder")
+                    else:
+                        _check_path(path, root, decisions, group=_grouped(path, kind) or kind == "stale")
                     if _overlap(path, needs_dir):
                         skipped[str(path)] = "personal folder"
                         continue
-                    if any(_overlap(path, other) for other in targets):
+                    if path in ancestors or any(p in targets for p in path.parents):
                         continue
                 except _Skip as exc:
                     skipped[str(path)] = str(exc)
                     continue
                 if kind == "ai-exhaust" and str(path.relative_to(root)) not in TOOLS:
                     raise ValueError(f"No lungs tool for {path}")
-                targets[path] = kind
+                if kind == "stale" and path.name in DEPENDENCIES:
+                    if not rules["cache"]:
+                        continue
+                    targets[path] = "cache"
+                else:
+                    targets[path] = kind
+                ancestors.update(path.parents)
     return targets
 
 
@@ -206,7 +234,7 @@ def _git_state(path):
     ).splitlines()
 
 
-def _measure(path, budget, cached):
+def _measure(path, budget, cached, *, dependencies=None):
     """Bound size/mtime sampling; never infer safety from a partial sample."""
     st = path.stat()
     identity = [st.st_dev, st.st_ino]
@@ -220,43 +248,49 @@ def _measure(path, budget, cached):
         git[str(path)] = _git_state(path)
     # Age = the newest of the user's own files. Folder times and git's bookkeeping (.git/index,
     # FETCH_HEAD touched by background fetches) would make an untouched repo look busy forever.
-    base = st.st_mtime if stat.S_ISREG(st.st_mode) else 0
-    newest = max(base, cached["newest"]) if reuse else base
+    newest = st.st_mtime if stat.S_ISREG(st.st_mode) else None
     deadline = time.monotonic() + budget if budget is not None else None
-    pending = [path] if stat.S_ISDIR(st.st_mode) else []
+    pending = [(path, False)] if stat.S_ISDIR(st.st_mode) else []
     while pending:
-        folder = pending.pop()
+        folder, bookkeeping = pending.pop()
         with os.scandir(folder) as entries:
             for entry in entries:
                 sensitive |= _sensitive(entry.name)
                 if entry.name == ".git" and str(folder) not in git:
                     git[str(folder)] = _git_state(folder)
-                directory = entry.is_dir(follow_symlinks=False)
-                if directory:
-                    if entry.stat(follow_symlinks=False).st_dev != st.st_dev:
-                        raise _Skip("personal folder")
-                    pending.append(Path(entry.path))
+                in_git = bookkeeping or entry.name == ".git"
                 info = entry.stat(follow_symlinks=False)
-                regular = entry.is_file(follow_symlinks=False)
-                if regular and ".git" not in Path(entry.path).relative_to(path).parts:
-                    newest = max(newest, info.st_mtime)
-                if not reuse and regular:
-                    size += info.st_size
+                if stat.S_ISDIR(info.st_mode):
+                    if info.st_dev != st.st_dev:
+                        raise _Skip("personal folder")
+                    if dependencies is not None and not in_git and entry.name in DEPENDENCIES:
+                        dependencies.append(Path(entry.path))
+                    else:
+                        pending.append((Path(entry.path), in_git))
+                elif stat.S_ISREG(info.st_mode):
+                    if not in_git and (newest is None or info.st_mtime > newest):
+                        newest = info.st_mtime
+                    if not reuse:
+                        size += info.st_size
                 if deadline is not None and time.monotonic() >= deadline:
                     partial = True
                     pending.clear()
                     break
+    if newest is None or newest <= 0:
+        newest = st.st_mtime if st.st_mtime > 0 else now
     return {"identity": identity, "at": cached["at"] if reuse else now,
             "bytes": size, "partial": partial, "newest": newest,
             "sensitive": sensitive, "git": git}
 
 
-def _candidate(path, kind, rules, opened, sizes, *, approved=None):
+def _candidate(path, kind, rules, opened, sizes, *, approved=None, dependencies=None):
     if kind != "ai-exhaust" and path in opened:
         raise _Skip("open files")
     key = str(path)
     budget = rules["budget_seconds"] if approved is None else None
-    info = _measure(path, budget, sizes.get(key, {}))
+    info = _measure(path, budget, sizes.get(key, {}), dependencies=dependencies)
+    if dependencies:
+        raise _Skip("checking dependencies separately")
     root = _root()
     for parent in path.parents:
         if (parent / ".git").exists():
@@ -269,10 +303,26 @@ def _candidate(path, kind, rules, opened, sizes, *, approved=None):
         if info["git"] != approved.get("git", {}):
             raise _Skip("git state changed")
     sizes[key] = info
-    age = (time.time() - info["newest"]) / DAY
-    action = "trash" if kind in ("cache", "refetchable") else "cold-store"
-    if action == "trash" and info["sensitive"]:
+    age = max(0, (time.time() - info["newest"]) / DAY)
+    action = "trash" if kind in ("cache", "refetchable", "duplicate") else "cold-store"
+    if kind != "ai-exhaust" and info["sensitive"]:
         raise _Skip("sensitive name")
+    dependency = _dependency(path, kind)
+    developer = str(path.relative_to(root)) in DEV_CACHES
+    if (developer or kind == "duplicate") and info["git"]:
+        raise _Skip("git work")
+    if action == "trash" and (approved is not None or dependency) and None in info["git"].values():
+        raise _Skip("local git work")
+    if dependency:
+        if info["partial"] or age <= rules["stale_days"]:
+            raise _Skip("too recent or incomplete")
+        for repo in info["git"]:
+            if Path(repo) not in path.parents:
+                raise _Skip("nested git work")
+            tracked = subprocess.check_output(
+                ["git", "-C", repo, "ls-files", "--", str(path)], timeout=10)
+            if tracked:
+                raise _Skip("tracked dependencies")
     if not info["bytes"] or (kind == "stale" and info["bytes"] <= rules["stale_gb"] * GB):
         raise _Skip("too small")
     if kind == "stale":
@@ -283,6 +333,78 @@ def _candidate(path, kind, rules, opened, sizes, *, approved=None):
         if local_git:
             kind, action = "only-here-git", "Cold-store the rest"
     return dict(info, path=key, kind=kind, action=action, days=int(age))
+
+
+def _download(path, decisions, opened):
+    if path.parent != _root() / "Downloads" or path.name.startswith("."):
+        raise _Skip("not a download")
+    if path.suffix.casefold() in {".part", ".download", ".crdownload", ".tmp"}:
+        raise _Skip("unfinished download")
+    if path in opened:
+        raise _Skip("open files")
+    _check_path(path, _root(), decisions, child=True)
+    st = path.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or not st.st_size:
+        raise _Skip("not a standalone file")
+    return st
+
+
+def _digest(path, st, deadline):
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        if not os.path.samestat(st, os.fstat(stream.fileno())):
+            raise _Skip("download changed")
+        while True:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise _Skip("download comparison budget exhausted")
+            block = stream.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+        after = os.fstat(stream.fileno())
+    if not os.path.samestat(st, after) or st.st_ctime_ns != after.st_ctime_ns:
+        raise _Skip("download changed")
+    return digest.hexdigest()
+
+
+def _duplicates(folder, rules, decisions, opened, skipped):
+    deadline = time.monotonic() + rules["budget_seconds"]
+    by_size = {}
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if time.monotonic() >= deadline:
+                skipped[str(folder)] = "download comparison budget exhausted"
+                break
+            try:
+                if entry.is_file(follow_symlinks=False):
+                    st = entry.stat(follow_symlinks=False)
+                    if st.st_size and st.st_nlink == 1:
+                        by_size.setdefault(st.st_size, []).append((Path(entry.path), st.st_mtime_ns))
+            except OSError as exc:
+                skipped[entry.path] = str(exc)
+    cutoff = time.time() - rules["stale_days"] * DAY
+    for files in by_size.values():
+        if len(files) < 2 or all(mtime >= cutoff * 1e9 for _, mtime in files):
+            continue
+        keep = {}
+        for path, _ in sorted(files, key=lambda pair: (-pair[1], len(pair[0].name), pair[0])):
+            if time.monotonic() >= deadline:
+                skipped[str(folder)] = "download comparison budget exhausted"
+                return
+            try:
+                st = _download(path, decisions, opened)
+                digest = _digest(path, st, deadline)
+                if digest not in keep:
+                    keep[digest] = path
+                    continue
+                if st.st_mtime >= cutoff or st.st_mtime <= 0:
+                    continue
+                item = _candidate(path, "duplicate", rules, opened, {})
+                if item["identity"] != [st.st_dev, st.st_ino]:
+                    raise _Skip("download changed")
+                yield dict(item, original=str(keep[digest]), digest=digest)
+            except ERRORS as exc:
+                skipped[str(path)] = str(exc)
 
 
 def _disk():
@@ -314,6 +436,9 @@ def scan():
     for path, kind in _targets(rules, decisions, skipped).items():
         group = _grouped(path, kind)
         try:
+            if kind == "duplicate":
+                found.extend(_duplicates(path, rules, decisions, opened, skipped))
+                continue
             children = list(path.iterdir()) if group else [path]
             st = path.stat()
         except OSError as exc:
@@ -323,11 +448,15 @@ def scan():
         caches = []
         if not children:
             skipped[str(path)] = "too small"
+        dependencies = []
         for child in children:
             try:
                 if group:
                     _check_path(child, _root(), decisions, child=True)
-                item = _candidate(child, kind, rules, set() if group else opened, sizes)
+                item = _candidate(child, kind, rules, set() if group else opened, sizes,
+                                  dependencies=dependencies if kind == "stale" else None)
+                if kind == "stale":
+                    _check_path(child, _root(), decisions)
             except _Skip as exc:
                 skipped[str(child)] = str(exc)
                 continue
@@ -339,6 +468,12 @@ def scan():
                 caches.append(item)
             else:
                 found.append(item)
+        for dep in dependencies if rules["cache"] else ():
+            try:
+                _check_path(dep, _root(), decisions)
+                found.append(_candidate(dep, "cache", rules, opened, sizes))
+            except ERRORS as exc:
+                skipped[str(dep)] = str(exc)
         if caches:
             found.append(dict(path=str(path), identity=[st.st_dev, st.st_ino], kind=kind, action="trash",
                               children=caches, days=min(c["days"] for c in caches),
@@ -372,7 +507,10 @@ def _title(item):
         return f"Free {amount}: copies already safe in cold storage, waiting in the Trash"
     path = f"~/{Path(item['path']).relative_to(_root())}"
     what = {"ai-exhaust": "AI session history", "cache": "app caches, rebuilt on demand",
+            "duplicate": "duplicate download",
             "refetchable": "can be downloaded again"}.get(item["kind"])
+    if _dependency(Path(item["path"]), item["kind"]):
+        what = f"reinstallable dependencies, untouched {item['days']} days"
     if what:
         return f"Free {amount}: {path} ({what})"
     days = max(0, item["days"])  # a file dated in the future must not read as "-1203 days"
@@ -409,6 +547,10 @@ def suggest():
                 continue
             cold = item["kind"] in ("stale", "only-here-git", "ai-exhaust")
             ctx = WHY[item["kind"]]
+            if item["kind"] == "duplicate":
+                ctx += item["original"]
+            if _dependency(Path(path), item["kind"]):
+                ctx = "Move only the dependencies to Trash. Keep the project and reinstall from its manifest."
             if item["partial"]:
                 ctx += " Size and activity were sampled."
             if item.get("sensitive"):
@@ -569,7 +711,16 @@ def _validate(item, decisions, rules):
     if not path.exists():
         raise _Skip("not found")
     skipped = {}
-    kind = _targets(rules, decisions, skipped).get(path)
+    targets = _targets(rules, decisions, skipped)
+    kind = targets.get(path)
+    if kind == "stale":
+        _check_path(path, _root(), decisions)
+    if item["kind"] == "duplicate" and targets.get(path.parent) == "duplicate":
+        kind = "duplicate"
+    elif (rules["cache"] and _dependency(path, item["kind"])
+          and any(targets.get(p) == "stale" for p in path.parents)):
+        _check_path(path, _root(), decisions)
+        kind = "cache"
     expected = "stale" if item["kind"] == "only-here-git" else item["kind"]
     if kind != expected:
         raise _Skip(skipped.get(str(path), "rules changed"))
@@ -601,7 +752,24 @@ def _act(item, decisions):
 
     results = []
     if ready:
+        verified = {}
+        if kind == "duplicate":
+            for copy in (path, Path(item["original"])):
+                st = _download(copy, decisions, set())
+                if copy == path and not 0 < st.st_mtime < time.time() - rules["stale_days"] * DAY:
+                    raise _Skip("too recent or unknown age")
+                if copy == path and [st.st_dev, st.st_ino] != item["identity"]:
+                    raise _Skip("download changed")
+                if _digest(copy, st, None) != item["digest"]:
+                    raise _Skip("download changed")
+                verified[copy] = st
+            if len(verified) != 2:
+                raise _Skip("missing original")
         opened = _open_files()
+        for copy, before in verified.items():
+            after = _download(copy, decisions, opened)
+            if not os.path.samestat(before, after) or before.st_ctime_ns != after.st_ctime_ns:
+                raise _Skip("download changed")
         for fresh in ready:
             target = Path(fresh["path"])
             try:
@@ -678,7 +846,7 @@ def settle():
                     result = "Kept" if action == "keep" else "Snoozed for a week"
                 elif action == "empty" and item["kind"] == "released-trash":
                     result = _empty(item, decisions)
-                elif action == "trash" and item["kind"] in ("cache", "refetchable"):
+                elif action == "trash" and item["kind"] in ("cache", "refetchable", "duplicate"):
                     result = _act(item, decisions)
                 elif action in ("cold-store", "Cold-store the rest"):
                     if (staging and staging != path and item["kind"] != "ai-exhaust"

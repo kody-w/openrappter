@@ -1,4 +1,11 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig } from 'vitest/config';
+
+// Every test run gets a throwaway home. A test once saved a fake 'github_token' into the developer's
+// real ~/.openrappter/credentials on every run; with HOME redirected, nothing a test writes can land there.
+const testHome = mkdtempSync(join(tmpdir(), 'openrappter-test-home-'));
 
 export default defineConfig({
   resolve: {
@@ -9,7 +16,7 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     // Never borrow the real brainstem sign-in from the machine running the tests.
-    env: { OPENRAPPTER_BORROW_BRAINSTEM: '0' },
+    env: { OPENRAPPTER_BORROW_BRAINSTEM: '0', HOME: testHome, USERPROFILE: testHome },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

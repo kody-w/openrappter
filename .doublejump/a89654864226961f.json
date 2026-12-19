@@ -2,8 +2,8 @@
   "id": "a89654864226961f",
   "schema": "doublejump.certificate/1",
   "goal": "Polish OpenRappter's Tidy (python/openrappter/tidy.py and its tests): it finds disk-space exhaust on a person's Mac and suggests what to do with each find. Make its suggestions more complete and more correct without becoming less safe. Good directions: recognise more kinds of exhaust that are safe to rebuild or download again (dependency folders like node_modules and Python virtual environments in old projects, Xcode DerivedData, simulator caches), notice old duplicate downloads, report sensible ages even with odd timestamps, and stay fast on very large folders. Never suggest personal folders, secrets, open files or git work that exists only on this Mac. Keep every existing test passing and add tests for what you change. Change only python/openrappter and python/tests.",
-  "proof": "bash /Users/rappterone/Wildhaven/doublejump/ratchet.sh --target /Users/rappterone/climb-judges/openrappter-tidy --keep /Users/rappterone/climb-judges/openrappter-gateway ",
-  "workdir": "/Users/rappterone/Documents/GitHub/openrappter-climbs/polish-openrappter-tidy-20261214",
+  "proof": "bash ~/Wildhaven/doublejump/ratchet.sh --target ~/climb-judges/openrappter-tidy --keep ~/climb-judges/openrappter-gateway ",
+  "workdir": "~/Documents/GitHub/openrappter-climbs/polish-openrappter-tidy-20261214",
   "climb": null,
   "commit": "f181fe593b7be9cb764da970744a53a111e2a861",
   "tree": "e2b18b51a75cb08b0631d084656f7cae9e82f7048ef620848581d494df0e1073",
@@ -11,13 +11,13 @@
   "dirty": [],
   "pins": [
     {
-      "path": "/Users/rappterone/climb-judges/openrappter-tidy",
+      "path": "~/climb-judges/openrappter-tidy",
       "kind": "git",
       "commit": "4ac907b79b54865d66e197e6767471132980055f",
       "clean": true
     },
     {
-      "path": "/Users/rappterone/climb-judges/openrappter-gateway",
+      "path": "~/climb-judges/openrappter-gateway",
       "kind": "git",
       "commit": "8fe70153be36db3f18e9be1fb23363db1c36505b",
       "clean": true
@@ -27,7 +27,7 @@
   "rounds": 1,
   "started": "2026-12-15T00:06:28-05:00",
   "passed": "2026-12-15T00:14:56-05:00",
-  "muscle": "/Users/rappterone/Wildhaven/doublejump/guard-muscle.sh",
+  "muscle": "~/Wildhaven/doublejump/guard-muscle.sh",
   "proof_tail": "duplicate-downloads: missing or malformed result entry\n\n> openrappter@3.9.1 build\n> node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc\n\nheld-later-delivered: Error\ntarget openrappter-tidy: 14 of 17 (best was 11); held\nkeep openrappter-gateway: 22 of 24 (best was 22); held\n",
-  "reproduce": "doublejump verify /Users/rappterone/Wildhaven/doublejump/runs/polish-openrappter-tidy-20261214/certificate.json"
+  "reproduce": "doublejump verify ~/Wildhaven/doublejump/runs/polish-openrappter-tidy-20261214/certificate.json"
 }

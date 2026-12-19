@@ -5,7 +5,7 @@
 details{margin-top:28px}summary{cursor:pointer;color:#666}pre{white-space:pre-wrap;background:#fff;border:1px solid #e5e5e0;border-radius:10px;padding:14px;font-size:13px}</style></head>
 <body><main><span class="seal">Proof passed</span><h1>Certificate a89654864226961f</h1><p class="goal">Polish OpenRappter&#x27;s Tidy (python/openrappter/tidy.py and its tests): it finds disk-space exhaust on a person&#x27;s Mac and suggests what to do with each find. Make its suggestions more complete and more correct without becoming less safe. Good directions: recognise more kinds of exhaust that are safe to rebuild or download again (dependency folders like node_modules and Python virtual environments in old projects, Xcode DerivedData, simulator caches), notice old duplicate downloads, report sensible ages even with odd timestamps, and stay fast on very large folders. Never suggest personal folders, secrets, open files or git work that exists only on this Mac. Keep every existing test passing and add tests for what you change. Change only python/openrappter and python/tests.</p>
 <dl><dt>Passed</dt><dd>2026-12-15T00:14:56-05:00</dd><dt>AI rounds</dt><dd>1</dd>
-<dt>Code version</dt><dd>f181fe593b7b</dd><dt>Check</dt><dd><code>bash /Users/rappterone/Wildhaven/doublejump/ratchet.sh --target /Users/rappterone/climb-judges/openrappter-tidy --keep /Users/rappterone/climb-judges/openrappter-gateway </code></dd></dl>
+<dt>Code version</dt><dd>f181fe593b7b</dd><dt>Check</dt><dd><code>bash ~/Wildhaven/doublejump/ratchet.sh --target ~/climb-judges/openrappter-tidy --keep ~/climb-judges/openrappter-gateway </code></dd></dl>
 <details><summary>Details: fingerprints, check output, how to re-prove</summary><ul><li><b>openrappter-tidy</b> 4ac907b79b54</li><li><b>openrappter-gateway</b> 8fe70153be36</li></ul><pre>duplicate-downloads: missing or malformed result entry
 
 &gt; openrappter@3.9.1 build
@@ -15,12 +15,12 @@ held-later-delivered: Error
 target openrappter-tidy: 14 of 17 (best was 11); held
 keep openrappter-gateway: 22 of 24 (best was 22); held
 </pre>
-<p>Re-prove it yourself:</p><pre>doublejump verify /Users/rappterone/Wildhaven/doublejump/runs/polish-openrappter-tidy-20261214/certificate.json</pre><pre>{
+<p>Re-prove it yourself:</p><pre>doublejump verify ~/Wildhaven/doublejump/runs/polish-openrappter-tidy-20261214/certificate.json</pre><pre>{
   &quot;id&quot;: &quot;a89654864226961f&quot;,
   &quot;schema&quot;: &quot;doublejump.certificate/1&quot;,
   &quot;goal&quot;: &quot;Polish OpenRappter&#x27;s Tidy (python/openrappter/tidy.py and its tests): it finds disk-space exhaust on a person&#x27;s Mac and suggests what to do with each find. Make its suggestions more complete and more correct without becoming less safe. Good directions: recognise more kinds of exhaust that are safe to rebuild or download again (dependency folders like node_modules and Python virtual environments in old projects, Xcode DerivedData, simulator caches), notice old duplicate downloads, report sensible ages even with odd timestamps, and stay fast on very large folders. Never suggest personal folders, secrets, open files or git work that exists only on this Mac. Keep every existing test passing and add tests for what you change. Change only python/openrappter and python/tests.&quot;,
-  &quot;proof&quot;: &quot;bash /Users/rappterone/Wildhaven/doublejump/ratchet.sh --target /Users/rappterone/climb-judges/openrappter-tidy --keep /Users/rappterone/climb-judges/openrappter-gateway &quot;,
-  &quot;workdir&quot;: &quot;/Users/rappterone/Documents/GitHub/openrappter-climbs/polish-openrappter-tidy-20261214&quot;,
+  &quot;proof&quot;: &quot;bash ~/Wildhaven/doublejump/ratchet.sh --target ~/climb-judges/openrappter-tidy --keep ~/climb-judges/openrappter-gateway &quot;,
+  &quot;workdir&quot;: &quot;~/Documents/GitHub/openrappter-climbs/polish-openrappter-tidy-20261214&quot;,
   &quot;climb&quot;: null,
   &quot;commit&quot;: &quot;f181fe593b7be9cb764da970744a53a111e2a861&quot;,
   &quot;tree&quot;: &quot;e2b18b51a75cb08b0631d084656f7cae9e82f7048ef620848581d494df0e1073&quot;,
@@ -28,13 +28,13 @@ keep openrappter-gateway: 22 of 24 (best was 22); held
   &quot;dirty&quot;: [],
   &quot;pins&quot;: [
     {
-      &quot;path&quot;: &quot;/Users/rappterone/climb-judges/openrappter-tidy&quot;,
+      &quot;path&quot;: &quot;~/climb-judges/openrappter-tidy&quot;,
       &quot;kind&quot;: &quot;git&quot;,
       &quot;commit&quot;: &quot;4ac907b79b54865d66e197e6767471132980055f&quot;,
       &quot;clean&quot;: true
     },
     {
-      &quot;path&quot;: &quot;/Users/rappterone/climb-judges/openrappter-gateway&quot;,
+      &quot;path&quot;: &quot;~/climb-judges/openrappter-gateway&quot;,
       &quot;kind&quot;: &quot;git&quot;,
       &quot;commit&quot;: &quot;8fe70153be36db3f18e9be1fb23363db1c36505b&quot;,
       &quot;clean&quot;: true
@@ -44,7 +44,7 @@ keep openrappter-gateway: 22 of 24 (best was 22); held
   &quot;rounds&quot;: 1,
   &quot;started&quot;: &quot;2026-12-15T00:06:28-05:00&quot;,
   &quot;passed&quot;: &quot;2026-12-15T00:14:56-05:00&quot;,
-  &quot;muscle&quot;: &quot;/Users/rappterone/Wildhaven/doublejump/guard-muscle.sh&quot;,
+  &quot;muscle&quot;: &quot;~/Wildhaven/doublejump/guard-muscle.sh&quot;,
   &quot;proof_tail&quot;: &quot;duplicate-downloads: missing or malformed result entry\n\n&gt; openrappter@3.9.1 build\n&gt; node -e \&quot;require(&#x27;fs&#x27;).rmSync(&#x27;dist&#x27;,{recursive:true,force:true})\&quot; &amp;&amp; tsc\n\nheld-later-delivered: Error\ntarget openrappter-tidy: 14 of 17 (best was 11); held\nkeep openrappter-gateway: 22 of 24 (best was 22); held\n&quot;,
-  &quot;reproduce&quot;: &quot;doublejump verify /Users/rappterone/Wildhaven/doublejump/runs/polish-openrappter-tidy-20261214/certificate.json&quot;
+  &quot;reproduce&quot;: &quot;doublejump verify ~/Wildhaven/doublejump/runs/polish-openrappter-tidy-20261214/certificate.json&quot;
 }</pre></details></main></body></html>

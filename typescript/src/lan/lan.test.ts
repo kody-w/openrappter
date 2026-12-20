@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,8 +11,8 @@ import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { call, freshToken, pair, task } from './client.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
-import { localPeer, peers, updatePeer } from './peers.js';
-import { readPairKey, socketPath, startLan } from './server.js';
+import { homeDir, localPeer, peers, updatePeer } from './peers.js';
+import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 
 const host = '127.0.0.1';
 const settings = { enabled: true, port: 0, name: 'A' };
@@ -163,6 +163,29 @@ describe('LAN peers', () => {
       .toBeUndefined();
     await expect(call(a.local, target(), 'peer.hello', {})).rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
+
+  it('follows live LAN settings, keeping the listener through malformed edits', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', b.local.home);
+    const path = join(homeDir(), 'config.json');
+    const { port, id } = b.local;
+    await b.stop();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stop = await watchLan(homeDir(), fake, host);
+    const wait = { timeout: 3000 };
+    try {
+      await saveConfig({ lan: { ...settings, port } }, path);
+      await vi.waitFor(() => expect(visible.get(id)?.name).toBe('A'), wait);
+      await expect(call(a.local, target(), 'peer.hello', {})).rejects.toThrow('403');
+      writeFileSync(path, '{');
+      await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringContaining('LAN'), 'SyntaxError'), wait);
+      await expect(call(a.local, target(), 'peer.hello', {})).rejects.toThrow('403');
+      await saveConfig({ lan: { ...settings, port, name: 'Renamed' } }, path);
+      await vi.waitFor(() => expect(visible.get(id)?.name).toBe('Renamed'), wait);
+      await saveConfig({ lan: { enabled: false } }, path);
+      await vi.waitFor(() => expect(visible.has(id)).toBe(false), wait);
+      await expect(call(a.local, target(), 'peer.hello', {})).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+    } finally { await stop(); }
+  }, 15_000);
 
   it.skipIf(process.env.OPENRAPPTER_REAL_MDNS !== '1')('finds a real Bonjour announcement', async () => {
     const stop = bonjour.advertise(visible.get(a.local.id)!);

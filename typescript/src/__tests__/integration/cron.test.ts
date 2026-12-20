@@ -10,7 +10,7 @@
  * - Force execution
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { CronService, validateCronExpression, resolveSchedule } from '../../cron/service.js';
 
 describe('Cron Integration', () => {
@@ -245,6 +245,33 @@ describe('Cron Integration', () => {
       expect(executed).toContain('main:task');
 
       service.stop();
+    });
+  });
+
+  // ── A bad saved job never crashes the scheduler (2026-12-20) ──────────
+  describe('bad saved jobs', () => {
+    it('skips a job with no schedule and keeps running the good ones, minute after minute', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        service = new CronService();
+        const ran: string[] = [];
+        await service.loadJobs([
+          { id: 'bad', name: 'test-job', enabled: true } as never,
+          { id: 'broken', name: 'broken', enabled: true, schedule: 'not a cron', agentId: 'main', message: 'x', createdAt: '' } as never,
+          { id: 'good', name: 'good', enabled: true, schedule: '* * * * *', agentId: 'main', message: 'hi', createdAt: '' } as never,
+        ]);
+        await service.start({ execute: async (_agentId: string, message: string) => { ran.push(message); return 'ok'; } } as never);
+        expect(() => vi.advanceTimersByTime(3 * 60_000)).not.toThrow();
+        await vi.runOnlyPendingTimersAsync();
+        expect(ran.filter((m) => m === 'hi').length).toBeGreaterThan(0);
+        expect(ran).not.toContain('x');
+        expect(ran.every((m) => m === 'hi')).toBe(true);
+        expect(warn.mock.calls.flat().join(' ')).toContain('test-job');
+      } finally {
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
     });
   });
 });

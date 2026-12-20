@@ -27,6 +27,28 @@ is used or the invitation ends. Run the command again for a new one.
 `openrappter peers` shows nearby machines and checks whether paired ones
 answer. If names collide, use the peer ID shown there.
 
+## Call signs
+
+```sh
+openrappter callsign             # show the name and whether it's automatic
+openrappter callsign set Studio  # choose a name
+openrappter callsign auto        # go back to numbering
+```
+
+When the gateway starts LAN without a call sign, it picks `RAPPTER-1`, or
+one above the highest `RAPPTER-<n>` among its paired peers. If an automatic
+name clashes when you enter a pairing code, the joining machine renumbers
+using the same rule and tells you. Manual names never change automatically.
+`set` refuses a paired peer's name, ignoring case. Use 1–60 characters:
+letters, numbers, spaces, periods, underscores, apostrophes or hyphens.
+
+The top-level `callsign` in `~/.openrappter/config.json` overrides `lan.name`
+and the hostname. `callsignAuto: true` marks an automatic name; remove that
+flag if editing the name by hand. Status, discovery, `peers`, task approval
+cards and new local visits use the call sign. Authenticated `peer.hello` and
+`peer.pull` check-ins share renames even if only one machine can call out.
+Names are display labels, not proof of identity; pins and tokens stay the same.
+
 ## Let the other computer connect
 
 **Windows:** Use a trusted home network marked **Private** in Windows Settings.
@@ -106,11 +128,11 @@ TCP 18791. Don't forward this port to the internet. Bonjour uses multicast
 UDP 5353 for `_openrappter._tcp`; its TXT fields are name, ID and version.
 Allow local network access on both Macs. Guest Wi-Fi may block peer traffic.
 
-To change the name or port, edit `lan.name` or `lan.port` in
+To change the name or port, edit `callsign` or `lan.port` in
 `~/.openrappter/config.json`. Changes apply without a restart. For example:
 
 ```json
-{ "lan": { "enabled": true, "name": "Studio", "port": 18791 } }
+{ "callsign": "Studio", "lan": { "enabled": true, "port": 18791 } }
 ```
 
 The first join trusts the selected endpoint. Later connections check its TLS

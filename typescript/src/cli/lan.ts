@@ -1,9 +1,9 @@
 import type { Command } from 'commander';
 import { createConnection, isIPv4 } from 'node:net';
 import { saveConfig } from '../env.js';
-import { call, pair, task, unreachable } from '../lan/client.js';
+import { hello, pair, task, unreachable } from '../lan/client.js';
 import { address, bonjour, type Discovery } from '../lan/discovery.js';
-import { config, defaultPort, homeDir, localPeer, peers, updatePeer } from '../lan/peers.js';
+import { config, defaultPort, homeDir, localPeer, peers, setCallsign, updatePeer } from '../lan/peers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
 import { drop, enqueue, job, newClaim, newTicket, outbox, recentlySeen, waitForResult } from '../lan/outbox.js';
@@ -60,9 +60,9 @@ export async function listPeers(discovery: Discovery) {
   }
   await Promise.all(known.map(async peer => {
     const target = address(peer, found);
-    const online = await call(local, target, 'peer.hello', {}, peer.token_we_use).then(() => true, () => false);
+    const online = await hello(local, target).catch(() => undefined);
     const status = online ? 'online (inbound)' : recentlySeen(local.home, peer) ? 'pull-only' : 'offline';
-    console.log(`${peer.name}  paired  ${status}  ${target.host}:${target.port}  ${peer.id}`);
+    console.log(`${online ?? peer.name}  paired  ${status}  ${target.host}:${target.port}  ${peer.id}`);
   }));
   if (!known.length && !found.length) console.log('No peers found.');
 }
@@ -89,7 +89,7 @@ async function join(name?: string, code?: string, notify = false) {
   if (!code || !/^\d{6}$/.test(code)) throw new Error('Use pair <name-or-host> <six digits>');
   const local = await localPeer(homeDir(), lan);
   const [host, port] = name.split(':');
-  const discovered = isIPv4(host) ? undefined : named(await bonjour.find(1500), name);
+  const discovered = isIPv4(host) ? undefined : named((await bonjour.find(1500)).filter(p => p.id !== local.id), name);
   const target = discovered ?? { host, port: port ? Number(port) : defaultPort };
   console.log(`Paired with ${await pair(local, target, code)}`);
 }
@@ -105,6 +105,14 @@ async function gatewayRunning() {
 }
 
 export function registerLanCommand(program: Command) {
+  const sign = program.command('callsign').description("Show or change this machine's call sign");
+  function showCallsign() {
+    const { callsign, data, lan } = config();
+    console.log(`${lan.name} (${callsign ? data.callsignAuto === true ? 'auto' : 'manual' : 'not assigned'})`);
+  }
+  sign.action(showCallsign);
+  sign.command('set <name>').action((name: string) => { setCallsign(homeDir(), name); showCallsign(); });
+  sign.command('auto').action(() => { setCallsign(homeDir()); showCallsign(); });
   program.command('lan <mode> [action] [id]').description('Turn LAN on or off, show status, request a pair-code, or manage the outbox')
     .option('--notify', 'Send the pairing code to the owner through a needs card')
     .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')
@@ -130,7 +138,8 @@ export function registerLanCommand(program: Command) {
         return;
       }
       if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox');
-      await saveConfig({ ...data, lan: { ...lan, enabled: mode === 'on' } }, path);
+      const saved = typeof data.lan === 'object' ? data.lan : {};
+      await saveConfig({ ...data, lan: { ...saved, enabled: mode === 'on' } }, path);
       console.log(await gatewayRunning() ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
       if (mode === 'on') await offerFirewall(lan.port, options.firewall);
     });

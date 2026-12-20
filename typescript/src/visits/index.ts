@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
+import { callsign } from '../lan/peers.js';
 
 /** Remote-first (docs/remote-first.md): the owner is assumed away from every machine. A step that truly needs hands on
  * one machine (a firewall click, an admin prompt, a reboot) is queued here as a visit instead of blocking anything,
@@ -19,7 +20,7 @@ export interface Visit {
 const file = () => join(process.env.OPENRAPPTER_HOME || join(homedir(), '.openrappter'), 'visits.json');
 
 export function thisMachine(): string {
-  return hostname().split('.')[0];
+  return callsign() ?? hostname().split('.')[0];
 }
 
 function load(): Visit[] {

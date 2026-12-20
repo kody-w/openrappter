@@ -13,12 +13,12 @@ import { runPeerTask } from '../security/ask-first.js';
 import { expired, newPairingCode, type PairingCode } from '../security/dm-pairing.js';
 import { RateLimiter } from '../security/rate-limiter.js';
 import { VERSION } from '../version.js';
-import { call, freshToken, unreachable } from './client.js';
+import { call, freshToken, hello, unreachable } from './client.js';
 import { address, bonjour, type Discovery } from './discovery.js';
 import { batch, complete, directClaim, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
 import { create, withdraw } from '../needs/index.js';
-import { config, localPeer, offer, peerId, peers, redactTokens, remember, type Peer, type Settings } from './peers.js';
+import { config, learnName, localPeer, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
 
 // Windows has no Unix sockets: a named pipe per OpenRappter home. Pipes can be opened by other local users, so the
 // CLI must also send the key in pairKeyPath (a file only this user can read) before a code is shown, on every OS.
@@ -37,7 +37,8 @@ export async function watchLan(home: string, discovery = bonjour, host = '0.0.0.
   function reload() {
     // Serialize changes so an in-flight start cannot outlive an off or shutdown.
     pending = pending.then(async () => {
-      const { lan } = config(home);
+      const { lan, callsign } = config(home);
+      if (lan.enabled && !callsign) lan.name = setCallsign(home);
       if (lan.enabled && listener?.local.port === lan.port && listener.local.name === lan.name) return;
       await listener?.stop();
       listener = undefined;
@@ -93,7 +94,9 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   async function pull(peer: Peer) {
-    const reply = await call(local, peer, 'peer.pull', {}, peer.token_we_use);
+    peer.name = await hello(local, peer);
+    if (!paired(peer)) return;
+    const reply = await call(local, peer, 'peer.pull', { name }, peer.token_we_use);
     if (!paired(peer)) return;
     await Promise.all(batch.parse(reply.result).map(async item => {
       const answer = await execute(peer, item.task, item);
@@ -204,6 +207,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     const peer = known.find(p => p.id === caller);
     const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
     if (!peer || !bearer || !safeCompare(bearer, peer.token_for_them_to_use)) return deny();
+    if (method === 'peer.hello' || method === 'peer.pull') {
+      const input = z.object({ name: offer.shape.name.optional() }).safeParse(params);
+      if (!input.success) return deny();
+      if (input.data.name) learnName(home, peer, input.data.name);
+    }
     if (method === 'peer.hello') return reply({ name, version: VERSION, capabilities: ['peer.task'] });
     if (method === 'peer.pull') return reply(outbox(home, peer, true));
     if (method === 'peer.result') {

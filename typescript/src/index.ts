@@ -24,6 +24,7 @@ import { registerVisitCommand } from './cli/visit.js';
 import { registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand, remoteLogin } from './cli/login.js';
 import { registerGatewayCommand } from './cli/gateway.js';
+import { thisMachine } from './visits/index.js';
 
 const execAsync = promisify(exec);
 
@@ -916,6 +917,10 @@ registerVisitCommand(program);
 registerLanCommand(program);
 registerLoginCommand(program);
 registerGatewayCommand(program);
+program.command('status').description('Show status').action(async () => {
+  await registry.discoverAgents();
+  await statusCommand();
+});
 
 // Onboard command
 program
@@ -1485,6 +1490,7 @@ async function statusCommand(): Promise<void> {
 
   console.log(`\n${EMOJI} ${NAME} Status\n`);
   console.log(`  Version:  ${VERSION}`);
+  console.log(`  Machine:  ${thisMachine()}`);
   console.log(`  Home:     ${HOME_DIR}`);
   console.log(`  Copilot:  ${copilotOk ? chalk.green('✅ Available (direct API)') : chalk.yellow('❌ No GitHub token — run: openrappter onboard')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);

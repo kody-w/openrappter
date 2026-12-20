@@ -6,7 +6,7 @@ const BACK = 2 * 60;    // input this recent counts as someone at the machine
 
 /** When someone sits down at this machine after being away and visits are queued for it, raise one card listing
  * them all (which reaches the owner's phone through needs.notify too). "Done" closes them; "Later" keeps them. */
-export function watchPresence({ every = 60_000, idle = idleSeconds, machine = thisMachine() } = {}):
+export function watchPresence({ every = 60_000, idle = idleSeconds, machine: override = '' } = {}):
   (() => void) & { tick: () => Promise<void> } {
   let away = true;
   const tick = async () => {
@@ -15,9 +15,10 @@ export function watchPresence({ every = 60_000, idle = idleSeconds, machine = th
     if (seconds >= AWAY) { away = true; return; }
     if (!away || seconds > BACK) return;
     away = false;
-    const open = listVisits({ machine });
-    if (!open.length) return;
     try {
+      const machine = override || thisMachine();
+      const open = listVisits({ machine });
+      if (!open.length) return;
       const card = await create(`You're at ${machine}: ${open.length} thing${open.length > 1 ? 's' : ''} need your hands here`,
         ['Done, all of them', 'Later'], { ctx: checklist(open), ttl: 4 * 3600, source: 'visits' });
       const poll = setInterval(async () => {

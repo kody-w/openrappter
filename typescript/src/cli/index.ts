@@ -1,4 +1,5 @@
 export { registerGatewayCommand } from './gateway.js';
+export { registerLanCommand } from './lan.js';
 export { registerConfigCommand } from './config.js';
 export { registerCronCommand } from './cron.js';
 export { registerSkillsCommand } from './skills.js';

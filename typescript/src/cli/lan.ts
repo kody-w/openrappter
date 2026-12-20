@@ -1,0 +1,102 @@
+import type { Command } from 'commander';
+import { createConnection, isIPv4 } from 'node:net';
+import { saveConfig } from '../env.js';
+import { call, pair, task } from '../lan/client.js';
+import { bonjour, type Discovery, type Found } from '../lan/discovery.js';
+import { config, defaultPort, homeDir, localPeer, peers, updatePeer, type Peer } from '../lan/peers.js';
+import { socketPath } from '../lan/server.js';
+
+function named<T extends { name: string; id: string }>(list: T[], name: string) {
+  const matches = list.filter(p => p.name.toLowerCase() === name.toLowerCase() || p.id === name);
+  if (matches.length > 1) throw new Error('More than one match. Use the peer ID.');
+  return matches[0];
+}
+
+function paired(name: string) {
+  const peer = named(peers(homeDir()), name);
+  if (!peer) throw new Error('No such paired peer');
+  return peer;
+}
+
+function enabled() {
+  const { lan } = config();
+  if (!lan.enabled) throw new Error('Run openrappter lan on and restart the gateway first.');
+  return lan;
+}
+
+function address(peer: Peer, found: Found[]) {
+  const current = found.find(entry => entry.id === peer.id);
+  return current ? { ...peer, host: current.host, port: current.port } : peer;
+}
+
+export async function remoteTask(name: string, message: string) {
+  const local = await localPeer(homeDir(), enabled());
+  const peer = paired(name);
+  return task(local, address(peer, await bonjour.find(1200)), message);
+}
+
+export async function listPeers(discovery: Discovery) {
+  const { lan } = config();
+  if (!lan.enabled) {
+    console.log('LAN off');
+    for (const p of peers(homeDir())) console.log(`${p.name}  paired  offline  ${p.id}`);
+    return;
+  }
+  const local = await localPeer(homeDir(), lan);
+  const known = peers(local.home);
+  const found = (await discovery.find(1500)).filter(p => p.id !== local.id);
+  for (const p of found) {
+    if (!known.some(peer => peer.id === p.id)) console.log(`${p.name}  discovered  online  ${p.host}:${p.port}  ${p.id}`);
+  }
+  await Promise.all(known.map(async peer => {
+    const target = address(peer, found);
+    const online = await call(local, target, 'peer.hello', {}, peer.token_we_use).then(() => true, () => false);
+    console.log(`${peer.name}  paired  ${online ? 'online' : 'offline'}  ${target.host}:${target.port}  ${peer.id}`);
+  }));
+  if (!known.length && !found.length) console.log('No peers found.');
+}
+
+async function join(name?: string, code?: string) {
+  const lan = enabled();
+  if (!name) {
+    const socket = createConnection(socketPath(homeDir()));
+    let output = '';
+    try {
+      for await (const chunk of socket.setEncoding('utf8')) {
+        process.stdout.write(chunk);
+        output += chunk;
+      }
+    } catch {
+      throw new Error('Cannot reach the local LAN listener. Restart the gateway.');
+    }
+    if (!output.includes('\nPaired with ')) process.exitCode = 1;
+    return;
+  }
+  if (!code || !/^\d{6}$/.test(code)) throw new Error('Use pair <name-or-host> <six digits>');
+  const local = await localPeer(homeDir(), lan);
+  const [host, port] = name.split(':');
+  const discovered = isIPv4(host) ? undefined : named(await bonjour.find(1500), name);
+  const target = discovered ?? { host, port: port ? Number(port) : defaultPort };
+  console.log(`Paired with ${await pair(local, target, code)}`);
+}
+
+export function registerLanCommand(program: Command) {
+  program.command('lan <mode>').description('Turn LAN on or off, or show status').action(async (mode: string) => {
+    const { path, data, lan } = config();
+    if (mode === 'status') {
+      console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
+      return;
+    }
+    if (mode !== 'on' && mode !== 'off') throw new Error('Use lan on|off|status');
+    await saveConfig({ ...data, lan: { ...lan, enabled: mode === 'on' } }, path);
+    console.log(`LAN configured ${mode}. Restart the gateway to apply.`);
+  });
+  program.command('peers').description('List nearby and paired machines').action(() => listPeers(bonjour));
+  program.command('pair [name-or-host] [code]').description('Show or enter a LAN pairing code')
+    .action((name?: string, code?: string) => join(name, code));
+  program.command('unpair <name>').description('Forget a LAN peer').action((name: string) => {
+    const peer = paired(name);
+    updatePeer(homeDir(), peer.id);
+    console.log(`Unpaired ${peer.name}`);
+  });
+}

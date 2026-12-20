@@ -16,6 +16,18 @@ export interface PairingCode {
   expiresAt: number;
 }
 
+export function newPairingCode(channel: string, senderId: string, ttlMs = 600_000): PairingCode {
+  const createdAt = Date.now();
+  return {
+    code: randomInt(100000, 1000000).toString(),
+    channel, senderId, createdAt, expiresAt: createdAt + ttlMs,
+  };
+}
+
+export function expired(code: PairingCode): boolean {
+  return Date.now() >= code.expiresAt;
+}
+
 interface PairedData {
   [channel: string]: string[]; // channel -> array of sender IDs
 }
@@ -35,18 +47,9 @@ export class DMPairingManager {
    * Expires in 10 minutes
    */
   generateCode(channel: string, senderId: string): string {
-    const code = randomInt(100000, 999999).toString();
-    const now = Date.now();
-
-    this.codes.set(code, {
-      code,
-      channel,
-      senderId,
-      createdAt: now,
-      expiresAt: now + 10 * 60 * 1000, // 10 minutes
-    });
-
-    return code;
+    const pairing = newPairingCode(channel, senderId);
+    this.codes.set(pairing.code, pairing);
+    return pairing.code;
   }
 
   /**
@@ -60,7 +63,7 @@ export class DMPairingManager {
     }
 
     // Check expiration
-    if (Date.now() > pairingCode.expiresAt) {
+    if (expired(pairingCode)) {
       this.codes.delete(code);
       return { valid: false };
     }

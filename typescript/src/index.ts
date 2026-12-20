@@ -17,6 +17,7 @@ import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
+import { registerLanCommand, remoteTask } from './cli/lan.js';
 
 const execAsync = promisify(exec);
 
@@ -768,6 +769,7 @@ program
 program
   .argument('[message]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
+  .option('--on <peer-name>', 'Run --task on a paired machine')
   .option('-e, --evolve <n>', 'Run N evolution ticks', parseInt)
   .option('-d, --daemon', 'Run as background daemon')
   .option('-s, --status', 'Show status')
@@ -775,6 +777,11 @@ program
   .option('--exec <agent>', 'Execute a specific agent')
   .option('--web', 'Open web UI in browser')
   .action(async (message, options) => {
+    if (options.on !== undefined) {
+      if (!options.task || !options.on) throw new Error('Use --task <task> --on <peer-name>');
+      displayResult(await remoteTask(options.on, options.task));
+      return;
+    }
     await ensureHomeDir();
 
     // Load env vars from ~/.openrappter/.env (saved by onboard wizard)
@@ -893,6 +900,7 @@ program
   });
 
 registerKeeperCommand(program);
+registerLanCommand(program);
 
 // Onboard command
 program
@@ -1573,4 +1581,7 @@ channelCmd
     }
   });
 
-program.parse();
+program.parseAsync().catch(error => {
+  console.error(error instanceof Error ? error.message : 'Command failed');
+  process.exitCode = 1;
+});

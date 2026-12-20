@@ -1,0 +1,172 @@
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createConnection, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listPeers } from '../cli/lan.js';
+import { saveConfig } from '../env.js';
+import { answer, listOpen } from '../needs/index.js';
+import { ApprovalSession, askFirst } from '../security/ask-first.js';
+import { VERSION } from '../version.js';
+import { call, freshToken, pair, task } from './client.js';
+import { bonjour, type Discovery, type Found } from './discovery.js';
+import { localPeer, peers, updatePeer } from './peers.js';
+import { socketPath, startLan } from './server.js';
+
+const host = '127.0.0.1';
+const settings = { enabled: true, port: 0, name: 'A' };
+const run = vi.fn(async (text: string) => `Answer: ${text}`);
+const visible = new Map<string, Found>();
+const fake: Discovery = {
+  advertise(peer) {
+    visible.set(peer.id, peer);
+    return async () => { visible.delete(peer.id); };
+  },
+  async find() { return [...visible.values()]; },
+};
+
+describe('LAN peers', () => {
+  let root: string;
+  let a: NonNullable<Awaited<ReturnType<typeof startLan>>>;
+  let b: typeof a;
+  let display: Socket;
+  const target = () => ({ host, port: b.local.port });
+
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), 'lan-'));
+    vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(root, 'needs'));
+    a = (await startLan(join(root, 'a'), settings, run, fake, host))!;
+    b = (await startLan(join(root, 'b'), { ...settings, name: 'B' }, run, fake, host))!;
+  });
+  afterEach(async () => {
+    display?.destroy();
+    await Promise.all([a?.stop(), b?.stop()]);
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.clearAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function show() {
+    display = createConnection(socketPath(b.local.home));
+    const [line] = await once(display, 'data');
+    expect(String(line)).toMatch(/^B: \d{6}\n$/);
+    return String(line).trim().slice(-6);
+  }
+
+  async function decide(choice: number) {
+    await vi.waitFor(async () => expect(await listOpen()).toHaveLength(1));
+    const [card] = await listOpen();
+    await answer(card.id, choice, 'cli');
+    return card;
+  }
+
+  it('pairs once, stores reciprocal private tokens and revokes immediately', async () => {
+    const logs = (['log', 'warn', 'error', 'info', 'debug'] as const).map(key =>
+      vi.spyOn(console, key).mockImplementation(() => {}));
+    const code = await show();
+    await expect(pair(a.local, target(), code)).resolves.toBe('B');
+    await expect(pair(a.local, target(), code)).rejects.toThrow('403');
+    const [remote] = peers(a.local.home);
+    const [reverse] = peers(b.local.home);
+    expect(remote.token_we_use).toBe(reverse.token_for_them_to_use);
+    expect(remote.token_for_them_to_use).toBe(reverse.token_we_use);
+    expect(remote.token_we_use).not.toBe(remote.token_for_them_to_use);
+    for (const local of [a.local, b.local]) {
+      expect(statSync(join(local.home, 'peers.json')).mode & 0o777).toBe(0o600);
+      expect(readFileSync(join(local.home, 'peer-id'), 'utf8')).toBe(local.id);
+      expect((await localPeer(local.home, settings)).id).toBe(local.id);
+    }
+    await expect(call(b.local, reverse, 'peer.hello', {}, reverse.token_we_use))
+      .resolves.toMatchObject({ result: { name: 'A', version: VERSION, capabilities: ['peer.task'] } });
+    for (const method of ['peer.task', 'peer.hello']) {
+      await expect(call(a.local, remote, method, {}, freshToken())).rejects.toThrow('403');
+    }
+    await expect(call(a.local, remote, 'config.get', {}, remote.token_we_use)).rejects.toThrow('403');
+    updatePeer(b.local.home, a.local.id);
+    await expect(task(a.local, remote, 'no')).rejects.toThrow('403');
+    expect(run).not.toHaveBeenCalled();
+    const output = JSON.stringify(logs.map(spy => spy.mock.calls));
+    expect(output).not.toContain(remote.token_we_use);
+    expect(output).not.toContain(remote.token_for_them_to_use);
+  });
+
+  it('denies unpaired calls and burns a code after five wrong guesses', async () => {
+    await expect(call(a.local, target(), 'peer.task', { task: 'no' })).rejects.toThrow('403');
+    const code = await show();
+    for (let i = 0; i < 5; i++) await expect(pair(a.local, target(), '000000')).rejects.toThrow('403');
+    await expect(pair(a.local, target(), code)).rejects.toThrow('403');
+    expect(peers(b.local.home)).toEqual([]);
+  });
+
+  it('limits repeated calls from one address, even with a valid token', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const hello = () => call(a.local, peer, 'peer.hello', {}, peer.token_we_use);
+    for (let i = 0; i < 29; i++) await hello();
+    await expect(hello()).rejects.toThrow('403');
+  });
+
+  it('expires after five minutes even before timer cleanup', async () => {
+    const code = await show();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_000);
+    await expect(pair(a.local, target(), code)).rejects.toThrow('403');
+  });
+
+  it('cancels when the local display exits', async () => {
+    const code = await show();
+    display.end();
+    await once(display, 'close');
+    await expect(pair(a.local, target(), code)).rejects.toThrow('403');
+  });
+
+  it('waits for local consent, including nested tools, without borrowing full or session grants', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const denied = task(a.local, peer, 'skip');
+    expect((await decide(2)).ctx).toBe('skip');
+    await expect(denied).resolves.toContain('declined');
+    expect(run).not.toHaveBeenCalled();
+    const session = new ApprovalSession();
+    session.allowed.add('create');
+    run.mockImplementationOnce(async text => {
+      const decision = await askFirst('create', 'Create?', text, { session, approvalPolicy: 'full' });
+      return `Answer: ${decision} ${peer.token_we_use}`;
+    });
+    const result = task(a.local, peer, 'test');
+    expect((await decide(1)).title).toContain('A');
+    expect((await decide(1)).title).toBe('Create?');
+    await expect(result).resolves.toBe('Answer: allowed [redacted]');
+    expect(run.mock.calls).toEqual([['test']]);
+  });
+
+  it('advertises only public data and disappears on shutdown; disabled does not bind', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await fake.find(0)).toEqual([a, b].map(({ local }) => ({
+      id: local.id, name: local.name, version: VERSION, host, port: local.port,
+    })));
+    await listPeers(fake);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('B  discovered  online'));
+    await pair(a.local, target(), await show());
+    await listPeers(fake);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('B  paired  online'));
+    await b.stop();
+    await listPeers(fake);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('B  paired  offline'));
+    expect(await fake.find(0)).toHaveLength(1);
+    expect(await startLan(b.local.home, { ...settings, port: b.local.port, enabled: false }, run, fake, host))
+      .toBeUndefined();
+    await expect(call(a.local, target(), 'peer.hello', {})).rejects.toMatchObject({ code: 'ECONNREFUSED' });
+  });
+
+  it.skipIf(process.env.OPENRAPPTER_REAL_MDNS !== '1')('finds a real Bonjour announcement', async () => {
+    const stop = bonjour.advertise(visible.get(a.local.id)!);
+    try {
+      expect(await bonjour.find(3500)).toContainEqual(expect.objectContaining({ id: a.local.id, name: 'A' }));
+    } finally { await stop(); }
+  }, 10_000);
+});

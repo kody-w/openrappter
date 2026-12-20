@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { getConfigPath, parseConfigContent, substituteEnvVars } from '../config/loader.js';
 import { securityConfigSchema } from '../config/sections/security.js';
 import { CONFIG_FILE } from '../env.js';
-import { create, get, readAnswer, type Card } from '../needs/index.js';
+import { create, get, readAnswer, wait, type Card } from '../needs/index.js';
 import type { ApprovalPolicy } from './approvals.js';
 
 export function approvalPolicy(): ApprovalPolicy {
@@ -26,26 +27,43 @@ export class ApprovalSession {
 
 type Decision = 'allowed' | 'declined' | 'pending';
 
+// A one-shot peer task cannot retry a pending tool or inherit the owner's session grants.
+const peerSession = new AsyncLocalStorage<ApprovalSession>();
+
+// "Allow for this session" on a peer's card lasts, for that peer only, until this gateway restarts.
+const peerSessions = new Map<string, ApprovalSession>();
+
+export function runPeerTask(name: string, task: string, run: () => Promise<string>): Promise<string> {
+  let session = peerSessions.get(name);
+  if (!session) peerSessions.set(name, session = new ApprovalSession());
+  return peerSession.run(session, async () => {
+    const decision = await askFirst('peer.task', `Run a task from ${name}?`, task, { session });
+    return decision === 'allowed' ? run() : blocked(decision);
+  });
+}
+
 export async function askFirst(kind: string, title: string, detail: string, opts: {
   session: ApprovalSession;
   approvalPolicy?: ApprovalPolicy;
   request?: string;
 }): Promise<Decision> {
   const policy = opts.approvalPolicy ?? approvalPolicy();
-  const { session } = opts;
+  const peer = peerSession.getStore();
+  const session = peer ?? opts.session;
   if (policy === 'deny') return 'declined';
-  if (policy === 'full' || session.allowed.has(kind)) return 'allowed';
+  if ((!peer && policy === 'full') || session.allowed.has(kind)) return 'allowed';
 
   const key = JSON.stringify([kind, title, detail, opts.request]);
-  const pending = session.pending.get(key);
+  let pending = session.pending.get(key);
   if (!pending) {
-    const created = create(title, ['Allow', 'Not now', 'Allow for this session'], {
+    pending = create(title, ['Allow', 'Not now', 'Allow for this session'], {
       ctx: detail, source: kind, ttl: 300,
     });
-    session.pending.set(key, created);
+    session.pending.set(key, pending);
     try {
-      await created;
-      return 'pending';
+      const card = await pending;
+      if (!peer) return 'pending';
+      await wait(card.id, 300);
     } catch (error) {
       session.pending.delete(key);
       throw error;

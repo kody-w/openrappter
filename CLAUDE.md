@@ -6,6 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Make a plan, write test cases, build the application, run those tests until the application passes, then publish to the public repo and let the user know when they can test.
 
+## Remote-First Design
+
+Assume the owner is away from every machine (see `docs/remote-first.md`). Consent and sign-in reach the phone; nothing
+waits silently on a local screen; a step that truly needs hands is queued with `openrappter visit add` and batched for
+the owner's next short window at that machine. Prefer outbound connections and pull over inbound listeners.
+
 ## Git Worktree Etiquette
 
 Multiple Claude Code sessions may run concurrently using git worktrees. Be a good neighbor:

@@ -1,0 +1,44 @@
+# Remote-first design
+
+> "Always assume I am remote in the design so we aren't biased to hardware access always but just at small periods
+> that we have to queue and plan for jobs when I do have temporary hardware access." (the owner, 2026-12-20)
+
+OpenRappter is designed for an owner who is **away from every machine** most of the time, with short windows at one
+of them now and then. On the night this was written, every blocker was something only a person at a screen could do:
+an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC. The owner was in a car.
+
+## The rules
+
+1. **Every consent, sign-in and pairing step has a path the owner can finish remotely, and the answer is still their
+   own.** Approval cards reach the phone through `needs.notify` (see [needs.md](needs.md)); the owner's reply answers
+   the card. No AI answers a card for them.
+2. **Nothing waits silently on a screen.** A waiting task says who must act and where. A card nobody answered says it
+   timed out, not that it was declined.
+3. **Steps that truly need hands are queued, not asked one at a time.** A firewall click, an admin (UAC/sudo) prompt,
+   a reboot, a cable: `openrappter visit add "<step>" --machine <name> --why "<what it unblocks>"`. Everything else
+   keeps working around it.
+4. **Visits are batched per machine and shown when someone is there.** The gateway notices someone sitting down after
+   30+ minutes away (macOS input idle time; Linux with `xprintidle`) and raises one card listing that machine's
+   visits, which also reaches the phone. "Done" closes them all.
+5. **Prefer outbound connections and pull over inbound listeners.** Firewalls block inbound by default; a machine
+   that can only call out should still receive its work.
+6. **Software queues its own visits.** When `openrappter hatch up` finds the firewall blocking its interpreter, it
+   queues the exact step instead of failing.
+
+## Commands
+
+    openrappter visit add "Allow python3.11 in the firewall" --machine kodys-macbook-pro --why "Hatch inbound"
+    openrappter visit list            # this machine
+    openrappter visit list --all      # every machine this one knows about
+    openrappter visit done <id>
+
+Visits live in `~/.openrappter/visits.json` (mode 0600).
+
+## Known gaps (fix in this direction)
+
+- `openrappter onboard` is interactive only; a remote session had to drive the device-code sign-in by hand. It needs
+  a non-interactive mode that prints the code and URL so the owner can approve on the phone.
+- LAN pairing needs a code read on one screen and typed on another; the code should be able to reach the phone.
+- A machine whose firewall blocks inbound should pull queued messages and tasks from its peers (rule 5).
+- Visits are per machine; peers should be able to list each other's (`visit list --all` over LAN).
+- Windows has no presence signal yet, and the gateway does not yet start itself at sign-in there.

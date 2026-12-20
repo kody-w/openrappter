@@ -15,3 +15,5 @@ not authorize tasks, and pairing for tasks does not share a mailbox.
 | [Ask-first cards](needs.md) | Requests and answers in `needs/`; [Python CLI](../python/openrappter/needs.py), [gateway library](../typescript/src/needs/) | `openrappter needs list` (Python) | None; optional RPC over 18790 | Files work offline; first answer wins. |
 | [Setup page](setup/index.html) | Gives a coding assistant the consent, install, sign-in and reply checks | [Open setup](https://kody-w.github.io/openrappter/setup/) | HTTPS 443 | Static page; no local service. |
 | Installers | Install the runtime and CLI: [shell](../install.sh), [PowerShell](../install.ps1) | `bash install.sh` or `.\install.ps1` | No installer listener | Shell offers global Brainstem setup (`--no-brainstem` skips it). PowerShell's gateway startup is not the Grail install step. |
+
+Design rule for every organ: [remote-first](remote-first.md).

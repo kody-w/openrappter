@@ -4,6 +4,7 @@
  * chat.send → agent wiring, event broadcasting
  */
 
+import { watchPresence } from '../visits/presence.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { randomUUID } from 'crypto';
 import { safeCompare } from '../security/safe-compare.js';
@@ -94,6 +95,7 @@ export class GatewayServer {
   private startedAt: number | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private stopNeedsWatcher?: () => void;
+  private stopPresence?: () => void;
   private stopLan?: () => Promise<void>;
 
   // Rappter multi-soul manager
@@ -303,6 +305,8 @@ export class GatewayServer {
     });
 
     this.stopNeedsWatcher = await watchNeeds(() => this.broadcast('needs.changed', {}));
+    // Remote-first: when someone sits down here, show what was queued for hands at this machine.
+    if (!process.env.VITEST) this.stopPresence = watchPresence();
     try {
       const { watchLan } = await import('../lan/server.js');
       this.stopLan = await watchLan(this.dataDir);
@@ -317,6 +321,8 @@ export class GatewayServer {
     this.stopLan = undefined;
     this.stopNeedsWatcher?.();
     this.stopNeedsWatcher = undefined;
+    this.stopPresence?.();
+    this.stopPresence = undefined;
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;

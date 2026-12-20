@@ -11,6 +11,15 @@
 import type { LLMProvider, Message, ChatOptions, ProviderResponse, Tool, ToolCall, StreamDelta } from './types.js';
 import { readBorrowedBrainstemToken } from './borrowed-token.js';
 import {
+  compactMessagesToBudget,
+  DEFAULT_PROVIDER_REQUEST_BYTES,
+  isRequestTooLargeError,
+  jsonByteLength,
+  MINIMUM_REQUEST_BYTES,
+  nextSmallerRequestBudget,
+  utf8ByteLength,
+} from './messages.js';
+import {
   resolveCopilotApiToken,
   clearCachedCopilotToken,
   type ResolvedCopilotToken,
@@ -134,6 +143,60 @@ function parseRetryAfter(header: string | null): number | null {
 
 // ── Provider ─────────────────────────────────────────────────────────────────
 
+interface CopilotOptions {
+  githubToken?: string;
+  maxRequestBytes?: number;
+  minimumRequestBytes?: number;
+  fetchImpl?: typeof fetch;
+}
+
+function toOpenAIMessage(message: Message): OpenAIMessage {
+  return {
+    role: message.role,
+    content: message.content,
+    tool_calls: message.tool_calls?.map(({ id, type, function: fn }) => ({ id, type, function: fn })),
+    tool_call_id: message.tool_call_id,
+  };
+}
+
+function serializeRequest(messages: Message[], options: ChatOptions, stream: boolean, budget: number): string {
+  const base = {
+    model: options.model ?? COPILOT_DEFAULT_MODEL,
+    ...(stream ? { stream: true } : {}),
+    ...(options.temperature != null ? { temperature: options.temperature } : {}),
+    ...(options.max_tokens != null ? { max_tokens: options.max_tokens } : {}),
+  };
+  const tools = options.tools?.map((t: Tool): OpenAITool => ({
+    type: 'function',
+    function: {
+      name: t.function.name,
+      description: t.function.description,
+      parameters: t.function.parameters,
+    },
+  })) ?? [];
+  const body = (candidate: Message[], count: number) => ({
+    ...base,
+    messages: candidate.map(toOpenAIMessage),
+    ...(count ? { tools: tools.slice(0, count) } : {}),
+  });
+  const full = JSON.stringify(body(messages, tools.length));
+  if (utf8ByteLength(full) <= budget) return full;
+
+  // Prefer intact history over optional schemas, then restore as many tools as fit.
+  const compacted = compactMessagesToBudget(messages, budget, candidate => jsonByteLength(body(candidate, 0)));
+  if (compacted.compactedBytes > budget) {
+    throw new Error(`Copilot request cannot be compacted safely below ${budget} bytes`);
+  }
+  let low = 0;
+  let high = tools.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (jsonByteLength(body(compacted.messages, middle)) <= budget) low = middle;
+    else high = middle - 1;
+  }
+  return JSON.stringify(body(compacted.messages, low));
+}
+
 export class CopilotProvider implements LLMProvider {
   readonly id = 'copilot';
   readonly name = 'GitHub Copilot';
@@ -141,9 +204,15 @@ export class CopilotProvider implements LLMProvider {
   private githubToken: string | null = null;
   private resolvedToken: ResolvedCopilotToken | null = null;
   private borrowed = false;
+  private readonly maxRequestBytes: number;
+  private readonly minimumRequestBytes: number;
+  private readonly fetchImpl?: typeof fetch;
 
-  constructor(options?: { githubToken?: string }) {
+  constructor(options?: CopilotOptions) {
     this.githubToken = options?.githubToken ?? null;
+    this.maxRequestBytes = Math.max(MINIMUM_REQUEST_BYTES, options?.maxRequestBytes ?? DEFAULT_PROVIDER_REQUEST_BYTES);
+    this.minimumRequestBytes = Math.min(this.maxRequestBytes, Math.max(16 * 1024, options?.minimumRequestBytes ?? MINIMUM_REQUEST_BYTES));
+    this.fetchImpl = options?.fetchImpl;
   }
 
   /**
@@ -216,7 +285,7 @@ export class CopilotProvider implements LLMProvider {
     init: RequestInit,
   ): Promise<Response> {
     for (let attempt = 0; attempt <= RATE_LIMIT_MAX_RETRIES; attempt++) {
-      const res = await fetch(url, init);
+      const res = await (this.fetchImpl ?? fetch)(url, init);
 
       if (res.status !== 429) return res;
 
@@ -237,65 +306,45 @@ export class CopilotProvider implements LLMProvider {
     throw new Error('Rate-limit retry loop exited unexpectedly');
   }
 
-  async chat(messages: Message[], options?: ChatOptions): Promise<ProviderResponse> {
-    const { token, baseUrl } = await this.ensureToken();
-    const model = options?.model ?? COPILOT_DEFAULT_MODEL;
-
-    // Convert to OpenAI format
-    const openaiMessages: OpenAIMessage[] = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-      tool_calls: m.tool_calls as OpenAIToolCall[] | undefined,
-      tool_call_id: m.tool_call_id,
-    }));
-
-    const body: Record<string, unknown> = {
-      model,
-      messages: openaiMessages,
-    };
-
-    if (options?.tools && options.tools.length > 0) {
-      body.tools = options.tools.map((t: Tool): OpenAITool => ({
-        type: 'function',
-        function: {
-          name: t.function.name,
-          description: t.function.description,
-          parameters: t.function.parameters,
+  private async request(messages: Message[], options: ChatOptions = {}, stream = false): Promise<Response> {
+    let budget = this.maxRequestBytes;
+    let retriedAuth = options._isRetry;
+    for (;;) {
+      const { token, baseUrl } = await this.ensureToken();
+      const body = serializeRequest(messages, options, stream, budget);
+      const res = await this.fetchWithRateRetry(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+          'Accept': stream ? 'text/event-stream' : 'application/json',
+          'Editor-Version': 'vscode/1.95.0',
+          'User-Agent': 'GitHubCopilotChat/0.22.2024',
+          'Copilot-Integration-Id': 'vscode-chat',
         },
-      }));
-    }
-
-    if (options?.temperature != null) body.temperature = options.temperature;
-    if (options?.max_tokens != null) body.max_tokens = options.max_tokens;
-
-    const url = `${baseUrl}/chat/completions`;
-
-    const res = await this.fetchWithRateRetry(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
-        'Accept': 'application/json',
-        'Editor-Version': 'vscode/1.95.0',
-        'User-Agent': 'GitHubCopilotChat/0.22.2024',
-        'Copilot-Integration-Id': 'vscode-chat',
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
+        body,
+      });
+      if (res.ok) return res;
       const errBody = await res.text().catch(() => '');
-      // On auth errors, invalidate the cached Copilot token and retry once.
-      // The GitHub token may still be valid — just the short-lived Copilot API
-      // token expired or was revoked server-side.
-      if ((res.status === 401 || res.status === 403) && !options?._isRetry) {
+      if (isRequestTooLargeError(res.status, errBody)) {
+        // The rejected payload may already be much smaller than our configured limit.
+        const bytes = utf8ByteLength(body);
+        budget = nextSmallerRequestBudget(bytes, this.minimumRequestBytes);
+        if (budget >= bytes) throw new Error(`Copilot request too large at ${bytes} bytes`);
+        continue;
+      }
+      if ((res.status === 401 || res.status === 403) && !retriedAuth) {
+        retriedAuth = true;
         this.invalidateToken();
         this.refreshBorrowedToken();
-        return this.chat(messages, { ...options, _isRetry: true } as ChatOptions);
+        continue;
       }
       throw new Error(`Copilot API error: HTTP ${res.status}${errBody ? ` — ${errBody}` : ''}`);
     }
+  }
 
+  async chat(messages: Message[], options?: ChatOptions): Promise<ProviderResponse> {
+    const res = await this.request(messages, options);
     const data = (await res.json()) as OpenAIChatResponse;
     const choice = data.choices?.[0];
 
@@ -319,61 +368,7 @@ export class CopilotProvider implements LLMProvider {
   }
 
   async *chatStream(messages: Message[], options?: ChatOptions): AsyncGenerator<StreamDelta> {
-    const { token, baseUrl } = await this.ensureToken();
-    const model = options?.model ?? COPILOT_DEFAULT_MODEL;
-
-    const openaiMessages: OpenAIMessage[] = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-      tool_calls: m.tool_calls as OpenAIToolCall[] | undefined,
-      tool_call_id: m.tool_call_id,
-    }));
-
-    const body: Record<string, unknown> = {
-      model,
-      messages: openaiMessages,
-      stream: true,
-    };
-
-    if (options?.tools && options.tools.length > 0) {
-      body.tools = options.tools.map((t: Tool): OpenAITool => ({
-        type: 'function',
-        function: {
-          name: t.function.name,
-          description: t.function.description,
-          parameters: t.function.parameters,
-        },
-      }));
-    }
-
-    if (options?.temperature != null) body.temperature = options.temperature;
-    if (options?.max_tokens != null) body.max_tokens = options.max_tokens;
-
-    const url = `${baseUrl}/chat/completions`;
-
-    const res = await this.fetchWithRateRetry(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
-        'Accept': 'text/event-stream',
-        'Editor-Version': 'vscode/1.95.0',
-        'User-Agent': 'GitHubCopilotChat/0.22.2024',
-        'Copilot-Integration-Id': 'vscode-chat',
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      if ((res.status === 401 || res.status === 403) && !options?._isRetry) {
-        this.invalidateToken();
-        this.refreshBorrowedToken();
-        yield* this.chatStream(messages, { ...options, _isRetry: true } as ChatOptions);
-        return;
-      }
-      throw new Error(`Copilot API error: HTTP ${res.status}${errBody ? ` — ${errBody}` : ''}`);
-    }
+    const res = await this.request(messages, options, true);
 
     if (!res.body) {
       throw new Error('Copilot API returned no response body');
@@ -428,6 +423,6 @@ export class CopilotProvider implements LLMProvider {
   }
 }
 
-export function createCopilotProvider(options?: { githubToken?: string }): LLMProvider {
+export function createCopilotProvider(options?: CopilotOptions): LLMProvider {
   return new CopilotProvider(options);
 }

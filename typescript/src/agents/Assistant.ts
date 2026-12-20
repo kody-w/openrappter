@@ -12,7 +12,14 @@
  */
 
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
-import { truncateHistory } from '../providers/messages.js';
+import {
+  compactMessagesToBudget,
+  DEFAULT_ASSISTANT_REQUEST_BYTES,
+  fingerprintText,
+  MAX_STORED_TOOL_RESULT_BYTES,
+  truncateHistory,
+  truncateTextToBytes,
+} from '../providers/messages.js';
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import type { BasicAgent } from './BasicAgent.js';
 import { MemoryAgent } from './MemoryAgent.js';
@@ -32,6 +39,8 @@ export interface AssistantConfig {
   streaming?: boolean;
   /** Max tool-call rounds before forcing a text response */
   maxToolRounds?: number;
+  /** Serialized conversation budget before each model round (default 2 MiB). */
+  maxRequestBytes?: number;
   /** Override workspace directory (default: ~/.openrappter/workspace) */
   workspaceDir?: string;
 }
@@ -65,6 +74,7 @@ export class Assistant {
       githubToken: config?.githubToken,
       streaming: config?.streaming ?? true,
       maxToolRounds: config?.maxToolRounds ?? 10,
+      maxRequestBytes: config?.maxRequestBytes,
     };
     this.workspaceDir = config?.workspaceDir ?? WORKSPACE_DIR;
 
@@ -156,7 +166,7 @@ export class Assistant {
     }
 
     // Add user message
-    const userMessage: Message = { role: 'user', content: message };
+    let userMessage: Message = { role: 'user', content: message };
     history.push(userMessage);
 
     // Tool-call loop
@@ -168,6 +178,8 @@ export class Assistant {
 
       let response;
       try {
+        history = this.compactHistory(history, key);
+        if (rounds === 1) userMessage = history[history.length - 1];
         response = await this.provider.chat(history, {
           model: this.config.model,
           tools: tools.length > 0 ? tools : undefined,
@@ -189,22 +201,7 @@ export class Assistant {
 
         // Execute each tool call
         for (const tc of response.tool_calls) {
-          try {
-            const result = await this.executeToolCall(tc);
-            history.push({
-              role: 'tool',
-              content: result,
-              tool_call_id: tc.id,
-            });
-          } catch (err) {
-            // Always push a tool response — even on error — to prevent
-            // "tool_call_id did not have response" API errors
-            history.push({
-              role: 'tool',
-              content: `Error: ${(err as Error).message ?? 'Tool call failed'}`,
-              tool_call_id: tc.id,
-            });
-          }
+          history.push(await this.executeToolCall(tc));
         }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
@@ -284,6 +281,7 @@ export class Assistant {
 
     while (rounds < maxRounds) {
       rounds++;
+      history = this.compactHistory(history, key);
 
       let fullContent = '';
       const toolCallAccumulator = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
@@ -352,20 +350,7 @@ export class Assistant {
         });
 
         for (const tc of assembledToolCalls) {
-          try {
-            const result = await this.executeToolCall(tc);
-            history.push({
-              role: 'tool',
-              content: result,
-              tool_call_id: tc.id,
-            });
-          } catch (err) {
-            history.push({
-              role: 'tool',
-              content: `Error: ${(err as Error).message ?? 'Tool call failed'}`,
-              tool_call_id: tc.id,
-            });
-          }
+          history.push(await this.executeToolCall(tc));
         }
 
         continue;
@@ -409,6 +394,20 @@ export class Assistant {
 
   // ── Private helpers ───────────────────────────────────────────────────
 
+  private compactHistory(history: Message[], key: string): Message[] {
+    const budget = this.config.maxRequestBytes ?? DEFAULT_ASSISTANT_REQUEST_BYTES;
+    const result = compactMessagesToBudget(history, budget);
+    if (result.compactedBytes > budget) {
+      throw new Error(`Assistant request cannot be compacted safely below ${budget} bytes`);
+    }
+    if (result.originalBytes <= budget) return history;
+    this.conversations.set(key, result.messages);
+    this.agentLogs.push(
+      `Compacted request history: dropped ${result.droppedMessages} messages, truncated ${result.truncatedFields} fields`,
+    );
+    return result.messages;
+  }
+
   /** Load persistent memories from disk and format as context string */
   private async loadMemoryContext(): Promise<string | undefined> {
     try {
@@ -432,14 +431,21 @@ export class Assistant {
   }
 
   /** Execute a single tool call by dispatching to the matching agent */
-  private async executeToolCall(tc: ToolCall): Promise<string> {
+  private async executeToolCall(tc: ToolCall): Promise<Message> {
+    const toolResult = (content: string, status: 'success' | 'error'): Message => ({
+      role: 'tool',
+      content: truncateTextToBytes(content, MAX_STORED_TOOL_RESULT_BYTES),
+      tool_call_id: tc.id,
+      tool_status: status,
+      tool_result_fingerprint: fingerprintText(content),
+    });
     const agentName = tc.function.name;
     const agent = this.agents.get(agentName);
 
     if (!agent) {
       const msg = `Unknown agent: ${agentName}`;
       this.agentLogs.push(msg);
-      return msg;
+      return toolResult(msg, 'error');
     }
 
     try {
@@ -453,11 +459,11 @@ export class Assistant {
       const result = await agent.execute(params);
       const resultStr = result == null ? 'Agent completed successfully' : String(result);
       this.agentLogs.push(`Performed ${agentName} → ${truncate(resultStr, 200)}`);
-      return resultStr;
+      return toolResult(resultStr, 'success');
     } catch (err) {
-      const errMsg = `Error: ${(err as Error).message}`;
-      this.agentLogs.push(`Performed ${agentName} → ${errMsg}`);
-      return errMsg;
+      const errMsg = `Error: ${err instanceof Error ? err.message : String(err)}`;
+      this.agentLogs.push(`Performed ${agentName} → ${truncate(errMsg, 200)}`);
+      return toolResult(errMsg, 'error');
     }
   }
 

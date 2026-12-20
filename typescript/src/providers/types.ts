@@ -7,11 +7,16 @@ export interface Message {
   content: string;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
+  /** Local checkpoint evidence, never sent as OpenAI message fields. */
+  tool_status?: 'success' | 'error';
+  tool_result_fingerprint?: string;
 }
 
 export interface ToolCall {
   id: string;
   type: 'function';
+  /** Retain the original argument identity across repeated truncations. */
+  argument_fingerprint?: string;
   function: {
     name: string;
     arguments: string;

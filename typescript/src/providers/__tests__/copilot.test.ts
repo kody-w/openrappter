@@ -533,8 +533,28 @@ describe('CopilotProvider.chat (mocked)', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     process.env = { ...originalEnv };
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('keeps the smaller request budget when refreshing an expired token', async () => {
+    const tokens = await import('../copilot-token.js');
+    const { CopilotProvider } = await import('../copilot.js');
+    vi.spyOn(tokens, 'resolveCopilotApiToken').mockResolvedValue({
+      token: 'fake', source: 'test', expiresAt: Date.now() + 3600_000, baseUrl: 'https://api.test.com',
+    });
+    const clear = vi.spyOn(tokens, 'clearCachedCopilotToken').mockImplementation(() => {});
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('', { status: 413 }))
+      .mockResolvedValueOnce(new Response('', { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'done' } }] }));
+    const provider = new CopilotProvider({ githubToken: 'test', fetchImpl });
+    await provider.chat([{ role: 'user', content: 'x'.repeat(200_000) }]);
+    const sizes = fetchImpl.mock.calls.map(([, init]) => Buffer.byteLength(String(init?.body)));
+    expect(sizes[1]).toBeLessThan(sizes[0]);
+    expect(sizes[2]).toBe(sizes[1]);
+    expect(clear).toHaveBeenCalledOnce();
   });
 
   it('should make OpenAI-compatible API call', async () => {

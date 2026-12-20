@@ -1,0 +1,31 @@
+Drop-in Brainstem LAN agent. Installation and serving are local CLI actions only.
+
+Use init HOST.local or setup from a verified bundle, then exchange public invitations.
+Opt into automatic sync locally on each computer after pairing.
+Managed fleets may instead provision ca.pem, device.pem, device.key and peers.json.
+No kernel, chat, tool, or installer is exposed by the presence service.
+
+Single-file setup (Python 3.10+ with TLS 1.3, openssl on PATH):
+  1. Drop this file into each global Brainstem's configured AGENTS_PATH.
+     Use the same OS account and OPENRAPPTER_HOME as local OpenRappter.
+  2. From that folder on each device, using its real Bonjour hostname:
+       python hatch_agent.py init desk.local
+       python hatch_agent.py invite desk.json
+  3. Exchange public invitation files in both directions. On the other device:
+       python hatch_agent.py pair desk.json
+     Verify the code directly from the issuing screen, not from the file.
+  4. On both devices, substitute each one's own LAN IPv4 address:
+       python hatch_agent.py enable-sync 192.168.1.20
+     Load Hatch in a long-running Brainstem on each device. Reload it after
+     changing addresses. Allow TCP 8443 only on the trusted LAN. Both names
+     must resolve via mDNS. Run disable-sync to stop automatic networking.
+     For foreground-only use instead: serve --address 192.168.1.20 --sync
+  5. Ask Brainstem or OpenRappter to use Hatch to send "Review draft" to
+     laptop.local, or run in a second terminal:
+       python hatch_agent.py send laptop.local "Review draft"
+       python hatch_agent.py history laptop.local
+     On the laptop read history for desk.local and reply the same way.
+     Delivery retries every 30s. Pending means not acknowledged. History shows
+     the last 20 turns in local arrival order; messages stay on disk locally.
+     Stop serving and run revoke HOST.local on both ends to disconnect.
+     Revocation doesn't erase history or pending messages for that identity.

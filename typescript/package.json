@@ -19,7 +19,7 @@
     "demo:ouroboros": "tsx examples/ouroboros.ts",
     "demo:learn": "tsx examples/learn-new.ts",
     "format": "prettier --write .",
-    "prepare": "npm run build"
+    "prepare": "npm run build && node -e \"require('fs').cpSync('../organs/hatch','dist/organs/hatch',{recursive:true})\""
   },
   "keywords": [
     "ai",

@@ -35,7 +35,7 @@ RUN bash -c '\
   gum_os="$(gum_detect_os)" && echo "gum_os=$gum_os" && \
   test "$gum_os" = "Linux" && echo "gum_os=Linux OK" && \
   echo "=== Constants ===" && \
-  test "$INSTALL_STAGE_TOTAL" = "4" && echo "INSTALL_STAGE_TOTAL=4 OK" && \
+  test "$INSTALL_STAGE_TOTAL" = "5" && echo "INSTALL_STAGE_TOTAL=5 OK" && \
   test "$BIN_NAME" = "openrappter" && echo "BIN_NAME OK" && \
   test -n "$NPM_PACKAGE" && echo "NPM_PACKAGE OK" && \
   echo "=== Parse args ===" && \

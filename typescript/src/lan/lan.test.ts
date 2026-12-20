@@ -188,9 +188,9 @@ describe('LAN peers', () => {
     const real = process.platform;
     Object.defineProperty(process, 'platform', { value: 'win32' });
     try {
-      const p = socketPath('C:\\Users\\kim\\.openrappter');
+      const p = socketPath('D:\\data\\one');
       expect(p).toMatch(/^\\\\\.\\pipe\\openrappter-lan-[0-9a-f]{16}$/);
-      expect(socketPath('C:\\Users\\lee\\.openrappter')).not.toBe(p);
+      expect(socketPath('D:\\data\\two')).not.toBe(p);
     } finally {
       Object.defineProperty(process, 'platform', { value: real });
     }

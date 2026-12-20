@@ -549,7 +549,7 @@ run_remote_bash() { echo "$*" >> "$remote_calls"; return 1; }
 out="$(OPENRAPPTER_BREW_CANDIDATES="$dr_tmp/none" PATH=/usr/bin:/bin install_homebrew 2>&1)"; rc=$?
 assert_eq "$rc" "0" "a Homebrew that cannot be installed (no admin password) does not stop the install"
 assert_contains "$out" "continuing without it" "it says the install carries on without Homebrew"
-saved_install_dir="$INSTALL_DIR"; INSTALL_DIR="$dr_tmp/home/.openrappter"
+saved_install_dir="$INSTALL_DIR"; INSTALL_DIR="$dr_tmp/fresh-home/.openrappter"
 mkdir -p "$dr_tmp/backup/tools/node-v22/bin" "$INSTALL_DIR"; echo node > "$dr_tmp/backup/tools/node-v22/bin/node"
 keep_tools_after_backup "$dr_tmp/backup" >/dev/null 2>&1
 assert_eq "$(cat "$INSTALL_DIR/tools/node-v22/bin/node" 2>/dev/null)" "node" "the downloaded Node.js is carried into the fresh clone, not left in the backup"

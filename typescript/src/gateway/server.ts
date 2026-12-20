@@ -5,7 +5,9 @@
  */
 
 import { WebSocketServer, WebSocket } from 'ws';
-import { randomUUID, createHash, timingSafeEqual } from 'crypto';
+import { randomUUID } from 'crypto';
+import { safeCompare } from '../security/safe-compare.js';
+import { config as lanConfig } from '../lan/peers.js';
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -64,18 +66,6 @@ interface RateLimitEntry {
   windowStart: number;
 }
 
-/**
- * Constant-time string comparison for secrets (tokens/passwords).
- * Hashes both inputs to fixed-length digests before comparing so that
- * neither the early-exit behavior nor the differing lengths of the raw
- * inputs can leak timing information about the secret.
- */
-function safeCompare(a: string, b: string): boolean {
-  const digestA = createHash('sha256').update(a).digest();
-  const digestB = createHash('sha256').update(b).digest();
-  return timingSafeEqual(digestA, digestB);
-}
-
 type StreamCallback = (response: StreamingResponse) => void;
 
 class InvalidParams extends Error {}
@@ -105,6 +95,7 @@ export class GatewayServer {
   private startedAt: number | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private stopNeedsWatcher?: () => void;
+  private stopLan?: () => Promise<void>;
 
   // Rappter multi-soul manager
   private rappterManager?: RappterManager;
@@ -313,10 +304,21 @@ export class GatewayServer {
     });
 
     this.stopNeedsWatcher = await watchNeeds(() => this.broadcast('needs.changed', {}));
+    try {
+      const { lan } = lanConfig(this.dataDir);
+      if (lan.enabled) {
+        const { startLan } = await import('../lan/server.js');
+        this.stopLan = (await startLan(this.dataDir, lan))?.stop;
+      }
+    } catch (error) {
+      console.error('LAN disabled: check config, identity and port.', (error as NodeJS.ErrnoException).code);
+    }
     console.log(`Gateway server started on ${host}:${this.config.port}`);
   }
 
   async stop(): Promise<void> {
+    await this.stopLan?.();
+    this.stopLan = undefined;
     this.stopNeedsWatcher?.();
     this.stopNeedsWatcher = undefined;
     if (this.heartbeatInterval) {

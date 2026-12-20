@@ -1,11 +1,12 @@
 import type { Command } from 'commander';
 import { createConnection, isIPv4 } from 'node:net';
 import { saveConfig } from '../env.js';
-import { call, pair, task } from '../lan/client.js';
-import { bonjour, type Discovery, type Found } from '../lan/discovery.js';
-import { config, defaultPort, homeDir, localPeer, peers, updatePeer, type Peer } from '../lan/peers.js';
+import { call, pair, task, unreachable } from '../lan/client.js';
+import { address, bonjour, type Discovery } from '../lan/discovery.js';
+import { config, defaultPort, homeDir, localPeer, peers, updatePeer } from '../lan/peers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
+import { drop, enqueue, job, newClaim, newTicket, outbox, recentlySeen, waitForResult } from '../lan/outbox.js';
 
 function named<T extends { name: string; id: string }>(list: T[], name: string) {
   const matches = list.filter(p => p.name.toLowerCase() === name.toLowerCase() || p.id === name);
@@ -25,17 +26,23 @@ function enabled() {
   return lan;
 }
 
-function address(peer: Peer, found: Found[]) {
-  const current = found.find(entry => entry.id === peer.id);
-  return current ? { ...peer, host: current.host, port: current.port } : peer;
-}
-
-export async function remoteTask(name: string, message: string) {
+export async function remoteTask(name: string, message: string, { wait = true, ttl }: { wait?: boolean; ttl?: number } = {}) {
   const local = await localPeer(homeDir(), enabled());
-  const peer = paired(name);
+  const peer = address(paired(name), await bonjour.find(1200));
+  job.parse({ task: message });
   console.error(`Sent to ${peer.name}. The person at ${peer.name} must allow it on an approval card there (or on their ` +
-    `phone, if that machine texts its cards); this waits up to 5 minutes.`);
-  return task(local, address(peer, await bonjour.find(1200)), message);
+    `phone, if that machine texts its cards).`);
+  const direct = newClaim(ttl);
+  try {
+    return await task(local, peer, message, direct);
+  } catch (error) {
+    if (!unreachable(error)) throw error;
+  }
+  const item = newTicket(direct);
+  enqueue(local.home, peer, item, message);
+  console.error(`${peer.name} can't take incoming connections right now; the task is queued and will run ` +
+    `when ${peer.name} checks in (it asks its owner first)`);
+  return wait ? waitForResult(local.home, peer, item) : item.id;
 }
 
 export async function listPeers(discovery: Discovery) {
@@ -54,7 +61,8 @@ export async function listPeers(discovery: Discovery) {
   await Promise.all(known.map(async peer => {
     const target = address(peer, found);
     const online = await call(local, target, 'peer.hello', {}, peer.token_we_use).then(() => true, () => false);
-    console.log(`${peer.name}  paired  ${online ? 'online' : 'offline'}  ${target.host}:${target.port}  ${peer.id}`);
+    const status = online ? 'online (inbound)' : recentlySeen(local.home, peer) ? 'pull-only' : 'offline';
+    console.log(`${peer.name}  paired  ${status}  ${target.host}:${target.port}  ${peer.id}`);
   }));
   if (!known.length && !found.length) console.log('No peers found.');
 }
@@ -97,18 +105,31 @@ async function gatewayRunning() {
 }
 
 export function registerLanCommand(program: Command) {
-  program.command('lan <mode>').description('Turn LAN on or off, show status or request a pair-code')
+  program.command('lan <mode> [action] [id]').description('Turn LAN on or off, show status, request a pair-code, or manage the outbox')
     .option('--notify', 'Send the pairing code to the owner through a needs card')
     .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')
-    .action(async (mode: string, options: { firewall?: boolean; notify?: boolean }) => {
+    .action(async (mode: string, action: string | undefined, id: string | undefined, options: { firewall?: boolean; notify?: boolean }) => {
       if (mode === 'pair-code') return join(undefined, undefined, options.notify);
       if (options.notify) throw new Error('Use lan pair-code --notify');
+      if (mode === 'outbox') {
+        const home = homeDir();
+        if (action === 'drop' && id) {
+          drop(home, id);
+          console.log(`Dropped ${id}`);
+          return;
+        }
+        if (action) throw new Error('Use lan outbox [drop <id>]');
+        const rows = peers(home).flatMap(peer => outbox(home, peer).map(item =>
+          `${item.id}  ${peer.name}  expires ${new Date(item.expires).toISOString()}`));
+        console.log(rows.join('\n') || 'No queued tasks.');
+        return;
+      }
       const { path, data, lan } = config();
       if (mode === 'status') {
         console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
         return;
       }
-      if (mode !== 'on' && mode !== 'off') throw new Error('Use lan on|off|status|pair-code');
+      if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox');
       await saveConfig({ ...data, lan: { ...lan, enabled: mode === 'on' } }, path);
       console.log(await gatewayRunning() ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
       if (mode === 'on') await offerFirewall(lan.port, options.firewall);

@@ -13,11 +13,12 @@ import { runPeerTask } from '../security/ask-first.js';
 import { expired, newPairingCode, type PairingCode } from '../security/dm-pairing.js';
 import { RateLimiter } from '../security/rate-limiter.js';
 import { VERSION } from '../version.js';
-import { freshToken } from './client.js';
-import { bonjour, type Discovery } from './discovery.js';
+import { call, freshToken, unreachable } from './client.js';
+import { address, bonjour, type Discovery } from './discovery.js';
+import { batch, complete, directClaim, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
 import { create, withdraw } from '../needs/index.js';
-import { config, localPeer, offer, peerId, peers, redactTokens, remember, type Settings } from './peers.js';
+import { config, localPeer, offer, peerId, peers, redactTokens, remember, type Peer, type Settings } from './peers.js';
 
 // Windows has no Unix sockets: a named pipe per OpenRappter home. Pipes can be opened by other local users, so the
 // CLI must also send the key in pairKeyPath (a file only this user can read) before a code is shown, on every OS.
@@ -28,7 +29,7 @@ export const pairKeyPath = (home: string) => join(home, 'lan', 'pair.key');
 export const readPairKey = (home: string) => readFileSync(pairKeyPath(home), 'utf8').trim();
 const pairing = offer.extend({ code: z.string() });
 const request = z.object({ method: z.string(), params: z.unknown() });
-const job = z.object({ task: z.string().min(1).max(16_384) });
+const direct = job.extend({ claim: directClaim.optional() });
 
 export async function watchLan(home: string, discovery = bonjour, host = '0.0.0.0') {
   let listener: Awaited<ReturnType<typeof startLan>>;
@@ -69,6 +70,53 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   const { id, name } = local;
   const limit = new RateLimiter({ maxTokens: 30, refillRate: 1, refillInterval: 2000 });
   let active: { pairing: PairingCode; socket: Socket; attempts: number; cancel: () => void } | undefined;
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+
+  function paired(peer: Peer) {
+    return !stopped && peers(home).some(p => p.id === peer.id && p.paired_at === peer.paired_at);
+  }
+
+  async function execute(peer: Peer, message: string, item?: Ticket | Claim) {
+    const known = peers(home);
+    const task = redactTokens(message, known);
+    const ask = async () => {
+      const answer = await runPeerTask(peer.name, task, async () => {
+        if (!paired(peer) || (item && 'expires' in item && Date.now() >= item.expires)) {
+          throw new Error('LAN task no longer valid');
+        }
+        return run(task);
+      }, peer.id);
+      return redactTokens(answer, known);
+    };
+    return item ? receiveOnce(home, peer, item, ask) : ask();
+  }
+
+  async function pull(peer: Peer) {
+    const reply = await call(local, peer, 'peer.pull', {}, peer.token_we_use);
+    if (!paired(peer)) return;
+    await Promise.all(batch.parse(reply.result).map(async item => {
+      const answer = await execute(peer, item.task, item);
+      if (answer === undefined || !paired(peer)) return;
+      const params = { id: item.id, answer };
+      if (JSON.stringify(params).length > 65_000) {
+        params.answer = JSON.stringify({ status: 'error', message: 'Result too large for LAN delivery.' });
+      }
+      await call(local, peer, 'peer.result', params, peer.token_we_use);
+    }));
+  }
+
+  async function checkIn() {
+    try { prune(home); } catch { console.error('Cannot remove expired LAN tasks.'); }
+    const known = peers(home);
+    if (!known.length) return;
+    const found = await discovery.find(1200);
+    if (stopped) return;
+    await Promise.all(known.map(peer => pull(address(peer, found)).catch(error => {
+      // Offline peers are normal. Never log reply bodies, task text or credentials.
+      if (!unreachable(error)) console.warn('LAN check-in failed');
+    })));
+  }
 
   // Only a local CLI holding this private socket open can display a live code.
   const key = randomBytes(32).toString('hex');
@@ -157,11 +205,16 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
     if (!peer || !bearer || !safeCompare(bearer, peer.token_for_them_to_use)) return deny();
     if (method === 'peer.hello') return reply({ name, version: VERSION, capabilities: ['peer.task'] });
-    const input = job.safeParse(params);
+    if (method === 'peer.pull') return reply(outbox(home, peer, true));
+    if (method === 'peer.result') {
+      const input = result.safeParse(params);
+      if (!input.success || !complete(home, peer, input.data)) return deny();
+      return reply({ ok: true });
+    }
+    const input = direct.safeParse(params);
     if (method !== 'peer.task' || !input.success) return deny();
-    const task = redactTokens(input.data.task, known);
-    const answer = await runPeerTask(peer.name, task, () => run(task));
-    return reply({ answer: redactTokens(answer, known) });
+    const answer = await execute(peer, input.data.task, input.data.claim);
+    return answer === undefined ? deny() : reply({ answer });
   }
 
   const server = createServer({
@@ -174,6 +227,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   });
   let unpublish: (() => Promise<void>) | undefined;
   async function stop() {
+    stopped = true;
+    clearInterval(timer);
     finish('Gateway stopped');
     control.close();
     server.close();
@@ -192,7 +247,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     control.listen(socketPath(home));
     await once(control, 'listening');
     unpublish = discovery.advertise({ id, name, port: local.port, host, version: VERSION });
-    return { local, stop };
+    const tick = () => void checkIn().catch(() => console.error('Cannot check LAN outbox or peers.'));
+    timer = setInterval(tick, interval);
+    timer.unref();
+    tick();
+    return { local, stop, checkIn };
   } catch (error) {
     await stop();
     throw error;

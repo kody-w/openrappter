@@ -48,6 +48,6 @@ and Linux the command only reports the existing LaunchAgent or systemd user unit
 
 ## Known gaps (fix in this direction)
 
-- A machine whose firewall blocks inbound should pull queued messages and tasks from its peers (rule 5).
+- [LAN tasks](lan.md#firewalled-peers) now work by outbound pull (rule 5). Ordinary messages still need that path.
 - Visits are per machine; peers should be able to list each other's (`visit list --all` over LAN).
 - Windows has no presence signal yet.

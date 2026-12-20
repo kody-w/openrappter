@@ -2,12 +2,17 @@ import Bonjour from 'bonjour-service';
 import { isIPv4 } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { VERSION } from '../version.js';
-import { identity, type LocalPeer } from './peers.js';
+import { identity, type LocalPeer, type Peer } from './peers.js';
 
 export type Found = Pick<LocalPeer, 'name' | 'id' | 'port'> & { host: string; version: string };
 export interface Discovery {
   advertise(peer: Found): () => Promise<void>;
   find(ms: number): Promise<Found[]>;
+}
+
+export function address(peer: Peer, found: Found[]) {
+  const current = found.find(entry => entry.id === peer.id);
+  return current ? { ...peer, host: current.host, port: current.port } : peer;
 }
 
 const service = { type: 'openrappter', protocol: 'tcp' } as const;

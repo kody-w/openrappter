@@ -29,7 +29,7 @@ export function config(home = homeDir()) {
   return { path, data, lan: settings.parse(data.lan ?? {}) };
 }
 
-function save(path: string, value: string) {
+export function save(path: string, value: string) {
   const tmp = `${path}.${randomUUID()}.tmp`;
   writeFileSync(tmp, value, { mode: 0o600, flag: 'wx' });
   renameSync(tmp, path);

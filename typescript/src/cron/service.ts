@@ -273,11 +273,21 @@ export class CronService {
   }
 
   private scheduleJob(job: CronJob): void {
+    // One saved job with no or a broken schedule used to throw inside this timer every minute and take the whole
+    // gateway down (2026-12-20: a leftover test job, cron.json). Such a job is never scheduled; the rest run.
+    if (typeof job.schedule !== 'string' || !validateCronExpression(job.schedule)) {
+      console.warn(`Cron: not scheduling "${job.name ?? job.id}": its schedule is missing or invalid`);
+      return;
+    }
     // Check every 60s but only execute if the cron expression matches the current minute
     const intervalMs = 60000;
     const timer = setInterval(() => {
-      if (job.enabled && this.cronMatches(job.schedule)) {
-        this.executeJob(job.id, 'force').catch(() => {});
+      try {
+        if (job.enabled && this.cronMatches(job.schedule)) {
+          this.executeJob(job.id, 'force').catch(() => {});
+        }
+      } catch (err) {
+        console.warn(`Cron: skipped "${job.name ?? job.id}" this minute: ${(err as Error).message}`);
       }
     }, intervalMs);
     this.timers.set(job.id, timer);
@@ -285,6 +295,7 @@ export class CronService {
 
   /** Check if a cron expression matches the current time (minute-level precision) */
   private cronMatches(schedule: string): boolean {
+    if (typeof schedule !== 'string') return false;
     const resolved = resolveSchedule(schedule);
     const parts = resolved.split(' ').filter(p => p);
     if (parts.length !== 5) return false;

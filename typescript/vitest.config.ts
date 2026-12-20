@@ -16,7 +16,12 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     // Never borrow the real brainstem sign-in from the machine running the tests.
-    env: { OPENRAPPTER_BORROW_BRAINSTEM: '0', HOME: testHome, USERPROFILE: testHome },
+    env: {
+      OPENRAPPTER_BORROW_BRAINSTEM: '0',
+      OPENRAPPTER_KEEP_BRAINSTEM: '0',
+      HOME: testHome,
+      USERPROFILE: testHome,
+    },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

@@ -333,7 +333,7 @@ ui_error() {
     fi
 }
 
-INSTALL_STAGE_TOTAL=4
+INSTALL_STAGE_TOTAL=5
 INSTALL_STAGE_CURRENT=0
 
 ui_section() {
@@ -624,6 +624,12 @@ MIN_PYTHON_MINOR=10
 BIN_NAME="openrappter"
 NPM_PACKAGE="openrappter"
 
+# Keep in step with keeper/src/brainstem.rs (RAR Keeper).
+BRAINSTEM_COMMIT="542ad72fc6a0af9f83b9f7115f91ba4af804a71f"
+BRAINSTEM_SHA256="cc586dd1752520d05fbff99a637eef308bb7051ffae457b7d037aa0574341794"
+BRAINSTEM_TAG="brainstem-v0.6.16"
+BRAINSTEM_READY=false
+
 # Install method: "npm", "git", or "" (auto-detect/prompt)
 INSTALL_METHOD="${OPENRAPPTER_INSTALL_METHOD:-}"
 OPT_NO_PROMPT="${OPENRAPPTER_NO_PROMPT:-false}"
@@ -646,6 +652,7 @@ Options:
   --set-npm-prefix                   Force npm prefix fix (Linux EACCES workaround)
   --gum                              Force gum UI if possible
   --no-gum                           Disable gum UI
+  --no-brainstem                     Skip global Brainstem installation
   --no-copilot                       Skip Copilot setup entirely
   --no-onboard                       Skip onboard wizard
   --help, -h                         Show this help
@@ -656,6 +663,8 @@ Environment variables:
   OPENRAPPTER_VERSION=1.4.0         Pin specific version (npm method)
   OPENRAPPTER_BETA=1                Install @beta tag (npm method)
   OPENRAPPTER_NO_PROMPT=true        Non-interactive mode
+  OPENRAPPTER_NO_BRAINSTEM=1        Skip global Brainstem installation
+  OPENRAPPTER_BRAINSTEM_WAIT=600    Seconds to wait for Brainstem startup
   OPENRAPPTER_DRY_RUN=1             Dry run mode
   OPENRAPPTER_VERBOSE=1             Verbose output
   OPENRAPPTER_USE_GUM=auto|1|0      Default: auto (try gum on interactive TTY)
@@ -702,6 +711,10 @@ parse_args() {
                 ;;
             --no-onboard)
                 OPT_NO_ONBOARD=true
+                shift
+                ;;
+            --no-brainstem)
+                OPENRAPPTER_NO_BRAINSTEM=1
                 shift
                 ;;
             --no-copilot)
@@ -1566,6 +1579,110 @@ check_python_meets_min() {
     [[ -n "$(get_python_cmd)" ]]
 }
 
+# Only a refused connection proves the port is free. A timeout or probe error is unsafe.
+brainstem_port_free() {
+    node -e '
+        const socket = require("node:net").connect(7071, "127.0.0.1");
+        socket.setTimeout(1500, () => process.exit(1));
+        socket.on("connect", () => process.exit(1));
+        socket.on("error", e => process.exit(e.code === "ECONNREFUSED" ? 0 : 1));
+    '
+}
+
+# The GitHub device code the grail installer printed into its log ("Your code: ABCD-1234"), colours stripped.
+brainstem_code_from_log() {
+    sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | sed -n 's/.*Your code: *\([A-Z0-9][A-Z0-9-]*\).*/\1/p' | tail -1
+}
+
+run_brainstem_installer() {
+    HOME="$HOME" BROWSER=true BASH_ENV="$1/guard" bash "$1/install.sh" --version "$BRAINSTEM_TAG"
+}
+
+install_brainstem() {
+    local kernel="$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
+    local log="$INSTALL_DIR/logs/brainstem-installer.log"
+    local fallback="OpenRappter will use its own sign-in."
+    local tmp pid deadline limit="${OPENRAPPTER_BRAINSTEM_WAIT:-600}"
+    local marker="$HOME/.brainstem/openrappter-installer.pid"
+    if [[ "${OPENRAPPTER_NO_BRAINSTEM:-0}" == 1 ]]; then
+        ui_info "Brainstem skipped (--no-brainstem or OPENRAPPTER_NO_BRAINSTEM=1)"
+    elif [[ -f "$kernel" ]]; then
+        ui_info "Your Brainstem is already installed"
+        BRAINSTEM_READY=true
+    elif [[ "$DRY_RUN" == 1 ]] && ! command -v node >/dev/null; then
+        ui_info "Would check port 7071 after installing Node.js, then verify and start $BRAINSTEM_TAG if free (dry run)"
+    elif ! brainstem_port_free; then
+        ui_info "Brainstem skipped: port 7071 is in use or could not be checked"
+    elif [[ "$DRY_RUN" == 1 ]]; then
+        ui_info "Would download, verify and start $BRAINSTEM_TAG in ~/.brainstem (dry run)"
+    else
+        if ! tmp="$(mktemp -d)"; then
+            ui_warn "Could not prepare the Brainstem installer. $fallback"
+            return 0
+        fi
+        TMPFILES+=("$tmp")
+        if ! curl -fsSL --max-time 120 -o "$tmp/install.sh" \
+            "https://raw.githubusercontent.com/kody-w/rapp-installer/$BRAINSTEM_COMMIT/install.sh"; then
+            ui_warn "Could not download the Brainstem installer. $fallback"
+            return 0
+        fi
+        if ! printf '%s  %s\n' "$BRAINSTEM_SHA256" "$tmp/install.sh" | verify_sha256sum_file -; then
+            ui_warn "Brainstem installer checksum failed; not running it. $fallback"
+            return 0
+        fi
+        # Grail calls kill after a potentially long device login. Refuse that call even
+        # if a listener appeared after our probe. Scope the guard to this bash only.
+        if ! mkdir -p "$INSTALL_DIR/logs" "$HOME/.brainstem" || ! cat > "$tmp/guard" <<'EOF'
+unset BASH_ENV
+kill() { echo "Port 7071 became busy; refusing to stop another process."; exit 1; }
+pidfile="$HOME/.brainstem/openrappter-installer.pid"
+(set -C; echo "$$" > "$pidfile") || exit 1
+trap 'rm -f "$pidfile"' EXIT
+EOF
+        then
+            ui_warn "Could not prepare Brainstem startup. $fallback"
+            return 0
+        fi
+        if [[ -s "$marker" ]] && read -r pid < "$marker"; then
+            if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$pid" 2>/dev/null; then
+                rm -f "$marker" || ui_warn "Could not clear the old Brainstem installer PID"
+            fi
+        fi
+        if [[ -f "$kernel" || -e "$marker" ]] || ! brainstem_port_free; then
+            ui_info "Brainstem skipped: another installation or listener appeared on 7071"
+            return 0
+        fi
+        [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
+        deadline=$((SECONDS + 10#$limit))
+        ui_info "Starting your Brainstem. For the GitHub device code, see $log"
+        (umask 077; run_brainstem_installer "$tmp" </dev/null >>"$log" 2>&1) &
+        pid=$!
+        local shown_code=""
+        while (( SECONDS < deadline )); do
+            # The grail installer prints the GitHub sign-in code into its log; a person should never have to open a log.
+            if [[ -z "$shown_code" && -f "$log" ]]; then
+                shown_code="$(brainstem_code_from_log "$log")"
+                if [[ -n "$shown_code" ]]; then
+                    ui_info "Sign in to GitHub once: open https://github.com/login/device and enter the code  $shown_code"
+                    ui_info "Your Brainstem keeps that sign-in alive; OpenRappter uses it."
+                fi
+            fi
+            if [[ -f "$kernel" ]] && curl -fsS --noproxy '*' --max-time 1 -o /dev/null \
+                http://127.0.0.1:7071/health 2>/dev/null; then
+                BRAINSTEM_READY=true
+                ui_success "Your Brainstem is running"
+                return 0
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+                ui_warn "Brainstem setup stopped before it was ready. Check Python 3.11+ and $log. $fallback"
+                return 0
+            fi
+            if (( SECONDS < deadline )); then sleep 1; fi
+        done
+        ui_warn "Brainstem did not answer within ${limit}s. See $log. $fallback"
+    fi
+}
+
 # ── PATH Management ────────────────────────────────────────
 get_bin_dir() {
     if [[ -d "/usr/local/bin" ]] && [[ -w "/usr/local/bin" ]]; then
@@ -2011,6 +2128,10 @@ setup_copilot_sdk() {
         return 0
     fi
 
+    if [[ "$BRAINSTEM_READY" == true ]]; then
+        ui_info "Using your Brainstem for Copilot sign-in"
+        return 0
+    fi
     ui_info "Setting up GitHub Copilot (direct API integration)"
 
     local github_token=""
@@ -2087,6 +2208,10 @@ setup_copilot_sdk() {
 # install runs with a Node.js that is no longer there (found rehearsing a fresh-Mac install, 2026-12-20).
 keep_tools_after_backup() {
     local backup="$1"
+    if [[ -n "$backup" && -f "$backup/logs/brainstem-installer.log" ]]; then
+        mkdir -p "$INSTALL_DIR/logs"
+        mv "$backup/logs/brainstem-installer.log" "$INSTALL_DIR/logs/"
+    fi
     if [[ -n "$backup" && -d "$backup/tools" && ! -e "$INSTALL_DIR/tools" ]]; then
         mv "$backup/tools" "$INSTALL_DIR/tools"
         ui_info "Kept the Node.js installed for OpenRappter ($INSTALL_DIR/tools)"
@@ -2278,6 +2403,12 @@ main() {
 
     show_install_plan
 
+    ui_stage "Your Brainstem"
+    install_brainstem
+    case "${OPENRAPPTER_BORROW_BRAINSTEM:-1}" in
+        0|false) BRAINSTEM_READY=false ;;
+    esac
+
     if [[ "$DRY_RUN" == "1" ]]; then
         ui_success "Dry run complete (no changes made)"
         return 0
@@ -2297,7 +2428,7 @@ main() {
     # Global flag for Python availability (set by install_via_git)
     HAS_PYTHON=false
 
-    # ── Stage 3: Install openrappter ──
+    # ── Stage 4: Install openrappter ──
     ui_stage "Installing openrappter"
 
     if [[ "$INSTALL_METHOD" == "npm" ]]; then
@@ -2309,7 +2440,7 @@ main() {
     # ── Copilot SDK (for git method; npm method has .env in home dir) ──
     if [[ "$INSTALL_METHOD" == "git" ]]; then
         local env_file="$INSTALL_DIR/.env"
-        if [[ -f "$env_file" ]]; then
+        if [[ "$BRAINSTEM_READY" != true && -f "$env_file" ]]; then
             ui_info "Clearing old .env for fresh setup"
             rm -f "$env_file"
         fi
@@ -2321,7 +2452,7 @@ main() {
         setup_copilot_sdk
     fi
 
-    # ── Stage 4: Finalizing setup ──
+    # ── Stage 5: Finalizing setup ──
     ui_stage "Finalizing setup"
 
     # Gateway restart on upgrades
@@ -2425,6 +2556,9 @@ main() {
         echo ""
     fi
 
+    if [[ "$BRAINSTEM_READY" == true ]]; then
+        ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
+    fi
     ui_kv "Setup wizard" "openrappter onboard"
     ui_kv "Check status" "openrappter --status"
     ui_kv "List agents" "openrappter --list-agents"
@@ -2450,7 +2584,7 @@ main() {
             echo ""
             ui_info "Running setup wizard..."
             echo ""
-            "$OPENRAPPTER_BIN" onboard </dev/tty
+            OPENRAPPTER_ONBOARD_BRAINSTEM="$BRAINSTEM_READY" "$OPENRAPPTER_BIN" onboard </dev/tty
         else
             echo ""
             ui_info "Non-interactive shell detected — skipping setup wizard."

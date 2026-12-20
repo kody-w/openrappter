@@ -235,13 +235,13 @@ fi
 # ── Stages ──
 printf "\n\033[1m▸ Stage system\033[0m\n"
 
-assert_eq "$INSTALL_STAGE_TOTAL" "4" "INSTALL_STAGE_TOTAL is 4"
+assert_eq "$INSTALL_STAGE_TOTAL" "5" "INSTALL_STAGE_TOTAL is 5"
 
 INSTALL_STAGE_CURRENT=0
 ((TESTS_RUN++)) || true
 ui_stage_output="$(ui_stage "Test Stage" 2>&1)"
-if echo "$ui_stage_output" | grep -q "1/4"; then
-  pass "ui_stage shows [1/4] counter"
+if echo "$ui_stage_output" | grep -q "1/5"; then
+  pass "ui_stage shows [1/5] counter"
 else
   fail "ui_stage missing counter"
 fi
@@ -555,6 +555,61 @@ keep_tools_after_backup "$dr_tmp/backup" >/dev/null 2>&1
 assert_eq "$(cat "$INSTALL_DIR/tools/node-v22/bin/node" 2>/dev/null)" "node" "the downloaded Node.js is carried into the fresh clone, not left in the backup"
 INSTALL_DIR="$saved_install_dir"
 PATH="$saved_path"; OS="$saved_os"; DRY_RUN="$saved_dry"; rm -rf "$dr_tmp"
+
+echo "Your Brainstem"
+export HOME="$TEMP_BIN/home" TMPDIR="$TEMP_BIN"
+INSTALL_DIR="$HOME/.openrappter"
+kernel="$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
+mkdir -p "$(dirname "$kernel")"
+OPENRAPPTER_NO_BRAINSTEM=0
+OPENRAPPTER_BRAINSTEM_WAIT=4
+brainstem_port_free() { [[ "${busy:-0}" == 0 ]]; }
+curl() {
+  if [[ "$*" == *"/health"* ]]; then
+    [[ -f "$HOME/healthy" ]]
+  else
+    echo "$*" >> "$HOME/downloads"
+    while [[ "$1" != -o ]]; do shift; done
+    printf '%s' "${fixture:-}" > "$2"
+  fi
+}
+touch "$kernel"
+assert_contains "$(install_brainstem)" "already installed" "existing Brainstem is left alone"
+rm "$kernel"
+assert_contains "$(busy=1 install_brainstem)" "7071 is in use" "any listener blocks installation"
+assert_contains "$(parse_args --no-brainstem; install_brainstem)" "skipped" "--no-brainstem skips installation"
+assert_contains "$(OPENRAPPTER_NO_BRAINSTEM=1 install_brainstem)" "skipped" "environment opt-out skips installation"
+assert_contains "$(DRY_RUN=1 install_brainstem)" "Would download" "dry run reports the Brainstem plan"
+assert_eq "$(ls -A "$HOME")" ".brainstem" "skips and dry run create no logs, downloads or launches"
+out="$(install_brainstem)"
+assert_contains "$out" "checksum failed" "bad checksum warns and continues"
+assert_eq "$([[ -e "$INSTALL_DIR/logs" ]] && echo yes || echo no)" no "bad checksum never reaches launch"
+# Exercise the guard with a harmless stand-in, never the upstream script.
+fixture='echo "$BROWSER $* $(type -t kill)"'
+digest="$(printf '%s' "$fixture" | node -pe 'require("crypto").createHash("sha256").update(require("fs").readFileSync(0)).digest("hex")')"
+out="$(BRAINSTEM_SHA256="$digest" install_brainstem)"
+assert_contains "$(cat "$INSTALL_DIR/logs/brainstem-installer.log")" "true --version brainstem-v0.6.16 function" "pinned launch guards against a late kill"
+unset fixture
+run_brainstem_installer() {
+  touch "$HOME/ran"
+  if [[ "${succeed:-0}" == 1 ]]; then touch "$kernel" "$HOME/healthy"; fi
+  return 1
+}
+# The download stub writes an empty file.
+BRAINSTEM_SHA256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+out="$(install_brainstem)"
+assert_file_exists "$HOME/ran" "verified installer runs"
+assert_contains "$out" "stopped before it was ready" "early exit stops polling"
+assert_contains "$out" "own sign-in" "early exit falls back without aborting"
+assert_contains "$(OPENRAPPTER_BRAINSTEM_WAIT=0 install_brainstem)" "within 0s" "wait is bounded"
+assert_contains "$(succeed=1 install_brainstem)" "is running" "health succeeds even if the installer exits"
+
+# ── The sign-in code the grail installer writes to its log is shown on screen ──
+code_tmp="$(mktemp -d)"
+printf 'Requesting a code...\n  \033[0;36m│  Your code: \033[0;36mABCD-1234\033[0m                  │\n' > "$code_tmp/log"
+code_line="$(brainstem_code_from_log "$code_tmp/log")"
+assert_eq "$code_line" "ABCD-1234" "the GitHub sign-in code is read out of the grail installer's log, colours stripped"
+rm -rf "$code_tmp"
 
 printf "\033[1m Results: %d passed, %d failed, %d total\033[0m\n" "$TESTS_PASSED" "$TESTS_FAILED" "$TESTS_RUN"
 printf "\033[1m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n\n"

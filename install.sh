@@ -788,7 +788,12 @@ install_homebrew() {
                 return 0
             fi
             ui_info "Homebrew not found, installing"
-            run_quiet_step "Installing Homebrew" run_remote_bash "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+            # Homebrew only helps install Node.js. Without a terminal (curl | bash) or an admin password it cannot be
+            # installed; carry on, and Node.js falls back to a version manager or a direct download (no admin needed).
+            if ! run_quiet_step "Installing Homebrew" run_remote_bash "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"; then
+                ui_warn "Homebrew could not be installed (it needs an admin password); continuing without it"
+                return 0
+            fi
 
             if [[ -f "/opt/homebrew/bin/brew" ]]; then
                 eval "$(/opt/homebrew/bin/brew shellenv)"
@@ -2077,6 +2082,17 @@ setup_copilot_sdk() {
 }
 
 # ── Install via Git (extracted from original main) ─────────
+# The Node.js this installer downloads lives in $INSTALL_DIR/tools. On a Mac with no Node.js, that folder is the only
+# thing in $INSTALL_DIR when the git install backs the folder up, so carry it into the fresh clone: without it, npm
+# install runs with a Node.js that is no longer there (found rehearsing a fresh-Mac install, 2026-12-20).
+keep_tools_after_backup() {
+    local backup="$1"
+    if [[ -n "$backup" && -d "$backup/tools" && ! -e "$INSTALL_DIR/tools" ]]; then
+        mv "$backup/tools" "$INSTALL_DIR/tools"
+        ui_info "Kept the Node.js installed for OpenRappter ($INSTALL_DIR/tools)"
+    fi
+}
+
 install_via_git() {
     local is_upgrade=false
     if [[ -d "$INSTALL_DIR/.git" ]]; then
@@ -2101,12 +2117,15 @@ install_via_git() {
             ui_warn "Repo has tracked local changes; skipping git pull"
         fi
     else
+        local backup=""
         if [[ -d "$INSTALL_DIR" ]]; then
             ui_warn "$INSTALL_DIR exists but is not a git repo — backing up"
-            mv "$INSTALL_DIR" "${INSTALL_DIR}.bak.$(date +%s)"
+            backup="${INSTALL_DIR}.bak.$(date +%s)"
+            mv "$INSTALL_DIR" "$backup"
         fi
         run_quiet_step "Cloning openrappter" git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
         ui_success "Cloned to $INSTALL_DIR"
+        keep_tools_after_backup "$backup"
     fi
 
     cd "$INSTALL_DIR"

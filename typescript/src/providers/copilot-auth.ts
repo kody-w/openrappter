@@ -168,14 +168,13 @@ export async function pollForAccessToken(params: {
  * @returns GitHub access token
  */
 export async function deviceCodeLogin(
-  onCode: (code: string, url: string) => void,
+  onCode: (code: string, url: string, ttl: number) => void | Promise<void>,
   options?: { scope?: string; fetchImpl?: typeof fetch },
 ): Promise<string> {
   const device = await requestDeviceCode(options);
 
-  onCode(device.user_code, device.verification_uri);
-
   const expiresAt = Date.now() + device.expires_in * 1000;
+  await onCode(device.user_code, device.verification_uri, device.expires_in);
   const intervalMs = Math.max(1000, device.interval * 1000);
 
   return pollForAccessToken({

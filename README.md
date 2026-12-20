@@ -354,13 +354,22 @@ Prebuilt rappter personas you can summon with one call. Each template defines wh
 
 ## Background Daemon & Cron
 
-openrappter runs as a persistent background daemon via macOS launchd (or systemd on Linux). The daemon keeps the gateway alive, runs cron jobs, and maintains Telegram/channel connections.
+The daemon keeps the gateway alive, runs cron jobs, and maintains Telegram/channel connections. Windows installs a hidden per-user Startup launcher; macOS onboarding installs a LaunchAgent.
 
 ```bash
-# Start manually
-openrappter --daemon
+# Sign in from your phone via GitHub (also: openrappter login --remote)
+openrappter onboard --remote
 
-# Auto-starts on login after onboard (via launchd)
+# Send a one-time LAN pairing code through the configured needs relay
+openrappter lan pair-code --notify
+
+# Start manually or inspect sign-in startup
+openrappter --daemon
+openrappter gateway autostart status
+
+# Windows: enable or remove the launcher without admin rights
+openrappter gateway autostart on
+openrappter gateway autostart off
 # Cron jobs in ~/.openrappter/cron.json fire automatically
 ```
 

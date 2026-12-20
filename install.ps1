@@ -786,8 +786,16 @@ function Main {
     $openrappterBin = Get-Command openrappter -ErrorAction SilentlyContinue
     if ($openrappterBin) {
         try {
+            & openrappter gateway autostart on
+            if ($LASTEXITCODE -ne 0) { throw "Autostart command failed" }
+        } catch {
+            Write-Warn "Gateway autostart not configured. Retry with: openrappter gateway autostart on"
+        }
+        try {
             & openrappter --status 2>$null | Out-Null
         } catch {}
+    } else {
+        Write-Warn "Launcher not on PATH. After restarting your terminal, run: openrappter gateway autostart on"
     }
 
     # Resolve installed version

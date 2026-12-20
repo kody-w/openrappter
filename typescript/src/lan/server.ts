@@ -16,6 +16,7 @@ import { VERSION } from '../version.js';
 import { freshToken } from './client.js';
 import { bonjour, type Discovery } from './discovery.js';
 import { ConfigWatcher } from '../config/watcher.js';
+import { create, withdraw } from '../needs/index.js';
 import { config, localPeer, offer, peerId, peers, redactTokens, remember, type Settings } from './peers.js';
 
 // Windows has no Unix sockets: a named pipe per OpenRappter home. Pipes can be opened by other local users, so the
@@ -67,7 +68,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   const local = await localPeer(home, settings);
   const { id, name } = local;
   const limit = new RateLimiter({ maxTokens: 30, refillRate: 1, refillInterval: 2000 });
-  let active: { pairing: PairingCode; socket: Socket; attempts: number } | undefined;
+  let active: { pairing: PairingCode; socket: Socket; attempts: number; cancel: () => void } | undefined;
 
   // Only a local CLI holding this private socket open can display a live code.
   const key = randomBytes(32).toString('hex');
@@ -78,28 +79,44 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       first += chunk;
       if (!first.includes('\n')) { if (first.length > 200) socket.destroy(); return; }
       socket.off('data', onData).setTimeout(0);
-      if (!safeCompare(first.split('\n')[0].trim(), key)) return socket.end('Not allowed\n');
-      show(socket);
+      const [secret, mode] = first.split('\n')[0].trim().split(' ');
+      if (!safeCompare(secret, key)) return socket.end('Not allowed\n');
+      void show(socket, mode === 'notify');
     };
     socket.on('data', onData).on('error', () => socket.destroy());
   });
-  function show(socket: Socket) {
+  async function show(socket: Socket, notify: boolean) {
     if (active) return socket.end('Already pairing\n');
     const pairing = newPairingCode('lan', id, 300_000);
-    active = { pairing, socket, attempts: 0 };
+    active = { pairing, socket, attempts: 0, cancel };
     const timer = setTimeout(() => {
       if (active?.socket === socket) finish('Code expired');
     }, pairing.expiresAt - pairing.createdAt);
+    let cardId: string | undefined;
     function cancel() {
       clearTimeout(timer);
       if (active?.socket === socket) active = undefined;
+      if (cardId) {
+        void withdraw(cardId).catch(() => console.error('Could not withdraw pairing card'));
+        cardId = undefined;
+      }
     }
     socket.on('close', cancel).on('error', cancel).on('end', cancel);
-    socket.write(`${name}: ${pairing.code}\n`);
+    if (!notify) return socket.write(`${name}: ${pairing.code}\n`);
+    try {
+      const card = await create(`Pairing code for ${name}`, ['Got it'], {
+        ctx: pairing.code, source: 'lan', ttl: (pairing.expiresAt - Date.now()) / 1000,
+      });
+      cardId = card.id;
+      if (active?.socket !== socket) return cancel();
+      socket.write(`${name}: pairing card created. Waiting up to five minutes for the other machine.\n`);
+    } catch {
+      if (active?.socket === socket) finish('Could not create pairing card');
+    }
   }
   function finish(message: string) {
     active?.socket.end(`${message}\n`);
-    active = undefined;
+    active?.cancel();
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {

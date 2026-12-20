@@ -4,9 +4,10 @@ import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listPeers } from '../cli/lan.js';
+import { Command } from 'commander';
+import { listPeers, registerLanCommand } from '../cli/lan.js';
 import { saveConfig } from '../env.js';
-import { answer, listOpen } from '../needs/index.js';
+import { answer, get, listOpen } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { call, freshToken, pair, task } from './client.js';
@@ -62,6 +63,40 @@ describe('LAN peers', () => {
     await answer(card.id, choice, 'cli');
     return card;
   }
+
+  it('lan pair-code --notify uses the local invitation without printing the code', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', b.local.home);
+    await saveConfig({ lan: { enabled: true } }, join(b.local.home, 'config.json'));
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    const program = new Command();
+    registerLanCommand(program);
+    const waiting = program.parseAsync(['lan', 'pair-code', '--notify'], { from: 'user' });
+    await vi.waitFor(async () => expect(await listOpen()).toHaveLength(1));
+    const [card] = await listOpen();
+    expect(card.title).toBe('Pairing code for B');
+    expect(card.ctx).toMatch(/^\d{6}$/);
+    expect(card.expires! - card.created).toBeCloseTo(300, 0);
+    await pair(a.local, target(), card.ctx!);
+    await waiting;
+    expect(JSON.stringify(output.mock.calls)).not.toContain(card.ctx);
+    await vi.waitFor(async () => expect(await get(card.id)).toBeNull());
+    await expect(pair(a.local, target(), card.ctx!)).rejects.toThrow('403');
+  });
+
+  it('withdraws the phone card when the five-minute invitation expires', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      display = createConnection(socketPath(b.local.home));
+      display.write(`${readPairKey(b.local.home)} notify\n`);
+      await once(display, 'data');
+      const [card] = await listOpen();
+      const closed = once(display, 'close');
+      vi.advanceTimersByTime(300_000);
+      await closed;
+      vi.useRealTimers();
+      await vi.waitFor(async () => expect(await get(card.id)).toBeNull());
+    } finally { vi.useRealTimers(); }
+  });
 
   it('pairs once, stores reciprocal private tokens and revokes immediately', async () => {
     const logs = (['log', 'warn', 'error', 'info', 'debug'] as const).map(key =>

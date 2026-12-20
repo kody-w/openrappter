@@ -59,13 +59,13 @@ export async function listPeers(discovery: Discovery) {
   if (!known.length && !found.length) console.log('No peers found.');
 }
 
-async function join(name?: string, code?: string) {
+async function join(name?: string, code?: string, notify = false) {
   const lan = enabled();
   if (!name) {
     let key: string;
     try { key = readPairKey(homeDir()); } catch { throw new Error('Check that the gateway is running and try again in a few seconds.'); }
     const socket = createConnection(socketPath(homeDir()));
-    socket.write(`${key}\n`);
+    socket.write(`${key}${notify ? ' notify' : ''}\n`);
     let output = '';
     try {
       for await (const chunk of socket.setEncoding('utf8')) {
@@ -97,15 +97,18 @@ async function gatewayRunning() {
 }
 
 export function registerLanCommand(program: Command) {
-  program.command('lan <mode>').description('Turn LAN on or off, or show status')
+  program.command('lan <mode>').description('Turn LAN on or off, show status or request a pair-code')
+    .option('--notify', 'Send the pairing code to the owner through a needs card')
     .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')
-    .action(async (mode: string, options: { firewall?: boolean }) => {
+    .action(async (mode: string, options: { firewall?: boolean; notify?: boolean }) => {
+      if (mode === 'pair-code') return join(undefined, undefined, options.notify);
+      if (options.notify) throw new Error('Use lan pair-code --notify');
       const { path, data, lan } = config();
       if (mode === 'status') {
         console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
         return;
       }
-      if (mode !== 'on' && mode !== 'off') throw new Error('Use lan on|off|status');
+      if (mode !== 'on' && mode !== 'off') throw new Error('Use lan on|off|status|pair-code');
       await saveConfig({ ...data, lan: { ...lan, enabled: mode === 'on' } }, path);
       console.log(await gatewayRunning() ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
       if (mode === 'on') await offerFirewall(lan.port, options.firewall);

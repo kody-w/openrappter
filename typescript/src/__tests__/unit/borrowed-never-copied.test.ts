@@ -20,6 +20,7 @@ const credentials = () => path.join(home, '.openrappter', 'credentials', 'github
 beforeEach(() => {
   saved = { ...process.env };
   process.env.HOME = home;
+  process.env.OPENRAPPTER_HOME = path.join(home, '.openrappter');
   fs.rmSync(path.join(home, '.openrappter'), { recursive: true, force: true });
   for (const k of ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']) delete process.env[k];
 });

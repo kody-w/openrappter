@@ -11,14 +11,19 @@ advertisement, and a name alone doesn't prove who owns a machine.
    `openrappter --daemon`. `openrappter lan status` shows the saved setting,
    name and port, not whether the gateway is running.
 2. On the first machine, run `openrappter pair`. Leave the terminal open.
-   It shows the machine's name and a six-digit code.
+   It shows the machine's name and a six-digit code. If you're away, run
+   `openrappter lan pair-code --notify` there instead. The gateway puts the code
+   in a private [needs card](needs.md) for the configured phone relay rather
+   than printing it. Leave this command running too. The gateway never
+   advertises the code or serves it to LAN callers.
 3. On the other machine, run `openrappter peers`, then enter the name and code,
    for example `openrappter pair Studio 123456`. If discovery is blocked, use
    `openrappter pair 192.168.1.20 123456` or `host:port` instead.
    Check that both terminals report the expected partner.
 
 The code works once. Closing the waiting command, five wrong guesses, or five
-minutes ends the invitation. Run `openrappter pair` again for a new one.
+minutes ends the invitation. The gateway withdraws the card when the code
+is used or the invitation ends. Run the command again for a new one.
 `openrappter peers` shows nearby machines and checks whether paired ones
 answer. If names collide, use the peer ID shown there.
 

@@ -82,8 +82,12 @@ export async function hasCopilotAvailable(): Promise<boolean> {
  * while GH_TOKEN/GITHUB_TOKEN from gh CLI typically do not.
  */
 let borrowNoticeShown = false;
+/** Where the last token resolveGithubToken() returned came from ('brainstem' means borrowed: never save it). */
+let lastTokenSource: string | null = null;
+export function lastResolvedTokenSource(): string | null { return lastTokenSource; }
 
 export async function resolveGithubToken(): Promise<string | null> {
+  lastTokenSource = null;
   // Collect all candidate tokens in priority order, validate the first one that works
   const candidates: { token: string; source: string }[] = [];
 
@@ -151,6 +155,7 @@ export async function resolveGithubToken(): Promise<string | null> {
       await resolveCopilotApiToken({ githubToken: candidate.token });
       // This token works — sync it to all sources so they stay consistent.
       // A borrowed brainstem token is never copied: the brainstem refreshes it.
+      lastTokenSource = candidate.source;
       if (candidate.source === 'brainstem') {
         if (!borrowNoticeShown) console.log('🦖 Using the global brainstem\'s Copilot sign-in');
         borrowNoticeShown = true;
@@ -182,8 +187,9 @@ export async function autoAuthIfNeeded(options?: {
     try {
       const { resolveCopilotApiToken } = await import('./providers/copilot-token.js');
       await resolveCopilotApiToken({ githubToken: existing });
-      // Token is valid and cached — save to credentials file if not already there
-      if (!loadCachedGitHubToken()) {
+      // Token is valid — save it to the credentials file if not already there, unless it is the brainstem's:
+      // a borrowed sign-in is read fresh every time and never copied (the brainstem owns and refreshes it).
+      if (!loadCachedGitHubToken() && lastTokenSource !== 'brainstem') {
         saveGitHubToken(existing, 'env');
       }
       return existing;

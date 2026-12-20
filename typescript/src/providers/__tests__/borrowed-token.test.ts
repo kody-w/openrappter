@@ -94,6 +94,7 @@ describe('resolveGithubToken borrowing', () => {
     const check = await import('../../copilot-check.js');
     const token = await check.resolveGithubToken();
     expect(token).toBe('ghu_brainstem');
+    expect(await check.autoAuthIfNeeded()).toBe('ghu_brainstem');
     expect(fs.existsSync(path.join(dir, '.openrappter', 'credentials', 'github-token.json'))).toBe(false);
   });
 });

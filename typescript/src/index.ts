@@ -854,6 +854,8 @@ program
       const webRoot = path.resolve(__dirname, '../ui/dist');
       const hasWebUI = fs.existsSync(path.join(webRoot, 'index.html'));
       const { port } = await startGatewayInProcess(hasWebUI ? { webRoot } : undefined);
+      const { startBrainstemKeepalive } = await import('./infra/brainstem-keepalive.js');
+      startBrainstemKeepalive();
       console.log(`${EMOJI} ${NAME} gateway running on ws://127.0.0.1:${port}`);
       if (hasWebUI) console.log(`${EMOJI} Web UI: http://127.0.0.1:${port}`);
       console.log('Press Ctrl+C to stop\n');
@@ -946,7 +948,10 @@ program
       }
     }
 
-    if (!copilotReady) {
+    if (!copilotReady && process.env.OPENRAPPTER_ONBOARD_BRAINSTEM === 'true') {
+      copilotReady = await hasCopilotAvailable();
+      if (!copilotReady) log.info('Sign in once in your Brainstem at http://localhost:7071/login');
+    } else if (!copilotReady) {
       // 1b. Offer device code login as the primary path
       const action = await select({
         message: 'How would you like to connect GitHub Copilot?',

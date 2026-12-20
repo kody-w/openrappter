@@ -33,6 +33,8 @@ function address(peer: Peer, found: Found[]) {
 export async function remoteTask(name: string, message: string) {
   const local = await localPeer(homeDir(), enabled());
   const peer = paired(name);
+  console.error(`Sent to ${peer.name}. The person at ${peer.name} must allow it on an approval card there (or on their ` +
+    `phone, if that machine texts its cards); this waits up to 5 minutes.`);
   return task(local, address(peer, await bonjour.find(1200)), message);
 }
 

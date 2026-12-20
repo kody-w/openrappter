@@ -47,6 +47,17 @@ it('declines withdrawn and expired cards, even if an answer exists', async () =>
   expect(agent.runFile).not.toHaveBeenCalled();
 });
 
+it('says it timed out, not declined, when nobody answers in time', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const agent = new Computer();
+  await agent.perform(click);
+  vi.setSystemTime(Date.now() + 301_000);
+  const out = JSON.parse(await agent.perform(click));
+  expect(out.approval).toBe('expired');
+  expect(out.message).toMatch(/Nobody answered/);
+  expect(agent.runFile).not.toHaveBeenCalled();
+});
+
 it('uses one card per click and consumes Allow only once, even on concurrent retry', async () => {
   const agent = new Computer();
   expect(JSON.parse(await agent.perform({ ...click, approvalPolicy: 'full' })).message).toBe(waiting);

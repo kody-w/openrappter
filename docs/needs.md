@@ -55,3 +55,13 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 | Claude Code hook (PermissionRequest, Notification, Stop) and its installer: `openrappter needs install-claude-hook` | `python/openrappter/needs.py` |
 | iMessage: new cards are sent to the owner as a numbered list, and a bare-number reply answers the most recently sent open card | `python/openrappter/imessage/service.py` |
 | TypeScript library and the gateway RPCs `needs.list`, `needs.answer`, `needs.create`, plus a `needs.changed` event | `typescript/src/needs/` |
+
+## Telling the person (notify hook)
+
+Set `needs.notify` in `~/.openrappter/config.json` (or `OPENRAPPTER_NEEDS_NOTIFY`) to a command. Each new card runs it
+once, detached, with the card id as its argument and `OPENRAPPTER_NEEDS_DIR` set, for example to text the card to
+your phone as a numbered question. A broken notifier never affects the card. The person's answer comes back through
+`openrappter needs answer <id> <number> --by <who>`; the notifier only carries the question and the person's own reply.
+
+`openrappter needs list` shows open cards; `openrappter needs show <id>` prints one as JSON.
+

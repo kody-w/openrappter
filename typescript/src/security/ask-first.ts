@@ -25,7 +25,7 @@ export class ApprovalSession {
   readonly pending = new Map<string, Promise<Card>>();
 }
 
-type Decision = 'allowed' | 'declined' | 'pending';
+type Decision = 'allowed' | 'declined' | 'pending' | 'expired';
 
 // A one-shot peer task cannot retry a pending tool or inherit the owner's session grants.
 const peerSession = new AsyncLocalStorage<ApprovalSession>();
@@ -77,7 +77,9 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   const open = card?.expires != null && card.expires > Date.now() / 1000;
   if (open && !reply) return 'pending';
   session.pending.delete(key);
-  if (!open || !reply || (reply.choice !== 1 && reply.choice !== 3)) return 'declined';
+  // A closed card never allows: no answer means it timed out; an answer on a closed card is ignored.
+  if (!open) return reply ? 'declined' : 'expired';
+  if (!reply || (reply.choice !== 1 && reply.choice !== 3)) return 'declined';
   if (reply.choice === 3 || kind === 'screenshot') session.allowed.add(kind);
   return 'allowed';
 }
@@ -87,6 +89,8 @@ export function blocked(decision: Exclude<Decision, 'allowed'>): string {
     status: 'error', approval: decision,
     message: decision === 'pending'
       ? 'Waiting for your OK on the card I just showed you.'
-      : "I didn't do that because permission was declined.",
+      : decision === 'expired'
+        ? 'Nobody answered the approval card in time (5 minutes), so I did not do it. Ask again when someone can answer.'
+        : "I didn't do that because permission was declined.",
   });
 }

@@ -16,6 +16,7 @@ import { VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
+import { registerKeeperCommand } from './cli/keeper.js';
 
 const execAsync = promisify(exec);
 
@@ -888,6 +889,8 @@ program
     // Interactive mode — drop straight into streaming chat
     await interactiveMode();
   });
+
+registerKeeperCommand(program);
 
 // Onboard command
 program

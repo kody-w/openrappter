@@ -96,6 +96,19 @@ openrappter --exec Shell "ls -la"
 | **30-Day Onboarding** | Daily tip notifications that teach one feature per day with a command to try |
 | **Dino Tamagotchi** | Animated 🦖 menu bar icon that looks around, reacts to pokes, and reflects system state |
 
+## Keeper
+
+- Files each agent in your RAR (RAPP Agent Registry) without moving the original.
+- Sets up your Brainstem, starts it at login, restarts it if it stops, and backs it up daily.
+- Loads a deck of agents into your Brainstem.
+- Exports your AI in one bundle so you can restore it on another computer.
+
+```bash
+openrappter keeper help --json
+openrappter deck use Genesis
+openrappter carry export
+```
+
 ## OpenRappter for macOS
 
 OpenRappter lives in your menu bar as an animated 🦖 by default.

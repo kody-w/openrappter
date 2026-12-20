@@ -13,7 +13,7 @@ GENERIC = {
     "email": r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
 }
 ALLOW = re.compile(
-    r"(?i)noreply|@(?:[\w-]+\.)*(?:example|test|invalid|localhost)(?:\.[a-z]+)?$"
+    r"(?i)noreply|^git@github\.com$|@(?:[\w-]+\.)*(?:example|test|invalid|localhost)(?:\.[a-z]+)?$"
     r"|^/Users/(?:runner|you|me|name)$|^/home/(?:runner|user)$"
 )
 SKIP = re.compile(r"(^|/)(package-lock\.json$|vendor/|node_modules/)")

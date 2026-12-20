@@ -1,3 +1,5 @@
+RAR Keeper is now part of OpenRappter. Use it through `openrappter keeper`.
+
 # Your AI lives on.
 
 **RarKeeper. Everything in its place.**

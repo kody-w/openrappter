@@ -1,0 +1,16 @@
+name: pages
+on:
+  push: { branches: [main], paths: ["site/**", "install.sh", "install.ps1", "brand/**"] }
+  workflow_dispatch:
+permissions: { contents: read, pages: write, id-token: write }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p _site && cp -R site/. _site/ && cp install.sh install.ps1 _site/
+          mkdir -p _site/brand && cp brand/*.svg _site/brand/ 2>/dev/null || true
+      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/deploy-pages@v4

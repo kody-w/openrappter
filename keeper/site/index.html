@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RarKeeper: your AI lives on</title>
+<meta name="description" content="Install once. Your agents, your Brainstem and your AIs stay organized by themselves.">
+<link rel="icon" href="../brand/logo-mark.svg" type="image/svg+xml">
+<style>
+  :root{--night:#0E1726;--night2:#16213A;--lantern:#F5A524;--paper:#F6F3EA;--moss:#3FA796;--ember:#E5553B;--slate:#8A94A6;
+        --mono:ui-monospace,SFMono-Regular,Menlo,monospace;--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;font:16px/1.5 var(--sans);background:var(--night);color:var(--paper)}
+  a{color:inherit}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  nav{display:flex;align-items:center;justify-content:space-between;padding:20px 0}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:20px;letter-spacing:-.3px;text-decoration:none}
+  .brand b{color:var(--lantern);font-weight:700}
+  nav .links a{margin-left:22px;color:var(--slate);text-decoration:none;font-size:15px}
+  nav .links a:hover{color:var(--paper)}
+  .hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:48px;align-items:center;padding:40px 0 56px}
+  .eyebrow{margin:0 0 14px;font-weight:700;letter-spacing:.4px;color:var(--moss);font-size:15px;text-transform:uppercase}
+  h1{font-size:56px;line-height:1.03;letter-spacing:-1.6px;margin:0 0 16px}
+  h1 em{font-style:normal;color:var(--lantern)}
+  .lede{font-size:19px;color:#C9CFDA;margin:0 0 26px;max-width:30em}
+  .install{display:flex;align-items:center;gap:10px;background:#0A111D;border:1px solid #26324A;border-radius:12px;padding:12px 12px 12px 16px;font:14px var(--mono)}
+  .install code{flex:1;min-width:0;white-space:nowrap;overflow-x:auto}
+  .install code::before{content:"$ ";color:var(--slate)}
+  button{font:600 14px var(--sans);border:0;border-radius:9px;padding:9px 14px;cursor:pointer}
+  .primary{background:var(--lantern);color:var(--night)}
+  .ghost{background:transparent;color:var(--paper);border:1px solid #33405C}
+  .small{color:var(--slate);font-size:14px;margin-top:10px}
+  .term{background:#0A111D;border:1px solid #26324A;border-radius:14px;overflow:hidden;box-shadow:0 30px 80px -30px #000}
+  .term .bar{display:flex;gap:6px;padding:12px 14px;border-bottom:1px solid #1D2840}
+  .term .bar i{width:11px;height:11px;border-radius:50%;background:#2A3550}
+  .term pre{margin:0;padding:18px 18px 22px;font:13.5px/1.65 var(--mono);color:#C9CFDA;white-space:pre-wrap}
+  .ok{color:var(--moss)} .k{color:var(--paper);font-weight:700} .key{color:#7FB8E6} .dim{color:var(--slate)}
+  section{padding:56px 0;border-top:1px solid #1B2640}
+  h2{font-size:34px;letter-spacing:-.8px;margin:0 0 8px}
+  .sub{color:var(--slate);margin:0 0 30px;font-size:17px}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .card{background:var(--night2);border:1px solid #223050;border-radius:14px;padding:22px}
+  .card h3{margin:10px 0 6px;font-size:19px}
+  .card p{margin:0;color:#B8C0CE;font-size:15px}
+  .dot{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:#1D2A47;font-size:18px}
+  .chatgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+  .chat{background:var(--paper);color:var(--night);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:10px}
+  .msg{max-width:88%;padding:10px 14px;border-radius:14px;font-size:15px}
+  .me{align-self:flex-end;background:var(--night);color:var(--paper);border-bottom-right-radius:4px}
+  .ai{align-self:flex-start;background:#E7E2D4;border-bottom-left-radius:4px}
+  .ai .who{display:block;font-size:12px;color:#6B7385;margin-bottom:2px}
+  .decide{align-self:flex-start;background:#fff;border:1px solid #DDD6C4;border-radius:14px;padding:12px 14px;max-width:92%}
+  .decide p{margin:0 0 10px;font-weight:600}
+  .decide .row{display:flex;gap:8px}
+  .decide .ghost{color:var(--night);border-color:#CFC7B2}
+  .list{list-style:none;padding:0;margin:0;display:grid;gap:14px}
+  .list li{display:flex;gap:12px}
+  .list b{display:block}
+  .list span{color:#B8C0CE;font-size:15px}
+  .tick{flex:none;width:22px;height:22px;border-radius:50%;background:var(--moss);color:var(--night);display:grid;place-items:center;font-size:13px;font-weight:800;margin-top:2px}
+  .ais{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .ais span{font-size:13px;padding:5px 10px;border-radius:99px;border:1px solid #2B3858;color:#C9CFDA}
+  .split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+  .code{background:#0A111D;border:1px solid #26324A;border-radius:12px;padding:16px;font:13px/1.6 var(--mono);color:#C9CFDA;white-space:pre;overflow:auto;margin:0}
+  .promises{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .promise{border:1px solid #223050;border-radius:12px;padding:14px;font-size:14px;color:#C9CFDA}
+  .promise b{display:block;color:var(--paper);margin-bottom:4px;font-size:15px}
+  footer{padding:36px 0 50px;color:var(--slate);font-size:14px;display:flex;justify-content:space-between;border-top:1px solid #1B2640}
+  @media (max-width:860px){.hero,.chatgrid,.split{grid-template-columns:minmax(0,1fr)}nav .links a:not(:last-child){display:none}.cards{grid-template-columns:1fr}.promises{grid-template-columns:1fr 1fr}h1{font-size:42px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#"><svg width="30" height="30" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#16213A"/><circle cx="30" cy="34" r="16" fill="none" stroke="#F6F3EA" stroke-width="4" stroke-dasharray="80 21" stroke-linecap="round" transform="rotate(-62 30 34)"/><g stroke="#F6F3EA" stroke-width="4" stroke-linecap="round"><line x1="30" y1="22" x2="30" y2="27"/><line x1="19.6" y1="40" x2="23.9" y2="37.5"/><line x1="40.4" y1="40" x2="36.1" y2="37.5"/></g><circle cx="44" cy="20" r="7" fill="#F5A524"/><circle cx="44" cy="20" r="2.6" fill="#16213A"/></svg><span>Rar<b>Keeper</b></span></a>
+    <div class="links"><a href="#how">How it works</a><a href="#ai">For AIs</a><a href="https://github.com/kody-w/rar-keeper">GitHub</a></div>
+  </nav>
+
+  <div class="hero">
+    <div>
+      <p class="eyebrow">Your AI lives on.</p>
+      <h1>Everything in<br>its <em>place</em>.</h1>
+      <p class="lede">Install once. RarKeeper files every agent into your RAR, keeps your Brainstem running, and lets the AI you already use do the rest.</p>
+      <div class="install"><code id="cmd">curl -fsSL https://kody-w.github.io/rar-keeper/install.sh | sh</code><button class="primary" onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent);this.textContent='Copied'">Copy</button></div>
+      <p class="small">Built on <b>Brainstem</b> and the <b>RAPP</b> agent standard. Mac, Linux and Windows. MIT. No account, no telemetry.</p>
+    </div>
+    <div class="term">
+      <div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="dim">$ curl -fsSL …/install.sh | sh</span>
+<span class="ok">✓</span> Brainstem installed and running
+<span class="ok">✓</span> Your RAR is ready
+<span class="ok">✓</span> 4 agents filed
+<span class="ok">✓</span> Connected Claude Code, Copilot, Cursor
+
+<span class="k">All set.</span> Just ask your AI. I'll keep it that way.
+
+<span class="dim">— two days later —</span>
+<span class="ok">✓</span> Filed weather_agent.py  <span class="dim">(undo)</span>
+<span class="ok">✓</span> Brainstem stopped, so I restarted it. Healthy.</pre>
+    </div>
+  </div>
+</div>
+
+<section id="how"><div class="wrap">
+  <h2>You never organize anything by hand.</h2>
+  <p class="sub">It runs quietly in the background and only asks you about real choices.</p>
+  <div class="cards">
+    <div class="card"><div class="dot">🗂️</div><h3>Files every agent</h3><p>New agent? It's in your RAR within a minute, with a receipt and an undo. Nothing is ever left loose on your computer.</p></div>
+    <div class="card"><div class="dot">🧠</div><h3>Runs your Brainstem</h3><p>Installs it, keeps it running, updates it safely with automatic rollback, and backs it up. You never maintain it.</p></div>
+    <div class="card"><div class="dot">🤝</div><h3>Your AI does the rest</h3><p>Plugs into Claude, Copilot, Codex, Gemini, Cursor and more. Ask in plain words, and your AI handles it.</p></div>
+  </div>
+</div></section>
+
+<section id="ask"><div class="wrap chatgrid">
+  <div>
+    <h2>Just ask your AI.</h2>
+    <p class="sub">RarKeeper has no app to open. Your AI is the interface.</p>
+    <ul class="list">
+      <li><div class="tick">✓</div><div><b>Plain words in</b><span>"Organize my agents." "What do I have?" "Share this with the team."</span></div></li>
+      <li><div class="tick">✓</div><div><b>One sentence and buttons out</b><span>When a real choice is needed, your AI asks once and RarKeeper does the rest.</span></div></li>
+      <li><div class="tick">✓</div><div><b>Your things change without asking; other people's never do</b><span>Anything outside your own RAR goes through a draft PR, after you say yes.</span></div></li>
+    </ul>
+    <div class="ais"><span>Claude Code</span><span>Claude Desktop</span><span>GitHub Copilot</span><span>VS Code</span><span>Codex</span><span>Gemini CLI</span><span>Cursor</span><span>Windsurf</span><span>Brainstem</span><span>any MCP client</span></div>
+  </div>
+  <div class="chat">
+    <div class="msg me">share my weather agent with the team</div>
+    <div class="msg ai"><span class="who">Claude · via RarKeeper</span>Your weather agent is filed in your RAR. Sharing puts a copy in the team RAR for review.</div>
+    <div class="decide"><p>Share weather_agent with the team RAR?</p><div class="row"><button class="primary">Share</button><button class="ghost">Keep it private</button></div></div>
+    <div class="msg ai"><span class="who">Claude · via RarKeeper</span>Done. I opened a draft for the team to review. Your copy stays exactly as it was.</div>
+  </div>
+</div></section>
+
+<section id="ai"><div class="wrap split">
+  <div>
+    <h2>Built for AIs first.</h2>
+    <p class="sub">One headless binary. Every command speaks JSON, and the whole thing is an MCP server.</p>
+    <ul class="list">
+      <li><div class="tick">✓</div><div><b>Connects itself</b><span><code>rar-keeper connect --all</code> registers with every AI on the computer. <code>disconnect</code> restores their settings exactly.</span></div></li>
+      <li><div class="tick">✓</div><div><b>Tools that say when to use them</b><span>"The user made a new agent, so call adopt." The AI never has to guess.</span></div></li>
+      <li><div class="tick">✓</div><div><b>Predictable exits</b><span>0 ok · 1 error · 2 usage · 3 needs a person · 4 loose agents found.</span></div></li>
+    </ul>
+  </div>
+<pre class="code"><span class="dim">$ rar-keeper summary --json</span>
+{
+  <span class="key">"brainstem"</span>: { "status": "healthy", "agents": 12 },
+  <span class="key">"rars"</span>: 3,
+  <span class="key">"agents_kept"</span>: 412,
+  <span class="key">"agents_loose"</span>: 0,
+  <span class="key">"needs_you"</span>: [],
+  <span class="key">"last_filed"</span>: "weather_agent.py",
+  <span class="key">"undo"</span>: "rar-keeper undo --last"
+}</pre>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Safe by default.</h2>
+  <p class="sub">Six promises, enforced in code and checked on every build.</p>
+  <div class="promises">
+    <div class="promise"><b>Your AI lives on</b>Your AI lives in open files you own. Swap apps, models or laptops and keep it.</div>
+    <div class="promise"><b>Never secrets</b>Tokens and .env files are never read, copied or filed.</div>
+    <div class="promise"><b>Always undo</b>Every change has a receipt in <code>log</code> and a way back.</div>
+    <div class="promise"><b>Front doors only</b>The official Brainstem installer, and draft PRs for other people's RARs.</div>
+    <div class="promise"><b>No telemetry</b>Nothing about you leaves your computer.</div>
+    <div class="promise"><b>Leaves cleanly</b><code>uninstall</code> removes exactly what it added.</div>
+  </div>
+</div></section>
+
+<div class="wrap"><footer><span>RarKeeper · built on Brainstem · speaks RAPP · MIT</span><span>Your AI lives on.</span></footer></div>
+</body>
+</html>

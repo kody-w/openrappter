@@ -1,0 +1,11 @@
+{
+  "schema": "rar-config/1.0",
+  "role": "instance",
+  "owner": "{{OWNER}}",
+  "repo": "{{REPO}}",
+  "upstream": "kody-w/RAR",
+  "federation": {
+    "accept_submissions": false,
+    "allow_upstream_sync": false
+  }
+}

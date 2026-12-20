@@ -1,0 +1,1668 @@
+{
+  "cli": {
+    "commands": [
+      {
+        "args": [
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "summary",
+        "says": "What's in each of your RARs and what changed.",
+        "when_to_use": "The user asks what agents they have, or how their RARs look. Start here.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "folders to scan, comma separated; default: home",
+            "name": "roots",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "exit 4 when anything is unfiled",
+            "name": "strict",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "name": "orphans",
+        "says": "Every Brainstem and agent on this computer, and which aren't filed in a RAR yet.",
+        "when_to_use": "The user asks whether everything is filed, or before cleaning up. Reports agents in no RAR (orphans), by sha256.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "one agent file to file",
+            "name": "path",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "file every unfiled agent",
+            "name": "all",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "description": "commit locally only",
+            "name": "no-pr",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "name": "adopt",
+        "says": "File agents into your RAR (copied as they are; undo any time).",
+        "when_to_use": "The user made or found a new agent, or asks to file/organize/save agents. Files into the user's own RAR at once; a RAR they don't own gets a draft PR only after they say yes.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "the change id from `log`",
+            "name": "id",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "undo the most recent change",
+            "name": "last",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "name": "undo",
+        "says": "Put back the last thing RarKeeper did, or a given one.",
+        "when_to_use": "The user wants to reverse a filing or a change. Every change has an id in `log`.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "how many recent entries; default 20",
+            "name": "limit",
+            "required": false,
+            "type": "number"
+          }
+        ],
+        "name": "log",
+        "says": "Everything RarKeeper filed or changed, and why.",
+        "when_to_use": "The user asks what RarKeeper did, or you need an id to undo.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "words to find an agent by name, tag or description",
+            "name": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "list",
+        "says": "Find agents in your RARs.",
+        "when_to_use": "The user is looking for an agent by topic or name.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "words to find an agent by name, tag or description",
+            "name": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "search",
+        "says": "Same as list.",
+        "when_to_use": "Alias of list.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "the agent's name or words that pick exactly one",
+            "name": "query",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "show",
+        "says": "One agent in full: where it lives and whether it's installed here.",
+        "when_to_use": "The user asks about one specific agent.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "changes",
+        "says": "New, changed and removed agents in the RARs you follow since you last looked.",
+        "when_to_use": "The user asks what's new. Marks everything shown as seen.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "installed",
+        "says": "Which RAR agents your Brainstems have, and whether they're current.",
+        "when_to_use": "The user asks what is installed or whether copies are up to date (drift).",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "rars",
+        "says": "The RARs RarKeeper keeps track of.",
+        "when_to_use": "The user asks which registries exist or are tracked.",
+        "writes": false
+      },
+      {
+        "args": [],
+        "name": "discover",
+        "says": "Look for more RARs on this computer, on GitHub and through their upstreams.",
+        "when_to_use": "The user mentions a registry RarKeeper doesn't know, or asks to find RARs.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "which RAR",
+            "name": "rar",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "follow",
+        "says": "Show a RAR's changes in your daily note.",
+        "when_to_use": "The user wants updates from a RAR.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "which RAR",
+            "name": "rar",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "mute",
+        "says": "Hide a RAR from lists and the daily note.",
+        "when_to_use": "The user doesn't care about a RAR.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "which RAR",
+            "name": "rar",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "unmute",
+        "says": "Show a muted RAR again.",
+        "when_to_use": "The user wants a muted RAR back.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "words to find an agent by name, tag or description",
+            "name": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "dedupe",
+        "says": "Agents kept in more than one RAR, and which copy to keep.",
+        "when_to_use": "The user asks about duplicates. Read-only.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "federation",
+        "says": "How each RAR relates to its upstream.",
+        "when_to_use": "The user asks about upstream/instance RARs (federation).",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "words to find an agent by name, tag or description",
+            "name": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "limit to one RAR, e.g. owner/repo",
+            "name": "rar",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "progress",
+        "says": "How far each self-tracking agent in a trusted RAR has got.",
+        "when_to_use": "The user asks about progress of agents that track their own stages. Runs code only for trusted RARs.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "status | ensure | install | start | stop | restart | update | rollback | backup | ask",
+            "name": "action",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "for ask",
+            "name": "question",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "brainstem",
+        "says": "Your Brainstem: status, ensure, install, start, stop, restart, update, rollback, backup, ask.",
+        "when_to_use": "The user asks about their Brainstem, it seems down, or they want it updated or backed up. `brainstem ask` puts a question to it.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "the question in plain words",
+            "name": "question",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "ask",
+        "says": "Ask your Brainstem a question, with RarKeeper's facts attached.",
+        "when_to_use": "The user asks a question about their agents or RARs that needs reasoning, not a list.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "what the user said",
+            "name": "request",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "do",
+        "says": "Say what you want in plain words; RarKeeper plans it and does it.",
+        "when_to_use": "The user's request doesn't map to one command. Shows the plan first for anything outside the user's own RAR.",
+        "writes": true
+      },
+      {
+        "args": [],
+        "name": "morning",
+        "says": "The daily sweep: look for RARs, changes and unfiled agents, then a short note.",
+        "when_to_use": "The user asks to clean up or catch up.",
+        "writes": true
+      },
+      {
+        "args": [],
+        "name": "digest",
+        "says": "Post the short daily note now.",
+        "when_to_use": "The user wants today's note.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "one pass, then exit",
+            "name": "once",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "name": "serve",
+        "says": "The background keeper (runs at login).",
+        "when_to_use": "Not for AIs: the service runs it.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "status | start | stop",
+            "name": "action",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "service",
+        "says": "The background keeper: status, start, stop.",
+        "when_to_use": "The user asks whether RarKeeper is running in the background.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "one AI, or --all",
+            "name": "ai",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "every AI found",
+            "name": "all",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "name": "connect",
+        "says": "Add RarKeeper to your AIs (Copilot, Claude, Codex, Gemini, Cursor, Windsurf, Brainstem).",
+        "when_to_use": "The user wants another AI to use RarKeeper. `--dry-run` shows the exact config changes.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "one AI, or --all",
+            "name": "ai",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "every AI connected",
+            "name": "all",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "name": "disconnect",
+        "says": "Take RarKeeper out of your AIs' settings, exactly as they were.",
+        "when_to_use": "The user wants RarKeeper removed from an AI.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "owner/repo or a folder",
+            "name": "home-rar",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "skip the background keeper",
+            "name": "no-service",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "description": "skip the Brainstem",
+            "name": "no-brainstem",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "name": "init",
+        "says": "Set everything up: Brainstem, your RAR, the keeper and your AIs.",
+        "when_to_use": "First run on a computer. Safe to run again.",
+        "writes": true
+      },
+      {
+        "args": [],
+        "name": "doctor",
+        "says": "Check everything is all set, with the north-star measures.",
+        "when_to_use": "Something seems wrong, or the user asks if all is well.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "the folder or repo name",
+            "name": "name",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "the publisher name",
+            "name": "owner",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "new-rar",
+        "says": "Make a new RAR with RarKeeper built in.",
+        "when_to_use": "The user wants a new registry.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "private repo (default)",
+            "name": "private",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "name": "publish",
+        "says": "Put your local RAR on GitHub (private by default).",
+        "when_to_use": "The user wants their RAR on GitHub.",
+        "writes": true
+      },
+      {
+        "args": [],
+        "name": "update-self",
+        "says": "Update RarKeeper itself (checked before it swaps).",
+        "when_to_use": "The user asks to update RarKeeper.",
+        "writes": true
+      },
+      {
+        "args": [],
+        "name": "uninstall",
+        "says": "Remove RarKeeper and only the files it made. Your Brainstem and RARs stay.",
+        "when_to_use": "The user wants RarKeeper gone.",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "export | restore",
+            "name": "action",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "for restore: a bundle file, a RAR folder or owner/repo",
+            "name": "from",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "description": "for export: where to write the bundle",
+            "name": "to",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "name": "carry",
+        "says": "Take your AI with you: your whole RAR plus your soul, memory and agents in one bundle (no secrets), restored anywhere.",
+        "when_to_use": "The user is moving computers, removing a tool, or wants to be sure nothing is lost. `carry export` makes the bundle; `carry restore <bundle|RAR>` brings it back and checks it answers.",
+        "writes": true
+      },
+      {
+        "args": [],
+        "name": "deck-list",
+        "says": "Your cards and decks.",
+        "when_to_use": "The user asks what cards or decks their AI has, or which deck is in use.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "the deck's name, e.g. Genesis",
+            "name": "deck",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "deck-use",
+        "says": "Load a deck: its agents go into your Brainstem (undo any time).",
+        "when_to_use": "The user wants to switch what their AI can do to a named deck (a loadout of cards).",
+        "writes": true
+      },
+      {
+        "args": [
+          {
+            "description": "the seven words, or the seed number",
+            "name": "words",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "summon",
+        "says": "Bring in a card by its seed or seven words: checked, filed in your RAR, loaded.",
+        "when_to_use": "The user says a card's seven words, scans its seed, or asks to summon a card.",
+        "writes": true
+      },
+      {
+        "args": [],
+        "name": "needs",
+        "says": "Anything that needs you (a real choice or a sign-in).",
+        "when_to_use": "Check this at the start of a chat or whenever RarKeeper exits 3; ask the user the one sentence with its buttons, then call decide with their pick.",
+        "writes": false
+      },
+      {
+        "args": [
+          {
+            "description": "the decision id",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "the button label they picked",
+            "name": "choice",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "name": "decide",
+        "says": "Pass on your answer to a question RarKeeper asked.",
+        "when_to_use": "The user picked a button for one of the open decisions.",
+        "writes": true
+      },
+      {
+        "args": [],
+        "name": "help",
+        "says": "This list.",
+        "when_to_use": "You need the command list or schemas.",
+        "writes": false
+      }
+    ],
+    "data": {
+      "adopt": [
+        "filed",
+        "held"
+      ],
+      "ask": [
+        "question",
+        "answer",
+        "brainstem"
+      ],
+      "brainstem status": [
+        "installed",
+        "healthy",
+        "signed_in",
+        "url",
+        "dir",
+        "agents_dir",
+        "keeper",
+        "wrapper_registered",
+        "installer"
+      ],
+      "connect": [
+        "dry_run",
+        "plan"
+      ],
+      "disconnect": [
+        "dry_run",
+        "plan"
+      ],
+      "doctor": [
+        "ok",
+        "version",
+        "checks",
+        "measures",
+        "brainstem",
+        "service",
+        "connected",
+        "files_written"
+      ],
+      "installed": [
+        "installed"
+      ],
+      "log": [
+        "entries"
+      ],
+      "needs": [
+        "open"
+      ],
+      "orphans": [
+        "schema",
+        "at",
+        "roots",
+        "brainstems",
+        "brainstem_list",
+        "agents",
+        "orphan_count",
+        "orphans",
+        "where",
+        "new",
+        "noise_rules"
+      ],
+      "rars": [
+        "rars",
+        "muted"
+      ],
+      "summary": [
+        "rars",
+        "muted"
+      ],
+      "undo": [
+        "id",
+        "undone"
+      ],
+      "version": [
+        "version",
+        "built_on"
+      ]
+    },
+    "env": {
+      "RAR_KEEPER_NO_BRAINSTEM": "same as --no-brainstem",
+      "RAR_KEEPER_OFFLINE": "no network calls",
+      "RAR_KEEPER_STATE": "state folder (default ~/.rar-keeper)"
+    },
+    "envelope": {
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object"
+        },
+        "exit": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "type": "integer"
+        },
+        "ok": {
+          "description": "true for exit 0 and 4",
+          "type": "boolean"
+        },
+        "schema": {
+          "const": "rar-keeper/1"
+        }
+      },
+      "required": [
+        "schema",
+        "command",
+        "ok",
+        "exit",
+        "data"
+      ],
+      "type": "object"
+    },
+    "exit_codes": {
+      "0": "ok",
+      "1": "error (something failed; nothing half-done is left behind)",
+      "2": "bad usage (unknown arguments or a missing required one)",
+      "3": "needs a person (a sign-in, a real choice, or the Brainstem); see `needs`",
+      "4": "unfiled agents found (only with --strict)"
+    },
+    "global_flags": {
+      "--dry-run": "change nothing; show what would change",
+      "--json": "print the envelope instead of plain words",
+      "--no-brainstem": "skip ensuring the Brainstem (also RAR_KEEPER_NO_BRAINSTEM=1)",
+      "--yes": "go ahead with a shown plan"
+    },
+    "invocation": "rar-keeper <command> [words] [--option value] [--flag] [--json]",
+    "needs_item": {
+      "buttons": {
+        "note": "recommended answer first; answer with `decide <id> <label>`",
+        "required": [
+          "label",
+          "then"
+        ]
+      },
+      "required": [
+        "id",
+        "key",
+        "asked",
+        "sentence",
+        "buttons"
+      ]
+    },
+    "unknown_command": "prints help, exit 0"
+  },
+  "contract": "rar-keeper",
+  "layer": "L1",
+  "mcp": {
+    "command": "rar-keeper mcp",
+    "methods": [
+      "initialize",
+      "ping",
+      "tools/list",
+      "tools/call"
+    ],
+    "tool_result": "content[0].text is the plain-words answer; structuredContent is the envelope; isError when exit is 1 or 2",
+    "tools": [
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "What's in each of your RARs and what changed. When to use: The user asks what agents they have, or how their RARs look. Start here.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "summary"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Every Brainstem and agent on this computer, and which aren't filed in a RAR yet. When to use: The user asks whether everything is filed, or before cleaning up. Reports agents in no RAR (orphans), by sha256.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "roots": {
+              "description": "folders to scan, comma separated; default: home",
+              "type": "string"
+            },
+            "strict": {
+              "description": "exit 4 when anything is unfiled",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "orphans"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "File agents into your RAR (copied as they are; undo any time). When to use: The user made or found a new agent, or asks to file/organize/save agents. Files into the user's own RAR at once; a RAR they don't own gets a draft PR only after they say yes.",
+        "inputSchema": {
+          "properties": {
+            "all": {
+              "description": "file every unfiled agent",
+              "type": "boolean"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "no-pr": {
+              "description": "commit locally only",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "one agent file to file",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "adopt"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Put back the last thing RarKeeper did, or a given one. When to use: The user wants to reverse a filing or a change. Every change has an id in `log`.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "the change id from `log`",
+              "type": "string"
+            },
+            "last": {
+              "description": "undo the most recent change",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "undo"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Everything RarKeeper filed or changed, and why. When to use: The user asks what RarKeeper did, or you need an id to undo.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "limit": {
+              "description": "how many recent entries; default 20",
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "log"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Find agents in your RARs. When to use: The user is looking for an agent by topic or name.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "query": {
+              "description": "words to find an agent by name, tag or description",
+              "type": "string"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "list"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Same as list. When to use: Alias of list.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "query": {
+              "description": "words to find an agent by name, tag or description",
+              "type": "string"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "search"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "One agent in full: where it lives and whether it's installed here. When to use: The user asks about one specific agent.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "query": {
+              "description": "the agent's name or words that pick exactly one",
+              "type": "string"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "show"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "New, changed and removed agents in the RARs you follow since you last looked. When to use: The user asks what's new. Marks everything shown as seen.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "changes"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Which RAR agents your Brainstems have, and whether they're current. When to use: The user asks what is installed or whether copies are up to date (drift).",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "installed"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "The RARs RarKeeper keeps track of. When to use: The user asks which registries exist or are tracked.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "rars"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Look for more RARs on this computer, on GitHub and through their upstreams. When to use: The user mentions a registry RarKeeper doesn't know, or asks to find RARs.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "discover"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Show a RAR's changes in your daily note. When to use: The user wants updates from a RAR.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "rar": {
+              "description": "which RAR",
+              "type": "string"
+            }
+          },
+          "required": [
+            "rar"
+          ],
+          "type": "object"
+        },
+        "name": "follow"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Hide a RAR from lists and the daily note. When to use: The user doesn't care about a RAR.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "rar": {
+              "description": "which RAR",
+              "type": "string"
+            }
+          },
+          "required": [
+            "rar"
+          ],
+          "type": "object"
+        },
+        "name": "mute"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Show a muted RAR again. When to use: The user wants a muted RAR back.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "rar": {
+              "description": "which RAR",
+              "type": "string"
+            }
+          },
+          "required": [
+            "rar"
+          ],
+          "type": "object"
+        },
+        "name": "unmute"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Agents kept in more than one RAR, and which copy to keep. When to use: The user asks about duplicates. Read-only.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "query": {
+              "description": "words to find an agent by name, tag or description",
+              "type": "string"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "dedupe"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "How each RAR relates to its upstream. When to use: The user asks about upstream/instance RARs (federation).",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "federation"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "How far each self-tracking agent in a trusted RAR has got. When to use: The user asks about progress of agents that track their own stages. Runs code only for trusted RARs.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "query": {
+              "description": "words to find an agent by name, tag or description",
+              "type": "string"
+            },
+            "rar": {
+              "description": "limit to one RAR, e.g. owner/repo",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "progress"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Your Brainstem: status, ensure, install, start, stop, restart, update, rollback, backup, ask. When to use: The user asks about their Brainstem, it seems down, or they want it updated or backed up. `brainstem ask` puts a question to it.",
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "description": "status | ensure | install | start | stop | restart | update | rollback | backup | ask",
+              "type": "string"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "question": {
+              "description": "for ask",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "brainstem"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Ask your Brainstem a question, with RarKeeper's facts attached. When to use: The user asks a question about their agents or RARs that needs reasoning, not a list.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "question": {
+              "description": "the question in plain words",
+              "type": "string"
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "type": "object"
+        },
+        "name": "ask"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Say what you want in plain words; RarKeeper plans it and does it. When to use: The user's request doesn't map to one command. Shows the plan first for anything outside the user's own RAR.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "request": {
+              "description": "what the user said",
+              "type": "string"
+            }
+          },
+          "required": [
+            "request"
+          ],
+          "type": "object"
+        },
+        "name": "do"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "The daily sweep: look for RARs, changes and unfiled agents, then a short note. When to use: The user asks to clean up or catch up.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "morning"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Post the short daily note now. When to use: The user wants today's note.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "digest"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "The background keeper: status, start, stop. When to use: The user asks whether RarKeeper is running in the background.",
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "description": "status | start | stop",
+              "type": "string"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "service"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Add RarKeeper to your AIs (Copilot, Claude, Codex, Gemini, Cursor, Windsurf, Brainstem). When to use: The user wants another AI to use RarKeeper. `--dry-run` shows the exact config changes.",
+        "inputSchema": {
+          "properties": {
+            "ai": {
+              "description": "one AI, or --all",
+              "type": "string"
+            },
+            "all": {
+              "description": "every AI found",
+              "type": "boolean"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "connect"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Take RarKeeper out of your AIs' settings, exactly as they were. When to use: The user wants RarKeeper removed from an AI.",
+        "inputSchema": {
+          "properties": {
+            "ai": {
+              "description": "one AI, or --all",
+              "type": "string"
+            },
+            "all": {
+              "description": "every AI connected",
+              "type": "boolean"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "disconnect"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Set everything up: Brainstem, your RAR, the keeper and your AIs. When to use: First run on a computer. Safe to run again.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "home-rar": {
+              "description": "owner/repo or a folder",
+              "type": "string"
+            },
+            "no-brainstem": {
+              "description": "skip the Brainstem",
+              "type": "boolean"
+            },
+            "no-service": {
+              "description": "skip the background keeper",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "init"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Check everything is all set, with the north-star measures. When to use: Something seems wrong, or the user asks if all is well.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "doctor"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Make a new RAR with RarKeeper built in. When to use: The user wants a new registry.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "the folder or repo name",
+              "type": "string"
+            },
+            "owner": {
+              "description": "the publisher name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "new_rar"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Put your local RAR on GitHub (private by default). When to use: The user wants their RAR on GitHub.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "private": {
+              "description": "private repo (default)",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "publish"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Update RarKeeper itself (checked before it swaps). When to use: The user asks to update RarKeeper.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "update_self"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Take your AI with you: your whole RAR plus your soul, memory and agents in one bundle (no secrets), restored anywhere. When to use: The user is moving computers, removing a tool, or wants to be sure nothing is lost. `carry export` makes the bundle; `carry restore <bundle|RAR>` brings it back and checks it answers.",
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "description": "export | restore",
+              "type": "string"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "from": {
+              "description": "for restore: a bundle file, a RAR folder or owner/repo",
+              "type": "string"
+            },
+            "to": {
+              "description": "for export: where to write the bundle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "carry"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Your cards and decks. When to use: The user asks what cards or decks their AI has, or which deck is in use.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "deck_list"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Load a deck: its agents go into your Brainstem (undo any time). When to use: The user wants to switch what their AI can do to a named deck (a loadout of cards).",
+        "inputSchema": {
+          "properties": {
+            "deck": {
+              "description": "the deck's name, e.g. Genesis",
+              "type": "string"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "deck"
+          ],
+          "type": "object"
+        },
+        "name": "deck_use"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Bring in a card by its seed or seven words: checked, filed in your RAR, loaded. When to use: The user says a card's seven words, scans its seed, or asks to summon a card.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "words": {
+              "description": "the seven words, or the seed number",
+              "type": "string"
+            }
+          },
+          "required": [
+            "words"
+          ],
+          "type": "object"
+        },
+        "name": "summon"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Anything that needs you (a real choice or a sign-in). When to use: Check this at the start of a chat or whenever RarKeeper exits 3; ask the user the one sentence with its buttons, then call decide with their pick.",
+        "inputSchema": {
+          "properties": {
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "needs"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Pass on your answer to a question RarKeeper asked. When to use: The user picked a button for one of the open decisions.",
+        "inputSchema": {
+          "properties": {
+            "choice": {
+              "description": "the button label they picked",
+              "type": "string"
+            },
+            "dry_run": {
+              "description": "show what would change without changing anything",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "the decision id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "choice"
+          ],
+          "type": "object"
+        },
+        "name": "decide"
+      }
+    ],
+    "transport": "stdio, JSON-RPC 2.0, one message per line"
+  },
+  "requires": [
+    {
+      "contract": "brainstem-api.v1.md",
+      "layer": "L0",
+      "name": "Brainstem"
+    }
+  ],
+  "version": 1
+}

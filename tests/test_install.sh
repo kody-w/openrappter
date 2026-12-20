@@ -86,6 +86,19 @@ else
   fail "docs/install.sh does not match root install.sh"
 fi
 
+assert_eq "$(cmp -s "$REPO_ROOT/install.ps1" "$REPO_ROOT/docs/install.ps1" && echo same)" same "Windows download matches install.ps1"
+if command -v pwsh >/dev/null; then
+  win_tmp="$(mktemp -d)"
+  if HOME="$win_tmp" USERPROFILE="$win_tmp" pwsh -NoProfile -File "$SCRIPT_DIR/install/windows.ps1" "$win_tmp" >/dev/null; then
+    assert_eq ok ok "Windows defaults to git, removes only old npm shims and respects dry run and overrides"
+  else
+    assert_eq failed ok "Windows installer"
+  fi
+  rm -rf "$win_tmp"
+else
+  echo "  Skipping Windows installer exercise (pwsh not installed)"
+fi
+
 # ── OS Detection ──
 printf "\n\033[1m▸ OS detection\033[0m\n"
 

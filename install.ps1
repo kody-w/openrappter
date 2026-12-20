@@ -17,7 +17,7 @@
       powershell -ExecutionPolicy Bypass -NoProfile -Command "iex (irm 'https://kody-w.github.io/openrappter/install.ps1')"
 
 .PARAMETER Method
-    Install method: "npm" (default) or "git"
+    Install method: "git" (default) or "npm"
 .PARAMETER NoPrompt
     Non-interactive mode for CI/automation
 .PARAMETER NoCopilot
@@ -40,7 +40,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet("npm", "git")]
-    [string]$Method = "npm",
+    [string]$Method = "git",
 
     [string]$InstallDir = "",
 
@@ -62,7 +62,7 @@ function Invoke-Npm {
     $npmExe = Join-Path (Split-Path (Get-Command node).Source) "npm.cmd"
     if (-not (Test-Path $npmExe)) { $npmExe = "npm.cmd" }
     # Merge stderr and filter out ErrorRecords so warnings don't become exceptions
-    $output = & cmd /c $npmExe @Args_ 2>&1
+    $output = & $npmExe @Args_ 2>&1
     foreach ($line in $output) {
         if ($line -is [System.Management.Automation.ErrorRecord]) {
             # Emit as plain string (npm warnings are not fatal)
@@ -89,11 +89,18 @@ $INSTALL_STAGE  = 0
 $INSTALL_TOTAL  = 4
 
 # ── Environment variable overrides ──────────────────────────────────────────
-if ($env:OPENRAPPTER_INSTALL_METHOD) { $Method  = $env:OPENRAPPTER_INSTALL_METHOD }
+if ($env:OPENRAPPTER_INSTALL_METHOD -and -not $PSBoundParameters.ContainsKey("Method")) {
+    $Method = $env:OPENRAPPTER_INSTALL_METHOD
+}
 if ($env:OPENRAPPTER_VERSION)        { $Version = $env:OPENRAPPTER_VERSION }
 if ($env:OPENRAPPTER_HOME)           { $InstallDir = $env:OPENRAPPTER_HOME }
 if ($env:OPENRAPPTER_NO_PROMPT -eq "true") { $NoPrompt = $true }
 if (-not $InstallDir) { $InstallDir = $HOME_DIR }
+# Git cannot clone over an existing npm user's settings.
+if ($Method -eq "git" -and $InstallDir -eq $HOME_DIR -and (Test-Path $HOME_DIR) -and
+    -not (Test-Path (Join-Path $HOME_DIR ".git")) -and (Get-ChildItem $HOME_DIR -Force | Select-Object -First 1)) {
+    $InstallDir = Join-Path $HOME_DIR "source"
+}
 
 # ── Colors ───────────────────────────────────────────────────────────────────
 function Write-Accent   { param([string]$Text) Write-Host $Text -ForegroundColor Green }
@@ -266,10 +273,8 @@ function Install-Git {
 
 function Get-ExistingInstall {
     # Check npm global
-    try {
-        $npmList = Invoke-Npm list -g --depth=0 | Select-String "openrappter"
-        if ($npmList) { return "npm" }
-    } catch {}
+    Invoke-Npm ls -g openrappter | Out-Null
+    if ($LASTEXITCODE -eq 0) { return "npm" }
 
     # Check git clone
     $gitDir = Join-Path $InstallDir ".git"
@@ -333,7 +338,8 @@ function Install-ViaGit {
         if (-not $DryRun) {
             Push-Location $InstallDir
             try {
-                & git pull --ff-only 2>&1 | ForEach-Object { Write-Info $_ }
+                & git pull --ff-only
+                if ($LASTEXITCODE -ne 0) { throw "git pull failed" }
             } finally {
                 Pop-Location
             }
@@ -341,7 +347,8 @@ function Install-ViaGit {
     } else {
         Write-Info "Cloning $REPO_URL to $InstallDir..."
         if (-not $DryRun) {
-            & git clone $REPO_URL $InstallDir 2>&1 | ForEach-Object { Write-Info $_ }
+            & git clone $REPO_URL $InstallDir
+            if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
         }
     }
 
@@ -357,7 +364,9 @@ function Install-ViaGit {
         Push-Location $tsDir
         try {
             Invoke-Npm install | ForEach-Object { Write-Info $_ }
+            if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
             Invoke-Npm run build | ForEach-Object { Write-Info $_ }
+            if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
         } finally {
             Pop-Location
         }
@@ -587,13 +596,13 @@ function Stop-GatewayIfRunning {
     $pidText = Get-Content $GATEWAY_PID -ErrorAction SilentlyContinue
     if (-not $pidText) { return }
 
-    $pid = [int]$pidText
+    $gatewayPid = [int]$pidText
     try {
-        $proc = Get-Process -Id $pid -ErrorAction Stop
+        $proc = Get-Process -Id $gatewayPid -ErrorAction Stop
         if ($proc.ProcessName -match "node") {
-            Write-Info "Stopping existing gateway brainstem (PID $pid)..."
+            Write-Info "Stopping existing gateway brainstem (PID $gatewayPid)..."
             if (-not $DryRun) {
-                Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue
+                Stop-Process -Id $gatewayPid -Force -ErrorAction SilentlyContinue
                 Start-Sleep -Seconds 1
             }
             Write-Success "Gateway stopped"
@@ -657,7 +666,7 @@ function Show-InstallPlan {
     Write-Host "  ============" -ForegroundColor DarkGray
     Write-Kv "Method"    $Method
     Write-Kv "Directory" $InstallDir
-    Write-Kv "Node.js"   "$(node --version 2>$null)"
+    Write-Kv "Node.js"   "$(Get-NodeVersion) (minimum $MIN_NODE)"
     Write-Kv "Platform"  "Windows $([Environment]::OSVersion.Version)"
     Write-Kv "Arch"      $env:PROCESSOR_ARCHITECTURE
     if ($Version)    { Write-Kv "Version" $Version }
@@ -701,11 +710,10 @@ $UPGRADE_MESSAGES = @(
 function Main {
     Show-Banner
 
-    $isUpgrade = $false
-    $existingMethod = Get-ExistingInstall
-    if ($existingMethod -ne "none") {
-        $isUpgrade = $true
-        Write-Info "Existing install detected: $existingMethod"
+    if ($DryRun) {
+        Show-InstallPlan
+        Write-Success "Dry run complete (no changes made)"
+        return
     }
 
     # ── Stage 1: Preparing environment ──
@@ -740,18 +748,9 @@ function Main {
     # ── Stage 2: Choose install method ──
     Write-Stage "Choosing install method"
 
-    # If upgrading, match existing method unless overridden
-    if ($isUpgrade -and -not $env:OPENRAPPTER_INSTALL_METHOD) {
-        $Method = $existingMethod
-        Write-Info "Matching existing install method: $Method"
-    }
-
+    $existingMethod = Get-ExistingInstall
+    $isUpgrade = $existingMethod -ne "none"
     Show-InstallPlan
-
-    if ($DryRun) {
-        Write-Success "Dry run complete (no changes made)"
-        return
-    }
 
     # ── Stage 3: Install openrappter ──
     Write-Stage "Installing openrappter"
@@ -759,6 +758,11 @@ function Main {
     if ($Method -eq "npm") {
         Install-ViaNpm
     } else {
+        if ($existingMethod -eq "npm") {
+            Write-Info "Removing the old global npm openrappter so it cannot hide the new launcher."
+            Invoke-Npm uninstall -g openrappter | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not remove the old npm launcher" }
+        }
         Install-ViaGit
     }
 
@@ -822,7 +826,7 @@ function Main {
     Write-Kv "Check status" "openrappter --status"
     Write-Kv "List agents"  "openrappter --list-agents"
     Write-Kv "Chat"         'openrappter "hello"'
-    Write-Kv "Start gateway" "openrappter gateway"
+    Write-Kv "Start gateway" "openrappter --daemon"
     if ($Method -eq "git") {
         Write-Kv "Install dir" $InstallDir
         Write-Kv "Update"      "cd $InstallDir && git pull && cd typescript && npm run build"

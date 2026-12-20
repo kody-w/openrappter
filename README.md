@@ -34,7 +34,13 @@ irm https://kody-w.github.io/openrappter/install.ps1 | iex
 > If execution policy blocks the command, prefix it with:
 > `Set-ExecutionPolicy Bypass -Scope Process -Force;`
 
-Works on macOS, Linux, WSL & Windows. Installs Node.js (if needed), clones the repo, builds both runtimes, and creates the `openrappter` command. Done.
+The installer sets up Node.js if needed and creates the `openrappter` command.
+On Windows it builds the latest code from GitHub and removes any older global npm copy so Windows starts the right one.
+The npm release may not include LAN. To choose it anyway, use `.\install.ps1 -Method npm` or set `$env:OPENRAPPTER_INSTALL_METHOD = 'npm'` before installing.
+
+To [connect two computers on your home Wi-Fi](docs/lan.md), run `openrappter lan on` on both.
+On Windows, mark your trusted home network **Private**. If asked, say yes to the firewall rule and approve the Windows prompt.
+On a Mac, click **Allow** if asked about incoming connections for node.
 
 Or try the quickstart demo: `git clone https://github.com/kody-w/openrappter.git && cd openrappter && ./quickstart.sh`
 

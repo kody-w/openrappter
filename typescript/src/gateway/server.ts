@@ -7,7 +7,6 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { randomUUID } from 'crypto';
 import { safeCompare } from '../security/safe-compare.js';
-import { config as lanConfig } from '../lan/peers.js';
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import fs from 'fs';
 import path from 'path';
@@ -305,11 +304,8 @@ export class GatewayServer {
 
     this.stopNeedsWatcher = await watchNeeds(() => this.broadcast('needs.changed', {}));
     try {
-      const { lan } = lanConfig(this.dataDir);
-      if (lan.enabled) {
-        const { startLan } = await import('../lan/server.js');
-        this.stopLan = (await startLan(this.dataDir, lan))?.stop;
-      }
+      const { watchLan } = await import('../lan/server.js');
+      this.stopLan = await watchLan(this.dataDir);
     } catch (error) {
       console.error('LAN disabled: check config, identity and port.', (error as NodeJS.ErrnoException).code);
     }

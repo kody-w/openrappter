@@ -6,8 +6,9 @@ advertisement, and a name alone doesn't prove who owns a machine.
 
 ## Pair once
 
-1. On both machines, run `openrappter lan on` and restart the gateway
-   (`openrappter --daemon`). `openrappter lan status` shows the saved setting,
+1. On both machines, run `openrappter lan on`. A running gateway picks it up
+   within a few seconds. If it isn't running, start it with
+   `openrappter --daemon`. `openrappter lan status` shows the saved setting,
    name and port, not whether the gateway is running.
 2. On the first machine, run `openrappter pair`. Leave the terminal open.
    It shows the machine's name and a six-digit code.
@@ -20,6 +21,18 @@ The code works once. Closing the waiting command, five wrong guesses, or five
 minutes ends the invitation. Run `openrappter pair` again for a new one.
 `openrappter peers` shows nearby machines and checks whether paired ones
 answer. If names collide, use the peer ID shown there.
+
+## Let the other computer connect
+
+**Windows:** Use a trusted home network marked **Private** in Windows Settings.
+If a firewall rule is missing, `openrappter lan on` shows the command before
+asking permission. Say yes and approve the Windows administrator prompt, or run
+`openrappter lan on --firewall` to request the same change later. It allows
+incoming TCP connections only to this copy of `node.exe` on the LAN port, only
+on Private networks. If you change ports, run `openrappter lan on` again.
+
+**Mac:** Click **Allow** when macOS asks whether node can accept incoming
+connections. Allow local network access too.
 
 ## Send a task
 
@@ -44,7 +57,8 @@ and a paired task. Requests are rate-limited by source address.
 
 `openrappter unpair Studio` immediately removes Studio's access here. Run
 unpair on the other machine too to clear its saved entry. `openrappter lan off`
-stops listening and advertising **after a gateway restart**. It keeps pairings.
+stops listening and advertising within a few seconds. It keeps pairings and
+doesn't remove Windows firewall rules.
 
 ## Ports and files
 
@@ -55,7 +69,7 @@ UDP 5353 for `_openrappter._tcp`; its TXT fields are name, ID and version.
 Allow local network access on both Macs. Guest Wi-Fi may block peer traffic.
 
 To change the name or port, edit `lan.name` or `lan.port` in
-`~/.openrappter/config.json` and restart. For example:
+`~/.openrappter/config.json`. Changes apply without a restart. For example:
 
 ```json
 { "lan": { "enabled": true, "name": "Studio", "port": 18791 } }

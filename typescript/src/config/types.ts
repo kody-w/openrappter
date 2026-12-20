@@ -66,6 +66,8 @@ export interface OpenRappterConfig {
 export interface ConfigWatcherOptions {
   path: string;
   debounceMs?: number;
+  /** For files with their own parser instead of the gateway config schema. */
+  onChange?: () => void;
   onReload?: (config: OpenRappterConfig) => void;
   onError?: (error: Error) => void;
 }

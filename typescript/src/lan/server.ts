@@ -15,7 +15,8 @@ import { RateLimiter } from '../security/rate-limiter.js';
 import { VERSION } from '../version.js';
 import { freshToken } from './client.js';
 import { bonjour, type Discovery } from './discovery.js';
-import { localPeer, offer, peerId, peers, redactTokens, remember, type Settings } from './peers.js';
+import { ConfigWatcher } from '../config/watcher.js';
+import { config, localPeer, offer, peerId, peers, redactTokens, remember, type Settings } from './peers.js';
 
 // Windows has no Unix sockets: a named pipe per OpenRappter home. Pipes can be opened by other local users, so the
 // CLI must also send the key in pairKeyPath (a file only this user can read) before a code is shown, on every OS.
@@ -27,6 +28,32 @@ export const readPairKey = (home: string) => readFileSync(pairKeyPath(home), 'ut
 const pairing = offer.extend({ code: z.string() });
 const request = z.object({ method: z.string(), params: z.unknown() });
 const job = z.object({ task: z.string().min(1).max(16_384) });
+
+export async function watchLan(home: string, discovery = bonjour, host = '0.0.0.0') {
+  let listener: Awaited<ReturnType<typeof startLan>>;
+  let pending = Promise.resolve();
+  function reload() {
+    // Serialize changes so an in-flight start cannot outlive an off or shutdown.
+    pending = pending.then(async () => {
+      const { lan } = config(home);
+      if (lan.enabled && listener?.local.port === lan.port && listener.local.name === lan.name) return;
+      await listener?.stop();
+      listener = undefined;
+      if (lan.enabled) listener = await startLan(home, lan, runTask, discovery, host);
+    }).catch(error => {
+      console.error('Cannot apply LAN settings. Check config.json, identity and port.', error.code ?? error.name);
+    });
+    return pending;
+  }
+  const watcher = new ConfigWatcher({ path: join(home, 'config.json'), debounceMs: 200, onChange: reload });
+  await watcher.start();
+  await reload();
+  return async () => {
+    watcher.stop();
+    await pending;
+    await listener?.stop();
+  };
+}
 
 async function runTask(task: string) {
   const { AgentRegistry } = await import('../agents/AgentRegistry.js');

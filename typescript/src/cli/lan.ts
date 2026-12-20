@@ -5,6 +5,7 @@ import { call, pair, task } from '../lan/client.js';
 import { bonjour, type Discovery, type Found } from '../lan/discovery.js';
 import { config, defaultPort, homeDir, localPeer, peers, updatePeer, type Peer } from '../lan/peers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
+import { offerFirewall } from '../lan/firewall.js';
 
 function named<T extends { name: string; id: string }>(list: T[], name: string) {
   const matches = list.filter(p => p.name.toLowerCase() === name.toLowerCase() || p.id === name);
@@ -20,7 +21,7 @@ function paired(name: string) {
 
 function enabled() {
   const { lan } = config();
-  if (!lan.enabled) throw new Error('Run openrappter lan on and restart the gateway first.');
+  if (!lan.enabled) throw new Error('Run openrappter lan on first.');
   return lan;
 }
 
@@ -60,7 +61,7 @@ async function join(name?: string, code?: string) {
   const lan = enabled();
   if (!name) {
     let key: string;
-    try { key = readPairKey(homeDir()); } catch { throw new Error('Cannot reach the local LAN listener. Restart the gateway.'); }
+    try { key = readPairKey(homeDir()); } catch { throw new Error('Check that the gateway is running and try again in a few seconds.'); }
     const socket = createConnection(socketPath(homeDir()));
     socket.write(`${key}\n`);
     let output = '';
@@ -70,7 +71,7 @@ async function join(name?: string, code?: string) {
         output += chunk;
       }
     } catch {
-      throw new Error('Cannot reach the local LAN listener. Restart the gateway.');
+      throw new Error('Check that the gateway is running and try again in a few seconds.');
     }
     if (!output.includes('\nPaired with ')) process.exitCode = 1;
     return;
@@ -83,17 +84,30 @@ async function join(name?: string, code?: string) {
   console.log(`Paired with ${await pair(local, target, code)}`);
 }
 
+async function gatewayRunning() {
+  const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
+    return response.ok && (await response.json()).checks?.gateway === true;
+  } catch {
+    return false;
+  }
+}
+
 export function registerLanCommand(program: Command) {
-  program.command('lan <mode>').description('Turn LAN on or off, or show status').action(async (mode: string) => {
-    const { path, data, lan } = config();
-    if (mode === 'status') {
-      console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
-      return;
-    }
-    if (mode !== 'on' && mode !== 'off') throw new Error('Use lan on|off|status');
-    await saveConfig({ ...data, lan: { ...lan, enabled: mode === 'on' } }, path);
-    console.log(`LAN configured ${mode}. Restart the gateway to apply.`);
-  });
+  program.command('lan <mode>').description('Turn LAN on or off, or show status')
+    .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')
+    .action(async (mode: string, options: { firewall?: boolean }) => {
+      const { path, data, lan } = config();
+      if (mode === 'status') {
+        console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
+        return;
+      }
+      if (mode !== 'on' && mode !== 'off') throw new Error('Use lan on|off|status');
+      await saveConfig({ ...data, lan: { ...lan, enabled: mode === 'on' } }, path);
+      console.log(await gatewayRunning() ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
+      if (mode === 'on') await offerFirewall(lan.port, options.firewall);
+    });
   program.command('peers').description('List nearby and paired machines').action(() => listPeers(bonjour));
   program.command('pair [name-or-host] [code]').description('Show or enter a LAN pairing code')
     .action((name?: string, code?: string) => join(name, code));

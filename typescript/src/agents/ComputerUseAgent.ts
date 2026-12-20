@@ -1,4 +1,6 @@
 import { BasicAgent } from './BasicAgent.js';
+import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
+import type { ApprovalPolicy } from '../security/approvals.js';
 import type { AgentMetadata } from './types.js';
 import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
@@ -25,7 +27,9 @@ function escapeAppleScriptString(value: string): string {
 export class ComputerUseAgent extends BasicAgent {
   private screenshotCounter = 0;
 
-  constructor() {
+  private readonly approvals = new ApprovalSession();
+
+  constructor(private readonly policy?: ApprovalPolicy) {
     const metadata: AgentMetadata = {
       name: 'ComputerUse',
       description:
@@ -98,6 +102,38 @@ export class ComputerUseAgent extends BasicAgent {
     const action = (kwargs.action as string) || this.inferAction(kwargs.query as string);
 
     try {
+      const actions = this.metadata.parameters.properties.action.enum;
+      if (!actions?.includes(action)) {
+        return JSON.stringify({
+          status: 'error',
+          message: `Unknown action: ${action}. Available: ${actions?.join(', ')}`,
+        });
+      }
+      kwargs = { ...kwargs };
+      const { x, y, end_x, end_y, direction, amount, text } = kwargs;
+      const labels: Record<string, string> = {
+        screenshot: 'take screenshots during this session',
+        get_frontmost: 'see which window is active',
+        list_windows: 'see your open windows',
+        read_screen: 'read the text on your screen',
+        find_element: 'find an item on your screen',
+        open_app: 'open an app', activate_app: 'switch apps', key: 'press keys',
+        move: 'move the mouse', type: 'type text',
+      };
+      const title = `OpenRappter wants to ${labels[action] ?? action.replaceAll('_', ' ')}.`;
+      let detail = '';
+      if (action === 'screenshot') detail = 'Screenshots may include private information.';
+      else if (action === 'type') { const t = String(text ?? ''); detail = `Type: "${t.length > 200 ? t.slice(0, 200) + '…' : t}"`; }
+      else if (action === 'scroll') detail = `${direction || 'down'} by ${amount ?? 5}`;
+      else if (action === 'drag') detail = `From (${x}, ${y}) to (${end_x}, ${end_y})`;
+      else if (action.includes('click') || action === 'move') detail = `At (${x}, ${y})`;
+      else if (text) detail = JSON.stringify(text);
+      const decision = await askFirst(action, title, detail, {
+        session: this.approvals, approvalPolicy: this.policy,
+        request: JSON.stringify([x, y, end_x, end_y, direction, amount, text]),
+      });
+      if (decision !== 'allowed') return blocked(decision);
+
       switch (action) {
         case 'screenshot':
           return await this.takeScreenshot();
@@ -138,10 +174,7 @@ export class ComputerUseAgent extends BasicAgent {
         case 'find_element':
           return await this.findElement(kwargs.text as string);
         default:
-          return JSON.stringify({
-            status: 'error',
-            message: `Unknown action: ${action}. Available: screenshot, click, double_click, right_click, type, key, move, scroll, drag, open_app, activate_app, list_windows, get_frontmost, read_screen, find_element`,
-          });
+          throw new Error(`Unsupported action: ${action}`);
       }
     } catch (e) {
       return JSON.stringify({
@@ -170,7 +203,7 @@ export class ComputerUseAgent extends BasicAgent {
     return execFileAsync(file, args, { encoding: 'utf8' });
   }
 
-  private async takeScreenshot(): Promise<string> {
+  protected async takeScreenshot(): Promise<string> {
     const filename = `screenshot_${Date.now()}_${this.screenshotCounter++}.png`;
     const filepath = join(tmpdir(), filename);
 

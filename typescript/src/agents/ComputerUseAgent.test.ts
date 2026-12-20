@@ -7,6 +7,8 @@ interface Invocation {
 }
 
 class TestComputerUseAgent extends ComputerUseAgent {
+  constructor() { super('full'); }
+
   readonly invocations: Invocation[] = [];
 
   protected override async runFile(

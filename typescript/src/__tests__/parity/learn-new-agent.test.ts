@@ -18,7 +18,9 @@ describe('LearnNewAgent', () => {
 
   beforeEach(async () => {
     const mod = await import('../../agents/LearnNewAgent.js');
-    LearnNewAgentClass = mod.LearnNewAgent;
+    LearnNewAgentClass = class extends mod.LearnNewAgent {
+      constructor(dir?: string) { super(dir, undefined, 'full'); }
+    };
     // Create a unique temp dir for each test to avoid collisions
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'learn-new-agent-test-'));
   });

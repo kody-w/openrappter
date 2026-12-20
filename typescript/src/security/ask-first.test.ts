@@ -1,0 +1,133 @@
+import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ComputerUseAgent } from '../agents/ComputerUseAgent.js';
+import { LearnNewAgent } from '../agents/LearnNewAgent.js';
+import * as config from '../config/loader.js';
+import { answer, listOpen, withdraw } from '../needs/index.js';
+
+class Computer extends ComputerUseAgent {
+  override runFile = vi.fn(async () => ({ stdout: '', stderr: '' }));
+  override takeScreenshot = vi.fn(async () => '{"status":"success"}');
+}
+
+class Generator extends LearnNewAgent {
+  override installDependencies = vi.fn(async (_packages: string[]) => ({ success: true }));
+}
+
+let root: string;
+const click = { action: 'click', x: 10, y: 20 };
+const create = { name: 'Notes', description: 'Sort\nnotes' };
+const waiting = 'Waiting for your OK on the card I just showed you.';
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(join(tmpdir(), 'ask-first-'));
+  vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(root, 'needs'));
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+it('declines withdrawn and expired cards, even if an answer exists', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const agent = new Computer();
+  for (const close of ['withdraw', 'expire']) {
+    await agent.perform(click);
+    const [card] = await listOpen();
+    await answer(card.id, 1, 'cli');
+    if (close === 'withdraw') await withdraw(card.id);
+    else vi.setSystemTime(Date.now() + 301_000);
+    expect(JSON.parse(await agent.perform(click)).approval).toBe('declined');
+  }
+  expect(agent.runFile).not.toHaveBeenCalled();
+});
+
+it('uses one card per click and consumes Allow only once, even on concurrent retry', async () => {
+  const agent = new Computer();
+  expect(JSON.parse(await agent.perform({ ...click, approvalPolicy: 'full' })).message).toBe(waiting);
+  await agent.perform(click);
+  const cards = await listOpen();
+  expect(cards).toHaveLength(1);
+  await answer(cards[0].id, 2, 'cli');
+  expect(JSON.parse(await agent.perform(click)).approval).toBe('declined');
+  await agent.perform(click);
+  await answer((await listOpen())[0].id, 1, 'cli');
+  expect(JSON.parse(await agent.perform({ ...click, x: 11 })).approval).toBe('pending');
+  expect(agent.runFile).not.toHaveBeenCalled();
+  await Promise.all([agent.perform(click), agent.perform(click)]);
+  expect(agent.runFile).toHaveBeenCalledTimes(2); // compile and run
+  expect(JSON.parse(await agent.perform(click)).approval).toBe('pending');
+});
+
+it('remembers screenshots and explicit session grants separately, not across instances', async () => {
+  const agent = new Computer();
+  await agent.perform({});
+  expect(agent.takeScreenshot).not.toHaveBeenCalled();
+  await answer((await listOpen())[0].id, 1, 'cli');
+  await agent.perform({});
+  await agent.perform({});
+  expect(agent.takeScreenshot).toHaveBeenCalledTimes(2);
+  await agent.perform(click);
+  await answer((await listOpen())[0].id, 3, 'cli');
+  await agent.perform(click);
+  await agent.perform({ ...click, y: 50 });
+  expect(agent.runFile).toHaveBeenCalledTimes(4);
+  expect(JSON.parse(await new Computer().perform(click)).approval).toBe('pending');
+});
+
+it('shows the install plan and only writes and installs the approved draft', async () => {
+  const chat = vi.fn(async () => ({
+    content: "import 'one'; import '@org/two/sub'; export function createAgent() { return NotesAgent; }",
+    tool_calls: null,
+  }));
+  const dir = join(root, 'agents');
+  const agent = new Generator(dir, { id: 'mock', name: 'mock', chat, isAvailable: async () => true });
+  const write = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined);
+  expect(JSON.parse(await agent.perform(create)).message).toBe(waiting);
+  const [card] = await listOpen();
+  expect(card.title).toContain('Notes');
+  expect(card.ctx).toBe('Sort notes\nPackages to install: one, @org/two');
+  await answer(card.id, 2, 'cli');
+  expect(JSON.parse(await agent.perform(create)).approval).toBe('declined');
+  await agent.perform(create);
+  expect(write).not.toHaveBeenCalled();
+  expect(agent.installDependencies).not.toHaveBeenCalled();
+  expect(await fs.readdir(root)).toEqual(['needs']);
+  await answer((await listOpen())[0].id, 1, 'cli');
+  await agent.perform(create);
+  expect(chat).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenCalledOnce();
+  expect(agent.installDependencies).toHaveBeenCalledWith(['one', '@org/two']);
+});
+
+it('lists freely but asks before deleting the matched file', async () => {
+  const agent = new LearnNewAgent(root);
+  await fs.writeFile(join(root, 'notes_agent.js'), '');
+  expect(JSON.parse(await agent.perform({ action: 'list' })).count).toBe(1);
+  expect(await listOpen()).toEqual([]);
+  const remove = { action: 'delete', name: 'Notes' };
+  await agent.perform(remove);
+  expect(await fs.readdir(root)).toContain('notes_agent.js');
+  await answer((await listOpen())[0].id, 1, 'cli');
+  expect(JSON.parse(await agent.perform(remove)).status).toBe('success');
+  expect(await fs.readdir(root)).not.toContain('notes_agent.js');
+});
+
+it.each(['full', 'deny'] as const)('honors %s for both agents without cards', async policy => {
+  const file = join(root, 'config.json5');
+  vi.spyOn(config, 'getConfigPath').mockReturnValue(file);
+  await fs.writeFile(file, JSON.stringify({ security: { approvalPolicy: policy } }));
+  const computer = new Computer();
+  const generator = new Generator(root);
+  const expected = policy === 'full' ? 'success' : 'error';
+  expect(JSON.parse(await computer.perform(click)).status).toBe(expected);
+  expect(computer.runFile).toHaveBeenCalledTimes(policy === 'full' ? 2 : 0);
+  expect(JSON.parse(await generator.perform(create)).status).toBe(expected);
+  expect((await fs.readdir(root)).includes('notes_agent.js')).toBe(policy === 'full');
+  expect(await listOpen()).toEqual([]);
+});

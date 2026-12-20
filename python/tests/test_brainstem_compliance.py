@@ -204,7 +204,7 @@ def generate_agent(tmp_path, description, name=""):
     """Generate an agent file into tmp_path via LearnNewAgent (the real generator)."""
     from openrappter.agents.learn_new_agent import LearnNewAgent
 
-    generator = LearnNewAgent()
+    generator = LearnNewAgent(approval_policy="full")
     generator.agents_dir = tmp_path
     result = json.loads(generator.perform(action="create", description=description, name=name))
     assert result["status"] == "success", f"generation failed: {result}"

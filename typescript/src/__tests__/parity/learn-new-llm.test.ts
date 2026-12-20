@@ -65,7 +65,9 @@ describe('LearnNewAgent LLM Integration', () => {
 
   beforeEach(async () => {
     const mod = await import('../../agents/LearnNewAgent.js');
-    LearnNewAgentClass = mod.LearnNewAgent;
+    LearnNewAgentClass = class extends mod.LearnNewAgent {
+      constructor(dir?: string, provider?: LLMProvider) { super(dir, provider, 'full'); }
+    };
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'learn-new-llm-test-'));
     mockProvider = new MockLLMProvider();
   });

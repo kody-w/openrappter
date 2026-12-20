@@ -20,6 +20,7 @@ import { registerKeeperCommand } from './cli/keeper.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
 import { registerNeedsCommand } from './cli/needs.js';
+import { registerVisitCommand } from './cli/visit.js';
 import { registerLanCommand, remoteTask } from './cli/lan.js';
 
 const execAsync = promisify(exec);
@@ -906,6 +907,7 @@ registerKeeperCommand(program);
 registerHatchCommand(program);
 registerTableCommand(program);
 registerNeedsCommand(program);
+registerVisitCommand(program);
 registerLanCommand(program);
 
 // Onboard command

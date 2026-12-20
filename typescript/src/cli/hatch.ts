@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { Command } from 'commander';
 import { loadEnv } from '../env.js';
 import { service } from '../infra/hatch-service.js';
+import { addVisit } from '../visits/index.js';
 
 const packaged = fileURLToPath(new URL('../organs/hatch/', import.meta.url));
 const bundle = existsSync(packaged) ? packaged : fileURLToPath(new URL('../../../organs/hatch/', import.meta.url));
@@ -40,7 +41,15 @@ function interpreter(brainstem: string, serving: boolean) {
       ['--getappblocked', realpathSync(path)], { encoding: 'utf8' });
     if (rule.status === 0 && /\ballowed\b/i.test(rule.stdout) && !/not allowed/i.test(rule.stdout)) return path;
   }
-  if (first) return first;
+  if (first) {
+    // Remote-first: nobody may be at this Mac to click Allow, so queue the exact step for the next visit and say so.
+    const step = `Allow incoming connections for ${realpathSync(first)} (System Settings > Network > Firewall > ` +
+      'Options > + > that file > Allow incoming connections)';
+    const visit = addVisit(step, { why: 'other machines can send to Hatch here' });
+    console.error(`The firewall blocks incoming Hatch connections here. Queued for your next visit (${visit.id}): ${step}. ` +
+      'Sending from this machine still works meanwhile.');
+    return first;
+  }
   throw new Error('Hatch requires Python 3.10+ with TLS 1.3.');
 }
 

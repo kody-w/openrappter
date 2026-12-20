@@ -1,0 +1,42 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { addVisit, finishVisit, listVisits } from './index.js';
+import { watchPresence } from './presence.js';
+import { listOpen } from '../needs/index.js';
+
+beforeEach(() => {
+  const root = mkdtempSync(join(tmpdir(), 'visits-'));
+  process.env.OPENRAPPTER_HOME = root;
+  process.env.OPENRAPPTER_NEEDS_DIR = join(root, 'needs');
+});
+afterEach(() => { delete process.env.OPENRAPPTER_HOME; delete process.env.OPENRAPPTER_NEEDS_DIR; vi.useRealTimers(); });
+
+it('queues hands-on steps per machine, once each, and closes them', () => {
+  const a = addVisit('Allow python3.11 in the firewall', { machine: 'macbook', why: 'Hatch inbound' });
+  expect(addVisit('Allow python3.11 in the firewall', { machine: 'macbook' }).id).toBe(a.id);
+  addVisit('Set the gateway to start at sign-in', { machine: 'pc' });
+  expect(listVisits({ machine: 'macbook' }).map(v => v.what)).toEqual(['Allow python3.11 in the firewall']);
+  expect(finishVisit(a.id)?.done).toBeTypeOf('number');
+  expect(listVisits({ machine: 'macbook' })).toEqual([]);
+  expect(listVisits({ all: true })).toHaveLength(2);
+});
+
+it('raises one card when someone returns to a machine with visits, and none while away or with nothing queued', async () => {
+  let idle = 4000;
+  addVisit('Click Allow', { machine: 'mini' });
+  addVisit('Plug in the drive', { machine: 'mini' });
+  const stop = watchPresence({ every: 3_600_000, idle: () => idle, machine: 'mini' });
+  await stop.tick();
+  expect(await listOpen()).toHaveLength(0);       // away
+  idle = 5;
+  await stop.tick();
+  const cards = await listOpen();
+  expect(cards).toHaveLength(1);
+  expect(cards[0].title).toMatch(/You're at mini: 2 things/);
+  expect(cards[0].ctx).toMatch(/1\. Click Allow\n2\. Plug in the drive/);
+  await stop.tick();                              // still here: no repeat
+  expect(await listOpen()).toHaveLength(1);
+  stop();
+});

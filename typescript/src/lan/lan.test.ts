@@ -12,7 +12,7 @@ import { VERSION } from '../version.js';
 import { call, freshToken, pair, task } from './client.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { localPeer, peers, updatePeer } from './peers.js';
-import { socketPath, startLan } from './server.js';
+import { readPairKey, socketPath, startLan } from './server.js';
 
 const host = '127.0.0.1';
 const settings = { enabled: true, port: 0, name: 'A' };
@@ -50,6 +50,7 @@ describe('LAN peers', () => {
 
   async function show() {
     display = createConnection(socketPath(b.local.home));
+    display.write(`${readPairKey(b.local.home)}\n`);
     const [line] = await once(display, 'data');
     expect(String(line)).toMatch(/^B: \d{6}\n$/);
     return String(line).trim().slice(-6);
@@ -169,4 +170,29 @@ describe('LAN peers', () => {
       expect(await bonjour.find(3500)).toContainEqual(expect.objectContaining({ id: a.local.id, name: 'A' }));
     } finally { await stop(); }
   }, 10_000);
+
+  it('shows no pairing code to a local caller without the owner\'s key', async () => {
+    {
+      const reply = await new Promise<string>((resolve) => {
+        const s = createConnection(socketPath(a.local.home));
+        let out = '';
+        s.setEncoding('utf8').on('data', (c: string) => { out += c; }).on('close', () => resolve(out));
+        s.write('not-the-key\n');
+      });
+      expect(reply).toContain('Not allowed');
+      expect(reply).not.toMatch(/\d{6}/);
+    }
+  });
+
+  it('uses a per-home named pipe on Windows', () => {
+    const real = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const p = socketPath('D:\\data\\one');
+      expect(p).toMatch(/^\\\\\.\\pipe\\openrappter-lan-[0-9a-f]{16}$/);
+      expect(socketPath('D:\\data\\two')).not.toBe(p);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: real });
+    }
+  });
 });

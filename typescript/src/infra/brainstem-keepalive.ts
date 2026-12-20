@@ -94,7 +94,8 @@ export function startBrainstemKeepalive() {
   if (process.env.OPENRAPPTER_KEEP_BRAINSTEM === '0' || process.env.VITEST) return;
   const root = join(homedir(), '.brainstem');
   const cwd = join(root, 'src', 'rapp_brainstem');
-  const python = join(root, 'venv', 'bin', 'python');
+  const python = process.platform === 'win32'
+    ? join(root, 'venv', 'Scripts', 'python.exe') : join(root, 'venv', 'bin', 'python');
   const pidFile = join(root, 'openrappter-keepalive.pid');
   let retryAt = 0;
   let delay = minute;

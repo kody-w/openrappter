@@ -4,7 +4,7 @@ import { saveConfig } from '../env.js';
 import { call, pair, task } from '../lan/client.js';
 import { bonjour, type Discovery, type Found } from '../lan/discovery.js';
 import { config, defaultPort, homeDir, localPeer, peers, updatePeer, type Peer } from '../lan/peers.js';
-import { socketPath } from '../lan/server.js';
+import { readPairKey, socketPath } from '../lan/server.js';
 
 function named<T extends { name: string; id: string }>(list: T[], name: string) {
   const matches = list.filter(p => p.name.toLowerCase() === name.toLowerCase() || p.id === name);
@@ -59,7 +59,10 @@ export async function listPeers(discovery: Discovery) {
 async function join(name?: string, code?: string) {
   const lan = enabled();
   if (!name) {
+    let key: string;
+    try { key = readPairKey(homeDir()); } catch { throw new Error('Cannot reach the local LAN listener. Restart the gateway.'); }
     const socket = createConnection(socketPath(homeDir()));
+    socket.write(`${key}\n`);
     let output = '';
     try {
       for await (const chunk of socket.setEncoding('utf8')) {

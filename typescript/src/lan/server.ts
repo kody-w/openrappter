@@ -1,5 +1,6 @@
 import { once } from 'node:events';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import { createServer as controlServer, type Socket } from 'node:net';
@@ -16,7 +17,13 @@ import { freshToken } from './client.js';
 import { bonjour, type Discovery } from './discovery.js';
 import { localPeer, offer, peerId, peers, redactTokens, remember, type Settings } from './peers.js';
 
-export const socketPath = (home: string) => join(home, 'lan', 'pair.sock');
+// Windows has no Unix sockets: a named pipe per OpenRappter home. Pipes can be opened by other local users, so the
+// CLI must also send the key in pairKeyPath (a file only this user can read) before a code is shown, on every OS.
+export const socketPath = (home: string) => process.platform === 'win32'
+  ? `\\\\.\\pipe\\openrappter-lan-${createHash('sha256').update(home).digest('hex').slice(0, 16)}`
+  : join(home, 'lan', 'pair.sock');
+export const pairKeyPath = (home: string) => join(home, 'lan', 'pair.key');
+export const readPairKey = (home: string) => readFileSync(pairKeyPath(home), 'utf8').trim();
 const pairing = offer.extend({ code: z.string() });
 const request = z.object({ method: z.string(), params: z.unknown() });
 const job = z.object({ task: z.string().min(1).max(16_384) });
@@ -36,7 +43,20 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   let active: { pairing: PairingCode; socket: Socket; attempts: number } | undefined;
 
   // Only a local CLI holding this private socket open can display a live code.
+  const key = randomBytes(32).toString('hex');
   const control = controlServer(socket => {
+    let first = '';
+    socket.setEncoding('utf8').setTimeout(5000, () => socket.destroy());
+    const onData = (chunk: string) => {
+      first += chunk;
+      if (!first.includes('\n')) { if (first.length > 200) socket.destroy(); return; }
+      socket.off('data', onData).setTimeout(0);
+      if (!safeCompare(first.split('\n')[0].trim(), key)) return socket.end('Not allowed\n');
+      show(socket);
+    };
+    socket.on('data', onData).on('error', () => socket.destroy());
+  });
+  function show(socket: Socket) {
     if (active) return socket.end('Already pairing\n');
     const pairing = newPairingCode('lan', id, 300_000);
     active = { pairing, socket, attempts: 0 };
@@ -49,7 +69,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     }
     socket.on('close', cancel).on('error', cancel).on('end', cancel);
     socket.write(`${name}: ${pairing.code}\n`);
-  });
+  }
   function finish(message: string) {
     active?.socket.end(`${message}\n`);
     active = undefined;
@@ -123,7 +143,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (!address || typeof address === 'string') throw new Error('Missing LAN port');
     local.port = address.port;
     mkdirSync(join(home, 'lan'), { recursive: true, mode: 0o700 });
-    rmSync(socketPath(home), { force: true });
+    writeFileSync(pairKeyPath(home), `${key}\n`, { mode: 0o600 });
+    if (process.platform !== 'win32') rmSync(socketPath(home), { force: true });
     control.listen(socketPath(home));
     await once(control, 'listening');
     unpublish = discovery.advertise({ id, name, port: local.port, host, version: VERSION });

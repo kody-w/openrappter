@@ -38,7 +38,7 @@ it('streams from the provider with the original conversation key', async () => {
   });
   const delta = vi.fn();
   expect(await chatReply({ getResponse: vi.fn(), getResponseStreaming }, question, delta)).toBe('one two');
-  expect(getResponseStreaming).toHaveBeenCalledWith(question.text, delta, question.sessionId);
+  expect(getResponseStreaming).toHaveBeenCalledWith(question.text, expect.any(Function), question.sessionId);
   expect(delta.mock.calls).toEqual([['one'], [' two']]);
 });
 
@@ -90,4 +90,18 @@ it('waits for a model and channel, preserves concurrent additions and retries de
   expect(channels.sendMessage).toHaveBeenCalledTimes(2);
   expect(channels.sendMessage).toHaveBeenCalledWith({ channelId: 'telegram', conversationId: '42', content: 'Hello!' });
   expect(JSON.parse(readFileSync(path, 'utf8')).channel).toBe('webchat');
+});
+
+it('does not swap half a streamed answer for "answer later" when the model drops mid-reply', async () => {
+  const onDelta = vi.fn();
+  const assistant = {
+    getResponse: vi.fn(),
+    getResponseStreaming: vi.fn(async (_text: string, emit: (text: string) => void) => {
+      emit('Half an ans');
+      throw new Error('Copilot API error: HTTP 401');
+    }),
+  };
+  await expect(chatReply(assistant, question, onDelta)).rejects.toThrow('HTTP 401');
+  expect(onDelta).toHaveBeenCalledWith('Half an ans');
+  expect(() => readFileSync(join(home, '.openrappter', 'later.jsonl'), 'utf8')).toThrow();
 });

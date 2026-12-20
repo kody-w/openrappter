@@ -524,6 +524,38 @@ fi
 
 # ── Results ─────────────────────────────────────────────────
 printf "\n\033[1m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+# ── Dry run changes nothing; an installed Homebrew off PATH is reused (2026-12-20) ──
+echo ""
+echo "Dry run and existing Homebrew"
+dr_tmp="$(mktemp -d)"
+remote_calls="$dr_tmp/remote-calls"
+run_remote_bash() { echo "$*" >> "$remote_calls"; }
+run_quiet_step() { shift; "$@"; }
+saved_path="$PATH"; saved_os="${OS:-}"; saved_dry="${DRY_RUN:-0}"
+OS=macos; DRY_RUN=1; PATH="/usr/bin:/bin"
+out="$(OPENRAPPTER_BREW_CANDIDATES="$dr_tmp/none" install_homebrew 2>&1)"
+assert_contains "$out" "would install it (dry run" "dry run: a missing Homebrew is reported, not installed"
+assert_eq "$([ -s "$remote_calls" ] && echo called || echo none)" "none" "dry run: the Homebrew installer script is never run"
+out="$(install_node 2>&1 || true)"
+assert_contains "$out" "would install it (dry run" "dry run: a missing Node.js is reported, not installed"
+mkdir -p "$dr_tmp/brewbin"
+printf '#!/bin/bash\nif [ "$1" = shellenv ]; then echo "export PATH=%s:\\$PATH"; fi\n' "$dr_tmp/brewbin" > "$dr_tmp/brewbin/brew"
+chmod +x "$dr_tmp/brewbin/brew"
+DRY_RUN=0
+out="$(OPENRAPPTER_BREW_CANDIDATES="$dr_tmp/brewbin/brew" install_homebrew 2>&1)"
+assert_contains "$out" "already installed" "an installed Homebrew that is not on PATH is reused"
+assert_eq "$([ -s "$remote_calls" ] && echo called || echo none)" "none" "an installed Homebrew is never installed again"
+run_remote_bash() { echo "$*" >> "$remote_calls"; return 1; }
+out="$(OPENRAPPTER_BREW_CANDIDATES="$dr_tmp/none" PATH=/usr/bin:/bin install_homebrew 2>&1)"; rc=$?
+assert_eq "$rc" "0" "a Homebrew that cannot be installed (no admin password) does not stop the install"
+assert_contains "$out" "continuing without it" "it says the install carries on without Homebrew"
+saved_install_dir="$INSTALL_DIR"; INSTALL_DIR="$dr_tmp/fresh-home/.openrappter"
+mkdir -p "$dr_tmp/backup/tools/node-v22/bin" "$INSTALL_DIR"; echo node > "$dr_tmp/backup/tools/node-v22/bin/node"
+keep_tools_after_backup "$dr_tmp/backup" >/dev/null 2>&1
+assert_eq "$(cat "$INSTALL_DIR/tools/node-v22/bin/node" 2>/dev/null)" "node" "the downloaded Node.js is carried into the fresh clone, not left in the backup"
+INSTALL_DIR="$saved_install_dir"
+PATH="$saved_path"; OS="$saved_os"; DRY_RUN="$saved_dry"; rm -rf "$dr_tmp"
+
 printf "\033[1m Results: %d passed, %d failed, %d total\033[0m\n" "$TESTS_PASSED" "$TESTS_FAILED" "$TESTS_RUN"
 printf "\033[1m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n\n"
 

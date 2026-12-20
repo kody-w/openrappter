@@ -13,7 +13,7 @@
  * This avoids import resolution issues — the host passes BasicAgent in.
  */
 
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs/promises';
 import path from 'path';
@@ -22,13 +22,17 @@ import { pathToFileURL } from 'url';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
+import { ApprovalSession, approvalPolicy, askFirst, blocked } from '../security/ask-first.js';
+import type { ApprovalPolicy } from '../security/approvals.js';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export class LearnNewAgent extends BasicAgent {
   private agentsDir: string;
   private loadedAgents: Map<string, BasicAgent> = new Map();
   private provider: LLMProvider | null = null;
+  private readonly approvals = new ApprovalSession();
+  private draft?: { name: string; description: string; code: string };
 
   /** Stop words filtered during name generation — matches Python parity */
   private readonly STOP_WORDS = new Set([
@@ -45,7 +49,7 @@ export class LearnNewAgent extends BasicAgent {
     'memory_agent.js',
   ];
 
-  constructor(agentsDir?: string, provider?: LLMProvider) {
+  constructor(agentsDir?: string, provider?: LLMProvider, private readonly policy?: ApprovalPolicy) {
     const metadata: AgentMetadata = {
       name: 'LearnNew',
       description:
@@ -97,16 +101,21 @@ export class LearnNewAgent extends BasicAgent {
 
     if (action === 'list') {
       return this.listGeneratedAgents();
-    } else if (action === 'delete') {
-      return this.deleteAgent(name || description);
-    } else {
-      return this.createAgent(description, name);
+    }
+    try {
+      const policy = this.policy ?? approvalPolicy();
+      if (policy === 'deny') return blocked('declined');
+      return action === 'delete'
+        ? await this.deleteAgent(name || description, policy)
+        : await this.createAgent(description, name, policy);
+    } catch (error) {
+      return JSON.stringify({ status: 'error', message: (error as Error).message });
     }
   }
 
   // ── Create ───────────────────────────────────────────────────────
 
-  private async createAgent(description: string, name: string = ''): Promise<string> {
+  private async createAgent(description: string, name: string, policy: ApprovalPolicy): Promise<string> {
     if (!description) {
       return JSON.stringify({
         status: 'error',
@@ -124,9 +133,6 @@ export class LearnNewAgent extends BasicAgent {
     const className = `${name}Agent`;
     const fileName = `${this.toSnakeCase(name)}_agent.js`;
 
-    // Ensure agents directory exists
-    await fs.mkdir(this.agentsDir, { recursive: true });
-
     const filePath = path.join(this.agentsDir, fileName);
 
     // Check if agent already exists
@@ -140,12 +146,20 @@ export class LearnNewAgent extends BasicAgent {
       // File doesn't exist — good
     }
 
-    // Generate agent code (may use LLM if provider available)
-    const agentCode = await this.generateAgentCode(description, name, className);
+    // Do not regenerate a different LLM implementation on retry.
+    const agentCode = this.draft?.name === name && this.draft.description === description
+      ? this.draft.code : await this.generateAgentCode(description, name, className);
+    const packages = this.detectMissingImports(agentCode);
+    const decision = await askFirst('create', `OpenRappter wants to create and load ${name}.`,
+      `${description.replace(/\s+/g, ' ')}\nPackages to install: ${packages.join(', ') || 'none'}`,
+      { session: this.approvals, approvalPolicy: policy, request: agentCode });
+    this.draft = decision === 'pending' ? { name, description, code: agentCode } : undefined;
+    if (decision !== 'allowed') return blocked(decision);
 
     // Write agent file
     try {
-      await fs.writeFile(filePath, agentCode);
+      await fs.mkdir(this.agentsDir, { recursive: true });
+      await fs.writeFile(filePath, agentCode, { flag: 'wx' });
     } catch (e) {
       return JSON.stringify({
         status: 'error',
@@ -154,7 +168,7 @@ export class LearnNewAgent extends BasicAgent {
     }
 
     // Hot-load the agent
-    const hotLoadResult = await this.hotLoadAgent(filePath, className, name);
+    const hotLoadResult = await this.hotLoadAgent(filePath, packages, name);
 
     const result: Record<string, unknown> = {
       status: 'success',
@@ -441,13 +455,10 @@ ${performBody}
 
   private async hotLoadAgent(
     filePath: string,
-    className: string,
+    missingDeps: string[],
     agentName: string,
   ): Promise<{ success: boolean; error?: string; hint?: string; installed_deps?: string[] }> {
     try {
-      // Read code to detect missing dependencies
-      const code = await fs.readFile(filePath, 'utf-8');
-      const missingDeps = this.detectMissingImports(code);
       let installedDeps: string[] | undefined;
 
       if (missingDeps.length > 0) {
@@ -533,12 +544,12 @@ ${performBody}
     return missing;
   }
 
-  private async installDependencies(packages: string[]): Promise<{ success: boolean; error?: string }> {
+  protected async installDependencies(packages: string[]): Promise<{ success: boolean; error?: string }> {
     if (packages.length === 0) return { success: true };
 
     try {
       for (const pkg of packages) {
-        const { stderr } = await execAsync(`npm install --save ${pkg}`, {
+        const { stderr } = await execFileAsync('npm', ['install', '--save', '--', pkg], {
           timeout: 60000,
           cwd: process.cwd(),
         });
@@ -598,7 +609,7 @@ ${performBody}
 
   // ── Delete ───────────────────────────────────────────────────────
 
-  private async deleteAgent(name: string): Promise<string> {
+  private async deleteAgent(name: string, policy: ApprovalPolicy): Promise<string> {
     if (!name) {
       return JSON.stringify({
         status: 'error',
@@ -646,6 +657,9 @@ ${performBody}
     }
 
     try {
+      const decision = await askFirst('delete', `OpenRappter wants to delete ${fileName}.`,
+        filePath, { session: this.approvals, approvalPolicy: policy });
+      if (decision !== 'allowed') return blocked(decision);
       await fs.unlink(filePath);
       // Also remove from loaded agents
       this.loadedAgents.delete(name);

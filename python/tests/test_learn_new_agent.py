@@ -8,8 +8,9 @@ from openrappter.agents.learn_new_agent import LearnNewAgent
 
 
 @pytest.fixture
-def agent(tmp_path):
-    a = LearnNewAgent()
+def agent(tmp_path, monkeypatch):
+    monkeypatch.setenv('PATH', str(tmp_path))
+    a = LearnNewAgent(approval_policy='full')
     a.agents_dir = tmp_path
     return a
 

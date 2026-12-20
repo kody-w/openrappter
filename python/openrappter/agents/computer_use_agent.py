@@ -13,7 +13,9 @@ MAX_NATIVE_INPUT = 1_000_000
 class ComputerUseAgent(BasicAgent):
     """Controls the computer like a person — screenshots, mouse, keyboard, app control via macOS native APIs."""
 
-    def __init__(self):
+    def __init__(self, approval_policy=None):
+        self._policy = approval_policy
+        self._approvals = None
         self.name = 'ComputerUse'
         self.metadata = {
             "name": self.name,
@@ -88,6 +90,41 @@ class ComputerUseAgent(BasicAgent):
             if not handler:
                 return json.dumps({"status": "error", "message": f"Unknown action: {action}"})
 
+            from openrappter.security.ask_first import ApprovalSession, blocked
+
+            if self._approvals is None:
+                self._approvals = ApprovalSession()
+            labels = {
+                'screenshot': 'take screenshots during this session',
+                'get_frontmost': 'see which window is active',
+                'list_windows': 'see your open windows',
+                'read_screen': 'read the text on your screen',
+                'find_element': 'find an item on your screen',
+                'open_app': 'open an app', 'activate_app': 'switch apps', 'key': 'press keys',
+                'move': 'move the mouse', 'type': 'type text',
+            }
+            title = f"OpenRappter wants to {labels.get(action, action.replace('_', ' '))}."
+            fields = ('x', 'y', 'end_x', 'end_y', 'direction', 'amount', 'text')
+            request = [kwargs.get(k) for k in fields]
+            x, y, end_x, end_y, direction, amount, text = request
+            detail = ''
+            if action == 'screenshot':
+                detail = "Screenshots may include private information."
+            elif action == 'type':
+                t = str(text or ""); detail = f'Type: "{t[:200] + "…" if len(t) > 200 else t}"'
+            elif action == 'scroll':
+                detail = f"{direction or 'down'} by {kwargs.get('amount', 5)}"
+            elif action == 'drag':
+                detail = f"From ({x}, {y}) to ({end_x}, {end_y})"
+            elif 'click' in action or action == 'move':
+                detail = f"At ({x}, {y})"
+            elif text:
+                detail = json.dumps(text)
+            decision = self._approvals.ask_first(
+                action, title, detail, policy=self._policy, request=json.dumps(request),
+            )
+            if decision != 'allowed':
+                return blocked(decision)
             return handler(**kwargs)
         except Exception as e:
             return json.dumps({"status": "error", "action": action, "message": str(e)})

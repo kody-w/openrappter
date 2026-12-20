@@ -54,7 +54,10 @@ class {class_name}(BasicAgent):
 {perform_body}
 '''
     
-    def __init__(self):
+    def __init__(self, approval_policy=None):
+        self._policy = approval_policy
+        self._approvals = None
+        self._draft = None
         self.name = 'LearnNew'
         self.metadata = {
             "name": self.name,
@@ -99,12 +102,21 @@ class {class_name}(BasicAgent):
         
         if action == 'list':
             return self._list_generated_agents()
-        elif action == 'delete':
-            return self._delete_agent(name or description)
-        else:
-            return self._create_agent(description, name)
+        try:
+            from openrappter.security.ask_first import ApprovalSession, approval_policy, blocked
+
+            policy = self._policy or approval_policy()
+            if policy == 'deny':
+                return blocked('declined')
+            if self._approvals is None:
+                self._approvals = ApprovalSession()
+            if action == 'delete':
+                return self._delete_agent(name or description, policy)
+            return self._create_agent(description, name, policy)
+        except (ImportError, OSError, ValueError) as e:
+            return json.dumps({"status": "error", "message": str(e)})
     
-    def _create_agent(self, description: str, name: str = '') -> str:
+    def _create_agent(self, description: str, name: str, policy: str) -> str:
         """Create a new agent from description."""
         if not description:
             return json.dumps({
@@ -112,12 +124,12 @@ class {class_name}(BasicAgent):
                 "message": "Please provide a description of what the agent should do."
             })
         
-        # Generate agent name from description if not provided
-        if not name:
-            name = self._generate_name(description)
-        
-        # Sanitize name
-        name = self._sanitize_name(name)
+        from openrappter.security.ask_first import blocked
+
+        # Keep Copilot's name and implementation stable across approval retries.
+        request = (description, name)
+        draft = self._draft if self._draft and self._draft[0] == request else None
+        name = draft[1] if draft else self._sanitize_name(name or self._generate_name(description))
         class_name = f"{name}Agent"
         file_name = f"{self._to_snake_case(name)}_agent.py"
         file_path = self.agents_dir / file_name
@@ -129,12 +141,21 @@ class {class_name}(BasicAgent):
                 "message": f"Agent '{name}' already exists at {file_path}"
             })
         
-        # Generate agent code using Copilot if available
-        agent_code = self._generate_agent_code(description, name, class_name)
+        agent_code = draft[2] if draft else self._generate_agent_code(description, name, class_name)
+        packages = self._detect_missing_imports(agent_code)
+        detail = f"{' '.join(description.split())}\nPackages to install: {', '.join(packages) or 'none'}"
+        decision = self._approvals.ask_first(
+            'create', f"OpenRappter wants to create and load {name}.", detail,
+            policy=policy, request=agent_code,
+        )
+        self._draft = (request, name, agent_code) if decision == 'pending' else None
+        if decision != 'allowed':
+            return blocked(decision)
         
         # Write agent file
         try:
-            file_path.write_text(agent_code)
+            with file_path.open('x') as file:
+                file.write(agent_code)
         except Exception as e:
             return json.dumps({
                 "status": "error",
@@ -142,7 +163,7 @@ class {class_name}(BasicAgent):
             })
         
         # Hot-load the agent
-        hot_load_result = self._hot_load_agent(file_path, class_name)
+        hot_load_result = self._hot_load_agent(file_path, class_name, packages)
         
         result = {
             "status": "success",
@@ -361,14 +382,10 @@ Example format:
             return '\n'.join(imports) + '\n'
         return ''
     
-    def _hot_load_agent(self, file_path: Path, class_name: str) -> dict:
+    def _hot_load_agent(self, file_path: Path, class_name: str, missing_deps: list) -> dict:
         """Hot-load an agent into the running system, installing dependencies if needed."""
         try:
             import importlib.util
-            
-            # First, detect and install any missing dependencies
-            code = file_path.read_text()
-            missing_deps = self._detect_missing_imports(code)
             
             if missing_deps:
                 install_result = self._install_dependencies(missing_deps)
@@ -416,7 +433,7 @@ Example format:
     
     def _detect_missing_imports(self, code: str) -> list:
         """Detect imports in code that aren't available."""
-        import importlib
+        import importlib.util
         
         missing = []
         
@@ -434,10 +451,8 @@ Example format:
                 if module_name == 'agents':
                     continue
                 
-                # Try to import
-                try:
-                    importlib.import_module(module_name)
-                except ImportError:
+                # Inspect availability without running module code before consent.
+                if importlib.util.find_spec(module_name) is None:
                     # Map common module names to pip package names
                     pkg_name = self._module_to_package(module_name)
                     if pkg_name not in missing:
@@ -532,7 +547,7 @@ Example format:
             "count": len(agents)
         })
     
-    def _delete_agent(self, name: str) -> str:
+    def _delete_agent(self, name: str, policy: str) -> str:
         """Delete a user-generated agent."""
         if not name:
             return json.dumps({
@@ -567,6 +582,13 @@ Example format:
                 "message": "Cannot delete core agents."
             })
         
+        from openrappter.security.ask_first import blocked
+
+        decision = self._approvals.ask_first(
+            'delete', f"OpenRappter wants to delete {file_path.name}.", str(file_path), policy=policy,
+        )
+        if decision != 'allowed':
+            return blocked(decision)
         try:
             file_path.unlink()
             return json.dumps({

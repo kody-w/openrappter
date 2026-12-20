@@ -5,7 +5,7 @@ from openrappter.agents.demo_recorder_agent import DemoRecorderAgent
 
 
 def test_computer_use_rejects_native_code_inputs(monkeypatch):
-    agent = ComputerUseAgent()
+    agent = ComputerUseAgent(approval_policy='full')
     calls = []
     monkeypatch.setattr(agent, '_run_cg', calls.append)
     payload = '0); system("touch /tmp/openrappter-injected"); //'
@@ -21,7 +21,7 @@ def test_computer_use_rejects_native_code_inputs(monkeypatch):
 
 
 def test_computer_use_escapes_key_apple_script(monkeypatch):
-    agent = ComputerUseAgent()
+    agent = ComputerUseAgent(approval_policy='full')
     calls = []
 
     def capture(args, **kwargs):

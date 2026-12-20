@@ -19,6 +19,7 @@ import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPat
 import { registerKeeperCommand } from './cli/keeper.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
+import { registerNeedsCommand } from './cli/needs.js';
 import { registerLanCommand, remoteTask } from './cli/lan.js';
 
 const execAsync = promisify(exec);
@@ -904,6 +905,7 @@ program
 registerKeeperCommand(program);
 registerHatchCommand(program);
 registerTableCommand(program);
+registerNeedsCommand(program);
 registerLanCommand(program);
 
 // Onboard command

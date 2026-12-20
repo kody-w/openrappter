@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { access, link, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -117,7 +119,38 @@ export async function create(title: string, opts: (string | Option)[], {
   };
   if (ctx != null) card.ctx = ctx;
   await publish(path, card);
+  await notify(card);
   return card;
+}
+
+/** The command to tell a person about a new card (e.g. text it to their phone): OPENRAPPTER_NEEDS_NOTIFY, else
+ * `needs.notify` in ~/.openrappter/config.json. It gets the card id as its one argument and OPENRAPPTER_NEEDS_DIR in
+ * its environment, runs detached, and anything it does wrong never affects the card. The answer still has to come
+ * back through answer(): the notifier only carries the question to the person. */
+export function notifyCommand(): string | null {
+  if (process.env.OPENRAPPTER_NEEDS_NOTIFY) return process.env.OPENRAPPTER_NEEDS_NOTIFY;
+  try {
+    const file = join(process.env.OPENRAPPTER_HOME || join(homedir(), '.openrappter'), 'config.json');
+    if (!existsSync(file)) return null;
+    const value = (JSON.parse(readFileSync(file, 'utf8')) as { needs?: { notify?: unknown } }).needs?.notify;
+    return typeof value === 'string' && value ? value.replace(/^~(?=\/|$)/, homedir()) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function notify(card: Card): Promise<void> {
+  const command = notifyCommand();
+  if (!command) return;
+  try {
+    const child = spawn(command, [card.id], {
+      detached: true, stdio: 'ignore', env: { ...process.env, OPENRAPPTER_NEEDS_DIR: await needsDir() },
+    });
+    child.on('error', () => {});
+    child.unref();
+  } catch {
+    // A broken notifier never blocks or breaks the card.
+  }
 }
 
 export async function get(id: string): Promise<Card | null> {

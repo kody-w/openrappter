@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
+import { HOME_DIR } from '../env.js';
 
 export interface AuthProfile {
   id: string;
@@ -18,8 +18,7 @@ export class AuthProfileStore {
   private profiles: AuthProfile[] = [];
 
   constructor() {
-    const configDir = path.join(os.homedir(), '.openrappter');
-    this.profilesPath = path.join(configDir, 'auth-profiles.json');
+    this.profilesPath = path.join(HOME_DIR, 'auth-profiles.json');
     this.ensureConfigDir();
     this.load();
   }

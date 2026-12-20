@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
 
-export const HOME_DIR = path.join(os.homedir(), '.openrappter');
+export const HOME_DIR = process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter');
 export const CONFIG_FILE = path.join(HOME_DIR, 'config.json');
 export const ENV_FILE = path.join(HOME_DIR, '.env');
 
@@ -43,7 +43,7 @@ export async function saveEnv(env: Record<string, string>, filePath: string = EN
   }
   lines.push('');
   const content = lines.join('\n');
-  await fs.writeFile(filePath, content);
+  await fs.writeFile(filePath, content, { mode: 0o600 });
 
   // Read-back verification
   const readBack = await fs.readFile(filePath, 'utf-8');

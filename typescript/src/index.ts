@@ -22,6 +22,8 @@ import { registerTableCommand } from './cli/table.js';
 import { registerNeedsCommand } from './cli/needs.js';
 import { registerVisitCommand } from './cli/visit.js';
 import { registerLanCommand, remoteTask } from './cli/lan.js';
+import { registerLoginCommand, remoteLogin } from './cli/login.js';
+import { registerGatewayCommand } from './cli/gateway.js';
 
 const execAsync = promisify(exec);
 
@@ -909,12 +911,16 @@ registerTableCommand(program);
 registerNeedsCommand(program);
 registerVisitCommand(program);
 registerLanCommand(program);
+registerLoginCommand(program);
+registerGatewayCommand(program);
 
 // Onboard command
 program
   .command('onboard')
   .description('Interactive setup wizard')
-  .action(async () => {
+  .option('--remote', 'Sign in to GitHub without the interactive wizard')
+  .action(async (options: { remote?: boolean }) => {
+    if (options.remote) return remoteLogin();
     // Guard: onboard requires an interactive terminal for @clack/prompts
     if (!process.stdin.isTTY) {
       console.log(`${EMOJI} Onboard wizard requires an interactive terminal.`);
@@ -1298,6 +1304,8 @@ program
       } catch {
         log.info('Auto-start not installed — run `openrappter --daemon` manually after reboots');
       }
+    } else if (process.platform === 'win32') {
+      log.info('Check sign-in startup with `openrappter gateway autostart status`');
     } else {
       log.info('Tip: Add `openrappter --daemon &` to your shell profile for auto-start');
     }

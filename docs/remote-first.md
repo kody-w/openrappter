@@ -10,7 +10,7 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
 ## The rules
 
 1. **Every consent, sign-in and pairing step has a path the owner can finish remotely, and the answer is still their
-   own.** Approval cards reach the phone through `needs.notify` (see [needs.md](needs.md)); the owner's reply answers
+   own.** Approval cards reach the phone through the configured [needs relay](needs.md); the owner's reply answers
    the card. No AI answers a card for them.
 2. **Nothing waits silently on a screen.** A waiting task says who must act and where. A card nobody answered says it
    timed out, not that it was declined.
@@ -27,6 +27,9 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
 
 ## Commands
 
+    openrappter onboard --remote     # or: openrappter login --remote
+    openrappter lan pair-code --notify
+    openrappter gateway autostart status
     openrappter visit add "Allow python3.11 in the firewall" --machine kodys-macbook-pro --why "Hatch inbound"
     openrappter visit list            # this machine
     openrappter visit list --all      # every machine this one knows about
@@ -34,11 +37,17 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
 
 Visits live in `~/.openrappter/visits.json` (mode 0600).
 
+Remote sign-in prints GitHub's URL and device code and posts both to a short-lived card. Leave the command running
+and approve on GitHub from your phone. Replying "I approved it" only acknowledges the card; GitHub must grant access.
+The CLI saves the credentials locally and withdraws the card on completion, denial or expiry. For both sign-in and
+[pairing](lan.md), phone delivery requires a relay watching that machine's needs directory.
+
+The Windows installer enables `openrappter gateway autostart on` for the current user. It runs `--daemon` hidden
+at sign-in, without admin rights. `off` removes the Startup launcher without stopping a running gateway. On macOS
+and Linux the command only reports the existing LaunchAgent or systemd user unit, if found.
+
 ## Known gaps (fix in this direction)
 
-- `openrappter onboard` is interactive only; a remote session had to drive the device-code sign-in by hand. It needs
-  a non-interactive mode that prints the code and URL so the owner can approve on the phone.
-- LAN pairing needs a code read on one screen and typed on another; the code should be able to reach the phone.
 - A machine whose firewall blocks inbound should pull queued messages and tasks from its peers (rule 5).
 - Visits are per machine; peers should be able to list each other's (`visit list --all` over LAN).
-- Windows has no presence signal yet, and the gateway does not yet start itself at sign-in there.
+- Windows has no presence signal yet.

@@ -2,14 +2,14 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR, ENV_FILE, loadEnv, saveEnv } from './env.js';
+import { AuthProfileStore } from './auth/profiles.js';
 
 const execAsync = promisify(exec);
 
-const OPENRAPPTER_DIR = path.join(os.homedir(), '.openrappter');
-const CREDENTIALS_DIR = path.join(OPENRAPPTER_DIR, 'credentials');
+const CREDENTIALS_DIR = path.join(HOME_DIR, 'credentials');
 const GITHUB_TOKEN_FILE = path.join(CREDENTIALS_DIR, 'github-token.json');
-const AUTH_PROFILES_FILE = path.join(OPENRAPPTER_DIR, 'auth-profiles.json');
+const AUTH_PROFILES_FILE = path.join(HOME_DIR, 'auth-profiles.json');
 
 interface CachedGitHubToken {
   token: string;
@@ -53,12 +53,24 @@ function loadAuthProfileToken(): string | null {
 }
 
 /** Save a GitHub token to the credentials file */
-export function saveGitHubToken(token: string, source: CachedGitHubToken['source']): void {
+export function saveGitHubToken(token: string, source: CachedGitHubToken['source']): boolean {
   try {
     fs.mkdirSync(CREDENTIALS_DIR, { recursive: true, mode: 0o700 });
     const payload: CachedGitHubToken = { token, savedAt: Date.now(), source };
     fs.writeFileSync(GITHUB_TOKEN_FILE, JSON.stringify(payload, null, 2), { mode: 0o600 });
+    return true;
+  } catch { return false; }
+}
+
+export async function saveDeviceLogin(token: string): Promise<void> {
+  if (!saveGitHubToken(token, 'device_code')) throw new Error('Failed to save GitHub credentials');
+  // The token file is what sign-in needs; the profile (web UI) and .env copies stay best-effort, as before.
+  try {
+    new AuthProfileStore().add({
+      id: `copilot-${Date.now()}`, provider: 'copilot', type: 'device-code', token, default: true,
+    });
   } catch { /* non-fatal */ }
+  try { await saveEnv({ ...await loadEnv(), GITHUB_TOKEN: token }); } catch { /* non-fatal */ }
 }
 
 /** Check if Copilot is available via direct token exchange (no CLI needed) */
@@ -106,8 +118,7 @@ export async function resolveGithubToken(): Promise<string | null> {
 
   // 4. ~/.openrappter/.env file (saved by installer/onboard — has Copilot access)
   try {
-    const envFile = path.join(os.homedir(), '.openrappter', '.env');
-    const data = fs.readFileSync(envFile, 'utf-8');
+    const data = fs.readFileSync(ENV_FILE, 'utf-8');
     for (const line of data.split(/\r?\n/)) {
       const trimmed = line.trim();
       const prefixes = ['COPILOT_GITHUB_TOKEN=', 'GITHUB_TOKEN='];
@@ -223,29 +234,7 @@ export async function autoAuthIfNeeded(options?: {
       console.log('  Waiting for authorization…');
     });
 
-    // Save to credentials file
-    saveGitHubToken(token, 'device_code');
-
-    // Also save to auth-profiles.json for the web UI auth system
-    try {
-      const { AuthProfileStore } = await import('./auth/profiles.js');
-      const store = new AuthProfileStore();
-      store.add({
-        id: `copilot-${Date.now()}`,
-        provider: 'copilot',
-        type: 'device-code',
-        token,
-        default: true,
-      });
-    } catch { /* non-fatal */ }
-
-    // Also save to .env for backward compatibility
-    try {
-      const { loadEnv, saveEnv } = await import('./env.js');
-      const env = await loadEnv();
-      env.GITHUB_TOKEN = token;
-      await saveEnv(env);
-    } catch { /* non-fatal */ }
+    await saveDeviceLogin(token);
 
     if (!options?.silent) {
       console.log(chalk.green('\n  ✓ Authenticated! Token cached locally.\n'));

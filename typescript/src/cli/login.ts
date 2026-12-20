@@ -1,5 +1,26 @@
 import type { Command } from 'commander';
 import { initiateOAuthFlow } from '../auth/oauth.js';
+import { saveDeviceLogin } from '../copilot-check.js';
+import { create, withdraw } from '../needs/index.js';
+import { deviceCodeLogin } from '../providers/copilot-auth.js';
+import { thisMachine } from '../visits/index.js';
+
+export async function remoteLogin(): Promise<void> {
+  let cardId: string | undefined;
+  try {
+    const token = await deviceCodeLogin(async (code, url, ttl) => {
+      const ctx = `Open ${url} and enter ${code} to authorize GitHub sign-in.`;
+      console.log(ctx);
+      const card = await create(`Sign OpenRappter in on ${thisMachine()}`, ['I approved it'],
+        { ctx, ttl, source: 'github-login' });
+      cardId = card.id;
+    });
+    await saveDeviceLogin(token);
+    console.log('Signed in to GitHub.');
+  } finally {
+    if (cardId) await withdraw(cardId);
+  }
+}
 
 const SUPPORTED_PROVIDERS = [
   'slack',
@@ -13,10 +34,16 @@ const SUPPORTED_PROVIDERS = [
 
 export function registerLoginCommand(program: Command): void {
   program
-    .command('login <provider>')
+    .command('login [provider]')
     .description('Authenticate with a provider via OAuth')
+    .option('--remote', 'Sign in to GitHub using a device code and an approval card')
     .option('-p, --port <port>', 'Local server port for callback', '18791')
-    .action(async (provider: string, options: { port?: string }) => {
+    .action(async (provider: string | undefined, options: { port?: string; remote?: boolean }) => {
+      if (options.remote) {
+        if (provider && provider.toLowerCase() !== 'github') throw new Error('--remote supports GitHub only');
+        return remoteLogin();
+      }
+      if (!provider) throw new Error('Use login <provider> or login --remote');
       if (!SUPPORTED_PROVIDERS.includes(provider.toLowerCase())) {
         console.error(
           `Unsupported provider: ${provider}\nSupported: ${SUPPORTED_PROVIDERS.join(', ')}`

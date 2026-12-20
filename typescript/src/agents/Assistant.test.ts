@@ -182,6 +182,77 @@ describe('Assistant (direct Copilot API)', () => {
     expect(toolMsg!.content).toContain('foo.txt');
   });
 
+  it('compacts multi-megabyte history before calling the provider', async () => {
+    const assistant = new Assistant(makeAgents(), {
+      maxRequestBytes: 64 * 1024,
+    });
+    mockChatResponses = [{ content: `answer-${'y'.repeat(2_000_000)}` }];
+    await assistant.getResponse('old request', undefined, undefined, 'large');
+    mockChatResponses = [{ content: 'continued' }];
+
+    const response = await assistant.getResponse(
+      'newest request must survive',
+      undefined,
+      undefined,
+      'large',
+    );
+
+    expect(Buffer.byteLength(JSON.stringify(capturedMessages), 'utf8'))
+      .toBeLessThanOrEqual(64 * 1024);
+    expect(
+      (capturedMessages as Array<{ role: string; content: string }>).at(-1),
+    ).toMatchObject({
+      role: 'user',
+      content: 'newest request must survive',
+    });
+    expect(response.agentLogs.some(log => log.includes('Compacted request history')))
+      .toBe(true);
+  });
+
+  it('removes a compacted first turn before answer-later resubmits it', async () => {
+    const assistant = new Assistant(makeAgents(), { maxRequestBytes: 64 * 1024 });
+    mockChat.mockRejectedValueOnce(new Error('HTTP 503'));
+    const message = 'large'.repeat(50_000);
+    await expect(assistant.getResponse(message)).rejects.toThrow('HTTP 503');
+    await assistant.getResponse('retry');
+    expect(capturedMessages).toHaveLength(2);
+    expect(capturedMessages.at(-1)).toMatchObject({ role: 'user', content: 'retry' });
+  });
+
+  it('caps stored tool output before the next model round', async () => {
+    const shell = new StubAgent(
+      'Shell',
+      'Run commands',
+      `head-${'x'.repeat(1_000_000)}-tail`,
+    );
+    mockChatResponses = [
+      {
+        content: null,
+        tool_calls: [{
+          id: 'large_tool',
+          type: 'function',
+          function: { name: 'Shell', arguments: '{"query":"large"}' },
+        }],
+      },
+      { content: 'continued', tool_calls: undefined },
+    ];
+    const assistant = new Assistant(makeAgents(shell));
+
+    await assistant.getResponse('run large tool');
+
+    const secondCallMessages = mockChat.mock.calls[1][0] as Array<{
+      role: string;
+      content: string;
+    }>;
+    const toolMessage = secondCallMessages.find(message => message.role === 'tool');
+    expect(toolMessage).toBeDefined();
+    expect(Buffer.byteLength(toolMessage!.content, 'utf8'))
+      .toBeLessThanOrEqual(256 * 1024);
+    expect(toolMessage!.content).toContain('truncated from');
+    expect(toolMessage!.content.startsWith('head-')).toBe(true);
+    expect(toolMessage!.content.endsWith('-tail')).toBe(true);
+  });
+
   it('handles agent errors gracefully in tool-call loop', async () => {
     class ErrorAgent extends BasicAgent {
       constructor() {

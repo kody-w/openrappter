@@ -85,8 +85,8 @@ a{color:var(--accent)}
 
     <h3>1. Look before installing</h3>
 <pre>curl -sf http://localhost:7071/health && echo "Brainstem is running"
-command -v openrappter || ls ~/.local/bin/openrappter</pre>
-    <p>If OpenRappter is already installed, skip to step 4. The installer never touches a running Brainstem (it skips that step when port 7071 is in use), so it is safe either way.</p>
+ls ~/.local/bin/openrappter ~/.openrappter/typescript/dist/index.js</pre>
+    <p>OpenRappter counts as installed only when both of those exist: they are what the installer makes. Another <code>openrappter</code> elsewhere on the PATH (an old global npm install, say) does not count: install anyway. If it is installed, skip to step 4. The installer never touches a running Brainstem (it skips that step when port 7071 is in use), so it is safe either way.</p>
 
     <h3>2. Install</h3>
     <p>Run the installer in the background and keep reading its output:</p>
@@ -98,8 +98,9 @@ command -v openrappter || ls ~/.local/bin/openrappter</pre>
 <pre>export PATH="$HOME/.local/bin:$PATH"</pre>
 
     <h3>4. Check it answers</h3>
-<pre>openrappter --task "Reply with exactly: OPENRAPPTER-OK"</pre>
-    <p>Done when the reply contains <code>OPENRAPPTER-OK</code>. If it says there is no sign-in, return to the code step (the Brainstem's page <a href="http://localhost:7071/login">localhost:7071/login</a> also signs in). Report the result to the person in one plain sentence.</p>
+<pre>~/.local/bin/openrappter --task "Reply with exactly: OPENRAPPTER-OK"</pre>
+    <p>Done when the reply contains <code>OPENRAPPTER-OK</code>. Report it to the person in one plain sentence.</p>
+    <p>If it is not signed in, sign in for them, never send them to a Terminal: if the Brainstem is running, use its sign-in (<code>curl -s -X POST http://localhost:7071/login</code> returns a code; relay it, wait for their yes, then check <code>curl -s http://localhost:7071/login/status</code>). Otherwise run <code>~/.local/bin/openrappter onboard</code> yourself in the background, relay the code it prints, and wait. Then run this check again.</p>
 
     <h3>5. Offer to help</h3>
     <p>Ask: <em>"Do you want OpenRappter to help set up this computer?"</em> If yes, start with <code>openrappter "What can you help me set up on this computer?"</code> and go through what it suggests together, one thing at a time, asking before each change.</p>

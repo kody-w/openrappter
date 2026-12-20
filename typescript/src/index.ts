@@ -17,6 +17,8 @@ import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
+import { registerHatchCommand } from './cli/hatch.js';
+import { registerTableCommand } from './cli/table.js';
 import { registerLanCommand, remoteTask } from './cli/lan.js';
 
 const execAsync = promisify(exec);
@@ -900,6 +902,8 @@ program
   });
 
 registerKeeperCommand(program);
+registerHatchCommand(program);
+registerTableCommand(program);
 registerLanCommand(program);
 
 // Onboard command

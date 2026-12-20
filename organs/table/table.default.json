@@ -1,0 +1,106 @@
+{
+  "about": "The table: brainstems that live side by side, one per model (a species) or per part of life (business, personal). Brainstems with the same model are clones that live different experiences (each keeps its own memory beside its own copy of the kernel).",
+  "kernel": "~/.brainstem/src/rapp_brainstem",
+  "token": "~/.brainstem/src/rapp_brainstem/.copilot_token",
+  "python": "~/.brainstem/venv/bin/python",
+  "homes": "~/.rapp-table/homes",
+  "brainstems": [
+    {
+      "name": "business",
+      "kind": "business",
+      "model": "claude-opus-5.5",
+      "port": 7201,
+      "soul": "souls/business.md"
+    },
+    {
+      "name": "personal",
+      "kind": "personal",
+      "model": "claude-sonnet-5.5",
+      "port": 7202,
+      "soul": "souls/personal.md"
+    },
+    {
+      "name": "opus",
+      "kind": "species",
+      "model": "claude-opus-5.5",
+      "port": 7211,
+      "soul": "souls/species.md"
+    },
+    {
+      "name": "astra",
+      "kind": "species",
+      "model": "gpt-6.3-astra",
+      "port": 7212,
+      "soul": "souls/species.md"
+    },
+    {
+      "name": "sol",
+      "kind": "species",
+      "model": "gpt-6.1-sol",
+      "port": 7213,
+      "soul": "souls/species.md"
+    },
+    {
+      "name": "neon",
+      "kind": "species",
+      "model": "gemini-4-neon",
+      "port": 7214,
+      "soul": "souls/species.md"
+    },
+    {
+      "name": "grok",
+      "kind": "species",
+      "model": "grok-4.7",
+      "port": 7215,
+      "soul": "souls/species.md"
+    },
+    {
+      "name": "haiku",
+      "kind": "species",
+      "model": "claude-haiku-5.5",
+      "port": 7216,
+      "soul": "souls/species.md"
+    },
+    {
+      "name": "astra-2",
+      "kind": "clone",
+      "of": "astra",
+      "model": "gpt-6.3-astra",
+      "port": 7222,
+      "soul": "souls/species.md"
+    }
+  ],
+  "routes": [
+    {
+      "to": "business",
+      "when": [
+        "invoice",
+        "client",
+        "customer",
+        "contract",
+        "proposal",
+        "revenue",
+        "pricing",
+        "meeting",
+        "dynamics",
+        "sales",
+        "business"
+      ]
+    },
+    {
+      "to": "personal",
+      "when": [
+        "son",
+        "family",
+        "basketball",
+        "school",
+        "song",
+        "home",
+        "weekend",
+        "birthday",
+        "personal"
+      ]
+    }
+  ],
+  "default_route": "personal"
+}

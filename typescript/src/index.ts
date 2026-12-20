@@ -776,6 +776,9 @@ program
   .argument('[message]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
   .option('--on <peer-name>', 'Run --task on a paired machine')
+  .option('--wait', 'Wait for a queued LAN result (default)', true)
+  .option('--no-wait', 'Return the queued LAN task ID immediately')
+  .option('--ttl <seconds>', 'LAN task lifetime in seconds (default 3600)', Number)
   .option('-e, --evolve <n>', 'Run N evolution ticks', parseInt)
   .option('-d, --daemon', 'Run as background daemon')
   .option('-s, --status', 'Show status')
@@ -785,7 +788,7 @@ program
   .action(async (message, options) => {
     if (options.on !== undefined) {
       if (!options.task || !options.on) throw new Error('Use --task <task> --on <peer-name>');
-      displayResult(await remoteTask(options.on, options.task));
+      displayResult(await remoteTask(options.on, options.task, options));
       return;
     }
     await ensureHomeDir();

@@ -33,9 +33,11 @@ const peerSession = new AsyncLocalStorage<ApprovalSession>();
 // "Allow for this session" on a peer's card lasts, for that peer only, until this gateway restarts.
 const peerSessions = new Map<string, ApprovalSession>();
 
-export function runPeerTask(name: string, task: string, run: () => Promise<string>): Promise<string> {
-  let session = peerSessions.get(name);
-  if (!session) peerSessions.set(name, session = new ApprovalSession());
+// `key` (the peer's pinned id) scopes "Allow for this session", so two peers sharing a display name never share grants;
+// the card shows only the readable name.
+export function runPeerTask(name: string, task: string, run: () => Promise<string>, key = name): Promise<string> {
+  let session = peerSessions.get(key);
+  if (!session) peerSessions.set(key, session = new ApprovalSession());
   return peerSession.run(session, async () => {
     const decision = await askFirst('peer.task', `Run a task from ${name}?`, task, { session });
     return decision === 'allowed' ? run() : blocked(decision);
@@ -63,7 +65,10 @@ export async function askFirst(kind: string, title: string, detail: string, opts
     try {
       const card = await pending;
       if (!peer) return 'pending';
-      await wait(card.id, 300);
+      if (!await wait(card.id, 300)) {
+        session.pending.delete(key);
+        return 'expired';
+      }
     } catch (error) {
       session.pending.delete(key);
       throw error;

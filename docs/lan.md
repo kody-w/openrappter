@@ -55,14 +55,47 @@ own approval still ask at Studio, and Studio's automatic approval (`full`) never
 applies to tasks from another machine.
 
 Pairing doesn't give a peer the dashboard, gateway RPCs, brainstems or a way
-to answer cards. The only LAN calls are pairing, a paired capability check,
-and a paired task. Requests are rate-limited by source address.
+to answer cards. Requests are rate-limited by source address.
+
+## Firewalled peers
+
+Leave LAN enabled and both gateways running. If Studio can't accept incoming
+connections, it can still call the sender. No firewall change, relay or new port
+is needed. `openrappter peers` shows `online (inbound)` for a direct connection,
+`pull-only` for a peer that checked in within 90 seconds but didn't answer,
+and `offline` otherwise.
+
+The CLI tries direct delivery first. A refused, reset or timed-out connection
+queues the task; a wrong certificate or rejected token does not. The CLI waits
+for the result by default (`--wait`). Use `--no-wait` to get the queued ID
+instead. Tasks expire after one hour by default (`--ttl` takes 1–86400 seconds).
+
+```sh
+openrappter --task "What time is it?" --on Studio --no-wait --ttl 600
+openrappter lan outbox
+openrappter lan outbox drop <id>
+```
+
+Only tasks not yet pulled can be dropped. The list shows IDs, destinations and
+deadlines, not task text. Studio still asks its owner through the same Allow
+card. An unanswered card expires; only a refusal is reported as declined.
+
+At startup and every 30 seconds, each gateway calls `peer.pull` on each paired
+machine and posts answers with `peer.result`. Both use the existing HTTPS
+`POST /`, pinned certificates and per-direction bearer tokens. The authenticated
+certificate selects the outbox. Under `~/.openrappter/lan/`, `outbox/<peer-id>/`
+holds tasks, results and the last check-in; `received/<peer-id>/` holds claims
+and cached answers. Files are private (`0600`). Queued records expire at the
+deadline. Direct receipts cover the 15-minute request timeout plus the queue
+TTL so a lost reply can be posted again without rerunning the task. If the
+receiver crashes after claiming a task but before saving an answer, the task
+expires rather than risking a second run.
 
 ## Disconnect
 
 `openrappter unpair Studio` immediately removes Studio's access here. Run
 unpair on the other machine too to clear its saved entry. `openrappter lan off`
-stops listening and advertising within a few seconds. It keeps pairings and
+stops listening, advertising and checking in within a few seconds. It keeps pairings and
 doesn't remove Windows firewall rules.
 
 ## Ports and files

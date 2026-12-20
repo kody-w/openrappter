@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
-import { listPeers, registerLanCommand } from '../cli/lan.js';
+import { listPeers, registerLanCommand, remoteTask } from '../cli/lan.js';
 import { saveConfig } from '../env.js';
 import { answer, get, listOpen } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
@@ -13,6 +13,7 @@ import { VERSION } from '../version.js';
 import { call, freshToken, pair, task } from './client.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { homeDir, localPeer, peers, updatePeer } from './peers.js';
+import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 
 const host = '127.0.0.1';
@@ -49,11 +50,11 @@ describe('LAN peers', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  async function show() {
-    display = createConnection(socketPath(b.local.home));
-    display.write(`${readPairKey(b.local.home)}\n`);
+  async function show(server = b) {
+    display = createConnection(socketPath(server.local.home));
+    display.write(`${readPairKey(server.local.home)}\n`);
     const [line] = await once(display, 'data');
-    expect(String(line)).toMatch(/^B: \d{6}\n$/);
+    expect(String(line)).toMatch(/^[AB]: \d{6}\n$/);
     return String(line).trim().slice(-6);
   }
 
@@ -96,6 +97,113 @@ describe('LAN peers', () => {
       vi.useRealTimers();
       await vi.waitFor(async () => expect(await get(card.id)).toBeNull());
     } finally { vi.useRealTimers(); }
+  });
+
+  async function firewalled() {
+    await pair(a.local, target(), await show());
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // B's advertised inbound port refuses connections; its client can still reach A.
+    await b.stop();
+    return peers(a.local.home)[0];
+  }
+
+  it('pulls on startup, asks on B and returns the first result once across repeated pulls', async () => {
+    const peer = await firewalled();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const waiting = remoteTask('B', 'private task');
+    await vi.waitFor(() => expect(outbox(a.local.home, peer)).toHaveLength(1));
+    const [item] = outbox(a.local.home, peer);
+    expect(item.expires - item.created).toBe(3600_000);
+    expect(statSync(join(a.local.home, 'lan', 'outbox', peer.id, `${item.id}.queued`)).mode & 0o777).toBe(0o600);
+    b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    await vi.waitFor(async () => expect(await listOpen()).toHaveLength(1));
+    expect(run).not.toHaveBeenCalled();
+    await b.checkIn();
+    expect((await decide(1)).ctx).toBe('private task');
+    await expect(waiting).resolves.toBe('Answer: private task');
+    const [sender] = peers(b.local.home);
+    await call(b.local, sender, 'peer.result', { id: item.id, answer: 'replacement' }, sender.token_we_use);
+    expect(await waitForResult(a.local.home, peer, item)).toBe('Answer: private task');
+    await b.checkIn();
+    expect(run).toHaveBeenCalledTimes(1);
+    await listPeers(bonjour);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('B  paired  pull-only'));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("B can't take incoming connections"));
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private task'));
+  });
+
+  it('distinguishes a denial from an unanswered card and never runs either task', async () => {
+    const peer = await firewalled();
+    await remoteTask('B', 'deny', { wait: false });
+    const [first] = outbox(a.local.home, peer);
+    b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    await decide(2);
+    expect(await waitForResult(a.local.home, peer, first)).toContain('declined');
+    const waiting = remoteTask('B', 'no answer');
+    await vi.waitFor(() => expect(outbox(a.local.home, peer)).toHaveLength(1));
+    const checking = b.checkIn();
+    await vi.waitFor(async () => expect(await listOpen()).toHaveLength(1));
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+    await checking;
+    expect(await waiting).toContain('expired');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('binds pull and result to the authenticated peer, not a supplied ID', async () => {
+    await firewalled();
+    const id = await remoteTask('B', 'only B', { wait: false });
+    const c = await localPeer(join(root, 'c'), { ...settings, port: 18791, name: 'C' });
+    await pair(c, { host, port: a.local.port }, await show(a));
+    const [sender] = peers(c.home);
+    const [reverse] = peers(b.local.home);
+    await expect(call(c, sender, 'peer.pull', {}, reverse.token_we_use)).rejects.toThrow('403');
+    expect((await call(c, sender, 'peer.pull', { peer: b.local.id }, sender.token_we_use)).result).toEqual([]);
+    expect((await call(b.local, reverse, 'peer.pull', {}, reverse.token_we_use)).result).toMatchObject([{ id }]);
+    await expect(call(c, sender, 'peer.result', { id, answer: 'fake' }, sender.token_we_use)).rejects.toThrow('403');
+  });
+
+  it('lists and drops queued IDs without logging text, and expires uncollected work', async () => {
+    const peer = await firewalled();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const id = await remoteTask('B', 'private', { wait: false });
+    const cli = new Command();
+    registerLanCommand(cli);
+    await cli.parseAsync(['lan', 'outbox'], { from: 'user' });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(id));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('private'));
+    await cli.parseAsync(['lan', 'outbox', 'drop', id], { from: 'user' });
+    expect(outbox(a.local.home, peer)).toEqual([]);
+    const waiting = remoteTask('B', 'expire', { ttl: 10 });
+    await vi.waitFor(() => expect(outbox(a.local.home, peer)).toHaveLength(1));
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11_000);
+    await expect(waiting).rejects.toThrow('expired');
+    const [sender] = peers(b.local.home);
+    expect((await call(b.local, sender, 'peer.pull', {}, sender.token_we_use)).result).toEqual([]);
+  });
+
+  it('does not re-run a delivered direct task or queue authentication failures', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const claim = newClaim(5);
+    const first = task(a.local, peer, 'direct', claim);
+    await decide(1);
+    expect(await first).toBe('Answer: direct');
+    // The direct reply was lost. The fallback window starts after the timeout.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10_000);
+    const item = newTicket(claim);
+    enqueue(a.local.home, peer, item, 'direct');
+    await b.checkIn();
+    expect(await waitForResult(a.local.home, peer, item)).toBe('Answer: direct');
+    expect(run).toHaveBeenCalledTimes(1);
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    updatePeer(b.local.home, a.local.id);
+    await expect(remoteTask('B', 'bad auth', { wait: false })).rejects.toThrow('403');
+    expect(outbox(a.local.home, peer)).toEqual([]);
   });
 
   it('pairs once, stores reciprocal private tokens and revokes immediately', async () => {

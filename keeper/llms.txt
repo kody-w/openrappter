@@ -1,0 +1,14 @@
+# RarKeeper
+
+> Your AI lives on. Everything in its place. RarKeeper is a headless, AI-first program (`rar-keeper`) that files every RAPP agent and Brainstem on a computer into the user's own RAR (RAPP Agent Registry), runs and backs up their global Brainstem, and carries their AI (soul, memory, agents) between computers. Built on Brainstem · speaks RAPP.
+
+- Install: `curl -fsSL https://kody-w.github.io/rar-keeper/install.sh | sh` (or `cargo install --git https://github.com/kody-w/rar-keeper`, then `rar-keeper init`)
+- MCP server: `rar-keeper mcp` (stdio). Every tool description says when to use it.
+- Shell: every command takes `--json`; envelope `{"schema":"rar-keeper/1","command","ok","exit","data"}`; exit 0 ok, 1 error, 2 usage, 3 needs the person, 4 unfiled (--strict).
+- Key commands: summary, orphans, adopt, undo, log, ask, do, carry export/restore, needs/decide, connect/disconnect, brainstem, doctor, help --json.
+- Safety: copies unchanged, never secrets, never patches the Brainstem, draft PRs only for RARs the user doesn't own.
+
+## Docs
+- [AGENTS.md](https://github.com/kody-w/rar-keeper/blob/main/AGENTS.md): how an AI should use it
+- [contracts/rar-keeper.v1.json](https://github.com/kody-w/rar-keeper/blob/main/contracts/rar-keeper.v1.json): CLI and MCP contract
+- [contracts/rapp.v1.md](https://github.com/kody-w/rar-keeper/blob/main/contracts/rapp.v1.md): the RAPP agent standard as RarKeeper reads it

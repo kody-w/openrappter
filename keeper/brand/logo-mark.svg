@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="RarKeeper">
+  <rect width="64" height="64" rx="14" fill="#0E1726"/>
+  <circle cx="30" cy="34" r="16" fill="none" stroke="#F6F3EA" stroke-width="4" stroke-dasharray="80 21" stroke-linecap="round" transform="rotate(-62 30 34)"/>
+  <g stroke="#F6F3EA" stroke-width="4" stroke-linecap="round">
+    <line x1="30" y1="22" x2="30" y2="27"/>
+    <line x1="19.6" y1="40" x2="23.9" y2="37.5"/>
+    <line x1="40.4" y1="40" x2="36.1" y2="37.5"/>
+  </g>
+  <circle cx="44" cy="20" r="7" fill="#F5A524"/>
+  <circle cx="44" cy="20" r="2.6" fill="#0E1726"/>
+</svg>

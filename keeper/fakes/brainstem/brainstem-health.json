@@ -1,0 +1,1 @@
+{"agents": ["ContextMemory", "ManageMemory", "HelloAgent"], "brainstem_dir": "~/.brainstem/src/rapp_brainstem", "copilot": "\u2713", "copilot_username": null, "model": "claude-sonnet", "quarantined": [], "soul": "~/.brainstem/src/rapp_brainstem/soul.md", "status": "ok", "version": "0.6.17", "voice_mode": false}

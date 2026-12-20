@@ -772,7 +772,21 @@ refresh_shell_command_cache() {
 # ── Homebrew (macOS) ────────────────────────────────────────
 install_homebrew() {
     if [[ "$OS" == "macos" ]]; then
+        # Already installed but not on PATH (cron, launchd, a bare shell): use it, never install it again.
         if ! command -v brew &> /dev/null; then
+            local existing
+            for existing in ${OPENRAPPTER_BREW_CANDIDATES:-/opt/homebrew/bin/brew /usr/local/bin/brew}; do
+                if [[ -x "$existing" ]]; then
+                    eval "$("$existing" shellenv)"
+                    break
+                fi
+            done
+        fi
+        if ! command -v brew &> /dev/null; then
+            if [[ "$DRY_RUN" == "1" ]]; then
+                ui_info "Homebrew not found: would install it (dry run, nothing changed)"
+                return 0
+            fi
             ui_info "Homebrew not found, installing"
             run_quiet_step "Installing Homebrew" run_remote_bash "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 
@@ -857,6 +871,11 @@ install_node() {
     # 2. Platform package manager (Homebrew / NodeSource)
     # 3. Fresh nvm install
     # 4. Direct Node.js tarball download (last resort, no root needed)
+
+    if [[ "$DRY_RUN" == "1" ]]; then
+        ui_info "Node.js ${MIN_NODE}+ not found: would install it (dry run, nothing changed)"
+        return 0
+    fi
 
     # Source any existing version manager environments first
     source_nvm_if_present
@@ -1267,6 +1286,11 @@ ensure_build_tools() {
 
     # Check if gcc and make are available
     if command -v gcc &>/dev/null && command -v make &>/dev/null; then
+        return 0
+    fi
+
+    if [[ "$DRY_RUN" == "1" ]]; then
+        ui_info "Build tools not found: would install them (dry run, nothing changed)"
         return 0
     fi
 

@@ -524,6 +524,29 @@ fi
 
 # ── Results ─────────────────────────────────────────────────
 printf "\n\033[1m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+# ── Dry run changes nothing; an installed Homebrew off PATH is reused (2026-12-20) ──
+echo ""
+echo "Dry run and existing Homebrew"
+dr_tmp="$(mktemp -d)"
+remote_calls="$dr_tmp/remote-calls"
+run_remote_bash() { echo "$*" >> "$remote_calls"; }
+run_quiet_step() { shift; "$@"; }
+saved_path="$PATH"; saved_os="${OS:-}"; saved_dry="${DRY_RUN:-0}"
+OS=macos; DRY_RUN=1; PATH="/usr/bin:/bin"
+out="$(OPENRAPPTER_BREW_CANDIDATES="$dr_tmp/none" install_homebrew 2>&1)"
+assert_contains "$out" "would install it (dry run" "dry run: a missing Homebrew is reported, not installed"
+assert_eq "$([ -s "$remote_calls" ] && echo called || echo none)" "none" "dry run: the Homebrew installer script is never run"
+out="$(install_node 2>&1 || true)"
+assert_contains "$out" "would install it (dry run" "dry run: a missing Node.js is reported, not installed"
+mkdir -p "$dr_tmp/brewbin"
+printf '#!/bin/bash\nif [ "$1" = shellenv ]; then echo "export PATH=%s:\\$PATH"; fi\n' "$dr_tmp/brewbin" > "$dr_tmp/brewbin/brew"
+chmod +x "$dr_tmp/brewbin/brew"
+DRY_RUN=0
+out="$(OPENRAPPTER_BREW_CANDIDATES="$dr_tmp/brewbin/brew" install_homebrew 2>&1)"
+assert_contains "$out" "already installed" "an installed Homebrew that is not on PATH is reused"
+assert_eq "$([ -s "$remote_calls" ] && echo called || echo none)" "none" "an installed Homebrew is never installed again"
+PATH="$saved_path"; OS="$saved_os"; DRY_RUN="$saved_dry"; rm -rf "$dr_tmp"
+
 printf "\033[1m Results: %d passed, %d failed, %d total\033[0m\n" "$TESTS_PASSED" "$TESTS_FAILED" "$TESTS_RUN"
 printf "\033[1m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n\n"
 

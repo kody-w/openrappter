@@ -233,7 +233,7 @@ It may, without asking:
 7. **Digest.** Turn the last working stretch into lessons in the protocol, field notes and memory; shelve its
    exhaust; rotate logs that have grown large. Shelve first, verify, then let go.
 
-It runs on five rhythms:
+It runs on six rhythms:
 
 | Rhythm | How often | What a member does |
 |---|---|---|
@@ -242,6 +242,23 @@ It runs on five rhythms:
 | Digest | Daily | Members compare lists; duplicates collapse in the view; the pack view and the owner's list are refreshed |
 | Tidy | Weekly | Clears its own expired cards, logs, scratch and test keys; re-checks safekeeping copies against their hashes |
 | Heal | On a symptom | Restarts its own gateway, retries its own deliveries, re-queues its own visits |
+| Harvest | When idle and well | Takes free backlog work matched to its own abilities and leaves drafts for the owner |
+
+The rhythms are a ladder of needs, and a member climbs only as far as the rungs below it hold. The owner's
+framing: homeostasis means the creature is thriving, and a thriving creature has sweat equity to spend higher up.
+
+| Need | Met when | Rhythm that keeps it |
+|---|---|---|
+| Alive | The gateway runs; disk and memory have room | Pulse, Heal |
+| Safe | Unpublished work is safekept; backups restore; records are true | Sense, Tidy |
+| Belonging | Pairings are live; it is seen by the pack and sees it | Pulse, Digest |
+| Competence | Its holdings are listed, digested and current | Sense, Digest |
+| Contribution | Spare capacity goes to the owner's backlog | Harvest |
+
+A member that is short of disk does not harvest; it tidies. A member cut off from the pack does not digest; it
+heals. Harvest is local compute only, low priority, never while the owner is using the machine, stops when they
+return, and never invents work: the backlog comes from the owner. Results are drafts in one place, never pushed,
+published, installed or merged.
 
 A member only ever repairs itself. Anything beyond itself becomes a visit or a line in the digest. The owner gets
 at most one digest a day, and only if something changed. Anything larger than a tidy is proposed with its size,

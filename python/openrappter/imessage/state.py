@@ -374,6 +374,46 @@ class IMessageState:
         ).fetchone()
         return dict(row) if row else None
 
+    def carrier_inbound(self, chat: str, guid: str, line: str) -> None:
+        with self._transaction():
+            self._db.execute(
+                "INSERT OR IGNORE INTO carrier_in(chat,guid,line) VALUES(?,?,?)",
+                (self._digest("carrier-chat", chat), self._digest("message-guid", guid), line),
+            )
+
+    def carrier_lines(self, chat: str, cursor: int) -> list[str]:
+        rows = self._db.execute(
+            "SELECT line FROM carrier_in WHERE chat=? ORDER BY seq LIMIT 128 OFFSET ?",
+            (self._digest("carrier-chat", chat), cursor),
+        )
+        return [row["line"] for row in rows]
+
+    def carrier_enqueue(self, chat: str, line: str) -> str:
+        key = uuid.uuid4().hex
+        with self._transaction():
+            self._db.execute("DELETE FROM carrier_out WHERE deadline < ?", (time.time() - 86400,))
+            self._db.execute(
+                "INSERT INTO carrier_out VALUES(?,?,?,?,'waiting')",
+                (key, self._digest("carrier-chat", chat), line, time.time() + 12),
+            )
+        return key
+
+    def carrier_claim(self, chat: str) -> tuple[str, str] | None:
+        with self._transaction():
+            row = self._db.execute(
+                "SELECT id,line FROM carrier_out WHERE chat=? AND status='waiting' AND deadline>? "
+                "ORDER BY deadline LIMIT 1", (self._digest("carrier-chat", chat), time.time()),
+            ).fetchone()
+            if row:
+                self._db.execute("UPDATE carrier_out SET status='sending' WHERE id=?", (row["id"],))
+                return row["id"], row["line"]
+        return None
+
+    def carrier_status(self, key: str, status: str | None = None) -> str:
+        if status:
+            self._db.execute("UPDATE carrier_out SET status=? WHERE id=?", (status, key))
+        return self._db.execute("SELECT status FROM carrier_out WHERE id=?", (key,)).fetchone()["status"]
+
     def begin_outbound(self, guid: str, conversation_key: str, text: str) -> str:
         inbound_hash = self._digest("message-guid", guid)
         with self._transaction():
@@ -587,6 +627,12 @@ class IMessageState:
             );
             CREATE INDEX IF NOT EXISTS idx_inbox_pending
               ON inbox(processed,next_retry,rowid_value);
+            CREATE TABLE IF NOT EXISTS carrier_in (
+              seq INTEGER PRIMARY KEY, chat TEXT NOT NULL, guid TEXT UNIQUE, line TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS carrier_out (
+              id TEXT PRIMARY KEY, chat TEXT NOT NULL, line TEXT NOT NULL, deadline REAL, status TEXT
+            );
             CREATE TABLE IF NOT EXISTS history (
               sequence INTEGER PRIMARY KEY AUTOINCREMENT,
               conversation TEXT NOT NULL,

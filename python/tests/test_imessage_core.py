@@ -1,3 +1,4 @@
+import io
 import json
 import multiprocessing
 import time
@@ -12,7 +13,8 @@ from openrappter.agents.manage_memory_agent import ManageMemoryAgent
 from openrappter.imessage.config import ConfigError, IMessageConfig
 from openrappter.imessage.service import IMessageService
 from openrappter.imessage.state import IMessageState
-from openrappter.imessage.rpc import ImsgRpcError
+from openrappter.imessage.rpc import ImsgRpcAmbiguous, ImsgRpcError, ImsgRpcNotSent, ImsgRpcTimeout
+from openrappter.imessage.cli import _carrier
 
 
 OWNER = "+15550000001"
@@ -102,6 +104,47 @@ def group_message(guid="GROUP-1", rowid=2, text="@rappter hello", chat_id=42):
         "chat_guid": f"iMessage;+;group-{chat_id}",
         "participants": [OWNER, FRIEND],
     }
+
+
+def test_carrier_reads_only_enrolled_non_echo_lines(tmp_path, monkeypatch, capsys):
+    cfg = config(tmp_path)
+    supervisor = FakeSupervisor()
+    service = IMessageService(cfg, supervisor=supervisor)
+    line = "🦖pack1 sealed"
+    monkeypatch.setenv("OPENRAPPTER_CARRIER_TO", "iMessage;-;self")
+    assert service.process_message(owner_message(text=line)) == "carrier"
+    assert service.process_message(group_message(text=line)) == "invalid_carrier"
+    assert not supervisor.requests
+    assert _carrier(cfg, "carrier-read") == 0
+    assert capsys.readouterr().out == line + "\n"
+    monkeypatch.setenv("OPENRAPPTER_CARRIER_CURSOR", "1")
+    assert _carrier(cfg, "carrier-read") == 0
+    assert not capsys.readouterr().out
+    monkeypatch.setenv("OPENRAPPTER_CARRIER_TO", "iMessage;-;other")
+    with pytest.raises(ConfigError):
+        _carrier(cfg, "carrier-send")
+
+
+@pytest.mark.parametrize("error,code", [(None, 0), (ImsgRpcNotSent, 2), (ImsgRpcAmbiguous, 3), (ImsgRpcTimeout, 3)])
+def test_carrier_uses_single_writer_and_durable_outcomes(tmp_path, monkeypatch, error, code):
+    cfg = config(tmp_path)
+    supervisor = FakeSupervisor()
+    service = IMessageService(cfg, supervisor=supervisor)
+    line = "🦖pack1 sealed"
+    monkeypatch.setenv("OPENRAPPTER_CARRIER_TO", "iMessage;-;self")
+    monkeypatch.setattr("sys.stdin", io.StringIO(line + "\n"))
+    if error:
+        def fail(*args, **kwargs):
+            supervisor.requests.append(args)
+            raise error("test")
+        supervisor.request = fail
+    monkeypatch.setattr(time, "sleep", lambda _: service._send_carrier())
+    assert _carrier(cfg, "carrier-send") == code
+    service._send_carrier()
+    assert len(supervisor.requests) == 1
+    if not error:
+        assert supervisor.requests[0][1] == {"chat_guid": "iMessage;-;self", "text": line, "service": "imessage"}
+        assert service.process_message(owner_message("BOT-GUID", text=line)) == "outbound_echo"
 
 
 def test_config_rejects_cross_principal_handle_links(tmp_path):

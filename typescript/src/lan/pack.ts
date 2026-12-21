@@ -11,7 +11,8 @@ import { config, fingerprint, homeDir, localPeer, peers, redactTokens } from './
 import { packVisits } from './visits.js';
 import { counts, packBenches, scanned } from './absorb.js';
 import { benchLines } from './benches.js';
-import { holdings } from './holdings.js';
+import { holdings, localAbilities } from './holdings.js';
+import { carrierState, lastAdvert, wideRoute } from './carrier-state.js';
 
 const unix = 'curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join';
 const hatchery = {
@@ -36,7 +37,12 @@ export async function packStatus(): Promise<PackStatus> {
         name: peer.name, os: null, version: null, status: 'offline' as const, lastSeen: lastPull(home, peer),
       };
       const scan = scanned(home, peer);
+      const { remaining } = carrierState(home, peer);
+      const route = local && wideRoute(home, peer);
       return { fingerprint: fingerprint(peer.id), ...info, holds: scan && counts(scan.remote.items),
+        abilities: lastAdvert(home, peer)?.advert?.abilities ?? scan?.remote.abilities,
+        wide: info.status === 'offline' && !('blocked' in info) && route ? display(route.label) : undefined,
+        budget: route || peer.lend ? `${remaining}/200 carrier sends left today` : undefined,
         newToYou: scan?.missing.length, absorb: scan && [scan.status, ...scan.details.map(display)].join(' · ') };
     })),
     packVisits(local ? targets : []),
@@ -52,7 +58,7 @@ export async function packStatus(): Promise<PackStatus> {
   return {
     local: {
       name: display(config(home).lan.name), os: process.platform, version: VERSION,
-      lan: lan.enabled, autostart: autostartInstalled(), holds: counts(holdings(home).items),
+      lan: lan.enabled, autostart: autostartInstalled(), holds: counts(holdings(home).items), abilities: localAbilities(home),
     },
     peers: machines.map(p => ({ ...p, name: display(p.name) })),
     benches: packBenches(home).map(({ bench }) => benchLines(bench).map(display)),

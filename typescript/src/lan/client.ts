@@ -78,7 +78,7 @@ async function afterPair(local: LocalPeer, id: string) {
   }
 }
 
-export async function joinPack(local: LocalPeer, target: Address) {
+export async function joinPack(local: LocalPeer, target: Address, fallback: Address[] = []) {
   const { home, id, name, port } = local;
   const known = peers(home);
   const existing = known.find(p => target.id ? p.id === target.id : p.host === target.host && p.port === target.port);
@@ -87,7 +87,14 @@ export async function joinPack(local: LocalPeer, target: Address) {
     return `Already paired with ${existing.name}`;
   }
   // Direct hosts have no Bonjour record. Get only public identity, then pin the approval request to that certificate.
-  const info = await call(local, target, 'peer.joinInfo', {});
+  let info;
+  try {
+    info = await call(local, target, 'peer.joinInfo', {});
+  } catch (error) {
+    // Only retry discovery, never an approval request.
+    if (!target.id || !fallback.length || fallback[0].id !== target.id || !unreachable(error)) throw error;
+    return joinPack(local, fallback[0], fallback.slice(1));
+  }
   const member = identity.safeParse(info.result);
   if (!member.success || member.data.id !== info.id) throw new Error('Invalid member identity');
   const pinned = { ...target, id: info.id };

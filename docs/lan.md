@@ -36,6 +36,36 @@ The installer uses `lan on --remote`. On Windows it queues a missing Private
 firewall rule as a visit instead of requesting elevation. [Outbound pull](#firewalled-peers)
 works without this change. At least the member must accept the initial connection.
 
+## Recruiting a Hatch-linked device
+
+On a member with LAN enabled and its gateway running, check `openrappter pack`.
+Hatch peers not yet in the pack appear **at the fence** with their invitation
+state. With [updated Hatch sync](organs.md#hatch-pull) running on both ends:
+
+```sh
+openrappter hatch invite-to-pack laptop.local
+```
+
+The invitation carries the member's call sign, private IPv4 addresses, port
+and full LAN certificate pin. It expires after 30 minutes; each pairing is
+limited to three invitations per direction per hour. No code travels with it.
+
+1. The laptop asks **RAPPTER-1 invites this machine to join the pack
+   (fingerprint abcd-1234). 1. Join 2. Not now**. Check the name and
+   fingerprint. Its notifier or configured relay carries the card. Without
+   either, Hatch sends a reference back to the inviting member, which
+   mirrors the question for its notifier. The answer returns by Hatch and
+   applies only to that open invitation. The first answer wins.
+2. **Join** enables LAN remotely and runs the normal `join` against the
+   pinned member. The member still asks **Allow** or **Not now** on its
+   own join card. Compare both fingerprints as in [Joining](#joining).
+   Approval of the invitation alone does not pair the machines.
+
+A standalone Brainstem without OpenRappter shows the one-line installer on
+the first card. **Join** queues that line as a visit instead of running it.
+No answer, an expired invitation or **Not now** never starts a join.
+The member needs a working notification path for the owner to answer remotely.
+
 ## Pair once
 
 1. On both machines, run `openrappter lan on`. A running gateway picks it up

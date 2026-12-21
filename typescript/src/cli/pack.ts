@@ -24,6 +24,7 @@ export function registerPackCommand(program: Command) {
       line('Gates');
       if (!peers.length) line('No paired machines');
       for (const p of peers) line(`${p.name}: ${gateLabel[p.status]}`);
+      for (const p of pack.fence ?? []) line(`${p.name}: at the fence (${p.invite})`);
       line(`Ranger visits: ${pack.visits.length}`);
       for (const v of pack.visits) {
         line(`${v.waiting ? 'Waiting to reach ' : ''}${v.machine}: ${v.what}`);

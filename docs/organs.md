@@ -17,3 +17,21 @@ not authorize tasks, and pairing for tasks does not share a mailbox.
 | Installers | Install the runtime and CLI: [shell](../install.sh), [PowerShell](../install.ps1) | `bash install.sh` or `.\install.ps1` | No installer listener | Shell offers global Brainstem setup (`--no-brainstem` skips it). PowerShell's gateway startup is not the Grail install step. |
 
 Design rule for every organ: [remote-first](remote-first.md).
+
+## Hatch pull
+
+With sync on, each side checks in about every 30 seconds. Alongside normal
+push, `POST /v1/messages/pull` asks for up to eight pending messages over
+the same mutually authenticated, pinned TLS connection. The certificate
+selects the mailbox. The caller stores messages locally and sends their IDs
+on its next check-in. A lost receipt causes a retry, not a second copy.
+`openrappter hatch history <peer>` marks incoming turns `pushed` or
+`collected`. Revoking a pin cuts off both paths.
+
+Only one side needs to accept inbound connections. Old listeners still take
+ordinary pushes, but an old organ cannot collect or answer pulls. **Update
+the organ once on both ends**: with the updated CLI, run `openrappter hatch down`,
+`openrappter hatch install`, then `openrappter hatch up`. Install replaces
+only the known previous version and keeps identity, pairings and messages.
+For a standalone Brainstem, replace the verified agent file and restart
+the process running sync. Updating just the sender won't fix an old receiver.

@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { hatchStatus, verifiedAgent } from '../hatch.js';
+import { atFence, hatchStatus, verifiedAgent } from '../hatch.js';
+import { localPeer } from '../../lan/peers.js';
 import { serviceFile } from '../../infra/hatch-service.js';
 
 let home: string;
@@ -55,6 +56,25 @@ it('reports names and last check, never certificates, keys or arbitrary snapshot
     identity: 'desk.local', peers: ['other.local'], listeners: [], lastSyncCheck: '1970-01-01T00:01:40.000Z',
   });
 });
+
+it.skipIf(process.platform === 'win32')('shows a queued invitation at the fence without exposing either identity',
+  async () => {
+    const local = await localPeer(home, { enabled: true, name: 'Studio', port: 18791 });
+    const root = join(home, 'hatch');
+    mkdirSync(root);
+    writeFileSync(join(root, 'paired.json'), JSON.stringify({ 'desk.local': local.tls.cert }));
+    const agent = '../organs/hatch/hatch_agent.py';
+    const result = spawnSync('python3', [agent, 'invite-to-pack', 'desk.local', JSON.stringify({
+      name: 'RAPPTER-1', addresses: ['192.168.1.10'], port: 18791, fingerprint: local.id,
+      expires: Math.floor(Date.now() / 1000) + 600,
+    })], { env: { ...process.env, HOME: home, OPENRAPPTER_HOME: home }, encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(await atFence(root, [])).toEqual([{ name: 'desk.local', invite: 'queued' }]);
+    const db = (await import('better-sqlite3')).default(join(root, 'messages.sqlite3'));
+    db.prepare('INSERT INTO members SELECT channel, ? FROM invites').run(local.id);
+    db.close();
+    expect(await atFence(root, [{ id: local.id, host: '192.168.1.42' }])).toEqual([]);
+  });
 
 it('generates per-user service arguments without registering services', () => {
   const args = ['/node', '/a & b/serve.mjs', '/profile', '/python', '/agent'];

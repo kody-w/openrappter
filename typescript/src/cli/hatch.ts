@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash, X509Certificate } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir, hostname, networkInterfaces } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -9,10 +9,14 @@ import type { Command } from 'commander';
 import { loadEnv } from '../env.js';
 import { service } from '../infra/hatch-service.js';
 import { addVisit } from '../visits/index.js';
+import { config, localPeer, save, type Peer } from '../lan/peers.js';
+import { relaySetting } from '../lan/cards.js';
+import { create, get, notifyCommand } from '../needs/index.js';
 
 const packaged = fileURLToPath(new URL('../organs/hatch/', import.meta.url));
 const bundle = existsSync(packaged) ? packaged : fileURLToPath(new URL('../../../organs/hatch/', import.meta.url));
-const digest = '77f413996db72227d6b96cf4b81c0094411cddaacdb4d175d8bd8a1fa48ecdec';
+const previous = '77f413996db72227d6b96cf4b81c0094411cddaacdb4d175d8bd8a1fa48ecdec';
+const digest = '8e78533f8dcf2f12b5ac984002a899ad3d1741b37d0653a3a15a5fda368f749c';
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 const home = () => process.env.OPENRAPPTER_HOME || join(homedir(), '.openrappter');
@@ -47,7 +51,7 @@ function interpreter(brainstem: string, serving: boolean) {
       'Options > + > that file > Allow incoming connections)';
     const visit = addVisit(step, { why: 'other machines can send to Hatch here' });
     console.error(`The firewall blocks incoming Hatch connections here. Queued for your next visit (${visit.id}): ${step}. ` +
-      'Sending from this machine still works meanwhile.');
+      'Sending and collecting from this machine still work meanwhile.');
     return first;
   }
   throw new Error('Hatch requires Python 3.10+ with TLS 1.3.');
@@ -69,6 +73,43 @@ function listening(address: string) {
   });
 }
 
+function privateAddresses(interfaces: ReturnType<typeof networkInterfaces>) {
+  return Object.values(interfaces).flat().filter(n => n && !n.internal && n.family === 'IPv4' &&
+    /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(n.address)).map(n => n!.address);
+}
+
+export async function atFence(root: string, known: Pick<Peer, 'id' | 'host'>[]) {
+  const paired = join(root, 'paired.json');
+  if (!existsSync(paired)) return [];
+  const pins: Record<string, string> = JSON.parse(readFileSync(paired, 'utf8'));
+  const file = join(root, 'messages.sqlite3');
+  const db = existsSync(file) ? (await import('better-sqlite3')).default(file, { readonly: true }) : null;
+  try {
+    const current = !!db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='invites'").get();
+    const fence = [];
+    for (const [name, cert] of Object.entries(pins)) {
+      if (!host.test(name)) continue;
+      const channel = current ? `${name}:${createHash('sha256').update(new X509Certificate(cert).raw).digest('hex')}` : '';
+      const member = current && db?.prepare('SELECT pin FROM members WHERE channel=?').get(channel) as { pin: string } | undefined;
+      if (known.some(p => member ? p.id === member.pin : p.host === name)) continue;
+      const latest = current && db?.prepare(`SELECT state, invites.expires, pending FROM invites
+        JOIN messages USING(channel,role,id) WHERE channel=?
+        ORDER BY created DESC LIMIT 1`).get(channel) as { state: string; expires: number; pending: number } | undefined;
+      let invite = 'not invited';
+      if (latest) {
+        if (['approved', 'declined', 'visit'].includes(latest.state)) invite = latest.state;
+        else if (latest.expires <= Date.now() / 1000) invite = 'expired';
+        else if (latest.state === 'queued') invite = latest.pending ? 'queued' : 'delivered';
+        else invite = 'awaiting approval';
+      }
+      fence.push({ name, invite });
+    }
+    return fence;
+  } finally {
+    db?.close();
+  }
+}
+
 export async function hatchStatus(root: string, interfaces = networkInterfaces()) {
   const read = (file: string) => existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : '';
   const name = read('identity/name').trim();
@@ -82,8 +123,7 @@ export async function hatchStatus(root: string, interfaces = networkInterfaces()
   }
   const peers = Object.keys(snapshot('paired.json')).filter(p => host.test(p));
   const checked = snapshot('presence.json').checked;
-  const addresses = Object.values(interfaces).flat().filter(n => n && !n.internal && n.family === 'IPv4' &&
-    /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(n.address)).map(n => n!.address);
+  const addresses = privateAddresses(interfaces);
   const open = await Promise.all(addresses.map(listening));
   return {
     identity: host.test(name) ? name : null, peers,
@@ -105,8 +145,16 @@ export async function runHatch(action: string, args: string[] = []) {
     const bytes = verifiedAgent(join(bundle, 'hatch_agent.py'));
     if (!existsSync(kernel)) throw new Error('Install the global Brainstem first.');
     mkdirSync(dirname(agent), { recursive: true });
-    if (existsSync(agent)) verifiedAgent(agent);
-    else writeFileSync(agent, bytes, { flag: 'wx', mode: 0o600 });
+    if (!existsSync(agent)) writeFileSync(agent, bytes, { flag: 'wx', mode: 0o600 });
+    else if (lstatSync(agent).isFile() && createHash('sha256').update(readFileSync(agent)).digest('hex') === previous) {
+      save(agent, bytes.toString());
+    } else verifiedAgent(agent);
+    // Brainstem and the login service may not inherit the interactive user's PATH.
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const source = import.meta.url.endsWith('.ts');
+    const entry = fileURLToPath(new URL(source ? '../index.ts' : '../index.js', import.meta.url));
+    const loader = source ? ['--import', import.meta.resolve('tsx')] : [];
+    save(join(root, 'cli.json'), JSON.stringify([process.execPath, ...loader, entry]));
     if (existsSync(join(root, 'identity/name')) && existsSync(join(root, 'paired.json'))) return;
     if (windows && spawnSync('where.exe', ['openssl']).status !== 0) {
       const git = join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'usr', 'bin');
@@ -120,6 +168,15 @@ export async function runHatch(action: string, args: string[] = []) {
     verifiedAgent(agent);
   }
   if (action === 'up') return service(root, [process.execPath, join(bundle, 'serve.mjs'), home(), python, agent]);
+  if (action === 'invite-to-pack') {
+    const { lan } = config();
+    if (!lan.enabled) throw new Error('Enable LAN on the inviting member first.');
+    const member = await localPeer(home(), lan);
+    const addresses = [...new Set(privateAddresses(networkInterfaces()))].slice(0, 8);
+    if (!addresses.length) throw new Error('No private LAN address available.');
+    args.push(JSON.stringify({ name: member.name, addresses, port: member.port,
+      fingerprint: member.id, expires: Math.floor(Date.now() / 1000) + 1800 }));
+  }
   if (action === 'invite') {
     args = [resolve(`hatch-${Date.now()}.json`)];
     console.log(`Invitation: ${args[0]}`);
@@ -137,4 +194,10 @@ export function registerHatchCommand(program: Command) {
   hatch.command('pair <file>').action((file: string) => runHatch('pair', [file]));
   hatch.command('send <peer> <text>').action((peer: string, text: string) => runHatch('send', [peer, text]));
   hatch.command('history <peer>').action((peer: string) => runHatch('history', [peer]));
+  hatch.command('invite-to-pack <peer>').action((peer: string) => runHatch('invite-to-pack', [peer]));
+  hatch.command('approval <id> <title> <context> <expires>', { hidden: true })
+    .action(async (id: string, title: string, ctx: string, expires: string) => {
+      if (!await get(id)) await create(title, ['Join', 'Not now'], { id, ctx, source: 'hatch', expires: Number(expires) });
+      if (!notifyCommand() && !relaySetting(home()).peer) console.log('Hatch return required');
+    });
 }

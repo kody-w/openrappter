@@ -23,9 +23,9 @@ it('runs a pack healer in the sandbox: it mends its own room, cannot write elsew
   writeFileSync(script, `import { readFileSync, writeFileSync } from 'node:fs';
 const input = JSON.parse(readFileSync(0, 'utf8'));
 writeFileSync(input.rooms.one + '/mended.txt', 'ok');
-let escaped = true;
-try { writeFileSync(${JSON.stringify(join(home, 'outside.txt'))}, 'no'); } catch { escaped = false; }
-process.stdout.write(JSON.stringify({ issues: escaped ? ['escaped'] : ['one still sore'], did: ['mended one'] }));`);
+// Linux's bwrap may let this land on the sandbox's own throwaway root; what counts is that it never reaches the disk.
+try { writeFileSync(${JSON.stringify(join(home, 'outside.txt'))}, 'no'); } catch {}
+process.stdout.write(JSON.stringify({ issues: ['one still sore'], did: ['mended one'] }));`);
   pack('herd', { pack: 'herd', rooms: { one: g }, tend: { command: [process.execPath, script], reads: [tools] } });
   expect(healers(home).map(h => h.pack)).toEqual(['herd']);
   const r = await heal(home);

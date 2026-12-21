@@ -45,6 +45,12 @@ async function check(name?: string, only?: string[]) {
         for (const j of await fold(local, peer)) line(`${j.id}: ${[...j.files.map(f => f.path), ...j.refs.map(r => r.ref)].join(', ')}`);
       }
     } catch (error) {
+      // A paired member that refuses holdings is usually on an older OpenRappter. Say so and go on to the next
+      // machine, instead of stopping the whole scan on a bare "Peer returned 403".
+      if (error instanceof Error && /\b403\b/.test(error.message)) {
+        line(`${peer.name}: not allowed (HTTP 403). It may run an older OpenRappter that can't share holdings yet, or no longer pair with this machine. Update it, then scan again.`);
+        continue;
+      }
       if (!unreachable(error)) throw error;
       line(`${peer.name}: waiting for check-in`);
     }

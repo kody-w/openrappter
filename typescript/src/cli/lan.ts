@@ -109,6 +109,9 @@ async function pairCode(name?: string, code?: string, notify = false) {
   console.log(`Paired with ${await pair(local, target, code)}`);
 }
 
+/** Longer looks for a pack member after the first 1.5 seconds finds none: about 16 more seconds in all. */
+export const joinLooks = [3000, 5000, 8000];
+
 async function join(host?: string, pin?: string, fallback: string[] = []) {
   const local = await localPeer(homeDir(), enabled());
   if (pin !== undefined) {
@@ -124,9 +127,15 @@ async function join(host?: string, pin?: string, fallback: string[] = []) {
     console.log(await joinPack(local, target, others));
     return;
   }
-  const found = (await bonjour.find(1500)).filter(p => p.id !== local.id);
+  let found = (await bonjour.find(1500)).filter(p => p.id !== local.id);
   const [known] = peers(local.home);
   if (known) return console.log(await joinPack(local, address(known, found)));
+  // A gateway that only just started (the installer joins seconds after starting it) has heard no Bonjour answer yet,
+  // and one short look can miss a member that is there. Keep looking for a while before giving up.
+  for (const ms of joinLooks) {
+    if (found.length) break;
+    found = (await bonjour.find(ms)).filter(p => p.id !== local.id);
+  }
   if (found.length !== 1) throw new Error(`${found.length ? 'Several members' : 'No member'} found. Use openrappter join host[:port].`);
   console.log(await joinPack(local, found[0]));
 }

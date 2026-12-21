@@ -1068,7 +1068,11 @@ async function plan() {
   const first = inspect(primary);
   if (!first) {
     if (target !== primary && inspect(target)) throw Error('Choose a separate, unused pack home');
-    if (!stat(path.join(target, '.git')) && !stat(path.join(target, 'source/.git'))) console.log(`${target}: fresh`);
+    if (!stat(path.join(target, '.git')) && !stat(path.join(target, 'source/.git'))) {
+      // "fresh" would read as "empty" on a home full of the person's own files; say what happens to them.
+      const kept = stat(target) && fs.readdirSync(target).length;
+      console.log(kept ? `${target}: your files stay; OpenRappter goes in ${path.join(target, 'source')}` : `${target}: fresh`);
+    }
     return console.log('normal');
   }
   const pack = target === primary ? primary + '-pack' : target;

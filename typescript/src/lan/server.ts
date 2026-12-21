@@ -15,7 +15,7 @@ import { RateLimiter } from '../security/rate-limiter.js';
 import { VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
-import { call, freshToken, helloDetails, unreachable } from './client.js';
+import { call, freshToken, helloDetails, joinSeconds, unreachable } from './client.js';
 import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, holdings, inventory, memoryRequest, reference, release } from './holdings.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
@@ -336,7 +336,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (!data.success) return deny();
     const { method, params } = data.data;
     if (transfer && transfer !== method) return deny();
-    if (method === 'peer.joinInfo') return reply({ name, id, port: local.port });
+    // joinSeconds tells a joiner how long this member keeps its card; older members don't send it and keep ten minutes.
+    if (method === 'peer.joinInfo') return reply({ name, id, port: local.port, joinSeconds });
     if (method === 'peer.join') {
       if (body.length > 2048 || caller === id) return deny();
       const input = joining.safeParse(params);

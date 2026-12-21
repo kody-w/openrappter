@@ -2416,7 +2416,19 @@ install_via_git() {
     cd "$INSTALL_DIR/typescript"
 
     if [[ -f package.json ]]; then
-        if ! retry 3 2 run_quiet_step "Installing npm dependencies" npm install --no-fund --no-audit; then
+        # `npm install` rewrites package-lock.json, and a changed checkout looks like someone's working copy: the next
+        # run would refuse to update it and install a second pack member beside it. `npm ci` installs exactly what the
+        # lockfile says and never writes to it. If it can't, fall back and put the committed lockfile back.
+        local deps_ok=false
+        if [[ -f package-lock.json ]] && retry 2 2 run_quiet_step "Installing npm dependencies" npm ci --no-fund --no-audit; then
+            deps_ok=true
+        elif retry 3 2 run_quiet_step "Installing npm dependencies" npm install --no-fund --no-audit; then
+            deps_ok=true
+            if [[ -f package-lock.json ]]; then
+                git -C "$INSTALL_DIR" checkout -- typescript/package-lock.json 2>/dev/null || true
+            fi
+        fi
+        if [[ "$deps_ok" != true ]]; then
             ui_error "npm install failed after retries"
             echo "  This is often caused by network issues. Try again or check your connection."
             echo "  You can also try: cd $INSTALL_DIR/typescript && npm install"
@@ -2657,7 +2669,11 @@ async function plan() {
   const first = inspect(primary);
   if (!first) {
     if (target !== primary && inspect(target)) throw Error('Choose a separate, unused pack home');
-    if (!stat(path.join(target, '.git')) && !stat(path.join(target, 'source/.git'))) console.log(`${target}: fresh`);
+    if (!stat(path.join(target, '.git')) && !stat(path.join(target, 'source/.git'))) {
+      // "fresh" would read as "empty" on a home full of the person's own files; say what happens to them.
+      const kept = stat(target) && fs.readdirSync(target).length;
+      console.log(kept ? `${target}: your files stay; OpenRappter goes in ${path.join(target, 'source')}` : `${target}: fresh`);
+    }
     return console.log('normal');
   }
   const pack = target === primary ? primary + '-pack' : target;
@@ -2756,7 +2772,14 @@ install_and_join() {
     join_step gateway autostart on
     join_step gateway start
     join_step join ${JOIN_HOST:+"$JOIN_HOST"}
-    if [[ "$DRY_RUN" != 1 ]] && { [[ -d "$HOME/.brainstem" || -e "${OPENRAPPTER_BRAINSTEM_TOKEN_FILE:-}" || "${OPENRAPPTER_NO_BRAINSTEM:-0}" == 1 ]] || ! brainstem_port_free; }; then
+    # A dry run shows the same plan a real run would follow. It reads files but never probes a port.
+    local have_brainstem=false
+    if [[ -d "$HOME/.brainstem" || -e "${OPENRAPPTER_BRAINSTEM_TOKEN_FILE:-}" || "${OPENRAPPTER_NO_BRAINSTEM:-0}" == 1 ]]; then
+        have_brainstem=true
+    elif [[ "$DRY_RUN" != 1 ]] && ! brainstem_port_free; then
+        have_brainstem=true
+    fi
+    if [[ "$have_brainstem" == true ]]; then
         echo "Skipping Brainstem setup; borrowing any existing sign-in read-only."
         join_step login --remote --if-needed
     else

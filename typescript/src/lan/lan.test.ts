@@ -27,7 +27,7 @@ import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, listVisits, thisMachine } from '../visits/index.js';
 import { watchPresence } from '../visits/presence.js';
-import { call, freshToken, helloDetails, joinPack, pair, task } from './client.js';
+import { call, freshToken, helloDetails, joinPack, joinWindow, pair, task, unreachable } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
@@ -588,6 +588,24 @@ describe('LAN peers', () => {
     expect(existsSync(join(home, 'agents'))).toBe(false);
   });
 
+  it('says plainly when a paired member refuses holdings, and still scans the others', async () => {
+    const home = a.local.home;
+    vi.stubEnv('OPENRAPPTER_HOME', home);
+    vi.spyOn(bonjour, 'find').mockImplementation(fake.find);
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
+    await pair(a.local, target(), await show());
+    // B forgets A (as an older or re-installed member would refuse it): holdings now answer 403.
+    updatePeer(b.local.home, a.local.id);
+    const cli = new Command();
+    registerAbsorbCommand(cli);
+    await cli.parseAsync(['absorb', 'scan'], { from: 'user' });
+    const text = output.mock.calls.flat().join('\n').replace(/\s+/g, ' ');
+    expect(text).toContain('B: not allowed (HTTP 403)');
+    expect(text).toContain('older OpenRappter');
+    expect(text).not.toContain('Peer returned 403');
+  }, 30_000);
+
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {
     const home = a.local.home;
     vi.stubEnv('OPENRAPPTER_HOME', home);
@@ -885,6 +903,46 @@ describe('LAN peers', () => {
     expect(peers(a.local.home)).toEqual([member]);
     expect(await listOpen()).toEqual([]);
     if (explicit) expect(find).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('tells the joiner how long this member waits, and never promises a day for an older member', async () => {
+    const info = (await call(a.local, target(), 'peer.joinInfo', {})).result;
+    expect(info).toMatchObject({ name: 'B', id: b.local.id, joinSeconds: 86_400 });
+    expect(joinWindow(info, 'B')).toBe('24 hours');
+    // An older member's joinInfo has no joinSeconds.
+    expect(joinWindow({ name: 'B', id: b.local.id, port: 1 }, 'B')).toBe(
+      '10 minutes: B runs an older OpenRappter; update it for a card that waits 24 hours');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const waiting = joinPack(a.local, target());
+    const request = (await joinCards()).find(c => c.opts.length === 2)!;
+    expect(log.mock.calls.flat().join('\n')).toContain('before allowing on the member (24 hours).');
+    await answer(request.id, 2, 'cli');
+    await expect(waiting).rejects.toThrow('declined');
+    // A read on a socket the other side already dropped is a lost connection to retry, not a crash.
+    for (const code of ['ENOTCONN', 'EPIPE']) expect(unreachable(Object.assign(new Error('read'), { code }))).toBe(true);
+  }, 30_000);
+
+  it('keeps looking for a member that Bonjour has not answered for yet, then gives up plainly', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    const run = () => {
+      const cli = new Command();
+      registerLanCommand(cli);
+      return cli.parseAsync(['join'], { from: 'user' });
+    };
+    // Nobody ever answers: every look is tried once, then the plain message.
+    const find = vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    await expect(run()).rejects.toThrow('No member found');
+    expect(find.mock.calls.map(([ms]) => ms)).toEqual([1500, 3000, 5000, 8000]);
+    expect(await listOpen()).toEqual([]);
+    // The member answers on the third look (a gateway that just started): the join goes ahead.
+    find.mockClear().mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockImplementation(fake.find);
+    const waiting = run();
+    const request = (await joinCards()).find(c => c.opts.length === 2)!;
+    expect(find).toHaveBeenCalledTimes(3);
+    await answer(request.id, 1, 'cli');
+    await waiting;
+    expect(peers(a.local.home).map(p => p.id)).toEqual([b.local.id]);
   }, 30_000);
 
   it('checks the Hatch pin before asking the member, then still requires the member card', async () => {

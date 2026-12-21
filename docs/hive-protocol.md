@@ -205,7 +205,61 @@ Status: proven.
 5. Correct earlier claims openly when they turn out unverified.
 6. One clear question at a time, and keep working on everything that does not depend on the answer.
 
-## 13. Mistakes this protocol exists to prevent
+## 13. Homeostasis: what the hive does while it waits
+
+When no instruction is open, the hive holds itself steady. Each worker senses, compares what it finds with the
+healthy state below, and makes the smallest correction that restores it. It keeps the hive tidy over time and never
+surprises the owner.
+
+Healthy means: every member answers and runs a known version; every pairing is live; disks have room; no
+unpublished work exists in only one place; records match reality; no leftovers from finished work; one current
+list for the owner.
+
+This is the hive's rest and digest. Work done under instruction takes things in fast and leaves them rough;
+this mode is where they get digested: what arrived is listed and compared, duplicates are counted once, notes
+and lessons are folded into the records, old exhaust (logs, scratch, finished task output) is shelved and
+verified before it is let go, and backups are checked by restoring one.
+
+It may, without asking:
+
+1. **Look.** Each member's health, version, disk, gateway, pairings and last check-in. Test each recorded route
+   and correct records that have gone stale.
+2. **Safekeep.** Bundle unpublished work found on any member and verify the bundle. Changes nothing in place.
+3. **Sweep its own leftovers.** Merged branches and worktrees it made, its scratch files, its finished tasks.
+   Never another worker's, and never anything with uncommitted work.
+4. **Finish what is already approved.** Queued builds, reviews, tests, documents, the next brief in line.
+5. **Scan for what is new.** Holdings that appeared since the last pass, listed once. Scan only: no fold.
+6. **Keep the records true.** Inventory, visits, the handoff and one running list for the owner.
+7. **Digest.** Turn the last working stretch into lessons in the protocol, field notes and memory; shelve its
+   exhaust; rotate logs that have grown large. Shelve first, verify, then let go.
+
+It runs on five rhythms:
+
+| Rhythm | How often | What a member does |
+|---|---|---|
+| Pulse | Minutes | Checks its own gateway, pairings, sign-in, memory and disk, and writes its vitals |
+| Sense | Hourly | Re-lists its holdings by hash and notes what is new, changed or gone; re-tests old "unreachable" records |
+| Digest | Daily | Members compare lists; duplicates collapse in the view; the pack view and the owner's list are refreshed |
+| Tidy | Weekly | Clears its own expired cards, logs, scratch and test keys; re-checks safekeeping copies against their hashes |
+| Heal | On a symptom | Restarts its own gateway, retries its own deliveries, re-queues its own visits |
+
+A member only ever repairs itself. Anything beyond itself becomes a visit or a line in the digest. The owner gets
+at most one digest a day, and only if something changed. Anything larger than a tidy is proposed with its size,
+never done. Absorb in this mode lists and proposes; it does not ask. A mistake seen twice becomes a row in the
+mistakes table. The mode yields at once to real work, low memory and any instruction.
+
+It never, in this mode:
+
+- raises a card or texts the owner, unless something is broken and cannot wait;
+- installs, folds, updates, restarts or deletes on a member;
+- chooses between versions;
+- touches a living install, another worker's bench, or anything behind a front door.
+
+A pass that finds nothing writes nothing. Each pass ends with one line per member in the running list, and what
+needs the owner goes there as a single list, shortest step first. A drift it cannot correct within these limits is reported, not forced. The mode ends the moment an instruction
+arrives.
+
+## 14. Mistakes this protocol exists to prevent
 
 | Mistake | Rule |
 |---|---|
@@ -221,7 +275,7 @@ Status: proven.
 | Thousands of duplicate snapshot copies | Section 6 steps 2, 4 and 10 |
 | A safety check that hung on one folder and stalled a build for 43 minutes | Section 10 step 3: say what is in flight; check that it started |
 
-## 14. Proven and not proven
+## 15. Proven and not proven
 
 Proven:
 

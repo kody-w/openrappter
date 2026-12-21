@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { readAnswer } from '../needs/index.js';
 import { config, identity, save, type Peer } from './peers.js';
-import { bundle, cap, hash, oid, olderBody, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
+import { bundle, cap, directory, hash, oid, olderBody, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
 import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
 import { log } from './fold.js';
 export { hash, olderBody, stat };
@@ -274,7 +274,8 @@ function* localFiles(home: string, journals: ReturnType<typeof log>, kind?: Para
   }
 }
 
-export function holdings(home: string, recipient?: string): Inventory {
+// Keep local paths out of inventories, their digests and fold journals.
+export function holdings(home: string, recipient?: string, paths?: Map<string, string>): Inventory {
   const items: Item[] = [];
   const body = olderBody(home);
   if (body) {
@@ -291,17 +292,23 @@ export function holdings(home: string, recipient?: string): Inventory {
       const found = inspect(home, kind, name);
       if (found) {
         const dir = join(home, `${kind}s`, name);
+        if (paths && !paths.has(found.item.sha256)) {
+          paths.set(found.item.sha256, kind === 'agent' && name !== found.item.name ? join(dir, found.item.name) : dir);
+        }
         items.push({ ...found.item, owner: owner(stat(dir)?.isDirectory() ? dir : dirname(dir)) });
       }
     }
   }
   for (const found of localFiles(home, journals)) {
-    if (found) items.push({ ...found.item, owner: owner(dirname(found.path)) });
+    if (!found) continue;
+    items.push({ ...found.item, owner: owner(dirname(found.path)) });
+    if (paths && (!paths.has(found.item.sha256) || found.item.kind === 'memory-store')) paths.set(found.item.sha256, found.path);
   }
   const organs = stat(packaged)?.isDirectory() ? packaged : checkout;
   for (const name of list(organs)) {
     if (part.safeParse(name).success && stat(join(organs, name))?.isDirectory()) {
       items.push({ kind: 'organ', name, description: `Installed organ: ${name}`, sha256: hash(`organ:${name}`), size: 0 });
+      paths?.set(hash(`organ:${name}`), join(organs, name));
     }
   }
   const credentials = join(home, 'credentials');
@@ -309,7 +316,10 @@ export function holdings(home: string, recipient?: string): Inventory {
     os: process.platform, arch: process.arch, cpus: cpus().length, memoryGB: Math.round(totalmem() / 1024 ** 3),
     copilot: !!(stat(credentials)?.isDirectory() && stat(join(credentials, 'github-token.json'))?.isFile()),
   };
-  items.push(...repoSources(home, journals).map(s => s.item));
+  for (const { item, source } of repoSources(home, journals)) {
+    items.push(item);
+    if (paths && !paths.has(item.sha256)) paths.set(item.sha256, directory(home, source));
+  }
   const unique = new Map<string, Item>();
   for (const i of items) {
     const source = received.get(i.sha256);

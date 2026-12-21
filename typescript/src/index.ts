@@ -921,6 +921,8 @@ registerHatchCommand(program);
 registerTableCommand(program);
 registerNeedsCommand(program);
 registerVisitCommand(program);
+// Leave `pack find --wait <seconds>` to the subcommand, not the task boolean.
+if (process.argv[2] === 'pack') program.enablePositionalOptions();
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);

@@ -18,13 +18,13 @@ export function unreachable(error: unknown) {
   return code && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ABORT_ERR', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code);
 }
 
-export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string) {
+export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string, timeout = 5000) {
   return new Promise<{ id: string; result: unknown }>((resolve, reject) => {
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,
       ...local.tls, rejectUnauthorized: false,
       signal: AbortSignal.timeout(method === 'peer.task' ? directTimeout : method === 'peer.join' ? joinSeconds * 1000 :
-        method === 'peer.visits' ? 2000 : 5000),
+        method === 'peer.visits' ? 2000 : timeout),
     }, res => {
       if (res.statusCode !== 200) {
         res.resume();
@@ -60,7 +60,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
         }
         remoteId = id;
         if (bearer) req.setHeader('Authorization', `Bearer ${bearer}`);
-        if (['peer.holdings', 'peer.delivery', 'peer.fetch'].includes(method)) req.setHeader('X-Absorb', method);
+        if (['peer.holdings', 'peer.delivery', 'peer.fetch', 'peer.find'].includes(method)) req.setHeader('X-Absorb', method);
         req.end(JSON.stringify({ method, params }));
       });
     });

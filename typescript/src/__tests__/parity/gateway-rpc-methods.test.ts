@@ -632,9 +632,10 @@ describe('Gateway RPC Methods', () => {
 
       // rappter.summon, rappter.create, rappter.load, rappter.unload,
       // rappter.reload, rappter.load-template, rappter.save, rappter.restore,
-      // rappter.forget, backup.delete, needs.list, needs.answer, needs.create, pack.status require auth
+      // rappter.forget, backup.delete, needs.list, needs.answer, needs.create, pack.status, pack.find require auth
       expect(methods.get('pack.status')?.requiresAuth).toBe(true);
-      expect(authRequiredCount).toBe(14);
+      expect(methods.get('pack.find')?.requiresAuth).toBe(true);
+      expect(authRequiredCount).toBe(15);
     });
   });
 });

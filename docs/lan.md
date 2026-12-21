@@ -111,6 +111,10 @@ applies to tasks from another machine.
 Pairing alone doesn't give a peer the dashboard, gateway RPCs, brainstems or
 permission to answer local cards. Requests are rate-limited by source address.
 
+Paired machines can inventory and fetch shareable user agents and skills.
+See [Absorb](absorb.md) for exclusions, phone approval before installation,
+and how to use an agent remotely without copying it.
+
 ## Approval relay
 
 On a machine without a notifier, `openrappter needs relay Studio` opts in to

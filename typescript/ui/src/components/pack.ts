@@ -1,6 +1,6 @@
 import { LitElement, css, html, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { gateLabel, type Gate, type PackStatus } from '../../../src/lan/pack-types.js';
+import { gateLabel, holds, type Gate, type PackStatus } from '../../../src/lan/pack-types.js';
 import { gateway } from '../services/gateway.js';
 
 @customElement('openrappter-pack')
@@ -107,11 +107,14 @@ export class OpenRappterPack extends LitElement {
         <article>
           ${this.lamp(local.lan ? 'inbound' : 'offline', `${local.name} · here · LAN ${local.lan ? 'on' : 'off'}`)}
           <small>${local.os} · ${local.version}</small>
+          <small>${holds(local.holds)}</small>
           Gateway autostart: ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}
         </article>
         ${peers.map(p => html`<article>
           ${this.lamp(p.status, `${p.name} · ${p.status === 'inbound' ? 'online' : p.status}`)}
           <small>${[p.fingerprint, p.os, p.version].filter(Boolean).join(' · ')}</small>
+          <small>${holds(p.holds)}</small>
+          ${p.absorb ? html`<small>new to you: ${p.newToYou} · ${p.absorb}</small>` : ''}
           Last seen: ${p.lastSeen ? new Date(p.lastSeen).toLocaleString() : 'unknown'}
         </article>`)}
       </section>

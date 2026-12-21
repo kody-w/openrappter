@@ -1,0 +1,67 @@
+import type { Command } from 'commander';
+import { mkdirSync } from 'node:fs';
+import { exchange, fold, locations, policy, undo } from '../lan/absorb.js';
+import { unreachable } from '../lan/client.js';
+import { address, bonjour } from '../lan/discovery.js';
+import { log } from '../lan/fold.js';
+import { key } from '../lan/holdings.js';
+import { config, homeDir, localPeer, peers, save } from '../lan/peers.js';
+import { paired } from './lan.js';
+import { line } from './visit.js';
+
+async function check(name?: string, only?: string[]) {
+  const home = homeDir();
+  const { lan } = config(home);
+  if (!lan.enabled) throw new Error('Run openrappter lan on first.');
+  const targets = name ? [paired(name)] : peers(home);
+  if (!targets.length) return line('No paired machines.');
+  const local = await localPeer(home, lan);
+  const found = await bonjour.find(1200);
+  for (const target of targets) {
+    const peer = address(target, found);
+    try {
+      const s = await exchange(local, peer, only);
+      line(`${peer.name}: ${s.status}`);
+      for (const i of s.remote.items) {
+        const id = key(i);
+        if (s.missing.includes(id) || s.differs.includes(id)) {
+          line(`${id} ${s.differs.includes(id) ? 'differs' : 'missing'}${i.description === 'too large' ? ' (too large)' : ''}`);
+        }
+      }
+      if (only && s.status === 'approved') {
+        for (const j of await fold(local, peer)) line(`${j.id}: ${j.files.map(f => f.path).join(', ')}`);
+      }
+    } catch (error) {
+      if (!unreachable(error)) throw error;
+      line(`${peer.name}: waiting for check-in`);
+    }
+  }
+}
+
+export function registerAbsorbCommand(program: Command) {
+  const cmd = program.command('absorb').description('Discover and take in paired holdings');
+  cmd.command('scan [peer]').action((name?: string) => check(name));
+  cmd.command('fold [peer]').option('--only <kind:name...>').action((name: string | undefined, opts: { only?: string[] }) =>
+    check(name, opts.only ?? []));
+  cmd.command('where <name>').action((name: string) => {
+    const rows = locations(homeDir(), name);
+    if (!rows.length) return line('No known holder.');
+    rows.forEach(line);
+    line('Remote task: openrappter --task "..." --on <peer>');
+  });
+  cmd.command('auto <mode>').action((value: string) => {
+    const auto = policy.parse(value);
+    const { path, data } = config();
+    mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
+    const absorb = data.absorb && typeof data.absorb === 'object' ? data.absorb : {};
+    save(path, JSON.stringify({ ...data, absorb: { ...absorb, auto } }, null, 2));
+    line(`absorb.auto: ${auto}`);
+  });
+  cmd.command('restore [id]').action((id?: string) => line(`Restored ${undo(homeDir(), id)}`));
+  cmd.command('log').action(() => {
+    for (const j of log(homeDir())) {
+      line(`${j.id} from ${j.from} ${new Date(j.created).toISOString()}${j.restored ? ' restored' : ''}`);
+      for (const f of j.files) line(`${f.path} ${f.hash}`);
+    }
+  });
+}

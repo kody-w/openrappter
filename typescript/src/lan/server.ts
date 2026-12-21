@@ -15,7 +15,9 @@ import { RateLimiter } from '../security/rate-limiter.js';
 import { VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
-import { automatic, call, freshToken, hello, joinSeconds, unreachable } from './client.js';
+import { automatic, call, freshToken, helloDetails, joinSeconds, unreachable } from './client.js';
+import { digest, fetchHolding, holdings, inventory, reference } from './holdings.js';
+import { delivery, exchange, fold, receive, requestItems, scan, scanned, sendItems, wanted } from './absorb.js';
 import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { batch, complete, directClaim, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
@@ -75,7 +77,8 @@ export async function watchLan(home: string, discovery = bonjour, host = '0.0.0.
 async function runTask(task: string) {
   const { AgentRegistry } = await import('../agents/AgentRegistry.js');
   const { chat } = await import('../chat.js');
-  return chat(task, new AgentRegistry(fileURLToPath(new URL('../agents/', import.meta.url))));
+  return chat(task, new AgentRegistry(fileURLToPath(new URL('../agents/', import.meta.url))),
+    ' To locate an agent, the owner can use openrappter absorb where <name> and choose --task "..." --on <peer>. Do not delegate automatically.');
 }
 
 export async function startLan(home: string, settings: Settings, run = runTask,
@@ -84,6 +87,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   const local = await localPeer(home, settings);
   const { id, name } = local;
   const limit = new RateLimiter({ maxTokens: 30, refillRate: 1, refillInterval: 2000 });
+  const transfers = new RateLimiter({ maxTokens: 16, refillRate: 1, refillInterval: 2000 });
   let joins: { host: string; time: number }[] = [];
   let joiningNow = false;
   let active: { pairing: PairingCode; socket: Socket; attempts: number; cancel: () => void } | undefined;
@@ -131,13 +135,29 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   async function pull(peer: Peer) {
-    peer.name = await hello(local, peer);
+    const own = holdings(home);
+    const info = await helloDetails(local, peer, own.digest);
+    peer.name = info.name;
     if (!paired(peer)) return;
-    const reply = await call(local, peer, 'peer.pull', { name, cards: !!notifyCommand(home), visits: true }, peer.token_we_use);
+    if (info.digest && info.knownDigest !== own.digest) {
+      await exchange(local, peer, undefined, true).catch(() => console.warn('Could not exchange LAN holdings.'));
+    }
+    const reply = await call(local, peer, 'peer.pull', {
+      name, cards: !!notifyCommand(home), visits: true, digest: own.digest,
+    }, peer.token_we_use);
     if (!paired(peer)) return;
     const { tasks, cards, visits } = Array.isArray(reply.result) ? { tasks: batch.parse(reply.result), cards: [], visits: [] } :
       z.object({ tasks: batch, cards: offerCard.array(), visits: visitBatch.default([]) }).parse(reply.result);
-    await Promise.all([syncVisits(local, peer, visits, () => paired(peer)), syncCards(peer, cards), ...tasks.map(async item => {
+    async function absorb() {
+      if (!info.digest || !paired(peer)) return;
+      const remote = scanned(home, peer)?.remote;
+      const pulled = z.object({ digest, want: requestItems.optional() }).parse(reply.result);
+      if (pulled.digest !== remote?.digest) await exchange(local, peer);
+      else await scan(home, peer, remote);
+      if (pulled.want && paired(peer)) await sendItems(local, peer, pulled.want);
+      if (paired(peer)) await fold(local, peer);
+    }
+    await Promise.all([absorb(), syncVisits(local, peer, visits, () => paired(peer)), syncCards(peer, cards), ...tasks.map(async item => {
       const answer = await execute(peer, item.task, item);
       if (answer === undefined || !paired(peer)) return;
       const params = { id: item.id, answer };
@@ -227,21 +247,32 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     const deny = () => res.writeHead(403).end();
     const reply = (value: object | null) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     const host = req.socket.remoteAddress;
-    if (!host || !limit.consume(host).allowed || req.headers.origin !== undefined ||
+    const transfer = req.headers['x-absorb'];
+    if (!host || !(transfer ? transfers : limit).consume(host).allowed || req.headers.origin !== undefined ||
         req.method !== 'POST' || req.url !== '/' || !(req.socket instanceof TLSSocket)) return deny();
     const raw = req.socket.getPeerCertificate().raw;
     if (!raw) return deny();
     const caller = peerId(raw);
+    const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    let cap = 65_536;
+    if (transfer) {
+      const sender = peers(home).find(p => p.id === caller);
+      if (!sender || !bearer || !safeCompare(bearer, sender.token_for_them_to_use)) return deny();
+      if (transfer === 'peer.delivery') cap = 7_500_000;
+      else if (transfer === 'peer.holdings') cap = 1_000_000;
+      else if (transfer !== 'peer.fetch') return deny();
+    }
     let body = '';
     req.setEncoding('utf8');
     for await (const chunk of req) {
       body += chunk;
-      if (body.length > 65_536) return deny();
+      if (body.length > cap) return deny();
     }
     let data;
     try { data = request.safeParse(JSON.parse(body)); } catch { return deny(); }
     if (!data.success) return deny();
     const { method, params } = data.data;
+    if (transfer && transfer !== method) return deny();
     if (method === 'peer.joinInfo') return reply({ name, id, port: local.port });
     if (method === 'peer.join') {
       if (body.length > 2048 || caller === id) return deny();
@@ -306,14 +337,32 @@ export async function startLan(home: string, settings: Settings, run = runTask,
 
     const known = peers(home);
     const peer = known.find(p => p.id === caller);
-    const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
     if (!peer || !bearer || !safeCompare(bearer, peer.token_for_them_to_use)) return deny();
+    if (method === 'peer.holdings') {
+      const input = z.object({ offer: inventory.optional() }).safeParse(params);
+      if (!input.success) return deny();
+      if (input.data.offer) await scan(home, peer, input.data.offer);
+      return reply(holdings(home));
+    }
+    if (method === 'peer.fetch') {
+      try { return reply(fetchHolding(home, params)); }
+      catch { return deny(); }
+    }
+    if (method === 'peer.delivery') {
+      const input = delivery.safeParse(params);
+      if (!input.success) return deny();
+      await receive(home, peer, input.data);
+      return reply({ ok: true });
+    }
     if (method === 'peer.hello' || method === 'peer.pull') {
       const input = z.object({ name: offer.shape.name.optional() }).safeParse(params);
       if (!input.success) return deny();
       if (input.data.name) peer.name = learnName(home, peer, input.data.name);
     }
-    if (method === 'peer.hello') return reply({ name, os: process.platform, version: VERSION, capabilities: ['peer.task'] });
+    if (method === 'peer.hello') return reply({
+      name, os: process.platform, version: VERSION, capabilities: ['peer.task'],
+      digest: holdings(home).digest, knownDigest: scanned(home, peer)?.remote.digest,
+    });
     if (method === 'peer.visits') {
       const input = visitRequest.safeParse(params);
       const result = input.success && receiveVisit(local, peer, input.data);
@@ -323,6 +372,14 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       const tasks = outbox(home, peer, true);
       const visits = z.object({ visits: z.literal(true) }).safeParse(params).success ? visitOffers(home, peer) : [];
       const cards = z.object({ cards: z.literal(true) }).safeParse(params).success ? await cardOffers(home, peer) : [];
+      const check = z.object({ digest }).safeParse(params);
+      if (check.success) {
+        const remote = scanned(home, peer)?.remote;
+        if (remote?.digest === check.data.digest) await scan(home, peer, remote);
+        const items = remote?.digest === check.data.digest ? wanted(home, peer) : [];
+        const want = items.length ? { id: scanned(home, peer)?.checkpoint, items: items.map(i => reference.parse(i)) } : undefined;
+        return reply({ tasks, cards, visits, digest: holdings(home).digest, want });
+      }
       return reply(visits.length ? { tasks, cards, visits } : cards.length ? { tasks, cards } : tasks);
     }
     if (method === 'peer.card') {

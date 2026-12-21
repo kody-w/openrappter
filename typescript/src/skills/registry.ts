@@ -423,6 +423,17 @@ export class SkillsRegistry {
     await writeFile(lockPath, JSON.stringify(lock, null, 2));
   }
 
+  /** Merge without initializing the registry (initialization can itself rewrite the lock). */
+  static withInstalledSkill(previous: string | undefined, name: string, path: string, description: string) {
+    const lock: { skills: InstalledSkill[] } = previous === undefined ? { skills: [] } : JSON.parse(previous);
+    if (lock.skills.some(s => s.manifest.id === name || s.path === path)) throw new Error('Skill already registered');
+    lock.skills.push({
+      manifest: { id: name, name, description, version: 'local' },
+      path, installedAt: new Date().toISOString(), enabled: true,
+    });
+    return JSON.stringify(lock, null, 2);
+  }
+
   private parseFrontmatter(content: string): Record<string, unknown> {
     const match = content.match(/^---\n([\s\S]*?)\n---/);
     if (!match) return {};

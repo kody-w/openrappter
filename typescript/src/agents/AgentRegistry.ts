@@ -6,15 +6,25 @@
  */
 
 import fs from 'fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'path';
-import os from 'os';
+import { homeDir } from '../lan/peers.js';
+import { hotAgents, log } from '../lan/fold.js';
 import { pathToFileURL } from 'url';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentInfo } from './types.js';
 
+export async function loadUserAgent(filePath: string) {
+  const mod = await import(pathToFileURL(filePath).href + `?t=${Date.now()}`);
+  if (typeof mod.createAgent !== 'function') throw new Error('Missing createAgent factory');
+  const AgentClass = mod.createAgent(BasicAgent);
+  return new AgentClass() as BasicAgent;
+}
+
 export class AgentRegistry {
   private agentsDir: string;
   private agents: Map<string, BasicAgent> = new Map();
+  private folded = new Map<string, BasicAgent>();
   private loaded = false;
 
   constructor(agentsDir: string) {
@@ -22,7 +32,7 @@ export class AgentRegistry {
   }
 
   async discoverAgents(): Promise<void> {
-    if (this.loaded) return;
+    if (this.loaded) return this.refreshFolded();
 
     let builtinFound = false;
     try {
@@ -61,29 +71,42 @@ export class AgentRegistry {
     }
 
     this.loaded = true;
+    this.refreshFolded();
+  }
+
+  private refreshFolded() {
+    for (const [file, agent] of this.folded) {
+      if (!existsSync(file)) hotAgents.delete(file);
+      if (hotAgents.get(file) === agent) continue;
+      if (this.agents.get(agent.name) === agent) this.agents.delete(agent.name);
+      this.folded.delete(file);
+    }
+    for (const [file, agent] of hotAgents) {
+      if (path.dirname(file) !== path.join(homeDir(), 'agents') || this.agents.has(agent.name)) continue;
+      this.agents.set(agent.name, agent);
+      this.folded.set(file, agent);
+    }
   }
 
   /** Load user-generated agents (LearnNew factory pattern) from ~/.openrappter/agents/ */
   private async discoverUserAgents(): Promise<void> {
-    const userAgentsDir = path.join(os.homedir(), '.openrappter', 'agents');
+    const userAgentsDir = path.join(homeDir(), 'agents');
     try {
-      const files = await fs.readdir(userAgentsDir);
-      const agentFiles = files.filter(f => f.endsWith('_agent.js'));
+      if (!(await fs.lstat(userAgentsDir)).isDirectory()) return;
+      const files = await fs.readdir(userAgentsDir, { withFileTypes: true });
+      const installed = new Set(log(homeDir()).filter(j => !j.restored).flatMap(j => j.files.map(f => f.path)));
+      const agentFiles = files.filter(f => f.isFile() && f.name.endsWith('.js') && !f.name.includes('.from-'));
 
       for (const file of agentFiles) {
         try {
-          const filePath = path.join(userAgentsDir, file);
-          const fileUrl = pathToFileURL(filePath).href + `?t=${Date.now()}`;
-          const mod = await import(fileUrl);
-          if (typeof mod.createAgent === 'function') {
-            const AgentClass = mod.createAgent(BasicAgent);
-            if (AgentClass) {
-              const instance = new AgentClass() as BasicAgent;
-              if (!this.agents.has(instance.name)) {
-                this.agents.set(instance.name, instance);
-              }
-            }
+          const filePath = path.join(userAgentsDir, file.name);
+          if (installed.has(`agents/${file.name}`)) {
+            if (!hotAgents.has(filePath)) hotAgents.set(filePath, await loadUserAgent(filePath));
+            continue;
           }
+          if (!file.name.endsWith('_agent.js')) continue;
+          const instance = await loadUserAgent(filePath);
+          if (!this.agents.has(instance.name)) this.agents.set(instance.name, instance);
         } catch {
           // Skip agents that fail to load
         }

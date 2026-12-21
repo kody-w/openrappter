@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
 import { packStatus } from '../lan/pack.js';
-import { gateLabel } from '../lan/pack-types.js';
+import { gateLabel, holds } from '../lan/pack-types.js';
 import { line } from './visit.js';
 
 export function registerPackCommand(program: Command) {
@@ -12,9 +12,12 @@ export function registerPackCommand(program: Command) {
       const { local, peers } = pack;
       line('Paddocks');
       line(`${local.name} (here) ${local.os} ${local.version}`);
+      line(holds(local.holds));
       line(`LAN ${local.lan ? 'on' : 'off'} / autostart ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}`);
       for (const p of peers) {
         line(`${p.name} [${p.fingerprint}]`);
+        line(holds(p.holds));
+        if (p.absorb) line(`new to you: ${p.newToYou} / ${p.absorb}`);
         line([p.status, p.os, p.version].filter(Boolean).join(' '));
         line(`Last seen: ${p.lastSeen ? new Date(p.lastSeen).toISOString() : 'unknown'}`);
       }

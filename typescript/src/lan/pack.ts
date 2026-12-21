@@ -7,6 +7,8 @@ import { lastPull } from './outbox.js';
 import type { PackStatus } from './pack-types.js';
 import { config, fingerprint, homeDir, localPeer, peers, redactTokens } from './peers.js';
 import { packVisits } from './visits.js';
+import { counts, scanned } from './absorb.js';
+import { holdings } from './holdings.js';
 
 const unix = 'curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join';
 const hatchery = {
@@ -30,7 +32,9 @@ export async function packStatus(): Promise<PackStatus> {
       const info = local ? await peerStatus(local, peer) : {
         name: peer.name, os: null, version: null, status: 'offline' as const, lastSeen: lastPull(home, peer),
       };
-      return { fingerprint: fingerprint(peer.id), ...info };
+      const scan = scanned(home, peer);
+      return { fingerprint: fingerprint(peer.id), ...info, holds: scan && counts(scan.remote.items),
+        newToYou: scan?.missing.length, absorb: scan?.status };
     })),
     packVisits(local ? targets : []),
     listOpen(home),
@@ -45,7 +49,7 @@ export async function packStatus(): Promise<PackStatus> {
   return {
     local: {
       name: display(config(home).lan.name), os: process.platform, version: VERSION,
-      lan: lan.enabled, autostart: autostartInstalled(),
+      lan: lan.enabled, autostart: autostartInstalled(), holds: counts(holdings(home).items),
     },
     peers: machines.map(p => ({ ...p, name: display(p.name) })),
     visits: visits.open.map(v => ({

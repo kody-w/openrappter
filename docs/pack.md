@@ -14,6 +14,9 @@ not a map of every possible connection.
   Each paired machine shows a short fingerprint and, when available, the
   OS and version from its authenticated hello. Last seen is a successful
   probe now or the last recorded pull, not an estimate of uptime.
+  [Absorb](absorb.md) adds counts of agents, skills and organs, plus
+  **new to you** (missing by kind and name) and the last decision or
+  fold state. Unknown holdings mean no inventory has arrived yet.
 - **Gates** — Open means a paired machine answered directly (`inbound`).
   Pull-only means it didn't answer but checked in within 90 seconds.
   Locked means offline from here, including when local LAN is off.

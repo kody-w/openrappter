@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Owner and repositories questions no longer hold a gateway restart.** `gateway stop` and `gateway restart` refuse while a gateway-issued card is open, so that a join waiting on the owner is not cut. The two Absorb questions that never expire ("Absorb material from <owner>?" and "Add these repositories to Absorb?") were caught by the same guard, which left a member unable to restart until the owner answered. They are resumed from files alone, so they are now let through; every other gateway card still holds. Found on a Windows member that had three owner questions open when a fix build arrived.
+
 ### Added
 
 - `openrappter update` now updates: it builds the new commit beside the running copy, checks leases and cards, swaps,

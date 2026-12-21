@@ -194,6 +194,24 @@ describe('self-update', () => {
     expect(existsSync(join(home, 'leases/gateway.json'))).toBe(false);
   });
 
+  it('holds for a card that needs the gateway alive, but not for a question that is resumed from files', async () => {
+    commit(origin, 'typescript/src.txt', 'two');
+    const card = (id: string, source: string) => {
+      mkdirSync(join(home, 'needs'), { recursive: true });
+      writeFileSync(join(home, 'needs', `${id}.json`), JSON.stringify({ v: 1, id, title: 't', opts: [{ label: 'OK' }], source,
+        created: Math.floor(Date.now() / 1000), expires: null, gateway: true }));
+    };
+    card(`join-${'a'.repeat(43)}`, 'lan');
+    const d = deps();
+    const held = await update(home, d, { root: install });
+    expect(held).toMatchObject({ status: 'refused' });
+    expect(held.message).toContain('Gateway card join-');
+    expect(live()).toBe('one');
+    rmSync(join(home, 'needs', `join-${'a'.repeat(43)}.json`));
+    card(`owner-${'b'.repeat(64)}`, 'absorb');
+    expect(await update(home, d, { root: install })).toMatchObject({ status: 'updated' });
+  });
+
   it('does not restart a gateway that was not running, and rolls back on request', async () => {
     const from = sh(install, 'rev-parse', 'HEAD');
     const to = commit(origin, 'typescript/src.txt', 'two');

@@ -39,6 +39,10 @@ for (const needs of cardFolders) {
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
         (card.expires != null && card.expires <= Date.now() / 1000) || stat(join(needs, `${card.id}.answer.json`))) continue;
+    // `openrappter update` restarts the gateway, and these two questions are resumed from files alone (lan/repos.ts).
+    if (option('--to') !== undefined || option('--holder') !== undefined) {
+      if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
+    }
     console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
     process.exit(75);
   }

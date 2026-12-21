@@ -24,6 +24,8 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
    that can only call out should still receive its work.
 6. **Software queues its own visits.** When `openrappter hatch up` finds the firewall blocking its interpreter, it
    queues the exact step instead of failing.
+7. **Everything shown to the owner reads in one phone column.** Cards, pages and reports are read on a phone: no
+   wide diagrams or tables that need sideways scrolling; short lines, numbered options, the action first.
 
 ## Commands
 
@@ -49,5 +51,6 @@ and Linux the command only reports the existing LaunchAgent or systemd user unit
 ## Known gaps (fix in this direction)
 
 - [LAN tasks](lan.md#firewalled-peers) now work by outbound pull (rule 5). Ordinary messages still need that path.
-- Visits are per machine; peers should be able to list each other's (`visit list --all` over LAN).
+- A visit queued for another machine stays where it was queued; it should travel to that machine over LAN, and
+  `visit list --all` should gather every machine's visits.
 - Windows has no presence signal yet.

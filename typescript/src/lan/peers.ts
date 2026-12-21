@@ -23,10 +23,43 @@ const settings = z.object({
 });
 export type Settings = z.infer<typeof settings>;
 
-export function config(home = homeDir()) {
+function readConfig(home: string) {
   const path = join(home, 'config.json');
   const data = existsSync(path) ? z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(path, 'utf8'))) : {};
-  return { path, data, lan: settings.parse(data.lan ?? {}) };
+  return { path, data };
+}
+
+export function callsign(home = homeDir()) {
+  return name.optional().parse(readConfig(home).data.callsign);
+}
+
+export function config(home = homeDir()) {
+  const { path, data } = readConfig(home);
+  const callsign = name.optional().parse(data.callsign);
+  const lan = settings.parse(data.lan ?? {});
+  return { path, data, callsign, lan: { ...lan, name: callsign ?? lan.name } };
+}
+
+export function setCallsign(home: string, requested?: string) {
+  const { path, data } = readConfig(home);
+  const known = peers(home);
+  let callsign: string;
+  if (requested === undefined) {
+    let highest = 0n;
+    for (const peer of known) {
+      const match = /^RAPPTER-(\d+)$/i.exec(peer.name);
+      if (match && BigInt(match[1]) > highest) highest = BigInt(match[1]);
+    }
+    callsign = name.parse(`RAPPTER-${highest + 1n}`);
+  } else {
+    callsign = name.parse(requested);
+    if (known.some(p => p.name.toLowerCase() === callsign.toLowerCase())) {
+      throw new Error('A paired peer already uses that call sign.');
+    }
+  }
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  save(path, JSON.stringify({ ...data, callsign, callsignAuto: requested === undefined }, null, 2));
+  return callsign;
 }
 
 export function save(path: string, value: string) {
@@ -78,6 +111,28 @@ export function updatePeer(home: string, id: string, replacement?: Peer) {
   const list = peers(home).filter(p => p.id !== id);
   if (replacement) list.push(replacement);
   save(join(home, 'peers.json'), JSON.stringify(list, null, 2));
+}
+
+export function learnName(home: string, peer: Peer, next: string) {
+  if (peer.name === next) return next;
+  const all = peers(home);
+  const lower = next.toLowerCase();
+  // Approval cards show this name, so a peer may never take a name another paired peer already uses.
+  if (all.some(p => p.id !== peer.id && p.name.toLowerCase() === lower)) return peer.name;
+  // Its name clashes with ours: an automatic call sign gives way, and when both are automatic the larger pinned id
+  // renumbers, so two machines never renumber in a loop. A hand-set call sign never changes; the peer keeps its old name.
+  const { data, callsign: mine } = config(home);
+  const clash = !!mine && mine.toLowerCase() === lower;
+  if (clash) {
+    const ours = existsSync(join(home, 'peer-id')) ? readFileSync(join(home, 'peer-id'), 'utf8').trim() : '';
+    if (data.callsignAuto !== true || ours < peer.id) return peer.name;
+  }
+  // A hello may have been in flight during unpairing or a new pairing.
+  const current = all.find(p => p.id === peer.id && p.paired_at === peer.paired_at);
+  if (!current) return peer.name;
+  if (current.name !== next) updatePeer(home, peer.id, { ...current, name: next });
+  if (clash) setCallsign(home);   // after recording the peer's name, so the next free number skips it
+  return next;
 }
 
 export function remember(local: LocalPeer, remote: z.infer<typeof offer>, host: string, issued: string) {

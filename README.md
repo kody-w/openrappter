@@ -39,6 +39,7 @@ On Windows it builds the latest code from GitHub and removes any older global np
 The npm release may not include LAN. To choose it anyway, use `.\install.ps1 -Method npm` or set `$env:OPENRAPPTER_INSTALL_METHOD = 'npm'` before installing.
 
 To [connect two computers on your home Wi-Fi](docs/lan.md), run `openrappter lan on` on both.
+Each gets a [call sign](docs/lan.md#call-signs) like `RAPPTER-1`. Run `openrappter callsign` to see it or `openrappter callsign set Studio` to choose your own.
 On Windows, mark your trusted home network **Private**. If asked, say yes to the firewall rule and approve the Windows prompt.
 On a Mac, click **Allow** if asked about incoming connections for node.
 

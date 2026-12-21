@@ -3,7 +3,7 @@ import { request } from 'node:https';
 import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
 import { directTimeout, type Claim } from './outbox.js';
-import { offer, peerId, peers, redactTokens, remember, type Address, type LocalPeer, type Peer } from './peers.js';
+import { config, learnName, offer, peerId, peers, redactTokens, remember, setCallsign, type Address, type LocalPeer, type Peer } from './peers.js';
 
 export const freshToken = () => randomBytes(32).toString('hex');
 
@@ -65,7 +65,17 @@ export async function pair(local: LocalPeer, target: Address, code: string) {
   const result = offer.safeParse(reply.result);
   if (!result.success || result.data.id !== reply.id) throw new Error('Invalid pairing reply');
   remember(local, result.data, target.host, token);
+  const { callsign, data } = config(local.home);
+  if (callsign && data.callsignAuto === true && peers(local.home).some(p => p.name.toLowerCase() === callsign.toLowerCase())) {
+    local.name = setCallsign(local.home);
+    console.log(`Call sign ${callsign} was taken. Renumbered to ${local.name}.`);
+  }
   return result.data.name;
+}
+
+export async function hello(local: LocalPeer, peer: Peer) {
+  const reply = await call(local, peer, 'peer.hello', { name: local.name }, peer.token_we_use);
+  return learnName(local.home, peer, offer.pick({ name: true }).parse(reply.result).name);
 }
 
 export async function task(local: LocalPeer, peer: Peer, task: string, claim?: Claim) {

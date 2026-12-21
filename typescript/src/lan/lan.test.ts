@@ -10,9 +10,10 @@ import { saveConfig } from '../env.js';
 import { answer, get, listOpen } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
+import { addVisit, thisMachine } from '../visits/index.js';
 import { call, freshToken, pair, task } from './client.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
-import { homeDir, localPeer, peers, updatePeer } from './peers.js';
+import { config, homeDir, localPeer, peers, setCallsign, updatePeer } from './peers.js';
 import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 
@@ -54,7 +55,7 @@ describe('LAN peers', () => {
     display = createConnection(socketPath(server.local.home));
     display.write(`${readPairKey(server.local.home)}\n`);
     const [line] = await once(display, 'data');
-    expect(String(line)).toMatch(/^[AB]: \d{6}\n$/);
+    expect(String(line)).toMatch(/^(?:[AB]|RAPPTER-1): \d{6}\n$/);
     return String(line).trim().slice(-6);
   }
 
@@ -307,22 +308,72 @@ describe('LAN peers', () => {
     await expect(call(a.local, target(), 'peer.hello', {})).rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
 
-  it('follows live LAN settings, keeping the listener through malformed edits', async () => {
+  it('renumbers only the auto joiner and refuses duplicate or invalid manual names', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const cli = new Command();
+    registerLanCommand(cli);
+    const sign = (...args: string[]) => cli.parseAsync(['callsign', ...args], { from: 'user' });
+    await sign('auto');
+    expect(config().data).toMatchObject({ callsign: 'RAPPTER-1', callsignAuto: true });
+    await b.stop();
+    b = (await startLan(b.local.home, { ...settings, name: 'RAPPTER-1' }, run, fake, host))!;
+    await pair(await localPeer(homeDir(), config().lan), target(), await show());
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('Renumbered to RAPPTER-2'));
+    expect(config().data).toMatchObject({ callsign: 'RAPPTER-2', callsignAuto: true });
+    await expect(sign('set', 'rappter-1')).rejects.toThrow('already uses');
+    await expect(sign('set', 'bad\nname')).rejects.toThrow();
+    await sign('set', 'North Star');
+    await sign();
+    expect(log).toHaveBeenCalledWith('North Star (manual)');
+    expect(addVisit('Click Allow').machine).toBe('North Star');
+    await sign('auto');
+    expect(thisMachine()).toBe('RAPPTER-2');
+  });
+
+  it('keeps a manual name on join and learns both names from one authenticated check-in', async () => {
+    const home = a.local.home;
+    setCallsign(home, 'B');
+    await pair({ ...a.local, name: config(home).lan.name }, target(), await show());
+    expect(config(home).callsign).toBe('B');
+    const [remote] = peers(home);
+    const [reverse] = peers(b.local.home);
+    await expect(call(a.local, remote, 'peer.hello', { name: 'Bad\nName' }, remote.token_we_use)).rejects.toThrow('403');
+    expect(peers(b.local.home)).toEqual([reverse]);
+    await a.stop();
+    await b.stop();
+    const renamed = setCallsign(home, 'RAPPTER-2');
+    const other = setCallsign(b.local.home, 'Studio');
+    b = (await startLan(b.local.home, { ...settings, name: other }, run, fake, host))!;
+    a = (await startLan(home, { ...settings, name: renamed }, run, fake, host))!;
+    await a.checkIn();
+    expect(peers(home)).toEqual([{ ...remote, name: 'Studio' }]);
+    expect(peers(b.local.home)).toEqual([{ ...reverse, name: 'RAPPTER-2' }]);
+    const result = task(a.local, { ...remote, port: b.local.port }, 'hello');
+    expect((await decide(2)).title).toBe('Run a task from RAPPTER-2?');
+    await expect(result).resolves.toContain('declined');
+  });
+
+  it('assigns above the highest paired number and follows live settings through malformed edits', async () => {
     vi.stubEnv('OPENRAPPTER_HOME', b.local.home);
     const path = join(homeDir(), 'config.json');
     const { port, id } = b.local;
+    await pair({ ...a.local, name: 'RAPPTER-7' }, target(), await show());
     await b.stop();
+    vi.spyOn(fake, 'find').mockResolvedValue([]);
+    await a.stop();
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const stop = await watchLan(homeDir(), fake, host);
     const wait = { timeout: 3000 };
     try {
       await saveConfig({ lan: { ...settings, port } }, path);
-      await vi.waitFor(() => expect(visible.get(id)?.name).toBe('A'), wait);
+      await vi.waitFor(() => expect(visible.get(id)?.name).toBe('RAPPTER-8'), wait);
+      expect(config().data).toMatchObject({ callsign: 'RAPPTER-8', callsignAuto: true, lan: { name: 'A' } });
       await expect(call(a.local, target(), 'peer.hello', {})).rejects.toThrow('403');
       writeFileSync(path, '{');
       await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringContaining('LAN'), 'SyntaxError'), wait);
       await expect(call(a.local, target(), 'peer.hello', {})).rejects.toThrow('403');
-      await saveConfig({ lan: { ...settings, port, name: 'Renamed' } }, path);
+      await saveConfig({ callsign: 'Renamed', lan: { ...settings, port } }, path);
       await vi.waitFor(() => expect(visible.get(id)?.name).toBe('Renamed'), wait);
       await saveConfig({ lan: { enabled: false } }, path);
       await vi.waitFor(() => expect(visible.has(id)).toBe(false), wait);

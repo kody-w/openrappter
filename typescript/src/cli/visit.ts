@@ -1,5 +1,10 @@
 import type { Command } from 'commander';
-import { addVisit, checklist, finishVisit, listVisits, thisMachine } from '../visits/index.js';
+import { deliverVisit, packVisits } from '../lan/visits.js';
+import { addVisit, finishVisit, listVisits, thisMachine } from '../visits/index.js';
+
+function line(text: string) {
+  console.log(text.match(/.{1,40}(?:\s|$)|.{1,40}/gu)?.map(s => s.trimEnd()).join('\n') ?? '');
+}
 
 // Remote-first: hands-on steps queued per machine for the owner's next short window at it.
 export function registerVisitCommand(program: Command): void {
@@ -7,25 +12,33 @@ export function registerVisitCommand(program: Command): void {
   visit.command('add <what...>').description('Queue a hands-on step')
     .option('--machine <name>', 'Which machine (default: this one)')
     .option('--why <reason>', 'What it unblocks')
-    .action((what: string[], o: { machine?: string; why?: string }) => {
+    .action(async (what: string[], o: { machine?: string; why?: string }) => {
       const v = addVisit(what.join(' '), o);
-      console.log(`Queued ${v.id} for ${v.machine}: ${v.what}`);
+      await deliverVisit(v);
+      console.log(`Queued ${v.id} for ${v.machine}`);
     });
-  visit.command('list').description('Open visits (this machine unless --all)')
+  visit.command('list').description('Open visits here and sent from here')
     .option('--all', 'Every machine').option('--machine <name>', 'One machine')
-    .action((o: { all?: boolean; machine?: string }) => {
-      const open = listVisits({ machine: o.all ? undefined : o.machine || thisMachine() });
-      if (!open.length) return console.log('Nothing needs hands.');
-      const machines = [...new Set(open.map(v => v.machine))];
-      for (const m of machines) {
-        const mine = open.filter(v => v.machine === m);
-        console.log(`${m}:`);
-        console.log(checklist(mine).split('\n').map((l, i) => `  ${l}  [${mine[i].id}]`).join('\n'));
+    .action(async (o: { all?: boolean; machine?: string }) => {
+      const here = thisMachine();
+      const { open, offline } = o.all ? await packVisits() : {
+        open: listVisits().filter(v => o.machine ? v.machine === o.machine : v.from || v.link || v.machine === here),
+        offline: [],
+      };
+      if (!open.length && !offline.length) return console.log('Nothing needs hands.');
+      for (const v of open) {
+        const where = v.link?.pending === 'add' ? `waiting to reach ${v.machine}` : v.machine;
+        line(v.what);
+        line(`  ${where} [${v.id}]`);
+        if (v.from) line(`  from ${v.from}`);
+        if (v.why) line(`  ${v.why}`);
       }
+      for (const name of offline) line(`${name}: not reachable now`);
     });
-  visit.command('done <id>').description('Mark a visit done').action((id: string) => {
+  visit.command('done <id>').description('Mark a visit done').action(async (id: string) => {
     const v = finishVisit(id);
     if (!v) { process.exitCode = 1; return console.error('No open visit with that id'); }
-    console.log(`Done: ${v.what}`);
+    await deliverVisit(v);
+    console.log(`Done: ${v.id}`);
   });
 }

@@ -22,7 +22,8 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,
       ...local.tls, rejectUnauthorized: false,
-      signal: AbortSignal.timeout(method === 'peer.task' ? directTimeout : method === 'peer.join' ? joinSeconds * 1000 : 5000),
+      signal: AbortSignal.timeout(method === 'peer.task' ? directTimeout : method === 'peer.join' ? joinSeconds * 1000 :
+        method === 'peer.visits' ? 2000 : 5000),
     }, res => {
       if (res.statusCode !== 200) {
         res.resume();

@@ -17,6 +17,7 @@ import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
 import { automatic, call, freshToken, hello, joinSeconds, unreachable } from './client.js';
 import { address, bonjour, type Discovery } from './discovery.js';
+import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { batch, complete, directClaim, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
 import { create, wait, withdraw } from '../needs/index.js';
@@ -132,11 +133,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   async function pull(peer: Peer) {
     peer.name = await hello(local, peer);
     if (!paired(peer)) return;
-    const reply = await call(local, peer, 'peer.pull', { name, cards: !!notifyCommand(home) }, peer.token_we_use);
+    const reply = await call(local, peer, 'peer.pull', { name, cards: !!notifyCommand(home), visits: true }, peer.token_we_use);
     if (!paired(peer)) return;
-    const { tasks, cards } = Array.isArray(reply.result) ? { tasks: batch.parse(reply.result), cards: [] } :
-      z.object({ tasks: batch, cards: offerCard.array() }).parse(reply.result);
-    await Promise.all([syncCards(peer, cards), ...tasks.map(async item => {
+    const { tasks, cards, visits } = Array.isArray(reply.result) ? { tasks: batch.parse(reply.result), cards: [], visits: [] } :
+      z.object({ tasks: batch, cards: offerCard.array(), visits: visitBatch.default([]) }).parse(reply.result);
+    await Promise.all([syncVisits(local, peer, visits, () => paired(peer)), syncCards(peer, cards), ...tasks.map(async item => {
       const answer = await execute(peer, item.task, item);
       if (answer === undefined || !paired(peer)) return;
       const params = { id: item.id, answer };
@@ -305,13 +306,19 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (method === 'peer.hello' || method === 'peer.pull') {
       const input = z.object({ name: offer.shape.name.optional() }).safeParse(params);
       if (!input.success) return deny();
-      if (input.data.name) learnName(home, peer, input.data.name);
+      if (input.data.name) peer.name = learnName(home, peer, input.data.name);
     }
     if (method === 'peer.hello') return reply({ name, version: VERSION, capabilities: ['peer.task'] });
+    if (method === 'peer.visits') {
+      const input = visitRequest.safeParse(params);
+      const result = input.success && receiveVisit(local, peer, input.data);
+      return result ? reply(result) : deny();
+    }
     if (method === 'peer.pull') {
       const tasks = outbox(home, peer, true);
+      const visits = z.object({ visits: z.literal(true) }).safeParse(params).success ? visitOffers(home, peer) : [];
       const cards = z.object({ cards: z.literal(true) }).safeParse(params).success ? await cardOffers(home, peer) : [];
-      return reply(cards.length ? { tasks, cards } : tasks);
+      return reply(visits.length ? { tasks, cards, visits } : cards.length ? { tasks, cards } : tasks);
     }
     if (method === 'peer.card') {
       const input = offerCard.safeParse(params);

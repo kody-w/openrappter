@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
-import { dirname, join } from 'node:path';
-import { callsign } from '../lan/peers.js';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { config, homeDir, peers, save, type Peer } from '../lan/peers.js';
 
 /** Remote-first (docs/remote-first.md): the owner is assumed away from every machine. A step that truly needs hands on
  * one machine (a firewall click, an admin prompt, a reboot) is queued here as a visit instead of blocking anything,
@@ -15,50 +15,82 @@ export interface Visit {
   why?: string;
   added: number;
   done?: number;
+  from?: string;
+  link?: {
+    peer: string;
+    paired: string;
+    ticket: string;
+    pending?: 'add' | 'done' | 'result';
+  };
 }
 
-const file = () => join(process.env.OPENRAPPTER_HOME || join(homedir(), '.openrappter'), 'visits.json');
+export const visitText = z.string().min(1).max(1024).refine(s =>
+  !!s.trim() && !/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(s));
 
 export function thisMachine(): string {
-  return callsign() ?? hostname().split('.')[0];
+  return config().lan.name;
 }
 
-function load(): Visit[] {
+export function loadVisits(home: string): Visit[] {
   try {
-    const data = JSON.parse(readFileSync(file(), 'utf8'));
-    return Array.isArray(data) ? data : [];
-  } catch {
-    return [];
+    const data = JSON.parse(readFileSync(join(home, 'visits.json'), 'utf8'));
+    if (Array.isArray(data)) return data;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (!(error instanceof SyntaxError)) throw error;
   }
+  throw new Error('Invalid visits.json');
 }
 
-function save(visits: Visit[]): void {
-  const path = file();
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path + '.tmp', JSON.stringify(visits, null, 2) + '\n', { mode: 0o600 });
-  renameSync(path + '.tmp', path);
+export function saveVisits(home: string, visits: Visit[]): void {
+  mkdirSync(home, { recursive: true });
+  save(join(home, 'visits.json'), JSON.stringify(visits, null, 2) + '\n');
+}
+
+export function linked(v: Visit, peer: Peer) {
+  return v.link?.peer === peer.id && v.link.paired === peer.paired_at;
 }
 
 /** Queue a hands-on step. The same open step for the same machine is kept once. */
 export function addVisit(what: string, { machine = thisMachine(), why }: { machine?: string; why?: string } = {}): Visit {
-  const visits = load();
-  const same = visits.find(v => !v.done && v.machine === machine && v.what === what);
-  if (same) return same;
-  const visit: Visit = { id: randomUUID().slice(0, 8), machine, what, added: Date.now(), ...(why ? { why } : {}) };
-  save([...visits, visit]);
+  if (!visitText.safeParse(what).success || (why && !visitText.safeParse(why).success)) {
+    throw new Error('Use 1-1024 printable characters per visit field.');
+  }
+  const home = homeDir();
+  const visits = loadVisits(home);
+  const matches = machine.toLowerCase() === thisMachine().toLowerCase() ? [] :
+    peers(home).filter(p => p.name.toLowerCase() === machine.toLowerCase());
+  if (matches.length > 1) throw new Error('Ambiguous peer call sign.');
+  const [peer] = matches;
+  const same = visits.find(v => !v.done && !v.from && v.what === what &&
+    (v.link ? peer && linked(v, peer) : v.machine === machine));
+  if (same && (!peer || same.link)) return same;
+  const visit: Visit = same ?? { id: randomUUID().slice(0, 8), machine, what, added: Date.now(), ...(why ? { why } : {}) };
+  if (peer) {
+    visit.machine = peer.name;
+    visit.link = { peer: peer.id, paired: peer.paired_at, ticket: randomUUID(), pending: 'add' };
+  }
+  if (!same) visits.push(visit);
+  saveVisits(home, visits);
   return visit;
 }
 
 export function listVisits({ machine, all = false }: { machine?: string; all?: boolean } = {}): Visit[] {
-  return load().filter(v => (all || !v.done) && (!machine || v.machine === machine));
+  return loadVisits(homeDir()).filter(v => (all || !v.done) && (!machine || v.machine === machine));
+}
+
+export function atMachine(v: Visit, machine: string) {
+  return v.from ? true : !v.link && v.machine === machine;
 }
 
 export function finishVisit(id: string): Visit | null {
-  const visits = load();
+  const home = homeDir();
+  const visits = loadVisits(home);
   const visit = visits.find(v => v.id === id && !v.done);
   if (!visit) return null;
   visit.done = Date.now();
-  save(visits);
+  if (visit.link && !visit.link.pending) visit.link.pending = visit.from ? 'result' : 'done';
+  saveVisits(home, visits);
   return visit;
 }
 
@@ -80,5 +112,5 @@ export function idleSeconds(): number | null {
 }
 
 export function checklist(visits: Visit[]): string {
-  return visits.map((v, i) => `${i + 1}. ${v.what}${v.why ? ` (${v.why})` : ''}`).join('\n');
+  return visits.map((v, i) => `${i + 1}. ${v.what}${v.why ? ` (${v.why})` : ''}${v.from ? ` from ${v.from}` : ''}`).join('\n');
 }

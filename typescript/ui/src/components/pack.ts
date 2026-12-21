@@ -137,7 +137,7 @@ export class OpenRappterPack extends LitElement {
     `;
   }
 
-  private panels({ local, peers, benches = [], visits, unavailable, openCards, hatchery }: PackStatus) {
+  private panels({ local, peers, versions = [], benches = [], visits, unavailable, openCards, hatchery }: PackStatus) {
     return html`
       <section>
         <h3>Paddocks</h3>
@@ -146,6 +146,7 @@ export class OpenRappterPack extends LitElement {
           <small>${local.os} · ${local.version}</small>
           <small>${holds(local.holds)}</small>
           <small>${local.abilities?.join(' ')}</small>
+          ${versions.map(v => html`<small>${v}</small>`)}
           Gateway autostart: ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}
         </article>
         ${peers.map(p => html`<article>

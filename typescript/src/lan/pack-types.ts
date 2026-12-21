@@ -14,6 +14,7 @@ export function holds(c?: Counts) {
 }
 
 export interface PackStatus {
+  versions?: string[];
   benches?: string[][];
   fence?: { name: string; invite: string }[];
   local: { name: string; os: string; version: string; lan: boolean; autostart: boolean | null; holds: Counts; abilities?: string[] };

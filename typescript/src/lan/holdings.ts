@@ -7,6 +7,7 @@ import { config, identity, save, type Peer } from './peers.js';
 import { bundle, cap, directory, hash, oid, olderBody, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
 import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
 import { log } from './fold.js';
+import { choices } from './choices.js';
 import { bench, benchHash, openBenches } from './benches.js';
 export { hash, olderBody, stat };
 
@@ -126,7 +127,7 @@ export function verify(i: Item, input: unknown) {
   return files;
 }
 
-function inspect(home: string, kind: 'agent' | 'skill', file: string) {
+export function inspect(home: string, kind: 'agent' | 'skill', file: string) {
   const root = join(home, `${kind}s`);
   const name = file.replace(/@[a-f0-9]{12}$/, '');
   if (!stat(root)?.isDirectory() || !part.safeParse(name).success || (kind === 'agent' && !/\.(js|py)$/.test(name))) return;
@@ -223,19 +224,34 @@ function fetchCurrent(home: string, input: z.infer<typeof reference>, recipient?
   throw new Error('Holding unavailable or changed');
 }
 
-const choicesConfig = z.object({ active: z.record(z.string(), digest).default({}) }).passthrough();
+const choicesConfig = z.object({ active: z.record(z.string(), digest).default({}),
+  automatic: z.record(z.string(), digest).default({}) }).passthrough();
+
+export function ownerPick(home: string, id: string) {
+  const { active, automatic } = choicesConfig.parse(config(home).data.absorb ?? {});
+  return active[id] && automatic[id] !== active[id] ? active[id] : undefined;
+}
 
 export function useVersion(home: string, spec: string) {
   const [name, prefix] = spec.split('@');
   if (!/^[a-f0-9]{6,64}$/.test(prefix)) throw new Error('Choose name@hash');
-  const choices = holdings(home).items.filter(i => !i.bench && i.kind !== 'repo' && i.kind !== 'organ' && i.description !== 'too large' &&
+  const choices = holdings(home).items.filter(i => !i.bench && i.kind !== 'repo' && i.kind !== 'organ' &&
+    i.description !== 'too large' && !(i.kind === 'brainstem-agent' && i.inPlace && i.description === 'Undeclared version') &&
     i.name === name && i.sha256.startsWith(prefix));
   if (choices.length !== 1) throw new Error('Choose one available version');
-  const i = choices[0];
+  selectVersion(home, choices[0], false);
+}
+
+export function selectVersion(home: string, i: Item, automatic: boolean) {
   const { data, path } = config(home);
   const absorb = choicesConfig.parse(data.absorb ?? {});
-  if (absorb.active[key(i)] === i.sha256) return;
-  absorb.active[key(i)] = i.sha256;
+  const id = key(i);
+  if (automatic) absorb.automatic[id] = i.sha256;
+  else {
+    delete absorb.automatic[id];
+    choices(home, id).record({ key: id, action: 'owner-pick', active: i.sha256 });
+  }
+  absorb.active[id] = i.sha256;
   save(path, JSON.stringify({ ...data, absorb }, null, 2));
 }
 
@@ -246,6 +262,7 @@ export function clearVersions(home: string, items: Item[]) {
   for (const i of items) {
     if (absorb.active[key(i)] !== i.sha256) continue;
     delete absorb.active[key(i)];
+    delete absorb.automatic[key(i)];
     changed = true;
   }
   if (changed) save(path, JSON.stringify({ ...data, absorb }, null, 2));
@@ -284,7 +301,7 @@ function repoSources(home: string, journals = log(home)) {
   return sources;
 }
 
-function* localFiles(home: string, journals: ReturnType<typeof log>, kind?: Parameters<typeof holdingFiles>[1]) {
+export function* localFiles(home: string, journals: ReturnType<typeof log>, kind?: Parameters<typeof holdingFiles>[1]) {
   yield* holdingFiles(home, kind);
   for (const j of journals) {
     if (j.restored) continue;

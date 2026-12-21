@@ -70,4 +70,5 @@ stays in `~/.openrappter/benches/`.
 Collapse is a view. Holdings count copies per SHA-256 without moving
 the originals. Two contents under one name are **2 versions, both
 available**. A fold keeps the extra version at `<name>@<short-hash>`.
-Only `openrappter absorb use <name>@<hash>` selects it.
+Select it with `openrappter absorb use <name>@<hash>` or compare
+versions on demand with [collapse on merit](absorb.md#collapse-on-merit).

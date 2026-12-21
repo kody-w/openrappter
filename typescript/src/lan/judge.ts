@@ -1,0 +1,180 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { readRegular, stat } from './holding-files.js';
+import { command, runIsolated, scratch } from './judge-runner.js';
+import { cap, hash } from './repos.js';
+
+export interface Candidate {
+  name: string;
+  bytes: Buffer;
+  copies: number;
+  tests: Map<string, Buffer>;
+}
+export interface Verdict { score: number | null; notes: string }
+
+const type = z.enum(['string', 'number', 'integer', 'boolean', 'array', 'object']);
+const parameter = z.object({
+  type, description: z.string().optional(), enum: z.string().array().optional(), items: z.object({ type }).optional(),
+});
+const report = z.object({
+  name: z.string().trim().min(1), tested: z.boolean(),
+  metadata: z.object({
+    name: z.string(), description: z.string().trim().min(1),
+    parameters: z.object({ type: z.literal('object'), properties: z.record(z.string().min(1), parameter),
+      required: z.string().array().default([]) }),
+  }),
+}).refine(({ name, metadata: m }) => name === m.name &&
+  new Set(m.parameters.required).size === m.parameters.required.length &&
+  m.parameters.required.every(k => Object.hasOwn(m.parameters.properties, k)));
+
+const js = `
+import { BasicAgent } from './BasicAgent.mjs';
+import { pathToFileURL } from 'node:url';
+try {
+  const mod = await import(pathToFileURL(process.argv[2]));
+  const Agent = mod.createAgent(BasicAgent);
+  const a = new Agent();
+  if (!(a instanceof BasicAgent) || typeof a.perform !== 'function') throw Error('not an agent');
+  const hook = a.selftest ?? mod.selftest;
+  if (hook !== undefined && await hook.call(a) === false) throw Error('selftest failed');
+  console.log(JSON.stringify({name:a.name, metadata:a.metadata, tested:hook !== undefined}));
+} catch {
+  console.log('Agent load or selftest failed');
+  process.exitCode = 1;
+}
+`;
+const py = `
+import sys, json, inspect, importlib.util, asyncio
+from openrappter.agents import basic_agent
+sys.excepthook = lambda *args: print('Agent load or selftest failed')
+sys.modules['basic_agent'] = basic_agent
+spec = importlib.util.spec_from_file_location('candidate', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+cls, = [c for c in vars(mod).values() if inspect.isclass(c) and c.__module__ == mod.__name__
+        and issubclass(c, basic_agent.BasicAgent) and c.perform != basic_agent.BasicAgent.perform]
+a = cls()
+if not callable(a.perform): raise TypeError('not an agent')
+hook = getattr(a, 'selftest', getattr(mod, 'selftest', None))
+if hook is not None:
+    result = hook()
+    if inspect.isawaitable(result): result = asyncio.run(result)
+    if result is False: raise ValueError('selftest failed')
+print(json.dumps(dict(name=a.name, metadata=a.metadata, tested=hook is not None)))
+`;
+
+async function runtime(python: boolean) {
+  const path = fileURLToPath(new URL(python ? './basic_agent.py' : '../agents/BasicAgent.js', import.meta.url));
+  if (stat(path)) return readFileSync(path, 'utf8');
+  if (python) return readFileSync(new URL('../../../python/openrappter/agents/basic_agent.py', import.meta.url), 'utf8');
+  const ts = await import('typescript');
+  return ts.transpileModule(readFileSync(path.replace(/\.js$/, '.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+}
+
+export function parseVerdict(code: number, stdout: string): Verdict {
+  const lines = stdout.trim().split(/\r?\n/).map(s => s.trim());
+  if (code && !stdout.trim()) throw new Error('Unable to judge: failed without stdout');
+  const last = lines.at(-1)!;
+  let score = 0;
+  if (last.startsWith('SCORE:')) {
+    const match = /^SCORE:\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)$/.exec(last);
+    if (!match || !Number.isFinite(Number(match[1]))) throw new Error('Unable to judge: invalid SCORE');
+    score = Number(match[1]);
+  }
+  let notes = '';
+  for (const line of lines) {
+    if (!line.startsWith('{')) continue;
+    try {
+      const value: unknown = JSON.parse(line)?.notes;
+      const text = Array.isArray(value) ? value.filter(s => typeof s === 'string').join('; ') : value;
+      if (typeof text === 'string') notes = text.replace(/\p{C}/gu, ' ').slice(0, 500);
+    } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+  }
+  return { score: code ? null : score, notes };
+}
+
+function stage(dir: string, c: Candidate) {
+  const file = join(dir, c.name);
+  writeFileSync(file, c.bytes, { flag: 'wx' });
+  for (const [name, bytes] of c.tests) writeFileSync(join(dir, name), bytes, { flag: 'wx' });
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+  return file;
+}
+
+export async function judge(name: string, text?: string) {
+  const python = name.endsWith('.py');
+  const base = await runtime(python);
+  const tool = text === undefined ? undefined : command(text);
+  const runner = python ? py : js;
+  const executable = python ? command('python3') : command('node');
+  const digest = hash(JSON.stringify(['absorb-v1', hash(readFileSync(new URL(import.meta.url))), hash(base), executable.digest, tool?.digest]));
+  function prepare(dir: string, c: Candidate) {
+    const file = stage(dir, c);
+    if (python) mkdirSync(join(dir, 'openrappter/agents'), { recursive: true });
+    writeFileSync(join(dir, python ? 'openrappter/agents/basic_agent.py' : 'BasicAgent.mjs'), base, { flag: 'wx' });
+    return file;
+  }
+  async function evaluate(c: Candidate): Promise<Verdict> {
+    const loaded = await scratch(async dir => {
+      const file = prepare(dir, c);
+      const script = join(dir, python ? '_probe.py' : '_probe.mjs');
+      writeFileSync(script, runner, { flag: 'wx' });
+      const argv = executable.stage(dir);
+      const result = await runIsolated(dir, [...argv, script, file], c.copies);
+      if (result.code && !result.stdout.trim()) throw new Error('Unable to judge: load probe failed without stdout');
+      if (result.code || !result.stdout.trim()) return;
+      let data: unknown;
+      try { data = JSON.parse(result.stdout.trim().split('\n').at(-1)!); }
+      catch (e) { if (e instanceof SyntaxError) return; throw e; }
+      const parsed = report.safeParse(data);
+      if (!parsed.success) return;
+      return parsed.data;
+    });
+    const external = tool && await scratch(async dir => {
+      const file = stage(dir, c);
+      const { code, stdout } = await runIsolated(dir, [...tool.stage(dir), file], c.copies);
+      return parseVerdict(code, stdout);
+    });
+    if (!loaded) return { score: null, notes: 'Load, metadata or test failed' };
+    for (const test of c.tests.keys()) {
+      // Do not trust the files left behind by the load probe.
+      const result = await scratch(dir => {
+        prepare(dir, c);
+        const args = python ? ['-m', 'unittest', test] : [test];
+        return runIsolated(dir, [...executable.stage(dir), ...args], c.copies);
+      });
+      if (result.code) return { score: null, notes: `Failed ${test}` };
+    }
+    if (external) return external;
+    const props = Object.values(loaded.metadata.parameters.properties);
+    const docs = props.filter(p => p.description?.trim()).length;
+    const tested = loaded.tested || c.tests.size > 0;
+    const score = 6 + Number(tested) + 0.5 + (props.length ? 0.5 * docs / props.length : 0);
+    return { score, notes: `Loaded, described; ${docs}/${props.length} documented; ${tested ? 'tests passed' : 'no tests'}` };
+  }
+  return { digest, evaluate };
+}
+
+export async function weld(text: string, candidates: Candidate[], judgeText?: string) {
+  const tool = command(text);
+  return scratch(async dir => {
+    const paths = candidates.map(c => {
+      const folder = join(dir, hash(c.bytes));
+      mkdirSync(folder);
+      return stage(folder, c);
+    });
+    const output = join(dir, 'child');
+    const input = JSON.stringify({ paths, judge: judgeText ?? 'default', output });
+    const { code } = await runIsolated(dir, tool.stage(dir), 0, input);
+    if (code) throw new Error('Collapser failed');
+    if (!stat(output)) return;
+    const bytes = readRegular(output, cap);
+    if (!bytes) throw new Error('Invalid collapser output');
+    return { bytes, by: tool.name, digest: tool.digest, 'welded-from': candidates.map(c => hash(c.bytes)) };
+  });
+}

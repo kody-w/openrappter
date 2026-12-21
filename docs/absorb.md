@@ -64,7 +64,7 @@ openrappter absorb auto fold
 
 `absorb.auto` in local `config.json` applies to **all paired peers** on
 this machine. `off` keeps discovery but stops cards and folds. `fold`
-pre-approves missing code. Use it only if you trust every paired machine
+pre-approves missing code and on-demand merit selections. Use it only if you trust every paired machine
 to run code as you. A matching hash proves integrity, not safety.
 
 ## Brainstem, workspace and memory
@@ -88,7 +88,7 @@ Copies count once on the card. For example, “context_memory_agent.py:
 Select a name explicitly to bring its versions over. A single new agent
 goes in the local agents directory; multiple versions stay beside one
 another until `absorb use`. Without a local Brainstem, approved files stay
-inactive under `~/.openrappter/absorb/held/`. Absorb never starts Python.
+inactive under `~/.openrappter/absorb/held/`. Scan and fold never start Python.
 
 **Workspace docs** are `SOUL.md`, `IDENTITY.md`, `USER.md` and
 `BOOTSTRAP.md`. Even if you have no original, a fold writes a side copy
@@ -194,6 +194,93 @@ at `<name>@<short-hash>` without switching the active one. List the
 choices with `openrappter absorb where rain_agent.js`, then select one
 with `openrappter absorb use rain_agent.js@0123456789ab`. The choice
 applies at discovery, without rewriting the original file.
+
+## Collapse on merit
+
+```sh
+openrappter absorb versions rain_agent.js
+openrappter absorb collapse rain_agent.js --plan
+openrappter absorb collapse rain_agent.js --judge "node ./weather-check.cjs"
+openrappter absorb collapse rain_agent.js --reconsider
+```
+
+Collapse is on demand, for agent files only. Use the exact holding name.
+`versions` shows the last scores, sources, copy counts and active selection.
+Pack counts distinct hashes, not routes. Scan first to refresh the paired
+list. A permitted peer-only version is fetched over the pinned connection
+and verified against that list. It stays in scratch unless selected. An
+unreachable source or changed hash stops the comparison. Use-there-only
+material isn't fetched. Undeclared same-name Brainstem recovery files are
+listed but never transferred or promoted.
+
+`--plan` only reports. Otherwise a unique best must score **strictly more**
+than the current score plus `absorb.margin` (nonnegative, default `0`).
+An ineligible version has no score. Equal leaders leave the selection
+alone. Neither age, location, file size nor copy count breaks a tie.
+`absorb use` records an `owner-pick` even for the already active hash.
+Only `--reconsider` lets a collapse replace it. No original is moved or
+rewritten. The new view applies on the next discovery.
+
+One needs card offers **Use it**, **Keep mine**, **Show why**. Its context
+compares the scores and margin. Only the first answer changes the view;
+it checks the holdings and pairing again. `absorb.auto: "fold"` approves
+in advance except for large files; `"off"` records scores only. The private
+`absorb/choices-*.json` journals record scores, notes, judge fingerprint,
+proposal and decision. `absorb log` summarizes them alongside checkpoints.
+
+### Judge contract (v1)
+
+`--judge` is an executable followed by arguments, not a shell program.
+Quote whole arguments with single or double quotes. No pipes, substitutions
+or globbing. Use a self-contained executable or script. Existing file
+arguments are copied to scratch; the SHA-256 fingerprint covers command
+text, executable, file arguments and built-in judge/runtime code. Use
+`node ./check.cjs` for CommonJS. Don't put credentials in commands or files.
+
+* One invocation per distinct candidate. The **last argument** is the
+  absolute path of its disposable copy. `ABSORB_COPIES` is the decimal
+  copy count across holdings. A custom judge can use it as evidence.
+* Each invocation gets a fresh working directory, temporary home, clean
+  environment, no network, five seconds and 64 KiB of stdout. macOS uses
+  `sandbox-exec`; Linux requires `/usr/bin/bwrap` with namespaces enabled.
+  No unsandboxed fallback. Agents get no user credentials or dependencies.
+* Exit 0 accepts, with score 0 unless the last nonempty stdout line is
+  `SCORE: <finite decimal number>` (exponents allowed). Higher wins.
+  An optional single-line JSON object `{"notes":"passed 9 of 10"}` can
+  precede it. Nonzero with stdout rejects that candidate. Nonzero **without**
+  stdout, a malformed score, timeout or unavailable sandbox means **unable
+  to judge**: stop without selecting. Stderr alone isn't a verdict.
+
+The default needs no service or LLM. A child imports the JS `createAgent`
+factory or Python `BasicAgent` subclass, constructs it and checks `perform`.
+The parent validates matching nonempty names, description, object parameters,
+property types and required keys. A `selftest` on the instance or module
+must not throw or return false. Sibling `name.test.js`, `name.test.mjs`,
+`test_name.py` or `name_test.py` files run with Node or Python unittest.
+For remote agents only separately listed, transferable tests are available.
+These checks are a floor even with an external score. A filename alone
+earns nothing. Passing earns 6 points, plus 0.5 for the description, up to
+0.5 proportional to documented parameters and 1 for passing a hook or tests.
+This is evidence of loadability, **not** proof that code is safe to run.
+
+## Bring your own collapser
+
+No mutation engine is included. Set `absorb.collapser` in `config.json` to
+a command such as `node /path/to/combine.cjs`. With at least two eligible
+inputs it runs once under the same isolation and limits. It reads one JSON
+object on stdin: `{"paths":["…","…"],"judge":"default","output":"…"}`.
+`paths` are disposable absolute file paths in hash order, `judge` is the
+supplied command string or `default`, and `output` is an initially absent
+file path. Exit 0 without writing it to decline. Otherwise write **one**
+regular agent file there and exit 0. A nonzero exit stops collapse.
+
+New bytes must pass the holding checks. OpenRappter judges the child
+independently with the same judge, not a score supplied by the collapser.
+It keeps a distinct child beside its parents even if outscored, with
+`welded-from` (parent SHA-256s), `by` and the command fingerprint in its
+checkpoint. A pending proposal keeps the child in the private journal
+until approval. Plans install nothing. Different owners' material cannot
+be combined into one transferable child.
 
 ## Fold and restore
 

@@ -14,6 +14,7 @@ export function registerPackCommand(program: Command) {
       line('Paddocks');
       line(`${local.name} (here) ${local.os} ${local.version}`);
       holds(local.holds).split('\n').forEach(line);
+      pack.versions?.forEach(line);
       line(`LAN ${local.lan ? 'on' : 'off'} / autostart ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}`);
       for (const p of peers) {
         line(`${p.name} [${p.fingerprint}]`);

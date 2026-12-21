@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { listPeers, registerLanCommand, remoteTask } from '../cli/lan.js';
 import { registerNeedsCommand } from '../cli/needs.js';
+import { registerVisitCommand } from '../cli/visit.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
-import { addVisit, thisMachine } from '../visits/index.js';
+import { addVisit, listVisits, thisMachine } from '../visits/index.js';
+import { watchPresence } from '../visits/presence.js';
 import { call, freshToken, joinPack, pair, task } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
@@ -193,6 +195,79 @@ describe('LAN peers', () => {
     await b.stop();
     return peers(a.local.home)[0];
   }
+
+  async function visit(server: typeof a, ...args: string[]) {
+    vi.stubEnv('OPENRAPPTER_HOME', server.local.home);
+    setCallsign(server.local.home, server.local.name);
+    const cli = new Command();
+    registerVisitCommand(cli);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await cli.parseAsync(['visit', ...args], { from: 'user' });
+    const output = log.mock.calls.flat().join('\n');
+    log.mockRestore();
+    return output;
+  }
+
+  it('delivers visits directly, lists the pack once and includes arrivals on the presence card', async () => {
+    await pair(a.local, target(), await show());
+    await visit(a, 'add', 'Plug in cable');
+    await visit(a, 'add', 'Click Allow', '--machine', 'b', '--why', 'Firewall');
+    expect(await visit(b, 'list')).toMatch(/Click Allow[\s\S]*from A/);
+    const [received] = listVisits();
+    expect(received).toMatchObject({ machine: 'B', from: 'A', why: 'Firewall' });
+    const stop = watchPresence({ idle: () => 0 });
+    await stop.tick();
+    stop();
+    expect((await listOpen())[0].ctx).toContain('Click Allow');
+    const pack = await visit(a, 'list', '--all');
+    expect(pack).toContain('Plug in cable');
+    expect(pack.match(/Click Allow/g)).toHaveLength(1);
+    await visit(b, 'done', received.id);
+    expect(await visit(a, 'list')).not.toContain('Click Allow');
+    expect(listVisits()).toHaveLength(1);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('retries a visit on pull and returns completion even when only one side can call out', async () => {
+    await firewalled();
+    await visit(a, 'add', 'Reboot', '--machine', 'B');
+    expect(await visit(a, 'list')).toContain('waiting to reach B');
+    expect(await visit(a, 'list', '--all')).toContain('B: not reachable now');
+    b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    await vi.waitFor(() => expect(listVisits()[0].link?.pending).toBeUndefined());
+    expect(await visit(a, 'list')).not.toContain('waiting');
+    expect(await visit(b, 'list')).toContain('Reboot');
+    await visit(b, 'done', listVisits()[0].id);
+    expect(await visit(a, 'list')).toContain('Nothing needs hands');
+    await visit(b, 'add', 'Connect drive', '--machine', 'A');
+    await visit(a, 'list');
+    await visit(a, 'done', listVisits()[0].id);
+    await b.checkIn();
+    expect(await visit(b, 'list')).toContain('Nothing needs hands');
+  });
+
+  it('refuses misdirected, forged and oversized visits and cannot close unrelated work', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const send = (params: object) => call(a.local, peer, 'peer.visits', params, peer.token_we_use);
+    await visit(b, 'add', 'Local only', '--machine', 'Unknown');
+    const ticket = newClaim().id;
+    const add = { op: 'add', machine: 'B', what: 'Click', ticket };
+    for (const invalid of [{ machine: 'C' }, { from: 'C' }, { what: 'a'.repeat(1025) }, { why: '\x1b[2J' }]) {
+      await expect(send({ ...add, ...invalid })).rejects.toThrow('403');
+    }
+    await expect(send({ op: 'done', ticket })).rejects.toThrow('403');
+    await send(add);
+    const c = await localPeer(join(root, 'c'), { ...settings, port: 18791, name: 'C' });
+    await pair(c, target(), await show());
+    const [other] = peers(c.home);
+    await expect(call(c, other, 'peer.visits', { op: 'done', ticket }, other.token_we_use)).rejects.toThrow('403');
+    await send(add);
+    expect(listVisits()).toHaveLength(2);
+    await send({ op: 'done', ticket });
+    await send(add);
+    expect(listVisits().map(v => v.what)).toEqual(['Local only']);
+  });
 
   async function relayHomes() {
     await pair(a.local, target(), await show());

@@ -35,11 +35,14 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
     openrappter join [host]           # compare both fingerprints on the cards
     openrappter gateway autostart status
     openrappter visit add "Allow python3.11 in the firewall" --machine kodys-macbook-pro --why "Hatch inbound"
-    openrappter visit list            # this machine
-    openrappter visit list --all      # every machine this one knows about
+    openrappter visit list            # here and sent from here
+    openrappter visit list --all      # here and each paired machine
     openrappter visit done <id>
 
-Visits live in `~/.openrappter/visits.json` (mode 0600).
+Visits live in `~/.openrappter/visits.json` (mode 0600). Use a paired
+[call sign](lan.md#visits) to send a step. The list says “waiting to reach”
+until delivery. Mark it done at the target, by ID or on the presence card,
+to close it on both machines. Unknown names stay local.
 
 Remote sign-in prints GitHub's URL and device code and posts both to a short-lived card. Leave the command running
 and approve on GitHub from your phone. Replying "I approved it" only acknowledges the card; GitHub must grant access.
@@ -61,6 +64,6 @@ for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Wind
 - [LAN tasks](lan.md#firewalled-peers) now work by outbound pull (rule 5). Ordinary messages still need that path.
 - [Approval relay](lan.md#approval-relay) works with one-way LAN access. If neither gateway can reach the other
   before expiry, the card cannot reach the phone or get its reply through that peer.
-- A visit queued for another machine stays where it was queued; it should travel to that machine over LAN, and
-  `visit list --all` should gather every machine's visits.
+- A pull-only machine can receive visits, but `visit list --all` can only
+  query machines reachable directly. It reports any it couldn't reach.
 - Windows has no presence signal yet.

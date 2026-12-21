@@ -128,6 +128,35 @@ specific local card. Retries reuse the mirror. A null question closes it; a
 null reply signals closure, never approval. Only the configured peer can return
 a choice for a sent, still-open card. The origin looks up the action locally.
 
+## Visits
+
+```sh
+openrappter visit add "Plug in the drive" --machine Studio
+openrappter visit list
+openrappter visit list --all
+openrappter visit done <id>
+```
+
+Use a paired call sign. Unknown names stay local. To send an old local
+entry after pairing, repeat the same add command. The sender tracks the
+visit; Studio lists it with the sender's name and includes it in its next
+presence card. Use the ID shown on the machine where you run `done`.
+Closing either copy closes the other.
+
+`peer.visits` uses the task channel's pinned HTTPS and directional bearer.
+It tries direct delivery first. Both gateways retry pending changes at
+check-in, including through `peer.pull` when only one side can call out.
+Until acknowledged, an addition shows as “waiting to reach Studio”.
+Keep both gateways running. `--all` asks paired peers in parallel, with
+a two-second timeout each. A pull-only peer may say “not reachable now”.
+
+Paired machines can read open steps for this machine. Don't put secrets
+in visits. Action and reason are display text only (1–1024 printable
+characters each), never tasks. Only the addressed machine accepts an add;
+the pairing supplies the sender. Private tickets in `visits.json` bind
+retries, withdrawals and completion receipts to that pairing. A peer
+cannot close unrelated visits or answer the presence card.
+
 ## Firewalled peers
 
 Leave LAN enabled and both gateways running. If Studio can't accept incoming

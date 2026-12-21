@@ -4,6 +4,8 @@ Practice runs for operating an OpenRappter pack across several machines, 20-21 D
 them to be written down: "All of this is practice for hive operations at scale in the wild so document." Two AI
 sessions wrote this, one on the first member (a Mac mini) and one on the second (a Windows PC).
 
+The rules drawn from these runs are the [hive protocol](hive-protocol.md).
+
 Related: [remote-first](remote-first.md), [LAN and joining](lan.md), [the pack view](pack.md),
 [approval cards](needs.md).
 

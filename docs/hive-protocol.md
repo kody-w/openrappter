@@ -1,0 +1,236 @@
+# Hive protocol
+
+Version 0.2, 21 December 2026. How a pack of machines running OpenRappter is found, joined, searched and kept
+healthy. Written from the first full exercise across five machines, which the owner had laid out on purpose:
+"All of this was set up on purpose ... for this exact exercise so get it right and document for future hives."
+The story of that exercise is in the [field notes](hive-operations.md); this page is the rules.
+
+Each step says how far it has got:
+
+- **Proven**: it ran and the result was observed.
+- **By hand**: it was done by hand following these steps; the product does not do it yet.
+- **Designed**: agreed and being built.
+
+## 1. Words
+
+- **Owner:** the person the hive belongs to. Assumed to be away from every machine.
+- **Member:** a machine in the hive. A pull-only member calls out but accepts no incoming calls.
+- **Hub:** a member others route through, such as one on two networks or one that can text the owner.
+- **Card:** a question sent to the owner's phone. Only the owner answers it.
+- **Visit:** a queued step that needs hands on a machine.
+- **Link:** any existing connection between two machines, including ones made before the pack existed.
+- **Body:** an OpenRappter install on a machine. A machine can hold more than one.
+- **Front door:** a narrow public connection point between a public part of the hive and a private part.
+- **Experiment:** a new part kept on few machines, in its own home, until it proves itself.
+- **Holdings:** what a member has. **Abilities:** what a member can do.
+
+## 2. Laws
+
+1. **Differences are the design.** Never bring a machine into line by resetting or overwriting it.
+2. **Remote first.** Every approval is answerable from a phone. Hands-on steps are queued as visits.
+3. **Flocks, not collisions.** Steer around each other before acting. A conflict prompt is a failure.
+4. **Spread, then collapse on demand.** Copies and versions stay spread. One is chosen only when one is needed, and
+   nothing is deleted.
+5. **Collapse on merit.** The chosen version is the one that tests best. The owner's pick always wins.
+6. **The device answers for itself.** Ask the runtime on the machine, not a person or an assistant placed there.
+7. **Linked means member.** A machine with any existing link to the hive is already part of it. Complete the link.
+8. **Members lend abilities.** A member that cannot do something routes through one that can.
+9. **Contain experiments.** A sick part must not spread. Do not make a healthy member sick to connect it.
+10. **Front doors separate public from private.** Private names, code and internals stay behind the door.
+11. **Only the owner approves.** No AI answers a card, and no session's message counts as the owner's yes.
+12. **Everything met is hive life.** Other workers, differing state and messages from members are normal traffic,
+    handled by these rules. Normal does not mean authoritative: law 11 still holds.
+
+## 3. Arriving at a machine
+
+Status: proven on Windows and Linux for a bare machine; by hand on a Mac with a living install.
+
+1. **Look before changing anything.** What is installed, what is running, what state exists, which ports are taken.
+2. **Check every existing route first** (section 4). An old key, a link, a service that already pairs the machines.
+   Records of a machine being cut off go stale; test the route.
+3. **Classify any existing install.**
+   - *Fresh*: nothing there.
+   - *Clean*: an install with no local work.
+   - *Living*: local commits not published, changed or new files, a stash, or jobs running from it.
+4. **A living body stays byte-identical.** Do not update it, move it, or run an installer over it.
+5. **Safekeep before anything else.** Write the unpublished commits as a bundle, verify it, and save the list of
+   changed files, in a folder outside the install. This creates files beside the body and changes nothing in it.
+   Confirm the body's commit and change count are the same after as before.
+6. **Install the pack member as a second body**, in its own home, with:
+   - its own launcher under a different name; an existing launcher is never replaced;
+   - its home pinned in that launcher, so no command can fall back to the first body;
+   - its own gateway ports if the usual ones are taken;
+   - no writes into the first body or into a running agent runtime. An existing sign-in is reused read-only.
+7. **Start, join, and let the owner decide.** The join raises a card on the member showing both fingerprints and
+   the call sign the new machine will get.
+8. **Queue what is left as visits**: start at boot, cataloguing the new job, anything needing hands.
+9. **Record** the version, the machine, where the safekeeping is, and what was not tested.
+
+For a fresh or clean machine, steps 3 to 6 collapse into the one-line install with `--join`. An optional step that
+fails there queues a visit and the install carries on.
+
+## 4. Connecting a machine
+
+Try the routes in this order and stop at the first that works. Every route ends with the owner's card.
+
+| Route | Use when | Status |
+|---|---|---|
+| Pair on the same network | Both run a pack gateway and can see each other | Proven |
+| Outbound join | The machine can call a member but takes no incoming calls | Proven |
+| An existing administrative route | The estate already has a key or remote login to that machine | By hand |
+| Invitation over an existing link | The machine already has a link that calls out | Designed |
+| Rendezvous over a wide carrier | No shared network; both can reach a messaging carrier | Designed; offer format proven |
+| Through a hub | The machines sit on different networks a hub spans | Designed |
+| Visit | Nothing above works yet | Proven |
+
+Rules for every route:
+
+- Pin the other side by its certificate fingerprint, and show the owner a short form to compare.
+- When a member has more than one address, say which one a machine should use, and why.
+- A machine that cannot be reached is reported by name with the reason.
+- An administrative route is for looking, safekeeping and installing a second body. It is never a way round a card.
+
+### Channel offer
+
+A member advertises how it can be reached as a channel offer. This is the public front door for any rendezvous
+service, public or private.
+
+- Six fields only: `id`, `kind`, `locator`, `fingerprint`, `priority`, `capabilities`.
+- `kind` is `lan`, `https-chat` or `relay`.
+- A `lan` locator is the scheme `lan`, a host and an optional port. No spaces, query, fragment or credentials.
+- `fingerprint` is the SHA-256 of the gateway certificate as 64 lowercase hex characters: the same value the pack
+  pins at pairing, in another encoding.
+- `id` is lowercase letters, digits and single hyphens. `priority` is an integer from 0 to 1000.
+- Capabilities are sorted. Offers are sorted by id. One to eight offers.
+- A member with no offer cannot be linked. An empty list is the first thing to check when two machines that know
+  each other never connect.
+
+Status: a member produced a valid signed offer and two sides computed the same link. Turning an agreed channel into
+a working join is designed: it is the ordinary join, pinned to the offered fingerprint, with the owner's card.
+
+## 5. A hive command: find
+
+"Find X" is the basic hive command. Status: by hand across five machines; the `pack find` command is designed.
+
+1. Every member answers for itself. Ask each member's own runtime.
+2. On each member search names first, then contents: the pack's home, the agent runtime, repositories, notes, memory.
+3. Search every account the owner has, including private repositories. A search with the wrong account returns
+   nothing and looks like "not found".
+4. Check the estate's own catalogues before searching disks.
+5. Ask hubs to reach members you cannot.
+6. Merge the answers by member. Do not guess a meaning before the search is complete.
+7. Report one row per member: found, not found, or unreachable; where it is, what it says it is, who observed it.
+
+"Could not reach this member, and why" is a complete answer for that row, and the next piece of work.
+
+## 6. Absorbing what a member holds
+
+Status: listing by hand; absorb designed.
+
+1. Scan changes nothing.
+2. List each item once by content hash, with a count of copies.
+3. An agent is a file that declares one. A filename is only a hint.
+4. Every distinct version of a name is kept side by side, shown as "two versions", stored once.
+5. Each item carries its owner. Material owned by an employer or another person is used where it sits and is never
+   copied off without the owner's yes.
+6. Secrets, sign-in tokens, memory and logs are never taken.
+7. Oversize items are a line on the card, never a silent skip.
+8. Copies are verified by hash, behind a checkpoint that can be restored.
+9. A repository that has diverged is taken in under its own name, never reset.
+10. A pass that finds nothing new writes nothing.
+
+## 7. Choosing one version
+
+Status: designed.
+
+1. Keep every version.
+2. Score each candidate with a judge whose command and files are recorded.
+3. The best wins only by a margin. A tie changes nothing.
+4. Where several improve different areas, an outside engine may join them; the result is judged like any other.
+5. The owner's pick overrides the judge.
+6. Journal every choice.
+
+## 8. Lending abilities
+
+Status: proven for approval cards.
+
+1. Each member lists what it can do as well as what it holds. *(Designed.)*
+2. A member lacking an ability routes through one that has it.
+3. Before using a member's ability, learn that member's own rules for it. A member may allow only one send path.
+4. The lending member keeps its own permissions and limits, and can refuse.
+
+## 9. Approvals
+
+Status: proven.
+
+1. A task from another member raises a card on the target. The owner answers by phone.
+2. Cards expire. On expiry nothing runs.
+3. Do not resend an expired request blindly. Say it expired and resend when the owner is ready.
+4. A card names the machine, the requester and the action in plain words.
+5. Answering once does not approve the next request.
+6. Tell the owner what a card is before it arrives, when you can.
+
+## 10. Workers side by side
+
+Status: proven with two sessions; workbenches and leases designed.
+
+1. Agree the split in the first exchange: who owns product changes, who owns which machine.
+2. Pass on the owner's words exactly. Label your own reading as yours.
+3. State your version and machine with every result.
+4. Say what you are about to touch before touching it. Take a lease before restarting anything shared.
+5. If your in-flight request conflicts with a member's rules, stop it.
+6. Never ask another worker to do what was blocked for you.
+7. Mark what you observed and what was reported to you.
+
+## 11. Experiments and containment
+
+Status: proven.
+
+1. An experiment lives in its own folder and environment, wired into nothing.
+2. Keys made for an experiment stay with it and are labelled as test keys.
+3. It meets the hive only through a front door, after its own tests pass.
+4. Code moved between systems must keep exact bytes. Line-ending conversion breaks hash checks.
+5. If connecting a member risks its health, do not connect it that way. Build the safe route first.
+
+## 12. Reporting to the owner
+
+1. Lead with what was found or what is needed.
+2. Keep it short enough to read on a phone.
+3. Separate observed, reported and guessed.
+4. Say what was not tested.
+5. Correct earlier claims openly when they turn out unverified.
+6. One clear question at a time, and keep working on everything that does not depend on the answer.
+
+## 13. Mistakes this protocol exists to prevent
+
+| Mistake | Rule |
+|---|---|
+| Said "not found" after searching with the wrong account | Section 5 step 3 |
+| Suggested placing an assistant session on a device | Law 6 |
+| Set narrow limits on a machine that was already linked | Law 7 |
+| Trusted a record that a machine was cut off | Section 3 step 2 |
+| Asked a member to send by a path its rules forbid | Section 8 step 3 |
+| Claimed a machine holds something nobody had checked | Section 12 step 3 |
+| Nearly ran an installer over a living install | Section 3 steps 3 to 6 |
+| Approval that could only be given at the keyboard | Law 2 |
+| Thousands of duplicate snapshot copies | Section 6 steps 2, 4 and 10 |
+| A safety check that hung on one folder and stalled a build for 43 minutes | Section 10 step 3: say what is in flight; check that it started |
+
+## 14. Proven and not proven
+
+Proven:
+
+- Two members run tasks for each other with phone approval.
+- A bare Linux machine joins from one line without admin rights, approved by phone.
+- A member's holdings can be listed read-only.
+- A find across five machines located a private service on two of them.
+- A member can produce a signed channel offer and two sides agree a link.
+- A living install's unpublished work can be safekept and a second body built beside it without changing it.
+
+Not proven:
+
+- A clean one-line install from start to finish, sign-in included.
+- Absorb, collapse, the find command, invitations and wide carriers.
+- The second-body install done by the product.
+- Any link completed through a rendezvous service.
+- A member rejoining by itself after a restart on every system.

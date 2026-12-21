@@ -13,12 +13,12 @@ import { runPeerTask } from '../security/ask-first.js';
 import { expired, newPairingCode, type PairingCode } from '../security/dm-pairing.js';
 import { RateLimiter } from '../security/rate-limiter.js';
 import { VERSION } from '../version.js';
-import { call, freshToken, hello, unreachable } from './client.js';
+import { automatic, call, freshToken, hello, joinSeconds, unreachable } from './client.js';
 import { address, bonjour, type Discovery } from './discovery.js';
 import { batch, complete, directClaim, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
-import { create, withdraw } from '../needs/index.js';
-import { config, learnName, localPeer, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
+import { create, wait, withdraw } from '../needs/index.js';
+import { config, fingerprint, learnName, localPeer, nextCallsign, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
 
 // Windows has no Unix sockets: a named pipe per OpenRappter home. Pipes can be opened by other local users, so the
 // CLI must also send the key in pairKeyPath (a file only this user can read) before a code is shown, on every OS.
@@ -28,8 +28,18 @@ export const socketPath = (home: string) => process.platform === 'win32'
 export const pairKeyPath = (home: string) => join(home, 'lan', 'pair.key');
 export const readPairKey = (home: string) => readFileSync(pairKeyPath(home), 'utf8').trim();
 const pairing = offer.extend({ code: z.string() });
+const joining = offer.extend({ minimum: automatic.optional() }).strict();
 const request = z.object({ method: z.string(), params: z.unknown() });
 const direct = job.extend({ claim: directClaim.optional() });
+
+// Why a check-in failed, without content: an HTTP status or a network/parse error code.
+function checkInReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const status = /\b([45]\d\d)\b/.exec(message)?.[1];
+  if (status) return status === '403' ? 'HTTP 403 (not allowed: the peer may run an older OpenRappter or no longer pair with this machine)' : `HTTP ${status}`;
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return code ?? (error instanceof Error ? error.name : 'unknown error');
+}
 
 export async function watchLan(home: string, discovery = bonjour, host = '0.0.0.0') {
   let listener: Awaited<ReturnType<typeof startLan>>;
@@ -70,6 +80,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   const local = await localPeer(home, settings);
   const { id, name } = local;
   const limit = new RateLimiter({ maxTokens: 30, refillRate: 1, refillInterval: 2000 });
+  let joins: { host: string; time: number }[] = [];
+  let joiningNow = false;
   let active: { pairing: PairingCode; socket: Socket; attempts: number; cancel: () => void } | undefined;
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
@@ -117,7 +129,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (stopped) return;
     await Promise.all(known.map(peer => pull(address(peer, found)).catch(error => {
       // Offline peers are normal. Never log reply bodies, task text or credentials.
-      if (!unreachable(error)) console.warn('LAN check-in failed');
+      if (!unreachable(error)) console.warn(`LAN check-in with ${peer.name} failed: ${checkInReason(error)}`);
     })));
   }
 
@@ -189,6 +201,49 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     try { data = request.safeParse(JSON.parse(body)); } catch { return deny(); }
     if (!data.success) return deny();
     const { method, params } = data.data;
+    if (method === 'peer.joinInfo') return reply({ name, id, port: local.port });
+    if (method === 'peer.join') {
+      if (body.length > 2048 || caller === id) return deny();
+      const input = joining.safeParse(params);
+      if (!input.success || input.data.id !== caller) return deny();
+      const time = Date.now();
+      joins = joins.filter(j => time - j.time < 3600_000);
+      if (joiningNow || joins.length >= 5 || joins.filter(j => j.host === host).length >= 3) {
+        return reply({ status: 'busy' });
+      }
+      joins.push({ host, time });
+      joiningNow = true;
+      let cardId: string | undefined;
+      try {
+        const remote = input.data;
+        const card = await create(`${remote.name} wants to join the pack`, ['Allow', 'Not now'], {
+          ctx: `Joiner: ${fingerprint(caller)}\nMember ${name}: ${fingerprint(id)}\nCheck these match the other card.`,
+          source: 'lan', ttl: joinSeconds,
+        });
+        cardId = card.id;
+        if (res.destroyed || stopped) return;
+        res.once('close', () => {
+          if (!res.writableEnded) void withdraw(card.id).catch(() => console.error('Could not withdraw join card'));
+        });
+        const answer = await wait(card.id, joinSeconds);
+        await withdraw(card.id);
+        cardId = undefined;
+        if (res.destroyed || stopped) return;
+        if (!answer || Date.now() >= card.expires! * 1000) return reply({ status: 'expired' });
+        if (answer.choice !== 1) return reply({ status: 'declined' });
+        const others = [local, ...peers(home).filter(p => p.id !== caller)];
+        const assigned = remote.minimum ? nextCallsign(others, remote.minimum) : undefined;
+        if (!assigned && others.some(p => p.name.toLowerCase() === remote.name.toLowerCase())) {
+          return reply({ status: 'conflict' });
+        }
+        const token = freshToken();
+        remember(local, { ...remote, name: assigned ?? remote.name }, host, token);
+        return reply({ name, id, port: local.port, token, assigned });
+      } finally {
+        joiningNow = false;
+        if (cardId) await withdraw(cardId);
+      }
+    }
     if (method === 'peer.pair') {
       const input = pairing.safeParse(params);
       if (!active || active.socket.destroyed || expired(active.pairing)) return deny();
@@ -230,7 +285,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }, (req, res) => {
     handle(req, res).catch(() => {
       console.error('LAN request failed');
-      res.writeHead(500).end();
+      if (!res.headersSent) res.writeHead(500).end();
     });
   });
   let unpublish: (() => Promise<void>) | undefined;

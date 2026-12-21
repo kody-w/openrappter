@@ -31,6 +31,7 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
 
     openrappter onboard --remote     # or: openrappter login --remote
     openrappter lan pair-code --notify
+    openrappter join [host]           # compare both fingerprints on the cards
     openrappter gateway autostart status
     openrappter visit add "Allow python3.11 in the firewall" --machine kodys-macbook-pro --why "Hatch inbound"
     openrappter visit list            # this machine
@@ -44,12 +45,18 @@ and approve on GitHub from your phone. Replying "I approved it" only acknowledge
 The CLI saves the credentials locally and withdraws the card on completion, denial or expiry. For both sign-in and
 [pairing](lan.md), phone delivery requires a relay watching that machine's needs directory.
 
-The Windows installer enables `openrappter gateway autostart on` for the current user. It runs `--daemon` hidden
-at sign-in, without admin rights. `off` removes the Startup launcher without stopping a running gateway. On macOS
-and Linux the command only reports the existing LaunchAgent or systemd user unit, if found.
+The [join installers](../README.md#add-a-machine-to-your-pack) enable `openrappter gateway autostart on`
+for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Windows Startup launcher).
+`openrappter gateway start` starts the configured service and waits for the gateway and enabled LAN listener.
 
 ## Known gaps (fix in this direction)
 
+- A fresh machine has no built-in phone destination or LAN card relay. Preconfigure `needs.notify` or a
+  watcher for phone-only setup; otherwise read GitHub's device code and the joiner's fingerprints from
+  the installing terminal. Never forward a device code to an unpaired LAN host.
+- macOS may require Local Network access or an inbound firewall click. Windows can defer the inbound
+  rule to a visit. Linux needs a working `systemctl --user` session. Missing Git, Python 3.11+, build tools
+  or OS package permissions may need local setup before rerunning the installer.
 - [LAN tasks](lan.md#firewalled-peers) now work by outbound pull (rule 5). Ordinary messages still need that path.
 - A visit queued for another machine stays where it was queued; it should travel to that machine over LAN, and
   `visit list --all` should gather every machine's visits.

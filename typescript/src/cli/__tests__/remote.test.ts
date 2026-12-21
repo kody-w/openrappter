@@ -97,14 +97,21 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('queues a vi
 it.each([
   ['linux', 'systemd/user/openrappter.service'],
   ['darwin', 'Library/LaunchAgents/com.openrappter.daemon.plist'],
-] as const)('reports the %s user service without changing it', (platform, path) => {
+] as const)('installs the %s user daemon and preserves unrelated service files', (platform, path) => {
   vi.stubEnv('HOME', root);
   vi.stubEnv('USERPROFILE', root);
   vi.stubEnv('XDG_CONFIG_HOME', root);
-  expect(gatewayAutostart('on', platform)).toContain('--daemon');
+  const exec = vi.fn();
+  const run = (mode: string) => gatewayAutostart(mode, platform, exec);
+  expect(run('on')).toContain('autostart on');
+  const created = join(root, path.replace('openrappter.service', 'openrappter-gateway.service'));
+  expect(readFileSync(created, 'utf8')).toContain('--daemon');
+  if (platform === 'linux') expect(exec).toHaveBeenCalledWith('systemctl', ['--user', 'enable', 'openrappter-gateway.service']);
+  expect(run('off')).toContain('autostart off');
+  expect(existsSync(created)).toBe(false);
   const unit = join(root, path);
   mkdirSync(join(unit, '..'), { recursive: true });
   writeFileSync(unit, 'existing');
-  expect(gatewayAutostart('off', platform)).toContain(unit);
+  expect(run('off')).toContain(unit);
   expect(readFileSync(unit, 'utf8')).toBe('existing');
 });

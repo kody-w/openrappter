@@ -11,7 +11,7 @@ import { answer, get, listOpen } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, thisMachine } from '../visits/index.js';
-import { call, freshToken, pair, task } from './client.js';
+import { call, freshToken, joinPack, pair, task } from './client.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, setCallsign, updatePeer } from './peers.js';
 import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
@@ -65,6 +65,85 @@ describe('LAN peers', () => {
     await answer(card.id, choice, 'cli');
     return card;
   }
+
+  async function joinCards(count = 2) {
+    return vi.waitFor(async () => {
+      const cards = await listOpen();
+      expect(cards).toHaveLength(count);
+      return cards;
+    }, { timeout: 10_000 });
+  }
+
+  it.each([true, false])('joins by card with matching fingerprints (explicit host: %s)', async explicit => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    setCallsign(a.local.home);
+    const find = vi.spyOn(bonjour, 'find').mockImplementation(fake.find);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const cli = new Command();
+    registerLanCommand(cli);
+    const args = explicit ? ['join', `${host}:${b.local.port}`] : ['join'];
+    const waiting = cli.parseAsync(args, { from: 'user' });
+    const cards = await joinCards();
+    const request = cards.find(c => c.title === 'RAPPTER-1 wants to join the pack')!;
+    const notice = cards.find(c => c.title.startsWith('Joining B'))!;
+    for (const { local: { id } } of [a, b]) {
+      const print = `${id.slice(0, 4)}-${id.slice(4, 8)}`;
+      expect(request.ctx).toContain(print);
+      expect(notice.title).toContain(print);
+    }
+    expect(request.opts.map(o => o.label)).toEqual(['Allow', 'Not now']);
+    expect(peers(b.local.home)).toEqual([]);
+    await answer(request.id, 1, 'imessage');
+    await waiting;
+    const [member] = peers(a.local.home);
+    const [joiner] = peers(b.local.home);
+    expect(member.token_we_use).toBe(joiner.token_for_them_to_use);
+    expect(joiner.token_we_use).toBe(member.token_for_them_to_use);
+    expect(JSON.stringify([log.mock.calls, cards])).not.toContain(member.token_we_use);
+    expect(JSON.stringify([log.mock.calls, cards])).not.toContain(joiner.token_we_use);
+    await cli.parseAsync(args, { from: 'user' });
+    expect(peers(a.local.home)).toEqual([member]);
+    expect(await listOpen()).toEqual([]);
+    if (explicit) expect(find).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it('assigns an automatic joiner above the member and its paired peers', async () => {
+    const c = await localPeer(join(root, 'c'), { ...settings, name: 'RAPPTER-7', port: 18791 });
+    await pair(c, target(), await show());
+    const waiting = joinPack(a.local, target());
+    const request = (await joinCards()).find(c => c.opts.length === 2)!;
+    await answer(request.id, 1, 'cli');
+    expect(await waiting).toContain('RAPPTER-8');
+    expect(config(a.local.home).callsign).toBe('RAPPTER-8');
+    expect(peers(b.local.home).find(p => p.id === a.local.id)?.name).toBe('RAPPTER-8');
+  }, 30_000);
+
+  it.each(['declined', 'expired'])('does not pair when the request is %s', async status => {
+    const waiting = joinPack(a.local, target());
+    const request = (await joinCards()).find(c => c.opts.length === 2)!;
+    if (status === 'declined') await answer(request.id, 2, 'cli');
+    else vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 601_000);
+    await expect(waiting).rejects.toThrow(status);
+    expect(peers(a.local.home)).toEqual([]);
+    expect(peers(b.local.home)).toEqual([]);
+    expect(await listOpen()).toEqual([]);
+  }, 30_000);
+
+  it('checks TLS identity and limits join cards to one open and three per source per hour', async () => {
+    const { id, name, port } = a.local;
+    const send = (pin = id) => call(a.local, target(), 'peer.join', { id: pin, name, port, token: freshToken() });
+    await expect(send(b.local.id)).rejects.toThrow('403');
+    for (let i = 0; i < 3; i++) {
+      const pending = send();
+      const [request] = await joinCards(1);
+      expect((await send()).result).toEqual({ status: 'busy' });
+      await answer(request.id, 2, 'cli');
+      expect((await pending).result).toEqual({ status: 'declined' });
+    }
+    expect((await send()).result).toEqual({ status: 'busy' });
+    expect(await listOpen()).toEqual([]);
+  }, 30_000);
 
   it('lan pair-code --notify uses the local invitation without printing the code', async () => {
     vi.stubEnv('OPENRAPPTER_HOME', b.local.home);

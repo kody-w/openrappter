@@ -47,6 +47,32 @@ Or try the quickstart demo: `git clone https://github.com/kody-w/openrappter.git
 
 ---
 
+## Add a machine to your pack
+
+On a trusted LAN, keep one existing member's gateway running with `openrappter lan on`.
+Run **one** of these on the new machine. For phone delivery, both machines need a
+[card notifier](docs/needs.md#telling-the-person-notify-hook) or a watcher on their needs folder.
+
+**macOS**
+```bash
+curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join
+```
+
+**Windows (PowerShell)**
+```powershell
+& ([scriptblock]::Create((irm https://kody-w.github.io/openrappter/install.ps1))) -Join
+```
+
+**Linux (systemd user session)**
+```bash
+curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join
+```
+
+If discovery fails or finds several machines, append the member's host or IP
+(`192.168.1.20` on macOS/Linux, `-JoinHost 192.168.1.20` on Windows).
+Complete GitHub sign-in and compare **both** fingerprints before choosing Allow.
+See [Joining](docs/lan.md#joining) for retries and the first-device trust boundary.
+
 ## Get Started — Let Your AI Agent Do It
 
 The fastest way to install and use openrappter is to hand [`skills.md`](./skills.md) to any AI agent. It contains everything an agent needs — prerequisites, installation, startup, configuration, and usage — in a single file.

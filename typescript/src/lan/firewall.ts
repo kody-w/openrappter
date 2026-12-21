@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { confirm } from '@clack/prompts';
+import { addVisit } from '../visits/index.js';
 
 function run(file: string, args: string[]) {
   return execFileSync(file, args, { encoding: 'utf8', windowsHide: true, stdio: 'pipe' }).trim();
 }
 
-export async function offerFirewall(port: number, requested = false, exec = run) {
+export async function offerFirewall(port: number, requested = false, exec = run, remote = false) {
   if (process.platform === 'darwin') {
     try {
       const state = exec('/usr/libexec/ApplicationFirewall/socketfilterfw', ['--getglobalstate']);
@@ -34,6 +35,12 @@ export async function offerFirewall(port: number, requested = false, exec = run)
     if (existing) return;
   } catch {
     console.warn('Could not check Windows Firewall.');
+  }
+  if (remote) {
+    const visit = addVisit('Run openrappter lan on --firewall on a trusted Private network and approve Windows Firewall',
+      { why: `Allow incoming LAN connections on port ${port}; tasks can use outbound pull meanwhile` });
+    console.log(`Using outbound pull. Windows Firewall visit ${visit.id} queued.`);
+    return;
   }
   console.log(`To let other computers connect on Private networks, run as administrator:\n${command}`);
   const yes = requested || (process.stdin.isTTY && process.stdout.isTTY &&

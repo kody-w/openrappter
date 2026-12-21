@@ -1,20 +1,51 @@
 import type { Command } from 'commander';
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { addVisit } from '../visits/index.js';
+import { serviceFile } from '../infra/hatch-service.js';
+import { config, homeDir } from '../lan/peers.js';
+import { socketPath } from '../lan/server.js';
+import { gatewayRunning } from './lan.js';
 
-export function gatewayAutostart(mode: string, platform = process.platform): string {
+const entry = fileURLToPath(new URL('../index.js', import.meta.url));
+const label = 'com.openrappter.daemon';
+const run = (cmd: string, args: string[]) => { execFileSync(cmd, args, { stdio: 'pipe', timeout: 15_000 }); };
+
+function unixFile(platform: NodeJS.Platform) {
+  if (platform === 'darwin') return join(homedir(), 'Library/LaunchAgents', `${label}.plist`);
+  if (platform !== 'linux') throw new Error('Gateway autostart requires macOS, Linux or Windows.');
+  const systemd = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd/user');
+  const legacy = join(systemd, 'openrappter.service');
+  return existsSync(legacy) ? legacy : join(systemd, 'openrappter-gateway.service');
+}
+
+export function gatewayAutostart(mode: string, platform = process.platform, exec = run): string {
   if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use gateway autostart on|off|status');
   if (platform !== 'win32') {
-    const systemd = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd/user');
-    const paths = platform === 'darwin'
-      ? [join(homedir(), 'Library/LaunchAgents/com.openrappter.daemon.plist')]
-      : [join(systemd, 'openrappter.service'), join(systemd, 'openrappter-gateway.service')];
-    const found = paths.find(path => existsSync(path));
-    return found ? `Gateway service file: ${found} (unchanged)`
-      : 'No gateway service file found. Start manually with openrappter --daemon.';
+    const file = unixFile(platform);
+    const contents = serviceFile(platform, [process.execPath, entry, '--daemon'], '', label, 'OpenRappter Gateway');
+    const existing = existsSync(file);
+    if (mode === 'on') {
+      if (!existing) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, contents, { flag: 'wx', mode: 0o600 });
+      }
+      if (platform === 'linux') {
+        exec('systemctl', ['--user', 'daemon-reload']);
+        exec('systemctl', ['--user', 'enable', basename(file)]);
+      }
+    } else if (mode === 'off' && existing) {
+      if (readFileSync(file, 'utf8') !== contents) return `Existing service left unchanged: ${file}`;
+      if (platform === 'linux') exec('systemctl', ['--user', 'disable', basename(file)]);
+      rmSync(file);
+    }
+    return `Gateway autostart ${existsSync(file) ? 'on' : 'off'}: ${file}`;
   }
 
   const appData = process.env.APPDATA;
@@ -22,11 +53,12 @@ export function gatewayAutostart(mode: string, platform = process.platform): str
   const file = join(appData, 'Microsoft/Windows/Start Menu/Programs/Startup/OpenRappter Gateway.vbs');
   try {
     if (mode === 'on') {
-      const entry = fileURLToPath(new URL('../index.js', import.meta.url));
       const command = `"${process.execPath}" "${entry}" --daemon`;
       const script = `CreateObject("WScript.Shell").Run "${command.replaceAll('"', '""')}", 0, False\r\n`;
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, '\uFEFF' + script, 'utf16le');
+      if (!existsSync(file) || readFileSync(file, 'utf16le') !== '\uFEFF' + script) {
+        writeFileSync(file, '\uFEFF' + script, 'utf16le');
+      }
     } else if (mode === 'off') {
       rmSync(file, { force: true });
     }
@@ -38,6 +70,37 @@ export function gatewayAutostart(mode: string, platform = process.platform): str
       { why: 'Windows blocked gateway autostart configuration' });
     throw new Error(`Startup folder access denied. Queued visit ${visit.id} on ${visit.machine}.`);
   }
+}
+
+function lanReady() {
+  if (!config().lan.enabled) return true;
+  return new Promise<boolean>(resolve => {
+    const socket = createConnection(socketPath(homeDir()));
+    const finish = (ready: boolean) => { socket.destroy(); resolve(ready); };
+    socket.once('connect', () => finish(true)).once('error', () => finish(false)).setTimeout(1000, () => finish(false));
+  });
+}
+
+async function startGateway() {
+  if (!await gatewayRunning()) {
+    if (process.platform === 'win32') {
+      const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore' });
+      await once(child, 'spawn');
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      const domain = `gui/${process.getuid!()}`;
+      try { run('launchctl', ['bootstrap', domain, unixFile(process.platform)]); }
+      catch { run('launchctl', ['kickstart', `${domain}/${label}`]); }
+    } else {
+      run('systemctl', ['--user', 'start', basename(unixFile(process.platform))]);
+    }
+  }
+  const deadline = Date.now() + 30_000;
+  do {
+    if (await gatewayRunning() && await lanReady()) return console.log('Gateway ready.');
+    await sleep(250);
+  } while (Date.now() < deadline);
+  throw new Error('Gateway not ready. Check gateway and LAN ports, then retry gateway start.');
 }
 
 export function registerGatewayCommand(program: Command): void {
@@ -66,6 +129,7 @@ export function registerGatewayCommand(program: Command): void {
       console.log(`Gateway running on ws://127.0.0.1:${port}`);
     });
   gateway.command('autostart <mode>')
-    .description('Manage Windows sign-in startup (on|off|status) or report the existing Unix service')
+    .description('Manage sign-in startup (on|off|status)')
     .action((mode: string) => { console.log(gatewayAutostart(mode)); });
+  gateway.command('start').description('Start the configured sign-in service and wait for readiness').action(startGateway);
 }

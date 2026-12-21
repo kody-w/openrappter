@@ -3,9 +3,12 @@ import { request } from 'node:https';
 import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
 import { directTimeout, type Claim } from './outbox.js';
-import { config, learnName, offer, peerId, peers, redactTokens, remember, setCallsign, type Address, type LocalPeer, type Peer } from './peers.js';
+import { create, withdraw } from '../needs/index.js';
+import { config, fingerprint, identity, learnName, nextCallsign, offer, peerId, peers, redactTokens, remember, setCallsign, type Address, type LocalPeer, type Peer } from './peers.js';
 
 export const freshToken = () => randomBytes(32).toString('hex');
+export const joinSeconds = 600;
+export const automatic = identity.shape.name.regex(/^RAPPTER-[1-9]\d*$/);
 
 export function unreachable(error: unknown) {
   const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -17,7 +20,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,
       ...local.tls, rejectUnauthorized: false,
-      signal: AbortSignal.timeout(method === 'peer.task' ? directTimeout : 5000),
+      signal: AbortSignal.timeout(method === 'peer.task' ? directTimeout : method === 'peer.join' ? joinSeconds * 1000 : 5000),
     }, res => {
       if (res.statusCode !== 200) {
         res.resume();
@@ -27,7 +30,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       let body = '';
       res.setEncoding('utf8').on('data', chunk => {
         body += chunk;
-        if (body.length > 4_000_000) res.destroy(new Error('Peer reply too large'));
+        if (body.length > (method.startsWith('peer.join') ? 2048 : 4_000_000)) res.destroy(new Error('Peer reply too large'));
       });
       res.on('error', reject);
       res.on('end', () => {
@@ -56,6 +59,56 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       });
     });
   });
+}
+
+export async function joinPack(local: LocalPeer, target: Address) {
+  const { home, id, name, port } = local;
+  const known = peers(home);
+  const existing = known.find(p => target.id ? p.id === target.id : p.host === target.host && p.port === target.port);
+  if (existing) {
+    await hello(local, { ...existing, host: target.host, port: target.port });
+    return `Already paired with ${existing.name}`;
+  }
+  // Direct hosts have no Bonjour record. Get only public identity, then pin the approval request to that certificate.
+  const info = await call(local, target, 'peer.joinInfo', {});
+  const member = identity.safeParse(info.result);
+  if (!member.success || member.data.id !== info.id) throw new Error('Invalid member identity');
+  const pinned = { ...target, id: info.id };
+  const alias = known.find(p => p.id === info.id);
+  if (alias) {
+    await hello(local, { ...alias, ...pinned });
+    return `Already paired with ${alias.name}`;
+  }
+  const { callsign, data } = config(home);
+  const auto = !callsign || data.callsignAuto === true;
+  const minimum = auto ? nextCallsign([...known, member.data]) : undefined;
+  const title = `Joining ${member.data.name} (${fingerprint(info.id)}) from ${name} (${fingerprint(id)})`;
+  console.log(`${title}. Compare both fingerprints before allowing on the member (10 minutes).`);
+  const card = await create(title, ['Got it'], { source: 'lan', ttl: joinSeconds });
+  try {
+    const token = freshToken();
+    const reply = await call(local, pinned, 'peer.join', { name, id, port, token, minimum });
+    const status = z.object({ status: z.enum(['declined', 'expired', 'busy', 'conflict']) }).safeParse(reply.result);
+    if (status.success) {
+      throw new Error({
+        declined: 'Join declined (Not now).',
+        expired: 'Join expired without an answer.',
+        busy: 'Member busy or join rate limit reached. Try again later.',
+        conflict: 'Call sign already taken. Choose another with openrappter callsign set.',
+      }[status.data.status]);
+    }
+    const result = offer.extend({ assigned: automatic.optional() }).safeParse(reply.result);
+    if (!result.success || result.data.id !== info.id || result.data.name !== member.data.name ||
+        (auto && !result.data.assigned)) throw new Error('Invalid join reply');
+    remember(local, result.data, target.host, token);
+    if (auto) local.name = setCallsign(home, undefined, result.data.assigned);
+    return `Joined ${result.data.name} as ${local.name}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ABORT_ERR') throw new Error('Join expired without an answer.');
+    throw error;
+  } finally {
+    await withdraw(card.id);
+  }
 }
 
 export async function pair(local: LocalPeer, target: Address, code: string) {

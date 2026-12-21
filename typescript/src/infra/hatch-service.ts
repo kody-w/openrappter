@@ -6,10 +6,10 @@ import { dirname, join } from 'node:path';
 const label = 'com.openrappter.hatch';
 const xml = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-export function serviceFile(platform: NodeJS.Platform, argv: string[], user: string) {
+export function serviceFile(platform: NodeJS.Platform, argv: string[], user: string, serviceLabel = label, description = 'OpenRappter Hatch') {
   if (platform === 'darwin') {
     return `<plist version="1.0"><dict>
-<key>Label</key><string>${label}</string>
+<key>Label</key><string>${xml(serviceLabel)}</string>
 <key>ProgramArguments</key><array>${argv.map(a => `<string>${xml(a)}</string>`).join('')}</array>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 </dict></plist>`;
@@ -24,7 +24,7 @@ export function serviceFile(platform: NodeJS.Platform, argv: string[], user: str
   }
   const args = argv.map(a => `"${a.replace(/["\\]/g, '\\$&').replaceAll('%', '%%')}"`);
   return `[Unit]
-Description=OpenRappter Hatch
+Description=${description}
 [Service]
 ExecStart=:${args.join(' ')}
 Restart=on-failure

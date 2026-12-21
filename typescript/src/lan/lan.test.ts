@@ -12,6 +12,7 @@ import { registerPackCommand } from '../cli/pack.js';
 import { packStatus } from './pack.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
+import { registerLoginCommand } from '../cli/login.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, listVisits, thisMachine } from '../visits/index.js';
@@ -355,6 +356,27 @@ describe('LAN peers', () => {
     await create('Local only', ['OK']);
     await a.checkIn();
     expect(await listOpen(b.local.home)).toEqual([]);
+  });
+
+  it('retires a superseded device code on the phone as well as the installer', async () => {
+    await relayHomes();
+    const login = async (code: string) => {
+      const cli = new Command();
+      registerLoginCommand(cli);
+      await cli.parseAsync(['login', '--remote', '--brainstem-code', code], { from: 'user' });
+      await a.checkIn();
+    };
+    await login('OLD1-1234');
+    const [first] = await listOpen();
+    const [copy] = await listOpen(b.local.home);
+    expect(copy.ctx).toContain('OLD1-1234');
+    await login('NEXT-5678');
+    expect(await get(first.id)).toMatchObject({ closedReason: 'superseded' });
+    await expect(answer(first.id, 1, 'phone')).rejects.toThrow('closed');
+    expect(await get(copy.id, b.local.home)).toBeNull();
+    expect(await listOpen(b.local.home)).toMatchObject([{
+      title: expect.stringContaining('New code (the last one expired)'), ctx: expect.stringContaining('NEXT-5678'),
+    }]);
   });
 
   it('forwards new file cards and phone answers on change without waiting for the next pull', async () => {

@@ -19,9 +19,13 @@ export function borrowedTokenPath(): string {
     || path.join(os.homedir(), '.brainstem', 'src', 'rapp_brainstem', '.copilot_token');
 }
 
-export function readBorrowedBrainstemToken(): string | null {
+export function brainstemSharingEnabled(): boolean {
   const flag = (process.env.OPENRAPPTER_BORROW_BRAINSTEM ?? '').trim().toLowerCase();
-  if (flag === '0' || flag === 'false') return null;
+  return flag !== '0' && flag !== 'false';
+}
+
+export function readBorrowedBrainstemToken(): string | null {
+  if (!brainstemSharingEnabled()) return null;
   try {
     const raw = fs.readFileSync(borrowedTokenPath(), 'utf-8').trim();
     if (!raw) return null;

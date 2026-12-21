@@ -25,6 +25,7 @@ export interface Card {
   source?: string;
   created: number;
   expires?: number | null;
+  closedReason?: string;
 }
 
 export interface Answer {
@@ -181,15 +182,28 @@ async function files(home?: string): Promise<Set<string>> {
     .map(entry => entry.name.slice(0, -5)));
 }
 
-export async function listOpen(home?: string): Promise<Card[]> {
+export async function listUnanswered(home?: string): Promise<Card[]> {
   const cards: Card[] = [];
   const ids = await files(home);
   for (const id of ids) {
     if (!validId(id) || ids.has(`${id}.answer`)) continue;
     const card = await get(id, home);
-    if (card && !expired(card)) cards.push(card);
+    if (card) cards.push(card);
   }
   return cards.sort((a, b) => a.created - b.created);
+}
+
+export async function listOpen(home?: string): Promise<Card[]> {
+  return (await listUnanswered(home)).filter(card => !expired(card));
+}
+
+/** Retire a question without inventing an answer on the owner's behalf. */
+export async function expire(id: string, reason: string, home?: string): Promise<void> {
+  const card = await get(id, home);
+  if (!card || card.closedReason || await readAnswer(id, home)) return;
+  await publish(await pathFor(id, false, home), {
+    ...card, expires: Math.min(card.expires ?? Infinity, now()), closedReason: reason,
+  });
 }
 
 export async function answer(id: string, choice: number, by: string, home?: string): Promise<Answer> {

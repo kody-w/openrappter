@@ -19,26 +19,68 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function login(command: string, response: object) {
+function login(command: string, response: object, ...args: string[]) {
   // Exercise the real non-TTY entry point. Inspect and answer the card before GitHub responds.
   const script = `
     import { answer, listOpen } from '${pathToFileURL('src/needs/index.ts').href}';
+    const replies = ${JSON.stringify(Array.isArray(response) ? response : [response])};
+    let grants = 0;
     globalThis.fetch = async url => {
+      if (url.endsWith('/v2/token')) return Response.json({ token: 'session', expires_at: 1900000000 });
       if (url.endsWith('/device/code')) return Response.json({
-        user_code: 'TEST-1234', verification_uri: 'https://github.com/login/device',
+        user_code: ++grants === 1 ? 'TEST-1234' : 'NEXT-5678', verification_uri: 'https://github.com/login/device',
         device_code: 'private-grant', interval: 1, expires_in: 600
       });
       const [card] = await listOpen();
       console.error(JSON.stringify(card));
-      await answer(card.id, 1, 'imessage');
-      return Response.json(${JSON.stringify(response)});
+      if (replies.length === 1) await answer(card.id, 1, 'imessage');
+      return Response.json(replies.shift());
     };
   `;
   const preload = `data:text/javascript,${encodeURIComponent(script)}`;
-  return spawnSync(process.execPath, ['--import', 'tsx', '--import', preload, 'src/index.ts', command, '--remote'], {
+  return spawnSync(process.execPath, ['--import', 'tsx', '--import', preload, 'src/index.ts', command, '--remote', ...args], {
     encoding: 'utf8', timeout: 15_000, env: { ...process.env, HOME: root, USERPROFILE: root },
   });
 }
+
+it.each(['Brainstem', 'OpenRappter'])('shares an existing %s sign-in without requesting a grant', source => {
+  const file = join(root, '.copilot_token');
+  vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', file);
+  vi.stubEnv('OPENRAPPTER_BORROW_BRAINSTEM', '1');
+  if (source === 'Brainstem') writeFileSync(file, '{"access_token":"saved","refresh_token":"kept"}');
+  else {
+    mkdirSync(join(root, 'credentials'));
+    writeFileSync(join(root, 'credentials/github-token.json'), '{"token":"saved"}');
+  }
+  const result = login('login', { error: 'access_denied' }, '--if-needed', '--share-brainstem');
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout + result.stderr).not.toMatch(/TEST-1234|saved|kept/);
+  const token = JSON.parse(readFileSync(file, 'utf8'));
+  expect(token.access_token).toBe('saved');
+  if (source === 'Brainstem') {
+    expect(token.refresh_token).toBe('kept');
+    expect(existsSync(join(root, 'credentials/github-token.json'))).toBe(false);
+  }
+}, 20_000);
+
+it('expires the first grant before posting one replacement and shares the refresh token', () => {
+  const file = join(root, '.copilot_token');
+  vi.stubEnv('OPENRAPPTER_BRAINSTEM_TOKEN_FILE', file);
+  vi.stubEnv('OPENRAPPTER_BORROW_BRAINSTEM', '1');
+  const result = login('login', [{ error: 'expired_token' }, {
+    access_token: 'mock-access', refresh_token: 'mock-refresh',
+  }], '--share-brainstem');
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout + result.stderr).not.toMatch(/mock-access|mock-refresh|private-grant/);
+  const cards = result.stderr.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+  expect(cards).toHaveLength(2);
+  expect(cards[1].title).toContain('New code (the last one expired)');
+  expect(cards[1].ctx).toContain('NEXT-5678');
+  const old = JSON.parse(readFileSync(join(root, 'needs', `${cards[0].id}.json`), 'utf8'));
+  expect(old.closedReason).toBe('expired');
+  expect(old.expires).toBeLessThanOrEqual(cards[1].created);
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ access_token: 'mock-access', refresh_token: 'mock-refresh' });
+}, 20_000);
 
 it('onboard --remote posts the public code, saves all three stores and withdraws', () => {
   writeFileSync(join(root, '.env'), 'KEEP=yes\n');

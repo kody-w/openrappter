@@ -1,29 +1,84 @@
 import type { Command } from 'commander';
 import { initiateOAuthFlow } from '../auth/oauth.js';
-import { loadCachedGitHubToken, saveDeviceLogin } from '../copilot-check.js';
-import { create, withdraw } from '../needs/index.js';
-import { resolveCopilotApiToken } from '../providers/copilot-token.js';
-import { readBorrowedBrainstemToken } from '../providers/borrowed-token.js';
-import { deviceCodeLogin } from '../providers/copilot-auth.js';
+import { loadAuthProfileToken, loadCachedGitHubToken, saveDeviceLogin } from '../copilot-check.js';
+import { loadEnv } from '../env.js';
+import { create, expire, listUnanswered, notifyCommand, readAnswer, withdraw } from '../needs/index.js';
+import { relaySetting } from '../lan/cards.js';
+import { homeDir, save } from '../lan/peers.js';
+import { CopilotAccessDenied, resolveCopilotApiToken } from '../providers/copilot-token.js';
+import { borrowedTokenPath, brainstemSharingEnabled, readBorrowedBrainstemToken } from '../providers/borrowed-token.js';
+import { DeviceCodeExpired, deviceCodeLogin } from '../providers/copilot-auth.js';
 import { thisMachine } from '../visits/index.js';
 
-async function signInCard(app: string, code: string, url: string, ttl: number) {
-  const ctx = `Open ${url} and enter ${code} to authorize GitHub sign-in.`;
-  console.log(ctx);
-  return create(`Sign ${app} in on ${thisMachine()}`, ['I approved it'], { ctx, ttl, source: 'github-login' });
+async function closeSignIns(reason: string) {
+  let replaced = false;
+  for (const card of await listUnanswered()) {
+    if (card.source !== 'github-login' || card.closedReason) continue;
+    await expire(card.id, card.expires != null && card.expires <= Date.now() / 1000 ? 'expired' : reason);
+    replaced = true;
+  }
+  return replaced;
 }
 
-export async function remoteLogin(): Promise<void> {
-  let cardId: string | undefined;
-  try {
-    const token = await deviceCodeLogin(async (code, url, ttl) => {
-      const card = await signInCard('OpenRappter', code, url, ttl);
-      cardId = card.id;
-    });
-    await saveDeviceLogin(token);
-    console.log('Signed in to GitHub.');
-  } finally {
-    if (cardId) await withdraw(cardId);
+async function signInCard(app: string, code: string, url: string, ttl: number, retry = false) {
+  const replaced = await closeSignIns('superseded');
+  const ctx = `Open ${url} and enter ${code}.`;
+  const title = retry || replaced ? 'New code (the last one expired)' : `Sign ${app} in on ${thisMachine()}`;
+  const card = await create(title, ['I approved it'], { ctx, ttl, source: 'github-login' });
+  const relay = !notifyCommand() && relaySetting(homeDir()).peer;
+  console.log(`… waiting for sign-in (${relay ? `card queued for ${relay.name}` : 'approval card created'})`);
+  console.log(ctx);
+  return card;
+}
+
+function shareWithBrainstem(token: string, refreshToken?: string) {
+  save(borrowedTokenPath(), JSON.stringify({ access_token: token, refresh_token: refreshToken }));
+}
+
+async function reuseLogin(share: boolean) {
+  const borrowed = readBorrowedBrainstemToken();
+  const env = await loadEnv();
+  const tokens = [borrowed, loadCachedGitHubToken(), loadAuthProfileToken(), env.COPILOT_GITHUB_TOKEN, env.GITHUB_TOKEN];
+  for (const githubToken of new Set(tokens)) {
+    if (!githubToken) continue;
+    try {
+      // A cached Copilot session can belong to a different GitHub credential.
+      await resolveCopilotApiToken({ githubToken, skipCache: true });
+    } catch (error) {
+      if (error instanceof CopilotAccessDenied) continue;
+      throw new Error('Could not verify GitHub sign-in. Check the connection.');
+    }
+    if (share && githubToken !== borrowed) shareWithBrainstem(githubToken);
+    await closeSignIns('already signed in');
+    console.log('✓ Already signed in.');
+    return true;
+  }
+  return false;
+}
+
+export async function remoteLogin(share = false): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    let cardId: string | undefined;
+    let refreshToken: string | undefined;
+    try {
+      const token = await deviceCodeLogin(async (code, url, ttl) => {
+        const card = await signInCard('OpenRappter', code, url, ttl, attempt > 0);
+        cardId = card.id;
+      }, { onRefreshToken: value => { refreshToken = value; } });
+      await saveDeviceLogin(token);
+      if (share) shareWithBrainstem(token, refreshToken);
+      console.log('✓ Signed in to GitHub.');
+      return;
+    } catch (error) {
+      const expired = error instanceof DeviceCodeExpired;
+      if (cardId && !await readAnswer(cardId)) {
+        await expire(cardId, expired ? 'expired' : 'sign-in stopped');
+        cardId = undefined;
+      }
+      if (!share || !expired || attempt > 0) throw error;
+    } finally {
+      if (cardId) await withdraw(cardId);
+    }
   }
 }
 
@@ -43,23 +98,20 @@ export function registerLoginCommand(program: Command): void {
     .description('Authenticate with a provider via OAuth')
     .option('--remote', 'Sign in to GitHub using a device code and an approval card')
     .option('--if-needed', 'Reuse an existing OpenRappter or Brainstem sign-in')
+    .option('--share-brainstem', 'Share the installer sign-in with the local Brainstem')
     .option('--brainstem-code <code>', 'Show the Brainstem installer device code as a card')
     .option('-p, --port <port>', 'Local server port for callback', '18791')
-    .action(async (provider: string | undefined, options: { port?: string; remote?: boolean; ifNeeded?: boolean; brainstemCode?: string }) => {
+    .action(async (provider: string | undefined, options: { port?: string; remote?: boolean; ifNeeded?: boolean; brainstemCode?: string; shareBrainstem?: boolean }) => {
       if (options.remote) {
         if (provider && provider.toLowerCase() !== 'github') throw new Error('--remote supports GitHub only');
         if (options.brainstemCode) {
           if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(options.brainstemCode)) throw new Error('Invalid Brainstem device code');
-          await signInCard('Brainstem', options.brainstemCode, 'https://github.com/login/device', 600);
+          await signInCard('Brainstem', options.brainstemCode, 'https://github.com/login/device', 300);
           return;
         }
-        if (options.ifNeeded) {
-          const githubToken = loadCachedGitHubToken() ?? readBorrowedBrainstemToken();
-          if (githubToken && await resolveCopilotApiToken({ githubToken }).catch(() => null)) {
-            return console.log('Already signed in.');
-          }
-        }
-        return remoteLogin();
+        const share = !!options.shareBrainstem && brainstemSharingEnabled();
+        if (options.ifNeeded && await reuseLogin(share)) return;
+        return remoteLogin(share);
       }
       if (!provider) throw new Error('Use login <provider> or login --remote');
       if (!SUPPORTED_PROVIDERS.includes(provider.toLowerCase())) {
@@ -73,12 +125,8 @@ export function registerLoginCommand(program: Command): void {
       console.log(`\nInitiating OAuth flow for ${provider}...`);
 
       try {
-        const result = await initiateOAuthFlow(provider, { port });
+        await initiateOAuthFlow(provider, { port });
         console.log('\n\x1b[32mAuthentication successful!\x1b[0m');
-        console.log(`\nAccess token: ${result.accessToken.substring(0, 20)}...`);
-        if (result.refreshToken) {
-          console.log(`Refresh token: ${result.refreshToken.substring(0, 20)}...`);
-        }
         console.log('\nCredentials have been saved to your config.');
       } catch (err) {
         console.error('\n\x1b[31mAuthentication failed:\x1b[0m', err instanceof Error ? err.message : String(err));

@@ -30,7 +30,7 @@ export function loadCachedGitHubToken(): string | null {
 }
 
 /** Load a token from auth-profiles.json (saved by device-code flow via auth.login RPC) */
-function loadAuthProfileToken(): string | null {
+export function loadAuthProfileToken(): string | null {
   try {
     const data = fs.readFileSync(AUTH_PROFILES_FILE, 'utf-8');
     const profiles = JSON.parse(data) as Array<{

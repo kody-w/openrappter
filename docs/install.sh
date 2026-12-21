@@ -296,6 +296,7 @@ detect_arch() {
 }
 
 ui_info() {
+    if [[ "${compact:-false}" == true ]]; then return; fi
     local msg="$*"
     if [[ -n "$GUM" ]]; then
         "$GUM" log --level info "$msg"
@@ -349,6 +350,7 @@ ui_section() {
 ui_stage() {
     local title="$1"
     INSTALL_STAGE_CURRENT=$((INSTALL_STAGE_CURRENT + 1))
+    if [[ "${compact:-false}" == true ]]; then return; fi
     ui_section "[${INSTALL_STAGE_CURRENT}/${INSTALL_STAGE_TOTAL}] ${title}"
 }
 
@@ -891,11 +893,18 @@ find_node() {
 
 check_node() {
     if find_node; then
-        ui_success "Node.js $(node --version) and npm found in ${PATH%%:*}"
+        node_result
         return 0
     fi
     ui_info "No matching Node.js ${MIN_NODE}+ and npm found"
     return 1
+}
+
+node_result() {
+    local node_dir
+    node_dir="$(command -v node)"
+    node_dir="${node_dir%/*}"
+    ui_success "Node $(node --version) in ${node_dir/#$HOME/\~}"
 }
 
 install_node() {
@@ -1175,7 +1184,7 @@ install_node_tarball() {
     fi
 
     if use_node_dir "$node_dir/bin"; then
-        ui_success "Node.js $(node --version) installed via direct download to $node_dir"
+        node_result
         return 0
     fi
 
@@ -1566,36 +1575,43 @@ run_brainstem_installer() {
     HOME="$HOME" BROWSER=true BASH_ENV="$1/guard" bash "$1/install.sh" --version "$BRAINSTEM_TAG"
 }
 
+brainstem_problem() {
+    if [[ "$OPT_JOIN" == true ]]; then
+        join_failed "Brainstem: ${1/$HOME/\~}"
+    fi
+    ui_warn "Brainstem $1. OpenRappter will use its own sign-in."
+}
+
 install_brainstem() {
     local kernel="$HOME/.brainstem/src/rapp_brainstem/brainstem.py"
     local log="$INSTALL_DIR/logs/brainstem-installer.log"
-    local fallback="OpenRappter will use its own sign-in."
     local tmp pid deadline limit="${OPENRAPPTER_BRAINSTEM_WAIT:-600}"
     local marker="$HOME/.brainstem/openrappter-installer.pid"
+    BRAINSTEM_READY=false
     if [[ "${OPENRAPPTER_NO_BRAINSTEM:-0}" == 1 ]]; then
-        ui_info "Brainstem skipped (--no-brainstem or OPENRAPPTER_NO_BRAINSTEM=1)"
+        brainstem_problem "skipped (--no-brainstem or OPENRAPPTER_NO_BRAINSTEM=1)"
     elif [[ -f "$kernel" ]]; then
-        ui_info "Your Brainstem is already installed"
+        ui_success "Brainstem already installed"
         BRAINSTEM_READY=true
     elif [[ "$DRY_RUN" == 1 ]] && ! command -v node >/dev/null; then
         ui_info "Would check port 7071 after installing Node.js, then verify and start $BRAINSTEM_TAG if free (dry run)"
     elif ! brainstem_port_free; then
-        ui_info "Brainstem skipped: port 7071 is in use or could not be checked"
+        brainstem_problem "port 7071 is in use or could not be checked"
     elif [[ "$DRY_RUN" == 1 ]]; then
         ui_info "Would download, verify and start $BRAINSTEM_TAG in ~/.brainstem (dry run)"
     else
         if ! tmp="$(mktemp -d)"; then
-            ui_warn "Could not prepare the Brainstem installer. $fallback"
+            brainstem_problem "could not prepare installer"
             return 0
         fi
         TMPFILES+=("$tmp")
         if ! curl -fsSL --max-time 120 -o "$tmp/install.sh" \
             "https://raw.githubusercontent.com/kody-w/rapp-installer/$BRAINSTEM_COMMIT/install.sh"; then
-            ui_warn "Could not download the Brainstem installer. $fallback"
+            brainstem_problem "download failed"
             return 0
         fi
         if ! printf '%s  %s\n' "$BRAINSTEM_SHA256" "$tmp/install.sh" | verify_sha256sum_file -; then
-            ui_warn "Brainstem installer checksum failed; not running it. $fallback"
+            brainstem_problem "installer checksum failed"
             return 0
         fi
         # Grail calls kill after a potentially long device login. Refuse that call even
@@ -1609,7 +1625,7 @@ pidfile="$HOME/.brainstem/openrappter-installer.pid"
 trap 'rm -f "$pidfile"' EXIT
 EOF
         then
-            ui_warn "Could not prepare Brainstem startup. $fallback"
+            brainstem_problem "could not prepare startup"
             return 0
         fi
         if [[ -s "$marker" ]] && read -r pid < "$marker"; then
@@ -1618,7 +1634,7 @@ EOF
             fi
         fi
         if [[ -f "$kernel" || -e "$marker" ]] || ! brainstem_port_free; then
-            ui_info "Brainstem skipped: another installation or listener appeared on 7071"
+            brainstem_problem "another installation or listener appeared on 7071"
             return 0
         fi
         # The pinned installer reuses ~/.brainstem/venv but cannot bootstrap pip.
@@ -1626,48 +1642,53 @@ EOF
         python_cmd="$(MIN_PYTHON_MINOR=11 get_python_cmd)"
         if [[ -n "$python_cmd" ]] && ! run_quiet_step "Preparing Brainstem virtual environment" \
             ensure_venv "$python_cmd" "$HOME/.brainstem/venv"; then
-            ui_warn "Could not prepare Brainstem's virtual environment. $fallback"
+            brainstem_problem "could not prepare Python environment"
             return 0
         fi
         [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
         deadline=$((SECONDS + 10#$limit))
-        ui_info "Starting your Brainstem. For the GitHub device code, see $log"
-        if [[ "$OPT_JOIN" == true ]]; then
+        if [[ "${shared_login:-false}" == true ]]; then
             log="$(mktemp "$INSTALL_DIR/logs/brainstem-join.XXXXXX")"
+            # The verified pin has no install-only flag. Leave startup intact but
+            # let login --remote own the grant after the kernel directory exists.
+            if ! grep -q '^    local needs_auth=true$' "$tmp/install.sh"; then
+                brainstem_problem "unexpected installer sign-in step"
+                return 0
+            fi
+            sed 's/^    local needs_auth=true$/    local needs_auth=false/' "$tmp/install.sh" > "$tmp/join.sh"
+            mv "$tmp/join.sh" "$tmp/install.sh"
             cat >> "$tmp/guard" <<'EOF'
 export NONINTERACTIVE=1
 open() { :; }
 xdg-open() { :; }
 EOF
+        else
+            ui_info "Starting your Brainstem. For the GitHub device code, see $log"
         fi
         (umask 077; run_brainstem_installer "$tmp" </dev/null >>"$log" 2>&1) &
         pid=$!
         local shown_code=""
         while (( SECONDS < deadline )); do
             # The grail installer prints the GitHub sign-in code into its log; a person should never have to open a log.
-            if [[ -z "$shown_code" && -f "$log" ]]; then
+            if [[ "${shared_login:-false}" != true && -z "$shown_code" && -f "$log" ]]; then
                 shown_code="$(brainstem_code_from_log "$log")"
                 if [[ -n "$shown_code" ]]; then
-                    if [[ "$OPT_JOIN" == true ]]; then
-                        "$OPENRAPPTER_BIN" login --remote --brainstem-code "$shown_code" >&2
-                    fi
-                    ui_info "Sign in to GitHub once: open https://github.com/login/device and enter the code  $shown_code"
-                    ui_info "Your Brainstem keeps that sign-in alive; OpenRappter uses it."
+                    echo "… waiting for sign-in: https://github.com/login/device $shown_code"
                 fi
             fi
             if [[ -f "$kernel" ]] && curl -fsS --noproxy '*' --max-time 1 -o /dev/null \
                 http://127.0.0.1:7071/health 2>/dev/null; then
                 BRAINSTEM_READY=true
-                ui_success "Your Brainstem is running"
+                ui_success "Brainstem is running"
                 return 0
             fi
             if ! kill -0 "$pid" 2>/dev/null; then
-                ui_warn "Brainstem setup stopped before it was ready. Check Python 3.11+ and $log. $fallback"
+                brainstem_problem "setup stopped before it was ready (log: $log)"
                 return 0
             fi
             if (( SECONDS < deadline )); then sleep 1; fi
         done
-        ui_warn "Brainstem did not answer within ${limit}s. See $log. $fallback"
+        brainstem_problem "did not answer within ${limit}s (log: $log)"
     fi
 }
 
@@ -2099,12 +2120,19 @@ save_github_token_to_env() {
 setup_copilot_sdk() {
     # Skip if --no-copilot flag set
     if [[ "${OPT_NO_COPILOT:-false}" == "true" ]]; then
-        ui_info "Copilot setup skipped (--no-copilot)"
+        ui_success "Copilot setup skipped (--no-copilot)"
         return 0
     fi
 
+    if [[ "${shared_login:-false}" == true && "$OPT_NO_PROMPT" != true ]]; then
+        local args=(login --remote --if-needed)
+        if [[ "$BRAINSTEM_READY" == true ]]; then args+=(--share-brainstem); fi
+        OPENRAPPTER_HOME="$INSTALL_DIR" "$(get_bin_dir)/$BIN_NAME" "${args[@]}"
+        return
+    fi
     if [[ "$BRAINSTEM_READY" == true ]]; then
-        ui_info "Using your Brainstem for Copilot sign-in"
+        if [[ "$OPT_NO_PROMPT" == true ]]; then ui_success "Sign-in skipped (--no-prompt)"
+        else ui_success "Using Brainstem for Copilot sign-in"; fi
         return 0
     fi
     ui_info "Setting up GitHub Copilot (direct API integration)"
@@ -2135,7 +2163,7 @@ setup_copilot_sdk() {
     fi
 
     # 3. If still no token and interactive TTY — run device code OAuth
-    if [[ -z "$github_token" ]] && gum_is_tty; then
+    if [[ -z "$github_token" && "${compact:-false}" != true ]] && gum_is_tty; then
         ui_info "No GitHub token found — starting device code login"
         local dc_token
         dc_token="$(copilot_device_code_login)" || true
@@ -2147,7 +2175,7 @@ setup_copilot_sdk() {
 
     # 4. Non-interactive with no token — print instructions
     if [[ -z "$github_token" ]]; then
-        ui_info "No GitHub token found — run 'openrappter onboard' to configure"
+        ui_warn "Not signed in. Use openrappter login --remote."
         return 0
     fi
 
@@ -2160,7 +2188,7 @@ setup_copilot_sdk() {
 
     # Token failed validation — if it came from gh CLI or env, try device code instead
     ui_warn "Token from ${token_source} does not have Copilot API access"
-    if gum_is_tty; then
+    if [[ "${compact:-false}" != true && "$token_source" != "device code OAuth" ]] && gum_is_tty; then
         ui_info "Starting Copilot device code login to get a valid token..."
         local dc_token
         dc_token="$(copilot_device_code_login)" || true
@@ -2340,55 +2368,80 @@ install_via_git() {
 join_step() {
     if [[ "$DRY_RUN" == 1 ]]; then
         echo "openrappter $*"
-    elif ! "$OPENRAPPTER_BIN" "$@" </dev/null; then
-        echo "Failed: openrappter $*. Fix the error above and rerun --join." >&2
-        exit 1
+        return
+    fi
+    local result
+    case "$1 ${2:-}" in
+        'lan on') result="LAN enabled" ;;
+        'gateway autostart') result="Gateway autostart enabled" ;;
+        'gateway start') result="Gateway ready" ;;
+        *) result="" ;;
+    esac
+    if [[ -n "$result" ]]; then
+        "$OPENRAPPTER_BIN" "$@" </dev/null >/dev/null || join_failed "$1 $2"
+        echo "✓ $result"
+    elif [[ "$1" == join ]]; then
+        # Stream the fingerprints while the owner is deciding.
+        "$OPENRAPPTER_BIN" "$@" </dev/null | while IFS= read -r line; do
+            case "$line" in
+                Joined\ *) line="${line#Joined }"; echo "✓ Joined the pack via ${line%% as *}" ;;
+                Already\ paired*) echo "✓ $line" ;;
+                *) echo "$line" ;;
+            esac
+        done || join_failed "Pack join"
+    else
+        "$OPENRAPPTER_BIN" "$@" </dev/null || join_failed "GitHub sign-in"
     fi
 }
 
+join_failed() {
+    echo "✗ $1" >&2
+    echo "Installation incomplete. Rerun --join." >&2
+    exit 1
+}
+
 install_and_join() {
-    local OPENRAPPTER_BIN="" root="$INSTALL_DIR" HAS_PYTHON=false
-    echo "Install OpenRappter (git)"
-    if [[ "$DRY_RUN" != 1 ]]; then
+    local OPENRAPPTER_BIN="" root="$INSTALL_DIR" HAS_PYTHON=false shared_login=true
+    if [[ "$DRY_RUN" == 1 ]]; then
+        echo "Install OpenRappter (git)"
+    else
         detect_os_or_die >/dev/null
         export GIT_TERMINAL_PROMPT=0 OPENRAPPTER_HOME="$root"
         export PATH="$root/tools/node-v$NODE_TARBALL_VERSION/bin:$PATH"
         if ! check_node >/dev/null && ! install_node_tarball >/dev/null; then
-            echo "Install Node.js 20 or newer, then rerun --join." >&2
-            exit 1
+            join_failed "Node: need Node.js 20+ and npm"
         fi
+        node_result
         if [[ ! -d "$root/.git" ]]; then INSTALL_DIR="$root/source"; fi
         OPENRAPPTER_BIN="$(get_bin_dir)/$BIN_NAME"
-        if [[ ! -x "$OPENRAPPTER_BIN" ]] || ! "$OPENRAPPTER_BIN" --help </dev/null 2>/dev/null | grep -F 'join [host]' >/dev/null; then
+        if [[ ! -x "$OPENRAPPTER_BIN" ]] || ! "$OPENRAPPTER_BIN" login --help </dev/null 2>/dev/null | grep -F -- '--share-brainstem' >/dev/null; then
             if ! command -v git >/dev/null; then
                 if [[ "$OS" == linux ]] && (is_root || sudo -n true 2>/dev/null); then
                     install_git </dev/null >/dev/null
                 else
-                    echo "Install Git, then rerun --join." >&2
-                    exit 1
+                    join_failed "Git required"
                 fi
             fi
             (
-                trap 'if [[ $? != 0 ]]; then echo "Check Git, Node.js and build prerequisites, then rerun --join." >&2; fi' EXIT
+                trap 'if [[ $? != 0 ]]; then join_failed "OpenRappter: check Git and build prerequisites"; fi' EXIT
                 install_via_git </dev/null >/dev/null
             )
         fi
         INSTALL_DIR="$root"
+        echo "✓ OpenRappter ready (git)"
     fi
-    # Pair first so even Brainstem's first device code has a trusted relay.
+    # Pair first so the shared sign-in has a trusted relay.
     join_step lan on --remote
     join_step gateway autostart on
     join_step gateway start
     join_step join ${JOIN_HOST:+"$JOIN_HOST"}
-    echo "Install Brainstem"
-    if [[ "$DRY_RUN" != 1 ]]; then
-        install_brainstem >/dev/null
-        if [[ "$BRAINSTEM_READY" != true ]]; then
-            echo "Brainstem not ready. Check Python 3.11+, port 7071 and $root/logs, then rerun --join." >&2
-            exit 1
-        fi
+    if [[ "$DRY_RUN" == 1 ]]; then
+        echo "Install Brainstem"
+    else
+        install_brainstem
     fi
-    join_step login --remote --if-needed
+    join_step login --remote --if-needed --share-brainstem
+    if [[ "$DRY_RUN" != 1 ]]; then echo "✓ Installation complete. Pack joined and signed in."; fi
 }
 
 # ── Main ────────────────────────────────────────────────────
@@ -2397,14 +2450,21 @@ main() {
         print_usage
         return 0
     fi
+    local compact=false shared_login=false
+    if [[ ! -t 1 && "$DRY_RUN" != 1 && "$VERBOSE" != 1 ]]; then
+        compact=true
+        local SUCCESS="" WARN="" ERROR="" NC=""
+    fi
     if [[ "$OPT_JOIN" == true ]]; then
         install_and_join
         return
     fi
 
-    bootstrap_gum_temp || true
-    print_installer_banner
-    print_gum_status
+    if [[ "$compact" != true ]]; then
+        bootstrap_gum_temp || true
+        print_installer_banner
+        print_gum_status
+    fi
     detect_os_or_die
 
     # ── Stage 1: Preparing environment ──
@@ -2424,7 +2484,8 @@ main() {
 
     choose_install_method
 
-    show_install_plan
+    if [[ "$compact" != true ]]; then show_install_plan; fi
+    if [[ "$INSTALL_METHOD" == git ]]; then shared_login=true; fi
 
     ui_stage "Your Brainstem"
     install_brainstem
@@ -2461,19 +2522,12 @@ main() {
     fi
 
     # ── Copilot SDK (for git method; npm method has .env in home dir) ──
-    if [[ "$INSTALL_METHOD" == "git" ]]; then
-        local env_file="$INSTALL_DIR/.env"
-        if [[ "$BRAINSTEM_READY" != true && -f "$env_file" ]]; then
-            ui_info "Clearing old .env for fresh setup"
-            rm -f "$env_file"
-        fi
-        setup_copilot_sdk
-    else
+    if [[ "$INSTALL_METHOD" != "git" ]]; then
         # For npm method, store .env in ~/.openrappter/
         mkdir -p "$HOME/.openrappter"
         INSTALL_DIR="$HOME/.openrappter"
-        setup_copilot_sdk
     fi
+    setup_copilot_sdk
 
     # ── Stage 5: Finalizing setup ──
     ui_stage "Finalizing setup"
@@ -2492,6 +2546,14 @@ main() {
     local OPENRAPPTER_BIN=""
     OPENRAPPTER_BIN="$(resolve_openrappter_bin || true)"
 
+    if [[ "$compact" == true ]]; then
+        if [[ -z "$OPENRAPPTER_BIN" ]] || ! "$OPENRAPPTER_BIN" --version >/dev/null; then
+            ui_error "Installation incomplete: launcher unavailable"
+            return 1
+        fi
+        ui_success "Installation complete ($INSTALL_METHOD)"
+        return
+    fi
     if [[ -n "$OPENRAPPTER_BIN" ]]; then
         "$OPENRAPPTER_BIN" --status 2>/dev/null || true
     fi
@@ -2579,7 +2641,7 @@ main() {
         echo ""
     fi
 
-    if [[ "$BRAINSTEM_READY" == true ]]; then
+    if [[ "$BRAINSTEM_READY" == true && "$shared_login" != true ]]; then
         ui_info "Sign in once in your Brainstem (http://localhost:7071/login). OpenRappter uses that sign-in and it stays alive."
     fi
     ui_kv "Setup wizard" "openrappter onboard"

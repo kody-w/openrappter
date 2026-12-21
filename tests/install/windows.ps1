@@ -42,7 +42,7 @@ $plan = @(
     'openrappter gateway start'
     'openrappter join'
     'Install Brainstem'
-    'openrappter login --remote --if-needed'
+    'openrappter login --remote --if-needed --share-brainstem'
 ) -join "`n"
 $script = [scriptblock]::Create((Get-Content -Raw $installer))
 if (((& $script -DryRun -Join) -join "`n") -ne $plan) { throw 'Incorrect discovery join steps' }
@@ -53,7 +53,7 @@ if (((& $script -Join -JoinHost 192.168.1.20:19000 -DryRun) -join "`n") -ne $exp
 
 function Setup-CopilotSdk { throw 'Interactive setup during -Join' }
 function Invoke-CopilotDeviceLogin { throw 'Interactive device login during -Join' }
-function Install-JoinBrainstem { Invoke-JoinStep login --remote --brainstem-code ABCD-1234 }
+function Install-JoinBrainstem { $calls.Add('brainstem') }
 function Get-NodeVersion { 22 }
 function Get-ExistingInstall { 'none' }
 function Install-ViaGit {}
@@ -62,6 +62,6 @@ $calls = [Collections.Generic.List[string]]::new()
 $DryRun = $false
 $Join = $true
 Main
-if (($calls -join ',') -ne 'lan on --remote,gateway autostart on,gateway start,join,login --remote --brainstem-code ABCD-1234,login --remote --if-needed') {
+if (($calls -join ',') -ne 'lan on --remote,gateway autostart on,gateway start,join,brainstem,login --remote --if-needed --share-brainstem') {
     throw "Unexpected join commands: $calls"
 }

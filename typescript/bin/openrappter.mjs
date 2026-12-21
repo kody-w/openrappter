@@ -15,10 +15,9 @@ if (existsSync(distPath)) {
   // Production: run compiled JS (use file:// URL for Windows ESM compatibility)
   import(pathToFileURL(distPath).href);
 } else if (existsSync(srcPath)) {
-  // Development: use tsx
-  const tsx = spawn('npx', ['tsx', srcPath, ...process.argv.slice(2)], {
+  // Resolve tsx here, but keep the caller's worktree as cwd.
+  const tsx = spawn(process.execPath, [fileURLToPath(import.meta.resolve('tsx/cli')), srcPath, ...process.argv.slice(2)], {
     stdio: 'inherit',
-    cwd: join(__dirname, '..'),
   });
   tsx.on('exit', (code) => process.exit(code ?? 0));
 } else {

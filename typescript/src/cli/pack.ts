@@ -22,6 +22,8 @@ export function registerPackCommand(program: Command) {
         line([p.status, p.os, p.version].filter(Boolean).join(' '));
         line(`Last seen: ${p.lastSeen ? new Date(p.lastSeen).toISOString() : 'unknown'}`);
       }
+      line('Workbenches');
+      for (const bench of pack.benches ?? []) bench.forEach(line);
       line('Gates');
       if (!peers.length) line('No paired machines');
       for (const p of peers) line(`${p.name}: ${gateLabel[p.status]}`);

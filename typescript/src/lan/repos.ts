@@ -22,7 +22,8 @@ export const repository = z.object({
   wip: oid.optional(),
 });
 export type Repo = z.infer<typeof repository>;
-export const sameRepo = (a: Repo, b: Repo) => a.root === b.root && a.origin === b.origin;
+type Identity = Pick<Repo, 'root' | 'origin'>;
+export const sameRepo = (a: Identity, b: Identity) => a.root === b.root && a.origin === b.origin;
 export const repoHash = (r: Repo) => hash(JSON.stringify([r.root, r.origin, r.head, r.wip ?? [r.branch, r.branches]]));
 export const refRecord = z.object({
   checkout: repository.shape.checkout, ref: z.string().startsWith('refs/absorbed/'), tip: oid,
@@ -34,7 +35,16 @@ function run(dir: string, args: string[], input?: string | Buffer, env?: NodeJS.
     input, maxBuffer, timeout: 30000, stdio: 'pipe', env: { ...process.env, GIT_NO_LAZY_FETCH: '1', ...env },
   });
 }
-const git = (dir: string, ...args: string[]) => run(dir, args).toString().trim();
+export const git = (dir: string, ...args: string[]) => run(dir, args).toString().trim();
+
+export function mergeBase(dir: string, tip: string, other?: string) {
+  const env = other ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: git(other, 'rev-parse', '--path-format=absolute', '--git-path', 'objects') } : {};
+  return run(dir, ['merge-base', 'HEAD', tip], undefined, env).toString().trim();
+}
+
+export function gitNames(dir: string, ...args: string[]) {
+  return run(dir, args).toString().split('\0').filter(Boolean);
+}
 export const ownerName = z.string().max(100).regex(/^[\w-][\w.-]*$/);
 const paths = z.object({
   repos: z.array(z.string()).default([]), owners: ownerName.array().default([]),
@@ -95,6 +105,11 @@ function normalized(raw: string) {
 
 function originOf(dir: string) {
   return normalized(git(dir, 'config', '--default', '', '--get', 'remote.origin.url'));
+}
+
+export function repoIdentity(dir: string) {
+  const root = git(dir, 'rev-list', '--max-parents=0', 'HEAD').split('\n').sort()[0];
+  return { root, origin: originOf(dir) };
 }
 
 export function ownerOf(origin: string) {
@@ -189,6 +204,7 @@ function changes(dir: string, home: string) {
   return status.filter(line => {
     if (!line.startsWith('?? ')) return true;
     const name = line.slice(3);
+    if (dir === root && /^(benches|leases)\//.test(name)) return false;
     if (dir === join(root, 'source') && /^(memory|sessions)\.json$/i.test(name)) return false;
     return dir !== root || !/^(?:\.|absorb\/|agents\/|credentials\/|lan\/|logs\/|needs\/|node\/|skills\/|tools\/|workspace\/|(?:data|memory)\/(?:sessions|memory)\.json$|(?:memory|sessions)\.json@|[^/]*\.(?:json|pid|log)$|peer-id$)/i.test(name);
   });
@@ -260,9 +276,8 @@ export function repos(home: string) {
     });
     if (!branches.length) return [];
     const [head, current] = active ? active.slice(1).split(' refs/heads/') : [git(dir, 'rev-parse', 'HEAD'), null];
-    const origin = originOf(dir);
+    const { root, origin } = repoIdentity(dir);
     const commits = git(dir, 'rev-list', 'HEAD', '--branches').split('\n');
-    const root = git(dir, 'rev-list', '--max-parents=0', 'HEAD').split('\n').sort()[0];
     const status = changes(dir, home);
     const untracked = status.filter(s => s.startsWith('??')).length;
     const uncommitted = status.length - untracked;

@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { call, unreachable } from './client.js';
 import { checkpoint, install, log, restore } from './fold.js';
-import { canFold, holdings, inventory, key, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, type Inventory, type Item } from './holdings.js';
+import { canFold, holdings, inventory, key, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, type Inventory, type Item } from './holdings.js';
+import { openBenches, type Bench } from './benches.js';
 import { brainAgents } from './holding-files.js';
 import { holds } from './pack-types.js';
 import { cap, comparison, decideOwners, discoverRepos, permissions, sameRepo } from './repos.js';
@@ -42,8 +43,23 @@ function record(home: string, peer: Peer, s: Scan) {
   return s;
 }
 
+export function packBenches(home: string, all = true) {
+  const rows: { bench: Bench; peerTip?: string | null }[] = openBenches(home).map(bench => ({ bench }));
+  if (all) for (const peer of peers(home)) {
+    const items = scanned(home, peer)?.remote.items ?? [];
+    for (const { bench } of items) {
+      if (!bench) continue;
+      const repo = items.find(i => i.repo && !i.origin && sameRepo(i.repo, bench.repo) &&
+        i.repo.branches.some(b => b.name === bench.branch))?.repo;
+      const peerTip = repo?.branches.find(b => b.name === bench.branch)?.tip ?? null;
+      rows.push({ bench: { ...bench, machine: peer.name }, peerTip });
+    }
+  }
+  return rows;
+}
+
 export function counts(items: Item[]) {
-  const result = { agent: 0, 'brainstem-agent': 0, skill: 0, 'workspace-doc': 0, 'memory-store': 0, organ: 0, repo: 0 };
+  const result = { agent: 0, 'brainstem-agent': 0, skill: 0, 'workspace-doc': 0, 'memory-store': 0, organ: 0, repo: 0, bench: 0 };
   for (const i of items) if (!i.repo?.wip) result[i.kind]++;
   return result;
 }
@@ -77,6 +93,7 @@ function classify(local: Item[], peer: Peer, remote: Inventory) {
   const details: string[] = [];
   const summaries = new Map<string, string>();
   const available = remote.items.filter(i => {
+    if (i.bench) return false;
     const repo = i.repo;
     if (!repo) return !known.has(i.sha256);
     const matches = local.filter(l => l.repo && !l.origin && !l.repo.wip && sameRepo(l.repo, repo));
@@ -103,7 +120,7 @@ function classify(local: Item[], peer: Peer, remote: Inventory) {
   const missing = available.filter(i => i.repo || (i.kind !== 'workspace-doc' && i.kind !== 'memory-store' &&
     !local.some(l => key(l) === key(i)) && remote.items.filter(r => key(r) === key(i)).length === 1)).map(key);
   const versions = [...new Set(available.filter(i => !missing.includes(key(i))).map(key))];
-  for (const id of new Set(remote.items.filter(i => !i.repo).map(key))) {
+  for (const id of new Set(remote.items.filter(i => !i.repo && !i.bench).map(key))) {
     const hashes = new Set([...local, ...remote.items].filter(i => key(i) === id).map(i => i.sha256));
     if (hashes.size > 1) details.push(`${id}: ${hashes.size} versions, ${hashes.size === 2 ? 'both' : 'all'} available`);
   }
@@ -125,7 +142,9 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
   for (const i of available) {
     if (!allowed(i) && materialOwner(i)) details.push(`${key(i)}: ${materialOwner(i)}, use there only`);
   }
-  const same = prior?.remote.digest === remote.digest;
+  // Heartbeats refresh the pack view, not the selection on an approval card.
+  const material = (v: Inventory) => listDigest(v.items.filter(i => !i.bench));
+  const same = prior && (prior.remote.digest === remote.digest || material(prior.remote) === material(remote));
   const memory = only?.length === 1 && only[0].startsWith('memory-store:') ? only[0] : undefined;
   if (prior?.memory && (!only || memory === key(prior.memory)) &&
       available.some(i => i.sha256 === prior.memory?.sha256 && allowed(i)) && auto !== 'off') {
@@ -169,7 +188,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     else if (answer) {
       prior.status = answer.choice === 1 ? 'approved' : answer.choice === 2 ? 'used in place' : 'not now';
     } else if (prior.status === 'waiting for an answer' && prior.card && !await get(prior.card, home)) prior.status = 'not now';
-    return record(home, peer, { ...prior, missing, versions, details });
+    return record(home, peer, { ...prior, remote, missing, versions, details });
   }
   if (prior?.card) await withdraw(prior.card, home);
   if (auto === 'off') s.status = 'off';
@@ -193,7 +212,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     for (const id of new Set(candidates.map(key))) {
       const i = candidates.find(i => key(i) === id)!;
       const n = new Set([...local, ...remote.items].filter(r => key(r) === id).map(r => r.sha256)).size;
-      if (n > 1) lines.push(`${n} versions of ${i.name.replace(/\.py$/, '')}, ${n === 2 ? 'both' : 'all'} available`);
+      if (n > 1) lines.push(`${i.name}: ${n} versions, ${n === 2 ? 'both' : 'all'} available`);
       else if (lines.length <= 12) lines.push(`${summaries.get(i.sha256) ?? id} ${route(i, peer)}`);
     }
     for (const i of candidates) if (i.large) lines.push(`Large: ${i.name} (${i.size} bytes)`);
@@ -329,7 +348,7 @@ export function undo(home: string, id?: string) {
   const s = peer && scanned(home, peer);
   if (peer && s) {
     const local = new Set(holdings(home).items.map(key));
-    const missing = s.remote.items.map(key).filter(k => !local.has(k));
+    const missing = s.remote.items.filter(i => !i.bench).map(key).filter(k => !local.has(k));
     record(home, peer, { ...s, missing, checkpoint: undefined, status: 'restored' });
   }
   return j.id;

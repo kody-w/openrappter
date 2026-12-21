@@ -9,7 +9,8 @@ import { lastPull } from './outbox.js';
 import type { PackStatus } from './pack-types.js';
 import { config, fingerprint, homeDir, localPeer, peers, redactTokens } from './peers.js';
 import { packVisits } from './visits.js';
-import { counts, scanned } from './absorb.js';
+import { counts, packBenches, scanned } from './absorb.js';
+import { benchLines } from './benches.js';
 import { holdings } from './holdings.js';
 
 const unix = 'curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join';
@@ -54,6 +55,7 @@ export async function packStatus(): Promise<PackStatus> {
       lan: lan.enabled, autostart: autostartInstalled(), holds: counts(holdings(home).items),
     },
     peers: machines.map(p => ({ ...p, name: display(p.name) })),
+    benches: packBenches(home).map(({ bench }) => benchLines(bench).map(display)),
     fence: await atFence(join(home, 'hatch'), known),
     visits: visits.open.map(v => ({
       machine: display(v.machine), what: display(v.what), why: v.why && display(v.why),

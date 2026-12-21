@@ -18,6 +18,8 @@ not a map of every possible connection.
   **new to you**, the last decision, available versions, repository
   comparisons and routes such as **from RAPPTER-3 via RAPPTER-2**.
   Unknown holdings mean no inventory has arrived yet.
+- **[Workbenches](side-by-side.md)** — Who is working where, their branch
+  and intent. A bench without a beat for 30 minutes shows as quiet.
 - **Gates** — Open means a paired machine answered directly (`inbound`).
   Pull-only means it didn't answer but checked in within 90 seconds.
   Locked means offline from here, including when local LAN is off.
@@ -33,7 +35,7 @@ not a map of every possible connection.
   both fingerprints before allowing the [join](lan.md#joining).
 
 The snapshot contains `local`, `peers` (with `status` and `lastSeen` in
-Unix milliseconds or `null`), `visits`, `unavailable` (call signs whose
+Unix milliseconds or `null`), `benches`, `visits`, `unavailable` (call signs whose
 visit lists couldn't be read), `openCards` and `hatchery` (commands by OS).
 
 ## Find across the pack

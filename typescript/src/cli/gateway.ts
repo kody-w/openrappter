@@ -1,7 +1,8 @@
 import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, readdirSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, readFileSync, rmSync, statSync, watchFile, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -9,7 +10,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { addVisit } from '../visits/index.js';
 import { serviceFile } from '../infra/hatch-service.js';
-import { config, homeDir } from '../lan/peers.js';
+import { config, homeDir, save } from '../lan/peers.js';
+import { allowGateway } from './lease.js';
 import { socketPath } from '../lan/server.js';
 import { gatewayRunning } from './lan.js';
 
@@ -49,18 +51,26 @@ export function autostartInstalled() {
   return file ? existsSync(file) : null;
 }
 
-export function gatewayAutostart(mode: string, platform = process.platform, exec = run): string {
-  if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use gateway autostart on|off|status');
+function serviceEnv(platform: NodeJS.Platform) {
   // Keep the unit reproducible for removal from a different login shell.
   const nodeDir = dirname(process.execPath);
   const env: Record<string, string> = { OPENRAPPTER_HOME: homeDir(), PATH: platform === 'win32'
     ? nodeDir : `${nodeDir}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` };
   if (pack()) env.OPENRAPPTER_PACK = '1';
   if (process.env.OPENRAPPTER_PORT) env.OPENRAPPTER_PORT = process.env.OPENRAPPTER_PORT;
+  return env;
+}
+
+function unitContents(platform: NodeJS.Platform) {
+  return serviceFile(platform, [process.execPath, entry, '--daemon'], '', label(), 'OpenRappter Gateway',
+    serviceEnv(platform), join(homeDir(), 'gateway.log'));
+}
+
+export function gatewayAutostart(mode: string, platform = process.platform, exec = run): string {
+  if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use gateway autostart on|off|status');
   if (platform !== 'win32') {
     const file = unixFile(platform);
-    const contents = serviceFile(platform, [process.execPath, entry, '--daemon'], '', label(), 'OpenRappter Gateway',
-      env, join(homeDir(), 'gateway.log'));
+    const contents = unitContents(platform);
     const existing = existsSync(file);
     if (mode === 'on') {
       if (pack() && existing && readFileSync(file, 'utf8') !== contents) throw new Error(`Existing service left unchanged: ${file}`);
@@ -91,7 +101,7 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
   if (!file) throw new Error('Cannot locate the user Startup folder: APPDATA is not set');
   try {
     const command = `"${process.execPath}" "${entry}" --daemon`;
-    const vars = Object.entries(env).map(([key, value]) =>
+    const vars = Object.entries(serviceEnv(platform)).map(([key, value]) =>
       `vars("${key}") = "${value.replaceAll('"', '""')}"${key === 'PATH' ? ' & ";" & vars("PATH")' : ''}\r\n`).join('');
     const script = `\uFEFFSet vars = CreateObject("WScript.Shell").Environment("Process")\r\n${vars}` +
       `CreateObject("WScript.Shell").Run "${command.replaceAll('"', '""')}", 0, False\r\n`;
@@ -122,6 +132,53 @@ function lanReady() {
     const finish = (ready: boolean) => { socket.destroy(); resolve(ready); };
     socket.once('connect', () => finish(true)).once('error', () => finish(false)).setTimeout(1000, () => finish(false));
   });
+}
+
+// Address this run, never a possibly recycled PID from another worker.
+export function watchGatewayStop(port: number) {
+  const home = homeDir();
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const file = join(home, 'gateway-run.json');
+  const id = randomUUID();
+  const request = join(home, `stop-${id}.json`);
+  const run = JSON.stringify({ id, port });
+  save(file, run);
+  watchFile(request, { interval: 200, persistent: false }, current => {
+    if (current.isFile()) process.emit('SIGINT');
+  });
+  process.once('exit', () => {
+    rmSync(request, { force: true });
+    if (existsSync(file) && readFileSync(file, 'utf8') === run) rmSync(file);
+  });
+}
+
+async function stopGateway() {
+  const file = join(homeDir(), 'gateway-run.json');
+  if (!existsSync(file)) {
+    if (await gatewayRunning()) throw new Error('Gateway not managed by this home; left running.');
+    return;
+  }
+  const { id, port } = JSON.parse(readFileSync(file, 'utf8'));
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || !Number.isInteger(port)) throw new Error('Invalid gateway run');
+  if (!await gatewayRunning(port)) return;
+  if (process.platform === 'darwin' && existsSync(unixFile(process.platform))) {
+    // A KeepAlive job must be unloaded, not just stopped. Leave its login file installed.
+    const unit = unixFile(process.platform);
+    if (readFileSync(unit, 'utf8') === unitContents(process.platform)) {
+      const domain = `gui/${process.getuid?.()}`;
+      let loaded = true;
+      try { run('launchctl', ['print', `${domain}/${label()}`]); } catch { loaded = false; }
+      if (loaded) run('launchctl', ['bootout', domain, unit]);
+    }
+  }
+  if (!await gatewayRunning(port)) return;
+  const request = join(homeDir(), `stop-${id}.json`);
+  save(request, 'true');
+  try {
+    const deadline = Date.now() + 15_000;
+    while (existsSync(file) && Date.now() < deadline) await sleep(200);
+    if (await gatewayRunning(port)) throw new Error('Gateway is still running.');
+  } finally { rmSync(request, { force: true }); }
 }
 
 async function startGateway() {
@@ -177,10 +234,23 @@ export function registerGatewayCommand(program: Command): void {
         process.exit(0);
       });
       await server.start();
+      watchGatewayStop(server.getStatus().port);
       console.log(`Gateway running on ws://127.0.0.1:${port}`);
     });
   gateway.command('autostart <mode>')
     .description('Manage sign-in startup (on|off|status)')
-    .action((mode: string) => { console.log(gatewayAutostart(mode)); });
+    .option('--force', 'Override a gateway lease')
+    .action((mode: string, opts) => {
+      if (mode === 'off' && !allowGateway('gateway autostart off', opts.force)) return;
+      console.log(gatewayAutostart(mode));
+    });
+  for (const action of ['stop', 'restart']) {
+    gateway.command(action).option('--force', 'Override a gateway lease').action(async opts => {
+      if (!allowGateway(`gateway ${action}`, opts.force)) return;
+      await stopGateway();
+      if (action === 'restart') await startGateway();
+      else console.log('Gateway stopped.');
+    });
+  }
   gateway.command('start').description('Start the configured sign-in service and wait for readiness').action(startGateway);
 }

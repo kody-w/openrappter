@@ -133,11 +133,8 @@ export async function install(home: string, j: Journal, items: Item[], payloads:
     let beside = versions.includes(key(i)) || dir === 'absorb/held';
     let dest = `${dir}/${i.name}${beside ? suffix : ''}`;
     if (i.kind === 'workspace-doc') {
-      const file = `${i.name.slice(0, -3)}.from-${j.from}.md`;
-      dest = `workspace/${file}`;
-      checkParents(home, dest);
-      if (planned.has(dest) || stat(join(home, dest))) dest = `workspace/${i.name}${suffix}/${file}`;
-      beside = false;
+      dest = `workspace/${i.name}${suffix}`;
+      beside = true;
     } else if (i.kind === 'memory-store') {
       dest = `${i.name}${suffix}`;
       beside = true;

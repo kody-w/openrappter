@@ -257,8 +257,17 @@ framing: homeostasis means the creature is thriving, and a thriving creature has
 
 A member that is short of disk does not harvest; it tidies. A member cut off from the pack does not digest; it
 heals. Harvest is local compute only, low priority, never while the owner is using the machine, stops when they
-return, and never invents work: the backlog comes from the owner. Results are drafts in one place, never pushed,
+return, and takes its work from a backlog filled by the owner or by proposals the hive accepted within the bounds below. Results are drafts in one place, never pushed,
 published, installed or merged.
+
+Members need not be alike: "Machines in the hive can still specialize if beneficial to the wider organism."
+A specialty is something a member is (its hardware, its system, what only it can reach) or is given (a tool
+installed there and nowhere else). Members declare specialties with their abilities, so work routes to the
+best-suited member, not the nearest. A specialty is a reason to route, never a reason for others to copy it, and
+homeostasis never evens members out. A specialty held by one member is a single point of failure the digest names.
+
+Free, local, reversible idle work is the hive's to choose and report: what to harvest, where, in what order.
+Anything that costs money, publishes, deletes, touches material owned by others or raises a card stays the owner's.
 
 A member only ever repairs itself. Anything beyond itself becomes a visit or a line in the digest. The owner gets
 at most one digest a day, and only if something changed. Anything larger than a tidy is proposed with its size,

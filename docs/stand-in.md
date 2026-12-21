@@ -1,8 +1,60 @@
 # A stand-in for approval cards
 
-Off unless the owner configures it. OpenRappter ships the policy, not an
-assistant. Put this in the TypeScript machine's `~/.openrappter/config.json`
-(`OPENRAPPTER_HOME` selects another home):
+A machine that belongs to a pack does not wait on the owner for the routine
+questions. **The pack** answers them by fixed rules, with no setup, and
+everything else still goes to the owner's phone.
+
+## The pack answers, by default
+
+On once a machine is paired with at least one other. No command runs and no
+model is asked. The pack says yes to three cards, each the first option of a
+card OpenRappter itself issues, and each one can be [undone](#control-review-and-undo):
+
+| Card | The pack answers | When |
+|---|---|---|
+| `<member> holds N things this machine lacks` | **Absorb them** | Always: the member is paired |
+| `<name>: version … scores higher` | **Use it** | Always: the scored choice |
+| `<name> wants to join the pack` | **Allow** | Only if a member already holds a pairing with that exact certificate |
+
+**Vouching.** For a join the admitting machine asks each member it can
+reach (`peer.vouch`) whether it is paired with the joiner's full
+43-character certificate ID. The owner approved that pairing once, so the
+pack does not ask again for the same machine. A name, a fingerprint prefix
+or the joiner's own word never counts. Quiet, pull-only and older members
+don't vouch; with no voucher the card goes to the owner as before.
+
+Tasks, memory, spending, publishing, deleting, invitations, restarts,
+Tidy, notices and any card the pack does not recognise go to the owner.
+The pack never chooses a decline for the owner either.
+
+**You hear about it once a day.** The gateway reports each earlier day's
+pack answers in one message: the notifier's `digest`, or without a notifier
+one `Got it` card through the [approval relay](needs.md). Days where the
+pack only passed cards on are not reported.
+
+**Turning it off.** Any one of these, and the owner answers everything:
+
+```sh
+openrappter needs stand-in off        # writes needs/stand-in.off
+```
+
+or `"needs": {"standIn": false}` in `config.json`, or
+`OPENRAPPTER_STAND_IN=off`. A relay's stand-in does not answer for a
+machine whose owner turned it off.
+
+**With a relay.** The pack's rules don't use up a relay's named stand-in:
+a card the pack passed on can still be answered by the stand-in the owner
+named on the relay machine, within the policy below.
+
+A fold can install runnable code from a paired member. Pair only machines
+you trust, and turn the stand-in off on a machine where that is too much.
+
+## Naming your own stand-in
+
+To have your own assistant decide instead, name it. OpenRappter ships the
+policy, not an assistant. A named stand-in replaces the pack's rules on
+that machine. Put this in the TypeScript machine's
+`~/.openrappter/config.json` (`OPENRAPPTER_HOME` selects another home):
 
 ```json
 {
@@ -127,7 +179,8 @@ openrappter needs stand-in undo <card>
 ```
 
 `off` writes `needs/stand-in.off` immediately and survives restarts.
-`on` removes it; it does not create or widen policy. An accepted answer
+`on` removes it; it does not create or widen policy. `status` says
+`built in` for the pack's rules, and names a machine with no pack yet. An accepted answer
 says `by: "<name> for owner"`. While the card still exists and hasn't
 expired, `openrappter needs answer <id> <number>` can replace it. The
 owner wins even during a decision. Changing an answer is not time travel:
@@ -137,7 +190,8 @@ The private `needs/stand-in.jsonl` records time, card, class, decision
 (`accepted`, `refused`, `deferred` or owner `override`), attribution,
 choice, reason, command hash and facts. `log` prints JSON lines; `--since`
 takes an ISO date or timestamp. Run `digest` to send today's decisions,
-at most one attempt per UTC day with entries. As with [homeostasis](homeostasis.md),
+at most one attempt per UTC day with entries. The pack's own answers are
+sent for each earlier day without being asked for. As with [homeostasis](homeostasis.md),
 the notifier receives `digest`, not a new card. `OPENRAPPTER_DIGEST`
 points to a private phone-width **text** report.
 

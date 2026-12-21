@@ -49,16 +49,19 @@ it('guards gateway actions before touching the service and journals overrides un
   expect(readFileSync(journal, 'utf8').trim().split('\n')).toHaveLength(4);
   const { create, answer, listOpen } = await import('../../needs/index.js');
   const unrelated = await create('CLI only', ['OK']);
-  const card = await create('Member join', ['Allow', 'Not now'], { gateway: true });
+  // An open-ended question is read from its file after a restart, so it never holds one.
+  const patient = await create('Absorb material from someone?', ['Yes', 'Never'], { gateway: true });
+  const card = await create('Member join', ['Allow', 'Not now'], { gateway: true, ttl: 3600 });
   for (const action of ['stop', 'restart']) {
     const result = gateway(action);
     expect(result.status).toBe(75);
     expect(result.stderr.trim()).toBe(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
   }
   expect(gateway('stop', '--force').status).toBe(0);
-  expect(await listOpen()).toEqual([unrelated, card]);
+  expect(await listOpen()).toEqual([unrelated, patient, card]);
   await answer(card.id, 2, 'phone');
   expect(gateway('stop').status).toBe(0);
+  expect(await listOpen()).toEqual([unrelated, patient]);
 }, 30000);
 
 it('waits for release of a free-form lease', async () => {

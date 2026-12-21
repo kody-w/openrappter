@@ -204,9 +204,13 @@ Status: proven.
 4. A card names the machine, the requester and the action in plain words.
 5. Answering once does not approve the next request.
 6. Tell the owner what a card is before it arrives, when you can.
-7. On an approval card, [a stand-in the owner named](stand-in.md) may answer within the scope he set; outside it, only the owner.
+7. The owner is not the bottleneck for routine cards. In a pack, [the stand-in](stand-in.md) answers what a
+   paired member offers, the scored version choice, and a join by a machine another member already vouches
+   for. Everything else is the owner's, and he is told once a day what the pack answered.
 8. Before restarting or updating any member's gateway, list its open cards and take the gateway lease
    ([side by side](side-by-side.md)). A machine can arrive at any moment, and its card is waiting on the owner.
+   Only a card with a deadline holds a restart: an open-ended question is read from its file afterwards, so
+   an owner who is away never holds an update.
 
 ## 10. Workers side by side
 

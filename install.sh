@@ -2300,7 +2300,8 @@ if (!flags.includes('--force') && stat(needs)?.isDirectory()) {
     try { card = JSON.parse(fs.readFileSync(join(needs, file), 'utf8')); }
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
-        (card.expires != null && card.expires <= Date.now() / 1000) || stat(join(needs, `${card.id}.answer.json`))) continue;
+    // Only a card with a deadline has someone waiting on it; an open-ended one is read from its file afterwards.
+        card.expires == null || card.expires <= Date.now() / 1000 || stat(join(needs, `${card.id}.answer.json`))) continue;
     console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
     process.exit(75);
   }

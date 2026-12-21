@@ -30,6 +30,7 @@ import { askMemory, delivery, exchange, fold, memoryDecision, memoryReply, recei
   requestItems, scan, scanned, sendItems, wanted } from './absorb.js';
 import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
+import { vouch } from './vouch.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
 import { batch, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
@@ -451,6 +452,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (method === 'peer.fetch') {
       try { return reply(await release(home, peer, params)); }
       catch { return deny(); }
+    }
+    if (method === 'peer.vouch') {
+      const input = z.object({ id: z.string().regex(/^[\w-]{43}$/) }).safeParse(params);
+      if (!input.success) return deny();
+      return reply(vouch(home, peer.id, input.data.id));
     }
     if (method === 'peer.memory') {
       try { return reply(await askMemory(local, peer, memoryRequest.parse(params))); }

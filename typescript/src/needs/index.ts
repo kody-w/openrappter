@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { homeDir } from '../lan/peers.js';
-import { ask, cardClass, override, policy, type CardClass, type RelayFacts } from './stand-in.js';
+import { ask, askedNamed, cardClass, override, policy, type CardClass, type RelayFacts } from './stand-in.js';
 
 export class NeedError extends Error {}
 export class NeedClosed extends NeedError {}
@@ -140,7 +140,7 @@ export async function create(title: string, opts: (string | Option)[], {
   if (gateway) card.gateway = true;
   const dir = await needsDir(home);
   const active = relay?.asked || expired(card) ? undefined : policy(home, dir);
-  if (active || relay?.asked) card.standInAsked = true;
+  if ((active && !active.builtin) || relay?.asked) card.standInAsked = true;
   await publish(path, card, true);
   if (!active || !await ask(card, home, dir, active, relay)) await notify(card, home);
   return card;
@@ -177,7 +177,7 @@ async function notify(card: Card, home: string): Promise<void> {
     if (!card.source?.startsWith('relay:') && !expired(card)) {
       try {
         const { queueCard } = await import('../lan/cards.js');
-        queueCard(home, card, existsSync(join(await needsDir(home), `${card.id}.stand-in.asked`)));
+        queueCard(home, card, askedNamed(await needsDir(home), card.id));
       } catch {
         console.warn('Could not queue approval card for LAN relay.');
       }

@@ -261,7 +261,9 @@ export function registerGatewayCommand(program: Command): void {
   for (const action of ['stop', 'restart']) {
     gateway.command(action).option('--force', 'Override a gateway lease or open card').action(async opts => {
       if (!allowGateway(`gateway ${action}`, opts.force)) return;
-      const card = !opts.force && (await listOpen()).find(c => c.gateway);
+      // A card with a deadline has someone waiting in this process. An open-ended one is read from its file after a
+      // restart, so the owner being away never holds an update.
+      const card = !opts.force && (await listOpen()).find(c => c.gateway && c.expires != null);
       if (card) {
         process.exitCode = 75;
         return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);

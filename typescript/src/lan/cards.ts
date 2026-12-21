@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { answer, create, expire, get, NeedClosed, notifyCommand, readAnswer, withdraw, type Card } from '../needs/index.js';
-import { cardClass, permitted } from '../needs/stand-in.js';
+import { answer, create, expire, get, NeedClosed, needsDir, notifyCommand, readAnswer, withdraw, type Card } from '../needs/index.js';
+import { cardClass, declined, permitted } from '../needs/stand-in.js';
 import { config, identity, peers, save, type Peer } from './peers.js';
 
 const ticket = z.string().uuid();
@@ -72,7 +72,8 @@ export async function cardOffers(home: string, peer: Peer, changesOnly = false) 
     if (!item.sent) save(path, JSON.stringify({ ...item, sent: true }));
     const copy = card ? question.parse(card) : null;
     if (copy && card) {
-      copy.standInAsked = item.asked || card.standInAsked;
+      // An owner who turned the stand-in off here is not answered by the relay's stand-in either.
+      copy.standInAsked = item.asked || card.standInAsked || declined(home, await needsDir(home));
       copy.joiner = card.class === 'join' ? (await import('./gate.js')).joinPin(home, card.id) : undefined;
       if (card.gateway && card.id.startsWith('join-')) copy.joinRequest = true;
     }
@@ -94,7 +95,7 @@ export async function acceptResult(home: string, peer: Peer, result: z.infer<typ
       if (standIn) {
         // The paired relay checks its own known list. The origin still checks the gate and original actions.
         const pinned = card.class === 'join' && !!(await import('./gate.js')).joinPin(home, card.id);
-        if (item.asked || card.standInAsked || !permitted(card, choice, pinned)) return false;
+        if (item.asked || card.standInAsked || declined(home, await needsDir(home)) || !permitted(card, choice, pinned)) return false;
       }
       await answer(card.id, choice, standIn ? by : `${by} via ${peer.name}`, home, standIn);
     } else if (card) await withdraw(card.id, home);

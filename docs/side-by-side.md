@@ -54,8 +54,9 @@ in PowerShell). Refusals and overrides go to
 themselves.
 
 `gateway stop`, `gateway restart` and installer updates also refuse with
-exit 75 while a gateway-issued card is open. The message names the card and
-its creation time. `--force` (`-Force` in PowerShell) leaves the card and any
+exit 75 while a gateway-issued card with a deadline is open (a join, a
+task). The message names the card and its creation time. An open-ended
+question never holds an update: its answer is read from the file afterwards. `--force` (`-Force` in PowerShell) leaves the card and any
 pending [join](lan.md#joining) in place.
 
 ## Leave your work beside theirs

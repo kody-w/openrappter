@@ -24,18 +24,43 @@ function privateJson(file: string, config = false) {
     const info = fstatSync(fd);
     if (!info.isFile()) throw new Error('not a file');
     const value = JSON.parse(readFileSync(fd, 'utf8'));
-    if (config && value?.needs?.standIn === undefined) return;
+    // Turning it off never needs private permissions; naming a command does.
+    if (config && (value?.needs?.standIn === undefined || value.needs.standIn === false)) return value?.needs?.standIn;
     if (info.uid !== process.getuid?.() || (info.mode & 0o7777) !== 0o600) throw new Error('unsafe permissions');
     return config ? value.needs.standIn : value;
   } finally { closeSync(fd); }
 }
 
-export function policy(home: string, dir: string) {
-  let file = join(home, 'config.json');
-  if (existsSync(join(dir, 'stand-in.off')) || !existsSync(file)) return;
+export const pack = 'The pack';
+/** Whether a stand-in the owner named has seen this card. The pack's fixed rules don't use up a relay's named one. */
+export const askedNamed = (dir: string, id: string) => {
+  try { return readFileSync(join(dir, `${id}.stand-in.asked`), 'utf8') !== pack; } catch { return false; }
+};
+type Named = z.infer<typeof settings> & { known: z.infer<typeof machines>; builtin?: undefined };
+type BuiltIn = Omit<Named, 'builtin'> & { builtin: true };
+
+// With no stand-in named, a machine that belongs to a pack lets the pack answer by fixed rules. No command runs.
+function builtIn(home: string): BuiltIn | undefined {
   try {
-    const raw = privateJson(file, true);
-    if (raw === undefined) return;
+    if (!peers(home).length) return;
+  } catch { return; }
+  return { name: pack, command: '', isolation: 'sandbox', scope: 'known-reversible', known: [], builtin: true };
+}
+
+/** The owner said no: the off file, `"standIn": false`, or OPENRAPPTER_STAND_IN=off. Not the same as "not set up". */
+export function declined(home: string, dir: string) {
+  if (process.env.OPENRAPPTER_STAND_IN === 'off' || existsSync(join(dir, 'stand-in.off'))) return true;
+  const file = join(home, 'config.json');
+  try { return existsSync(file) && privateJson(file, true) === false; } catch { return false; }
+}
+
+export function policy(home: string, dir: string): Named | BuiltIn | undefined {
+  let file = join(home, 'config.json');
+  if (process.env.OPENRAPPTER_STAND_IN === 'off' || existsSync(join(dir, 'stand-in.off'))) return;
+  try {
+    const raw = existsSync(file) ? privateJson(file, true) : undefined;
+    if (raw === false) return;
+    if (raw === undefined) return builtIn(home);
     const config = settings.parse(raw);
     if (!config.knownMachines) return { ...config, known: [] };
     file = resolve(home, config.knownMachines);
@@ -51,7 +76,11 @@ export async function switchStandIn(action: 'on' | 'off' | 'status') {
   if (action === 'off') writeFileSync(file, '', { mode: 0o600 });
   if (action === 'on') rmSync(file, { force: true });
   const active = policy(homeDir(), dir);
-  return active ? `Stand-in on: ${active.name} (${active.scope})` : 'Stand-in off';
+  if (active) return `Stand-in on: ${active.name} (${active.scope}${active.builtin ? ', built in' : ''})`;
+  if (declined(homeDir(), dir)) return 'Stand-in off';
+  let paired = false;
+  try { paired = peers(homeDir()).length > 0; } catch { /* Unreadable pairings: no pack to answer. */ }
+  return paired ? 'Stand-in off (check needs.standIn in config.json)' : 'Stand-in off (this machine has no pack yet)';
 }
 
 interface Decision {
@@ -62,7 +91,7 @@ interface Decision {
   choice: number | null;
   reason: string;
   hash: string | null;
-  facts: { joiner?: string; known?: boolean; relay?: string };
+  facts: { joiner?: string; known?: boolean; relay?: string; vouchedBy?: string[] };
 }
 const log = (dir: string) => join(dir, 'stand-in.jsonl');
 function record(dir: string, event: Decision) {
@@ -103,7 +132,27 @@ export function permitted(card: Card, choice: number, known: boolean, relay?: Re
 
 type Policy = NonNullable<ReturnType<typeof policy>>;
 
+// What the pack says yes to by itself. Each is the first option of a card this product issues, and each can be undone.
+const approves: Partial<Record<CardClass, string>> = { join: 'Allow', 'absorb-fold': 'Absorb them', collapse: 'Use it' };
+
+/** The built-in pack stand-in: fixed rules, no model and no command. Anything it does not know goes to the owner. */
+export function rules(card: Card, kind: CardClass, facts: Decision['facts']): { choice?: number; reason: string } {
+  const label = approves[kind];
+  if (!label) return { reason: 'The owner decides this kind of card' };
+  if (card.opts[0]?.label !== label) return { reason: 'Unfamiliar card' };
+  if (kind !== 'join') return { choice: 1, reason: 'From a paired member; can be undone' };
+  if (!facts.known) return { reason: 'No pack member knows this machine' };
+  return { choice: 1, reason: `Already paired with ${facts.vouchedBy?.join(', ') || 'this machine'}`.slice(0, 200) };
+}
+
 async function propose(card: Card, config: Policy, event: Decision, dir: string) {
+  if (config.builtin) {
+    const verdict = rules(card, event.class, event.facts);
+    event.hash = 'built-in';
+    if (verdict.choice) event.choice = verdict.choice;
+    event.reason = verdict.reason;
+    return;
+  }
   const { command, runCommand, runIsolated, scratch } = await import('../lan/judge-runner.js');
   const trusted = config.isolation === 'trusted';
   const tool = command(config.command, { requireAbsolute: trusted });
@@ -125,7 +174,7 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string)
 
 // Claim before launch, even if the process dies before returning its verdict.
 export async function ask(card: Card, home: string, dir: string, config: Policy, relay?: RelayFacts) {
-  if (!claim(join(dir, `${card.id}.stand-in.asked`))) return true;
+  if (!claim(join(dir, `${card.id}.stand-in.asked`), config.builtin ? pack : '')) return true;
   const kind = cardClass.parse(card.class);
   const facts: Decision['facts'] = relay ? { relay: relay.relay } : {};
   const event: Decision = { card: card.id, class: kind, by: `${config.name} for owner`,
@@ -134,6 +183,12 @@ export async function ask(card: Card, home: string, dir: string, config: Policy,
     if (kind === 'join') {
       facts.joiner = relay ? relay.joiner : (await import('../lan/gate.js')).joinPin(home, card.id);
       facts.known = config.known.some(m => m.id === facts.joiner);
+      if (config.builtin && facts.joiner) {
+        // A member the owner already admitted elsewhere in the pack. A relay speaks for itself only.
+        const { vouchers } = await import('../lan/vouch.js');
+        facts.vouchedBy = await vouchers(home, facts.joiner, !relay);
+        facts.known = facts.vouchedBy.length > 0;
+      }
     }
     await propose(card, config, event, dir);
   } catch (e) {
@@ -166,14 +221,21 @@ export async function ask(card: Card, home: string, dir: string, config: Policy,
   return !!owner || !current || (current.expires != null && current.expires <= Date.now() / 1000);
 }
 
-export async function digest() {
+const report = 'stand-in-report-';
+const utcDay = (time: Date | string) => new Date(time).toISOString().slice(0, 10);
+
+/** One message for a day's decisions: the notifier's `digest` argument, or without a notifier one notice card that
+ * travels to the phone through the approval relay. At most one attempt per UTC day with entries. */
+export async function digest(day = utcDay(new Date())) {
+  const home = homeDir();
   const dir = await needsDir();
-  const today = new Date().toISOString().slice(0, 10);
-  const file = join(dir, `stand-in-${today}.txt`);
-  const rows = await history(today);
-  if (!rows.length) return 'No stand-in decisions today';
+  const today = day === utcDay(new Date());
+  const file = join(dir, `stand-in-${day}.txt`);
+  const rows = (await history(day)).filter(r => utcDay(r.time) === day && !r.card.startsWith(report));
+  if (!rows.length) return today ? 'No stand-in decisions today' : `No stand-in decisions on ${day}`;
   const command = notifyCommand();
-  if (!command) throw new Error('No needs notifier configured');
+  const { relaySetting } = await import('../lan/cards.js');
+  if (!command && !relaySetting(home).peer) throw new Error('No needs notifier configured');
   const short = (s: string) => s.replace(/\s+/g, ' ').slice(0, 36);
   const lines = await Promise.all(rows.map(async r => {
     const card = await get(r.card);
@@ -181,11 +243,39 @@ export async function digest() {
     return `${r.class} ${r.decision}${r.choice ? ` #${r.choice}` : ''}\n${short(card?.title ?? r.card)}` +
       (label ? `\n${short(label)}` : '');
   }));
-  if (!claim(file, `Stand-in ${today}\n${lines.join('\n')}\n`)) return 'Digest already requested today';
-  await promisify(execFile)(command, ['digest'], { timeout: 5000, env: {
-    ...process.env, OPENRAPPTER_DIGEST: file, OPENRAPPTER_NEEDS_DIR: dir,
-  } });
+  if (!claim(file, `Stand-in ${day}\n${lines.join('\n')}\n`)) return today ? 'Digest already requested today' : `Digest already requested for ${day}`;
+  if (command) {
+    await promisify(execFile)(command, ['digest'], { timeout: 5000, env: {
+      ...process.env, OPENRAPPTER_DIGEST: file, OPENRAPPTER_NEEDS_DIR: dir,
+    } });
+  } else {
+    const done = rows.filter(r => r.decision === 'accepted').length;
+    const { create } = await import('./index.js');
+    await create(`Stand-in answered ${done} card${done === 1 ? '' : 's'} for you on ${day}`, ['Got it'], {
+      id: `${report}${day}`, class: 'other', source: 'stand-in', ttl: 86400, gateway: false,
+      ctx: [...lines.slice(0, 8), ...(lines.length > 8 ? [`and ${lines.length - 8} more`] : []),
+        'Undo one: openrappter needs stand-in undo <card>'].join('\n'),
+    }, home);
+  }
   return 'Stand-in digest sent';
+}
+
+/** The pack's own answers are reported without being asked for: one message per earlier day in the last week that
+ * has none yet. Days where it only passed cards on to the owner need no report. */
+export async function reportEarlier(now = new Date()) {
+  const dir = await needsDir();
+  const today = utcDay(now);
+  const rows = await history(new Date(now.getTime() - 7 * 86_400_000).toISOString());
+  const days = new Set(rows.filter(r => r.by === `${pack} for owner` && r.decision === 'accepted').map(r => utcDay(r.time)));
+  const sent: string[] = [];
+  for (const day of [...days].sort()) {
+    if (day >= today || existsSync(join(dir, `stand-in-${day}.txt`))) continue;
+    try {
+      await digest(day);
+      sent.push(day);
+    } catch { /* No route to the owner yet: the next pass tries again. */ }
+  }
+  return sent;
 }
 
 export async function undo(id: string) {

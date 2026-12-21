@@ -93,6 +93,18 @@ assert_contains "$(cat "$lease_home/leases/journal.jsonl")" '"decision":"refused
 INSTALL_DIR="$lease_home" OPT_FORCE=true update_install --check-leases
 assert_contains "$(cat "$lease_home/leases/journal.jsonl")" '"decision":"forced"' "records explicit override"
 
+card_home="$TEMP_BIN/card-home"
+mkdir -p "$card_home/needs"
+printf '%s\n' '{"v":1,"id":"join-test","gateway":true,"title":"Join?","opts":[{"label":"Allow"}],"created":1700000000}' > "$card_home/needs/join-test.json"
+code=0
+result="$(OPENRAPPTER_INSTALL_SH_NO_RUN=0 OPENRAPPTER_HOME="$card_home" bash "$INSTALL_SCRIPT" --no-prompt 2>&1)" || code=$?
+assert_eq "$code" 75 "gateway card refuses update without a lease"
+assert_eq "$result" "Gateway card join-test open since 2023-11-14T22:13:20.000Z" "one-line open card reason"
+INSTALL_DIR="$card_home" OPT_FORCE=true update_install --check-leases
+assert_file_exists "$card_home/needs/join-test.json" "override preserves the card"
+touch "$card_home/needs/join-test.answer.json"
+INSTALL_DIR="$card_home" update_install --check-leases
+
 # Check the docs copy matches the root copy
 ((TESTS_RUN++)) || true
 if diff -q "$INSTALL_SCRIPT" "$REPO_ROOT/docs/install.sh" &>/dev/null; then

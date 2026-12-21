@@ -32,6 +32,10 @@ export function registerPackCommand(program: Command) {
       line('Workbenches');
       for (const bench of pack.benches ?? []) bench.forEach(line);
       line('Gates');
+      for (const g of pack.gate ?? []) {
+        const minutes = Math.max(0, Math.floor((Date.now() - g.firstSeen) / 60000));
+        line(`${g.name} [${g.fingerprint}]: at the gate for ${Math.floor(minutes / 60)}h ${minutes % 60}m`);
+      }
       if (!peers.length) line('No paired machines');
       for (const p of peers) line(`${p.name}: ${p.wide ?? gateLabel[p.status]}`);
       for (const p of pack.fence ?? []) line(`${p.name}: at the fence (${p.invite})`);

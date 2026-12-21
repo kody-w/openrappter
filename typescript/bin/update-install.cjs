@@ -6,7 +6,8 @@ const dir = resolve(process.argv[2]);
 const url = process.argv[3];
 const flags = process.argv.slice(3);
 const home = resolve(process.env.OPENRAPPTER_HOME || join(require('node:os').homedir(), '.openrappter'));
-const leases = join(dir === join(home, 'source') ? home : dir, 'leases');
+const root = dir === join(home, 'source') ? home : dir;
+const leases = join(root, 'leases');
 const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
 if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
   for (const thing of ['install', 'gateway']) {
@@ -21,6 +22,20 @@ if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
       console.error(`${thing} held by ${l.who} until ${new Date(l.until).toISOString()}${l.why ? `: ${l.why}` : ''}`);
       process.exit(75);
     }
+  }
+}
+const needs = (process.env.OPENRAPPTER_NEEDS_DIR || join(root, 'needs')).replace(/^~(?=\/|$)/, require('node:os').homedir());
+if (!flags.includes('--force') && stat(needs)?.isDirectory()) {
+  for (const file of fs.readdirSync(needs)) {
+    if (!/^[\w.-]{1,80}\.json$/.test(file) || file.endsWith('.answer.json')) continue;
+    if (!stat(join(needs, file))?.isFile()) continue;
+    let card;
+    try { card = JSON.parse(fs.readFileSync(join(needs, file), 'utf8')); }
+    catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
+    if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
+        (card.expires != null && card.expires <= Date.now() / 1000) || stat(join(needs, `${card.id}.answer.json`))) continue;
+    console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
+    process.exit(75);
   }
 }
 if (flags.includes('--check-leases')) process.exit(0);

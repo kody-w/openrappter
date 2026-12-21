@@ -63,6 +63,8 @@ Set `needs.notify` in `~/.openrappter/config.json` (or `OPENRAPPTER_NEEDS_NOTIFY
 once, detached, with the card id as its argument and `OPENRAPPTER_NEEDS_DIR` set, for example to text the card to
 your phone as a numbered question. A broken notifier never affects the card. The person's answer comes back through
 `openrappter needs answer <id> <number> --by <who>`; the notifier only carries the question and the person's own reply.
+Notifier stdout and nonnumeric replies passed to `needs answer` are kept as private
+`<id>.reply.txt` text, not treated as approval. Only a numbered answer selects an option.
 
 `openrappter needs list` shows open cards; `openrappter needs show <id>` prints one as JSON.
 

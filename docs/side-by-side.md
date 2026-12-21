@@ -53,6 +53,11 @@ in PowerShell). Refusals and overrides go to
 `~/.openrappter/leases/journal.jsonl`. Other tools must honor leases
 themselves.
 
+`gateway stop`, `gateway restart` and installer updates also refuse with
+exit 75 while a gateway-issued card is open. The message names the card and
+its creation time. `--force` (`-Force` in PowerShell) leaves the card and any
+pending [join](lan.md#joining) in place.
+
 ## Leave your work beside theirs
 
 ```sh

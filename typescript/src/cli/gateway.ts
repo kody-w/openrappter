@@ -12,6 +12,7 @@ import { addVisit } from '../visits/index.js';
 import { serviceFile } from '../infra/hatch-service.js';
 import { config, homeDir, save } from '../lan/peers.js';
 import { allowGateway } from './lease.js';
+import { listOpen } from '../needs/index.js';
 import { socketPath } from '../lan/server.js';
 import { gatewayRunning } from './lan.js';
 
@@ -258,8 +259,13 @@ export function registerGatewayCommand(program: Command): void {
       console.log(gatewayAutostart(mode));
     });
   for (const action of ['stop', 'restart']) {
-    gateway.command(action).option('--force', 'Override a gateway lease').action(async opts => {
+    gateway.command(action).option('--force', 'Override a gateway lease or open card').action(async opts => {
       if (!allowGateway(`gateway ${action}`, opts.force)) return;
+      const card = !opts.force && (await listOpen()).find(c => c.gateway);
+      if (card) {
+        process.exitCode = 75;
+        return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
+      }
       await stopGateway();
       if (action === 'restart') await startGateway();
       else console.log('Gateway stopped.');

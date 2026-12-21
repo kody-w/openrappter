@@ -20,7 +20,15 @@ checks the saved pin and token instead of asking again.
    fingerprints (first eight ID characters, in two groups of four).
 2. On the intended member's **wants to join the pack** card, compare **both**
    fingerprints exactly, including case. Only then choose **Allow**. Choose
-   **Not now** for anything unexpected. No answer in ten minutes means expired.
+   **Not now** for anything unexpected. The request expires 24 hours after first contact.
+
+Leave `join` running. It polls the pinned member and reconnects after a gateway
+restart. If interrupted, rerun it: the same machine gets the same decision,
+not another request, for that day. `openrappter pack` on the member shows the
+offered call sign, short fingerprint and time at the gate. The private
+`lan/gate.json` binds the card to both full certificate IDs and the offer.
+An answer after expiry or a pin change cannot admit a machine; a lapse notice
+explains why. A fresh request needs a fresh fingerprint comparison.
 
 Both machines need independent [card delivery](needs.md) to compare fingerprints
 without the joiner's terminal. The installer pairs **before** GitHub sign-in.

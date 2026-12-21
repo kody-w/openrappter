@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { answer, get, listOpen, notifyCommand } from '../needs/index.js';
+import { answer, get, listOpen, notifyCommand, recordText } from '../needs/index.js';
 import { relaySetting } from '../lan/cards.js';
 import { hello } from '../lan/client.js';
 import { address, bonjour } from '../lan/discovery.js';
@@ -48,11 +48,14 @@ export function registerNeedsCommand(program: Command): void {
     if (!card) { process.exitCode = 1; return console.error('No such card'); }
     console.log(JSON.stringify(card));
   });
-  needs.command('answer <id> <choice>').description('Answer a card with an option number')
+  needs.command('answer <id> <choice>').description('Choose an option number or record a text reply')
     .option('--by <name>', 'Who answered', 'cli')
     .action(async (id: string, choice: string, opts: { by: string }) => {
+      if (!/^\d+$/.test(choice.trim())) {
+        await recordText(id, choice);
+        return console.log(`Recorded text for ${id}; no option selected.`);
+      }
       const n = Number(choice);
-      if (!Number.isInteger(n)) { process.exitCode = 2; return console.error('Choice must be a number'); }
       const a = await answer(id, n, opts.by);
       console.log(`Answered ${id}: ${a.choice}`);
       if (id.startsWith('collapse-') && n === 3) console.log((await get(id))?.ctx);

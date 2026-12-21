@@ -22,6 +22,7 @@ export interface PackStatus {
   versions?: string[];
   benches?: string[][];
   fence?: { name: string; invite: string }[];
+  gate?: { name: string; fingerprint: string; firstSeen: number }[];
   local: { name: string; os: string; version: string; lan: boolean; autostart: boolean | null; holds: Counts; abilities?: string[] };
   peers: {
     name: string; fingerprint: string; os: string | null; version: string | null;

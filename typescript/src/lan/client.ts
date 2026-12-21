@@ -1,18 +1,23 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:https';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
 import { digest, holdings } from './holdings.js';
 import { advert, recordAdvert } from './carrier-state.js';
-import { notifyCommand } from '../needs/index.js';
+import { create, notifyCommand, withdraw } from '../needs/index.js';
 import { relaySetting } from './cards.js';
 import { directTimeout, lastPull, recentlySeen, type Claim } from './outbox.js';
-import { create, withdraw } from '../needs/index.js';
+import { day, load } from './rest-store.js';
 import { config, fingerprint, identity, learnName, nextCallsign, offer, peerId, peers, redactTokens, remember, save, setCallsign, updatePeer, type Address, type LocalPeer, type Peer } from './peers.js';
 
 export const freshToken = () => randomBytes(32).toString('hex');
-export const joinSeconds = 600;
+export const joinSeconds = day / 1000;
 export const automatic = identity.shape.name.regex(/^RAPPTER-[1-9]\d*$/);
+const waiting = z.object({ status: z.literal('waiting'), card: z.string().regex(/^join-[\w-]{43}$/), expires: z.number() });
+const attempt = z.object({ caller: identity.shape.id, notice: z.string().uuid(), token: offer.shape.token, expires: z.number() });
 
 export function unreachable(error: unknown) {
   const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -25,7 +30,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,
       ...local.tls, rejectUnauthorized: false,
-      signal: AbortSignal.timeout(method === 'peer.task' ? directTimeout : method === 'peer.join' ? joinSeconds * 1000 :
+      signal: AbortSignal.timeout(method === 'peer.task' ? directTimeout :
         method === 'peer.visits' ? 2000 : timeout),
     }, res => {
       if (res.statusCode !== 200) {
@@ -114,11 +119,41 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
   const auto = !callsign || data.callsignAuto === true;
   const minimum = auto ? nextCallsign([...known, member.data]) : undefined;
   const title = `Joining ${member.data.name} (${fingerprint(info.id)}) from ${name} (${fingerprint(id)})`;
-  console.log(`${title}. Compare both fingerprints before allowing on the member (10 minutes).`);
-  const card = await create(title, ['Got it'], { source: 'lan', ttl: joinSeconds });
+  console.log(`${title}. Compare both fingerprints before allowing on the member (24 hours).`);
+  // Keep the directional token across command retries, including a lost final response.
+  const file = join(home, 'lan', `joining-${info.id}.json`);
+  let current = load(file, attempt);
+  if (!current || current.caller !== id || current.expires <= Date.now()) {
+    current = { caller: id, notice: randomUUID(), token: freshToken(), expires: Date.now() + joinSeconds * 1000 };
+    mkdirSync(join(home, 'lan'), { recursive: true, mode: 0o700 });
+    save(file, JSON.stringify(current));
+    await create(title, ['Got it'], { id: current.notice, source: 'lan', expires: current.expires / 1000 }, home);
+  }
+  const { token, notice } = current;
   try {
-    const token = freshToken();
-    const reply = await call(local, pinned, 'peer.join', { name, id, port, token, minimum });
+    let deadline = current.expires;
+    let ticket: string | undefined;
+    let delay = 250;
+    let reply;
+    for (;;) {
+      if (Date.now() >= deadline) throw Object.assign(new Error('Join expired without an answer.'), { code: 'expired' });
+      if (readFileSync(join(home, 'peer-id'), 'utf8').trim() !== id) throw new Error('Joiner identity changed');
+      try {
+        // Older members hold the initial request for ten minutes instead of returning a ticket.
+        reply = await call(local, pinned, 'peer.join', { name, id, port, token, minimum, card: ticket },
+          undefined, ticket ? 5000 : 605_000);
+        const pending = waiting.safeParse(reply.result);
+        if (!pending.success) break;
+        if (ticket && pending.data.card !== ticket) throw new Error('Join card changed');
+        if (!ticket) console.log('Waiting for the owner; this machine will join when he answers.');
+        ticket = pending.data.card;
+        deadline = Math.min(deadline, pending.data.expires * 1000);
+      } catch (error) {
+        if (!unreachable(error)) throw error;
+      }
+      await sleep(Math.max(0, Math.min(delay, deadline - Date.now())));
+      delay = Math.min(delay * 2, 10_000);
+    }
     const status = z.object({ status: z.enum(['declined', 'expired', 'busy', 'conflict']) }).safeParse(reply.result);
     if (status.success) {
       throw Object.assign(new Error({
@@ -132,6 +167,7 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
     if (!result.success || result.data.id !== info.id || result.data.name !== member.data.name ||
         (auto && !result.data.assigned)) throw new Error('Invalid join reply');
     remember(local, { ...result.data, port: target.port }, target.host, token);
+    rmSync(file, { force: true });
     if (auto) local.name = setCallsign(home, undefined, result.data.assigned);
     // Remote-first: a machine that can't text the owner sends its approval cards through the member it joined.
     const relayed = !notifyCommand(home) && !relaySetting(home).name;
@@ -142,13 +178,8 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
     }
     await afterPair(local, result.data.id);
     return `Joined ${result.data.name} as ${local.name}${relayed ? `; approval cards go to the phone through ${result.data.name}` : ''}`;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ABORT_ERR') {
-      throw Object.assign(new Error('Join expired without an answer.'), { code: 'expired' });
-    }
-    throw error;
   } finally {
-    await withdraw(card.id);
+    await withdraw(notice, home);
   }
 }
 

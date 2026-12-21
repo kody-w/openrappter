@@ -1,0 +1,246 @@
+import { statfsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { freemem } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { z } from 'zod';
+import { gatewayHealth } from '../cli/lan.js';
+import { VERSION } from '../version.js';
+import { idleSeconds, loadVisits } from '../visits/index.js';
+import { busy } from './activity.js';
+import { call } from './client.js';
+import { digestHive } from './digest.js';
+import { mentions } from './find.js';
+import { dig, harvest } from './harvest.js';
+import { holdingFacts, holdings, stat } from './holdings.js';
+import { append, changes, exchangeDeltas, history } from './ledger.js';
+import { recentlySeen, retries } from './outbox.js';
+import { config, homeDir, identity, localPeer, peers, type LocalPeer } from './peers.js';
+import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings, store, vitals, type Pulse } from './rest-store.js';
+import { checkShelf, heal, tidy } from './upkeep.js';
+
+export const rhythm = z.enum(['pulse', 'heal', 'sense', 'tidy', 'digest', 'harvest']);
+type Rhythm = z.infer<typeof rhythm>;
+const minute = 60_000;
+const cadence = { pulse: 5 * minute, sense: 60 * minute, digest: day, tidy: 7 * day };
+const state = z.object({
+  last: z.partialRecord(rhythm, z.int()).default({}),
+  waiting: z.partialRecord(rhythm, z.array(z.object({ text: z.string(), since: z.int() }))).default({}),
+  members: pulse.array().default([]), safe: z.boolean().default(true),
+  pending: z.boolean().default(false), id: identity.shape.id.optional(),
+  projects: z.string().array().default([]),
+});
+export const restState = (home: string) => load(join(folder(home), 'state.json'), state) ?? state.parse({});
+type Options = { rhythm?: Rhythm; dryRun?: boolean; gateway?: boolean; stopped?: () => boolean; dig?: boolean };
+
+export function ladder(v: { gateway: boolean; memory: boolean; disk: boolean; active: boolean; safe: boolean;
+  paired: boolean; listed: boolean; digested: boolean }): Pick<Pulse, 'level' | 'reason'> {
+  if (v.active) return { level: 'alive', reason: 'owner active' };
+  if (!v.memory) return { level: 'alive', reason: 'short of memory' };
+  if (!v.gateway) return { level: 'alive', reason: 'gateway down' };
+  if (!v.disk) return { level: 'alive', reason: 'short of disk' };
+  if (!v.safe) return { level: 'alive', reason: 'safekeeping needs attention' };
+  if (!v.paired) return { level: 'safe', reason: 'no live pairing' };
+  if (!v.listed) return { level: 'belonging', reason: 'inventory due' };
+  if (!v.digested) return { level: 'belonging', reason: 'digest due' };
+  return { level: 'competent', reason: 'ready' };
+}
+
+async function probe(local: LocalPeer, cached: Pulse[]) {
+  const known = peers(local.home);
+  return Promise.all(known.map(async peer => {
+    const saved = load(join(folder(local.home), `pulse-${peer.id}.json`), pulse);
+    const prior = [saved, ...cached].filter((p): p is Pulse => !!p && p.id === peer.id && p.time >= Date.parse(peer.paired_at))
+      .sort((a, b) => b.time - a.time)[0];
+    try {
+      const { result } = await call(local, peer, 'peer.hello', { pulse: true }, peer.token_we_use, 2000);
+      const info = z.object({ name: identity.shape.name, pulse: pulse.optional() }).parse(result);
+      if (info.pulse && info.pulse.id !== peer.id) throw new Error('Pulse identity mismatch');
+      return { peer, live: true, inbound: true, last: info.pulse ? { ...info.pulse, name: peer.name } : prior };
+    } catch {
+      return { peer, live: recentlySeen(local.home, peer), inbound: false, last: prior };
+    }
+  }));
+}
+
+export function resources(home: string) {
+  const fs = statfsSync(stat(home) ? home : dirname(home));
+  const memoryGB = freemem() / 1024 ** 3;
+  const diskGB = fs.bavail * fs.bsize / 1024 ** 3;
+  const { minFreeGB, minDiskGB } = settings(home);
+  const idle = idleSeconds();
+  return { memoryGB, diskGB, memory: memoryGB >= minFreeGB, disk: diskGB >= minDiskGB,
+    active: busy() || idle !== null && idle < 60 };
+}
+
+async function pass(home: string, opts: Options) {
+  const now = Date.now();
+  const { lan } = config(home);
+  const dry = !!opts.dryRun;
+  const s = restState(home);
+  const ran: Rhythm[] = [];
+  const due = (r: keyof typeof cadence) => !s.last[r] || now - s.last[r]! >= cadence[r];
+  const wants = (r: Rhythm, needed: boolean) => opts.rhythm ? opts.rhythm === r : needed;
+  function record(r: Rhythm, lines: string[] = []) {
+    ran.push(r);
+    const prior = s.waiting[r] ?? [];
+    s.waiting[r] = [...new Set(lines)].map(text => prior.find(w => w.text === text) ?? { text, since: now });
+    if (r !== 'heal' && r !== 'harvest' && due(r)) s.last[r] = now;
+  }
+  const port = load(join(home, 'gateway-run.json'), z.object({ port: z.int().min(1).max(65535) }))?.port;
+  const health = opts.gateway ? { gateway: true, busy: busy() } : await gatewayHealth(port);
+  const current = resources(home);
+  const local = lan.enabled && stat(join(home, 'lan-tls.json'))?.isFile() && stat(join(home, 'peer-id'))?.isFile()
+    ? await localPeer(home, lan) : undefined;
+  const id = local?.id ?? identity.shape.id.parse(read(join(home, 'peer-id'))?.trim() ?? s.id ?? randomBytes(32).toString('base64url'));
+  if (s.id !== id) {
+    s.id = id;
+    delete s.last.sense;
+    delete s.last.digest;
+  }
+  const facts = holdingFacts(home);
+  const prior = vitals(home);
+  const remote = local ? await probe(local, s.members) : [];
+  const live = remote.filter(m => m.live);
+  s.members = remote.flatMap(m => m.last ? [m.last] : []);
+  const v = { ...current, gateway: !!health?.gateway, active: current.active || !!health?.busy,
+    paired: live.length > 0 && live.length === remote.length, safe: s.safe, listed: !due('sense'),
+    digested: !due('digest') && !s.pending };
+  const self: Pulse = {
+    id, name: lan.name, ...ladder(v), time: due('pulse') ? now : prior?.time ?? now, gateway: v.gateway,
+    pairings: live.map(m => m.peer.name), signIn: facts.copilot, version: VERSION,
+    memoryGB: Math.floor(v.memoryGB), diskGB: Math.floor(v.diskGB),
+    abilities: facts.abilities, specialties: facts.specialties,
+  };
+  function update() {
+    Object.assign(self, ladder(v));
+    if (self.level === 'alive' || self.level === 'safe') self.belowSince = prior?.belowSince ?? now;
+    else delete self.belowSince;
+  }
+  update();
+  const members = [self, ...s.members];
+  const result: { ran: Rhythm[]; members: Pulse[]; changes?: ReturnType<typeof changes>; swept?: string[];
+    digest?: Awaited<ReturnType<typeof digestHive>>; harvest?: Awaited<ReturnType<typeof harvest>>;
+    dig?: Awaited<ReturnType<typeof dig>> } = { ran, members };
+  if (wants('pulse', due('pulse'))) record('pulse');
+  const symptom = !v.gateway || !v.paired || loadVisits(home).some(i => i.link?.pending) ||
+    remote.some(m => retries(home, m.peer).length);
+  if (wants('heal', symptom || !!s.waiting.heal?.length) && !v.active) {
+    const issues = dry ? [] : await heal(home, v.gateway, local);
+    if (!v.paired) issues.push('Check LAN pairing');
+    record('heal', issues);
+  }
+  const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
+  if (wants('tidy', due('tidy') || !v.disk) && ready()) {
+    result.swept = await tidy(home, now, dry);
+    s.safe = v.safe = checkShelf(home);
+    record('tidy', s.safe ? [] : ['Check shelf hashes']);
+  }
+  if (wants('sense', due('sense')) && ready() && v.disk) {
+    const items = holdings(home, 'homeostasis').items.filter(i => i.kind !== 'bench');
+    const past = history(home).filter(d => d.kind !== 'loose');
+    result.changes = changes(id, past, items.map(i => ({ ...i, copies: i.copies ?? 1 })), now);
+    if (!dry) append(home, result.changes);
+    const names = new Set([lan.name, ...live.map(m => m.peer.name)].map(n => n.toLowerCase()));
+    record('sense', mentions(home, items).filter(m => !names.has(m.name.toLowerCase()))
+      .map(m => `${m.name}: known, no route`));
+    v.listed = true;
+    if (result.changes.length) {
+      s.pending = true;
+      v.digested = false;
+    }
+  }
+  update();
+  if (wants('digest', due('digest')) && ready() && v.disk && v.safe && v.paired && local) {
+    const issues: string[] = [];
+    if (!dry) {
+      for (const { peer, inbound } of live) {
+        if (!inbound) continue; // The pull-only peer exchanges both streams on its outbound connection.
+        try { await exchangeDeltas(local, peer); }
+        catch { issues.push(`Check digest route to ${peer.name}`); }
+      }
+      s.pending = !!issues.length;
+      v.digested = !s.pending;
+      update();
+      result.digest = await digestHive(home, members, now);
+      issues.push(...result.digest.proposals, ...result.digest.symptoms);
+    }
+    record('digest', issues);
+  }
+  update();
+  if (wants('harvest', true) && ready() && self.level === 'competent') {
+    let running = true;
+    const check = !opts.gateway && setInterval(async () => {
+      const h = await gatewayHealth(port);
+      if (!h?.gateway || h.busy) running = false;
+    }, 500);
+    const idle = () => {
+      Object.assign(v, resources(home));
+      if (!running || opts.stopped?.()) v.active = true;
+      return enabled(home) && ladder(v).level === 'competent';
+    };
+    let working = false;
+    const started = () => {
+      working = true;
+      self.level = 'thriving';
+      self.reason = 'harvesting';
+      store(home, 'vitals.json', self);
+    };
+    try {
+      if (opts.dig || settings(home).roots.length && (!s.last.harvest || now - s.last.harvest >= day)) {
+        if (!dry) started();
+        result.dig = await dig(home, id, new Set(holdings(home).items.map(i => i.sha256)), dry, idle);
+        s.last.harvest = now;
+      }
+      if (result.dig) s.projects = result.dig.projects.filter(p => !['safe', 'open bench'].includes(p.status))
+        .map(p => `Review ${p.status}: ${basename(p.path)}`);
+      if (!opts.dig) result.harvest = await harvest(home, self, members, idle, dry, started);
+      record('harvest', [...(result.harvest?.waiting ?? []), ...s.projects]);
+    } catch (error) {
+      update();
+      if (error instanceof Error && error.message === 'Dig interrupted') {
+        record('harvest', ['Idle work interrupted; retry when idle']);
+      } else {
+        if (!dry) {
+          record('harvest', ['Check harvest input, command and sandbox']);
+          store(home, 'state.json', state.parse(s));
+          store(home, 'vitals.json', self);
+        }
+        throw error;
+      }
+    } finally {
+      if (check) clearInterval(check);
+      if (!idle()) {
+        update();
+        if (working) store(home, 'vitals.json', self);
+      }
+    }
+  }
+  if (!dry) {
+    if (ran.includes('pulse') || prior && (prior.level !== self.level || prior.reason !== self.reason)) {
+      store(home, 'vitals.json', self);
+    }
+    store(home, 'state.json', state.parse(s));
+  }
+  return result;
+}
+
+export async function tend(opts: Options = {}, home = homeDir()) {
+  if (!enabled(home)) return { disabled: true, ran: [], members: [] };
+  if (opts.rhythm) rhythm.parse(opts.rhythm);
+  if (opts.dryRun) return pass(home, opts);
+  return exclusive(home, () => pass(home, opts));
+}
+
+export function watchHomeostasis(home: string) {
+  let stopped = false;
+  const timer = setInterval(async () => {
+    try {
+      if (!enabled(home) || isTending(home)) return;
+      const { active, memory } = resources(home);
+      if (active || !memory) return;
+      await tend({ gateway: true, stopped: () => stopped }, home);
+    } catch (e) { console.warn('Homeostasis pass failed:', e instanceof Error ? e.message : 'unknown error'); }
+  }, minute);
+  timer.unref();
+  return () => { stopped = true; clearInterval(timer); };
+}

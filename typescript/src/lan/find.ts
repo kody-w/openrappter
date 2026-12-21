@@ -64,6 +64,21 @@ function location(roots: string[], path: string | undefined) {
   return '(outside home)';
 }
 
+export function mentions(home: string, items: ReturnType<typeof holdings>['items']) {
+  const names = new Map<string, z.infer<typeof known>>();
+  function mention(p?: z.infer<typeof known>) {
+    if (!p || !known.safeParse(p).success) return;
+    const key = p.name.toLowerCase();
+    names.set(key, { ...names.get(key), ...p });
+  }
+  for (const i of [...items, ...peers(home).flatMap(p => scanned(home, p)?.remote.items ?? [])]) {
+    mention(i.origin);
+    mention(i.via);
+  }
+  for (const v of loadVisits(home)) if (!v.done) mention({ name: v.machine, visit: v.id });
+  return [...names.values()];
+}
+
 function search(local: LocalPeer, q: Question, parent?: Peer, notify = false): Search {
   const { home } = local;
   const paths = new Map<string, string>();
@@ -74,15 +89,7 @@ function search(local: LocalPeer, q: Question, parent?: Peer, notify = false): S
   const words = q.words.toLowerCase().split(/\s+/);
   const hits: Answer['hits'] = [];
   const abilities = new Set<string>();
-  const names = new Map<string, z.infer<typeof known>>();
-  function mention(p?: z.infer<typeof known>) {
-    if (!p || !known.safeParse(p).success) return;
-    const key = p.name.toLowerCase();
-    names.set(key, { ...names.get(key), ...p });
-  }
   for (const i of items) {
-    mention(i.origin);
-    mention(i.via);
     const r = i.repo;
     const label = `${i.name} ${i.description}`;
     for (const m of label.matchAll(/\b(?:net|carrier|runtime):[\w.-]{1,60}/gi)) abilities.add(m[0]);
@@ -94,14 +101,7 @@ function search(local: LocalPeer, q: Question, parent?: Peer, notify = false): S
       repo: r && { origin: r.origin, branch: r.branch, head: r.head, dirty: r.uncommitted + r.untracked } });
   }
   const paired = peers(home);
-  for (const p of paired) {
-    for (const i of scanned(home, p)?.remote.items ?? []) {
-      mention(i.origin);
-      mention(i.via);
-    }
-  }
-  for (const v of loadVisits(home)) if (!v.done) mention({ name: v.machine, visit: v.id });
-  const self = answer.parse({ route: [pin(local)], hits, known: [...names.values()], abilities: [...abilities],
+  const self = answer.parse({ route: [pin(local)], hits, known: mentions(home, items), abilities: [...abilities],
     peers: paired.map(p => ({ ...pin(p), recent: recentlySeen(home, p) })) });
   const children = q.trail.length < 3 ? paired.filter(p => !q.trail.includes(p.id)).map(link) : [];
   const state = { question: q, self, children, parent: parent && link(parent), notify };

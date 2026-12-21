@@ -2,15 +2,15 @@ import { exec } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { abilities } from './holdings.js';
+import { abilityList } from './abilities.js';
+import { day } from './rest-store.js';
 import { recentlySeen } from './outbox.js';
 import { carrier, config, peers, save, type Peer } from './peers.js';
 import { hash } from './repos.js';
 
 export type Carrier = z.infer<typeof carrier>;
-export const day = 86_400_000;
 const limits = z.enum(['daily budget exhausted', 'minute rate limit']);
-export const advert = z.object({ abilities, lending: z.boolean(), limit: limits.optional() });
+export const advert = z.object({ abilities: abilityList, lending: z.boolean(), limit: limits.optional() });
 const state = z.object({
   sent: z.int().default(0), received: z.int().default(0), times: z.number().array().default([]),
   attempts: z.record(z.string(), z.number()).default({}), last: z.string().optional(),

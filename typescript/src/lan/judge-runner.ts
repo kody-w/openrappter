@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import { hash } from './repos.js';
 
-export async function scratch<T>(work: (dir: string) => Promise<T>) {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'absorb-'));
+export async function scratch<T>(work: (dir: string) => Promise<T>, root = tmpdir()) {
+  const dir = mkdtempSync(join(realpathSync(root), 'absorb-'));
   try { return await work(dir); }
   finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 // No shell expansion. Snapshot file arguments so the bytes hashed are the bytes run.
-export function command(text: string) {
+export function command(text: string, snapshotFiles = true) {
   const words = text.match(/"[^"]*"|'[^']*'|[^\s'"]+/g)?.map(w => /^['"]/.test(w) ? w.slice(1, -1) : w);
   if (!words?.[0] || /['"]/.test(text.replace(/"[^"]*"|'[^']*'/g, ''))) throw new Error('Invalid judge command');
   const [name, ...args] = words;
@@ -19,7 +19,7 @@ export function command(text: string) {
     process.env.PATH?.split(delimiter).map(p => join(p, name)).find(p => statSync(p, { throwIfNoEntry: false })?.isFile());
   if (!path) throw new Error(`Unable to judge: command not found: ${name}`);
   const exe = realpathSync(path);
-  const files = args.map(a => a && !a.startsWith('-') && basename(a).length <= 255 &&
+  const files = args.map(a => snapshotFiles && a && !a.startsWith('-') && basename(a).length <= 255 &&
     statSync(a, { throwIfNoEntry: false })?.isFile() ? readFileSync(a) : undefined);
   const digest = hash(JSON.stringify([text, hash(readFileSync(exe)), ...files.map(f => f && hash(f))]));
   return {
@@ -37,12 +37,14 @@ export function command(text: string) {
   };
 }
 
-export function runIsolated(dir: string, argv: string[], copies: number, input = '', timeout = 5000) {
+export function runIsolated(dir: string, argv: string[], copies: number, input = '', timeout = 5000,
+  idle?: () => boolean, readOnly: string[] = []) {
   const env = {
     HOME: dir, TMPDIR: dir, OPENRAPPTER_HOME: dir, ABSORB_COPIES: String(copies),
     PATH: '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin', LANG: 'en_US.UTF-8',
   };
-  const [tool, ...args] = sandbox.launch(dir, argv);
+  const isolated = sandbox.launch(dir, argv, readOnly);
+  const [tool, ...args] = idle ? ['/usr/bin/nice', '-n', '15', ...isolated] : isolated;
   return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
     const child = spawn(tool, args, { cwd: dir, env, detached: true });
     let stdout = '', stderr = '', failure = '';
@@ -54,7 +56,12 @@ export function runIsolated(dir: string, argv: string[], copies: number, input =
       }
     }
     const timer = setTimeout(() => stop('timeout'), timeout);
-    child.once('error', e => { clearTimeout(timer); reject(new Error(`Unable to judge: ${e.message}`)); });
+    const watch = idle && setInterval(() => {
+      try { if (!idle()) stop('no longer idle'); }
+      catch { stop('idle check failed'); }
+    }, 500);
+    function clear() { clearTimeout(timer); clearInterval(watch); }
+    child.once('error', e => { clear(); reject(new Error(`Unable to judge: ${e.message}`)); });
     child.stdin.on('error', (e: NodeJS.ErrnoException) => { if (e.code !== 'EPIPE') stop(e.message); });
     child.stdin.end(input);
     child.stdout.setEncoding('utf8').on('data', s => {
@@ -64,7 +71,7 @@ export function runIsolated(dir: string, argv: string[], copies: number, input =
     });
     child.stderr.setEncoding('utf8').on('data', s => { stderr = (stderr + s).slice(-500); });
     child.once('close', code => {
-      clearTimeout(timer);
+      clear();
       if (failure || code === null || /^(sandbox-exec|bwrap):/m.test(stderr)) {
         reject(new Error(`Unable to judge: ${failure || stderr || 'interrupted'}`));
       } else resolve({ code, stdout });
@@ -75,12 +82,13 @@ export function runIsolated(dir: string, argv: string[], copies: number, input =
 // The macOS profile was run by hand on macOS 27 with Homebrew node: without the root, dyld cache and
 // map-executable lines every program aborts on start. It still denies the home folder, writes outside
 // the scratch dir and all network.
-function launch(dir: string, argv: string[]) {
+function launch(dir: string, argv: string[], readOnly: string[] = []) {
   if (process.platform === 'darwin') {
     const profile = `(version 1)(deny default)
       (allow process-exec process-fork sysctl-read file-map-executable)
       (allow file-read-metadata)
-      (allow file-read* (literal "/") (subpath "/System") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin")
+      (allow file-read* ${readOnly.map(p => `(subpath ${JSON.stringify(p)})`).join(' ')}
+        (literal "/") (subpath "/System") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin")
         (subpath "/private/var/db/dyld") (subpath "/private/etc/ssl")
         (subpath "/Library/Developer") (subpath "/Applications/Xcode.app")
         (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt") (subpath "/opt/homebrew/lib")
@@ -92,7 +100,7 @@ function launch(dir: string, argv: string[]) {
     return ['/usr/bin/sandbox-exec', '-p', profile, ...argv];
   } else if (process.platform === 'linux') {
     return ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--dev', '/dev', '--proc', '/proc',
-      ...['/usr', '/bin', '/lib', '/lib64', argv[0]].filter(p => existsSync(p)).flatMap(p => ['--ro-bind', p, p]),
+      ...['/usr', '/bin', '/lib', '/lib64', argv[0], ...readOnly].filter(p => existsSync(p)).flatMap(p => ['--ro-bind', p, p]),
       '--bind', dir, dir, '--chdir', dir, '--', ...argv];
   }
   throw new Error('Unable to judge: no supported OS sandbox');

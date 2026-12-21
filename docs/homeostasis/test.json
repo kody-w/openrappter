@@ -1,0 +1,8 @@
+{
+  "name": "test-sweep",
+  "class": "local",
+  "needs": ["node"],
+  "input": "/projects/demo",
+  "command": "node --test /projects/demo/test/smoke.test.js",
+  "minutes": 10
+}

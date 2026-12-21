@@ -12,6 +12,7 @@
  */
 
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
+import { duringTask } from '../lan/activity.js';
 import {
   compactMessagesToBudget,
   DEFAULT_ASSISTANT_REQUEST_BYTES,
@@ -129,6 +130,12 @@ export class Assistant {
     memoryContext?: string,
     conversationKey?: string,
   ): Promise<AssistantResponse> {
+    return duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey));
+  }
+
+  private async respond(
+    message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string,
+  ): Promise<AssistantResponse> {
     this.agentLogs = [];
 
     // Build tools from agent metadata
@@ -243,6 +250,12 @@ export class Assistant {
     message: string,
     onDelta: (text: string) => void,
     conversationKey?: string,
+  ): Promise<AssistantResponse> {
+    return duringTask(() => this.streamResponse(message, onDelta, conversationKey));
+  }
+
+  private async streamResponse(
+    message: string, onDelta: (text: string) => void, conversationKey?: string,
   ): Promise<AssistantResponse> {
     // Fall back to non-streaming if provider doesn't support chatStream
     if (!this.hasStreamSupport()) {

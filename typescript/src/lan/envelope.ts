@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { identity, type LocalPeer, type Peer } from './peers.js';
+import { day } from './rest-store.js';
 
 const prefix = '🦖pack1 ';
 export const maxLine = 4096;
@@ -30,7 +31,7 @@ export function inspectEnvelope(line: string) {
   const aad = bytes.subarray(0, offset);
   try {
     const [from, to, counter, expires] = header.parse(JSON.parse(aad.toString()));
-    if (expires <= Date.now() || expires > Date.now() + 86_400_000) return;
+    if (expires <= Date.now() || expires > Date.now() + day) return;
     return { from, to, counter, expires, aad, nonce: bytes.subarray(offset, offset + 12),
       body: bytes.subarray(offset + 12, -16), tag: bytes.subarray(-16) };
   } catch { return; }

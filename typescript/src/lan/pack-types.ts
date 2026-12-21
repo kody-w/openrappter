@@ -14,6 +14,11 @@ export function holds(c?: Counts) {
 }
 
 export interface PackStatus {
+  resting?: {
+    members: { name: string; time?: number; level?: string; reason?: string }[];
+    changes: number; waiting: { text: string; since: number }[];
+    harvest: { name: string; finished: number; code: number }[];
+  };
   versions?: string[];
   benches?: string[][];
   fence?: { name: string; invite: string }[];

@@ -66,6 +66,16 @@ function unitContents(platform: NodeJS.Platform) {
     serviceEnv(platform), join(homeDir(), 'gateway.log'));
 }
 
+export function ownsGatewayService(home: string) {
+  if (home !== homeDir()) return false;
+  if (process.platform === 'win32') {
+    const file = startupFile();
+    return !!file && existsSync(file) && readFileSync(file, 'utf16le').includes(`vars("OPENRAPPTER_HOME") = "${home}"`);
+  }
+  const file = unixFile(process.platform);
+  return existsSync(file) && readFileSync(file, 'utf8') === unitContents(process.platform);
+}
+
 export function gatewayAutostart(mode: string, platform = process.platform, exec = run): string {
   if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use gateway autostart on|off|status');
   if (platform !== 'win32') {
@@ -181,7 +191,7 @@ async function stopGateway() {
   } finally { rmSync(request, { force: true }); }
 }
 
-async function startGateway() {
+export async function startGateway(quiet = false) {
   if (!await gatewayRunning()) {
     const detached = async () => {
       const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore' });
@@ -205,7 +215,10 @@ async function startGateway() {
   }
   const deadline = Date.now() + 30_000;
   do {
-    if (await gatewayRunning() && await lanReady()) return console.log('Gateway ready.');
+    if (await gatewayRunning() && await lanReady()) {
+      if (!quiet) console.log('Gateway ready.');
+      return;
+    }
     await sleep(250);
   } while (Date.now() < deadline);
   throw new Error('Gateway not ready. Check gateway and LAN ports, then retry gateway start.');
@@ -252,5 +265,5 @@ export function registerGatewayCommand(program: Command): void {
       else console.log('Gateway stopped.');
     });
   }
-  gateway.command('start').description('Start the configured sign-in service and wait for readiness').action(startGateway);
+  gateway.command('start').description('Start the configured sign-in service and wait for readiness').action(() => startGateway());
 }

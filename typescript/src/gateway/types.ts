@@ -220,6 +220,7 @@ export interface HealthResponse {
   timestamp: string;
   checks: {
     gateway: boolean;
+    busy?: boolean;
     storage?: boolean;
     channels?: boolean;
     agents?: boolean;

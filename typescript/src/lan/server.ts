@@ -16,7 +16,10 @@ import { VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
 import { automatic, call, freshToken, helloDetails, joinSeconds, unreachable } from './client.js';
-import { activeVersion, digest, holdings, inventory, localAbilities, memoryRequest, reference, release } from './holdings.js';
+import { activeVersion, digest, holdings, inventory, memoryRequest, reference, release } from './holdings.js';
+import { deltaRequest, replyDeltas } from './ledger.js';
+import { enabled, vitals } from './rest-store.js';
+import { duringTask } from './activity.js';
 import { advert, loanOffer, recordAdvert } from './carrier-state.js';
 import { carrierService, carryBatch, carryOffers } from './carriers.js';
 import { brainAgents, inspectFile, python } from './holding-files.js';
@@ -25,7 +28,7 @@ import { askMemory, delivery, exchange, fold, memoryDecision, memoryReply, recei
 import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
-import { batch, complete, directClaim, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
+import { batch, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
 import { create, wait, withdraw } from '../needs/index.js';
 import { config, fingerprint, learnName, localPeer, nextCallsign, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
@@ -131,7 +134,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         if (!paired(peer) || (item && 'expires' in item && Date.now() >= item.expires)) {
           throw new Error('LAN task no longer valid');
         }
-        return task.startsWith('brainstem-agent:') ? brainTask(home, peer, task) : run(task);
+        return duringTask(() => task.startsWith('brainstem-agent:') ? brainTask(home, peer, task) : run(task));
       }, peer.id);
       return redactTokens(answer, known);
     };
@@ -200,7 +203,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (JSON.stringify(params).length > 65_000) {
         params.answer = JSON.stringify({ status: 'error', message: 'Result too large for LAN delivery.' });
       }
-      await call(local, peer, 'peer.result', params, peer.token_we_use);
+      try { await call(local, peer, 'peer.result', params, peer.token_we_use); }
+      catch (error) {
+        failedReply(home, peer, item.id, params.answer);
+        throw error;
+      }
     })]);
   }
 
@@ -401,6 +408,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       return result ? reply(result) : deny();
     }
     if (method === 'peer.holdings') {
+      if (params && typeof params === 'object' && 'since' in params) {
+        const request = deltaRequest.safeParse(params);
+        if (!request.success || !enabled(home)) return deny();
+        return reply(replyDeltas(local, peer, request.data));
+      }
       const input = z.object({ offer: inventory.optional() }).safeParse(params);
       if (!input.success) return deny();
       if (input.data.offer) await scan(home, peer, input.data.offer);
@@ -431,11 +443,17 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (!input.success) return deny();
       if (input.data.name) peer.name = learnName(home, peer, input.data.name);
     }
-    if (method === 'peer.hello') return reply({
-      name, os: process.platform, version: VERSION, capabilities: ['peer.task'],
-      advert: loanOffer(home, peer, localAbilities(home)),
-      digest: holdings(home, peer.id).digest, knownDigest: scanned(home, peer)?.remote.digest,
+    if (method === 'peer.hello' && z.object({ pulse: z.literal(true) }).safeParse(params).success) return reply({
+      name, version: VERSION, pulse: enabled(home) ? vitals(home) : undefined,
     });
+    if (method === 'peer.hello') {
+      const own = holdings(home, peer.id);
+      return reply({
+        name, os: process.platform, version: VERSION, capabilities: ['peer.task'],
+        advert: loanOffer(home, peer, own.abilities),
+        digest: own.digest, knownDigest: scanned(home, peer)?.remote.digest,
+      });
+    }
     if (method === 'peer.visits') {
       const input = visitRequest.safeParse(params);
       const result = input.success && receiveVisit(local, peer, input.data);

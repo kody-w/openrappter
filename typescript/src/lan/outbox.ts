@@ -16,7 +16,7 @@ export const directClaim = ticket.pick({ id: true }).extend({ ttl: ttlSeconds })
 export const queued = ticket.extend(job.shape);
 export const batch = queued.array().max(batchSize);
 export const result = z.object({ id: ticket.shape.id, answer: z.string() });
-const receipt = ticket.extend({ answer: z.string().optional() });
+const receipt = ticket.extend({ answer: z.string().optional(), retry: z.string().optional() });
 export type Ticket = z.infer<typeof ticket>;
 export type Claim = z.infer<typeof directClaim>;
 
@@ -186,4 +186,20 @@ export function prune(home: string) {
       }
     }
   }
+}
+
+// Only retry the already-computed reply, never claim or execute the task again.
+export function failedReply(home: string, peer: Peer, id: string, answer?: string) {
+  const path = join(home, 'lan', 'received', peer.id, ticket.shape.id.parse(id));
+  const data = read(path);
+  if (data) save(path, JSON.stringify({ ...receipt.parse(data), retry: answer }));
+}
+
+export function retries(home: string, peer: Peer) {
+  const dir = join(home, 'lan', 'received', peer.id);
+  return files(dir).filter(f => ticket.shape.id.safeParse(f).success).flatMap(f => {
+    const item = receipt.parse(read(join(dir, f)));
+    return item.retry !== undefined && item.created >= Date.parse(peer.paired_at) && item.expires > Date.now()
+      ? [{ id: item.id, answer: item.retry }] : [];
+  });
 }

@@ -5,6 +5,7 @@
  */
 
 import { watchPresence } from '../visits/presence.js';
+import { busy, duringTask } from '../lan/activity.js';
 import { WebSocketServer, WebSocket } from 'ws';
 import { randomUUID } from 'crypto';
 import { safeCompare } from '../security/safe-compare.js';
@@ -98,6 +99,7 @@ export class GatewayServer {
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private stopNeedsWatcher?: () => void;
   private stopPresence?: () => void;
+  private stopTending?: () => void;
   private stopLan?: Awaited<ReturnType<typeof import('../lan/server.js').watchLan>>;
 
   // Rappter multi-soul manager
@@ -223,7 +225,7 @@ export class GatewayServer {
   setAgentHandler(
     handler: (request: AgentRequest, stream?: StreamCallback) => Promise<AgentResponse>
   ): void {
-    this.agentHandler = handler;
+    this.agentHandler = (...args) => duringTask(() => handler(...args));
   }
 
   /**
@@ -311,7 +313,11 @@ export class GatewayServer {
       this.stopLan?.cardsChanged(added);
     });
     // Remote-first: when someone sits down here, show what was queued for hands at this machine.
-    if (!process.env.VITEST) this.stopPresence = watchPresence();
+    if (!process.env.VITEST) {
+      this.stopPresence = watchPresence();
+      const { watchHomeostasis } = await import('../lan/homeostasis.js');
+      this.stopTending = watchHomeostasis(this.dataDir);
+    }
     try {
       const { watchLan } = await import('../lan/server.js');
       this.stopLan = await watchLan(this.dataDir);
@@ -322,6 +328,7 @@ export class GatewayServer {
   }
 
   async stop(): Promise<void> {
+    this.stopTending?.();
     await this.stopLan?.();
     this.stopLan = undefined;
     this.stopNeedsWatcher?.();
@@ -583,6 +590,7 @@ export class GatewayServer {
       timestamp: new Date().toISOString(),
       checks: {
         gateway: !!this.wss,
+        busy: busy(),
         storage: true,
         channels: !!this.channelRegistry,
         agents: !!this.agentHandler,

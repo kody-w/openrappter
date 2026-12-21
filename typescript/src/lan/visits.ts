@@ -13,7 +13,8 @@ const change = z.union([
 const ack = z.strictObject({ op: z.literal('ack'), ticket, kind: z.enum(['add', 'done', 'result']) });
 export const visitRequest = z.union([change, ack, z.strictObject({ op: z.literal('list') })]);
 export const visitBatch = change.array().max(8);
-const displayed = z.object({ id: z.string().regex(/^[a-f0-9]{8}$/), ...fields, from: identity.shape.name.optional() });
+const displayed = z.object({ id: z.string().regex(/^[a-f0-9]{8}$/), ...fields, from: identity.shape.name.optional(),
+  added: z.int().nonnegative().optional() });
 type Change = z.infer<typeof change>;
 
 function pending(v: Visit, peer: Peer): Change[] {
@@ -32,7 +33,7 @@ export function receiveVisit(local: LocalPeer, peer: Peer, input: z.infer<typeof
   const visits = loadVisits(local.home);
   if (input.op === 'list') {
     return visits.filter(v => !v.done && atMachine(v, local.name))
-      .map(({ id, what, why, from }) => ({ id, what, why, from }));
+      .map(({ id, what, why, from, added }) => ({ id, what, why, from, added }));
   }
   const incoming = input.op === 'ack' ? input.kind === 'result' : input.op !== 'result';
   const v = visits.find(v => linked(v, peer) && v.link?.ticket === input.ticket && !!v.from === incoming);
@@ -81,9 +82,8 @@ export async function syncVisits(local: LocalPeer, peer: Peer, pulled: Change[],
   }
 }
 
-export async function deliverVisit(v: Visit) {
+export async function deliverVisit(v: Visit, home = homeDir()) {
   if (!v.link?.pending) return;
-  const home = homeDir();
   const peer = peers(home).find(p => linked(v, p));
   if (!peer) return;
   try {
@@ -108,7 +108,7 @@ export async function packVisits(known = peers(homeDir())) {
     }
   }));
   const offline: string[] = [];
-  const rows: Omit<Visit, 'added'>[] = open.filter(v =>
+  const rows: (Omit<Visit, 'added'> & { added?: number })[] = open.filter(v =>
     v.from || v.link?.pending === 'add' || !replies.some(r => r.visits && linked(v, r.peer)));
   for (const { peer, visits } of replies) {
     if (!visits) offline.push(peer.name);

@@ -137,8 +137,21 @@ export class OpenRappterPack extends LitElement {
     `;
   }
 
-  private panels({ local, peers, versions = [], benches = [], visits, unavailable, openCards, hatchery }: PackStatus) {
+  private panels({ local, peers, versions = [], benches = [], visits, unavailable, openCards, hatchery, resting }: PackStatus) {
     return html`
+      ${resting ? html`<section>
+        <h3>Resting</h3>
+        ${resting.members.map(m => html`<article>${m.name}: ${m.time
+          ? html`${m.level}, ${m.reason}<small>Last pulse: ${new Date(m.time).toLocaleString()}</small>` : 'no pulse yet'}</article>`)}
+        <small>${resting.changes} changes today</small>
+        <details><summary>Waiting (${resting.waiting.length})</summary>
+          ${resting.waiting.map(w => html`<article>${w.text}</article>`)}
+        </details>
+        <details><summary>Harvest (${resting.harvest.length})</summary>
+          ${resting.harvest.map(j => html`<article>${j.name}: ${j.code ? 'failed' : 'draft ready'}
+            <small>${new Date(j.finished).toLocaleString()}</small></article>`)}
+        </details>
+      </section>` : ''}
       <section>
         <h3>Paddocks</h3>
         <article>

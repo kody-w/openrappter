@@ -27,7 +27,7 @@ import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, listVisits, thisMachine } from '../visits/index.js';
 import { watchPresence } from '../visits/presence.js';
-import { call, freshToken, joinPack, pair, task } from './client.js';
+import { call, freshToken, helloDetails, joinPack, pair, task } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
@@ -38,8 +38,14 @@ import { activeVersion, fetchHolding, hash, holdings, key, localAbilities, useVe
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
 import { holds } from './pack-types.js';
+import { append, changes, exchangeDeltas, history, merge } from './ledger.js';
+import { tend } from './homeostasis.js';
+import * as presence from '../visits/index.js';
+import { DreamAgent } from '../agents/DreamAgent.js';
 import { acceptChannel, channels, watchChannels } from './channels.js';
-import { carrierState, day, reserve, statePath, wideRoute } from './carrier-state.js';
+import { carrierState, reserve, statePath, wideRoute } from './carrier-state.js';
+import { day, vitals } from './rest-store.js';
+import { bestMember } from './abilities.js';
 import { inspectEnvelope, seal, unseal } from './envelope.js';
 import { queueWide } from './carriers.js';
 import { visitOffers } from './visits.js';
@@ -1203,15 +1209,31 @@ describe('LAN peers', () => {
     } finally { await c.stop(); }
   }, 15_000);
 
-  it('derives capabilities and per-subnet names without exposing handles, commands or addresses', () => {
+  it('derives capabilities and per-subnet names without exposing handles, commands or addresses', async () => {
     configureRoad(b, 0, { notify: 'secret-notifier' });
+    const { home } = b.local;
+    put(home, 'config.json', JSON.stringify({ ...config(home).data,
+      homeostasis: { abilities: ['render', 'carrier:fake'], specialties: ['studio'] } }));
     mkdirSync(join(b.local.home, '.brainstem/src/rapp_brainstem/agents'), { recursive: true });
     const n = { family: 'IPv4' as const, internal: false, netmask: '255.255.255.0', mac: '', cidr: null };
     const interfaces = { nic: [{ ...n, address: '192.168.1.3' }, { ...n, address: '192.168.1.4' }] };
     const values = localAbilities(b.local.home, interfaces);
-    expect(values).toEqual(['carrier:imessage', expect.stringMatching(/^net:[a-f0-9]{12}$/), 'notify',
-      `os:${process.platform}`, 'runtime:node', 'runtime:python']);
-    expect(holdings(b.local.home).abilities).toContain('carrier:imessage');
+    const tools = ['ffmpeg', 'blender', 'git', 'nvidia-smi', 'gpu'];
+    expect(values.filter(v => !tools.includes(v) && !v.startsWith('net:'))).toEqual([
+      process.platform, process.arch, 'node', 'render', 'studio', 'carrier:imessage', 'notify',
+      `os:${process.platform}`, 'runtime:node', 'runtime:python',
+    ].sort());
+    expect(values.filter(v => v.startsWith('net:'))).toEqual([expect.stringMatching(/^net:[a-f0-9]{12}$/)]);
+    const own = holdings(home);
+    expect(own.abilities).toContain('carrier:imessage');
+    expect(own.facts.abilities).toEqual(own.abilities);
+    await tend({ gateway: true, rhythm: 'pulse' }, home);
+    const pulse = vitals(home)!;
+    expect(pulse.abilities).toEqual(own.abilities);
+    expect(bestMember([pulse], ['carrier:imessage', 'render', 'studio'])).toBe(pulse);
+    connect(a, b);
+    const hello = await helloDetails(a.local, peers(a.local.home)[0]);
+    expect(hello.advert?.abilities).toEqual(pulse.abilities);
   });
 
   it('hands off over pull when only the lender can initiate LAN connections', async () => {
@@ -1388,6 +1410,49 @@ describe('LAN peers', () => {
       expect(late.hits).toEqual([expect.stringContaining('skill:rain on B')]);
     }, { timeout: 5000 });
     expect((await listOpen()).some(card => card.source === 'pack')).toBe(false);
+  });
+
+  it('exchanges paged changes on one paired route, replays cleanly and rejects a forged author', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const rows = Array.from({ length: 260 }, (_, n) =>
+      ({ kind: 'agent' as const, name: `a${n}.js`, copies: 1, sha256: hash(String(n)) }));
+    append(a.local.home, changes(a.local.id, [], rows, Date.now()));
+    append(b.local.home, changes(b.local.id, [], rows.slice(1), Date.now()));
+    await exchangeDeltas(a.local, peer);
+    await exchangeDeltas(a.local, peer);
+    expect(history(a.local.home)).toHaveLength(519);
+    expect(merge(history(a.local.home))).toEqual(merge(history(b.local.home)));
+    const [first] = history(a.local.home);
+    await expect(call(a.local, peer, 'peer.holdings', {
+      since: 0, stream: { since: 0, deltas: [{ ...first, member: peer.id }], more: false },
+    }, peer.token_we_use)).rejects.toThrow();
+    expect(history(b.local.home)).toHaveLength(519);
+  });
+
+  it('runs sense and digest on paired machines without asking, folding or changing a selection', async () => {
+    vi.spyOn(presence, 'idleSeconds').mockReturnValue(300);
+    await pair(a.local, target(), await show());
+    const dream = vi.spyOn(DreamAgent.prototype, 'perform');
+    for (const { local } of [a, b]) {
+      put(local.home, 'config.json', JSON.stringify({
+        lan: { enabled: true, name: local.name, port: local.port }, homeostasis: { minFreeGB: 0.001 },
+      }));
+      put(local.home, `agents/${local.name}.js`, local.name);
+    }
+    const before = (await listOpen()).map(c => c.id);
+    for (const { local } of [a, b]) {
+      await tend({ gateway: true, rhythm: 'pulse' }, local.home);
+      await tend({ gateway: true, rhythm: 'sense' }, local.home);
+    }
+    const result = await tend({ gateway: true, rhythm: 'digest' }, a.local.home);
+    expect(result.ran).toEqual(['digest']);
+    expect(result.members.map(m => m.name)).toEqual(['A', 'B']);
+    expect(merge(history(a.local.home))).toEqual(merge(history(b.local.home)));
+    expect(dream.mock.calls).toEqual([[{ action: 'audit', dry_run: true }]]);
+    expect((await listOpen()).map(c => c.id)).toEqual(before);
+    expect(readdirSync(join(a.local.home, 'agents'))).toEqual(['A.js']);
+    expect(config(a.local.home).data.absorb).toBeUndefined();
   });
 
   it('shows both paddocks and visits without forwarding pairing or approval data', async () => {

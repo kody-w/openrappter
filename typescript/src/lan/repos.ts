@@ -131,11 +131,23 @@ export function ownerLookup() {
   return lookup;
 }
 
+const ownerCard = (home: string, owner: string) => `owner-${hash(JSON.stringify([home, owner]))}`;
+const reposCard = (home: string, found: unknown) => `repos-${hash(JSON.stringify([home, found]))}`;
+
+/**
+ * An owner or repositories question lives only in files: its id is derived from what it asks, its answer is read back
+ * by that id on the next pass (below), and a relayed copy keeps its ticket on disk. Stopping the gateway loses nothing,
+ * so these cards, which never expire, must not hold a restart or an update until the owner answers. Every other
+ * gateway card, a join above all, still does.
+ */
+export const resumable = (card: { id: string; source?: string }) =>
+  card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id);
+
 export async function decideOwners(home: string, names: Set<string>) {
   for (const owner of names) {
     const p = permissions(home);
     if ([...p.owners, ...p.inPlace, ...p.never].includes(owner)) continue;
-    const id = `owner-${hash(JSON.stringify([home, owner]))}`;
+    const id = ownerCard(home, owner);
     const answer = await readAnswer(id, home);
     if (answer) {
       const { data, path } = config(home);
@@ -163,7 +175,7 @@ export async function discoverRepos(home: string, ask = true) {
     const origin = originOf(dir);
     return [{ dir, identity: `${e.name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ')} (${origin})` }];
   });
-  const id = `repos-${hash(JSON.stringify([home, found]))}`;
+  const id = reposCard(home, found);
   const answer = await readAnswer(id, home);
   if (ask && found.length && !answer && !await get(id, home)) {
     await create('Add these repositories to Absorb?', ['Add them', 'Not now'],

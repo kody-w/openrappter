@@ -1826,6 +1826,7 @@ LAUNCHER
             printf 'export OPENRAPPTER_HOME=%q OPENRAPPTER_PORT=%q OPENRAPPTER_PACK=1\n' "$launcher_home" "$PACK_PORT"
             echo 'readonly OPENRAPPTER_HOME OPENRAPPTER_PORT OPENRAPPTER_PACK'
         else
+            # shellcheck disable=SC2016  # written literally into the launcher; it expands when the launcher runs
             printf 'default_home=%q\nexport OPENRAPPTER_HOME="${OPENRAPPTER_HOME:-$default_home}"\n' "$launcher_home"
         fi
         printf 'MIN_NODE=%s\n' "$MIN_NODE"
@@ -2435,7 +2436,8 @@ install_via_git() {
         # Rebuild stale or incompatible environments without modifying the
         # externally managed system/Homebrew interpreter (PEP 668).
         if [[ -x "$venv_python" ]] && ! python_cmd_meets_min "$venv_python"; then
-            local previous="${venv_dir}.kept-$(date +%s)"
+            local previous
+            previous="${venv_dir}.kept-$(date +%s)"
             mv "$venv_dir" "$previous"
             ui_info "Kept previous Python environment at $previous"
         fi

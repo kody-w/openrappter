@@ -5,18 +5,20 @@ import { z } from 'zod';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { SkillsRegistry } from '../skills/registry.js';
 import { arrived, clearVersions, hash, item, key, stat, verify, type Item } from './holdings.js';
-import { dropRefs, importBundle, refExists, refRecord, repos, sameRepo } from './repos.js';
+import { dropRefs, importBundle, refExists, refRecord, sameRepo } from './repos.js';
 import { save, type Peer } from './peers.js';
+import { brainAgents, installedPath } from './holding-files.js';
 
 const lock = 'skills/openrappter-skills.lock';
 export const hotAgents = new Map<string, BasicAgent>();
 const checkpoints = (home: string) => join(home, 'absorb', 'checkpoints');
-const path = z.string().regex(/^(agents|skills)(\/|$)/).refine(s =>
+const path = z.string().regex(/^(agents|skills|workspace|brainstem|absorb\/held|memory\.json@[\da-f]{12}|sessions\.json@[\da-f]{12})(\/|$)/).refine(s =>
   s.split('/').every(p => p && !/[\\:]/.test(p) && p !== '.' && p !== '..'));
 const journal = z.object({
   id: z.string().uuid(), peer: z.string(), paired: z.string(), from: z.string(), created: z.number(),
   items: z.lazy(() => item.array()), files: z.array(z.object({ path, hash: z.string() })), dirs: path.array(),
   refs: refRecord.extend({ sha256: z.string() }).array().default([]),
+  brainRoot: z.string().optional(),
   previous: z.string().optional(), lockHash: z.string().optional(), restored: z.number().optional(),
 });
 type Journal = z.infer<typeof journal>;
@@ -41,17 +43,17 @@ function write(home: string, j: Journal) {
 }
 
 function checkParents(home: string, path: string) {
-  let prefix = home;
+  let prefix = '';
   for (const part of path.split('/').slice(0, -1)) {
-    prefix = join(prefix, part);
-    const info = stat(prefix);
+    prefix = prefix ? `${prefix}/${part}` : part;
+    const info = stat(installedPath(home, prefix));
     if (info && !info.isDirectory()) throw new Error('Unsafe installation path');
   }
 }
 
 function contents(home: string, path: string) {
   checkParents(home, path);
-  const file = join(home, path);
+  const file = installedPath(home, path);
   const info = stat(file);
   if (!info) return;
   if (!info.isFile() || info.nlink !== 1) throw new Error('Unsafe installation file');
@@ -61,6 +63,7 @@ function contents(home: string, path: string) {
 export function restore(home: string, id?: string) {
   const j = log(home).find(j => !j.restored && (!id || j.id === id));
   if (!j) throw new Error('No matching active checkpoint');
+  if (j.brainRoot && j.brainRoot !== hash(brainAgents(home) ?? '')) throw new Error('Brainstem directory changed since fold');
   if (j.refs.some(r => !refExists(home, r))) throw new Error('Repository ref changed since fold');
   for (const f of j.files) {
     const data = contents(home, f.path);
@@ -76,13 +79,14 @@ export function restore(home: string, id?: string) {
     else save(join(home, lock), j.previous);
   }
   for (const f of j.files) {
-    const file = join(home, f.path);
+    const file = installedPath(home, f.path);
     if (stat(file)) unlinkSync(file);
     hotAgents.delete(file);
   }
   for (const dir of j.dirs.reverse()) {
     checkParents(home, `${dir}/file`);
-    if (stat(join(home, dir)) && !readdirSync(join(home, dir)).length) rmdirSync(join(home, dir));
+    const folder = installedPath(home, dir);
+    if (stat(folder) && !readdirSync(folder).length) rmdirSync(folder);
   }
   clearVersions(home, j.items);
   j.restored = Date.now();
@@ -101,27 +105,46 @@ export function checkpoint(home: string, peer: Peer, items: Item[]): Journal {
   return j;
 }
 
-export async function install(home: string, j: Journal, items: Item[], payloads: unknown[], versions: string[]) {
+export async function install(home: string, j: Journal, items: Item[], payloads: unknown[], versions: string[], local: Item[]) {
   const verified = items.map((i, n) => i.repo ? null : verify(i, payloads[n]));
   if (items.length !== payloads.length) throw new Error('Unexpected transfer length');
   const hot: string[] = [];
   let nextLock: string | undefined;
   function directory(rel: string) {
+    if (!rel || rel === 'brainstem') return;
     checkParents(home, `${rel}/file`);
-    if (stat(join(home, rel))) return;
+    if (stat(installedPath(home, rel))) return;
     if (rel.includes('/')) directory(rel.slice(0, rel.lastIndexOf('/')));
-    mkdirSync(join(home, rel), { mode: 0o700 });
+    mkdirSync(installedPath(home, rel), { mode: 0o700 });
     j.dirs.push(rel);
     write(home, j);
   }
   const planned = new Set<string>();
   const destinations = items.map(i => {
     if (i.repo) return;
-    const beside = versions.includes(key(i)) || planned.has(key(i));
-    planned.add(key(i));
-    const dest = `${i.kind}s/${i.name}${beside ? `@${i.sha256.slice(0, 12)}` : ''}`;
+    const suffix = `@${i.sha256.slice(0, 12)}`;
+    const brain = i.kind === 'brainstem-agent';
+    const root = brain && brainAgents(home);
+    if (root) {
+      if (j.brainRoot && j.brainRoot !== hash(root)) throw new Error('Brainstem directory changed during fold');
+      j.brainRoot = hash(root);
+    }
+    const dir = brain ? (root ? 'brainstem' : 'absorb/held') : `${i.kind}s`;
+    let beside = versions.includes(key(i)) || dir === 'absorb/held';
+    let dest = `${dir}/${i.name}${beside ? suffix : ''}`;
+    if (i.kind === 'workspace-doc') {
+      const file = `${i.name.slice(0, -3)}.from-${j.from}.md`;
+      dest = `workspace/${file}`;
+      checkParents(home, dest);
+      if (planned.has(dest) || stat(join(home, dest))) dest = `workspace/${i.name}${suffix}/${file}`;
+      beside = false;
+    } else if (i.kind === 'memory-store') {
+      dest = `${i.name}${suffix}`;
+      beside = true;
+    }
     checkParents(home, dest);
-    if (stat(join(home, dest))) throw new Error(`Will not overwrite ${dest}`);
+    if (planned.has(dest) || stat(installedPath(home, dest))) throw new Error(`Will not overwrite ${dest}`);
+    planned.add(dest);
     if (i.kind === 'skill' && !beside) {
       if (!nextLock) {
         nextLock = contents(home, lock)?.toString();
@@ -135,9 +158,9 @@ export async function install(home: string, j: Journal, items: Item[], payloads:
   for (const [n, i] of items.entries()) {
     if (i.repo) {
       const repo = i.repo;
-      const here = repos(home).find(s => !s.repo.wip && sameRepo(s.repo, repo));
+      const here = local.find(s => s.repo && !s.origin && !s.repo.wip && sameRepo(s.repo, repo))?.repo;
       if (!here) throw new Error('No matching repository');
-      const refs = importBundle(home, here.repo, repo, i.origin?.name ?? j.from, payloads[n]);
+      const refs = importBundle(home, here, repo, i.origin?.name ?? j.from, payloads[n]);
       j.refs.push(...refs.map(r => ({ ...r, sha256: i.sha256 })));
       write(home, j);
       continue;
@@ -146,7 +169,7 @@ export async function install(home: string, j: Journal, items: Item[], payloads:
     for (const [name, bytes] of verified[n]!) {
       const path = i.kind === 'skill' || beside ? `${dest}/${name}` : dest;
       directory(path.slice(0, path.lastIndexOf('/')));
-      writeFileSync(join(home, path), bytes, { mode: 0o600, flag: 'wx' });
+      writeFileSync(installedPath(home, path), bytes, { mode: 0o600, flag: 'wx' });
       j.files.push({ path, hash: hash(bytes) });
       write(home, j);
     }

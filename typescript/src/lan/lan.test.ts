@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import { registerVisitCommand } from '../cli/visit.js';
 import { registerPackCommand } from '../cli/pack.js';
 import { registerAbsorbCommand } from '../cli/absorb.js';
 import { AgentRegistry } from '../agents/AgentRegistry.js';
+import { loadWorkspaceFiles } from '../agents/workspace.js';
 import { SkillsRegistry } from '../skills/registry.js';
 import { packStatus } from './pack.js';
 import { saveConfig } from '../env.js';
@@ -30,7 +31,8 @@ import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
 import { activeVersion, fetchHolding, hash, holdings, key, useVersion } from './holdings.js';
 import { log } from './fold.js';
-import { addRepo, cap, importBundle } from './repos.js';
+import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
+import { holds } from './pack-types.js';
 
 const host = '127.0.0.1';
 const settings = { enabled: true, port: 0, name: 'A' };
@@ -93,6 +95,273 @@ describe('LAN peers', () => {
     mkdirSync(join(home, path, '..'), { recursive: true });
     writeFileSync(join(home, path), text);
   }
+
+  const kernel = '.brainstem/src/rapp_brainstem';
+  const agent = 'class RainAgent(BasicAgent):\n    metadata = {"name":"Rain"}\n    def perform(self): return 1\n';
+
+  it('shows distinct declared Brainstem versions, prefers live names and preserves the whole source tree', async () => {
+    const { home } = a.local;
+    const source = b.local.home;
+    const name = 'context_memory_agent.py';
+    put(source, `${kernel}/.env`, 'AGENTS_PATH="live"');
+    put(source, `${kernel}/live/${name}`, agent);
+    put(source, '.brainstem/recovery/agent-collisions-123/old_agent.py', agent);
+    put(source, `.brainstem/recovery/active-agents-123/${name}`, agent + '# two');
+    put(source, `.brainstem/recovery/active-agents-456/${name}`, agent + '# three');
+    put(source, `${kernel}/live/validate_agent.py`, 'print(1)');
+    put(source, `${kernel}/live/helper_agent.py`, '"""' + agent + '"""');
+    put(source, `${kernel}/live/test_rain_agent.py`, agent + '# test');
+    for (const dir of ['venv', 'node_modules', '.git', 'worktrees', 'tests', '.pytest-away']) {
+      put(source, `.brainstem/recovery/${dir}/rain_agent.py`, agent + dir);
+    }
+    const tree = () => readdirSync(join(source, '.brainstem'), { recursive: true, withFileTypes: true })
+      .filter(f => f.isFile()).map(f => [f.parentPath, f.name, hash(readFileSync(join(f.parentPath, f.name)))]);
+    const before = tree();
+    const items = holdings(source).items.filter(i => i.kind === 'brainstem-agent');
+    expect(items.map(i => i.name)).toEqual([name, name, name]);
+    expect(items[0]).toMatchObject({ copies: 2, sha256: hash(agent) });
+    mkdirSync(join(home, kernel, 'agents'), { recursive: true });
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    expect((await listOpen())[0].ctx).toContain('3 versions of context_memory_agent');
+    expect(locations(home, name)[0]).toContain('callable there');
+    const only = [`brainstem-agent:${name}`];
+    await exchange(a.local, peer, only);
+    const card = await decide(1);
+    expect(card.ctx).toContain('3 versions of context_memory_agent');
+    expect(card.ctx).not.toMatch(/collision|conflict|differs|error/i);
+    await a.checkIn();
+    const live = join(home, kernel, 'agents');
+    expect(readdirSync(live).sort()).toEqual(items.map(i => `${name}@${i.sha256.slice(0, 12)}`).sort());
+    useVersion(home, `${name}@${items[1].sha256.slice(0, 12)}`);
+    expect(hash(readFileSync(activeVersion(home, 'brainstem-agent', name)))).toBe(items[1].sha256);
+    const remote = holdings(source);
+    for (let n = 0; n < 100; n++) {
+      await scan(home, peer, remote, only);
+      expect(await fold(a.local, peer)).toEqual([]);
+    }
+    expect(log(home)).toHaveLength(1);
+    expect(tree()).toEqual(before);
+    undo(home);
+    expect(readdirSync(live)).toEqual([]);
+  });
+
+  it('offers large agents separately and holds them without making them live on a machine without Brainstem', async () => {
+    put(a.local.home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    const large = agent + '# ' + 'x'.repeat(1_480_000);
+    put(b.local.home, `${kernel}/agents/rain_agent.py`, large);
+    put(b.local.home, `${kernel}/agents/wind_agent.py`, agent + '# ' + 'x'.repeat(510_000));
+    const bigger = agent + '# ' + 'x'.repeat(cap);
+    put(b.local.home, `${kernel}/agents/snow_agent.py`, bigger);
+    const [peerLarge] = holdings(b.local.home).items.filter(i => i.name === 'snow_agent.py');
+    expect(peerLarge).toMatchObject({ large: true, sha256: hash(bigger) });
+    expect(() => fetchHolding(b.local.home, peerLarge)).toThrow('unavailable');
+    await pair(a.local, target(), await show());
+    expect(log(a.local.home)).toHaveLength(0);
+    const card = await decide(1);
+    expect(card.ctx).toContain('Large: rain_agent.py');
+    expect(card.ctx).toContain('Large: snow_agent.py, use there only');
+    expect(card.ctx).toContain('absorb/held/');
+    await a.checkIn();
+    const [j] = log(a.local.home);
+    expect(j.files).toHaveLength(1);
+    expect(readFileSync(join(a.local.home, j.files[0].path), 'utf8')).toBe(large);
+    expect(holdings(a.local.home).items.some(i => i.sha256 === hash(large))).toBe(true);
+  });
+
+  it('installs an explicitly selected agent only in the configured local Brainstem directory', async () => {
+    const { home } = a.local;
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    put(home, `${kernel}/.env`, 'AGENTS_PATH=custom');
+    mkdirSync(join(home, kernel, 'custom'));
+    put(b.local.home, `${kernel}/agents/forecast.py`, agent);
+    await pair(a.local, target(), await show());
+    expect(log(home)).toHaveLength(0);
+    const [peer] = peers(home);
+    await exchange(a.local, peer, ['brainstem-agent:forecast.py']);
+    await fold(a.local, peer);
+    expect(readFileSync(join(home, kernel, 'custom/forecast.py'), 'utf8')).toBe(agent);
+    undo(home);
+    expect(readdirSync(join(home, kernel, 'custom'))).toEqual([]);
+  });
+
+  it('calls Brainstem there through an approved peer task without copying Python', async () => {
+    put(b.local.home, `${kernel}/agents/rain_agent.py`, agent);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const chat = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ response: 'Rain tomorrow' }));
+    const result = task(a.local, peer, 'brainstem-agent:rain_agent.py Forecast?');
+    expect(chat).not.toHaveBeenCalled();
+    await decide(1);
+    expect(await result).toBe('Rain tomorrow');
+    expect(chat).toHaveBeenCalledWith('http://127.0.0.1:7071/chat', expect.objectContaining({
+      body: expect.stringContaining('rain_agent.py'),
+    }));
+    expect(log(a.local.home)).toHaveLength(0);
+  });
+
+  it('keeps workspace bytes beside, including later versions and absent originals; only use changes the view', async () => {
+    const { home } = a.local;
+    put(b.local.home, 'config.json', '{"absorb":{"auto":"off"}}');
+    put(home, 'workspace/SOUL.md', 'mine');
+    for (const name of ['SOUL', 'USER', 'BOOTSTRAP', 'IDENTITY', 'OTHER']) put(b.local.home, `workspace/${name}.md`, `B ${name}`);
+    put(b.local.home, 'agents/one.py', 'print(1)');
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    const card = await decide(1);
+    expect(card.ctx).toContain('1 agent\n4 workspace docs');
+    await a.checkIn();
+    vi.stubEnv('OPENRAPPTER_HOME', home);
+    expect(holds((await packStatus()).local.holds)).toContain('1 agent\n5 workspace docs');
+    expect(readFileSync(join(home, 'workspace/SOUL.md'), 'utf8')).toBe('mine');
+    expect(readFileSync(join(home, 'workspace/SOUL.from-B.md'), 'utf8')).toBe('B SOUL');
+    expect(existsSync(join(home, 'workspace/USER.md'))).toBe(false);
+    expect(existsSync(join(home, 'workspace/OTHER.from-B.md'))).toBe(false);
+    put(b.local.home, 'workspace/SOUL.md', 'new');
+    await exchange(a.local, peer);
+    await decide(1);
+    await a.checkIn();
+    const read = async () => (await loadWorkspaceFiles(join(home, 'workspace')))[0].content;
+    expect(await read()).toBe('mine');
+    useVersion(home, `SOUL.md@${hash('new').slice(0, 12)}`);
+    expect(await read()).toBe('new');
+    expect(readFileSync(join(home, 'workspace/SOUL.from-B.md'), 'utf8')).toBe('B SOUL');
+    undo(home);
+    expect(await read()).toBe('mine');
+  });
+
+  it('requires a source-verified one-store card even with auto fold; no contents or onward offer', async () => {
+    const { home } = a.local;
+    const data = '[{"text":"private phrase"},2]';
+    put(home, 'memory.json', '[]');
+    put(b.local.home, 'memory.json', data);
+    put(b.local.home, 'source/memory.json', data);
+    put(b.local.home, 'sessions.json', '[1]');
+    put(b.local.home, 'workspace/USER.md', 'visitor');
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    const normal = await decide(1);
+    expect(JSON.stringify(normal)).not.toMatch(/memory|sessions|private phrase/);
+    await a.checkIn();
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    const s = await exchange(a.local, peer);
+    expect(await fold(a.local, peer)).toEqual([]);
+    const stores = s.remote.items.filter(i => i.kind === 'memory-store');
+    expect(stores).toHaveLength(2);
+    expect(stores[0]).toMatchObject({ name: 'memory.json', entries: 2, copies: 2, size: data.length });
+    expect(JSON.stringify(s)).not.toContain('private phrase');
+    const fetch = (input: object) => call(a.local, peer, 'peer.fetch', input, peer.token_we_use);
+    await expect(fetch(stores[0])).rejects.toThrow('403');
+    expect(() => fetchHolding(b.local.home, stores[0])).toThrow('card');
+    const only = ['memory-store:memory.json'];
+    const pending = await exchange(a.local, peer, only);
+    await expect(fetch(pending.memory!)).rejects.toThrow('403');
+    expect(wanted(home, peer)).toEqual([]);
+    const card = await decide(1);
+    expect(card.title).toBe("Copy B's memories (2 entries) to this machine?");
+    await expect(fetch({ ...stores[1], ticket: pending.memory!.ticket })).rejects.toThrow('403');
+    await a.checkIn();
+    expect(readFileSync(join(home, 'memory.json'), 'utf8')).toBe('[]');
+    expect(readFileSync(join(home, `memory.json@${hash(data).slice(0, 12)}/memory.json`), 'utf8')).toBe(data);
+    expect(holdings(home, 'other').items.some(i => i.sha256 === hash(data))).toBe(false);
+    expect(existsSync(join(home, 'sessions.json'))).toBe(false);
+    await exchange(a.local, peer, only);
+    expect(await listOpen()).toHaveLength(0);
+  });
+
+  it('waits for the store card on the pull path and never reuses an answer for changed bytes', async () => {
+    put(b.local.home, 'sessions.json', '[1]');
+    await pair(a.local, target(), await show());
+    const { home } = a.local;
+    const [peer] = peers(home);
+    const only = ['memory-store:sessions.json'];
+    const s = await scan(home, peer, holdings(b.local.home), only);
+    await b.checkIn();
+    await decide(1);
+    put(b.local.home, 'sessions.json', '[2]');
+    await expect(call(a.local, peer, 'peer.fetch', s.memory!, peer.token_we_use)).rejects.toThrow('403');
+    await scan(home, peer, holdings(b.local.home), only);
+    await b.checkIn();
+    expect(log(home)).toEqual([]);
+    await decide(1);
+    await b.checkIn();
+    await b.checkIn();
+    const [j] = log(home);
+    expect(readFileSync(join(home, j.files[0].path), 'utf8')).toBe('[2]');
+    expect(existsSync(join(home, 'sessions.json'))).toBe(false);
+  });
+
+  it('counts oversized stores without publishing nested entries or permitting a transfer', () => {
+    const data = JSON.stringify([{ note: 'private, "text"' + 'x'.repeat(cap) }, ['a', 'b']]);
+    put(a.local.home, 'sessions.json', data);
+    const i = holdings(a.local.home).items.find(i => i.kind === 'memory-store')!;
+    expect(i).toMatchObject({ entries: 2, large: true, size: data.length, sha256: hash(data) });
+    expect(JSON.stringify(i)).not.toContain('private');
+    expect(() => fetchHolding(a.local.home, i)).toThrow('card');
+  });
+
+  it('does not follow links into identity, memory or Brainstem files', () => {
+    const { home } = a.local;
+    put(root, 'outside/SOUL.md', 'private');
+    put(root, 'outside/memory.json', '[1]');
+    put(root, 'outside/rain_agent.py', agent);
+    mkdirSync(join(home, kernel), { recursive: true });
+    symlinkSync(join(root, 'outside'), join(home, 'workspace'));
+    symlinkSync(join(root, 'outside'), join(home, kernel, 'agents'));
+    symlinkSync(join(root, 'outside/memory.json'), join(home, 'memory.json'));
+    expect(holdings(home).items.filter(i => i.kind !== 'organ')).toEqual([]);
+  });
+
+  function initRepo(dir: string, owner: string) {
+    const git = (...args: string[]) => execFileSync('git', args, { env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } });
+    git('init', '-q', dir);
+    git('-C', dir, 'remote', 'add', 'origin', `https://user:private@example.org/${owner}/weather.git`);
+  }
+
+  it('discovers only direct home checkouts, offering identity before adding them', async () => {
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('USERPROFILE', root);
+    const { home } = a.local;
+    initRepo(join(root, 'weather'), 'team');
+    initRepo(join(root, 'nested/ignore'), 'other');
+    put(root, 'weather/private.txt', 'not listed');
+    symlinkSync(join(root, 'weather'), join(root, 'link'));
+    expect(await discoverRepos(home)).toEqual(['weather (example.org/team/weather)']);
+    expect(permissions(home).repos).toEqual([]);
+    expect(holdings(home, 'peer').items.some(i => i.repo)).toBe(false);
+    const card = await decide(1);
+    expect(JSON.stringify(card)).not.toMatch(/private|nested|not listed/);
+    await discoverRepos(home);
+    expect(permissions(home).repos).toEqual([join(root, 'weather')]);
+  });
+
+  it.each([1, 2, 3])('remembers owner decision %i and enforces it at fetch and on the next hop', async choice => {
+    const { home } = a.local;
+    initRepo(join(b.local.home, 'workspace'), 'team');
+    put(b.local.home, 'workspace/USER.md', 'owned');
+    put(home, 'config.json', '{"absorb":{"auto":"fold","owners":["team"]}}');
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    const i = holdings(b.local.home).items.find(i => i.kind === 'workspace-doc')!;
+    expect(i).toMatchObject({ owner: 'team', inPlace: true });
+    expect(() => fetchHolding(b.local.home, i)).toThrow('unavailable');
+    const card = await decide(choice);
+    expect(card.title).toBe('Absorb material from team?');
+    await b.checkIn();
+    await exchange(a.local, peer, [key(i)]);
+    await fold(a.local, peer);
+    expect(log(home)).toHaveLength(choice === 1 ? 1 : 0);
+    expect(permissions(b.local.home).owners).toEqual(choice === 1 ? ['team'] : []);
+    expect(holdings(b.local.home, a.local.id).items.some(r => r.owner === 'team')).toBe(choice !== 3);
+    if (choice === 1) {
+      expect(holdings(home, 'third').items.find(r => r.name === 'USER.md')?.owner).toBe('team');
+      put(home, 'config.json', '{"absorb":{"inPlace":["team"]}}');
+      expect(holdings(home, 'third').items.some(r => r.name === 'USER.md')).toBe(false);
+      expect(() => fetchHolding(home, i)).toThrow('unavailable');
+    }
+    await b.checkIn();
+    expect(await listOpen()).toHaveLength(0);
+  });
 
   it('exposes only bounded public code, not state, links or stale bytes', async () => {
     const home = b.local.home;
@@ -256,6 +525,27 @@ describe('LAN peers', () => {
     expect(activeVersion(home, 'agent', 'a.py')).toBe('a.py');
   });
 
+  it('leaves a new name inactive when multiple versions arrive together', async () => {
+    const { home } = a.local;
+    vi.stubEnv('OPENRAPPTER_HOME', home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    for (const name of ['One', 'Two']) {
+      const code = `export function createAgent(Base) {
+        return class extends Base { constructor() { super('${name}', {}); } };
+      }`;
+      put(b.local.home, `agents/demo_agent.js@${hash(code).slice(0, 12)}/demo_agent.js`, code);
+    }
+    await pair(a.local, target(), await show());
+    expect(existsSync(join(home, 'agents/demo_agent.js'))).toBe(false);
+    expect(await new AgentRegistry(home).getAgent('One')).toBeUndefined();
+    const versions = holdings(home).items.filter(i => i.name === 'demo_agent.js');
+    expect(versions).toHaveLength(2);
+    useVersion(home, `demo_agent.js@${versions[0].sha256.slice(0, 12)}`);
+    const registry = new AgentRegistry(home);
+    const active = await Promise.all(['One', 'Two'].map(name => registry.getAgent(name)));
+    expect(active.filter(Boolean)).toHaveLength(1);
+  });
+
   it('resolves selected JS and skill versions without rewriting either original', async () => {
     const home = a.local.home;
     vi.stubEnv('OPENRAPPTER_HOME', home);
@@ -347,7 +637,8 @@ describe('LAN peers', () => {
     put(right, 'file', 'unsaved');
     put(right, 'notes', 'loose');
     put(left, 'file', 'local work');
-    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    put(home, 'config.json', '{"absorb":{"auto":"off","owners":["pack"]}}');
+    put(b.local.home, 'config.json', '{"absorb":{"owners":["pack"]}}');
     addRepo(home, left);
     const id = addRepo(b.local.home, right);
     const tree = (dir: string) => [git(dir, 'rev-parse', 'HEAD'), git(dir, 'branch', '-v', '--no-abbrev'),
@@ -362,6 +653,7 @@ describe('LAN peers', () => {
     expect([tree(left), tree(right)]).toEqual(before);
     const here = holdings(home).items.find(i => i.repo)!.repo!;
     const item = s.remote.items.find(i => i.repo)!;
+    expect(item.owner).toBe('pack');
     const payload = fetchHolding(b.local.home, item);
     for (const bundle of ['YWJj', Buffer.alloc(cap + 1).toString('base64')]) {
       expect(() => importBundle(home, here, item.repo!, 'B', { ...payload, bundle })).toThrow();
@@ -373,7 +665,7 @@ describe('LAN peers', () => {
       bundle: damaged.toString('base64'), sha256: hash(damaged),
     })).toThrow();
     expect(git(left, 'for-each-ref', '--format=%(refname)', 'refs/absorbed')).toBe('refs/absorbed/old/demo');
-    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'fold', repos: [left] } }));
+    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'fold', repos: [left], owners: ['pack'] } }));
     await exchange(a.local, peer, []);
     const [j] = await fold(a.local, peer);
     expect(j.refs.map(r => r.ref)).toEqual([`refs/absorbed/B/${id}/main`, `refs/absorbed/B/${id}/new/idea`]);
@@ -389,7 +681,7 @@ describe('LAN peers', () => {
     git(third, 'remote', 'set-url', 'origin', 'ssh://git@example.org/pack/demo');
     const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
     try {
-      put(c.local.home, 'config.json', '{"absorb":{"auto":"fold"}}');
+      put(c.local.home, 'config.json', '{"absorb":{"auto":"fold","owners":["pack"]}}');
       addRepo(c.local.home, third);
       display.destroy();
       await pair(c.local, { host, port: a.local.port }, await show(a));

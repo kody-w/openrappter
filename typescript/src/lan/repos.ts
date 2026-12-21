@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { config, save } from './peers.js';
+import { create, get, readAnswer } from '../needs/index.js';
 
 export const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 export const cap = 5 * 1024 ** 2;
@@ -34,7 +35,13 @@ function run(dir: string, args: string[], input?: string | Buffer, env?: NodeJS.
   });
 }
 const git = (dir: string, ...args: string[]) => run(dir, args).toString().trim();
-const paths = z.object({ repos: z.array(z.string()).default([]) }).passthrough();
+export const ownerName = z.string().max(100).regex(/^[\w-][\w.-]*$/);
+const paths = z.object({
+  repos: z.array(z.string()).default([]), owners: ownerName.array().default([]),
+  inPlace: ownerName.array().default([]), never: ownerName.array().default([]),
+  discovery: z.string().optional(),
+}).passthrough();
+export const permissions = (home: string) => paths.parse(config(home).data.absorb ?? {});
 const checkout = (dir: string) => hash(dir).slice(0, 12);
 
 export function addRepo(home: string, path: string) {
@@ -74,6 +81,78 @@ function normalized(raw: string) {
     ? `local:${hash(origin)}` : origin;
 }
 
+function originOf(dir: string) {
+  return normalized(git(dir, 'config', '--default', '', '--get', 'remote.origin.url'));
+}
+
+export function ownerOf(origin: string) {
+  const parts = origin.split('/');
+  if (parts.length >= 3) return ownerName.parse(parts[1]);
+}
+
+export function ownerLookup() {
+  const cache = new Map<string, string | undefined>();
+  function lookup(dir: string): string | undefined {
+    if (!cache.has(dir)) {
+      const marker = lstatSync(join(dir, '.git'), { throwIfNoEntry: false });
+      const repo = marker?.isFile() || (marker?.isDirectory() && existsSync(join(dir, '.git', 'HEAD')));
+      const parent = dirname(dir);
+      cache.set(dir, repo ? ownerOf(originOf(dir)) : dir === parent || dir === homedir() ? undefined : lookup(parent));
+    }
+    return cache.get(dir);
+  }
+  return lookup;
+}
+
+export async function decideOwners(home: string, names: Set<string>) {
+  for (const owner of names) {
+    const p = permissions(home);
+    if ([...p.owners, ...p.inPlace, ...p.never].includes(owner)) continue;
+    const id = `owner-${hash(JSON.stringify([home, owner]))}`;
+    const answer = await readAnswer(id, home);
+    if (answer) {
+      const { data, path } = config(home);
+      const absorb = paths.parse(data.absorb ?? {});
+      const list = answer.choice === 1 ? absorb.owners : answer.choice === 2 ? absorb.inPlace : absorb.never;
+      if (!list.includes(owner)) {
+        list.push(owner);
+        save(path, JSON.stringify({ ...data, absorb }, null, 2));
+      }
+    } else if (!await get(id, home)) {
+      await create(`Absorb material from ${owner}?`, ['Yes, fold and spread', 'Use it there only', 'Never'],
+        { id, source: 'absorb' }, home);
+    }
+  }
+}
+
+export async function discoverRepos(home: string, ask = true) {
+  const pending = permissions(home).discovery;
+  if (!ask && !pending) return [];
+  const installed = new Set(directories(home));
+  const found = readdirSync(homedir(), { withFileTypes: true }).filter(e => e.isDirectory()).flatMap(e => {
+    const dir = join(homedir(), e.name);
+    const marker = lstatSync(join(dir, '.git'), { throwIfNoEntry: false });
+    if ((!marker?.isDirectory() && !marker?.isFile()) || installed.has(realpathSync(dir))) return [];
+    const origin = originOf(dir);
+    return [{ dir, identity: `${e.name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ')} (${origin})` }];
+  });
+  const id = `repos-${hash(JSON.stringify([home, found]))}`;
+  const answer = await readAnswer(id, home);
+  if (ask && found.length && !answer && !await get(id, home)) {
+    await create('Add these repositories to Absorb?', ['Add them', 'Not now'],
+      { source: 'absorb', id, ctx: found.map(f => f.identity).join('\n') }, home);
+  }
+  const { path, data } = config(home);
+  const absorb = paths.parse(data.absorb ?? {});
+  const next = found.length && !answer && (ask || pending === id) ? id : undefined;
+  if (answer?.choice === 1) absorb.repos.push(...found.map(f => f.dir));
+  if (pending !== next || answer?.choice === 1) {
+    absorb.discovery = next;
+    save(path, JSON.stringify({ ...data, absorb }, null, 2));
+  }
+  return found.map(f => f.identity);
+}
+
 // Only fetch needs a temporary object store. It borrows the checkout's objects
 // read-only; even the temporary refs and index live outside the source.
 function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => T) {
@@ -94,9 +173,13 @@ function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => 
 // trigger a new offer at each check-in nor become part of a work snapshot.
 function changes(dir: string, home: string) {
   const status = run(dir, ['status', '--porcelain=v1', '-z', '-uall', '--no-renames']).toString().split('\0').filter(Boolean);
-  if (dir !== realpathSync(home)) return status;
-  return status.filter(line => !line.startsWith('?? ') ||
-    !/^(?:\.|absorb\/|agents\/|credentials\/|lan\/|logs\/|needs\/|node\/|skills\/|tools\/|[^/]*\.(?:json|pid|log)$|peer-id$)/i.test(line.slice(3)));
+  const root = realpathSync(home);
+  return status.filter(line => {
+    if (!line.startsWith('?? ')) return true;
+    const name = line.slice(3);
+    if (dir === join(root, 'source') && /^(memory|sessions)\.json$/i.test(name)) return false;
+    return dir !== root || !/^(?:\.|absorb\/|agents\/|credentials\/|lan\/|logs\/|needs\/|node\/|skills\/|tools\/|workspace\/|(?:data|memory)\/(?:sessions|memory)\.json$|(?:memory|sessions)\.json@|[^/]*\.(?:json|pid|log)$|peer-id$)/i.test(name);
+  });
 }
 
 function snapshot(dir: string, env: NodeJS.ProcessEnv, home: string) {
@@ -157,16 +240,15 @@ function verifyWork(dir: string, repo: Repo, tip: string) {
 
 export function repos(home: string) {
   return directories(home).flatMap(dir => {
-    const refs = git(dir, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/stash').split('\n');
+    const refs = git(dir, 'for-each-ref', '--format=%(HEAD)%(objectname) %(refname)', 'refs/heads', 'refs/stash').split('\n');
+    const active = refs.find(line => line.startsWith('*'));
     const branches = refs.filter(s => s.includes(' refs/heads/')).map(line => {
-      const [tip, name] = line.split(' refs/heads/');
+      const [tip, name] = line.replace(/^[ *]/, '').split(' refs/heads/');
       return { name, tip };
     });
     if (!branches.length) return [];
-    const head = git(dir, 'rev-parse', 'HEAD');
-    const current = git(dir, 'branch', '--show-current');
-    const raw = git(dir, 'remote').split('\n').includes('origin') ? git(dir, 'config', '--get', 'remote.origin.url') : '';
-    const origin = normalized(raw);
+    const [head, current] = active ? active.slice(1).split(' refs/heads/') : [git(dir, 'rev-parse', 'HEAD'), null];
+    const origin = originOf(dir);
     const commits = git(dir, 'rev-list', 'HEAD', '--branches').split('\n');
     const root = git(dir, 'rev-list', '--max-parents=0', 'HEAD').split('\n').sort()[0];
     const status = changes(dir, home);

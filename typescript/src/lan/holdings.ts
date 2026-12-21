@@ -1,38 +1,51 @@
-import { constants, lstatSync, readFileSync, readdirSync, openSync, closeSync, fstatSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { readAnswer } from '../needs/index.js';
 import { config, identity, save, type Peer } from './peers.js';
-import { bundle, hash, oid, refExists, repoHash, repository, repos } from './repos.js';
+import { bundle, cap, hash, oid, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
+import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
 import { log } from './fold.js';
-export { hash };
+export { hash, stat };
 
 const MB = 1024 ** 2;
 const packaged = fileURLToPath(new URL('../organs/', import.meta.url));
 const checkout = fileURLToPath(new URL('../../../organs/', import.meta.url));
 const privateName = /(?:^|[._ -])(?:config|credentials?|tokens?|peers|memory|env|logs?|secrets?|keys?|pem|p12|auth|lan-tls|node_modules|sessions?|history|passwords?|id_rsa|id_ed25519|sqlite|db)(?:[._ -]|$)/i;
-const secret = /PRIVATE[ _-]KEY|github_pat_|gh[pousr]_|sk-[\w-]{12}|[\da-f]{64}|Bearer\s+\S+|(?:token|password|secret|api[_-]?key)["']?\s*[:=]\s*["']?[^\s"']+/i;
 const part = z.string().max(120).regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u)
   .refine(s => !/[ .]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)|^__proto__$|\.from-/i.test(s) &&
     !privateName.test(s) && !secret.test(s));
 const relative = z.string().max(240).refine(s => s.split('/').every(p => part.safeParse(p).success));
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const machine = identity.pick({ name: true, id: true });
-export const reference = z.object({ kind: z.enum(['agent', 'skill', 'organ', 'repo']), name: part, sha256: digest,
+const kinds = z.enum(['agent', 'skill', 'organ', 'repo', 'brainstem-agent', 'workspace-doc', 'memory-store']);
+export const reference = z.object({ kind: kinds, name: z.union([part, store, python]), sha256: digest,
   have: oid.array().max(512).optional() });
+export const memoryRequest = reference.extend({ kind: z.literal('memory-store'), name: store, ticket: z.string().uuid() });
+const validName = (i: z.infer<typeof reference>) => {
+  if (i.kind === 'brainstem-agent') return python.safeParse(i.name).success;
+  if (i.kind === 'memory-store') return store.safeParse(i.name).success;
+  if (i.kind === 'workspace-doc') return workspace.safeParse(i.name).success;
+  return part.safeParse(i.name).success;
+};
 export const item = reference.extend({
+  owner: ownerName.optional(), inPlace: z.boolean().optional(), large: z.boolean().optional(),
+  entries: z.number().int().nonnegative().optional(),
   copies: z.number().int().positive().optional(),
   origin: machine.optional(), via: machine.optional(), repo: repository.optional(),
   description: z.string().max(200).regex(/^[^\p{C}\p{Zl}\p{Zp}]*$/u).refine(s => !secret.test(s)),
   size: z.number().int().nonnegative(),
-}).refine(i => (i.kind === 'repo' ? i.repo && repoHash(i.repo) === i.sha256 : !i.repo) &&
+}).refine(i => validName(i) && (i.kind === 'repo' ? i.repo && repoHash(i.repo) === i.sha256 && (!i.owner || ownerOf(i.repo.origin) === i.owner) : !i.repo) &&
+  (i.kind !== 'memory-store' || (i.entries !== undefined && i.description === (i.size > cap ? 'too large' : i.name))) &&
   (i.kind !== 'agent' || /\.(js|py)$/.test(i.name)) &&
-  (i.description === 'too large' || i.size <= (i.kind === 'agent' ? MB : 5 * MB)));
+  (i.description === 'too large' || i.size <= (i.kind === 'skill' || i.large ? cap : MB)));
 export type Item = z.infer<typeof item>;
 const listDigest = (items: Item[]) => hash(JSON.stringify(items.map(i => {
   const base = [i.kind, i.name, i.description, i.sha256, i.size];
-  return i.copies ? [...base, i.copies, i.origin, i.via, i.repo] : base;
+  const legacy = i.copies ? [...base, i.copies, i.origin, i.via, i.repo] : base;
+  return i.owner || i.inPlace || i.large || i.entries !== undefined
+    ? [...legacy, i.owner, i.inPlace, i.large, i.entries] : legacy;
 })));
 export const key = (i: Pick<Item, 'kind' | 'name' | 'repo'>) =>
   i.repo ? `repo:${i.name}@${i.repo.checkout}${i.repo.wip ? ':wip' : ''}` : `${i.kind}:${i.name}`;
@@ -53,9 +66,6 @@ export const inventory = z.object({
 export type Inventory = z.infer<typeof inventory>;
 export type Payload = { bytes: string } | { files: Record<string, string> };
 
-export const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
-const list = (path: string) => stat(path)?.isDirectory() ? readdirSync(path).sort() : [];
-
 function fingerprint(payload: Payload) {
   if ('bytes' in payload) return hash(Buffer.from(payload.bytes, 'base64'));
   return hash(JSON.stringify(Object.keys(payload.files).sort().map(path =>
@@ -63,7 +73,7 @@ function fingerprint(payload: Payload) {
 }
 
 export function verify(i: Item, input: unknown) {
-  const payload = i.kind === 'agent' ? z.strictObject({ bytes: z.base64() }).parse(input) :
+  const payload = i.kind !== 'skill' ? z.strictObject({ bytes: z.base64() }).parse(input) :
     z.strictObject({ files: z.record(relative, z.base64()) }).parse(input);
   const entries = 'bytes' in payload ? [[i.name, payload.bytes]] : Object.entries(payload.files);
   if (!entries.length || entries.length > 512 || i.kind === 'organ') throw new Error('Invalid holding');
@@ -72,7 +82,11 @@ export function verify(i: Item, input: unknown) {
   for (const [path, encoded] of entries) {
     const bytes = Buffer.from(encoded, 'base64');
     size += bytes.length;
-    if (bytes.length > MB || size > 5 * MB || secret.test(bytes.toString())) throw new Error('Unsafe holding');
+    const text = bytes.toString();
+    if (bytes.length > (i.large && i.kind !== 'skill' ? cap : MB) || size > cap || secret.test(text) ||
+        (i.kind !== 'skill' && i.kind !== 'agent' && (text.includes('\0') || !Buffer.from(text).equals(bytes))) ||
+        (i.kind === 'brainstem-agent' && !declaresAgent(text)) ||
+        (i.kind === 'memory-store' && entryCount(text) !== i.entries)) throw new Error('Unsafe holding');
     files.set(path, bytes);
   }
   if (size !== i.size || fingerprint(payload) !== i.sha256) throw new Error('Holding hash mismatch');
@@ -99,39 +113,77 @@ function inspect(home: string, kind: 'agent' | 'skill', file: string) {
     }
     if (!info?.isFile() || info.nlink !== 1 || !rel) return false;
     size += info.size;
-    if (info.size > MB || size > 5 * MB || files.size >= 512) {
+    if ((kind === 'skill' && info.size > MB) || size > cap || files.size >= 512) {
       large = true;
       return false;
     }
-    const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    try {
-      const current = fstatSync(fd);
-      if (current.ino !== info.ino || current.dev !== info.dev || current.size !== info.size) return false;
-      const bytes = readFileSync(fd);
-      if (secret.test(bytes.toString())) return false;
-      files.set(rel, bytes.toString('base64'));
-      return true;
-    } finally { closeSync(fd); }
+    const bytes = readRegular(path, cap);
+    if (!bytes || secret.test(bytes.toString())) {
+      large = size > MB;
+      return false;
+    }
+    files.set(rel, bytes.toString('base64'));
+    return true;
   }
   const ok = walk(base, kind === 'agent' ? name : '');
-  if (large) return { item: { kind, name, description: 'too large', sha256: hash(`${kind}:${name}:too large:${size}`), size } };
+  if (large) {
+    const sha256 = kind === 'agent' ? oversized(base)?.sha256 : hash(`${kind}:${name}:too large:${size}`);
+    if (sha256) return { item: { kind, name, description: 'too large', sha256, size } };
+    return;
+  }
   if (!ok || !files.size) return;
   const payload: Payload = kind === 'agent' ? { bytes: files.get(name)! } : { files: Object.fromEntries(files) };
   const source = Buffer.from(files.get(kind === 'agent' ? name : 'SKILL.md') ?? '', 'base64').toString();
   const description = (/description["']?\s*:\s*["']?([^"'\r\n]{1,200})/i.exec(source)?.[1] ?? name)
     .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ');
-  return { item: { kind, name, description, sha256: fingerprint(payload), size }, payload };
+  const big = kind === 'agent' && size > MB;
+  return { item: { kind, name, description, large: big || undefined,
+    sha256: fingerprint(payload), size }, payload };
+}
+
+export function materialOwner(i: Item) {
+  return i.owner ?? (i.repo && ownerOf(i.repo.origin));
+}
+
+export function canFold(home: string, i: Item, policy = permissions(home)) {
+  const owner = materialOwner(i);
+  return i.size <= cap && i.description !== 'too large' && !i.inPlace && (!owner || policy.owners.includes(owner));
+}
+
+export function memoryCard(peer: Peer, request: z.infer<typeof memoryRequest>) {
+  return `memory-${hash(JSON.stringify([peer.id, peer.paired_at, request.name, request.sha256, request.ticket]))}`;
+}
+
+export async function release(home: string, peer: Peer, input: unknown) {
+  if (reference.parse(input).kind !== 'memory-store') return fetchHolding(home, input);
+  const request = memoryRequest.parse(input);
+  if ((await readAnswer(memoryCard(peer, request), home))?.choice !== 1) throw new Error('Memory card required');
+  return fetchCurrent(home, request, peer.id);
 }
 
 export function fetchHolding(home: string, input: unknown) {
-  const { kind, name, sha256, have } = reference.parse(input);
+  const ref = reference.parse(input);
+  if (ref.kind === 'memory-store') throw new Error('Memory card required');
+  return fetchCurrent(home, ref);
+}
+
+function fetchCurrent(home: string, input: z.infer<typeof reference>, recipient?: string) {
+  const { kind, name, sha256, have } = input;
   if (kind === 'repo') {
     const found = repoSources(home).find(s => s.item.name === name && s.item.sha256 === sha256);
-    if (found) return bundle(home, found.source, found.item.repo!, have ?? [], found.work);
-  } else if (kind !== 'organ') {
+    if (!found || !canFold(home, found.item)) throw new Error('Repository unavailable');
+    return bundle(home, found.source, found.item.repo!, have ?? [], found.work);
+  }
+  const current = holdings(home, recipient).items.find(i => i.kind === kind && i.name === name && i.sha256 === sha256);
+  if (!current || !canFold(home, current)) throw new Error('Holding unavailable');
+  if (kind === 'skill' || kind === 'agent') {
     for (const file of [name, `${name}@${sha256.slice(0, 12)}`]) {
       const found = inspect(home, kind, file);
       if (found?.payload && found.item.sha256 === sha256) return found.payload;
+    }
+  } else if (kind !== 'organ') {
+    for (const found of localFiles(home, log(home), kind)) {
+      if (found?.bytes && found.item.name === name && found.item.sha256 === sha256) return { bytes: found.bytes.toString('base64') };
     }
   }
   throw new Error('Holding unavailable or changed');
@@ -142,7 +194,7 @@ const choicesConfig = z.object({ active: z.record(z.string(), digest).default({}
 export function useVersion(home: string, spec: string) {
   const [name, prefix] = spec.split('@');
   if (!/^[a-f0-9]{6,64}$/.test(prefix)) throw new Error('Choose name@hash');
-  const choices = holdings(home).items.filter(i => ['agent', 'skill'].includes(i.kind) &&
+  const choices = holdings(home).items.filter(i => !i.repo && i.kind !== 'organ' && i.description !== 'too large' &&
     i.name === name && i.sha256.startsWith(prefix));
   if (choices.length !== 1) throw new Error('Choose one available version');
   const i = choices[0];
@@ -165,10 +217,17 @@ export function clearVersions(home: string, items: Item[]) {
   if (changed) save(path, JSON.stringify({ ...data, absorb }, null, 2));
 }
 
-export function activeVersion(home: string, kind: 'agent' | 'skill', name: string) {
+export function activeVersion(home: string, kind: Exclude<Item['kind'], 'repo' | 'organ'>, name: string) {
   const { active } = choicesConfig.parse(config(home).data.absorb ?? {});
   const chosen = active[`${kind}:${name}`];
-  if (!chosen || inspect(home, kind, name)?.item.sha256 === chosen) return name;
+  if (!chosen) return name;
+  if (kind !== 'agent' && kind !== 'skill') {
+    for (const found of localFiles(home, log(home), kind)) {
+      if (found?.item.name === name && found.item.sha256 === chosen) return found.path;
+    }
+    throw new Error(`Version unavailable: ${name}`);
+  }
+  if (inspect(home, kind, name)?.item.sha256 === chosen) return name;
   const file = `${name}@${chosen.slice(0, 12)}`;
   if (inspect(home, kind, file)?.item.sha256 !== chosen) throw new Error(`Version unavailable: ${file}`);
   return kind === 'agent' ? join(file, name) : file;
@@ -176,7 +235,7 @@ export function activeVersion(home: string, kind: 'agent' | 'skill', name: strin
 
 function repoSources(home: string, journals = log(home)) {
   const sources: { source: string; item: Item; work?: string }[] = repos(home).map(({ name, repo }) => ({
-    source: repo.checkout, item: item.parse({ kind: 'repo', name: part.safeParse(name).success ? name : 'repo', repo, size: 0,
+    source: repo.checkout, item: item.parse({ kind: 'repo', owner: ownerOf(repo.origin), name: part.safeParse(name).success ? name : 'repo', repo, size: 0,
       description: repo.wip ? 'Unsaved work' : 'Repository', sha256: repoHash(repo) }),
   }));
   for (const j of journals) {
@@ -184,25 +243,49 @@ function repoSources(home: string, journals = log(home)) {
     for (const i of j.items) {
       const ref = j.refs.find(r => r.sha256 === i.sha256);
       if (i.repo && ref && refExists(home, ref)) {
-        sources.push({ source: ref.checkout, item: i, work: i.repo.wip && ref.tip });
+        sources.push({ source: ref.checkout, item: { ...i, owner: ownerOf(i.repo.origin) }, work: i.repo.wip && ref.tip });
       }
     }
   }
   return sources;
 }
 
+function* localFiles(home: string, journals: ReturnType<typeof log>, kind?: Parameters<typeof holdingFiles>[1]) {
+  yield* holdingFiles(home, kind);
+  for (const j of journals) {
+    if (j.restored) continue;
+    for (const i of j.items) {
+      if (kind && kind !== i.kind) continue;
+      if (i.kind !== 'brainstem-agent' && i.kind !== 'workspace-doc' && i.kind !== 'memory-store') continue;
+      const file = j.files.find(f => f.hash === i.sha256);
+      if (!file || /^brainstem\/[^/]+$/.test(file.path)) continue;
+      if (file.path.startsWith('brainstem/') && j.brainRoot !== hash(brainAgents(home) ?? '')) continue;
+      const parts = file.path.split('/');
+      parts.pop();
+      if (parts.some((_, n) => !stat(installedPath(home, parts.slice(0, n + 1).join('/')))?.isDirectory())) continue;
+      const found = inspectFile(i.kind, i.name, installedPath(home, file.path));
+      if (found?.item.sha256 === i.sha256) yield found;
+    }
+  }
+}
+
 export function holdings(home: string, recipient?: string): Inventory {
   const items: Item[] = [];
   const journals = log(home).filter(j => !j.restored);
+  const owner = ownerLookup();
+  const policy = permissions(home);
   const received = new Map(journals.flatMap(j => j.items.map(i => [i.sha256, i] as const)));
   for (const kind of ['agent', 'skill'] as const) {
     for (const name of list(join(home, `${kind}s`))) {
       const found = inspect(home, kind, name);
       if (found) {
-        const prior = received.get(found.item.sha256);
-        items.push({ ...found.item, origin: prior?.origin, via: prior?.via });
+        const dir = join(home, `${kind}s`, name);
+        items.push({ ...found.item, owner: owner(stat(dir)?.isDirectory() ? dir : dirname(dir)) });
       }
     }
+  }
+  for (const found of localFiles(home, journals)) {
+    if (found) items.push({ ...found.item, owner: owner(dirname(found.path)) });
   }
   const organs = stat(packaged)?.isDirectory() ? packaged : checkout;
   for (const name of list(organs)) {
@@ -218,11 +301,24 @@ export function holdings(home: string, recipient?: string): Inventory {
   items.push(...repoSources(home, journals).map(s => s.item));
   const unique = new Map<string, Item>();
   for (const i of items) {
-    if (recipient && (i.origin?.id === recipient || i.via?.id === recipient)) continue;
+    const source = received.get(i.sha256);
+    if (source && !i.repo) {
+      i.origin = source.origin;
+      i.via = source.via;
+      i.owner = source.owner ?? i.owner;
+    }
     const prior = unique.get(i.sha256);
-    if (prior) prior.copies = (prior.copies ?? 1) + 1;
-    else unique.set(i.sha256, { ...i, copies: 1 });
+    // A second path must never make private or owner-restricted bytes transferable.
+    const best = !prior || i.kind === 'memory-store' && prior.kind !== 'memory-store' ? i : prior;
+    const owner = i.owner && !policy.owners.includes(i.owner) ? i.owner : prior?.owner ?? i.owner;
+    unique.set(i.sha256, { ...best, owner, copies: (prior?.copies ?? 0) + 1 });
   }
-  const values = [...unique.values()];
+  const values = [...unique.values()].filter(i => {
+    if (i.owner && !policy.owners.includes(i.owner)) {
+      if (recipient && (i.origin || policy.never.includes(i.owner))) return false;
+      i.inPlace = true;
+    }
+    return !recipient || (i.origin?.id !== recipient && i.via?.id !== recipient && !(i.kind === 'memory-store' && i.origin));
+  });
   return inventory.parse({ items: values, facts, digest: listDigest(values) });
 }

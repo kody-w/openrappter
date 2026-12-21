@@ -1,20 +1,25 @@
 import { mkdirSync, readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { call, unreachable } from './client.js';
 import { checkpoint, install, log, restore } from './fold.js';
-import { fetchHolding, holdings, inventory, key, reference, route, stat, type Inventory, type Item } from './holdings.js';
-import { cap, comparison, sameRepo } from './repos.js';
+import { canFold, holdings, inventory, key, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, type Inventory, type Item } from './holdings.js';
+import { brainAgents } from './holding-files.js';
+import { holds } from './pack-types.js';
+import { cap, comparison, decideOwners, discoverRepos, permissions, sameRepo } from './repos.js';
 import { config, peers, save, type LocalPeer, type Peer } from './peers.js';
 
 export const policy = z.enum(['ask', 'fold', 'off']);
 const mode = (home: string) => z.object({ auto: policy.default('ask') }).parse(config(home).data.absorb ?? {}).auto;
+export const memoryReply = z.object({ ticket: z.string().uuid(), choice: z.number().int().min(0).max(2) });
 const state = z.object({
   paired: z.string(), remote: inventory, missing: z.string().array(), versions: z.string().array().default([]),
   details: z.string().array().default([]),
   status: z.enum(['waiting for an answer', 'used in place', 'not now', 'off', 'approved', 'absorbed', 'restored', 'fold failed']),
   card: z.string().optional(), selected: z.string().array(), checkpoint: z.string().optional(),
+  memory: memoryRequest.optional(),
 });
 type Scan = z.infer<typeof state>;
 const path = (home: string, peer: Peer) => join(home, 'absorb', `${peer.id}.json`);
@@ -38,7 +43,7 @@ function record(home: string, peer: Peer, s: Scan) {
 }
 
 export function counts(items: Item[]) {
-  const result = { agent: 0, skill: 0, organ: 0, repo: 0 };
+  const result = { agent: 0, 'brainstem-agent': 0, skill: 0, 'workspace-doc': 0, 'memory-store': 0, organ: 0, repo: 0 };
   for (const i of items) if (!i.repo?.wip) result[i.kind]++;
   return result;
 }
@@ -50,8 +55,8 @@ export function locations(home: string, name?: string) {
   const rows = name ? local.filter(matches).map(i => `${key(i)} here`) : [];
   for (const peer of peers(home)) {
     for (const i of scanned(home, peer)?.remote.items ?? []) {
-      if (matches(i) && (name || (i.kind === 'agent' && !local.some(l => key(l) === key(i))))) {
-        rows.push(`${key(i)} on ${peer.name}`);
+      if (matches(i) && (name || (['agent', 'brainstem-agent'].includes(i.kind) && !local.some(l => key(l) === key(i))))) {
+        rows.push(`${key(i)} on ${peer.name}${i.kind === 'brainstem-agent' ? ' (callable there)' : ''}`);
       }
     }
   }
@@ -95,8 +100,9 @@ function classify(local: Item[], peer: Peer, remote: Inventory) {
     }
     return needed && !known.has(i.sha256);
   });
-  const missing = available.filter(i => i.repo || !local.some(l => key(l) === key(i))).map(key);
-  const versions = available.filter(i => !missing.includes(key(i))).map(key);
+  const missing = available.filter(i => i.repo || (i.kind !== 'workspace-doc' && i.kind !== 'memory-store' &&
+    !local.some(l => key(l) === key(i)) && remote.items.filter(r => key(r) === key(i)).length === 1)).map(key);
+  const versions = [...new Set(available.filter(i => !missing.includes(key(i))).map(key))];
   for (const id of new Set(remote.items.filter(i => !i.repo).map(key))) {
     const hashes = new Set([...local, ...remote.items].filter(i => key(i) === id).map(i => i.sha256));
     if (hashes.size > 1) details.push(`${id}: ${hashes.size} versions, ${hashes.size === 2 ? 'both' : 'all'} available`);
@@ -108,8 +114,23 @@ function classify(local: Item[], peer: Peer, remote: Inventory) {
 async function compare(home: string, peer: Peer, remote: Inventory, only?: string[]) {
   const prior = scanned(home, peer);
   const auto = mode(home);
-  const { available, summaries, missing, versions, details } = classify(holdings(home).items, peer, remote);
+  await discoverRepos(home, false);
+  const local = holdings(home).items;
+  await decideOwners(home, new Set([...local, ...remote.items].map(materialOwner).filter(n => n !== undefined)));
+  const { available, summaries, missing, versions, details } = classify(local, peer, remote);
+  const policy = permissions(home);
+  const allowed = (i: Item) => canFold(home, i, policy);
+  const brain = available.filter(i => i.kind === 'brainstem-agent');
+  if (brain.length && !brainAgents(home)) details.push('Brainstem agents: callable there; copies stay under absorb/held/');
+  for (const i of available) {
+    if (!allowed(i) && materialOwner(i)) details.push(`${key(i)}: ${materialOwner(i)}, use there only`);
+  }
   const same = prior?.remote.digest === remote.digest;
+  const memory = only?.length === 1 && only[0].startsWith('memory-store:') ? only[0] : undefined;
+  if (prior?.memory && (!only || memory === key(prior.memory)) &&
+      available.some(i => i.sha256 === prior.memory?.sha256 && allowed(i)) && auto !== 'off') {
+    return record(home, peer, { ...prior, remote, missing, versions, details });
+  }
   const decisions = join(home, 'absorb', 'decisions.json');
   const deferred = new Set(stat(decisions)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(decisions, 'utf8'))) : []);
   const answer = prior?.card && prior.status === 'waiting for an answer' ? await readAnswer(prior.card, home) : undefined;
@@ -121,20 +142,28 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     const other = scanned(home, p);
     return other && ['waiting for an answer', 'approved'].includes(other.status) ? other.selected : [];
   }));
-  const candidates = available.filter(i => i.kind !== 'organ' && i.description !== 'too large' &&
-    (!i.repo?.wip || only?.includes(key(i))) && (missing.includes(key(i)) || only) &&
-    (!only?.length || only.includes(key(i)) || (!i.repo?.wip && only.includes(`${i.kind}:${i.name}`))) &&
-    (only || (!deferred.has(i.sha256) && !pendingElsewhere.has(i.sha256))));
+  const candidates = available.filter(i => {
+    if (i.kind === 'organ' || !allowed(i)) return false;
+    const id = key(i);
+    if (i.kind === 'memory-store') return memory === id;
+    if (i.repo?.wip) return only?.includes(id);
+    if (only?.length) return only.includes(id) || only.includes(`${i.kind}:${i.name}`);
+    if (!only && (deferred.has(i.sha256) || pendingElsewhere.has(i.sha256))) return false;
+    const group = remote.items.filter(r => key(r) === id);
+    if (i.kind === 'brainstem-agent') return group.some(r => r.large && allowed(r)) || (auto === 'ask' && group.length > 1);
+    return only !== undefined || missing.includes(id) || i.kind === 'workspace-doc' || i.large || group.length > 1;
+  });
   const selected = candidates.map(i => i.sha256);
   const s: Scan = { paired: peer.paired_at, remote, missing, versions, details, selected, status: 'absorbed' };
   if (same && !only && (prior.status === 'restored' || prior.status === 'fold failed')) {
     return record(home, peer, { ...s, status: prior.status });
   }
   // An approval must never turn a side copy into live code if the original disappears.
-  if (same && auto !== 'off' && (!only || selected.join() === prior.selected.join()) &&
-      prior.selected.every(h => available.some(i => i.sha256 === h && prior.versions.includes(key(i)) === versions.includes(key(i)))) &&
+  if (!memory && !prior?.memory && same && auto !== 'off' && (!only || selected.join() === prior.selected.join()) &&
+      prior.selected.every(h => available.some(i => allowed(i) && i.sha256 === h && prior.versions.includes(key(i)) === versions.includes(key(i)))) &&
       ((prior.status === 'approved' && (prior.card || auto === 'fold')) ||
-       (prior.status === 'waiting for an answer' && auto === 'ask'))) {
+       (prior.status === 'waiting for an answer' && (auto === 'ask' || prior.selected.some(h =>
+         available.some(i => i.sha256 === h && i.large)))))) {
     if (answer) {
       prior.status = answer.choice === 1 ? 'approved' : answer.choice === 2 ? 'used in place' : 'not now';
     } else if (prior.status === 'waiting for an answer' && prior.card && !await get(prior.card, home)) prior.status = 'not now';
@@ -144,17 +173,31 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
   if (auto === 'off') s.status = 'off';
   else if (!selected.length) s.status = same && prior.status === 'not now' ? 'not now' :
     missing.length || versions.length ? 'used in place' : 'absorbed';
-  else if (auto === 'fold') s.status = 'approved';
+  else if (memory) {
+    if (selected.length !== 1) throw new Error('Choose one store version');
+    s.memory = memoryRequest.parse({ ...candidates[0], ticket: randomUUID() });
+    s.status = 'waiting for an answer';
+  } else if (auto === 'fold' && !candidates.some(i => i.large)) s.status = 'approved';
   else {
-    const n = counts(candidates);
-    const kinds = Object.entries(n).filter(([, count]) => count).map(([k, count]) => `${count} ${k}${count === 1 ? '' : 's'}`);
     const title = candidates[0].repo?.wip && selected.length === 1 ? `${peer.name}: take in unsaved work for ${candidates[0].name}?` :
-      `${peer.name} holds ${selected.length} thing${selected.length === 1 ? '' : 's'} this machine lacks (${kinds.join(', ')})`;
-    const lines = candidates.slice(0, 12).map(i =>
-      `${summaries.get(i.sha256) ?? key(i)} ${route(i, peer)}${versions.includes(key(i)) ? ' (2 versions, both available)' : ''}`);
-    if (selected.length > lines.length) lines.push(`+ ${selected.length - lines.length} more`);
+      `${peer.name} holds ${selected.length} thing${selected.length === 1 ? '' : 's'} this machine lacks`;
+    const lines = [holds(counts(candidates))];
+    for (const id of new Set(candidates.map(key))) {
+      const i = candidates.find(i => key(i) === id)!;
+      const n = new Set([...local, ...remote.items].filter(r => key(r) === id).map(r => r.sha256)).size;
+      if (n > 1) lines.push(`${n} versions of ${i.name.replace(/\.py$/, '')}, ${n === 2 ? 'both' : 'all'} available`);
+      else if (lines.length <= 12) lines.push(`${summaries.get(i.sha256) ?? id} ${route(i, peer)}`);
+    }
+    for (const i of candidates) if (i.large) lines.push(`Large: ${i.name} (${i.size} bytes)`);
+    for (const i of available) {
+      if (i.kind !== 'memory-store' && i.description === 'too large') lines.push(`Large: ${i.name}, use there only`);
+    }
+    if (candidates.some(i => i.kind === 'brainstem-agent') && !brainAgents(home)) lines.push('Keep under absorb/held/ until Brainstem is installed.');
+    if (candidates.some(i => i.kind === 'workspace-doc')) lines.push('Keep workspace copies beside yours.');
+    const question = candidates.every(i => i.repo) ? 'Keep beside local branches?' :
+      candidates.every(i => i.kind === 'workspace-doc') ? 'Copy beside your workspace docs?' : 'Run peer code here?';
     const card = await create(title, ['Absorb them', 'Just use them there', 'Not now'], {
-      source: 'absorb', ctx: [candidates.every(i => i.repo) ? 'Keep beside local branches?' : 'Run peer code here?', ...lines].join('\n'),
+      source: 'absorb', ctx: [question, ...lines].join('\n'),
     }, home);
     s.card = card.id;
     s.status = 'waiting for an answer';
@@ -162,12 +205,13 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
   return record(home, peer, s);
 }
 
-export function wanted(home: string, peer: Peer) {
+export function wanted(home: string, peer: Peer, current?: Item[]) {
   const s = scanned(home, peer);
   const auto = mode(home);
-  if (!s || s.status !== 'approved' || auto === 'off' || (!s.card && auto !== 'fold')) return [];
-  const local = holdings(home).items;
-  const selected = s.remote.items.filter(i => s.selected.includes(i.sha256) && !local.some(l => l.sha256 === i.sha256));
+  if (!s || s.status !== 'approved' || auto === 'off' || (!s.card && !s.memory && auto !== 'fold')) return [];
+  const local = current ?? holdings(home).items;
+  const selected = s.remote.items.filter(i => s.selected.includes(i.sha256) && canFold(home, i) &&
+    (i.kind !== 'memory-store' || s.memory?.sha256 === i.sha256) && !local.some(l => l.sha256 === i.sha256));
   if (!selected.length) return [];
   if (!s.checkpoint) {
     s.checkpoint = checkpoint(home, peer, selected).id;
@@ -192,17 +236,20 @@ export const delivery = z.object({ id: z.string().uuid(), payloads: z.unknown().
 export async function receive(home: string, peer: Peer, input: z.infer<typeof delivery>) {
   const s = scanned(home, peer);
   if (!s || s.checkpoint !== input.id) throw new Error('No approved fold');
-  const items = wanted(home, peer);
+  const local = holdings(home).items;
+  const items = wanted(home, peer, local);
   const j = log(home).find(j => j.id === input.id && !j.restored);
   if (!items.length || !j || j.peer !== peer.id || j.paired !== peer.paired_at) throw new Error('No approved fold');
   try {
-    await install(home, j, items, input.payloads, s.versions);
-    const { missing, versions, details } = classify(holdings(home).items, peer, s.remote);
+    await install(home, j, items, input.payloads, s.versions, local);
+    const added = j.items.filter(i => items.some(r => r.sha256 === i.sha256));
+    const { missing, versions, details } = classify([...local, ...added], peer, s.remote);
     const selected = s.selected.filter(h => !items.some(i => i.sha256 === h));
     const next = { ...s, selected, missing, versions, details };
     if (!selected.length) {
       delete next.checkpoint;
       delete next.card;
+      delete next.memory;
       next.status = missing.length || versions.length ? 'used in place' : 'absorbed';
     }
     record(home, peer, next);
@@ -217,14 +264,47 @@ export async function receive(home: string, peer: Peer, input: z.infer<typeof de
   return j;
 }
 
+export async function askMemory(local: LocalPeer, peer: Peer, request: z.infer<typeof memoryRequest>) {
+  const { home } = local;
+  const i = holdings(home, peer.id).items.find(i => i.kind === request.kind && i.name === request.name && i.sha256 === request.sha256);
+  if (!i || !canFold(home, i)) throw new Error('Store unavailable');
+  const id = memoryCard(peer, request);
+  const answer = await readAnswer(id, home);
+  if (!answer && !await get(id, home)) {
+    await create(`Copy ${local.name}'s memories (${i.entries} entries) to this machine?`, ['Copy beside', 'Not now'],
+      { source: 'absorb', id, ctx: `${peer.name} will receive ${i.name} (${i.size} bytes).${i.large ? '\nLarge store' : ''}` }, home);
+  }
+  return { ticket: request.ticket, choice: answer?.choice ?? 0 };
+}
+
+export function memoryDecision(home: string, peer: Peer, reply: z.infer<typeof memoryReply>) {
+  const s = scanned(home, peer);
+  if (!s?.memory || s.memory.ticket !== reply.ticket || s.status !== 'waiting for an answer' || !reply.choice) return;
+  s.status = reply.choice === 1 ? 'approved' : 'not now';
+  if (reply.choice !== 1) delete s.memory;
+  record(home, peer, s);
+}
+
+async function requestMemory(local: LocalPeer, peer: Peer, s: Scan) {
+  if (s.memory && s.status === 'waiting for an answer') {
+    const reply = await call(local, peer, 'peer.memory', s.memory, peer.token_we_use);
+    memoryDecision(local.home, peer, memoryReply.parse(reply.result));
+    return scanned(local.home, peer)!;
+  }
+  return s;
+}
+
 export async function fold(local: LocalPeer, peer: Peer) {
   const home = local.home;
   const done = [];
+  const scan = scanned(home, peer);
+  if (scan?.memory) await requestMemory(local, peer, scan);
   for (let items = wanted(home, peer); items.length; items = wanted(home, peer)) {
-    const id = scanned(home, peer)!.checkpoint!;
+    const s = scanned(home, peer)!;
+    const id = s.checkpoint!;
     const payloads = [];
     for (const i of items) {
-      const reply = await call(local, peer, 'peer.fetch', reference.parse(i), peer.token_we_use);
+      const reply = await call(local, peer, 'peer.fetch', s.memory ?? reference.parse(i), peer.token_we_use);
       payloads.push(reply.result);
     }
     const j = await receive(home, peer, { id, payloads });
@@ -256,17 +336,23 @@ export async function exchange(local: LocalPeer, peer: Peer, only?: string[], of
     if (!remote || !unreachable(error)) throw error;
     console.warn(`${peer.name}: using last check-in`);
   }
-  return scan(home, peer, remote, only);
+  const s = await scan(home, peer, remote, only);
+  if (s.memory) {
+    try { return await requestMemory(local, peer, s); }
+    catch (e) { if (!unreachable(e)) throw e; }
+  }
+  return s;
 }
 
-export const requestItems = z.object({ id: z.string().uuid(), items: reference.array().max(8) });
+export const requestItems = z.object({ id: z.string().uuid(), items: z.union([memoryRequest, reference]).array().max(8) });
 export async function sendItems(local: LocalPeer, peer: Peer, request: z.infer<typeof requestItems>) {
   let size = 0;
-  const payloads = request.items.map(i => {
-    const payload = fetchHolding(local.home, i);
+  const payloads = [];
+  for (const i of request.items) {
+    const payload = await release(local.home, peer, i);
     size += JSON.stringify(payload).length;
     if (size > 7_500_000) throw new Error('Transfer too large');
-    return payload;
-  });
+    payloads.push(payload);
+  }
   await call(local, peer, 'peer.delivery', { id: request.id, payloads }, peer.token_we_use);
 }

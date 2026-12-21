@@ -16,4 +16,12 @@ not authorize tasks, and pairing for tasks does not share a mailbox.
 | [Setup page](setup/index.html) | Gives a coding assistant the consent, install, sign-in and reply checks | [Open setup](https://kody-w.github.io/openrappter/setup/) | HTTPS 443 | Static page; no local service. |
 | Installers | Install the runtime and CLI: [shell](../install.sh), [PowerShell](../install.ps1) | `bash install.sh` or `.\install.ps1` | No installer listener | Shell offers global Brainstem setup (`--no-brainstem` skips it). PowerShell's gateway startup is not the Grail install step. |
 
+Brainstem's kernel is `~/.brainstem/src/rapp_brainstem`. Hatch and
+[Absorb](absorb.md) resolve `AGENTS_PATH` in its `.env` relative to
+that directory, defaulting to `agents/`. Absorb stays inside the
+Brainstem tree and does not follow links. A single-file agent declares
+a `BasicAgent` subclass with metadata, as in
+[Hatch](../organs/hatch/hatch_agent.py); a filename alone isn't enough.
+Recovery copies are inventory, not a request to reload the kernel.
+
 Design rule for every organ: [remote-first](remote-first.md).

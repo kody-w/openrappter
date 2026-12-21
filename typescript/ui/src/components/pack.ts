@@ -34,7 +34,7 @@ export class OpenRappterPack extends LitElement {
     h2 { font-size: 1.2rem; }
     h3 { font: bold 1rem monospace; }
     article { border-top: 1px solid #497b64; margin-top: 0.75rem; padding-top: 0.75rem; }
-    small, code { display: block; font: 0.9rem/1.5 monospace; color: #c2e7d4; }
+    small, code { display: block; font: 0.9rem/1.5 monospace; color: #c2e7d4; white-space: pre-line; }
     code { padding: 0.6rem; background: #061b15; user-select: all; }
     .lamp { display: flex; align-items: center; gap: 0.7rem; font-weight: bold; }
     .lamp::before {

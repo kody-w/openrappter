@@ -25,16 +25,18 @@ describe('self-update', () => {
     return sh(dir, 'rev-parse', 'HEAD');
   }
   // The "build" writes what the source says, so a test can read which commit the live dist came from.
-  function deps(over: Partial<Deps> = {}): Deps & { said: string[]; restarts: number; notices: string[] } {
+  function deps(over: Partial<Deps> = {}): Deps & { said: string[]; restarts: number; stops: number; notices: string[] } {
     const d = {
-      said: [] as string[], restarts: 0, notices: [] as string[],
+      said: [] as string[], restarts: 0, stops: 0, notices: [] as string[],
       say: (line: string) => { d.said.push(line); },
-      build: async (ts: string) => {
+      build: async (ts: string, install: boolean) => {
+        if (install) put(ts, 'node_modules/fresh.txt', 'fresh');
         const source = readFileSync(join(ts, 'src.txt'), 'utf8');
         if (source.includes('broken')) throw new Error('error TS1005: broken source\nmore');
         put(ts, 'dist/index.js', source);
       },
       running: async () => true,
+      stop: async () => { d.stops++; },
       restart: async () => { d.restarts++; },
       reach: async (): Promise<Reach[]> => [],
       watch: async () => undefined,
@@ -54,7 +56,7 @@ describe('self-update', () => {
     mkdirSync(home);
     sh(origin, 'init', '-q', '-b', 'main');
     put(origin, 'typescript/package-lock.json', '{}');
-    put(origin, '.gitignore', 'typescript/dist*\ntypescript/node_modules*\n');
+    put(origin, '.gitignore', 'node_modules/\ndist/\n'); // As in a checkout from before these leftovers were ignored.
     commit(origin, 'typescript/src.txt', 'one');
     execFileSync('git', ['clone', '-q', origin, install]);
     put(install, 'typescript/dist/index.js', 'one');
@@ -96,7 +98,7 @@ describe('self-update', () => {
     expect(readFileSync(join(install, 'notes.txt'), 'utf8')).toBe('unsaved and untracked');
     expect(existsSync(join(install, 'typescript/node_modules'))).toBe(true);
     expect(d.restarts).toBe(1);
-    expect(existsSync(join(home, 'update/stage'))).toBe(false);
+    expect(existsSync(join(install, '.update-stage'))).toBe(false);
     expect(sh(install, 'worktree', 'list').split('\n')).toHaveLength(1);
     expect(existsSync(join(home, 'leases/gateway.json'))).toBe(false);
     expect(updateState(home)).toMatchObject({ applied: { from, to }, checked: { behind: 0 } });
@@ -159,7 +161,7 @@ describe('self-update', () => {
     expect(sh(install, 'rev-parse', 'HEAD')).toBe(from);
     expect(live()).toBe('one');
     expect(d.restarts).toBe(0);
-    expect(existsSync(join(home, 'update/stage'))).toBe(false);
+    expect(existsSync(join(install, '.update-stage'))).toBe(false);
     expect(updateState(home).bad[to]).toBeDefined();
   });
 
@@ -188,7 +190,7 @@ describe('self-update', () => {
     expect(held).toMatchObject({ status: 'refused' });
     expect(held.message).toContain('gateway held by someone');
     expect(live()).toBe('one');
-    expect(existsSync(join(home, 'update/stage'))).toBe(false);
+    expect(existsSync(join(install, '.update-stage'))).toBe(false);
     expect(await update(home, d, { root: install, force: true })).toMatchObject({ status: 'updated' });
     expect(readFileSync(join(home, 'leases/journal.jsonl'), 'utf8')).toContain('"decision":"forced"');
     expect(existsSync(join(home, 'leases/gateway.json'))).toBe(false);
@@ -240,6 +242,84 @@ describe('self-update', () => {
     expect(existsSync(join(install, 'typescript/node_modules/old.txt'))).toBe(true);
     expect(existsSync(join(install, 'typescript/node_modules/new.txt'))).toBe(false);
     expect(existsSync(join(install, 'typescript/node_modules.previous'))).toBe(false);
+  });
+
+  it('keeps its leftovers out of git status, so the next update does not see a dirty checkout', async () => {
+    commit(origin, 'typescript/src.txt', 'two');
+    expect((await update(home, deps(), { root: install })).status).toBe('updated');
+    expect(existsSync(join(install, 'typescript/dist.previous'))).toBe(true);
+    expect(sh(install, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(l => /previous|failed|update-stage/.test(l))).toEqual([]);
+    commit(origin, 'typescript/src.txt', 'three');
+    expect((await update(home, deps(), { root: install })).status).toBe('updated');
+    expect(sh(install, 'for-each-ref', 'refs/absorbed/local')).toBe(''); // Nothing of the old build was "kept as local work".
+  });
+
+  it('recovers from a failed build with fresh dependencies, and one updater runs at a time', async () => {
+    put(origin, 'typescript/package-lock.json', '{"changed":true}');
+    const to = commit(origin, 'typescript/src.txt', 'broken');
+    const d = deps({ build: async ts => { put(ts, 'node_modules/pkg/index.js', 'x'); throw new Error('tsc failed'); } });
+    expect(await update(home, d, { root: install })).toMatchObject({ status: 'build-failed' });
+    expect(updateState(home).bad[to]).toBeDefined();
+    expect(existsSync(join(install, '.update-stage'))).toBe(false);
+    expect(sh(install, 'worktree', 'list').split('\n')).toHaveLength(1);
+    expect(existsSync(join(home, 'leases/install.json'))).toBe(false);
+    const next = commit(origin, 'typescript/src.txt', 'three');
+    mkdirSync(join(home, 'leases'), { recursive: true });
+    writeFileSync(join(home, 'leases/install.json'), JSON.stringify({ thing: 'install', who: 'update-1', until: Date.now() + 60_000 }));
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'refused' });
+    rmSync(join(home, 'leases/install.json'));
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: next });
+  });
+
+  it('never reports one build while running another: a move that fails puts the commit back too', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD');
+    put(origin, 'typescript/package-lock.json', '{"changed":true}');
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    put(install, 'typescript/node_modules/old.txt', 'old');
+    // The staged build has a dist but its node_modules is missing, so the second move fails after the first worked.
+    const d = deps({ build: async ts => { put(ts, 'dist/index.js', 'two'); } });
+    const done = await update(home, d, { root: install });
+    expect(done.status).toBe('build-failed');
+    expect(done.message).toContain(`back on ${short(from)}`);
+    expect(sh(install, 'rev-parse', 'HEAD')).toBe(from);
+    expect(live()).toBe('one');
+    expect(existsSync(join(install, 'typescript/node_modules/old.txt'))).toBe(true);
+    expect(existsSync(join(install, 'typescript/dist.previous'))).toBe(false);
+    expect(updateState(home).applied).toBeUndefined();
+    expect(updateState(home).bad[to].reason).toContain('could not be moved into place');
+    expect(d.restarts).toBe(0);
+    expect(existsSync(join(home, 'leases/gateway.json'))).toBe(false);
+  });
+
+  it('stops the gateway and tries once more when a held folder will not move, and says so when it cannot undo', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD');
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    // A file the new build also changes, edited after the update: git refuses to step back over it.
+    const d = deps({ watch: async () => { put(install, 'typescript/src.txt', 'edited meanwhile'); return 'it stalled'; } });
+    const done = await update(home, d, { root: install });
+    expect(done.message).toContain('could not be put back by itself');
+    expect(sh(install, 'rev-parse', 'HEAD')).toBe(to);
+    expect(live()).toBe('two'); // Whole and consistent, not half of each.
+    expect(d.notices).toEqual([expect.stringContaining('needs you')]);
+    expect(updateState(home).bad[to]).toBeDefined();
+    expect(existsSync(join(home, 'leases/gateway.json'))).toBe(false);
+    expect(from).not.toBe(to);
+  });
+
+  it('updates a shallow checkout, as the installer may leave one', async () => {
+    commit(origin, 'typescript/src.txt', 'two');
+    commit(origin, 'typescript/src.txt', 'three');
+    rmSync(install, { recursive: true, force: true });
+    execFileSync('git', ['clone', '-q', '--depth', '1', `file://${origin}`, install]);
+    put(install, 'typescript/dist/index.js', 'three');
+    mkdirSync(join(install, 'typescript/node_modules'));
+    expect(sh(install, 'rev-parse', '--is-shallow-repository')).toBe('true');
+    const from = sh(install, 'rev-parse', 'HEAD');
+    const to = commit(origin, 'typescript/src.txt', 'four');
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', from, to });
+    expect(live()).toBe('four');
+    expect(await rollback(home, deps(), 'asked', install)).toMatchObject({ status: 'rolled-back' });
+    expect(live()).toBe('three');
   });
 
   it('names what stopped working, and only that', () => {

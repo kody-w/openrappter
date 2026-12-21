@@ -5,14 +5,14 @@
  * a copy with its own commits or conflicting edits is left alone and reported.
  */
 import { execFile } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { restartGateway } from '../cli/gateway.js';
+import { restartGateway, stopGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { call } from '../lan/client.js';
@@ -82,6 +82,8 @@ export interface Deps {
   /** Build the staged checkout. Rejects when the build fails. */
   build: (stageTs: string, install: boolean) => Promise<void>;
   running: () => Promise<boolean>;
+  /** Stop the gateway so files it holds open can be moved (Windows). The restart that follows starts it again. */
+  stop: () => Promise<void>;
   restart: () => Promise<void>;
   reach: () => Promise<Reach[]>;
   /** Watch the restarted gateway. -> undefined when healthy, or why not. */
@@ -114,8 +116,26 @@ export function regressions(before: Reach[], after: Reach[]) {
   return lost;
 }
 
+// The staging checkout and the kept builds live inside the checkout so every move is a rename on one filesystem.
+// They are local leftovers, never part of anyone's work: keep them out of `git status` without touching a tracked file.
+const leftovers = ['/.update-stage/', '/typescript/dist.previous/', '/typescript/dist.failed/',
+  '/typescript/node_modules.previous/', '/typescript/node_modules.failed/'];
+async function hideLeftovers(root: string) {
+  const file = await git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude');
+  const current = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const missing = leftovers.filter(line => !current.split('\n').includes(line));
+  if (!missing.length) return;
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, `${current}${current && !current.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`);
+}
+
 async function cleanStage(root: string, stage: string) {
-  rmSync(join(stage, 'typescript', 'node_modules'), { force: true }); // A link to the live folder: never follow it.
+  // When dependencies did not change, the stage borrows the live node_modules through a link. Remove the link itself
+  // and never walk through it; a real folder (a fresh install in the stage) goes with the stage.
+  const modules = join(stage, 'typescript', 'node_modules');
+  if (lstatSync(modules, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    try { unlinkSync(modules); } catch { rmdirSync(modules); }
+  }
   await succeeds(root, 'worktree', 'remove', '--force', stage);
   rmSync(stage, { recursive: true, force: true });
   await succeeds(root, 'worktree', 'prune');
@@ -153,17 +173,27 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     return { status: 'bad', from, to, message:
       `Build ${short(to)} was tried here and put back: ${prior.reason}. It is tried again when a newer build is out, or now with --force.` };
   }
+  const behind = found.behind;
   const who = `update-${process.pid}`;
   const ts = join(root, 'typescript');
-  const stage = join(folder(home), 'stage');
+  const stage = join(root, '.update-stage');
   const flags = ['--holder', who, ...(opts.force ? ['--force'] : [])];
   const env = { ...process.env, OPENRAPPTER_HOME: home };
   const refusal = (error: unknown) => ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() ||
     (error instanceof Error ? error.message : 'refused');
   try { await exec(process.execPath, [updater, root, '--check-leases', ...flags], { env }); }
   catch (error) { return { status: 'refused', from, to, message: refusal(error) }; }
+  // One updater at a time on this machine, whoever started it (you, the agent, the idle step).
+  if (!takeLease('install', who, 90, `updating to ${short(to)}`, opts.force)) {
+    return { status: 'refused', from, to, message: 'Another update or install is running here. Try again when it is done.' };
+  }
+  try { return await staged(); }
+  finally { releaseLease('install', who); }
 
-  deps.say(`Building ${short(to)} beside the running copy (${found.behind} commit(s) newer than ${short(from)}).`);
+  async function staged(): Promise<Outcome> {
+  await hideLeftovers(root);
+
+  deps.say(`Building ${short(to)} beside the running copy (${behind} commit(s) newer than ${short(from)}).`);
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   await cleanStage(root, stage);
   const lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
@@ -174,19 +204,19 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     await deps.build(join(stage, 'typescript'), lock);
     if (!existsSync(join(stage, 'typescript', 'dist', 'index.js'))) throw new Error('the build produced no dist/index.js');
   } catch (error) {
-    await cleanStage(root, stage);
     const detail = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
     const reason = `it does not build here (${detail})`;
     const s = updateState(home);
     s.bad[to] = { reason, at: Date.now() };
     storeState(home, s);
     journal(home, { event: 'build-failed', from, to, reason });
+    await cleanStage(root, stage).catch(() => {});
     return { status: 'build-failed', from, to, message: `Build ${short(to)} was not installed: ${reason}. Nothing changed.` };
   }
 
   const wasRunning = await deps.running();
   const before = wasRunning ? await deps.reach() : [];
-  if (!takeLease('gateway', who, 20, `updating to ${short(to)}`, opts.force)) {
+  if (!takeLease('gateway', who, 20 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
     await cleanStage(root, stage);
     return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
   }
@@ -199,8 +229,40 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
       return { status: 'kept-local', from, to, message:
         `This copy has local work the new build would overwrite, so it stays as it is. ${moved.trim().split('\n').pop() ?? ''}`.trim() };
     }
-    swap(join(ts, 'dist'), join(stage, 'typescript', 'dist'), join(ts, 'dist.previous'));
-    if (lock) swap(join(ts, 'node_modules'), join(stage, 'typescript', 'node_modules'), join(ts, 'node_modules.previous'));
+    // The checkout now names the new commit. Either both folders follow it, or everything goes back: a machine
+    // must never report one build while running another.
+    const placed: [string, string][] = [];
+    const place = () => {
+      for (const name of lock ? ['dist', 'node_modules'] : ['dist']) {
+        if (placed.some(([live]) => live === join(ts, name))) continue;
+        swap(join(ts, name), join(stage, 'typescript', name), join(ts, `${name}.previous`));
+        placed.push([join(ts, name), join(ts, `${name}.previous`)]);
+      }
+    };
+    try {
+      try { place(); }
+      catch (error) {
+        // Windows will not move a folder the running gateway holds open. Stop it and try once more.
+        if (!wasRunning || !['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+        deps.say('Stopping the gateway to move the new build into place.');
+        await deps.stop();
+        place();
+      }
+    } catch (error) {
+      for (const [live, kept] of placed.reverse()) {
+        rmSync(live, { recursive: true, force: true });
+        renameSync(kept, live);
+      }
+      await git(root, 'update-ref', `refs/absorbed/update/${short(to)}`, to);
+      await git(root, 'reset', '--keep', from);
+      const reason = `it could not be moved into place here (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : 'unknown')})`;
+      const s = updateState(home);
+      s.bad[to] = { reason, at: Date.now() };
+      storeState(home, s);
+      journal(home, { event: 'not-moved', from, to, reason });
+      if (wasRunning && !await deps.running()) await deps.restart().catch(() => {});
+      return { status: 'build-failed', from, to, message: `Build ${short(to)} was not installed: ${reason}. This machine is back on ${short(from)}.` };
+    }
     const s = updateState(home);
     s.applied = { from, to, at: Date.now(), lock };
     storeState(home, s);
@@ -229,11 +291,41 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
         '. The previous build is kept: openrappter update --rollback' };
     }
     deps.say(`Putting ${short(from)} back: ${why}.`);
-    return await rollback(home, deps, why, root);
+    try { return await rollback(home, deps, why, root); }
+    catch (error) {
+      // Nothing was moved: the new build is still whole and live. Say so loudly rather than leave it silently worse.
+      const stuck = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 200);
+      const s = updateState(home);
+      s.bad[to] = { reason: why, at: Date.now() };
+      storeState(home, s);
+      journal(home, { event: 'rollback-failed', from, to, reason: why, stuck });
+      const message = `Build ${short(to)} is running here but ${why}, and it could not be put back by itself (${stuck}). ` +
+        'Settle the files it names, then run: openrappter update --rollback';
+      await deps.notify(`Update to build ${short(to)} needs you on ${config(home).lan.name}`, message).catch(() => {});
+      return { status: 'rolled-back', from, to, message };
+    }
   } finally {
     await cleanStage(root, stage).catch(() => {});
     releaseLease('gateway', who);
   }
+  }
+}
+
+/** `update --rollback`: the same guards as an update, since it restarts the gateway too. */
+export async function rollbackNow(home: string, deps: Deps, opts: { force?: boolean; root?: string } = {}): Promise<Outcome> {
+  const root = opts.root ?? installRoot();
+  const who = `update-${process.pid}`;
+  try {
+    await exec(process.execPath, [updater, root, '--check-leases', '--holder', who, ...(opts.force ? ['--force'] : [])],
+      { env: { ...process.env, OPENRAPPTER_HOME: home } });
+  } catch (error) {
+    return { status: 'refused', message: ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() || 'refused' };
+  }
+  if (!takeLease('gateway', who, 20, 'returning to the previous build', opts.force)) {
+    return { status: 'refused', message: 'Another worker holds the gateway. Try again when it is released.' };
+  }
+  try { return await rollback(home, deps, 'the owner asked for the previous build', root); }
+  finally { releaseLease('gateway', who); }
 }
 
 /** Return to the build before the last update. The newer commit stays fetched; nothing is deleted from history. */
@@ -309,6 +401,7 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000 });
     },
     running: () => gatewayRunning(),
+    stop: () => stopGateway(),
     restart: () => restartGateway(),
     async reach() {
       if (!lan().enabled) return [];

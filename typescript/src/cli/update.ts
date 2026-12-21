@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { check, realDeps, rollback, short, update, updateSettings, updateState } from '../update/index.js';
+import { check, realDeps, rollbackNow, short, update, updateSettings, updateState } from '../update/index.js';
 import { homeDir } from '../lan/peers.js';
 
 const outcomes = { updated: 0, current: 0, 'kept-local': 0, refused: 75, bad: 1, 'build-failed': 1, 'rolled-back': 1, 'no-checkout': 1 };
@@ -16,7 +16,7 @@ export function registerUpdateCommand(program: Command): void {
       const home = homeDir();
       const deps = realDeps(home);
       if (opts.rollback) {
-        const done = await rollback(home, deps, 'the owner asked for the previous build');
+        const done = await rollbackNow(home, deps, { force: opts.force });
         console.log(done.message);
         process.exitCode = done.status === 'rolled-back' ? 0 : 1;
         return;

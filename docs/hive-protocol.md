@@ -181,16 +181,19 @@ Status: proven for approval cards.
 Status: proven.
 
 1. A task from another member raises a card on the target. The owner answers by phone.
-2. Cards expire. On expiry nothing runs.
+2. Cards expire. On expiry nothing runs. A join waits at the gate for a day, and a late answer still counts if
+   the card and both fingerprints are unchanged.
 3. Do not resend an expired request blindly. Say it expired and resend when the owner is ready.
 4. A card names the machine, the requester and the action in plain words.
 5. Answering once does not approve the next request.
 6. Tell the owner what a card is before it arrives, when you can.
 7. On an approval card, [a stand-in the owner named](stand-in.md) may answer within the scope he set; outside it, only the owner.
+8. Before restarting or updating any member's gateway, list its open cards and take the gateway lease
+   ([side by side](side-by-side.md)). A machine can arrive at any moment, and its card is waiting on the owner.
 
 ## 10. Workers side by side
 
-Status: proven with two sessions; workbenches and leases designed.
+Status: proven with three sessions on one repository; workbenches and leases are built ([side by side](side-by-side.md)).
 
 1. Agree the split in the first exchange: who owns product changes, who owns which machine.
 2. Pass on the owner's words exactly. Label your own reading as yours.
@@ -199,6 +202,7 @@ Status: proven with two sessions; workbenches and leases designed.
 5. If your in-flight request conflicts with a member's rules, stop it.
 6. Never ask another worker to do what was blocked for you.
 7. Mark what you observed and what was reported to you.
+8. Before publishing, read every check on the change, including the ones that are not required to merge.
 
 ## 11. Experiments and containment
 
@@ -355,6 +359,11 @@ Rules for sessions talking to sessions:
 | Approval that could only be given at the keyboard | Law 2 |
 | Thousands of duplicate snapshot copies | Section 6 steps 2, 4 and 10 |
 | A safety check that hung on one folder and stalled a build for 43 minutes | Section 10 step 3: say what is in flight; check that it started |
+| Restarted a member's gateway while a join card from a new machine was open on the owner's phone | Section 9 step 8: look for open cards and take the gateway lease first |
+| A join card lapsed in ten minutes while the owner was away | Section 9 step 2: a join waits a day; a late answer counts |
+| Counted missing backups against a list a month old | Section 12 step 3: refresh the list before counting |
+| Published installers while a check that is not required was failing | Section 10 step 8 |
+| A sandbox profile shipped that nothing had ever run under | Section 16: a builder that cannot run a guard has not proven it; the reviewer runs it |
 
 ## 16. Proven and not proven
 

@@ -2,8 +2,22 @@ import type { Command } from 'commander';
 import { deliverVisit, packVisits } from '../lan/visits.js';
 import { addVisit, finishVisit, listVisits, thisMachine } from '../visits/index.js';
 
+// One phone column (remote-first rule 7) without breaking wide terminals: wrap at the terminal's own width, only at
+// spaces; never wrap when the output is not a terminal (a phone or a log wraps it itself).
+export function wrapLine(text: string, width = process.stdout.isTTY ? process.stdout.columns ?? 0 : 0): string {
+  if (!width || text.length <= width) return text;
+  const lines: string[] = [];
+  let current = '';
+  for (const word of text.split(/\s+/)) {
+    if (current && current.length + 1 + word.length > width) { lines.push(current); current = word; }
+    else current = current ? `${current} ${word}` : word;
+  }
+  if (current) lines.push(current);
+  return lines.join('\n');
+}
+
 function line(text: string) {
-  console.log(text.match(/.{1,40}(?:\s|$)|.{1,40}/gu)?.map(s => s.trimEnd()).join('\n') ?? '');
+  console.log(wrapLine(text));
 }
 
 // Remote-first: hands-on steps queued per machine for the owner's next short window at it.

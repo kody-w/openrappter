@@ -803,13 +803,13 @@ function Install-AndJoin {
             Install-ViaGit *> $null
         }
     }
-    Write-Output "Install Brainstem"
-    if (-not $DryRun) { Install-JoinBrainstem }
-    Invoke-JoinStep login --remote --if-needed
     Invoke-JoinStep lan on --remote
     Invoke-JoinStep gateway autostart on
     Invoke-JoinStep gateway start
     if ($JoinHost) { Invoke-JoinStep join $JoinHost } else { Invoke-JoinStep join }
+    Write-Output "Install Brainstem"
+    if (-not $DryRun) { Install-JoinBrainstem }
+    Invoke-JoinStep login --remote --if-needed
 }
 
 function Main {

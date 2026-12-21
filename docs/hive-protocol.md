@@ -233,6 +233,21 @@ It may, without asking:
 7. **Digest.** Turn the last working stretch into lessons in the protocol, field notes and memory; shelve its
    exhaust; rotate logs that have grown large. Shelve first, verify, then let go.
 
+It runs on five rhythms:
+
+| Rhythm | How often | What a member does |
+|---|---|---|
+| Pulse | Minutes | Checks its own gateway, pairings, sign-in, memory and disk, and writes its vitals |
+| Sense | Hourly | Re-lists its holdings by hash and notes what is new, changed or gone; re-tests old "unreachable" records |
+| Digest | Daily | Members compare lists; duplicates collapse in the view; the pack view and the owner's list are refreshed |
+| Tidy | Weekly | Clears its own expired cards, logs, scratch and test keys; re-checks safekeeping copies against their hashes |
+| Heal | On a symptom | Restarts its own gateway, retries its own deliveries, re-queues its own visits |
+
+A member only ever repairs itself. Anything beyond itself becomes a visit or a line in the digest. The owner gets
+at most one digest a day, and only if something changed. Anything larger than a tidy is proposed with its size,
+never done. Absorb in this mode lists and proposes; it does not ask. A mistake seen twice becomes a row in the
+mistakes table. The mode yields at once to real work, low memory and any instruction.
+
 It never, in this mode:
 
 - raises a card or texts the owner, unless something is broken and cannot wait;

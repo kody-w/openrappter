@@ -18,6 +18,10 @@ export const GITHUB_CLIENT_ID = 'Iv1.b507a08c87ecfe98';
 const DEVICE_CODE_URL = 'https://github.com/login/device/code';
 const ACCESS_TOKEN_URL = 'https://github.com/login/oauth/access_token';
 
+export class DeviceCodeExpired extends Error {
+  constructor() { super('GitHub device code expired — run login again'); }
+}
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface DeviceCodeResponse {
@@ -29,7 +33,7 @@ export interface DeviceCodeResponse {
 }
 
 type DeviceTokenResponse =
-  | { access_token: string; token_type: string; scope?: string }
+  | { access_token: string; refresh_token?: string; token_type: string; scope?: string }
   | { error: string; error_description?: string };
 
 // ── Device code request ──────────────────────────────────────────────────────
@@ -86,6 +90,7 @@ export async function pollForAccessToken(params: {
   expiresAt: number;
   fetchImpl?: typeof fetch;
   onPoll?: () => void;
+  onRefreshToken?: (token: string) => void;
 }): Promise<string> {
   const fetchImpl = params.fetchImpl ?? fetch;
 
@@ -125,6 +130,7 @@ export async function pollForAccessToken(params: {
     const json = (await res.json()) as DeviceTokenResponse;
 
     if ('access_token' in json && typeof json.access_token === 'string') {
+      if (typeof json.refresh_token === 'string') params.onRefreshToken?.(json.refresh_token);
       return json.access_token;
     }
 
@@ -146,7 +152,7 @@ export async function pollForAccessToken(params: {
       continue;
     }
     if (err === 'expired_token') {
-      throw new Error('GitHub device code expired — run login again');
+      throw new DeviceCodeExpired();
     }
     if (err === 'access_denied') {
       throw new Error('GitHub login was cancelled by the user');
@@ -156,7 +162,7 @@ export async function pollForAccessToken(params: {
     throw new Error(`GitHub device flow error: ${err}${desc ? ` — ${desc}` : ''}`);
   }
 
-  throw new Error('GitHub device code expired — run login again');
+  throw new DeviceCodeExpired();
 }
 
 // ── Convenience ──────────────────────────────────────────────────────────────
@@ -169,7 +175,7 @@ export async function pollForAccessToken(params: {
  */
 export async function deviceCodeLogin(
   onCode: (code: string, url: string, ttl: number) => void | Promise<void>,
-  options?: { scope?: string; fetchImpl?: typeof fetch },
+  options?: { scope?: string; fetchImpl?: typeof fetch; onRefreshToken?: (token: string) => void },
 ): Promise<string> {
   const device = await requestDeviceCode(options);
 
@@ -182,5 +188,6 @@ export async function deviceCodeLogin(
     intervalMs,
     expiresAt,
     fetchImpl: options?.fetchImpl,
+    onRefreshToken: options?.onRefreshToken,
   });
 }

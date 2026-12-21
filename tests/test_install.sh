@@ -66,6 +66,7 @@ assert_executable() {
 TEMP_BIN="$(mktemp -d)"
 export HOME="$TEMP_BIN" USERPROFILE="$TEMP_BIN" TMPDIR="$TEMP_BIN/"
 unset OPENRAPPTER_HOME
+unset OPENRAPPTER_NEEDS_NOTIFY OPENRAPPTER_NEEDS_DIR OPENRAPPTER_BRAINSTEM_TOKEN_FILE
 export OPENRAPPTER_INSTALL_SH_NO_RUN=1
 source "$INSTALL_SCRIPT"
 trap 'rm -rf "$TEMP_BIN"' EXIT
@@ -392,7 +393,7 @@ openrappter gateway autostart on
 openrappter gateway start
 openrappter join
 Install Brainstem
-openrappter login --remote --if-needed"
+openrappter login --remote --if-needed --share-brainstem"
 assert_eq "$(parse_args --join --dry-run; main)" "$join_plan" "join by discovery runs remote steps in order"
 assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "${join_plan/openrappter join/openrappter join 192.168.1.20:19000}" "join passes the explicit host and port"
 
@@ -404,7 +405,7 @@ out="$(
   install_via_git() { :; }
   setup_copilot_sdk() { exit 42; }
   copilot_device_code_login() { exit 42; }
-  install_brainstem() { "$OPENRAPPTER_BIN" login --remote --brainstem-code ABCD-1234; BRAINSTEM_READY=true; }
+  install_brainstem() { echo brainstem >> "$HOME/calls"; BRAINSTEM_READY=true; }
   launcher="$(get_bin_dir)/$BIN_NAME"
   printf '#!/bin/bash\necho "$*" >> "$HOME/calls"\n' > "$launcher"
   chmod +x "$launcher"
@@ -412,13 +413,13 @@ out="$(
   main >/dev/null
   cat "$HOME/calls"
 )"
-assert_eq "$out" "--help
+assert_eq "$out" "login --help
 lan on --remote
 gateway autostart on
 gateway start
 join studio
-login --remote --brainstem-code ABCD-1234
-login --remote --if-needed" "join precedes both remote cards without interactive sign-in"
+brainstem
+login --remote --if-needed --share-brainstem" "join precedes the single shared remote login"
 
 DRY_RUN=0
 parse_args --verbose
@@ -751,6 +752,72 @@ digest="$(printf '%s' "$fixture" | node -pe 'require("crypto").createHash("sha25
 out="$(BRAINSTEM_SHA256="$digest" install_brainstem)"
 assert_eq "$(cat "$HOME/prepared")" "$HOME/.brainstem/venv" "prepares the venv reused by the pinned Brainstem installer"
 assert_contains "$(cat "$INSTALL_DIR/logs/brainstem-installer.log")" "true --version brainstem-v0.6.16 function" "pinned launch guards against a late kill"
+
+# The standalone shell CI has no npm dependencies. Where available, exercise
+# the real CLI and needs store with only the network and kernel stubbed.
+if [[ -d "$REPO_ROOT/typescript/node_modules/tsx" ]]; then
+  joined="$TEMP_BIN/shared"
+  (
+    export HOME="$joined" USERPROFILE="$joined" OPENRAPPTER_BORROW_BRAINSTEM=1
+    export OPENRAPPTER_HOME="$HOME/.openrappter" OPENRAPPTER_NEEDS_DIR="$HOME/needs"
+    export OPENRAPPTER_BRAINSTEM_TOKEN_FILE="$HOME/.brainstem/src/rapp_brainstem/.copilot_token"
+    INSTALL_DIR="$OPENRAPPTER_HOME"
+    mkdir -p "$HOME/.local/bin"
+    cd "$REPO_ROOT/typescript"
+    cat > "$HOME/.local/bin/openrappter" <<'EOF'
+#!/bin/bash
+case "$1" in
+  login) exec node --import tsx --import "$HOME/mock.mjs" src/index.ts "$@" ;;
+  join) echo 'Joined RAPPTER-1 as RAPPTER-2' ;;
+esac
+EOF
+    chmod +x "$HOME/.local/bin/openrappter"
+    cat > "$HOME/mock.mjs" <<'EOF'
+import { appendFileSync } from 'node:fs';
+globalThis.fetch = async url => {
+  if (url.endsWith('/device/code')) {
+    appendFileSync(process.env.HOME + '/grants', 'cli\n');
+    return Response.json({ user_code: 'NEXT-1234', device_code: 'private-grant',
+      verification_uri: 'https://github.com/login/device', interval: 1, expires_in: 600 });
+  }
+  if (!url.endsWith('/oauth/access_token')) throw Error('Unexpected request');
+  const { listOpen } = await import(process.cwd() + '/src/needs/index.ts');
+  const cards = await listOpen();
+  if (cards.length !== 1 || !cards[0].title.includes('New code (the last one expired)')) throw Error('Stale card');
+  return Response.json({ access_token: 'mock-secret', refresh_token: 'mock-refresh' });
+};
+EOF
+    fixture='launch() {
+    local needs_auth=true
+    if [[ "$needs_auth" == true ]]; then echo brainstem >> "$HOME/grants"; fi
+    mkdir -p "$HOME/.brainstem/src/rapp_brainstem"
+    touch "$HOME/.brainstem/src/rapp_brainstem/brainstem.py" "$HOME/healthy"
+}
+launch'
+    BRAINSTEM_SHA256="$(printf '%s' "$fixture" | node -pe 'require("crypto").createHash("sha256").update(require("fs").readFileSync(0)).digest("hex")')"
+    "$HOME/.local/bin/openrappter" login --remote --brainstem-code OLD1-1234 >/dev/null
+    check_node() { return 0; }
+    install_via_git() { exit 42; }
+    parse_args --join
+    main
+  ) > "$TEMP_BIN/join-results"
+  out="$(cat "$TEMP_BIN/join-results")"
+  assert_eq "$(cat "$joined/grants")" cli "one device-code grant for the whole join"
+  assert_contains "$(cat "$joined/needs/"*.json)" '"closedReason":"superseded"' "the old Brainstem code closes"
+  assert_contains "$(cat "$joined/.brainstem/src/rapp_brainstem/.copilot_token")" '"access_token":"mock-secret"' "Brainstem receives the grant"
+  assert_contains "$(cat "$joined/.openrappter/credentials/github-token.json")" '"token": "mock-secret"' "OpenRappter saves the same grant"
+  assert_eq "$(echo "$out" | grep -Ec 'mock-secret|mock-refresh|private-grant' || true)" 0 "no tokens in output"
+  for step in '✓ Node v' '✓ OpenRappter ready' '✓ LAN enabled' '✓ Gateway autostart' '✓ Gateway ready' \
+      '✓ Joined the pack via RAPPTER-1' '✓ Brainstem is running' '… waiting for sign-in' '✓ Signed in' '✓ Installation complete'; do
+    assert_eq "$(echo "$out" | grep -c "^$step" || true)" 1 "one non-TTY result: $step"
+  done
+fi
+if out="$(OPT_JOIN=true busy=1 install_brainstem 2>&1)"; then
+  fail "join continued after Brainstem failed"
+else
+  assert_contains "$out" "✗ Brainstem: port 7071 is in use" "failed join reports the Brainstem reason"
+  assert_contains "$out" "Installation incomplete" "failed join ends with a summary"
+fi
 unset fixture
 run_brainstem_installer() {
   touch "$HOME/ran"

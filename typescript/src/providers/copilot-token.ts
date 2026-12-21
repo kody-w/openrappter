@@ -17,6 +17,8 @@ export const DEFAULT_COPILOT_API_BASE_URL = 'https://api.individual.githubcopilo
 /** 5-minute safety margin before considering a token expired */
 const TOKEN_SAFETY_MARGIN_MS = 5 * 60 * 1000;
 
+export class CopilotAccessDenied extends Error {}
+
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface CachedCopilotToken {
@@ -165,6 +167,7 @@ function authHeaderForGithubToken(token: string): string {
 export async function resolveCopilotApiToken(params: {
   githubToken: string;
   cachePath?: string;
+  skipCache?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<ResolvedCopilotToken> {
   if (params.githubToken.startsWith('gho_') || params.githubToken.startsWith('github_pat_')) {
@@ -180,7 +183,7 @@ export async function resolveCopilotApiToken(params: {
   const fetchImpl = params.fetchImpl ?? fetch;
 
   // 1. Try cache
-  const cached = loadCachedToken(cachePath);
+  const cached = params.skipCache ? null : loadCachedToken(cachePath);
   if (cached && isTokenUsable(cached)) {
     return {
       token: cached.token,
@@ -207,7 +210,7 @@ export async function resolveCopilotApiToken(params: {
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     if (res.status === 404 || res.status === 401 || res.status === 403) {
-      throw new Error(
+      throw new CopilotAccessDenied(
         `GitHub token does not have Copilot API access (HTTP ${res.status}). ` +
         `Sign in with a GitHub account that has Copilot enabled.`
       );

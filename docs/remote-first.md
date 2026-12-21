@@ -46,8 +46,11 @@ to close it on both machines. Unknown names stay local.
 
 Remote sign-in prints GitHub's URL and device code and posts both to a short-lived card. Leave the command running
 and approve on GitHub from your phone. Replying "I approved it" only acknowledges the card; GitHub must grant access.
-The CLI saves the credentials locally and withdraws the card on completion, denial or expiry.
-The [join installers](lan.md#joining) pair first so the member can relay the GitHub sign-in card.
+The CLI saves the credentials locally and closes the card on completion, denial or expiry.
+The [join installers](lan.md#joining) pair first so the member can relay the GitHub sign-in card. They start
+Brainstem without its separate device prompt, then run `login --remote --if-needed --share-brainstem`.
+An existing Brainstem sign-in is borrowed in place. Otherwise the CLI shares the OpenRappter sign-in with
+the local Brainstem. If GitHub expires a pending grant, the installer closes the old card before retrying once.
 
 The [join installers](../README.md#add-a-machine-to-your-pack) enable `openrappter gateway autostart on`
 for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Windows Startup launcher).

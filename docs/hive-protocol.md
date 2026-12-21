@@ -364,6 +364,7 @@ Rules for sessions talking to sessions:
 | Counted missing backups against a list a month old | Section 12 step 3: refresh the list before counting |
 | Published installers while a check that is not required was failing | Section 10 step 8 |
 | A sandbox profile shipped that nothing had ever run under | Section 16: a builder that cannot run a guard has not proven it; the reviewer runs it |
+| An inventory scan on the request path made the busiest machine vanish from the pack: each hello and pull ran git across every checkout (3 to 4 s), past the 5 s client timeout, and the timeouts were logged nowhere | Nothing on a request path or a check-in tick may scan. The gateway answers from a background scan, logs any stall over 1 s, and a member that connects but doesn't answer shows as "slow to answer", never silently offline. After moving a member to a new build, check from another member that it still answers |
 
 ## 16. Proven and not proven
 

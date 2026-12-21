@@ -16,7 +16,7 @@ export function wrapLine(text: string, width = process.stdout.isTTY ? process.st
   return lines.join('\n');
 }
 
-function line(text: string) {
+export function line(text: string) {
   console.log(wrapLine(text));
 }
 

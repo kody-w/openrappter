@@ -308,7 +308,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (!input.success) return deny();
       if (input.data.name) peer.name = learnName(home, peer, input.data.name);
     }
-    if (method === 'peer.hello') return reply({ name, version: VERSION, capabilities: ['peer.task'] });
+    if (method === 'peer.hello') return reply({ name, os: process.platform, version: VERSION, capabilities: ['peer.task'] });
     if (method === 'peer.visits') {
       const input = visitRequest.safeParse(params);
       const result = input.success && receiveVisit(local, peer, input.data);

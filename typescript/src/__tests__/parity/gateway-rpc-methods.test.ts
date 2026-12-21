@@ -483,8 +483,9 @@ describe('Gateway RPC Methods', () => {
       expect(groups.has('twin')).toBe(true);
       expect(groups.has('edge')).toBe(true);
       expect(groups.has('needs')).toBe(true);
+      expect(groups.has('pack')).toBe(true);
 
-      expect(groups.size).toBe(27);
+      expect(groups.size).toBe(28);
     });
 
     it('chat group should have expected methods', () => {
@@ -631,8 +632,9 @@ describe('Gateway RPC Methods', () => {
 
       // rappter.summon, rappter.create, rappter.load, rappter.unload,
       // rappter.reload, rappter.load-template, rappter.save, rappter.restore,
-      // rappter.forget, backup.delete, needs.list, needs.answer, needs.create require auth
-      expect(authRequiredCount).toBe(13);
+      // rappter.forget, backup.delete, needs.list, needs.answer, needs.create, pack.status require auth
+      expect(methods.get('pack.status')?.requiresAuth).toBe(true);
+      expect(authRequiredCount).toBe(14);
     });
   });
 });

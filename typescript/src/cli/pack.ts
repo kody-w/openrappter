@@ -1,0 +1,37 @@
+import type { Command } from 'commander';
+import { packStatus } from '../lan/pack.js';
+import { gateLabel } from '../lan/pack-types.js';
+import { line } from './visit.js';
+
+export function registerPackCommand(program: Command) {
+  program.command('pack').description('Show this machine and its paired pack')
+    .option('--json', 'Print the pack snapshot as JSON')
+    .action(async ({ json }: { json?: boolean }) => {
+      const pack = await packStatus();
+      if (json) return console.log(JSON.stringify(pack));
+      const { local, peers } = pack;
+      line('Paddocks');
+      line(`${local.name} (here) ${local.os} ${local.version}`);
+      line(`LAN ${local.lan ? 'on' : 'off'} / autostart ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}`);
+      for (const p of peers) {
+        line(`${p.name} [${p.fingerprint}]`);
+        line([p.status, p.os, p.version].filter(Boolean).join(' '));
+        line(`Last seen: ${p.lastSeen ? new Date(p.lastSeen).toISOString() : 'unknown'}`);
+      }
+      line('Gates');
+      if (!peers.length) line('No paired machines');
+      for (const p of peers) line(`${p.name}: ${gateLabel[p.status]}`);
+      line(`Ranger visits: ${pack.visits.length}`);
+      for (const v of pack.visits) {
+        line(`${v.waiting ? 'Waiting to reach ' : ''}${v.machine}: ${v.what}`);
+        if (v.why) line(v.why);
+      }
+      for (const name of pack.unavailable) line(`${name}: visits unavailable`);
+      line(`Radio: ${pack.openCards} open card${pack.openCards === 1 ? '' : 's'}`);
+      line('Hatchery');
+      for (const [os, command] of Object.entries(pack.hatchery)) {
+        line(os);
+        console.log(command); // Let the terminal wrap without breaking copy/paste.
+      }
+    });
+}

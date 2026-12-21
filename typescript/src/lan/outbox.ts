@@ -48,10 +48,14 @@ export function enqueue(home: string, peer: Peer, item: Ticket, task: string) {
   save(join(dir, `${item.id}.queued`), JSON.stringify({ ...item, task: redactTokens(task, peers(home)) }));
 }
 
-export function recentlySeen(home: string, peer: Peer) {
+export function lastPull(home: string, peer: Peer) {
   const path = join(folder(home, peer), 'seen');
   const seen = Number(read(path));
-  return seen >= Date.parse(peer.paired_at) && Date.now() - seen < 3 * interval;
+  return seen >= Date.parse(peer.paired_at) ? seen : null;
+}
+
+export function recentlySeen(home: string, peer: Peer, seen = lastPull(home, peer)) {
+  return seen !== null && Date.now() - seen < 3 * interval;
 }
 
 // Only the gateway advances queued -> sent -> answered. A CLI drop competes

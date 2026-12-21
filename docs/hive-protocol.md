@@ -176,6 +176,23 @@ Status: proven for approval cards.
 3. Before using a member's ability, learn that member's own rules for it. A member may allow only one send path.
 4. The lending member keeps its own permissions and limits, and can refuse.
 
+### Formations: any member leads
+
+Status: **proven by the product** in tests; a live run waits on the members' approval cards.
+
+The machine that gives the order leads (the alpha). There is no fixed alpha: any member can lead every member it
+is paired with, and each member still asks its owner on a card before it runs anything.
+
+| Formation | Shape | Use it when |
+|-----------|-------|-------------|
+| `pack` | One member does the job; the next takes over only if that one fails. | One job, one doer. |
+| `flock` | Every member does the same job; every answer comes back. | Update or check every machine. |
+| `swarm` | Every member tries the same job; the first answer wins. | The fastest answer matters. |
+| `hive` | Many jobs shared out; a failed job goes to another member. | A list of jobs, one per line. |
+
+`openrappter formations` lists them and who this machine can lead.
+`openrappter --task "<job>" --formation flock` runs one; add `--on A,B` to narrow the members.
+
 ## 9. Approvals
 
 Status: proven.

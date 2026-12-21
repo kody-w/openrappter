@@ -14,6 +14,7 @@ import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
 import { drop, enqueue, job, newClaim, newTicket, outbox, waitForResult } from '../lan/outbox.js';
 import { ability, bestMember } from '../lan/abilities.js';
+import { form, formation, formations, report } from '../lan/formation.js';
 
 function named<T extends { name: string; id: string }>(list: T[], name: string) {
   const matches = list.filter(p => p.name.toLowerCase() === name.toLowerCase() || p.id === name);
@@ -58,6 +59,25 @@ export async function remoteTask(name: string, message: string, { wait = true, t
   console.error(`${peer.name} can't take incoming connections right now; the task is queued and will run ` +
     `when ${peer.name} checks in (it asks its owner first)`);
   return wait ? waitForResult(local.home, peer, item) : item.id;
+}
+
+/** Lead the paired members in a formation from this machine. `only` narrows it to named members. */
+export async function leadFormation(word: string, message: string, { only, ttl }: { only?: string; ttl?: number } = {}) {
+  const kind = formation(word);
+  const local = await localPeer(homeDir(), enabled());
+  const members = only ? only.split(',').map(n => paired(n.trim()).name) : peers(local.home).map(p => p.name);
+  const tasks = kind === 'hive' ? message.split('\n').map(t => t.trim()).filter(Boolean) : [message];
+  const outcomes = await form(kind, members, tasks, async (member, task) => String(await remoteTask(member, task, { ttl })));
+  return report(kind, local.name, outcomes);
+}
+
+export function listFormations() {
+  const { lan } = config();
+  const members = peers(homeDir()).map(p => p.name);
+  for (const [name, what] of Object.entries(formations)) console.log(`${name.padEnd(6)} ${what}`);
+  console.log(lan.enabled && members.length
+    ? `\nThis machine can lead: ${members.join(', ')}. Run: openrappter --task "<job>" --formation <name>`
+    : '\nNo paired members yet. Run: openrappter join');
 }
 
 export async function listPeers(discovery: Discovery) {

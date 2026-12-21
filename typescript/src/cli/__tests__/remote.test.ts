@@ -148,7 +148,7 @@ it.each([
   expect(run('on')).toContain('autostart on');
   const created = join(root, path.replace('openrappter.service', 'openrappter-gateway.service'));
   expect(readFileSync(created, 'utf8')).toContain('--daemon');
-  if (platform === 'linux') expect(exec).toHaveBeenCalledWith('systemctl', ['--user', 'enable', 'openrappter-gateway.service']);
+  if (platform === 'linux') expect(exec).toHaveBeenCalledWith('systemctl', ['--user', 'enable', created]);
   expect(run('off')).toContain('autostart off');
   expect(existsSync(created)).toBe(false);
   const unit = join(root, path);

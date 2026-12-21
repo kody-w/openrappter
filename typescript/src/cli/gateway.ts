@@ -58,7 +58,8 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
       }
       if (platform === 'linux') {
         exec('systemctl', ['--user', 'daemon-reload']);
-        exec('systemctl', ['--user', 'enable', basename(file)]);
+        // By full path: links the unit even when this HOME isn't where the user manager looks (root, custom HOME).
+        exec('systemctl', ['--user', 'enable', file]);
       }
     } else if (mode === 'off' && existing) {
       if (readFileSync(file, 'utf8') !== contents) return `Existing service left unchanged: ${file}`;
@@ -102,16 +103,24 @@ function lanReady() {
 
 async function startGateway() {
   if (!await gatewayRunning()) {
-    if (process.platform === 'win32') {
+    const detached = async () => {
       const child = spawn(process.execPath, [entry, '--daemon'], { detached: true, windowsHide: true, stdio: 'ignore' });
       await once(child, 'spawn');
       child.unref();
+    };
+    if (process.platform === 'win32') {
+      await detached();
     } else if (process.platform === 'darwin') {
       const domain = `gui/${process.getuid!()}`;
       try { run('launchctl', ['bootstrap', domain, unixFile(process.platform)]); }
-      catch { run('launchctl', ['kickstart', `${domain}/${label}`]); }
+      catch {
+        try { run('launchctl', ['kickstart', `${domain}/${label}`]); }
+        catch { await detached(); } // No login session or no agent: run it directly.
+      }
     } else {
-      run('systemctl', ['--user', 'start', basename(unixFile(process.platform))]);
+      // No user systemd (WSL without systemd, root with a custom HOME): run it directly.
+      try { run('systemctl', ['--user', 'start', basename(unixFile(process.platform))]); }
+      catch { await detached(); }
     }
   }
   const deadline = Date.now() + 30_000;

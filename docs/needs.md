@@ -2,6 +2,9 @@
 
 An approval card is a question that waits for you: "Claude Code wants to run `rm -rf build`: Allow once / No / Always". Any program can open one by writing a file. You answer it from whatever is closest: a numbered iMessage reply, the menu bar, or the CLI. The first answer wins, and the program that asked reads it back.
 
+The exception to first-answer wins is an optional [owner-named stand-in](stand-in.md).
+The issuer sets `class` (default `other`); the owner can supersede a delegated answer.
+
 Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all take part, and nothing has to be running for a card to wait.
 
 ## Folder
@@ -22,6 +25,7 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
     {"label": "Always", "action": "allow-always"}
   ],
   "source": "claude-code",
+  "class": "task",
   "created": 1765760000.0,
   "expires": 1765760055.0
 }
@@ -59,7 +63,7 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 
 ## Telling the person (notify hook)
 
-Set `needs.notify` in `~/.openrappter/config.json` (or `OPENRAPPTER_NEEDS_NOTIFY`) to a command. Each new card runs it
+Set `needs.notify` in `~/.openrappter/config.json` (or `OPENRAPPTER_NEEDS_NOTIFY`) to a command. Each new card still needing the owner runs it
 once, detached, with the card id as its argument and `OPENRAPPTER_NEEDS_DIR` set, for example to text the card to
 your phone as a numbered question. A broken notifier never affects the card. The person's answer comes back through
 `openrappter needs answer <id> <number> --by <who>`; the notifier only carries the question and the person's own reply.

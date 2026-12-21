@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { homeDir } from '../lan/peers.js';
+import { ask, cardClass, override, policy, type CardClass, type RelayFacts } from './stand-in.js';
 
 export class NeedError extends Error {}
 export class NeedClosed extends NeedError {}
@@ -17,6 +18,8 @@ export interface Option {
 }
 
 export interface Card {
+  class?: CardClass;
+  standInAsked?: boolean;
   v: 1;
   id: string;
   title: string;
@@ -30,6 +33,7 @@ export interface Card {
 }
 
 export interface Answer {
+  standIn?: boolean;
   v: 1;
   id: string;
   choice: number;
@@ -40,6 +44,8 @@ export interface Answer {
 }
 
 export interface CreateOptions {
+  class?: CardClass;
+  relay?: RelayFacts;
   gateway?: boolean;
   id?: string;
   ctx?: string | null;
@@ -111,6 +117,7 @@ function validOptions(opts: Option[]): boolean {
 }
 
 export async function create(title: string, opts: (string | Option)[], {
+  class: kind, relay,
   id = randomUUID().replaceAll('-', ''), ctx = null, source = 'openrappter', ttl = null, expires, gateway = gatewayRunning,
 }: CreateOptions = {}, home = homeDir()): Promise<Card> {
   const path = await pathFor(id, false, home);
@@ -126,14 +133,26 @@ export async function create(title: string, opts: (string | Option)[], {
   }
   const created = now();
   const card: Card = {
-    v: 1, id, title, opts: options, source, created,
+    v: 1, id, title, opts: options, source, created, class: cardClass.parse(kind),
     expires: expires === undefined ? (ttl == null ? null : created + ttl) : expires,
   };
   if (ctx != null) card.ctx = ctx;
   if (gateway) card.gateway = true;
+  const dir = await needsDir(home);
+  const active = relay?.asked || expired(card) ? undefined : policy(home, dir);
+  if (active || relay?.asked) card.standInAsked = true;
   await publish(path, card, true);
-  await notify(card, home);
+  if (!active || !await ask(card, home, dir, active, relay)) await notify(card, home);
   return card;
+}
+
+// The gateway also sees new v1 files from Python and other local issuers.
+export async function dispatchExternal(card: Card, home = homeDir()) {
+  if (card.standInAsked) return;
+  const dir = await needsDir(home);
+  const active = policy(home, dir);
+  if (!active) return card;
+  if (!await ask(card, home, dir, active)) await notify(card, home);
 }
 
 /** The command to tell a person about a new card (e.g. text it to their phone): OPENRAPPTER_NEEDS_NOTIFY, else
@@ -158,7 +177,7 @@ async function notify(card: Card, home: string): Promise<void> {
     if (!card.source?.startsWith('relay:') && !expired(card)) {
       try {
         const { queueCard } = await import('../lan/cards.js');
-        queueCard(home, card);
+        queueCard(home, card, existsSync(join(await needsDir(home), `${card.id}.stand-in.asked`)));
       } catch {
         console.warn('Could not queue approval card for LAN relay.');
       }
@@ -192,6 +211,7 @@ export async function get(id: string, home?: string): Promise<Card | null> {
       !validOptions(card.opts) || !Number.isFinite(card.created) ||
       (card.expires != null && !Number.isFinite(card.expires)) ||
       (card.ctx != null && typeof card.ctx !== 'string')) return null;
+  card.class = cardClass.parse(card.class);
   return card;
 }
 
@@ -230,7 +250,7 @@ export async function reportLapse(card: Card, home?: string) {
   if (await get(id, home)) return;
   try {
     await create(`Join lapsed: ${card.title}`, ['Got it'], {
-      id, source: 'lan', ctx: 'No machine was added. Compare both fingerprints on a new request.', ttl: 86400,
+      id, class: 'other', source: 'lan', ctx: 'No machine was added. Compare both fingerprints on a new request.', ttl: 86400,
       gateway: false,
     }, home);
   } catch (error) {
@@ -238,21 +258,30 @@ export async function reportLapse(card: Card, home?: string) {
   }
 }
 
-export async function answer(id: string, choice: number, by: string, home?: string): Promise<Answer> {
+export async function answer(id: string, choice: number, by: string, home?: string, standIn = false): Promise<Answer> {
   const card = await get(id, home);
   const path = await pathFor(id, true, home);
   if (card?.gateway && id.startsWith('join-') && expired(card) && !await exists(path)) {
     await reportLapse(card, home);
   }
-  if (!card || expired(card) || await exists(path)) throw new NeedClosed(`Card closed or already answered: ${id}`);
+  if (!card || expired(card)) throw new NeedClosed(`Card closed or already answered: ${id}`);
   if (!Number.isInteger(choice) || choice < 1 || choice > card.opts.length) {
     throw new RangeError('Invalid choice');
   }
 
   const { label, action } = card.opts[choice - 1];
   const result: Answer = { v: 1, id, choice, label, by, answered: now() };
+  if (standIn) result.standIn = true;
   if (action !== undefined) result.action = action;
-  await publish(path, result, true);
+  try {
+    await publish(path, result, true);
+  } catch (error) {
+    if (!(error instanceof NeedClosed) || standIn) throw error;
+    const prior = await readAnswer(id, home);
+    if (!prior?.standIn) throw new NeedClosed(`Card closed or already answered: ${id}`);
+    await publish(path, result);
+    override(await needsDir(home), card, prior, result);
+  }
   if (card.source === 'absorb' && id.startsWith('collapse-')) {
     const { applyCollapseAnswer } = await import('../lan/collapse.js');
     await applyCollapseAnswer(home ?? homeDir(), result);
@@ -305,6 +334,7 @@ export async function prune(maxAgeDays = 7): Promise<number> {
     if (!answered && !expired(card)) continue;
     await rm(await pathFor(id), { force: true });
     await rm(join(await needsDir(), `${id}.reply.txt`), { force: true });
+    await rm(join(await needsDir(), `${id}.stand-in.asked`), { force: true });
     if (answered) await rm(await pathFor(id, true), { force: true });
     count++;
   }

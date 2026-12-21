@@ -40,7 +40,7 @@ class ApprovalSession:
             key = (kind, title, detail, request)
             if key not in self.pending:
                 card = needs.create(title, ["Allow", "Not now", "Allow for this session"],
-                                    ctx=detail, source=kind, ttl=300)
+                                    ctx=detail, source=kind, ttl=300, card_class="delete" if kind == "delete" else "task")
                 self.pending[key] = card["id"]
                 return "pending"
 

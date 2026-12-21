@@ -3,21 +3,23 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { join } from 'node:path';
 import { z } from 'zod';
 import { answer, create, expire, get, NeedClosed, notifyCommand, readAnswer, withdraw, type Card } from '../needs/index.js';
-import { config, peers, save, type Peer } from './peers.js';
+import { cardClass, permitted } from '../needs/stand-in.js';
+import { config, identity, peers, save, type Peer } from './peers.js';
 
 const ticket = z.string().uuid();
 const question = z.object({
   title: z.string(), ctx: z.string().nullish(), expires: z.number().nullable().default(null),
   joinRequest: z.boolean().optional(),
+  class: cardClass.optional(), joiner: identity.shape.id.optional(), standInAsked: z.boolean().optional(),
   opts: z.array(z.object({ label: z.string(), action: z.unknown().optional(), rec: z.boolean().optional() })).min(1).max(9),
 });
 export const offerCard = z.object({ ticket, card: question.nullable() });
 export const cardResult = z.object({
-  ticket, reply: z.object({ choice: z.number().int().min(1).max(9), by: z.string() }).nullable(),
+  ticket, reply: z.object({ choice: z.number().int().min(1).max(9), by: z.string(), standIn: z.boolean().optional() }).nullable(),
 });
-const record = z.object({ id: z.string(), digest: z.string(), paired: z.string(), sent: z.boolean() });
+const record = z.object({ id: z.string(), digest: z.string(), paired: z.string(), sent: z.boolean(), asked: z.boolean().optional() });
 const folder = (home: string, peer: Peer, kind: string) => join(home, 'lan', 'cards', peer.id, kind);
-const digest = (card: Card) => createHash('sha256').update(JSON.stringify(card)).digest('hex');
+const digest = (card: Card) => createHash('sha256').update(JSON.stringify({ ...card, class: cardClass.parse(card.class) })).digest('hex');
 const tickets = (dir: string) => existsSync(dir) ? readdirSync(dir).filter(key => ticket.safeParse(key).success) : [];
 const readRecord = (path: string) => record.parse(JSON.parse(readFileSync(path, 'utf8')));
 
@@ -31,7 +33,7 @@ export function relaySetting(home: string) {
 }
 
 // Only the origin knows the local id. A fresh ticket also separates successive uses of the same file name.
-export function queueCard(home: string, card: Card) {
+export function queueCard(home: string, card: Card, asked = false) {
   if (card.source?.startsWith('relay:')) return;
   const { name, peer } = relaySetting(home);
   if (!name) return;
@@ -40,14 +42,15 @@ export function queueCard(home: string, card: Card) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const hash = digest(card);
   if (tickets(dir).some(key => readRecord(join(dir, key)).digest === hash)) return;
-  save(join(dir, randomUUID()), JSON.stringify({ id: card.id, digest: hash, paired: peer.paired_at, sent: false }));
+  save(join(dir, randomUUID()), JSON.stringify({ id: card.id, digest: hash, paired: peer.paired_at, sent: false, asked }));
 }
 
-async function original(home: string, peer: Peer, item: z.infer<typeof record>) {
+async function original(home: string, peer: Peer, item: z.infer<typeof record>, ownerReply = false) {
   if (item.paired !== peer.paired_at || notifyCommand(home) || relaySetting(home).peer?.id !== peer.id) return;
   const card = await get(item.id, home);
-  if (!card || digest(card) !== item.digest || (card.expires != null && card.expires <= Date.now() / 1000) ||
-      await readAnswer(item.id, home)) return;
+  if (!card || digest(card) !== item.digest || (card.expires != null && card.expires <= Date.now() / 1000)) return;
+  const prior = await readAnswer(item.id, home);
+  if (prior && !(ownerReply && prior.standIn)) return;
   return card;
 }
 
@@ -67,7 +70,11 @@ export async function cardOffers(home: string, peer: Peer) {
     if (!existsSync(path)) continue;
     if (!item.sent) save(path, JSON.stringify({ ...item, sent: true }));
     const copy = card ? question.parse(card) : null;
-    if (copy && card?.gateway && card.id.startsWith('join-')) copy.joinRequest = true;
+    if (copy && card) {
+      copy.standInAsked = item.asked || card.standInAsked;
+      copy.joiner = card.class === 'join' ? (await import('./gate.js')).joinPin(home, card.id) : undefined;
+      if (card.gateway && card.id.startsWith('join-')) copy.joinRequest = true;
+    }
     offers.push({ ticket: key, card: copy });
   }
   return offers;
@@ -78,11 +85,18 @@ export async function acceptResult(home: string, peer: Peer, result: z.infer<typ
   if (!existsSync(path)) return false;
   const item = readRecord(path);
   if (!item.sent || item.paired !== peer.paired_at) return false;
-  const card = await original(home, peer, item);
+  const card = await original(home, peer, item, !!result.reply && !result.reply.standIn);
   if (!card && result.reply) return false;
   try {
-    if (card && result.reply) await answer(card.id, result.reply.choice, `${result.reply.by} via ${peer.name}`, home);
-    else if (card) await withdraw(card.id, home);
+    if (card && result.reply) {
+      const { choice, by, standIn } = result.reply;
+      if (standIn) {
+        // The paired relay checks its own known list. The origin still checks the gate and original actions.
+        const pinned = card.class === 'join' && !!(await import('./gate.js')).joinPin(home, card.id);
+        if (item.asked || card.standInAsked || !permitted(card, choice, pinned)) return false;
+      }
+      await answer(card.id, choice, standIn ? by : `${by} via ${peer.name}`, home, standIn);
+    } else if (card) await withdraw(card.id, home);
   } catch (error) {
     if (error instanceof NeedClosed || error instanceof RangeError) return false;
     throw error;
@@ -120,6 +134,8 @@ async function updateMirror(home: string, peer: Peer, { ticket, card }: z.infer<
     const opts = card.opts.map(({ label, rec }) => (rec ? { label, rec } : { label }));
     const copy = await create(`${peer.name}: ${card.title}`, opts, {
       id, ctx: card.ctx, source: `relay:${peer.name}`, expires: card.expires, gateway: true,
+      class: card.class, relay: { relay: peer.id, joiner: card.joiner, asked: card.standInAsked,
+        decline: card.opts.findIndex(o => o.label === 'Not now' && o.action === undefined) + 1 },
     }, home);
     save(path, JSON.stringify({ id, digest: digest(copy), paired: peer.paired_at, sent: true }));
     return;
@@ -140,7 +156,7 @@ async function mirrorResult(home: string, peer: Peer, ticket: string, item: z.in
     else if (!reply) await withdraw(item.id, home);
     return closed;
   }
-  if (reply) return { ticket, reply: { choice: reply.choice, by: reply.by } };
+  if (reply) return { ticket, reply: { choice: reply.choice, by: reply.by, standIn: reply.standIn } };
 }
 
 export async function mirrorResults(home: string, peer: Peer) {

@@ -57,7 +57,7 @@ async function decide(client: Client): Promise<string | null> {
   if (!answer) {
     if (!await get(id)) {
       await create(`${client.id} (${client.platform}) wants to use OpenRappter`, ['Allow once', 'Always', 'No'], {
-        id, source: 'doors', ctx: `Version: ${client.version}, mode: ${client.mode}`,
+        id, class: 'other', source: 'doors', ctx: `Version: ${client.version}, mode: ${client.mode}`,
       });
     }
     return `Waiting for your approval (card ${id})`;

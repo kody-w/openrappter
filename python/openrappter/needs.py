@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -26,6 +27,8 @@ class NeedClosed(NeedError):
 
 
 _ID = re.compile(r"[A-Za-z0-9._-]{1,80}")
+_CLASSES = ("join", "absorb-fold", "collapse", "restart", "tidy", "task", "memory",
+            "paid", "publish", "delete", "create-remote", "invite", "other")
 HOOK_TIMEOUT = 55
 
 
@@ -74,7 +77,8 @@ def _timestamp(value) -> bool:
 
 
 def create(title: str, opts: list[dict] | list[str], *, ctx: str | None = None,
-           source: str = "openrappter", id: str | None = None, ttl: float | None = None) -> dict:
+           source: str = "openrappter", id: str | None = None, ttl: float | None = None,
+           card_class: str = "other") -> dict:
     if id is None:
         id = uuid.uuid4().hex
     path = _path(id)
@@ -86,6 +90,7 @@ def create(title: str, opts: list[dict] | list[str], *, ctx: str | None = None,
         raise ValueError("Expected a finite TTL")
     now = time.time()
     card = {"v": 1, "id": id, "title": title, "opts": opts, "source": source,
+            "class": card_class if card_class in _CLASSES else "other",
             "created": now, "expires": None if ttl is None else now + ttl}
     if ctx is not None:
         card["ctx"] = ctx
@@ -94,6 +99,8 @@ def create(title: str, opts: list[dict] | list[str], *, ctx: str | None = None,
             or (parent_id and parent_id != id and _path(parent_id).exists())):
         raise NeedError(f"Card already exists: {id}")
     _write(path, json.dumps(card, allow_nan=False).encode())
+    if card.get("class") not in _CLASSES:
+        card["class"] = "other"
     return card
 
 
@@ -126,7 +133,7 @@ def list_open() -> list[dict]:
 def answer(id: str, choice: int, by: str) -> dict:
     card = get(id)
     path = _path(id, ".answer.json")
-    if not card or _expired(card) or path.exists():
+    if not card or _expired(card):
         raise NeedClosed(f"Card closed or already answered: {id}")
     if type(choice) is not int or not 1 <= choice <= len(card["opts"]):
         raise ValueError("Choice out of range")
@@ -138,7 +145,16 @@ def answer(id: str, choice: int, by: str) -> dict:
     try:
         _write(path, json.dumps(result).encode(), exclusive=True)
     except FileExistsError as exc:
-        raise NeedClosed(f"Card already answered: {id}") from exc
+        prior = read_answer(id)
+        if not prior or prior.get("standIn") is not True:
+            raise NeedClosed(f"Card already answered: {id}") from exc
+        _write(path, json.dumps(result).encode())
+        event = {"time": datetime.now(timezone.utc).isoformat(), "card": id, "class": card["class"],
+                 "decision": "override", "choice": choice, "by": by, "hash": None, "facts": {},
+                 "reason": f"Owner replaced choice {prior['choice']}"}
+        with open(path.parent / "stand-in.jsonl", "a", encoding="utf-8",
+                  opener=lambda p, flags: os.open(p, flags, 0o600)) as journal:
+            journal.write(json.dumps(event) + "\n")
     return result
 
 
@@ -228,7 +244,7 @@ def _handle_event(event: dict) -> None:
             {"label": "Allow once", "action": "allow", "rec": True},
             {"label": "No", "action": "deny"},
             {"label": "Always", "action": "allow-always"},
-        ], id=cid, source="claude-code", ctx=str(ctx)[:300], ttl=HOOK_TIMEOUT)
+        ], id=cid, card_class="task", source="claude-code", ctx=str(ctx)[:300], ttl=HOOK_TIMEOUT)
         result = wait(cid, HOOK_TIMEOUT)
         if not result:
             withdraw(cid)

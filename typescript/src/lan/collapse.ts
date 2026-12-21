@@ -2,11 +2,11 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { create, get, readAnswer, withdraw, type Answer } from '../needs/index.js';
 import { policy, scanned } from './absorb.js';
-import { choices, type Choice } from './choices.js';
+import { choiceLog, choices, type Choice } from './choices.js';
 import { call } from './client.js';
 import { checkpoint, install, log } from './fold.js';
 import { brainAgents, readRegular, stat } from './holding-files.js';
-import { activeVersion, canFold, holdings, inspect, item, key, localFiles, ownerPick, reference, route, selectVersion, verify, type Item } from './holdings.js';
+import { activeVersion, canFold, holdings, inspect, item, key, localFiles, ownerPick, reference, route, selectVersion, useVersion, verify, type Item } from './holdings.js';
 import { judge, weld, type Candidate, type Verdict } from './judge.js';
 import { config, localPeer, peers, type Peer } from './peers.js';
 import { cap, hash } from './repos.js';
@@ -184,6 +184,17 @@ export async function applyCollapseAnswer(home: string, answer: Answer) {
   journal.record({ ...entry, child: undefined, status: 'selected' });
 }
 
+export function undoCollapse(home: string, card: string) {
+  const entry = choiceLog(home).find(e => e.card === card && e.status === 'selected');
+  if (!entry) return;
+  if (!entry.active) return 'Cannot undo: no previous active version';
+  const name = entry.key.slice(entry.key.indexOf(':') + 1);
+  if (choices(home, entry.key).entries.at(-1)?.card !== card ||
+      wave(home, name).find(v => v.active)?.item.sha256 !== entry.winner) return 'Cannot undo: selection changed';
+  useVersion(home, `${name}@${entry.active}`);
+  return `Restored ${name}@${entry.active.slice(0, 12)}`;
+}
+
 export async function collapse(home: string, name: string, opts: { judge?: string; plan?: boolean; reconsider?: boolean } = {}) {
   const rows = wave(home, name);
   if (!['agent', 'brainstem-agent'].includes(rows[0].item.kind)) throw new Error('Collapse judges agent files only');
@@ -250,7 +261,7 @@ export async function collapse(home: string, name: string, opts: { judge?: strin
       const why = scores.filter(s => s.sha256 === current || s.sha256 === winner)
         .map(s => `${s.sha256.slice(0, 4)}: ${s.notes.slice(0, 100) || `score ${s.score}`}`);
       if (!await get(card, home)) await create(title, ['Use it', 'Keep mine', 'Show why'].map(label => ({ label, action: id })), {
-        id: card, source: 'absorb', ctx: `Margin ${margin}\n${why.join('\n')}`,
+        id: card, class: 'collapse', source: 'absorb', ctx: `Margin ${margin}\n${why.join('\n')}`,
       }, home);
       return [...lines, 'Waiting for your answer'];
     }

@@ -219,7 +219,7 @@ async function accept(local: LocalPeer, peer: Peer, key: string, a: Answer, rela
   if (relay && parent) await deliver(local, parent, { op: 'answer', id: key, answer: a });
   if (s.notify && existsSync(join(dir, 'shown')) && claim(join(dir, 'notified'))) {
     await create(`Pack find: ${member(a).name} answered`, ['Got it'],
-      { id: `find-${key}`, source: 'pack', ctx: `openrappter pack find --answers ${key}` }, local.home);
+      { id: `find-${key}`, class: 'other', source: 'pack', ctx: `openrappter pack find --answers ${key}` }, local.home);
   }
 }
 

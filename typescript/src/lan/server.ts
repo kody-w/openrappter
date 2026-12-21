@@ -292,7 +292,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (!notify) return socket.write(`${name}: ${pairing.code}\n`);
     try {
       const card = await create(`Pairing code for ${name}`, ['Got it'], {
-        ctx: pairing.code, source: 'lan', ttl: (pairing.expiresAt - Date.now()) / 1000,
+        class: 'other', ctx: pairing.code, source: 'lan', ttl: (pairing.expiresAt - Date.now()) / 1000,
       });
       cardId = card.id;
       if (active?.socket !== socket) return cancel();

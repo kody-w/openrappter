@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runIsolated, sandbox, scratch } from './judge-runner.js';
 import { judge, parseVerdict } from './judge.js';
 import { answer, listOpen } from '../needs/index.js';
+import { history, undo } from '../needs/stand-in.js';
 import { choices } from './choices.js';
 import { collapse, versions } from './collapse.js';
 import { log } from './fold.js';
@@ -218,6 +219,21 @@ it('lists same-name Brainstem stubs but never offers them for transfer', () => {
   writeFileSync(join(recovery, file), 'pass');
   expect(versions(home, file)).toHaveLength(2);
   expect(holdings(home).items.find(i => i.sha256 === hash('pass'))?.inPlace).toBe(true);
+});
+
+it('restores the previous active version after a stand-in selection', async () => {
+  put(mine, true);
+  put(other);
+  const tool = join(home, 'approve.cjs');
+  writeFileSync(tool, `console.log('{"choice":1,"reason":"higher score"}')`);
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ needs: { standIn: {
+    name: 'Test', command: `node "${tool}"`,
+  } } }), { mode: 0o600 });
+  await collapse(home, name);
+  expect(active()).toBe(join(side(other), name));
+  const [entry] = await history();
+  expect(await undo(entry.card)).toContain('Restored');
+  expect(active()).toBe(name);
 });
 
 it.each([1, 2, 3])('asks once and applies answer %i only to the proposed hashes', async choice => {

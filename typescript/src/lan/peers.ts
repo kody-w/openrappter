@@ -18,7 +18,7 @@ export const carrier = z.strictObject({
 });
 const peer = identity.extend({
   host: z.string(), token_for_them_to_use: token, token_we_use: token, paired_at: z.string(),
-  lend: z.boolean().optional(),
+  lend: z.boolean().optional(), joinCard: z.string().optional(),
 });
 export type Peer = z.infer<typeof peer>;
 export type Address = Pick<Peer, 'host' | 'port'> & { id?: string };
@@ -149,9 +149,9 @@ export function learnName(home: string, peer: Peer, next: string) {
   return next;
 }
 
-export function remember(local: LocalPeer, remote: z.infer<typeof offer>, host: string, issued: string) {
+export function remember(local: LocalPeer, remote: z.infer<typeof offer>, host: string, issued: string, joinCard?: string) {
   updatePeer(local.home, remote.id, {
     id: remote.id, name: remote.name, host, port: remote.port, paired_at: new Date().toISOString(),
-    token_for_them_to_use: issued, token_we_use: remote.token,
+    token_for_them_to_use: issued, token_we_use: remote.token, joinCard,
   });
 }

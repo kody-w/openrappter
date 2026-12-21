@@ -147,7 +147,7 @@ export async function decideOwners(home: string, names: Set<string>) {
       }
     } else if (!await get(id, home)) {
       await create(`Absorb material from ${owner}?`, ['Yes, fold and spread', 'Use it there only', 'Never'],
-        { id, source: 'absorb' }, home);
+        { id, class: 'other', source: 'absorb' }, home);
     }
   }
 }
@@ -167,7 +167,7 @@ export async function discoverRepos(home: string, ask = true) {
   const answer = await readAnswer(id, home);
   if (ask && found.length && !answer && !await get(id, home)) {
     await create('Add these repositories to Absorb?', ['Add them', 'Not now'],
-      { source: 'absorb', id, ctx: found.map(f => f.identity).join('\n') }, home);
+      { class: 'other', source: 'absorb', id, ctx: found.map(f => f.identity).join('\n') }, home);
   }
   const { path, data } = config(home);
   const absorb = paths.parse(data.absorb ?? {});

@@ -15,8 +15,11 @@ import { create, get, notifyCommand } from '../needs/index.js';
 
 const packaged = fileURLToPath(new URL('../organs/hatch/', import.meta.url));
 const bundle = existsSync(packaged) ? packaged : fileURLToPath(new URL('../../../organs/hatch/', import.meta.url));
-const previous = '77f413996db72227d6b96cf4b81c0094411cddaacdb4d175d8bd8a1fa48ecdec';
-const digest = '8e78533f8dcf2f12b5ac984002a899ad3d1741b37d0653a3a15a5fda368f749c';
+const previous = new Set([
+  '77f413996db72227d6b96cf4b81c0094411cddaacdb4d175d8bd8a1fa48ecdec',
+  '8e78533f8dcf2f12b5ac984002a899ad3d1741b37d0653a3a15a5fda368f749c',
+]);
+const digest = '6368fef6fc8040c6708c3dcd75814b9216ebc60192b2d7a21ba58276bca40fe4';
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 const home = () => process.env.OPENRAPPTER_HOME || join(homedir(), '.openrappter');
@@ -146,7 +149,7 @@ export async function runHatch(action: string, args: string[] = []) {
     if (!existsSync(kernel)) throw new Error('Install the global Brainstem first.');
     mkdirSync(dirname(agent), { recursive: true });
     if (!existsSync(agent)) writeFileSync(agent, bytes, { flag: 'wx', mode: 0o600 });
-    else if (lstatSync(agent).isFile() && createHash('sha256').update(readFileSync(agent)).digest('hex') === previous) {
+    else if (lstatSync(agent).isFile() && previous.has(createHash('sha256').update(readFileSync(agent)).digest('hex'))) {
       save(agent, bytes.toString());
     } else verifiedAgent(agent);
     // Brainstem and the login service may not inherit the interactive user's PATH.
@@ -197,7 +200,7 @@ export function registerHatchCommand(program: Command) {
   hatch.command('invite-to-pack <peer>').action((peer: string) => runHatch('invite-to-pack', [peer]));
   hatch.command('approval <id> <title> <context> <expires>', { hidden: true })
     .action(async (id: string, title: string, ctx: string, expires: string) => {
-      if (!await get(id)) await create(title, ['Join', 'Not now'], { id, ctx, source: 'hatch', expires: Number(expires) });
+      if (!await get(id)) await create(title, ['Join', 'Not now'], { id, class: 'invite', ctx, source: 'hatch', expires: Number(expires) });
       if (!notifyCommand() && !relaySetting(home()).peer) console.log('Hatch return required');
     });
 }

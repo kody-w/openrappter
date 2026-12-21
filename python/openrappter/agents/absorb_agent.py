@@ -151,7 +151,7 @@ class AbsorbAgent(BasicAgent):
             ctx = "\n".join([*checks, "Runs local Python code on discovery.", source,
                              description[:500], f"SHA256: {digest}"])
             needs.create(f"Learn {display}?", ["Learn it", "Not now"], ctx=ctx,
-                         source="absorb", id=card_id)
+                         source="absorb", id=card_id, card_class="task")
         except (OSError, ValueError, needs.NeedError):
             staged.unlink()
             staged.with_suffix(".json").unlink(missing_ok=True)

@@ -7,6 +7,7 @@ import { recentlySeen } from '../lan/outbox.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
 import { paired } from './lan.js';
 import { saveConfig } from '../env.js';
+import { digest, history, switchStandIn, undo } from '../needs/stand-in.js';
 
 async function relay(requested?: string) {
   const home = homeDir();
@@ -34,6 +35,15 @@ async function relay(requested?: string) {
 // Approval cards from the command line: list the open ones and answer one (for a notifier relaying a person's reply).
 export function registerNeedsCommand(program: Command): void {
   const needs = program.command('needs').description('Approval cards: list open ones, answer one');
+  const standIn = needs.command('stand-in').description('Scoped answers for the owner');
+  for (const action of ['on', 'off', 'status'] as const) {
+    standIn.command(action).action(async () => console.log(await switchStandIn(action)));
+  }
+  standIn.command('log').option('--since <date>', 'ISO date or timestamp').action(async ({ since }) => {
+    for (const row of await history(since)) console.log(JSON.stringify(row));
+  });
+  standIn.command('digest').action(async () => console.log(await digest()));
+  standIn.command('undo <card>').action(async (id: string) => console.log(await undo(id)));
   needs.command('relay [peer]').description('Show the approval relay, choose a paired peer, or turn it off').action(relay);
   needs.command('list').description('Open approval cards').action(async () => {
     const open = await listOpen();

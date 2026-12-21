@@ -20,6 +20,7 @@ import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
 import { fresh, scanStatus } from './inventory-cache.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { short, updateSettings, updateState } from '../update/state.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
 import { duringTask } from './activity.js';
@@ -127,6 +128,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   let active: { pairing: PairingCode; socket: Socket; attempts: number; cancel: () => void } | undefined;
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  const started = Date.now();
   const stopScans = serveHoldings(home);
   // A gateway that stops answering must say so. Stalls are synchronous work; name what last started.
   let section = 'start';
@@ -395,7 +397,22 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     // version and build let another machine see what this member runs before it is paired (doctor's pack check).
     if (method === 'peer.joinInfo') {
       if (req.headers.authorization !== undefined && !sender) return deny();
-      return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}) });
+      // A paired member also learns how long this build has run here and which builds were put back, so the pack
+      // takes a new build one member at a time (update/index.ts decide).
+      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off',
+        bad: Object.keys(updateState(home).bad).map(short).slice(-8) } : {};
+      return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}), ...facts });
+    }
+    // "Can you still reach me?" A member that changed its build asks each paired member to call it back.
+    if (method === 'peer.reach') {
+      if (!sender) return deny();
+      const began = Date.now();
+      try {
+        await call(local, sender, 'peer.joinInfo', {}, sender.token_we_use, 4000);
+        return reply({ ok: true, ms: Date.now() - began });
+      } catch (error) {
+        return reply({ ok: false, ms: Date.now() - began, why: slow(error) ? 'slow' : unreachable(error) ? 'no answer' : 'refused' });
+      }
     }
     if (method === 'peer.join') {
       if (body.length > 2048 || caller === id) return deny();

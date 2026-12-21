@@ -28,3 +28,10 @@ memory.json
 
 # Competitor reference copy (submodule removed, kept locally for reference)
 openclaw/
+
+# openrappter update: staging checkout and the kept previous build
+.update-stage/
+typescript/dist.previous/
+typescript/dist.failed/
+typescript/node_modules.previous/
+typescript/node_modules.failed/

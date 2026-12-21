@@ -1,9 +1,15 @@
 import type { Command } from 'commander';
 import { createConnection, isIPv4 } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { saveConfig } from '../env.js';
 import { joinPack, pair, peerStatus, task, unreachable } from '../lan/client.js';
 import { address, bonjour, type Discovery } from '../lan/discovery.js';
-import { config, defaultPort, homeDir, identity, localPeer, peers, setCallsign, updatePeer } from '../lan/peers.js';
+import { carrier, config, defaultPort, homeDir, identity, localPeer, peers, save, setCallsign, updatePeer } from '../lan/peers.js';
+import { acceptChannel, channels, watchChannels } from '../lan/channels.js';
+import { carrierState, statePath, wideRoute } from '../lan/carrier-state.js';
+import { queueWide } from '../lan/carriers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
 import { drop, enqueue, job, newClaim, newTicket, outbox, waitForResult } from '../lan/outbox.js';
@@ -138,6 +144,65 @@ export async function gatewayRunning(port?: number) {
   return (await gatewayHealth(port))?.gateway === true;
 }
 
+interface LanOptions {
+  firewall?: boolean; remote?: boolean; notify?: boolean; file?: string; cmd?: string;
+  send?: string; read?: string; to?: string;
+}
+
+async function carriers(action: string | undefined, id: string | undefined, value: string | undefined, options: LanOptions) {
+  const home = homeDir();
+  const { data, path, lan } = config(home);
+  const list = lan.carriers ?? [];
+  if (action === 'list' || action === 'status') {
+    console.log(list.map(c => c.name).join('\n') || 'No local carriers.');
+    if (action === 'status') {
+      const file = statePath(home, 'dropped');
+      console.log(`Dropped: ${existsSync(file) ? readFileSync(file, 'utf8') : 0}`);
+      for (const p of peers(home)) {
+        const s = carrierState(home, p);
+        console.log(`${p.name}: ${s.remaining}/200 left today; lending ${p.lend ? 'on' : 'off'}; ${s.data.last ?? 'idle'}`);
+      }
+    }
+    return;
+  }
+  if (!id) throw new Error('Specify a carrier name or paired peer.');
+  if (action === 'add' || action === 'remove') {
+    const next = list.filter(c => c.name !== id);
+    if (action === 'add') {
+      const { send, read, to } = options;
+      next.push(carrier.parse({ name: id, send, read, to }));
+    } else if (next.length === list.length) throw new Error('No such carrier');
+    const saved = typeof data.lan === 'object' ? data.lan : {};
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    save(path, JSON.stringify({ ...data, lan: { ...saved, carriers: carrier.array().max(16).parse(next) } }, null, 2));
+    return;
+  }
+  const peer = paired(id);
+  if (action === 'lend' && (value === 'on' || value === 'off')) {
+    return updatePeer(home, peer.id, { ...peer, lend: value === 'on' });
+  }
+  if (action !== 'test') throw new Error('Use lan carriers add|list|status|test|remove|lend <peer> on|off');
+  enabled();
+  const reasons: string[] = [];
+  const route = wideRoute(home, peer, reasons);
+  if (!route) throw new Error(reasons.join('; ') || 'No carrier or willing lender');
+  const { limit } = carrierState(home, peer);
+  if (limit) throw new Error(`${peer.name}: ${limit}`);
+  const ping = randomUUID();
+  const marker = statePath(home, ping);
+  const start = Date.now();
+  save(marker, peer.id);
+  try {
+    queueWide(home, peer, { payload: { ping } }, start + 120_000);
+    while (Date.now() - start < 120_000) {
+      await sleep(250);
+      const end = Number(readFileSync(marker, 'utf8'));
+      if (end) return console.log(`${route.label}: ${peer.name} round trip ${end - start} ms`);
+    }
+    throw new Error(`No pong from ${peer.name}: ${carrierState(home, peer).data.last ?? 'check both gateways'}`);
+  } finally { rmSync(marker, { force: true }); }
+}
+
 export function registerLanCommand(program: Command) {
   const sign = program.command('callsign').description("Show or change this machine's call sign");
   function showCallsign() {
@@ -155,13 +220,45 @@ export function registerLanCommand(program: Command) {
       // Queue the Windows visit under the final call sign, not the pre-join hostname.
       if (process.platform === 'win32') await offerFirewall(enabled().port, false, undefined, true);
     });
-  program.command('lan <mode> [action] [id]').description('Turn LAN on or off, show status, request a pair-code, or manage the outbox')
+  program.command('lan <mode> [action] [id] [value]').description('LAN settings, pairing, outbox, carriers, route and channels')
+    .option('--json', 'Print channel offers as JSON')
+    .option('--file <path>', 'Negotiated channel to accept instead of stdin')
+    .option('--cmd <command>', 'Watch negotiated channels from this command')
+    .option('--send <command>', 'Send one carrier line')
+    .option('--read <command>', 'Read new carrier lines')
+    .option('--to <address>', 'Carrier thread address')
     .option('--notify', 'Send the pairing code to the owner through a needs card')
     .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')
     .option('--remote', 'Defer inbound firewall setup until join instead of prompting')
-    .action(async (mode: string, action: string | undefined, id: string | undefined, options: { firewall?: boolean; notify?: boolean; remote?: boolean }) => {
+    .action(async (mode: string, action: string | undefined, id: string | undefined, value: string | undefined, options: LanOptions) => {
       if (mode === 'pair-code') return pairCode(undefined, undefined, options.notify);
       if (options.notify) throw new Error('Use lan pair-code --notify');
+      if (mode === 'carriers') return carriers(action, id, value, options);
+      if (['channels', 'accept-channel', 'watch-channels', 'route'].includes(mode)) {
+        const local = await localPeer(homeDir(), enabled());
+        if (mode === 'channels') return console.log(JSON.stringify(channels(local)));
+        if (mode === 'accept-channel') {
+          const result = await acceptChannel(local, JSON.parse(readFileSync(options.file ?? 0, 'utf8')));
+          console.log(result.message);
+          process.exitCode = result.code;
+          return;
+        }
+        if (mode === 'watch-channels') {
+          if (!options.cmd) throw new Error('Specify --cmd');
+          return watchChannels(local, options.cmd);
+        }
+        const peer = address(paired(action ?? ''), await bonjour.find(1200));
+        const info = await peerStatus(local, peer);
+        if (info.status === 'inbound') return console.log(`${peer.name}: direct (pinned hello succeeded)`);
+        if (info.status === 'pull-only') return console.log(`${peer.name}: pull (recent check-in)`);
+        if (info.blocked) return console.log(`${peer.name}: no fallback (check peer identity and pairing)`);
+        const reasons: string[] = [];
+        const route = wideRoute(local.home, peer, reasons);
+        const { limit, data } = carrierState(local.home, peer);
+        console.log(`${peer.name}: ${route?.label ?? (reasons.join('; ') || 'no willing lender or carrier')} (no direct connection or recent check-in)` +
+          `; ${limit ?? data.last ?? 'idle'}`);
+        return;
+      }
       if (mode === 'outbox') {
         const home = homeDir();
         if (action === 'drop' && id) {
@@ -180,7 +277,7 @@ export function registerLanCommand(program: Command) {
         console.log(`LAN configured ${lan.enabled ? 'on' : 'off'}: ${lan.name}, port ${lan.port}`);
         return;
       }
-      if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox');
+      if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox|carriers|route|channels|accept-channel|watch-channels');
       const saved = typeof data.lan === 'object' ? data.lan : {};
       if (lan.enabled !== (mode === 'on')) await saveConfig({ ...data, lan: { ...saved, enabled: mode === 'on' } }, path);
       console.log(await gatewayRunning() ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);

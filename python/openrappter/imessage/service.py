@@ -27,6 +27,10 @@ from openrappter import needs
 from openrappter.agents.context_memory_agent import ContextMemoryAgent
 
 
+def carrier_line(line: str) -> bool:
+    return len(line.encode()) <= 4096 and bool(re.fullmatch(r"🦖pack1 [a-zA-Z0-9_-]+", line))
+
+
 ChatRunner = Callable[
     [str, list[dict[str, str]], str, Mapping[str, Any]],
     Mapping[str, Any],
@@ -247,6 +251,16 @@ class IMessageService:
                 self._dropped_count += 1
                 return "unsupported_empty_message"
 
+            if parsed["text"].startswith("🦖pack1 "):
+                chat = parsed["chat_guid"]
+                outcome = "invalid_carrier"
+                if (conversation["type"] == "owner" and chat in self.config.owner_chat_ids
+                        and carrier_line(parsed["text"])):
+                    self.state.carrier_inbound(chat, guid, parsed["text"])
+                    outcome = "carrier"
+                self.state.mark_decision(rowid, guid, outcome)
+                return outcome
+
             prompt = self._strip_mention(parsed["text"], conversation)
             if prompt is None:
                 self.state.mark_decision(rowid, guid, "mention_required")
@@ -357,9 +371,21 @@ class IMessageService:
             try:
                 if self.supervisor.is_ready:
                     self._announce_needs()
+                    self._send_carrier()
             except Exception:
                 self._diagnostic("approval announcement poll failed")
             self._stop.wait(2)
+
+    def _send_carrier(self) -> None:
+        for chat in self.config.owner_chat_ids:
+            if not chat.startswith("iMessage;"):
+                continue
+            pending = self.state.carrier_claim(chat)
+            if pending:
+                key, line = pending
+                status = self._send(f"carrier:{key}", self.state.owner_session_key(),
+                                    {"chat_guid": chat}, line) if carrier_line(line) else "not_sent"
+                self.state.carrier_status(key, status)
 
     def _announce_needs(self) -> None:
         chat = self.config.owner_chat_ids[0]

@@ -1,4 +1,4 @@
-import { cpus, totalmem } from 'node:os';
+import { cpus, networkInterfaces, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -9,7 +9,7 @@ import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, inst
 import { log } from './fold.js';
 import { choices } from './choices.js';
 import { bench, benchHash, openBenches } from './benches.js';
-import { abilities, capabilities } from './abilities.js';
+import { abilities, abilityList, capabilities } from './abilities.js';
 export { hash, olderBody, stat };
 
 const MB = 1024 ** 2;
@@ -66,8 +66,14 @@ export function arrived(i: Item, peer: Peer): Item {
 export function route(i: Item, peer: Pick<Peer, 'id' | 'name'>) {
   return i.origin && i.origin.id !== peer.id ? `from ${i.origin.name} via ${peer.name}` : `from ${peer.name}`;
 }
+
+export function localAbilities(home: string, interfaces = networkInterfaces()) {
+  return abilities(home, interfaces).abilities;
+}
+
 export const inventory = z.object({
   items: item.array().max(512), digest,
+  abilities: abilityList.optional(),
   facts: z.object({
     ...capabilities.partial().shape,
     os: z.string().regex(/^\w{1,20}$/), arch: z.string().regex(/^\w{1,20}$/),
@@ -365,7 +371,7 @@ export function holdings(home: string, recipient?: string, paths?: Map<string, s
     }
     return !recipient || (i.origin?.id !== recipient && i.via?.id !== recipient && !(i.kind === 'memory-store' && i.origin));
   });
-  return inventory.parse({ items: values, facts, digest: listDigest(values) });
+  return inventory.parse({ items: values, facts, digest: listDigest(values), abilities: facts.abilities });
 }
 
 export function holdingFacts(home: string) {

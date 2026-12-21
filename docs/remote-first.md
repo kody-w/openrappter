@@ -59,6 +59,9 @@ The [join installers](../README.md#add-a-machine-to-your-pack) enable `openrappt
 for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Windows Startup launcher).
 `openrappter gateway start` starts the configured service and waits for the gateway and enabled LAN listener.
 
+For paired machines on different networks, [carriers and negotiated channels](carriers.md)
+let small requests and approvals travel without opening a public port.
+
 ## Known gaps (fix in this direction)
 
 - A fresh machine has no trusted relay until pairing succeeds. Preconfigure `needs.notify` or a
@@ -69,8 +72,8 @@ for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Wind
   or OS package permissions may need local setup before rerunning the installer.
 - [LAN tasks](lan.md#firewalled-peers) and [Hatch messages](organs.md#hatch-pull) work by outbound pull
   (rule 5). Existing Hatch installations need a one-time organ update.
-- [Approval relay](lan.md#approval-relay) works with one-way LAN access. If neither gateway can reach the other
-  before expiry, the card cannot reach the phone or get its reply through that peer.
+- [Approval relay](lan.md#approval-relay) needs a working route in both directions before expiry.
+  A one-way LAN connection with pull or a carrier can provide that route.
 - A pull-only machine can receive visits, but `visit list --all` can only
   query machines reachable directly. It reports any it couldn't reach.
 - Windows has no presence signal yet.

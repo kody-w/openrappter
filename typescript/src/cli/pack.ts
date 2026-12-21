@@ -17,20 +17,23 @@ export function registerPackCommand(program: Command) {
       line('Paddocks');
       line(`${local.name} (here) ${local.os} ${local.version}`);
       holds(local.holds).split('\n').forEach(line);
+      local.abilities?.forEach(line);
       pack.versions?.forEach(line);
       line(`LAN ${local.lan ? 'on' : 'off'} / autostart ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}`);
       for (const p of peers) {
         line(`${p.name} [${p.fingerprint}]`);
         holds(p.holds).split('\n').forEach(line);
+        p.abilities?.forEach(line);
+        if (p.budget) line(p.budget);
         if (p.absorb) line(`new to you: ${p.newToYou} / ${p.absorb}`);
-        line([p.status, p.os, p.version].filter(Boolean).join(' '));
+        line([p.wide ?? p.status, p.os, p.version].filter(Boolean).join(' '));
         line(`Last seen: ${p.lastSeen ? new Date(p.lastSeen).toISOString() : 'unknown'}`);
       }
       line('Workbenches');
       for (const bench of pack.benches ?? []) bench.forEach(line);
       line('Gates');
       if (!peers.length) line('No paired machines');
-      for (const p of peers) line(`${p.name}: ${gateLabel[p.status]}`);
+      for (const p of peers) line(`${p.name}: ${p.wide ?? gateLabel[p.status]}`);
       for (const p of pack.fence ?? []) line(`${p.name}: at the fence (${p.invite})`);
       line(`Ranger visits: ${pack.visits.length}`);
       for (const v of pack.visits) {

@@ -12,14 +12,20 @@ const port = z.number().int().min(1).max(65535);
 export const token = z.string().regex(/^[a-f0-9]{64}$/);
 export const identity = z.object({ id: z.string().regex(/^[\w-]{43}$/), name, port });
 export const offer = identity.extend({ token });
+export const carrier = z.strictObject({
+  name: z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,31}$/),
+  send: z.string().trim().min(1), read: z.string().trim().min(1), to: z.string().trim().min(1),
+});
 const peer = identity.extend({
   host: z.string(), token_for_them_to_use: token, token_we_use: token, paired_at: z.string(),
+  lend: z.boolean().optional(),
 });
 export type Peer = z.infer<typeof peer>;
 export type Address = Pick<Peer, 'host' | 'port'> & { id?: string };
 const settings = z.object({
   enabled: z.boolean().default(false), port: port.default(defaultPort),
   name: name.default(hostname().split('.')[0].slice(0, 60)),
+  carriers: carrier.array().max(16).refine(cs => new Set(cs.map(c => c.name)).size === cs.length).optional(),
 });
 export type Settings = z.infer<typeof settings>;
 

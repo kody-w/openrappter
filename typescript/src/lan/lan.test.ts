@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
@@ -26,14 +27,14 @@ import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, listVisits, thisMachine } from '../visits/index.js';
 import { watchPresence } from '../visits/presence.js';
-import { call, freshToken, joinPack, pair, task } from './client.js';
+import { call, freshToken, helloDetails, joinPack, pair, task } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
 import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, fetchHolding, hash, holdings, key, useVersion } from './holdings.js';
+import { activeVersion, fetchHolding, hash, holdings, key, localAbilities, useVersion } from './holdings.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
 import { holds } from './pack-types.js';
@@ -41,6 +42,13 @@ import { append, changes, exchangeDeltas, history, merge } from './ledger.js';
 import { tend } from './homeostasis.js';
 import * as presence from '../visits/index.js';
 import { DreamAgent } from '../agents/DreamAgent.js';
+import { acceptChannel, channels, watchChannels } from './channels.js';
+import { carrierState, reserve, statePath, wideRoute } from './carrier-state.js';
+import { day, vitals } from './rest-store.js';
+import { bestMember } from './abilities.js';
+import { inspectEnvelope, seal, unseal } from './envelope.js';
+import { queueWide } from './carriers.js';
+import { visitOffers } from './visits.js';
 
 const host = '127.0.0.1';
 const settings = { enabled: true, port: 0, name: 'A' };
@@ -987,6 +995,304 @@ describe('LAN peers', () => {
     remember(right.local, { ...left.local, token: two }, host, one);
     if (pullOnly) visible.delete(right.local.id);
   }
+
+  function configureRoad(server: typeof a, code = 0, needs = {}) {
+    const to = join(root, 'thread');
+    if (!existsSync(to)) put(root, 'thread', '');
+    put(root, 'read.sh', 'awk -v cursor="$OPENRAPPTER_CARRIER_CURSOR" \'NR > cursor\' "$OPENRAPPTER_CARRIER_TO"\n');
+    put(server.local.home, 'send.sh', `${code === 2 ? '' : 'cat >> "$OPENRAPPTER_CARRIER_TO"'}\nexit ${code}\n`);
+    const carriers = [{ name: 'imessage', to, send: 'sh "$OPENRAPPTER_HOME/send.sh"', read: `sh "${root}/read.sh"` }];
+    const { name, port } = server.local;
+    put(server.local.home, 'config.json', JSON.stringify({ lan: { name, port, enabled: true, carriers }, needs }));
+    return to;
+  }
+
+  function isolate(left: typeof a, right: typeof a) {
+    connect(left, right, true);
+    visible.delete(left.local.id);
+    const sender = peers(right.local.home).find(p => p.id === left.local.id)!;
+    updatePeer(right.local.home, sender.id, { ...sender, port: 1 });
+    return peers(left.local.home).find(p => p.id === right.local.id)!;
+  }
+
+  it('moves an offline task through the ordinary Allow card and returns the cached answer without leaking tokens', async () => {
+    const peer = isolate(a, b);
+    const thread = configureRoad(a);
+    configureRoad(b);
+    const item = newTicket(newClaim());
+    enqueue(a.local.home, peer, item, 'private task');
+    await a.checkIn();
+    await b.checkIn();
+    expect(run).not.toHaveBeenCalled();
+    expect((await decide(1)).ctx).toBe('private task');
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    await b.checkIn();
+    await a.checkIn();
+    await expect(waitForResult(a.local.home, peer, item)).resolves.toBe('Answer: private task');
+    const lines = readFileSync(thread, 'utf8').trim().split('\n');
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(line).toMatch(/^🦖pack1 [\w-]+$/);
+      for (const secret of [peer.token_we_use, peer.token_for_them_to_use, 'private task']) expect(line).not.toContain(secret);
+    }
+    expect(carrierState(a.local.home, peer).data.received).toBe(1);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('relays only a ticketed card choice over the thread and shows the wide road in pack', async () => {
+    vi.stubEnv('OPENRAPPTER_NEEDS_DIR', undefined);
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    isolate(a, b);
+    configureRoad(a, 0, { relay: 'B', relayId: b.local.id });
+    configureRoad(b, 0, { notify: '/usr/bin/true' });
+    const card = await create('Proceed?', ['Allow', 'No']);
+    await a.checkIn();
+    await b.checkIn();
+    const [copy] = await listOpen(b.local.home);
+    expect(copy.title).toBe('A: Proceed?');
+    await answer(copy.id, 1, 'phone', b.local.home);
+    await b.checkIn();
+    await a.checkIn();
+    expect(await readAnswer(card.id)).toMatchObject({ choice: 1, by: 'phone via B' });
+    expect((await packStatus()).peers[0]).toMatchObject({ wide: 'wide road (imessage)', budget: '198/200 carrier sends left today' });
+  });
+
+  it('rejects tampering, replay, stale, unknown, self, unsigned, wrong recipient and oversized envelopes', async () => {
+    const peer = isolate(a, b);
+    const thread = configureRoad(b);
+    const [sender] = peers(b.local.home);
+    const expiry = Date.now() + 60_000;
+    const text = JSON.stringify({ ping: randomUUID() });
+    const valid = seal(a.local, peer, 1, expiry, text)!;
+    const next = seal(a.local, peer, 2, expiry, text)!;
+    const invalid = [next.slice(0, -4) + '!!!!', next.slice(0, -6) + (next.at(-6) === 'a' ? 'b' : 'a') + next.slice(-5),
+      seal(a.local, peer, 3, Date.now() - 1, text), seal(a.local, { ...peer, id: 'x'.repeat(43) }, 4, expiry, text),
+      seal({ ...a.local, id: 'x'.repeat(43) }, peer, 5, expiry, text), seal(b.local, sender, 6, expiry, text),
+      'unsigned', '🦖pack1 ' + 'a'.repeat(4096), valid];
+    put(root, 'thread', [valid, ...invalid].join('\n') + '\n');
+    await b.checkIn();
+    expect(carrierState(b.local.home, sender).data.received).toBe(1);
+    expect(Number(readFileSync(statePath(b.local.home, 'dropped')))).toBe(invalid.length);
+    expect(readFileSync(thread, 'utf8').trim().split('\n')).toHaveLength(invalid.length + 2);
+    expect(seal(a.local, peer, 9, expiry, 'a'.repeat(4096))).toBeUndefined();
+    expect(unseal(b.local, sender, inspectEnvelope(seal(a.local, peer, 2, expiry, text, true)!)!, 1)).toBe(text);
+  });
+
+  it('returns visit and find receipts over the carrier without sending holding bytes', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    const peer = isolate(a, b);
+    configureRoad(a);
+    configureRoad(b);
+    put(b.local.home, 'agents/weather.js', 'description: "forecast"');
+    addVisit('Connect the drive', { machine: 'B' });
+    const query = await packFind({ words: 'forecast' });
+    expect(query.hits).toEqual([]);
+    await a.checkIn();
+    await b.checkIn();
+    await a.checkIn();
+    await b.checkIn();
+    expect(visitOffers(a.local.home, peer)).toEqual([]);
+    expect((await packFind({ answers: query.id })).hits).toEqual([expect.stringContaining('weather.js on B')]);
+    expect(findOffers(b.local.home, peers(b.local.home)[0])).toEqual([]);
+    expect(existsSync(join(a.local.home, 'agents/weather.js'))).toBe(false);
+  });
+
+  async function lanCli(...args: string[]) {
+    const cli = new Command();
+    registerLanCommand(cli);
+    await cli.parseAsync(['lan', ...args], { from: 'user' });
+  }
+
+  it('reports a real ping round trip and prefers direct and recent pull to the wide road', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const peer = isolate(a, b);
+    configureRoad(a);
+    configureRoad(b);
+    await lanCli('route', 'B');
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('wide road (imessage)'));
+    const test = lanCli('carriers', 'test', 'B');
+    await a.checkIn();
+    await b.checkIn();
+    await a.checkIn();
+    await test;
+    expect(log).toHaveBeenLastCalledWith(expect.stringMatching(/B round trip \d+ ms/));
+    outbox(a.local.home, peer, true);
+    await lanCli('route', 'B');
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('pull (recent check-in)'));
+    updatePeer(a.local.home, peer.id, { ...peer, port: b.local.port });
+    await lanCli('route', 'B');
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('direct'));
+    await lanCli('carriers', 'status');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('199/200'));
+  });
+
+  it('prefers recent pull, retries explicit not-sent only, and counts ambiguous attempts against both limits', async () => {
+    const peer = isolate(a, b);
+    const home = a.local.home;
+    const thread = configureRoad(a, 2);
+    outbox(home, peer, true);
+    enqueue(home, peer, newTicket(newClaim()), 'one');
+    await a.checkIn();
+    expect(outbox(home, peer)).toHaveLength(1);
+    const now = Date.now() + 91_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    await a.checkIn();
+    expect(carrierState(home, peer).data.last).toBe('not sent');
+    configureRoad(a, 3);
+    await a.checkIn();
+    await a.checkIn();
+    expect(carrierState(home, peer).data.last).toBe('ambiguous');
+    expect(readFileSync(thread, 'utf8').trim().split('\n')).toHaveLength(1);
+    for (let i = 2; i < 200; i++) {
+      if (i % 6 === 0) {
+        expect(reserve(home, peer, `blocked${i}`, now + day)).toBe('minute rate limit');
+        clock.mockReturnValue(now + (i / 6) * 60_001);
+      }
+      expect(reserve(home, peer, String(i), now + day)).toBeUndefined();
+    }
+    expect(reserve(home, peer, 'overflow', now + day)).toBe('daily budget exhausted');
+    expect(carrierState(home, peer).remaining).toBe(0);
+  });
+
+  it('borrows a carrier over pinned LAN, pulls the sealed reply, and names refusal and exhausted lender', async () => {
+    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    try {
+      const destination = isolate(a, c);
+      connect(a, b);
+      const thread = configureRoad(b);
+      configureRoad(c);
+      const [borrower] = peers(b.local.home);
+      vi.stubEnv('OPENRAPPTER_HOME', b.local.home);
+      await lanCli('carriers', 'lend', 'A', 'on');
+      expect(peers(b.local.home)[0].lend).toBe(true);
+      await lanCli('carriers', 'lend', 'A', 'off');
+      vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+      put(a.local.home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
+      vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await a.checkIn();
+      expect(wideRoute(a.local.home, destination)).toBeUndefined();
+      await lanCli('route', 'C');
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining('B: lending refused'));
+      updatePeer(b.local.home, borrower.id, { ...borrower, lend: true });
+      await a.checkIn();
+      expect(wideRoute(a.local.home, destination)?.label).toBe('wide road (imessage) via B');
+      const ping = randomUUID();
+      const marker = statePath(a.local.home, ping);
+      put(a.local.home, `lan/carriers/${ping}`, c.local.id);
+      queueWide(a.local.home, destination, { payload: { ping } }, Date.now() + 60_000);
+      await a.checkIn();
+      const line = readFileSync(thread, 'utf8').trim();
+      const e = inspectEnvelope(line)!;
+      expect(e.to).toBe(c.local.id);
+      expect(unseal({ ...b.local, id: c.local.id }, borrower, e, 0)).toBeUndefined();
+      await c.checkIn();
+      await b.checkIn();
+      await a.checkIn();
+      expect(Number(readFileSync(marker))).toBeGreaterThan(0);
+      const lender = peers(a.local.home).find(p => p.id === b.local.id)!;
+      const request = async () => call(a.local, lender, 'peer.carry', {
+        id: randomUUID(), send: 'imessage', line: seal(a.local, destination, 10, Date.now() + 60_000, '{}'),
+      }, lender.token_we_use);
+      const budget = carrierState(b.local.home, borrower);
+      budget.data.times = Array(200).fill(Date.now());
+      budget.write();
+      expect((await request()).result).toEqual({ status: 'daily budget exhausted' });
+      await a.checkIn();
+      await lanCli('route', 'C');
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining('B: daily budget exhausted'));
+      updatePeer(b.local.home, borrower.id, borrower);
+      expect((await request()).result).toEqual({ status: 'refused' });
+    } finally { await c.stop(); }
+  }, 15_000);
+
+  it('derives capabilities and per-subnet names without exposing handles, commands or addresses', async () => {
+    configureRoad(b, 0, { notify: 'secret-notifier' });
+    const { home } = b.local;
+    put(home, 'config.json', JSON.stringify({ ...config(home).data,
+      homeostasis: { abilities: ['render', 'carrier:fake'], specialties: ['studio'] } }));
+    mkdirSync(join(b.local.home, '.brainstem/src/rapp_brainstem/agents'), { recursive: true });
+    const n = { family: 'IPv4' as const, internal: false, netmask: '255.255.255.0', mac: '', cidr: null };
+    const interfaces = { nic: [{ ...n, address: '192.168.1.3' }, { ...n, address: '192.168.1.4' }] };
+    const values = localAbilities(b.local.home, interfaces);
+    const tools = ['ffmpeg', 'blender', 'git', 'nvidia-smi', 'gpu'];
+    expect(values.filter(v => !tools.includes(v) && !v.startsWith('net:'))).toEqual([
+      process.platform, process.arch, 'node', 'render', 'studio', 'carrier:imessage', 'notify',
+      `os:${process.platform}`, 'runtime:node', 'runtime:python',
+    ].sort());
+    expect(values.filter(v => v.startsWith('net:'))).toEqual([expect.stringMatching(/^net:[a-f0-9]{12}$/)]);
+    const own = holdings(home);
+    expect(own.abilities).toContain('carrier:imessage');
+    expect(own.facts.abilities).toEqual(own.abilities);
+    await tend({ gateway: true, rhythm: 'pulse' }, home);
+    const pulse = vitals(home)!;
+    expect(pulse.abilities).toEqual(own.abilities);
+    expect(bestMember([pulse], ['carrier:imessage', 'render', 'studio'])).toBe(pulse);
+    connect(a, b);
+    const hello = await helloDetails(a.local, peers(a.local.home)[0]);
+    expect(hello.advert?.abilities).toEqual(pulse.abilities);
+  });
+
+  it('hands off over pull when only the lender can initiate LAN connections', async () => {
+    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    try {
+      const destination = isolate(a, c);
+      connect(a, b, true);
+      const thread = configureRoad(b);
+      configureRoad(c);
+      const [borrower] = peers(b.local.home);
+      updatePeer(b.local.home, borrower.id, { ...borrower, lend: true });
+      await b.checkIn();
+      const ping = randomUUID();
+      put(a.local.home, `lan/carriers/${ping}`, c.local.id);
+      queueWide(a.local.home, destination, { payload: { ping } }, Date.now() + 60_000);
+      await a.checkIn();
+      expect(readFileSync(thread, 'utf8')).toBe('');
+      await b.checkIn();
+      await c.checkIn();
+      await b.checkIn();
+      expect(Number(readFileSync(statePath(a.local.home, ping)))).toBeGreaterThan(0);
+    } finally { await c.stop(); }
+  });
+
+  it('offers stable certificate pins and applies a negotiated channel only after normal owner approval', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    const nic = { family: 'IPv4' as const, internal: false, address: host, netmask: '255.0.0.0', mac: '', cidr: null };
+    const offers = channels(b.local, { nic: [nic, { ...nic, address: '10.0.0.2' }] });
+    expect(offers).toHaveLength(2);
+    const offer = offers.find(o => o.locator.includes(host))!;
+    const again = await localPeer(b.local.home, { ...settings, port: b.local.port });
+    expect(channels(again, { nic: [nic] })).toEqual([offer]);
+    expect(offer.fingerprint).toBe(hash(new X509Certificate(b.local.tls.cert).raw));
+    const fingerprint = 'ab'.repeat(32);
+    expect((await acceptChannel(a.local, { ...offer, fingerprint, id: Buffer.from(fingerprint, 'hex').toString('base64url') })).code).toBe(4);
+    expect(await listOpen()).toEqual([]);
+    expect((await acceptChannel(a.local, offer, true)).code).toBe(4);
+    expect(await listOpen()).toEqual([]);
+    expect((await acceptChannel(a.local, { ...offer, locator: `lan://${host}:1` })).code).toBe(5);
+    await expect(acceptChannel(a.local, { ...offer, locator: `${offer.locator}?key=bad` })).rejects.toThrow();
+    const denied = acceptChannel(a.local, offer);
+    await answer((await joinCards()).find(c => c.opts.length === 2)!.id, 2, 'cli');
+    expect((await denied).code).toBe(3);
+    const joining = acceptChannel(a.local, offer);
+    await answer((await joinCards()).find(c => c.opts.length === 2)!.id, 1, 'cli');
+    expect((await joining).code).toBe(0);
+    const [peer] = peers(a.local.home);
+    updatePeer(a.local.home, peer.id, { ...peer, port: 1 });
+    configureRoad(a);
+    put(root, 'thread', JSON.stringify({ channel: offer }) + '\n');
+    await a.checkIn();
+    expect(peers(a.local.home)[0].port).toBe(b.local.port);
+    put(root, 'offers', `${JSON.stringify(offer)}\n${JSON.stringify(offer)}\n`);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await watchChannels(a.local, `cat "${root}/offers"`);
+    await watchChannels(a.local, `cat "${root}/offers"`);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(readdirSync(join(a.local.home, 'lan/channels'))).toHaveLength(1);
+  }, 15_000);
 
   it('finds a pull-only checkout through B once, returning metadata and one late card', async () => {
     const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;

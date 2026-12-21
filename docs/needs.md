@@ -58,7 +58,7 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 |---|---|
 | Python library and CLI: `openrappter needs list/show/answer/create/prune` | `python/openrappter/needs.py` |
 | Claude Code hook (PermissionRequest, Notification, Stop) and its installer: `openrappter needs install-claude-hook` | `python/openrappter/needs.py` |
-| iMessage: new cards are sent to the owner as a numbered list, and a bare-number reply answers the most recently sent open card | `python/openrappter/imessage/service.py` |
+| iMessage: new cards are sent to the owner as a numbered list, and a bare-number reply answers the most recently sent open card; `all` (or `approve all`, `all 2`) gives one choice to every open card that was texted, except cards that delete something | `python/openrappter/imessage/service.py` |
 | TypeScript library and the gateway RPCs `needs.list`, `needs.answer`, `needs.create`, plus a `needs.changed` event | `typescript/src/needs/` |
 
 ## Telling the person (notify hook)

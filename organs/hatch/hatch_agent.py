@@ -41,6 +41,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
 import ssl
@@ -59,6 +60,9 @@ if __name__ != "__main__":
 ROOT = Path(os.getenv("OPENRAPPTER_HOME") or "~/.openrappter").expanduser() / "hatch"
 ROUTE = "/v1/presence"
 MESSAGES = "/v1/messages"
+PULL = MESSAGES + "/pull"
+ID = re.compile("[0-9a-f]{32}")
+PIN = re.compile("[A-Za-z0-9_-]{43}")
 SYNC_PORT = 8443
 HOST = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\.local")
 
@@ -167,31 +171,250 @@ def _mailbox():
         channel TEXT NOT NULL, id TEXT NOT NULL, role TEXT NOT NULL,
         content TEXT NOT NULL, pending INTEGER NOT NULL,
         UNIQUE(channel, role, id))""")
+    if not any(row[1] == "kind" for row in db.execute("PRAGMA table_info(messages)")):
+        # Multiple interface listeners can start against the same old mailbox.
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if not any(row[1] == "kind" for row in db.execute("PRAGMA table_info(messages)")):
+                db.execute("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'")
+                db.execute("ALTER TABLE messages ADD COLUMN via TEXT DEFAULT 'pushed'")
+                db.execute("ALTER TABLE messages ADD COLUMN ack INTEGER NOT NULL DEFAULT 0")
+                db.execute("ALTER TABLE messages ADD COLUMN expires INTEGER")
+    db.execute("""CREATE TABLE IF NOT EXISTS invites (
+        channel TEXT, id TEXT, role TEXT, created REAL, expires INTEGER,
+        card TEXT, ticket TEXT, state TEXT, PRIMARY KEY(channel,role,id))""")
+    db.execute("CREATE TABLE IF NOT EXISTS members (channel TEXT PRIMARY KEY, pin TEXT)")
     return db
 
 
-def _store(channel, packet, role):
-    if not isinstance(packet, dict) or set(packet) != {"id", "content"}:
+def _store(channel, packet, role, via="pushed"):
+    if not isinstance(packet, dict) or set(packet) not in ({"id", "content"}, {"id", "content", "type"}):
         raise ValueError("Expected an id and text only")
     key, text = packet["id"], packet["content"]
-    if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
+    kind = packet.get("type", "text")
+    if not isinstance(key, str) or not ID.fullmatch(key):
         raise ValueError("Invalid message id")
+    if kind in ("pack-invite", "card"):
+        text = json.dumps(text, sort_keys=True, separators=(",", ":"))
+    elif kind != "text":
+        raise ValueError("Unknown message type")
     if not isinstance(text, str) or not text.strip() or len(text.encode()) > 4096:
         raise ValueError("Expected 1-4096 bytes of nonblank text")
     with closing(_mailbox()) as db, db:
-        db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?)",
-                   (channel, key, role, text, role == "assistant"))
-        stored, = db.execute("SELECT content FROM messages WHERE channel=? AND role=? AND id=?",
-                             (channel, role, key)).fetchone()
-        if stored != text:
+        inserted = db.execute("INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?,?,?,NULL)",
+                              (channel, key, role, text, role == "assistant", kind, via, via == "collected"))
+        if inserted.rowcount:
+            if kind != "text":
+                expires = _receive_control(db, channel, key, role, kind, packet["content"])
+                db.execute("UPDATE messages SET expires=? WHERE rowid=?", (expires, inserted.lastrowid))
+            return
+        stored = db.execute("SELECT content,kind FROM messages WHERE channel=? AND role=? AND id=?",
+                            (channel, role, key)).fetchone()
+        if stored != (text, kind):
             raise ValueError("Message id conflict")
+        if via == "collected":
+            db.execute("UPDATE messages SET ack=1 WHERE channel=? AND role='user' AND id=?", (channel, key))
 
 
-def _pending(channel):
+def _packet(key, text, kind):
+    if kind == "text":
+        return {"id": key, "content": text}
+    return {"id": key, "type": kind, "content": json.loads(text)}
+
+
+def _pending(channel, typed=True):
     with closing(_mailbox()) as db:
-        return [{"id": key, "content": text} for key, text in db.execute(
-            "SELECT id,content FROM messages WHERE channel=? AND pending=1 ORDER BY rowid LIMIT 8",
-            (channel,))]
+        return [_packet(*row) for row in db.execute(
+            "SELECT id,content,kind FROM messages WHERE channel=? AND pending=1 "
+            "AND (expires IS NULL OR expires>?) AND (? OR kind='text') ORDER BY rowid LIMIT 8",
+            (channel, time.time(), typed))]
+
+
+def _validate_invite(data):
+    if not isinstance(data, dict) or set(data) != {"name", "addresses", "port", "fingerprint", "expires"}:
+        raise ValueError("Invalid pack invitation")
+    name, addresses, port, pin, expires = (data[k] for k in ("name", "addresses", "port", "fingerprint", "expires"))
+    if not (isinstance(name, str) and name.strip() and re.fullmatch(r"[\w .'-]{1,60}", name)
+            and isinstance(pin, str) and PIN.fullmatch(pin)
+            and type(port) is int and 1 <= port <= 65535
+            and type(expires) is int and time.time() < expires <= time.time() + 1800
+            and isinstance(addresses, list) and 1 <= len(addresses) <= 8
+            and all(isinstance(a, str) and len(a) <= 15 and _private(a)
+                    and not ipaddress.IPv4Address(a).is_loopback for a in addresses)):
+        raise ValueError("Invalid or expired pack invitation")
+
+
+def _receive_control(db, channel, key, role, kind, data):
+    now = time.time()
+    if kind == "pack-invite":
+        _validate_invite(data)
+        count, = db.execute("SELECT count(*) FROM invites WHERE channel=? AND role=? AND created>?",
+                            (channel, role, now - 3600)).fetchone()
+        if count >= 3:
+            raise ValueError("Pack invitation rate limit reached")
+        db.execute("INSERT INTO invites VALUES (?,?,?,?,?,?,NULL,?)",
+                   (channel, key, role, now, data["expires"], secrets.token_hex(16),
+                    "raise" if role == "user" else "queued"))
+        return data["expires"]
+
+    # Cards carry only a reference to a local invitation, never a title, action or local card id.
+    if not isinstance(data, dict):
+        raise ValueError("Invalid invitation card")
+    if (set(data) == {"invite", "install"} and data["install"] in (None, "win32", "unix")
+            and isinstance(data["invite"], str) and ID.fullmatch(data["invite"])):
+        row = db.execute("SELECT expires FROM invites WHERE channel=? AND role='assistant' AND id=? "
+                         "AND state='queued' AND expires>?", (channel, data["invite"], now)).fetchone()
+        if row:
+            db.execute("UPDATE invites SET ticket=?,state=? WHERE channel=? AND role='assistant' AND id=?",
+                       (key, data["install"] or "raise", channel, data["invite"]))
+            return row[0]
+    if (set(data) == {"ticket", "choice"} and type(data["choice"]) is int and data["choice"] in (1, 2)
+            and isinstance(data["ticket"], str) and ID.fullmatch(data["ticket"])):
+        row = db.execute("SELECT expires FROM invites WHERE channel=? AND role='user' AND ticket=? "
+                         "AND state='waiting' AND expires>?", (channel, data["ticket"], now)).fetchone()
+        if row:
+            db.execute("UPDATE invites SET state=? WHERE channel=? AND role='user' AND ticket=?",
+                       (f"answer{data['choice']}", channel, data["ticket"]))
+            return row[0]
+    raise ValueError("No matching open invitation card")
+
+
+def _cli():
+    installed = ROOT / "cli.json"
+    if installed.exists():
+        return json.loads(installed.read_text())
+    active = ROOT / "active.json"
+    if active.exists():
+        return ["node", json.loads(active.read_text())["gateway"]]
+    path = shutil.which("openrappter")
+    return [path] if path else None
+
+
+def _needs():
+    folder = Path(os.getenv("OPENRAPPTER_NEEDS_DIR") or ROOT.parent / "needs").expanduser()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
+def _install_line(data, platform):
+    target = f"{data['addresses'][0]}:{data['port']}"
+    if platform == "win32":
+        return "& ([scriptblock]::Create((irm https://kody-w.github.io/openrappter/install.ps1))) -Join -JoinHost " + target
+    return "curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join " + target
+
+
+def _raise_card(cli, card, host, data, mirror, install):
+    pin = data["fingerprint"]
+    title = (f"{data['name']} invites this machine to join the pack "
+             f"(fingerprint {pin[:4]}-{pin[4:8]}).")
+    if mirror:
+        title = f"On {host}: {title}"
+    ctx = _install_line(data, install) if install else ""
+    if cli:
+        result = subprocess.run([*cli, "hatch", "approval", "--", card, title, ctx, str(data["expires"])],
+                                check=True, stdout=subprocess.PIPE, text=True, timeout=15)
+        return "Hatch return required" in result.stdout.splitlines()
+    # Standalone Brainstem: publish the same v1 needs file even without the CLI.
+    path = _needs() / f"{card}.json"
+    if not path.exists():
+        _atomic(path, json.dumps({"v": 1, "id": card, "source": "hatch", "created": time.time(),
+                                  "title": title, "ctx": ctx, "expires": data["expires"],
+                                  "opts": [{"label": "Join"}, {"label": "Not now"}]}))
+        config = ROOT.parent / "config.json"
+        needs = json.loads(config.read_text()).get("needs", {}) if config.exists() else {}
+        notify = os.getenv("OPENRAPPTER_NEEDS_NOTIFY") or needs.get("notify")
+        if notify:
+            subprocess.Popen([os.path.expanduser(notify), card],
+                             env={**os.environ, "OPENRAPPTER_NEEDS_DIR": str(path.parent)})
+            return False
+    return True
+
+
+def _choice(card, state):
+    path = _needs() / f"{card}.answer.json"
+    question = _needs() / f"{card}.json"
+    if not question.exists() or json.loads(question.read_text())["expires"] <= time.time():
+        return None
+    if state in ("answer1", "answer2"):
+        choice = int(state[-1])
+        answer = {"v": 1, "id": card, "choice": choice, "label": ("Join", "Not now")[choice - 1],
+                  "by": "Hatch relay", "answered": time.time()}
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            staged = Path(tmp) / "answer"
+            _atomic(staged, json.dumps(answer))
+            try:
+                os.link(staged, path)
+            except FileExistsError:
+                pass  # The local owner answered first.
+    if path.exists():
+        answer = json.loads(path.read_text())
+        if answer.get("v") == 1 and answer.get("id") == card and type(answer.get("choice")) is int:
+            return answer["choice"]
+    return None
+
+
+def _visit(data):
+    path = ROOT.parent / "visits.json"
+    visits = json.loads(path.read_text()) if path.exists() else []
+    step = _install_line(data, sys.platform)
+    if not any(v["what"] == step and not v.get("done") for v in visits):
+        visits.append({"id": secrets.token_hex(4), "machine": (ROOT / "identity/name").read_text(),
+                       "what": step, "why": "Install OpenRappter and join the pack", "added": int(time.time() * 1000)})
+        _atomic(path, json.dumps(visits))
+
+
+def _join(cli, data):
+    subprocess.run([*cli, "lan", "on", "--remote"], check=True, timeout=30)
+    targets = [f"{a}:{data['port']}" for a in data["addresses"]]
+    fallback = ["--fallback", *targets[1:]] if len(targets) > 1 else []
+    subprocess.run([*cli, "join", targets[0], "--pin=" + data["fingerprint"], *fallback],
+                   check=True, timeout=720)
+
+
+def _process(host):
+    channel = _channel(host)
+    with closing(_mailbox()) as db:
+        rows = db.execute("""SELECT id,role,card,ticket,state,content FROM invites
+            JOIN messages USING(channel,role,id) WHERE channel=? AND invites.expires>?
+            AND state IN ('raise','win32','unix','waiting','answer1','answer2')""", (channel, time.time())).fetchall()
+        for key, role, card, ticket, state, text in rows:
+            data = json.loads(text)
+            mirror = role == "assistant"
+            cli = _cli()
+            with db:
+                # Claim before publishing or starting a join, across interface workers.
+                if not db.execute("UPDATE invites SET state=state WHERE channel=? AND role=? AND id=? AND state=?",
+                                  (channel, role, key, state)).rowcount:
+                    continue
+                if state in ("raise", "win32", "unix"):
+                    install = state if state != "raise" else None
+                    if not mirror and not cli:
+                        install = "win32" if sys.platform == "win32" else "unix"
+                    relay = _raise_card(cli, card, host, data, mirror, install)
+                    if relay and not mirror:
+                        ticket = secrets.token_hex(16)
+                        _queue_card(db, channel, ticket, {"invite": key, "install": install}, data["expires"])
+                    next_state = "waiting"
+                else:
+                    choice = _choice(card, state)
+                    if choice not in (1, 2):
+                        continue
+                    next_state = "approved" if choice == 1 else "declined"
+                    if mirror:
+                        _queue_card(db, channel, secrets.token_hex(16), {"ticket": ticket, "choice": choice},
+                                    data["expires"])
+                    elif choice == 1 and not cli:
+                        _visit(data)
+                        next_state = "visit"
+                db.execute("UPDATE invites SET state=?,ticket=? WHERE channel=? AND role=? AND id=?",
+                           (next_state, ticket, channel, role, key))
+            if next_state == "approved" and not mirror and channel == _channel(host) and data["expires"] > time.time():
+                threading.Thread(target=_join, args=(cli, data), daemon=True).start()
+
+
+def _queue_card(db, channel, key, data, expires):
+    db.execute("INSERT INTO messages VALUES (?,?,'assistant',?,1,'card',NULL,0,?)",
+               (channel, key, json.dumps(data, sort_keys=True, separators=(",", ":")), expires))
 
 
 def _chat(action, peer, text=None):
@@ -203,31 +426,80 @@ def _chat(action, peer, text=None):
     if action != "history":
         raise ValueError("Expected status, send or history")
     with closing(_mailbox()) as db:
-        rows = db.execute("SELECT id,role,content,pending FROM messages WHERE channel=? "
+        rows = db.execute("SELECT id,role,content,pending,kind,via FROM messages WHERE channel=? "
                           "ORDER BY rowid DESC LIMIT 20", (channel,)).fetchall()
     return {"status": "history", "peer": peer, "turns": [
-        {"id": key, "role": role, "content": content, "pending": bool(pending)}
-        for key, role, content, pending in reversed(rows)]}
+        {**_packet(key, content, kind), "role": role, "pending": bool(pending),
+         **({"via": via} if role == "user" else {})}
+        for key, role, content, pending, kind, via in reversed(rows)]}
 
 
-def _post(host, port, ctx, channel, packet):
+def _post(host, port, ctx, channel, packet, route=MESSAGES):
     body = json.dumps(packet, ensure_ascii=False).encode()
-    headers = (f"POST {MESSAGES} HTTP/1.0\r\nHost: {host}\r\n"
+    headers = (f"POST {route} HTTP/1.0\r\nHost: {host}\r\n"
                f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n")
-    ack = _request(host, port, ctx, headers.encode() + body, channel)
+    ack = _request(host, port, ctx, headers.encode() + body, channel, pull=route == PULL)
+    if route == PULL:
+        return ack
     if ack != {"received": packet["id"]}:
         raise ValueError("Missing delivery receipt")
 
 
-def _flush(host, port, ctx, stop=None):
+def _flush(host, port, ctx, stop=None, typed=True):
     channel = _channel(host)
-    for packet in _pending(channel):
+    for packet in _pending(channel, typed):
         if stop is not None and stop.is_set():
             return
         _post(host, port, ctx, channel, packet)
         with closing(_mailbox()) as db, db:
             db.execute("UPDATE messages SET pending=0 WHERE channel=? AND role='assistant' AND id=?",
                        (channel, packet["id"]))
+
+
+def _member():
+    path = ROOT.parent / "peer-id"
+    pin = path.read_text().strip() if path.exists() else ""
+    return pin if PIN.fullmatch(pin) else None
+
+
+def _remember(db, channel, pin):
+    if isinstance(pin, str) and PIN.fullmatch(pin):
+        db.execute("INSERT OR REPLACE INTO members VALUES (?,?)", (channel, pin))
+
+
+def _pull(channel, request):
+    ids = request.get("ack") if isinstance(request, dict) else None
+    if not isinstance(ids, list) or len(ids) > 8 or not all(isinstance(i, str) and ID.fullmatch(i) for i in ids):
+        raise ValueError("Invalid receipts")
+    with closing(_mailbox()) as db, db:
+        _remember(db, channel, request.get("member"))
+        db.executemany("UPDATE messages SET pending=0 WHERE channel=? AND role='assistant' AND id=? AND pending=1",
+                       [(channel, key) for key in ids])
+    return {"messages": _pending(channel), "member": _member()}
+
+
+def _collect(host, port, ctx):
+    channel = _channel(host)
+    with closing(_mailbox()) as db:
+        ids = [row[0] for row in db.execute(
+            "SELECT id FROM messages WHERE channel=? AND ack=1 ORDER BY rowid LIMIT 8", (channel,))]
+    reply = _post(host, port, ctx, channel, {"ack": ids, "member": _member()}, PULL)
+    if reply is None:  # An old listener only knows push.
+        return False
+    packets = reply.get("messages") if isinstance(reply, dict) else None
+    if not isinstance(packets, list) or len(packets) > 8 or channel != _channel(host):
+        raise ValueError("Invalid collection")
+    with closing(_mailbox()) as db, db:
+        _remember(db, channel, reply.get("member"))
+        db.executemany("UPDATE messages SET ack=0 WHERE channel=? AND role='user' AND id=?",
+                       [(channel, key) for key in ids])
+    for packet in packets:
+        try:
+            _store(channel, packet, "user", "collected")
+        except ValueError as error:
+            # Never acknowledge a rejected packet or let it block unrelated mail.
+            print(f"Hatch rejected a message from {host}: {error}", file=sys.stderr)
+    return True
 
 
 def _refresh(stop, sync=False):
@@ -241,9 +513,15 @@ def _refresh(stop, sync=False):
                 try:
                     devices[host] = {"version": _presence(host, port, ctx)}
                     if sync:
-                        _flush(host, port, ctx, stop)
-                except (OSError, ValueError, http.client.HTTPException, sqlite3.Error) as error:
+                        typed = _collect(host, port, ctx)
+                        _flush(host, port, ctx, stop, typed)
+                except (OSError, ValueError, RecursionError, http.client.HTTPException, sqlite3.Error) as error:
                     devices[host] = {"error": type(error).__name__}
+                if sync:
+                    try:
+                        _process(host)
+                    except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as error:
+                        print(f"Hatch approval for {host} failed: {error}", file=sys.stderr)
             with tempfile.NamedTemporaryFile(mode="w", dir=ROOT, delete=False) as output:
                 json.dump({"checked": time.time(), "devices": devices}, output)
             os.replace(output.name, ROOT / "presence.json")
@@ -274,7 +552,7 @@ def _private(address):
                                  ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
-def _request(host, port, ctx, request, channel=None):
+def _request(host, port, ctx, request, channel=None, pull=False):
     address = socket.gethostbyname(host)
     if not _private(address):
         raise ValueError("Peer is not on a private network")
@@ -287,9 +565,15 @@ def _request(host, port, ctx, request, channel=None):
             tls.sendall(request)
             with http.client.HTTPResponse(tls) as response:
                 response.begin()
+                if pull and response.status in (404, 405, 501):
+                    return None
                 if response.status != 200:
                     raise ValueError(f"Peer refused request: {response.status}")
-                return json.loads(response.read(1025))
+                limit = 8 * 26000 + 1024 if pull else 1024
+                body = response.read(limit + 1)
+                if len(body) > limit:
+                    raise ValueError("Peer reply too large")
+                return json.loads(body)
 
 
 def _presence(host, port, ctx):
@@ -309,7 +593,7 @@ class _Handler(BaseHTTPRequestHandler):
                      and _matches(name, self.connection)), None)
 
     def do_POST(self):
-        if self.path != MESSAGES or not getattr(self.server, "sync_enabled", False):
+        if self.path not in (MESSAGES, PULL) or not getattr(self.server, "sync_enabled", False):
             self.send_error(404)
             return
         peer = self._peer()
@@ -321,7 +605,10 @@ class _Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 26000 or self.headers.get_content_type() != "application/json":
                 raise ValueError("Invalid message body")
             packet = json.loads(self.rfile.read(length))
-            _store(_channel(peer, self.connection), packet, "user")
+            channel = _channel(peer, self.connection)
+            if self.path == PULL:
+                return self._reply(_pull(channel, packet))
+            _store(channel, packet, "user")
         except (ValueError, RecursionError):
             self.send_error(400)
             return
@@ -593,6 +880,9 @@ def main():
     send.add_argument("peer")
     send.add_argument("text")
     commands.add_parser("history").add_argument("peer")
+    recruit = commands.add_parser("invite-to-pack")
+    recruit.add_argument("peer")
+    recruit.add_argument("data", type=json.loads)
     setup = commands.add_parser("setup")
     setup.add_argument("checksum")
     setup.add_argument("host")
@@ -611,6 +901,11 @@ def main():
     serve.add_argument("--advertise", action="store_true")
     serve.add_argument("--sync", action="store_true", help="Exchange queued text with pinned peers")
     args = parser.parse_args()
+    if args.command == "invite-to-pack":
+        packet = {"id": secrets.token_hex(16), "type": "pack-invite", "content": args.data}
+        _store(_channel(args.peer), packet, "assistant")
+        print(f"Pack invitation queued for {args.peer}")
+        return
     if args.command == "init":
         return _identity(args.host)
     if args.command == "enable-sync":

@@ -22,7 +22,10 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
    30+ minutes away (macOS input idle time; Linux with `xprintidle`) and raises one card listing that machine's
    visits, which also reaches the phone. "Done" closes them all.
 5. **Prefer outbound connections and pull over inbound listeners.** Firewalls block inbound by default; a machine
-   that can only call out should still receive its work.
+   that can only call out should still receive its work. Any device that can
+   call out can be asked. Nothing joins without the owner's card: a
+   [Hatch invitation](lan.md#recruiting-a-hatch-linked-device) asks first on
+   the device, then the member asks separately before admitting it.
 6. **Software queues its own visits.** When `openrappter hatch up` finds the firewall blocking its interpreter, it
    queues the exact step instead of failing.
 7. **Everything shown to the owner reads in one phone column.** Cards, pages and reports are read on a phone: no
@@ -64,7 +67,8 @@ for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Wind
 - macOS may require Local Network access or an inbound firewall click. Windows can defer the inbound
   rule to a visit. Linux needs a working `systemctl --user` session. Missing Git, Python 3.11+, build tools
   or OS package permissions may need local setup before rerunning the installer.
-- [LAN tasks](lan.md#firewalled-peers) now work by outbound pull (rule 5). Ordinary messages still need that path.
+- [LAN tasks](lan.md#firewalled-peers) and [Hatch messages](organs.md#hatch-pull) work by outbound pull
+  (rule 5). Existing Hatch installations need a one-time organ update.
 - [Approval relay](lan.md#approval-relay) works with one-way LAN access. If neither gateway can reach the other
   before expiry, the card cannot reach the phone or get its reply through that peer.
 - A pull-only machine can receive visits, but `visit list --all` can only

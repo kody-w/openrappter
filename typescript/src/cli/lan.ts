@@ -3,7 +3,7 @@ import { createConnection, isIPv4 } from 'node:net';
 import { saveConfig } from '../env.js';
 import { joinPack, pair, peerStatus, task, unreachable } from '../lan/client.js';
 import { address, bonjour, type Discovery } from '../lan/discovery.js';
-import { config, defaultPort, homeDir, localPeer, peers, setCallsign, updatePeer } from '../lan/peers.js';
+import { config, defaultPort, homeDir, identity, localPeer, peers, setCallsign, updatePeer } from '../lan/peers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
 import { drop, enqueue, job, newClaim, newTicket, outbox, waitForResult } from '../lan/outbox.js';
@@ -94,12 +94,19 @@ async function pairCode(name?: string, code?: string, notify = false) {
   console.log(`Paired with ${await pair(local, target, code)}`);
 }
 
-async function join(host?: string) {
+async function join(host?: string, pin?: string, fallback: string[] = []) {
   const local = await localPeer(homeDir(), enabled());
+  if (pin !== undefined) {
+    identity.shape.id.parse(pin);
+    if (!host) throw new Error('A pinned join requires a host.');
+  } else if (fallback.length) throw new Error('Fallback addresses require a pin.');
   if (host) {
-    const match = /^([\w.-]+)(?::(\d{1,5}))?$/.exec(host);
-    if (!match || Number(match[2]) > 65535 || Number(match[2]) === 0) throw new Error('Use join host[:port]');
-    console.log(await joinPack(local, { host: match[1], port: Number(match[2] ?? defaultPort) }));
+    const [target, ...others] = [...new Set([host, ...fallback])].map(value => {
+      const match = /^([\w.-]+)(?::(\d{1,5}))?$/.exec(value);
+      if (!match || Number(match[2]) > 65535 || Number(match[2]) === 0) throw new Error('Use join host[:port]');
+      return { host: match[1], port: Number(match[2] ?? defaultPort), id: pin };
+    });
+    console.log(await joinPack(local, target, others));
     return;
   }
   const found = (await bonjour.find(1500)).filter(p => p.id !== local.id);
@@ -128,11 +135,14 @@ export function registerLanCommand(program: Command) {
   sign.action(showCallsign);
   sign.command('set <name>').action((name: string) => { setCallsign(homeDir(), name); showCallsign(); });
   sign.command('auto').action(() => { setCallsign(homeDir()); showCallsign(); });
-  program.command('join [host]').description('Join a LAN pack with an approval card').action(async (host?: string) => {
-    await join(host);
-    // Queue the Windows visit under the final call sign, not the pre-join hostname.
-    if (process.platform === 'win32') await offerFirewall(enabled().port, false, undefined, true);
-  });
+  program.command('join [host]').description('Join a LAN pack with an approval card')
+    .option('--pin <id>', 'Require this member certificate ID')
+    .option('--fallback <hosts...>', 'Other addresses for the same pinned member')
+    .action(async (host: string | undefined, options: { pin?: string; fallback?: string[] }) => {
+      await join(host, options.pin, options.fallback);
+      // Queue the Windows visit under the final call sign, not the pre-join hostname.
+      if (process.platform === 'win32') await offerFirewall(enabled().port, false, undefined, true);
+    });
   program.command('lan <mode> [action] [id]').description('Turn LAN on or off, show status, request a pair-code, or manage the outbox')
     .option('--notify', 'Send the pairing code to the owner through a needs card')
     .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')

@@ -499,6 +499,24 @@ describe('LAN peers', () => {
     if (explicit) expect(find).not.toHaveBeenCalled();
   }, 30_000);
 
+  it('checks the Hatch pin before asking the member, then still requires the member card', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    const joinPinned = (pin: string) => {
+      const cli = new Command();
+      registerLanCommand(cli);
+      return cli.parseAsync(['join', `${host}:${b.local.port}`, `--pin=${pin}`], { from: 'user' });
+    };
+    await expect(joinPinned(a.local.id)).rejects.toThrow('Peer identity mismatch');
+    expect(await listOpen()).toEqual([]);
+    const waiting = joinPinned(b.local.id);
+    const request = (await joinCards()).find(c => c.opts.length === 2)!;
+    expect(peers(b.local.home)).toEqual([]);
+    await answer(request.id, 2, 'cli');
+    await expect(waiting).rejects.toThrow('declined');
+    expect(peers(a.local.home)).toEqual([]);
+  }, 30_000);
+
   it('assigns an automatic joiner above the member and its paired peers', async () => {
     const c = await localPeer(join(root, 'c'), { ...settings, name: 'RAPPTER-7', port: 18791 });
     await pair(c, target(), await show());

@@ -20,8 +20,9 @@ can approve, use [LAN peers](lan.md) instead.
    or the channel that carried it. Invitations expire after five minutes.
 4. Repeat with the laptop issuing the invitation. Each side checks the
    other's certificate, so one invitation isn't enough.
-5. Run `openrappter hatch up` on both machines. Allow the selected Python
-   through the firewall on the trusted LAN only. Never forward port 8443.
+5. Run `openrappter hatch up` on both machines. With [Hatch pull](organs.md#hatch-pull)
+   only one machine needs to allow incoming connections on the trusted LAN.
+   Never forward port 8443.
 
 ```sh
 openrappter hatch send laptop.local "Review draft"
@@ -32,7 +33,9 @@ openrappter hatch history desk.local
 
 `send` queues text locally. Pending means the other side hasn't acknowledged
 it yet. Sync retries every 30 seconds. History shows the last 20 turns in
-local arrival order. Keep the profile (`~/.openrappter/hatch`, or `hatch`
+local arrival order, marked `pushed` or `collected` for incoming turns.
+To ask a linked machine to join, see [recruiting](lan.md#recruiting-a-hatch-linked-device).
+Keep the profile (`~/.openrappter/hatch`, or `hatch`
 under `OPENRAPPTER_HOME`) private. It holds keys, pins and the local mailbox.
 
 ## When messages don't arrive

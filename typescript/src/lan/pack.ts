@@ -1,4 +1,6 @@
 import { autostartInstalled } from '../cli/gateway.js';
+import { join } from 'node:path';
+import { atFence } from '../cli/hatch.js';
 import { listOpen } from '../needs/index.js';
 import { VERSION } from '../version.js';
 import { peerStatus } from './client.js';
@@ -52,6 +54,7 @@ export async function packStatus(): Promise<PackStatus> {
       lan: lan.enabled, autostart: autostartInstalled(), holds: counts(holdings(home).items),
     },
     peers: machines.map(p => ({ ...p, name: display(p.name) })),
+    fence: await atFence(join(home, 'hatch'), known),
     visits: visits.open.map(v => ({
       machine: display(v.machine), what: display(v.what), why: v.why && display(v.why),
       waiting: v.link?.pending === 'add',

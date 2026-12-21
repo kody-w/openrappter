@@ -7,6 +7,7 @@ export function holds(c?: Counts) {
 }
 
 export interface PackStatus {
+  fence?: { name: string; invite: string }[];
   local: { name: string; os: string; version: string; lan: boolean; autostart: boolean | null; holds: Counts };
   peers: {
     name: string; fingerprint: string; os: string | null; version: string | null;

@@ -73,6 +73,26 @@ def test_rar_to_discovery_and_undo(run, tmp_path, monkeypatch):
     assert next((tmp_path / "app/absorb/undone").glob("*.py")).read_bytes() == CODE
 
 
+def test_use_agent_version(run, tmp_path, monkeypatch):
+    from openrappter import cli
+
+    monkeypatch.setattr(cli, "CLAWHUB_AVAILABLE", False)
+    monkeypatch.setattr(cli, "PACKAGE_ROOT", tmp_path)
+    (tmp_path / "agents").mkdir()
+    app = tmp_path / "app"
+    name = "echo_agent.py"
+    other = CODE.replace(b'return kwargs["query"]', b'return "selected"')
+    sha = hashlib.sha256(other).hexdigest()
+    version = app / "agents" / f"{name}@{sha[:12]}"
+    version.mkdir(parents=True)
+    (app / "agents" / name).write_bytes(CODE)
+    (version / name).write_bytes(other)
+    assert cli.AgentRegistry().get_agent("Echo").perform(query="original") == "original"
+    (app / "config.json").write_text(json.dumps({"absorb": {"active": {f"agent:{name}": sha}}}))
+    assert cli.AgentRegistry().get_agent("Echo").perform() == "selected"
+    assert (app / "agents" / name).read_bytes() == CODE
+
+
 def test_warn_without_executing_then_decline(run, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENRAPPTER_NEEDS_DIR", str(tmp_path / "cards"))
     code = CODE + b'raise RuntimeError("executed")\nimport subprocess\nAPI_KEY = "fake-value"\n'

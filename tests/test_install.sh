@@ -92,8 +92,8 @@ else
 fi
 
 assert_eq "$(cmp -s "$REPO_ROOT/install.ps1" "$REPO_ROOT/docs/install.ps1" && echo same)" same "Windows download matches install.ps1"
-assert_eq "$(sed -n '/^const fs = require.*node:fs/,/^plan().catch/p' "$INSTALL_SCRIPT")" \
-  "$(sed -n '/^const fs = require.*node:fs/,/^plan().catch/p' "$REPO_ROOT/install.ps1")" "both installers run the same body inspection"
+assert_eq "$(sed -n '/^const fs = require.*node:net/,/^plan().catch/p' "$INSTALL_SCRIPT")" \
+  "$(sed -n '/^const fs = require.*node:net/,/^plan().catch/p' "$REPO_ROOT/install.ps1")" "both installers run the same body inspection"
 if command -v pwsh >/dev/null; then
   win_tmp="$(mktemp -d)"
   if HOME="$win_tmp" USERPROFILE="$win_tmp" pwsh -NoProfile -File "$SCRIPT_DIR/install/windows.ps1" "$win_tmp" >/dev/null; then
@@ -225,6 +225,9 @@ assert_contains "$launcher_content" '#!/usr/bin/env bash' "launcher has proper s
   "$TEMP_BIN/fresh-join/openrappter"
 ) > "$TEMP_BIN/fresh-home-path"
 assert_eq "$(cat "$TEMP_BIN/fresh-home-path")" "$TEMP_BIN/fresh-join" "fresh join pins the state root, not the source directory"
+echo custom > "$TEMP_BIN/$BIN_NAME"
+create_launcher "$TEMP_BIN"
+assert_eq "$(cat "$TEMP_BIN/$BIN_NAME"@*)" custom "previous launcher stays beside the new one"
 
 # ── UI Functions ──
 printf "\n\033[1m▸ UI functions\033[0m\n"
@@ -327,9 +330,14 @@ assert_contains "$script_content" ".venv/bin/python" "launcher uses the isolated
 assert_contains "$script_content" "-m venv" "installer creates an isolated Python environment"
 assert_contains "$script_content" "--status" "script verifies with --status"
 assert_contains "$script_content" "OPENRAPPTER_INSTALL_SH_NO_RUN" "script supports no-run mode for testing"
-assert_contains "$script_content" "git pull" "script handles updates (idempotent)"
+assert_contains "$script_content" "update_install >&2" "existing installs use the preserving updater"
 assert_contains "$script_content" "--untracked-files=all" "untracked work prevents git updates"
-assert_contains "$script_content" "pull --ff-only" "git updates fail safely without rebasing"
+assert_contains "$script_content" "pull --ff-only" "fresh git initialization never rebases"
+assert_contains "$script_content" "'merge', '--ff-only', '--no-autostash'" "git updates never rebase or auto-stash"
+for script in install.sh install.ps1; do
+  cmp "$REPO_ROOT/$script" "$REPO_ROOT/docs/$script"
+  assert_contains "$(cat "$REPO_ROOT/$script")" "$(cat "$REPO_ROOT/typescript/bin/update-install.cjs")" "same update path in $script"
+done
 assert_contains "$script_content" "gum" "script supports gum UI"
 assert_contains "$script_content" "run_with_spinner" "script has spinner support"
 assert_contains "$script_content" "run_quiet_step" "script has quiet step support"
@@ -614,11 +622,6 @@ run_remote_bash() { echo "$*" >> "$remote_calls"; return 1; }
 out="$(OPENRAPPTER_BREW_CANDIDATES="$dr_tmp/none" PATH=/usr/bin:/bin install_homebrew 2>&1)"; rc=$?
 assert_eq "$rc" "0" "a Homebrew that cannot be installed (no admin password) does not stop the install"
 assert_contains "$out" "continuing without it" "it says the install carries on without Homebrew"
-saved_install_dir="$INSTALL_DIR"; INSTALL_DIR="$dr_tmp/fresh-home/.openrappter"
-mkdir -p "$dr_tmp/backup/tools/node-v22/bin" "$INSTALL_DIR"; echo node > "$dr_tmp/backup/tools/node-v22/bin/node"
-keep_tools_after_backup "$dr_tmp/backup" >/dev/null 2>&1
-assert_eq "$(cat "$INSTALL_DIR/tools/node-v22/bin/node" 2>/dev/null)" "node" "the downloaded Node.js is carried into the fresh clone, not left in the backup"
-INSTALL_DIR="$saved_install_dir"
 PATH="$saved_path"; OS="$saved_os"; DRY_RUN="$saved_dry"; rm -rf "$dr_tmp"
 
 echo "User-space Node.js"
@@ -668,12 +671,66 @@ out="$(node_sandbox; if ! verify_node_version; then install_node; fi
 assert_contains "$out" "npm prebuilt" "missing compiler only warns for a non-root user"
 assert_contains "$out" "$node_tmp/.openrappter/node/bin/node $node_tmp/.openrappter/node/bin/npm none" "verified download leads PATH without looking like an npm install"
 assert_eq "$([[ -e "$node_tmp/sudo" ]] && echo yes || echo no)" no "neither Node nor build tools called sudo"
-mv "$node_tmp/.openrappter" "$node_tmp/backup"
 mkdir -p "$node_tmp/.openrappter/typescript/dist"
 touch "$node_tmp/.openrappter/typescript/dist/index.js"
 create_launcher "$node_tmp"
-out="$(node_sandbox; keep_tools_after_backup "$HOME/backup" >/dev/null; "$node_tmp/$BIN_NAME")"
+out="$(node_sandbox; "$node_tmp/$BIN_NAME")"
+assert_eq "$out" v22.14.0 "launcher finds private Node with a bare PATH"
+
+echo "Keeping each local version"
+saved_install_dir="$INSTALL_DIR"; saved_repo_url="$REPO_URL"
+REPO_URL="$TEMP_BIN/upstream"
+INSTALL_DIR="$TEMP_BIN/installed"
+git init -q -b main "$REPO_URL"
+fixture_tip() {
+  local dir="$1" text="$2" tip
+  echo "$text" > "$dir/file"
+  git -C "$dir" add file
+  tip="$(git -C "$dir" -c user.name=Test -c user.email=test@example.invalid commit-tree \
+    "$(git -C "$dir" write-tree)" -m "$text" "${@:3}")"
+  git -C "$dir" update-ref refs/heads/main "$tip"
+}
+fixture_tip "$REPO_URL" base
+git clone -q "$REPO_URL" "$TEMP_BIN/fast-forward"
+mkdir "$INSTALL_DIR"
+cp "$REPO_URL/file" "$INSTALL_DIR/file"
+assert_contains "$(update_install)" "Adopted" "an intact folder only missing git metadata is adopted"
+fixture_tip "$INSTALL_DIR" local -p HEAD
+echo staged > "$INSTALL_DIR/file"
+git -C "$INSTALL_DIR" add file
+echo unsaved > "$INSTALL_DIR/file"
+echo loose > "$INSTALL_DIR/new"
+fixture_tip "$REPO_URL" upstream -p HEAD
+assert_contains "$(update_install)" "kept your local changes as refs/absorbed/local/" "report local history and work"
+ref="$(git -C "$INSTALL_DIR" for-each-ref --format='%(refname)' refs/absorbed/local | head -1)"
+assert_eq "$(git -C "$INSTALL_DIR" show "$ref:file")" local "local tip stays reachable"
+assert_eq "$(git -C "$INSTALL_DIR" show "$ref-wip:file")" unsaved "unsaved work stays reachable"
+assert_eq "$(git -C "$INSTALL_DIR" show "$ref-wip^2:file")" staged "staged work stays reachable"
+assert_eq "$(git -C "$INSTALL_DIR" show "$ref-wip:new")" loose "untracked work stays reachable"
+update_install >/dev/null
+assert_eq "$(git -C "$INSTALL_DIR" for-each-ref --format='%(refname)' refs/absorbed/local | wc -l | tr -d ' ')" 2 "same work creates no additional refs"
+INSTALL_DIR="$TEMP_BIN/fast-forward"
+echo note > "$INSTALL_DIR/note"
+update_install >/dev/null
+assert_eq "$(cat "$INSTALL_DIR/file")" upstream "safe fast-forward installs new upstream bytes"
+assert_eq "$(cat "$INSTALL_DIR/note")" note "loose work survives a fast-forward"
+INSTALL_DIR="$TEMP_BIN/beside"
+mkdir -p "$INSTALL_DIR/tools"
+echo retained > "$INSTALL_DIR/tools/runtime"
+out="$(update_install)"
+assert_contains "$out" "Kept your folder beside" "another folder is kept and reported"
+assert_eq "$(cat "$INSTALL_DIR/tools/runtime")" retained "private runtime comes along"
+assert_eq "$(cat "$INSTALL_DIR".kept-*/tools/runtime)" retained "beside copy stays intact"
+INSTALL_DIR="$node_tmp/.openrappter"
+mkdir -p "$INSTALL_DIR/tools/node-v22/bin"
+echo node > "$INSTALL_DIR/tools/node-v22/bin/node"
+update_install >/dev/null
+assert_eq "$(cat "$INSTALL_DIR/tools/node-v22/bin/node")" node "the downloaded Node.js is carried into the fresh clone, not left in the backup"
+mkdir -p "$INSTALL_DIR/typescript/dist"
+touch "$INSTALL_DIR/typescript/dist/index.js"
+out="$(node_sandbox; "$node_tmp/$BIN_NAME")"
 assert_eq "$out" v22.14.0 "launcher finds private Node after the git backup with a bare PATH"
+INSTALL_DIR="$saved_install_dir"; REPO_URL="$saved_repo_url"
 
 echo "Fresh git install and user-space pip"
 fresh="$TEMP_BIN/fresh"
@@ -698,7 +755,7 @@ touch "$fresh/.openrappter/setup.log"
   fix_npm_prefix_if_needed() { :; }
   install_via_git
 ) > "$fresh/output"
-assert_contains "$(cat "$fresh/git-calls")" "pull --depth 1" "logs-only directory is initialized in place"
+assert_contains "$(cat "$fresh/git-calls")" "pull --ff-only" "logs-only directory is initialized in place with full history"
 assert_eq "$(cat "$fresh/.openrappter/logs/brainstem-installer.log")" kept "Brainstem log survives git setup"
 assert_file_exists "$fresh/.openrappter/setup.log" "top-level log survives git setup"
 assert_eq "$(find "$fresh" -name '.openrappter.bak.*')" "" "no backup on fresh install"

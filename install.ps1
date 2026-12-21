@@ -103,7 +103,8 @@ $RequestedHome = $InstallDir
 $PackPort = $null
 # Git cannot clone over an existing npm user's settings.
 if ($Method -eq "git" -and $InstallDir -eq $HOME_DIR -and (Test-Path $HOME_DIR) -and
-    -not (Test-Path (Join-Path $HOME_DIR ".git")) -and (Get-ChildItem $HOME_DIR -Force | Select-Object -First 1)) {
+    -not (Test-Path (Join-Path $HOME_DIR ".git")) -and -not (Test-Path (Join-Path $HOME_DIR "typescript\package.json")) -and
+    (Get-ChildItem $HOME_DIR -Force | Select-Object -First 1)) {
     $InstallDir = Join-Path $HOME_DIR "source"
 }
 
@@ -368,16 +369,84 @@ function Install-ViaGit {
         Install-Git
     }
 
-    if (Test-Path (Join-Path $InstallDir ".git")) {
-        Write-Info "Existing git clone found at $InstallDir -- pulling latest..."
+    if ((Test-Path $InstallDir) -and (Get-ChildItem $InstallDir -Force | Select-Object -First 1)) {
+        Write-Info "Keeping existing installation at $InstallDir..."
         if (-not $DryRun) {
-            Push-Location $InstallDir
-            try {
-                & git pull --ff-only
-                if ($LASTEXITCODE -ne 0) { throw "git pull failed" }
-            } finally {
-                Pop-Location
-            }
+            $update = @'
+// Embedded verbatim in both standalone installers. Node is already bootstrapped.
+const fs = require('node:fs');
+const { join, resolve } = require('node:path');
+const { execFileSync } = require('node:child_process');
+const dir = resolve(process.argv[2]);
+const url = process.argv[3];
+const git = (args, env = {}, input) => execFileSync('git', ['--no-optional-locks', ...args], {
+  cwd: dir, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...env }, input,
+}).trim();
+
+function preserve(head, dirty) {
+  let wip;
+  if (dirty) {
+    const tmp = fs.mkdtempSync(join(require('node:os').tmpdir(), 'openrappter-index-'));
+    try {
+      const env = { GIT_INDEX_FILE: join(tmp, 'index'), GIT_AUTHOR_NAME: 'OpenRappter',
+        GIT_COMMITTER_NAME: 'OpenRappter', GIT_AUTHOR_EMAIL: 'local@invalid', GIT_COMMITTER_EMAIL: 'local@invalid',
+        GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' };
+      fs.copyFileSync(git(['rev-parse', '--path-format=absolute', '--git-path', 'index']), env.GIT_INDEX_FILE);
+      const staged = git(['commit-tree', git(['write-tree'], env), '-p', head, '-m', 'Index'], env);
+      git(['add', '-A', '--', '.'], env);
+      wip = git(['commit-tree', git(['write-tree'], env), '-p', head, '-p', staged, '-m', 'Unsaved work'], env);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  const previous = git(['for-each-ref', '--format=%(objectname) %(refname)', 'refs/absorbed/local']).split('\n');
+  const kept = previous.find(line => line.startsWith(`${wip || head} `) && line.endsWith('-wip') === !!wip);
+  const ref = kept ? kept.split(' ')[1].replace(/-wip$/, '') : `refs/absorbed/local/${Date.now()}`;
+  if (!kept) git(['update-ref', '--stdin'], {}, `create ${ref} ${head}\n` + (wip ? `create ${ref}-wip ${wip}\n` : ''));
+  console.log(`kept your local changes as ${ref}${wip ? ` and ${ref}-wip` : ''}`);
+}
+
+if (!fs.existsSync(join(dir, '.git'))) {
+  if (!url || fs.lstatSync(dir).isSymbolicLink()) throw new Error('Expected an installation directory');
+  const fresh = fs.mkdtempSync(`${dir}.install-`);
+  execFileSync('git', ['clone', '--quiet', '--', url, fresh]);
+  const meta = join(fresh, '.git');
+  const edits = git([`--git-dir=${meta}`, `--work-tree=${dir}`, 'diff', '--name-only', 'HEAD', '--']);
+  if (!edits) {
+    fs.renameSync(meta, join(dir, '.git'));
+    fs.rmSync(fresh, { recursive: true, force: true });
+    console.log(`Adopted ${dir} in place`);
+  } else {
+    const beside = `${dir}.kept-${Date.now()}`;
+    fs.renameSync(dir, beside);
+    console.log(`Kept your folder beside the install at ${beside}`);
+    fs.renameSync(fresh, dir);
+    for (const name of ['node', 'tools', 'logs/brainstem-installer.log']) {
+      const src = join(beside, name);
+      if (fs.existsSync(src) && !fs.existsSync(join(dir, name))) fs.cpSync(src, join(dir, name), { recursive: true });
+    }
+  }
+} else {
+  const head = git(['rev-parse', 'HEAD']);
+  const dirty = git(['status', '--porcelain', '--untracked-files=all']);
+  const branch = git(['branch', '--show-current']);
+  const upstream = branch && git(['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`]);
+  if (dirty || !upstream || git(['rev-list', '-1', head, '--not', upstream])) preserve(head, dirty);
+  git(['fetch', '--no-tags', ...(git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : []),
+    ...(upstream ? [] : ['origin', 'main'])]);
+  const next = git(['rev-parse', upstream || 'FETCH_HEAD']);
+  if (head === next) console.log('Already up to date');
+  else if (!branch || git(['rev-list', '-1', head, '--not', next])) {
+    console.log(`Update fetched as ${next}; local history stays active`);
+  } else if (dirty && git(['diff', '--name-only', '-z', head, next]).split('\0')
+    .some(path => path && git(['status', '--porcelain', '--', `:(literal)${path}`]))) {
+    console.log(`Update fetched as ${next}; local history stays active with unsaved work`);
+  } else {
+    git(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', next]);
+    console.log(`Updated to ${next}`);
+  }
+}
+'@
+            $update | & node - $InstallDir $REPO_URL | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) { throw "Could not update the installation" }
         }
     } else {
         Write-Info "Cloning $REPO_URL to $InstallDir..."
@@ -433,12 +502,23 @@ set "OPENRAPPTER_PORT=$PackPort"
         }
         return
     }
-    @"
+    $launcherText = @"
 @echo off
 setlocal
 set "OPENRAPPTER_HOME=$HOME_DIR"
 node "$distIndex" %*
-"@ | Set-Content -Path $launcherPath -Encoding ASCII
+"@
+    if (Test-Path -LiteralPath $launcherPath) {
+        $old = Get-Content -LiteralPath $launcherPath -Raw
+        if ($old -and $old.TrimEnd() -cne $launcherText.TrimEnd()) {
+            $digest = (Get-FileHash -LiteralPath $launcherPath -Algorithm SHA256).Hash
+            $kept = "$launcherPath@$($digest.Substring(0, 12))"
+            if (-not (Test-Path -LiteralPath $kept)) { Copy-Item -LiteralPath $launcherPath -Destination $kept }
+            if ((Get-FileHash -LiteralPath $kept -Algorithm SHA256).Hash -ne $digest) { throw "Cannot keep launcher" }
+            Write-Host "Kept previous launcher at $kept"
+        }
+    }
+    $launcherText | Set-Content -Path $launcherPath -Encoding ASCII
 
     # Add bin dir to user PATH if not already there
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -892,7 +972,8 @@ function inspect(root) {
   if (stat(repo)?.isSymbolicLink()) throw Error(`Refusing linked checkout: ${repo}`);
   if (!stat(path.join(repo, '.git'))) {
     const installerOnly = fs.readdirSync(root).every(name => name === 'logs' || name === 'node' || name.endsWith('.log'));
-    if (running || stat(repo) || (!installerOnly && joining !== 'true')) {
+    const adoptable = !uncertain && stat(path.join(root, 'typescript/package.json'))?.isFile();
+    if (running || stat(repo) || (!installerOnly && !adoptable && joining !== 'true')) {
       throw Error(`Unrecognized home: ${root} (${running} running jobs); left untouched`);
     }
     return;
@@ -992,7 +1073,7 @@ function Install-AndJoin {
                 Invoke-Npm uninstall -g openrappter | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Could not remove the old npm launcher" }
             }
-            Install-ViaGit *> $null
+            Install-ViaGit
         }
         if ($PackPort) {
             Write-Host "Kept your existing ~/.openrappter untouched ($PackSummary); installed the pack member beside it in $HOME_DIR"
@@ -1197,7 +1278,7 @@ function Main {
     Write-Kv "Start gateway" "openrappter --daemon"
     if ($Method -eq "git") {
         Write-Kv "Install dir" $InstallDir
-        Write-Kv "Update"      "cd $InstallDir && git pull && cd typescript && npm run build"
+        Write-Kv "Update"      "Run this installer again with -Method git"
     } else {
         Write-Kv "Method"      "npm global"
         Write-Kv "Update"      "npm update -g openrappter"

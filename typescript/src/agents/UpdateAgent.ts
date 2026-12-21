@@ -7,11 +7,12 @@
  * Actions: check, update, changelog
  */
 
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import fs from 'fs/promises';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import path from 'path';
-import { HOME_DIR } from '../env.js';
+import { fileURLToPath } from 'node:url';
+import { homeDir } from '../lan/peers.js';
 import https from 'https';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
@@ -41,7 +42,9 @@ export class UpdateAgent extends BasicAgent {
       },
     };
     super('Update', metadata);
-    this.homeDir = process.env.OPENRAPPTER_PACK === '1' ? path.join(HOME_DIR, 'source') : HOME_DIR;
+    const home = homeDir();
+    this.homeDir = process.env.OPENRAPPTER_PACK !== '1' && existsSync(path.join(home, '.git'))
+      ? home : path.join(home, 'source');
     this.tsDir = path.join(this.homeDir, 'typescript');
   }
 
@@ -199,20 +202,16 @@ export class UpdateAgent extends BasicAgent {
     }
 
     try {
-      // Stash any local changes
-      execSync('git stash --include-untracked 2>/dev/null || true', {
-        cwd: this.homeDir,
-        stdio: 'pipe',
-        timeout: 10000,
-      });
-
-      // Pull latest
-      const pullOutput = execSync('git pull origin main 2>&1', {
+      const updater = fileURLToPath(new URL('../../bin/update-install.cjs', import.meta.url));
+      const pullOutput = execFileSync(process.execPath, [updater, this.homeDir], {
         cwd: this.homeDir,
         encoding: 'utf-8',
         timeout: 30000,
       });
 
+      if (pullOutput.includes('local history stays active')) {
+        return JSON.stringify({ status: 'success', message: pullOutput.trim(), restart_needed: false });
+      }
       const alreadyUpToDate = pullOutput.includes('Already up to date');
 
       if (!alreadyUpToDate) {
@@ -224,13 +223,6 @@ export class UpdateAgent extends BasicAgent {
           stdio: 'pipe',
         });
       }
-
-      // Pop stash
-      execSync('git stash pop 2>/dev/null || true', {
-        cwd: this.homeDir,
-        stdio: 'pipe',
-        timeout: 10000,
-      });
 
       const newVersion = this.getLocalVersion();
 
@@ -250,9 +242,9 @@ export class UpdateAgent extends BasicAgent {
         previous_version: local,
         new_version: newVersion,
         already_up_to_date: alreadyUpToDate,
-        message: alreadyUpToDate
+        message: pullOutput.trim() + '\n' + (alreadyUpToDate
           ? `Already on latest version (${local}).`
-          : `Updated successfully: ${local} → ${newVersion}. Restart the daemon to apply.`,
+          : `Updated successfully: ${local} → ${newVersion}. Restart the daemon to apply.`),
         restart_needed: !alreadyUpToDate,
       });
     } catch (err) {

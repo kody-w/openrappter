@@ -14,6 +14,8 @@ the owner's next short window at that machine. Prefer outbound connections and p
 
 ## Git Worktree Etiquette
 
+Differences between machines are holdings by design. Scan first, fold beside the active copy, never reset it. See [Absorb](docs/absorb.md).
+
 Multiple Claude Code sessions may run concurrently using git worktrees. Be a good neighbor:
 
 - **Never modify the main worktree from a child worktree.** Each worktree has its own working directory — stay in yours.

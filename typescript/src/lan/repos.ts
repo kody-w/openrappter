@@ -1,0 +1,277 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { config, save } from './peers.js';
+
+export const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+export const cap = 5 * 1024 ** 2;
+export const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+const branch = z.string().min(1).max(240).regex(/^[^\p{C}\s~^:?*\\[]+$/u)
+  .refine(s => !/(^|\/)\.|\.lock(\/|$)|\.\.|\/\/|^\/|[/.]$|@\{/.test(s));
+const count = z.number().int().nonnegative();
+export const repository = z.object({
+  root: oid, origin: z.string().max(512).regex(/^[\w.:/-]+$/),
+  checkout: z.string().regex(/^[a-f0-9]{12}$/), branch: branch.nullable(), head: oid,
+  branches: z.array(z.object({ name: branch, tip: oid })).max(512),
+  commits: oid.array(), uncommitted: count, untracked: count, stashes: count,
+  wip: oid.optional(),
+});
+export type Repo = z.infer<typeof repository>;
+export const sameRepo = (a: Repo, b: Repo) => a.root === b.root && a.origin === b.origin;
+export const repoHash = (r: Repo) => hash(JSON.stringify([r.root, r.origin, r.head, r.wip ?? [r.branch, r.branches]]));
+export const refRecord = z.object({
+  checkout: repository.shape.checkout, ref: z.string().startsWith('refs/absorbed/'), tip: oid,
+});
+type Ref = z.infer<typeof refRecord>;
+
+function run(dir: string, args: string[], input?: string | Buffer, env?: NodeJS.ProcessEnv, maxBuffer = 32 * cap) {
+  return execFileSync('git', ['--no-optional-locks', '--no-replace-objects', '-C', dir, ...args], {
+    input, maxBuffer, timeout: 30000, stdio: 'pipe', env: { ...process.env, GIT_NO_LAZY_FETCH: '1', ...env },
+  });
+}
+const git = (dir: string, ...args: string[]) => run(dir, args).toString().trim();
+const paths = z.object({ repos: z.array(z.string()).default([]) }).passthrough();
+const checkout = (dir: string) => hash(dir).slice(0, 12);
+
+export function olderBody(home: string, data = config(home).data) {
+  if (!data.olderBody) return;
+  const body = z.object({ repo: z.string(), commits: count, changes: count, stashes: count, running: count,
+    head: oid, folder: z.string() }).parse(data.olderBody);
+  if (paths.parse(data.absorb ?? {}).repos.includes(body.repo)) return body;
+}
+
+export function addRepo(home: string, path: string) {
+  const dir = realpathSync(git(path, 'rev-parse', '--show-toplevel'));
+  const { data, path: file } = config(home);
+  const absorb = paths.parse(data.absorb ?? {});
+  if (!absorb.repos.includes(dir)) {
+    absorb.repos.push(dir);
+    data.absorb = absorb;
+    save(file, JSON.stringify(data, null, 2));
+  }
+  return checkout(dir);
+}
+
+function directories(home: string) {
+  const source = join(home, 'source');
+  const runtime = fileURLToPath(new URL('../../../', import.meta.url));
+  const install = existsSync(join(home, '.git')) ? home :
+    existsSync(join(source, '.git')) || process.env.OPENRAPPTER_HOME || !import.meta.url.includes('/dist/') ? source : runtime;
+  const { data } = config(home);
+  const dirs = [install, ...paths.parse(data.absorb ?? {}).repos];
+  // A safekept body is neither a bundle source nor a destination for absorbed refs.
+  const older = olderBody(home, data);
+  const protectedDir = older && existsSync(older.repo) ? realpathSync(older.repo) : undefined;
+  return [...new Set(dirs.filter(d => existsSync(join(d, '.git'))).map(d => realpathSync(d)))]
+    .filter(d => d !== protectedDir);
+}
+
+function directory(home: string, id: string) {
+  const dir = directories(home).find(d => checkout(d) === id);
+  if (!dir) throw new Error('Repository unavailable');
+  return dir;
+}
+
+function normalized(raw: string) {
+  if (!raw.includes('://')) raw = raw.replace(/^(?:[^/@:]+@)?([\w.-]+):(?=[^/])/, 'ssh://$1/');
+  if (!/^(https?|git|ssh):\/\//i.test(raw)) return `local:${hash(raw.replace(/^file:\/\//, '').replace(/\.git\/?$/, ''))}`;
+  const url = new URL(raw);
+  const path = url.pathname.replace(/\/$/, '').replace(/\.git$/, '');
+  const origin = `${url.host.toLowerCase()}${url.hostname === 'github.com' ? path.toLowerCase() : path}`;
+  return /github_pat_|gh[pousr]_|(?:token|password|secret)[=:]|[a-f0-9]{40,}|[^\w.:/-]/i.test(origin)
+    ? `local:${hash(origin)}` : origin;
+}
+
+// Only fetch needs a temporary object store. It borrows the checkout's objects
+// read-only; even the temporary refs and index live outside the source.
+function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => T) {
+  const tmp = mkdtempSync(join(tmpdir(), 'absorb-'));
+  try {
+    const objects = git(dir, 'rev-parse', '--path-format=absolute', '--git-path', 'objects');
+    git(tmp, 'init', '--bare', `--object-format=${git(dir, 'rev-parse', '--show-object-format')}`);
+    return work(tmp, {
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: objects, GIT_OBJECT_DIRECTORY: join(tmp, 'objects'),
+      GIT_INDEX_FILE: join(tmp, 'snapshot'), GIT_AUTHOR_NAME: 'OpenRappter', GIT_COMMITTER_NAME: 'OpenRappter',
+      GIT_AUTHOR_EMAIL: 'local@invalid', GIT_COMMITTER_EMAIL: 'local@invalid',
+      GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
+    });
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// Runtime records often live in the installation itself. They must neither
+// trigger a new offer at each check-in nor become part of a work snapshot.
+function changes(dir: string, home: string) {
+  const status = run(dir, ['status', '--porcelain=v1', '-z', '-uall', '--no-renames']).toString().split('\0').filter(Boolean);
+  if (dir !== realpathSync(home)) return status;
+  return status.filter(line => !line.startsWith('?? ') ||
+    !/^(?:\.|absorb\/|agents\/|credentials\/|lan\/|logs\/|needs\/|node\/|skills\/|tools\/|[^/]*\.(?:json|pid|log)$|peer-id$)/i.test(line.slice(3)));
+}
+
+function snapshot(dir: string, env: NodeJS.ProcessEnv, home: string) {
+  const invoke = (...args: string[]) => run(dir, args, undefined, env).toString().trim();
+  const index = git(dir, 'rev-parse', '--path-format=absolute', '--git-path', 'index');
+  if (existsSync(index)) writeFileSync(env.GIT_INDEX_FILE!, readFileSync(index));
+  const staged = invoke('commit-tree', invoke('write-tree'), '-p', 'HEAD', '-m', 'Index');
+  invoke('add', '-u', '--', '.');
+  const loose = changes(dir, home).filter(s => s.startsWith('?? ')).map(s => s.slice(3));
+  if (loose.length) run(dir, ['--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'],
+    loose.join('\0') + '\0', env);
+  return invoke('commit-tree', invoke('write-tree'), '-p', 'HEAD', '-p', staged, '-m', 'Unsaved work');
+}
+
+// Compare the index and working trees by mode, blob ID and relative name.
+// Scan only reads; the same digest can be checked against an incoming snapshot.
+function entries(dir: string, tree?: string) {
+  const args = tree ? ['ls-tree', '-rz', tree] : ['ls-files', '--stage', '-z'];
+  const files = new Map<string, string>();
+  for (const line of run(dir, args).toString().split('\0')) {
+    if (!line) continue;
+    const tab = line.indexOf('\t');
+    const fields = line.slice(0, tab).split(' ');
+    files.set(line.slice(tab + 1), `${fields[0]} ${fields[tree ? 2 : 1]}`);
+  }
+  return files;
+}
+
+const workHash = (index: Map<string, string>, work: Map<string, string>) =>
+  hash(JSON.stringify([[...index].sort(), [...work].sort()]));
+
+function workId(dir: string, status: string[]) {
+  const index = entries(dir);
+  const work = new Map(index);
+  for (const line of status) {
+    if (line[1] === ' ') continue;
+    const name = line.slice(3);
+    const file = join(dir, name);
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (!info) work.delete(name);
+    else if (info.isFile()) {
+      const mode = info.mode & 0o100 ? '100755' : '100644';
+      work.set(name, `${mode} ${git(dir, 'hash-object', '--', name)}`);
+    } else if (info.isSymbolicLink()) {
+      const blob = run(dir, ['hash-object', '--stdin'], readlinkSync(file)).toString().trim();
+      work.set(name, `120000 ${blob}`);
+    } else return; // Nested checkouts are separate holdings.
+  }
+  return workHash(index, work);
+}
+
+function verifyWork(dir: string, repo: Repo, tip: string) {
+  const parents = git(dir, 'show', '-s', '--format=%P', tip).split(' ');
+  if (parents.length !== 2 || parents[0] !== repo.head ||
+      git(dir, 'show', '-s', '--format=%P', parents[1]) !== repo.head ||
+      workHash(entries(dir, parents[1]), entries(dir, tip)) !== repo.wip) throw new Error('Unsaved work changed');
+}
+
+export function repos(home: string) {
+  return directories(home).flatMap(dir => {
+    const refs = git(dir, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/stash').split('\n');
+    const branches = refs.filter(s => s.includes(' refs/heads/')).map(line => {
+      const [tip, name] = line.split(' refs/heads/');
+      return { name, tip };
+    });
+    if (!branches.length) return [];
+    const head = git(dir, 'rev-parse', 'HEAD');
+    const current = git(dir, 'branch', '--show-current');
+    const raw = git(dir, 'remote').split('\n').includes('origin') ? git(dir, 'config', '--get', 'remote.origin.url') : '';
+    const origin = normalized(raw);
+    const commits = git(dir, 'rev-list', 'HEAD', '--branches').split('\n');
+    const root = git(dir, 'rev-list', '--max-parents=0', 'HEAD').split('\n').sort()[0];
+    const status = changes(dir, home);
+    const untracked = status.filter(s => s.startsWith('??')).length;
+    const uncommitted = status.length - untracked;
+    const stashes = refs.some(s => s.endsWith(' refs/stash')) ?
+      git(dir, 'reflog', 'show', '--format=%H', 'refs/stash').split('\n').filter(Boolean).length : 0;
+    const repo = repository.parse({ root, origin, checkout: checkout(dir), head, branch: current || null,
+      branches, commits, uncommitted, untracked, stashes });
+    const name = origin.startsWith('local:') ? 'repo' : basename(origin);
+    const items = [{ name, repo }];
+    const wip = status.length && workId(dir, status);
+    if (wip) items.push({ name, repo: { ...repo, wip } });
+    return items;
+  });
+}
+
+export function comparison(here: Repo, there: Repo) {
+  const side = (a: Repo, b: Repo) => {
+    const known = new Set(b.commits);
+    return { commits: a.commits.filter(c => !known.has(c)).length,
+      branches: a.branches.filter(t => !b.branches.some(u => t.name === u.name)).map(t => t.name) };
+  };
+  return { ahead: side(there, here), behind: side(here, there),
+    diverged: !here.commits.includes(there.head) && !there.commits.includes(here.head) };
+}
+
+function tips(r: Repo, work?: string) {
+  if (work) return [{ name: 'wip', tip: work }];
+  return r.branch ? r.branches : [...r.branches, { name: 'HEAD', tip: r.head }];
+}
+
+export function bundle(home: string, source: string, repo: Repo, have: string[], forwarded?: string) {
+  const dir = directory(home, source);
+  return scratch(dir, (tmp, env) => {
+    const work = repo.wip && (forwarded ?? snapshot(dir, env, home));
+    env.GIT_DIR = tmp;
+    const all = tips(repo, work);
+    const refs = all.map(t => `refs/heads/${t.name}`);
+    run(tmp, ['update-ref', '--stdin'], all.map((t, n) => `create ${refs[n]} ${t.tip}\n`).join(''), env);
+    const omit = have.filter(h => repo.commits.includes(h) && !all.some(t => t.tip === h));
+    const bytes = run(tmp, ['bundle', 'create', '-', ...refs, ...omit.map(h => `^${h}`)], undefined, env, cap);
+    return { bundle: bytes.toString('base64'), sha256: hash(bytes), work };
+  });
+}
+
+export function refExists(home: string, r: Ref) {
+  return git(directory(home, r.checkout), 'for-each-ref', '--format=%(objectname) %(refname)', r.ref)
+    .split('\n').includes(`${r.tip} ${r.ref}`);
+}
+
+export function dropRefs(home: string, refs: Ref[]) {
+  for (const id of new Set(refs.map(r => r.checkout))) {
+    const lines = refs.filter(r => r.checkout === id).map(r => `delete ${r.ref} ${r.tip}\n`);
+    run(directory(home, id), ['update-ref', '--no-deref', '--stdin'], lines.join(''));
+  }
+}
+
+export function importBundle(home: string, here: Repo, repo: Repo, from: string, input: unknown) {
+  const dir = directory(home, here.checkout);
+  const payload = z.strictObject({
+    bundle: z.string().max(4 * Math.ceil(cap / 3)).pipe(z.base64()), sha256: z.string(), work: oid.optional(),
+  }).parse(input);
+  const bytes = Buffer.from(payload.bundle, 'base64');
+  if (bytes.length > cap || hash(bytes) !== payload.sha256 || !!repo.wip !== !!payload.work) throw new Error('Invalid bundle');
+  if (!sameRepo(here, repo)) throw new Error('Repository identity changed');
+  const prefix = `refs/absorbed/${from.replace(/[^\p{L}\p{N}_-]/gu, '_')}`;
+  const refs: Ref[] = [];
+  const existing = git(dir, 'for-each-ref', '--format=%(objectname) %(refname)', prefix).split('\n');
+  const all = tips(repo, payload.work);
+  for (const { name, tip } of all) {
+    if (!repo.wip && here.branches.some(b => b.name === name && b.tip === tip)) continue;
+    let ref = repo.wip ? `${prefix}/wip` : `${prefix}/${repo.checkout}/${name}`;
+    if (existing.includes(`${tip} ${ref}`)) continue;
+    if (existing.some(s => s.endsWith(` ${ref}`))) ref += `@${tip.slice(0, 12)}`;
+    if (!existing.includes(`${tip} ${ref}`)) refs.push({ checkout: here.checkout, ref, tip });
+  }
+  const tmp = mkdtempSync(join(tmpdir(), 'bundle-'));
+  try {
+    const file = join(tmp, 'transfer.bundle');
+    writeFileSync(file, bytes, { mode: 0o600 });
+    git(dir, 'bundle', 'verify', file);
+    const heads = git(dir, 'bundle', 'list-heads', file).split('\n').sort();
+    const expected = all.map(t => `${t.tip} refs/heads/${t.name}`).sort();
+    if (heads.some(h => !expected.includes(h)) || expected.some(h =>
+      !heads.includes(h) && !here.commits.includes(h.split(' ')[0]))) throw new Error('Bundle does not match approved tips');
+    git(dir, '-c', 'fetch.fsckObjects=true', 'bundle', 'unbundle', file);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  if (payload.work) verifyWork(dir, repo, payload.work);
+  for (const r of refs) {
+    if (git(dir, 'cat-file', '-t', r.tip) !== 'commit' ||
+        !git(dir, 'rev-list', '--max-parents=0', r.tip).split('\n').includes(repo.root)) throw new Error('Unexpected history');
+  }
+  if (refs.length) run(dir, ['update-ref', '--no-deref', '--stdin'], refs.map(r => `create ${r.ref} ${r.tip}\n`).join(''));
+  return refs;
+}

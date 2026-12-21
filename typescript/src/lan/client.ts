@@ -158,7 +158,7 @@ const helloReply = identity.pick({ name: true }).extend({
   os: z.string().max(20).regex(/^[a-z0-9]+$/).nullable().catch(null),
 });
 
-export async function helloDetails(local: LocalPeer, peer: Peer, own = holdings(local.home).digest) {
+export async function helloDetails(local: LocalPeer, peer: Peer, own = holdings(local.home, peer.id).digest) {
   const reply = await call(local, peer, 'peer.hello', { name: local.name, digest: own }, peer.token_we_use);
   const info = helloReply.parse(reply.result);
   return { ...info, name: learnName(local.home, peer, info.name) };

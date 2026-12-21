@@ -135,7 +135,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   async function pull(peer: Peer) {
-    const own = holdings(home);
+    const own = holdings(home, peer.id);
     const info = await helloDetails(local, peer, own.digest);
     peer.name = info.name;
     if (!paired(peer)) return;
@@ -342,7 +342,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       const input = z.object({ offer: inventory.optional() }).safeParse(params);
       if (!input.success) return deny();
       if (input.data.offer) await scan(home, peer, input.data.offer);
-      return reply(holdings(home));
+      return reply(holdings(home, peer.id));
     }
     if (method === 'peer.fetch') {
       try { return reply(fetchHolding(home, params)); }
@@ -361,7 +361,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     }
     if (method === 'peer.hello') return reply({
       name, os: process.platform, version: VERSION, capabilities: ['peer.task'],
-      digest: holdings(home).digest, knownDigest: scanned(home, peer)?.remote.digest,
+      digest: holdings(home, peer.id).digest, knownDigest: scanned(home, peer)?.remote.digest,
     });
     if (method === 'peer.visits') {
       const input = visitRequest.safeParse(params);
@@ -378,7 +378,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         if (remote?.digest === check.data.digest) await scan(home, peer, remote);
         const items = remote?.digest === check.data.digest ? wanted(home, peer) : [];
         const want = items.length ? { id: scanned(home, peer)?.checkpoint, items: items.map(i => reference.parse(i)) } : undefined;
-        return reply({ tasks, cards, visits, digest: holdings(home).digest, want });
+        return reply({ tasks, cards, visits, digest: holdings(home, peer.id).digest, want });
       }
       return reply(visits.length ? { tasks, cards, visits } : cards.length ? { tasks, cards } : tasks);
     }

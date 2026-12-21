@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { BasicAgent } from '../agents/BasicAgent.js';
 import { SkillsRegistry } from '../skills/registry.js';
-import { hash, item, stat, verify, type Item } from './holdings.js';
+import { arrived, clearVersions, hash, item, key, stat, verify, type Item } from './holdings.js';
+import { dropRefs, importBundle, refExists, refRecord, repos, sameRepo } from './repos.js';
 import { save, type Peer } from './peers.js';
 
 const lock = 'skills/openrappter-skills.lock';
@@ -14,7 +15,8 @@ const path = z.string().regex(/^(agents|skills)(\/|$)/).refine(s =>
   s.split('/').every(p => p && !/[\\:]/.test(p) && p !== '.' && p !== '..'));
 const journal = z.object({
   id: z.string().uuid(), peer: z.string(), paired: z.string(), from: z.string(), created: z.number(),
-  items: item.array(), files: z.array(z.object({ path, hash: z.string() })), dirs: path.array(),
+  items: z.lazy(() => item.array()), files: z.array(z.object({ path, hash: z.string() })), dirs: path.array(),
+  refs: refRecord.extend({ sha256: z.string() }).array().default([]),
   previous: z.string().optional(), lockHash: z.string().optional(), restored: z.number().optional(),
 });
 type Journal = z.infer<typeof journal>;
@@ -59,6 +61,7 @@ function contents(home: string, path: string) {
 export function restore(home: string, id?: string) {
   const j = log(home).find(j => !j.restored && (!id || j.id === id));
   if (!j) throw new Error('No matching active checkpoint');
+  if (j.refs.some(r => !refExists(home, r))) throw new Error('Repository ref changed since fold');
   for (const f of j.files) {
     const data = contents(home, f.path);
     if (data && hash(data) !== f.hash) throw new Error(`Changed since fold: ${f.path}`);
@@ -66,6 +69,9 @@ export function restore(home: string, id?: string) {
   if (j.lockHash) {
     const data = contents(home, lock);
     if (!data || hash(data) !== j.lockHash) throw new Error('Skill lock changed; restore newer folds first');
+  }
+  dropRefs(home, j.refs);
+  if (j.lockHash) {
     if (j.previous === undefined) unlinkSync(join(home, lock));
     else save(join(home, lock), j.previous);
   }
@@ -78,6 +84,7 @@ export function restore(home: string, id?: string) {
     checkParents(home, `${dir}/file`);
     if (stat(join(home, dir)) && !readdirSync(join(home, dir)).length) rmdirSync(join(home, dir));
   }
+  clearVersions(home, j.items);
   j.restored = Date.now();
   write(home, j);
   return j;
@@ -87,15 +94,15 @@ export function checkpoint(home: string, peer: Peer, items: Item[]): Journal {
   checkParents(home, 'absorb/checkpoints/file');
   const j: Journal = {
     id: randomUUID(), created: Date.now(), peer: peer.id, paired: peer.paired_at, from: peer.name,
-    items, files: [], dirs: [],
+    items: items.map(i => arrived(i, peer)), files: [], dirs: [], refs: [],
   };
   mkdirSync(join(checkpoints(home), j.id), { recursive: true, mode: 0o700 });
   write(home, j);
   return j;
 }
 
-export async function install(home: string, j: Journal, items: Item[], payloads: unknown[], differs: string[]) {
-  const verified = items.map((i, n) => verify(i, payloads[n]));
+export async function install(home: string, j: Journal, items: Item[], payloads: unknown[], versions: string[]) {
+  const verified = items.map((i, n) => i.repo ? null : verify(i, payloads[n]));
   if (items.length !== payloads.length) throw new Error('Unexpected transfer length');
   const hot: string[] = [];
   let nextLock: string | undefined;
@@ -107,9 +114,12 @@ export async function install(home: string, j: Journal, items: Item[], payloads:
     j.dirs.push(rel);
     write(home, j);
   }
-  for (const [n, i] of items.entries()) {
-    const beside = differs.includes(`${i.kind}:${i.name}`);
-    const dest = `${i.kind}s/${i.name}${beside ? `.from-${j.from}` : ''}`;
+  const planned = new Set<string>();
+  const destinations = items.map(i => {
+    if (i.repo) return;
+    const beside = versions.includes(key(i)) || planned.has(key(i));
+    planned.add(key(i));
+    const dest = `${i.kind}s/${i.name}${beside ? `@${i.sha256.slice(0, 12)}` : ''}`;
     checkParents(home, dest);
     if (stat(join(home, dest))) throw new Error(`Will not overwrite ${dest}`);
     if (i.kind === 'skill' && !beside) {
@@ -120,8 +130,21 @@ export async function install(home: string, j: Journal, items: Item[], payloads:
       }
       nextLock = SkillsRegistry.withInstalledSkill(nextLock, i.name, join(home, dest), i.description);
     }
-    for (const [name, bytes] of verified[n]) {
-      const path = i.kind === 'skill' ? `${dest}/${name}` : dest;
+    return { dest, beside };
+  });
+  for (const [n, i] of items.entries()) {
+    if (i.repo) {
+      const repo = i.repo;
+      const here = repos(home).find(s => !s.repo.wip && sameRepo(s.repo, repo));
+      if (!here) throw new Error('No matching repository');
+      const refs = importBundle(home, here.repo, repo, i.origin?.name ?? j.from, payloads[n]);
+      j.refs.push(...refs.map(r => ({ ...r, sha256: i.sha256 })));
+      write(home, j);
+      continue;
+    }
+    const { dest, beside } = destinations[n]!;
+    for (const [name, bytes] of verified[n]!) {
+      const path = i.kind === 'skill' || beside ? `${dest}/${name}` : dest;
       directory(path.slice(0, path.lastIndexOf('/')));
       writeFileSync(join(home, path), bytes, { mode: 0o600, flag: 'wx' });
       j.files.push({ path, hash: hash(bytes) });

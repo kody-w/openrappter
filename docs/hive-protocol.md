@@ -215,6 +215,11 @@ Healthy means: every member answers and runs a known version; every pairing is l
 unpublished work exists in only one place; records match reality; no leftovers from finished work; one current
 list for the owner.
 
+This is the hive's rest and digest. Work done under instruction takes things in fast and leaves them rough;
+this mode is where they get digested: what arrived is listed and compared, duplicates are counted once, notes
+and lessons are folded into the records, old exhaust (logs, scratch, finished task output) is shelved and
+verified before it is let go, and backups are checked by restoring one.
+
 It may, without asking:
 
 1. **Look.** Each member's health, version, disk, gateway, pairings and last check-in. Test each recorded route
@@ -225,6 +230,8 @@ It may, without asking:
 4. **Finish what is already approved.** Queued builds, reviews, tests, documents, the next brief in line.
 5. **Scan for what is new.** Holdings that appeared since the last pass, listed once. Scan only: no fold.
 6. **Keep the records true.** Inventory, visits, the handoff and one running list for the owner.
+7. **Digest.** Turn the last working stretch into lessons in the protocol, field notes and memory; shelve its
+   exhaust; rotate logs that have grown large. Shelve first, verify, then let go.
 
 It never, in this mode:
 

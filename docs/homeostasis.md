@@ -86,6 +86,17 @@ Different rows under one key are both kept and flagged in `contradictions`, neve
 settled by arrival order. Distinct live hashes stay side by side; the judge can use
 their copy counts, not fetch bytes or authorize a choice from the ledger alone.
 
+## Pack healers
+An installed Synapse pack may name a healer in its index (`synapse/packs/<id>.json`):
+`"tend": {"command": ["/abs/exe", "args"], "reads": ["/abs/dir"], "writes": ["/abs/dir"]}`.
+Heal runs every pack healer hourly, and again on any pass while one of its issues is
+open. Like the commands below it is an executable and arguments, **not a shell**: one
+JSON object in (`{home, pack, rooms}`), one out (`{"issues": [], "did": []}`), two
+minutes, no network. In the OS sandbox it may write only that pack's own rooms
+(`synapse/homes/<guid>` of its index) and the folders in `writes`, and read only
+those, `reads` and the system. Each issue waits in Heal, named by its pack. A
+malformed index, or a command that is not an absolute path, is never run.
+
 ## Two optional commands
 
 Like `absorb.collapser`, each setting names an executable and arguments, **not a

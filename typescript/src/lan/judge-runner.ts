@@ -39,12 +39,12 @@ export function command(text: string, { snapshotFiles = true, requireAbsolute = 
 }
 
 export function runIsolated(dir: string, argv: string[], copies: number, input = '', timeout = 5000,
-  idle?: () => boolean, readOnly: string[] = []) {
+  idle?: () => boolean, readOnly: string[] = [], writable: string[] = []) {
   const env = {
     HOME: dir, TMPDIR: dir, OPENRAPPTER_HOME: dir, ABSORB_COPIES: String(copies),
     PATH: '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin', LANG: 'en_US.UTF-8',
   };
-  const isolated = sandbox.launch(dir, argv, readOnly);
+  const isolated = sandbox.launch(dir, argv, readOnly, writable);
   const launch = idle ? ['/usr/bin/nice', '-n', '15', ...isolated] : isolated;
   return runCommand(launch, input, timeout, idle, { cwd: dir, env });
 }
@@ -88,7 +88,8 @@ export function runCommand([tool, ...args]: string[], input: string, timeout: nu
 // The macOS profile was run by hand on macOS 27 with Homebrew node: without the root, dyld cache and
 // map-executable lines every program aborts on start. It still denies the home folder, writes outside
 // the scratch dir and all network.
-function launch(dir: string, argv: string[], readOnly: string[] = []) {
+// `writable` names folders a caller was granted beyond the scratch dir (a pack's own rooms, for a pack's healer).
+function launch(dir: string, argv: string[], readOnly: string[] = [], writable: string[] = []) {
   if (process.platform === 'darwin') {
     const profile = `(version 1)(deny default)
       (allow process-exec process-fork sysctl-read file-map-executable)
@@ -102,12 +103,12 @@ function launch(dir: string, argv: string[], readOnly: string[] = []) {
         (subpath "/usr/local/Cellar") (subpath "/usr/local/opt") (subpath "/usr/local/lib")
         (subpath "/usr/local/etc/openssl@3")
         (literal "/dev/random") (literal "/dev/urandom") (literal ${JSON.stringify(argv[0])}))
-      (allow file-read* file-write* (subpath ${JSON.stringify(dir)}) (literal "/dev/null"))`;
+      (allow file-read* file-write* (subpath ${JSON.stringify(dir)}) ${writable.map(p => `(subpath ${JSON.stringify(p)})`).join(' ')} (literal "/dev/null"))`;
     return ['/usr/bin/sandbox-exec', '-p', profile, ...argv];
   } else if (process.platform === 'linux') {
     return ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--dev', '/dev', '--proc', '/proc',
       ...['/usr', '/bin', '/lib', '/lib64', argv[0], ...readOnly].filter(p => existsSync(p)).flatMap(p => ['--ro-bind', p, p]),
-      '--bind', dir, dir, '--chdir', dir, '--', ...argv];
+      '--bind', dir, dir, ...writable.filter(p => existsSync(p)).flatMap(p => ['--bind', p, p]), '--chdir', dir, '--', ...argv];
   }
   throw new Error('Unable to judge: no supported OS sandbox');
 }

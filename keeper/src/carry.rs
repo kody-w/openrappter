@@ -101,11 +101,29 @@ pub fn cmd(ctx: &Ctx, args: &Args) -> Out {
     }
 }
 
+/// The RAR cards kept in this computer's Brainstem homes, as the last full sweep (`orphans`) found them: each as
+/// (path from the home folder, bytes). Cards outside the home folder, or that can't be carried, are left behind.
+fn rar_cards(ctx: &Ctx, left: &mut Vec<String>) -> Files {
+    let rep = util::read_json(&ctx.p("orphans.json")).unwrap_or(Value::Null);
+    let mut out = vec![];
+    for p in rep["rar_cards"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).map(PathBuf::from) {
+        let Ok(rel) = p.strip_prefix(&ctx.home) else { continue };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        match std::fs::read(&p) {
+            Ok(d) if carryable(&p, &d) => out.push((rel, d)),
+            Ok(_) => left.push(rel),
+            Err(_) => {}
+        }
+    }
+    out
+}
+
 fn export(ctx: &Ctx, args: &Args) -> Out {
     if !brainstem::kernel_dir(ctx).is_dir() {
         return Out::err(1, "There's no Brainstem here to carry.");
     }
-    let (memory, agents, soul, left) = collect(ctx);
+    let (memory, agents, soul, mut left) = collect(ctx);
+    let cards = rar_cards(ctx, &mut left);
     let mut left_rar: Vec<String> = vec![];
     let machine = util::host_name();
     let day = util::iso(util::now_secs())[..10].to_string();
@@ -126,7 +144,8 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
     let bundle = json!({"schema": SCHEMA, "made": util::iso(util::now_secs()), "machine": machine, "by": format!("rar-keeper {}", crate::VERSION),
         "home_rar": rars::home(ctx).map(|(id, _, _)| id), "soul": soul.as_deref().map(enc),
         "memory": memory.iter().map(|(rel, d)| { let mut v = enc(d); v["path"] = json!(rel); v }).collect::<Vec<_>>(),
-        "agents": agent_list, "rar": home_rar_files(ctx, &mut left_rar), "left_behind": left});
+        "agents": agent_list, "rar": home_rar_files(ctx, &mut left_rar),
+        "rar_cards": cards.iter().map(|(rel, d)| { let mut v = enc(d); v["path"] = json!(rel); v }).collect::<Vec<_>>(), "left_behind": left});
     if ctx.dry_run {
         let n_rar = bundle["rar"]["files"].as_array().map(|a| a.len()).unwrap_or(0);
         return Out::ok(
@@ -136,7 +155,7 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
                 agents.len(),
                 ctx.show(&to)
             ),
-            json!({"to": ctx.show(&to), "agents": agents.len(), "memory": memory.len(), "soul": soul.is_some(), "left_behind": bundle["left_behind"], "dry_run": true}),
+            json!({"to": ctx.show(&to), "agents": agents.len(), "memory": memory.len(), "rar_cards": cards.len(), "soul": soul.is_some(), "left_behind": bundle["left_behind"], "dry_run": true}),
         );
     }
     if let Err(e) = util::write_atomic(&to, (serde_json::to_string_pretty(&bundle).unwrap_or_default() + "\n").as_bytes()) {
@@ -158,12 +177,13 @@ fn export(ctx: &Ctx, args: &Args) -> Out {
     let n_rar = bundle["rar"]["files"].as_array().map(|a| a.len()).unwrap_or(0);
     Out::ok(
         format!(
-            "Carried your AI: your RAR ({n_rar} files), your soul, {} memory files and {} agents, into {} (no secrets).{tail}",
+            "Carried your AI: your RAR ({n_rar} files), your soul, {} memory files, {} agents and {} cards, into {} (no secrets).{tail}",
             memory.len(),
             agents.len(),
+            cards.len(),
             ctx.show(&to)
         ),
-        json!({"to": ctx.show(&to), "schema": SCHEMA, "rar_files": n_rar, "agents": agents.len(), "memory": memory.len(), "soul": soul.is_some(), "in_rar": in_rar, "left_behind": bundle["left_behind"], "rar_left_behind": left_rar}),
+        json!({"to": ctx.show(&to), "schema": SCHEMA, "rar_files": n_rar, "agents": agents.len(), "memory": memory.len(), "rar_cards": cards.len(), "soul": soul.is_some(), "in_rar": in_rar, "left_behind": bundle["left_behind"], "rar_left_behind": left_rar}),
     )
 }
 
@@ -381,6 +401,20 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
             bad.push(rel.into())
         }
     }
+    // RAR cards go back to the Brainstem homes they were kept in (under the home folder only).
+    let mut n_cards = 0;
+    for c in b["rar_cards"].as_array().into_iter().flatten() {
+        let rel = c["path"].as_str().unwrap_or("");
+        if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || !rel.ends_with(".card.html") {
+            bad.push(rel.into());
+            continue;
+        }
+        if dec(c).map(|d| put(ctx.home.join(rel), d, &mut kept)).unwrap_or(false) {
+            n_cards += 1
+        } else {
+            bad.push(rel.into())
+        }
+    }
     // The home RAR itself: if this computer has none yet, the carried one becomes it.
     let mut rar_back = 0usize;
     if rars::home(ctx).is_none() {
@@ -412,7 +446,7 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     let id = orphans::record(
         ctx,
         "carry-restore",
-        &format!("Brought back your soul, {n_mem} memory files and {} agents.", names.len()),
+        &format!("Brought back your soul, {n_mem} memory files, {} agents and {n_cards} cards.", names.len()),
         json!({"from": from, "kept": kept, "agents": names}),
     );
     // 2. Check it answers (healing it if it isn't).
@@ -433,7 +467,7 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     };
     Out {
         text,
-        data: json!({"id": id, "rar_files": rar_back, "soul": soul, "memory": n_mem, "agents": names, "missing": b["missing"], "unreadable": bad, "kept": kept,
+        data: json!({"id": id, "rar_files": rar_back, "soul": soul, "memory": n_mem, "agents": names, "rar_cards": n_cards, "missing": b["missing"], "unreadable": bad, "kept": kept,
         "brainstem_agents": loaded, "answers": ok, "answer": answer.ok()}),
         code: if ok { 0 } else { 3 },
     }

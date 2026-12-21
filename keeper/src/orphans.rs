@@ -203,11 +203,14 @@ pub struct Found {
     pub files: Vec<(PathBuf, Vec<String>, PathBuf)>,
     pub rar_roots: Vec<String>,
     pub worktrees: Vec<String>,
+    /// RAR card files (`*.card.html`, RAR's own card format) kept inside a Brainstem's home: a card of something that
+    /// lives there. RarKeeper keeps them as it keeps agents: listed, carried and brought back.
+    pub rar_cards: Vec<PathBuf>,
 }
 
 /// Walk the roots like Python's os.walk (sorted, top-down, no symlinks followed).
 pub fn scan(roots: &[PathBuf]) -> Found {
-    let mut f = Found { brainstems: vec![], files: vec![], rar_roots: vec![], worktrees: vec![] };
+    let mut f = Found { brainstems: vec![], files: vec![], rar_roots: vec![], worktrees: vec![], rar_cards: vec![] };
     for root in roots {
         walk(root, root, &mut f);
     }
@@ -262,6 +265,10 @@ fn walk(dir: &Path, root: &Path, f: &mut Found) {
         f.worktrees.push(dir.to_string_lossy().to_string());
     }
     for (n, link) in &files {
+        if n.ends_with(".card.html") && !*link && in_home(dir, &f.brainstems) {
+            f.rar_cards.push(dir.join(n));
+            continue;
+        }
         let is_card = crate::cards::card_name(n).map(|(stem, _)| stem.ends_with("_agent")).unwrap_or(false);
         if (!n.ends_with("_agent.py") && !is_card) || n == "basic_agent.py" || *link {
             continue;
@@ -273,6 +280,11 @@ fn walk(dir: &Path, root: &Path, f: &mut Found) {
     for d in dirs {
         walk(&dir.join(d), root, f);
     }
+}
+
+/// Is `dir` a Brainstem's home, or inside one (its data folder, say)?
+fn in_home(dir: &Path, brainstems: &[(PathBuf, &'static str, Vec<String>)]) -> bool {
+    brainstems.iter().any(|(b, _, _)| dir.starts_with(b))
 }
 
 fn under<'a>(p: &Path, roots: &'a [String]) -> Option<&'a String> {
@@ -457,6 +469,7 @@ pub fn report(ctx: &Ctx, roots: &[PathBuf], acc: &Accounted) -> Value {
         "noise_rules": NOISE_RULES.iter().chain(STRUCTURAL_RULES).map(|(id, why)| json!({"id": id, "why": why, "files": noise.get(*id).copied().unwrap_or(0)})).collect::<Vec<_>>(),
         "rar_unregistered": unreg, "orphan_count": groups.len(), "where": where_, "rars_unreadable": acc.problems,
         "orphans": groups, "brainstem_list": brainstems,
+        "rar_cards": found.rar_cards.iter().filter(|p| noise_rule(&p.strip_prefix(&ctx.home).unwrap_or(p).components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>()).is_none()).map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(),
         "files": rows.iter().map(|r| { let mut o = json!({"path": r["path"], "status": r["status"]}); if let Some(x) = r.get("rule") { o["rule"] = x.clone(); } o }).collect::<Vec<_>>(),
     })
 }
@@ -969,6 +982,21 @@ pub fn record(ctx: &Ctx, action: &str, said: &str, extra: Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rar_cards_are_kept_only_inside_a_brainstem_home() {
+        let t = std::env::temp_dir().join(format!("rk-cards-{}", std::process::id()));
+        let home = t.join("x/homes/0d95b0f2-0ff4-448a-9265-33ffb316f6f4");
+        let kernel = t.join("k");
+        for (d, f) in [(&home, "soul.md"), (&home, "beta.card.html"), (&kernel, "brainstem.py"), (&kernel.join(".brainstem_data"), "alpha.card.html"), (&t.join("loose"), "stray.card.html")] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        let mut got: Vec<String> = scan(&[t.clone()]).rar_cards.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        got.sort();
+        let _ = std::fs::remove_dir_all(&t);
+        assert_eq!(got, vec!["alpha.card.html", "beta.card.html"]);
+    }
+
     use super::*;
     fn parts(s: &str) -> Vec<String> {
         s.split('/').map(String::from).collect()

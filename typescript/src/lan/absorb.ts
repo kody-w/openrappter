@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { call, unreachable } from './client.js';
 import { checkpoint, install, log, restore } from './fold.js';
-import { canFold, holdings, inventory, key, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, type Inventory, type Item } from './holdings.js';
+import { canFold, freshHoldings, holdings, inventory, key, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, type Inventory, type Item } from './holdings.js';
 import { openBenches, type Bench } from './benches.js';
 import { brainAgents } from './holding-files.js';
 import { holds } from './pack-types.js';
@@ -138,7 +138,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     return { paired: peer.paired_at, remote, missing, versions, details, selected: [], status: 'off' as const };
   }
   await discoverRepos(home, false);
-  const local = holdings(home).items;
+  const local = (await freshHoldings(home)).items;
   await decideOwners(home, new Set([...local, ...remote.items].map(materialOwner).filter(n => n !== undefined)));
   const { available, summaries, missing, versions, details } = classify(local, peer, remote);
   const policy = permissions(home);
@@ -271,7 +271,7 @@ export const delivery = z.object({ id: z.string().uuid(), payloads: z.unknown().
 export async function receive(home: string, peer: Peer, input: z.infer<typeof delivery>) {
   const s = scanned(home, peer);
   if (!s || s.checkpoint !== input.id) throw new Error('No approved fold');
-  const local = holdings(home).items;
+  const local = (await freshHoldings(home)).items;
   const items = wanted(home, peer, local);
   const j = log(home).find(j => j.id === input.id && !j.restored);
   if (!items.length || !j || j.peer !== peer.id || j.paired !== peer.paired_at) throw new Error('No approved fold');

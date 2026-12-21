@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { runIsolated, sandbox, scratch } from './judge-runner.js';
+import { runIsolated, scratch } from './judge-runner.js';
+import { isolateNodeFixtures, unavailable } from './sandbox-fixture.js';
 import { judge, parseVerdict } from './judge.js';
 import { answer, listOpen } from '../needs/index.js';
 import { history, undo } from '../needs/stand-in.js';
@@ -15,25 +16,9 @@ import { localPeer, peers, remember } from './peers.js';
 import { startLan } from './server.js';
 import { packStatus } from './pack.js';
 
-// Some CI workers cannot nest Seatbelt or create Linux namespaces.
-// Only trusted Node fixtures use runtime permissions there.
-const unavailable = await scratch(async dir => {
-  try {
-    await runIsolated(dir, [process.execPath, '-v'], 1);
-    return false;
-  } catch (e) {
-    if (!(e instanceof Error) || !/sandbox_apply: Operation not permitted|bwrap.*(?:ENOENT|not permitted|namespace)|no supported OS sandbox/i.test(e.message)) throw e;
-    return true;
-  }
-});
-
 let home: string;
 beforeEach(() => {
-  if (unavailable) vi.spyOn(sandbox, 'launch').mockImplementation((dir, [node, ...args]) => {
-    if (node !== process.execPath) throw Error('Node fixtures only');
-    const flag = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
-    return [node, flag, `--allow-fs-read=${dir}`, `--allow-fs-write=${dir}`, ...args];
-  });
+  isolateNodeFixtures();
   home = mkdtempSync(join(tmpdir(), 'merit-'));
   vi.stubEnv('OPENRAPPTER_HOME', home);
   vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));

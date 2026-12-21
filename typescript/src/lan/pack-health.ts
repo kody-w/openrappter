@@ -2,9 +2,11 @@
  * Pack health, as doctor reports it: is this machine's LAN listener up, does each paired member answer, is it
  * advertising, and is anyone on the network not paired yet. Read-only: it asks members only for public identity.
  */
+import { readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
+import { join } from 'node:path';
 import { BUILD } from '../version.js';
-import { call } from './client.js';
+import { call, PeerError, unreachable } from './client.js';
 import { bonjour, type Discovery } from './discovery.js';
 import { config, localPeer, peers } from './peers.js';
 
@@ -42,18 +44,38 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
   checks.push(up ? { name: 'Pack listener', status: 'pass', message: `Listening on ${lan.port}${BUILD ? ` (build ${BUILD})` : ''}` }
     : { name: 'Pack listener', status: 'fail', message: `LAN is on but nothing listens on ${lan.port}`,
       detail: 'Run: openrappter gateway start' });
+  try {
+    const health = JSON.parse(readFileSync(join(home, 'lan', 'health.json'), 'utf8')) as {
+      at: number; worst?: { ms: number; section: string }; scan?: { at?: number; ms: number; failed?: string; ready: boolean } };
+    if (up && Date.now() - health.at < 60_000) {
+      const scan = health.scan ? health.scan.failed ? `inventory scan failed (${health.scan.failed}); scanning inline`
+        : health.scan.ready ? `inventory scan ${health.scan.ms} ms in the background` : 'first inventory scan running'
+        : 'inventory scanned inline';
+      checks.push(health.worst
+        ? { name: 'Pack responsiveness', status: 'warn', message: `stalled ${health.worst.ms} ms in the last hour; ${scan}`,
+          detail: `Last started before the stall: ${health.worst.section}. Other members see this machine as slow while it stalls.` }
+        : { name: 'Pack responsiveness', status: health.scan?.failed ? 'warn' : 'pass', message: `no stall over 1 s in the last hour; ${scan}` });
+    }
+  } catch { /* Written by gateways from this build on. */ }
   const local = await localPeer(home, lan);
   const found = (await discovery.find(look)).filter(p => p.id !== local.id);
   for (const peer of paired) {
     const seen = found.find(p => p.id === peer.id);
     const name = `Pack: ${peer.name}`;
     let info: unknown;
-    const ask = () => call(local, { host: seen?.host ?? peer.host, port: seen?.port ?? peer.port, id: peer.id }, 'peer.joinInfo', {});
+    const ask = () => call(local, { host: seen?.host ?? peer.host, port: seen?.port ?? peer.port, id: peer.id }, 'peer.joinInfo', {}, peer.token_we_use);
     try {
       // A busy member can miss one five-second window; ask twice before calling it unreachable.
-      info = (await ask().catch(ask)).result;
-    } catch {
-      checks.push({ name, status: 'warn', message: `Paired, but not answering at ${peer.host}:${peer.port}`,
+      info = (await ask().catch(error => {
+        if (!unreachable(error)) throw error;
+        return ask();
+      })).result;
+    } catch (error) {
+      if (error instanceof PeerError && (error.status === 429 || error.status === 403)) {
+        checks.push({ name, status: 'warn', message: error.status === 429 ? 'refused: busy' : 'refused: not paired' });
+        continue;
+      }
+      checks.push({ name, status: 'warn', message: `no answer at ${peer.host}:${peer.port}`,
         detail: 'It may be asleep, off this network, or behind a firewall (it can still reach this machine).' });
       continue;
     }

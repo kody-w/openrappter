@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { ClientRequest, ServerResponse } from 'node:http';
 import { randomUUID, X509Certificate } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -29,14 +30,15 @@ import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, listVisits, thisMachine } from '../visits/index.js';
 import { watchPresence } from '../visits/presence.js';
-import { call, freshToken, helloDetails, joinPack, joinWindow, pair, task, unreachable } from './client.js';
+import { call, freshToken, helloDetails, joinPack, joinWindow, pair, peerStatus, task, unreachable } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
-import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
+import { enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, fetchHolding, hash, holdings, key, localAbilities, useVersion } from './holdings.js';
+import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, serveHoldings, useVersion } from './holdings.js';
+import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
 import { holds } from './pack-types.js';
@@ -631,7 +633,7 @@ describe('LAN peers', () => {
     await b.stop();
     const gone = await packChecks(home, fake, 0);
     expect(gone[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
-    expect(gone[1].message).toContain('not answering');
+    expect(gone[1].message).toContain('no answer');
     // LAN off with a paired machine is worth saying; LAN off with none is not a pack at all.
     put(home, 'config.json', JSON.stringify({ lan: { ...settings, enabled: false, port: a.local.port } }));
     expect(await packChecks(home, fake, 0)).toEqual([expect.objectContaining({ name: 'Pack', status: 'warn' })]);
@@ -1756,6 +1758,47 @@ describe('LAN peers', () => {
     return { relay, log };
   }
 
+  it('checks in both ways for thirty minutes with an open card and a multi-batch fold', async () => {
+    vi.stubEnv('HOME', root);
+    await relayHomes();
+    const home = a.local.home;
+    for (let i = 0; i < 32; i++) put(b.local.home, `agents/item${i}.py`, `print(${i})`);
+    await create('Keep open', ['OK'], { ttl: 3600 });
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const requests = vi.spyOn(ClientRequest.prototype, 'end');
+    const replies = vi.spyOn(ServerResponse.prototype, 'writeHead');
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    async function tick(member: typeof a) {
+      requests.mockClear();
+      replies.mockClear();
+      await member.checkIn();
+      expect(replies.mock.calls.map(([status]) => status)).toEqual(requests.mock.calls.map(() => 200));
+      const counts: Record<string, number> = {};
+      for (const [body] of requests.mock.calls) {
+        const { method } = JSON.parse(String(body));
+        counts[method] = (counts[method] ?? 0) + 1;
+      }
+      return counts;
+    }
+    for (let i = 0; i <= 60; i++) {
+      const left = await tick(a);
+      if (i === 0) await answer(scanned(home, peers(home)[0])!.card!, 1, 'cli', home);
+      const right = await tick(b);
+      if (i === 0) {
+        expect(left).toEqual({ 'peer.pull': 1, 'peer.holdings': 1, 'peer.card': 1 });
+        expect(right).toEqual({ 'peer.pull': 1, 'peer.delivery': 1 });
+      } else {
+        expect(left).toEqual(i === 1 ? { 'peer.pull': 1, 'peer.fetch': 24 } : { 'peer.pull': 1 });
+        expect(right).toEqual({ 'peer.pull': 1 });
+      }
+      now += interval;
+    }
+    expect(readdirSync(join(home, 'agents'))).toHaveLength(32);
+    expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Keep open' }]);
+    expect(warnings).not.toHaveBeenCalled();
+  }, 60_000);
+
   it('mirrors once over pinned LAN: deadline kept, labels only on the mirror, the original action on the answer', async () => {
     const { relay, log } = await relayHomes();
     await relay();
@@ -1826,8 +1869,12 @@ describe('LAN peers', () => {
       v: 1, id: 'external', title: 'External', opts: [{ label: 'OK' }], created: Date.now() / 1000,
     };
     writeFileSync(join(await needsDir(), 'external.json'), JSON.stringify(original));
-    a.cardsChanged([original]);
+    const requests = vi.spyOn(ClientRequest.prototype, 'end');
+    for (let i = 0; i < 35; i++) a.cardsChanged([original]);
     await vi.waitFor(async () => expect(await listOpen(b.local.home)).toHaveLength(1));
+    expect(requests).toHaveBeenCalledTimes(1);
+    await a.checkIn();
+    expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method)).toEqual(['peer.card', 'peer.pull']);
     const [copy] = await listOpen(b.local.home);
     await answer(copy.id, 1, 'sms', b.local.home);
     b.cardsChanged([]);
@@ -1837,6 +1884,25 @@ describe('LAN peers', () => {
     vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', undefined);
     await a.checkIn();
     expect(await listOpen(b.local.home)).toEqual([]);
+  });
+
+  it('does not resend confirmed questions on each tick of sustained file changes', async () => {
+    await relayHomes();
+    const cards = await Promise.all(['One', 'Two', 'Three'].map(title => create(title, ['OK'])));
+    await a.checkIn();
+    expect(await listOpen(b.local.home)).toHaveLength(3);
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const requests = vi.spyOn(ClientRequest.prototype, 'end');
+    for (let tick = 0; tick < 3; tick++) {
+      for (let elapsed = 0; elapsed < interval; elapsed += 2000) {
+        now += 2000;
+        a.cardsChanged(cards);
+      }
+      await a.checkIn();
+    }
+    expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
+      .toEqual(['peer.pull', 'peer.pull', 'peer.pull']);
   });
 
   it('pulls cards through a firewall and closes withdrawals in either direction', async () => {
@@ -2026,14 +2092,143 @@ describe('LAN peers', () => {
     expect(peers(b.local.home)).toEqual([]);
   });
 
-  it('limits repeated calls from one address, even with a valid token', async () => {
+  it('limits strangers and wrong tokens without spending a paired budget on the same address', async () => {
     await pair(a.local, target(), await show());
     const [peer] = peers(a.local.home);
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now());
-    const hello = () => call(a.local, peer, 'peer.hello', {}, peer.token_we_use);
-    for (let i = 0; i < 29; i++) await hello();
-    await expect(hello()).rejects.toThrow('403');
+    const c = await localPeer(join(root, 'c'), { ...settings, name: 'C' });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    for (let i = 0; i < 30; i++) await call(c, target(), 'peer.joinInfo', {});
+    await expect(call(c, peer, 'peer.hello', {}, peer.token_we_use)).rejects.toMatchObject({ status: 429, retryAfter: '2' });
+    await expect(call(a.local, target(), 'peer.joinInfo', {})).rejects.toMatchObject({ status: 429 });
+    expect(lastSeenAt(a.local.home, peer)).toBeNull();
+    await expect(call(a.local, peer, 'peer.hello', {}, freshToken())).rejects.toMatchObject({ status: 429 });
+    await expect(helloDetails(a.local, peer)).resolves.toMatchObject({ name: 'B' });
+    for (let i = 0; i < 16; i++) await expect(call(c, peer, 'peer.holdings', {}, peer.token_we_use))
+      .rejects.toMatchObject({ status: 403 });
+    await expect(call(c, peer, 'peer.holdings', {}, peer.token_we_use)).rejects.toMatchObject({ status: 429, retryAfter: '2' });
+    await expect(call(a.local, peer, 'peer.holdings', {}, peer.token_we_use)).resolves.toHaveProperty('result.items');
   });
+
+  it('keeps a pinned busy sighting through a missed probe, but only for the normal freshness window', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const now = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    for (let i = 0; i < 30; i++) await call(a.local, target(), 'peer.joinInfo', {});
+    await expect(call(a.local, peer, 'peer.joinInfo', {})).rejects.toMatchObject({ status: 429 });
+    await b.stop();
+    clock.mockReturnValue(now + interval);
+    expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'busy', lastSeen: now });
+    clock.mockReturnValue(now + 3 * interval);
+    expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'offline', lastSeen: now });
+  });
+
+  it('answers hello, pull and joinInfo at once while a slow inventory scan runs, and says when a member is slow', async () => {
+    await pair(a.local, target(), await show());
+    const home = b.local.home;
+    const [peer] = peers(a.local.home);
+    put(home, 'skills/first/SKILL.md', 'description: first');
+    let scans = 0;
+    let running = 0;
+    let most = 0;
+    const stop = serveHoldings(home, async dir => {
+      most = Math.max(most, ++running);
+      await new Promise(done => setTimeout(done, 700)); // Stands in for git across many checkouts.
+      scans++;
+      running--;
+      return collect(dir);
+    })!;
+    try {
+      const timed = async <T>(ask: () => Promise<T>) => {
+        const began = performance.now();
+        const value = await ask();
+        return { value, ms: performance.now() - began };
+      };
+      // Before the first scan ends: an answer at once, holdings unknown, never a wait.
+      const early = await timed(() => helloDetails(a.local, peer, undefined));
+      expect(early.ms).toBeLessThan(250);
+      expect(early.value.digest).toBeUndefined();
+      expect(quickHoldings(home, a.local.id)).toBeUndefined();
+      expect(scanStatus(home)).toMatchObject({ ready: false });
+      const first = (await freshHoldings(home, a.local.id)).digest;
+      expect(scans).toBe(1);
+      expect((await helloDetails(a.local, peer, undefined)).digest).toBe(first);
+
+      // A change is not seen by a request; an invalidation rescans in the background, one scan at a time.
+      put(home, 'skills/second/SKILL.md', 'description: second');
+      expect((await helloDetails(a.local, peer, undefined)).digest).toBe(first);
+      invalidate(home);
+      invalidate(home);
+      const worst: number[] = [];
+      while (scans < 2) {
+        for (const ask of [
+          (): Promise<unknown> => helloDetails(a.local, peer, undefined),
+          () => call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use),
+          () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use),
+        ]) worst.push((await timed(ask)).ms);
+      }
+      expect(worst.length).toBeGreaterThan(3);
+      expect(Math.max(...worst)).toBeLessThan(250);
+      const next = (await freshHoldings(home, a.local.id)).digest;
+      expect(next).not.toBe(first);
+      expect((await helloDetails(a.local, peer, undefined)).digest).toBe(next);
+      expect(most).toBe(1);
+      expect(scanStatus(home)).toMatchObject({ ready: true });
+    } finally {
+      stop();
+    }
+    // Stopped serving: scans are inline again.
+    expect(quickHoldings(home, a.local.id)?.digest).toBe(holdings(home, a.local.id).digest);
+
+    // Connected and identified, then no reply in time: slow, not offline.
+    const real = ServerResponse.prototype.end;
+    const hold = vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse) { return this; });
+    const late = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const control = new AbortController();
+      setTimeout(() => control.abort(), 300);
+      return control.signal;
+    });
+    expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'slow' });
+    late.mockRestore();
+    hold.mockRestore();
+    expect(ServerResponse.prototype.end).toBe(real);
+  });
+
+  it('reports pinned throttling as busy once per minute, without claiming a pull or blocking another pairing', async () => {
+    const home = a.local.home;
+    await relayHomes();
+    const [peer] = peers(home);
+    const c = await localPeer(join(root, 'c'), { ...settings, port: 18791, name: 'C' });
+    await pair(c, target(), await show());
+    let now = Date.now() + 180_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ask = () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use);
+    for (let i = 0; i < 640; i++) await ask();
+    await expect(ask()).rejects.toMatchObject({ status: 429, retryAfter: '1' });
+    await expect(helloDetails(c, peers(c.home)[0])).resolves.toMatchObject({ name: 'B' });
+    await a.checkIn();
+    await a.checkIn();
+    const requests = vi.spyOn(ClientRequest.prototype, 'end');
+    a.cardsChanged([await create('Wait for next tick', ['OK'])]);
+    expect((await tend({ gateway: true, rhythm: 'pulse' }, home)).members[0].pairings).toEqual(['B']);
+    expect(lastSeenAt(home, peer)).toBe(now);
+    expect(lastPull(home, peer)).toBeNull();
+    expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'busy', lastSeen: now });
+    expect((await packChecks(home, fake))[1].message).toBe('refused: busy');
+    expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
+      .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
+    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(warnings).toHaveBeenCalledWith(expect.stringContaining('busy'));
+    now += interval;
+    await a.checkIn();
+    expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Wait for next tick' }]);
+    expect(lastPull(b.local.home, peers(b.local.home).find(p => p.id === a.local.id)!)).toBe(now);
+    updatePeer(b.local.home, a.local.id);
+    await a.checkIn();
+    expect(warnings).toHaveBeenLastCalledWith(expect.stringContaining('HTTP 403 (not allowed:'));
+    expect((await packChecks(home, fake))[1].message).toBe('refused: not paired');
+  }, 30_000);
 
   it('expires after five minutes even before timer cleanup', async () => {
     const code = await show();

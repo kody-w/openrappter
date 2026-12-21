@@ -259,6 +259,8 @@ export function registerLanCommand(program: Command) {
         const peer = address(paired(action ?? ''), await bonjour.find(1200));
         const info = await peerStatus(local, peer);
         if (info.status === 'inbound') return console.log(`${peer.name}: direct (pinned hello succeeded)`);
+        if (info.status === 'busy') return console.log(`${peer.name}: busy (try next check-in)`);
+        if (info.status === 'slow') return console.log(`${peer.name}: slow to answer (connected, no reply in 5 s)`);
         if (info.status === 'pull-only') return console.log(`${peer.name}: pull (recent check-in)`);
         if (info.blocked) return console.log(`${peer.name}: no fallback (check peer identity and pairing)`);
         const reasons: string[] = [];

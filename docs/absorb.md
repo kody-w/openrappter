@@ -341,3 +341,14 @@ card even in automatic mode. The hard transfer limit is 5 MiB. Skills
 are limited to 512 files, 1 MiB per file and 5 MiB total. Items beyond
 these limits stay there. [Pack](pack.md) shows counts by kind and state,
 not file contents, hashes or card text.
+
+## Where the inventory comes from
+
+A running gateway scans its holdings in the background (a worker thread, one scan at a time) and answers `peer.hello`
+and `peer.pull` from the last finished scan. A scan runs at start, after anything OpenRappter itself changes (a fold,
+an undo, a version pick), and otherwise every 15 seconds or five times the last scan's duration, whichever is longer.
+Something you add by hand is seen on the next scan. Before the first scan ends the gateway answers with no digest,
+which members read as "holdings unknown". `peer.holdings` and a fold wait for a current scan without holding up other
+requests. The CLI scans inline, so `openrappter absorb scan` always reads the disk.
+
+`openrappter doctor` reports the last scan time and any stall over one second in the last hour.

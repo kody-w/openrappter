@@ -1,13 +1,20 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { heal, healers } from './healers.js';
+import { isolateNodeFixtures } from './sandbox-fixture.js';
 
 let home: string;
 const g = '0d95b0f2-0ff4-448a-9265-33ffb316f6f4';
-beforeEach(() => { home = realpathSync(mkdtempSync(join(tmpdir(), 'healers-'))); });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+beforeEach(() => {
+  isolateNodeFixtures();
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'healers-')));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(home, { recursive: true, force: true });
+});
 
 function pack(name: string, index: object) {
   mkdirSync(join(home, 'synapse', 'packs'), { recursive: true });

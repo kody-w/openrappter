@@ -1,4 +1,10 @@
 export type Gate = 'inbound' | 'pull-only' | 'offline';
+export interface FindResults {
+  id: string;
+  hits: string[];
+  unreached: string[];
+  waiting: number;
+}
 export const gateLabel = { inbound: 'Open', 'pull-only': 'Pull-only', offline: 'Locked' };
 
 type Counts = Record<'agent' | 'skill' | 'organ' | 'repo' | 'brainstem-agent' | 'workspace-doc' | 'memory-store', number> & { bench?: number };

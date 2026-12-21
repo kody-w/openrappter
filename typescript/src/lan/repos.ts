@@ -87,7 +87,7 @@ function directories(home: string) {
     .filter(d => d !== protectedDir);
 }
 
-function directory(home: string, id: string) {
+export function directory(home: string, id: string) {
   const dir = directories(home).find(d => checkout(d) === id);
   if (!dir) throw new Error('Repository unavailable');
   return dir;

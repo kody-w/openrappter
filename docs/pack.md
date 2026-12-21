@@ -38,6 +38,34 @@ The snapshot contains `local`, `peers` (with `status` and `lastSeen` in
 Unix milliseconds or `null`), `benches`, `visits`, `unavailable` (call signs whose
 visit lists couldn't be read), `openCards` and `hatchery` (commands by OS).
 
+## Find across the pack
+
+Use **Find** on `/pack` or run:
+
+```sh
+openrappter pack find weather --kind repo --wait 35 --notify
+openrappter pack find --answers <id>
+```
+
+Each member searches its own [holdings](absorb.md) once. All words must
+match across the name, description, checkout name or normalized origin.
+The question can travel three pairings. `on C via B` means B reports C's
+answer, not that you are paired with C. Find sends metadata, not files,
+history or memory entries. It never folds. Unapproved owners are marked
+**use there only**; material hidden by the holder stays hidden.
+
+After direct replies, `--wait` allows extra seconds for check-ins.
+Keep the gateways running: questions and replies wait for the next
+check-in in either direction. The printed ID retrieves later answers;
+`--notify` requests at most one late-answer card. The page refreshes
+pending answers every 15 seconds without asking again.
+
+**Waiting** means a route exists. **Known, no route** means a visit or
+holding mentions a machine beyond the reachable pairings. Check the
+listed visit or join command. A newly paired member known to the
+question can pick it up at check-in. Ability hints are suggestions,
+not proof of connectivity or permission to act.
+
 ## Machines and helpers
 
 "Pack" here means the machines linked over LAN. OpenRappter's helper pack (one raptor that answers, helpers behind it,

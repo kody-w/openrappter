@@ -1,10 +1,11 @@
 import type { Command } from 'commander';
 import { packStatus } from '../lan/pack.js';
+import { packFind } from '../lan/find.js';
 import { gateLabel, holds } from '../lan/pack-types.js';
 import { line } from './visit.js';
 
 export function registerPackCommand(program: Command) {
-  program.command('pack').description('Show this machine and its paired pack')
+  const pack = program.command('pack').description('Show this machine and its paired pack')
     .option('--json', 'Print the pack snapshot as JSON')
     .action(async ({ json }: { json?: boolean }) => {
       const pack = await packStatus();
@@ -39,5 +40,17 @@ export function registerPackCommand(program: Command) {
         line(os);
         console.log(command); // Let the terminal wrap without breaking copy/paste.
       }
+    });
+  pack.command('find [words...]').description('Locate holdings across the pack, up to three hops away')
+    .option('--kind <kind>', 'Only this kind of holding')
+    .option('--wait <seconds>', 'Allow time for late check-ins', Number)
+    .option('--notify', 'Raise one card when a late answer arrives')
+    .option('--answers <id>', 'Show saved and late answers')
+    .action(async (words: string[], opts: { answers?: string; kind?: string; wait?: number; notify?: boolean }) => {
+      const result = await packFind(words.length ? { ...opts, words: words.join(' ') } : opts);
+      result.hits.forEach(line);
+      result.unreached.forEach(line);
+      if (!result.hits.length) line('No matches in replies so far.');
+      line(`openrappter pack find --answers ${result.id}`);
     });
 }

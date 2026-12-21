@@ -16,7 +16,10 @@ it('opens /pack, keeps the snapshot on a failed refresh and stops polling on dep
   history.replaceState(null, '', '/pack');
   vi.spyOn(gateway, 'connect').mockResolvedValue();
   vi.spyOn(gateway, 'subscribe').mockResolvedValue();
-  const call = vi.spyOn(gateway, 'call').mockImplementation(async method => {
+  const call = vi.spyOn(gateway, 'call').mockImplementation(async (method, params) => {
+    if (method === 'pack.find') return params?.answers
+      ? { id: 'query', hits: ['repo:clouds on Desk'], unreached: [] }
+      : { id: 'query', hits: [], unreached: ['Waiting for Desk: offline'] };
     if (method !== 'pack.status') return null;
     return {
       local: { name: 'Studio', lan: true, os: 'linux', version: '1.0.0', autostart: false },
@@ -31,11 +34,20 @@ it('opens /pack, keeps the snapshot on a failed refresh and stops polling on dep
   for (const text of ['Studio', 'Desk · Pull-only', 'Attach drive', '2 open approval cards', '--join']) {
     expect(page.shadowRoot!.textContent).toContain(text);
   }
+  page.shadowRoot!.querySelector('input')!.value = 'clouds';
+  page.shadowRoot!.querySelector('button')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(call).toHaveBeenCalledWith('pack.find', { words: 'clouds' });
+  expect(page.shadowRoot!.textContent).toContain('Waiting for Desk: offline');
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(call).toHaveBeenCalledWith('pack.find', { answers: 'query' });
+  expect(page.shadowRoot!.textContent).toContain('repo:clouds on Desk');
+  expect(page.shadowRoot!.textContent).not.toContain('Waiting for Desk');
   call.mockRejectedValueOnce(new Error('offline'));
   await vi.advanceTimersByTimeAsync(15_000);
   expect(page.shadowRoot!.textContent).toContain('last snapshot');
   expect(page.shadowRoot!.textContent).toContain('Attach drive');
   app.remove();
   await vi.advanceTimersByTimeAsync(15_000);
-  expect(call.mock.calls.filter(([method]) => method === 'pack.status')).toHaveLength(2);
+  expect(call.mock.calls.filter(([method]) => method === 'pack.status')).toHaveLength(3);
 });

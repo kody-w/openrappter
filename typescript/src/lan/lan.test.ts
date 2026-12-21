@@ -18,6 +18,7 @@ import { AgentRegistry } from '../agents/AgentRegistry.js';
 import { loadWorkspaceFiles } from '../agents/workspace.js';
 import { SkillsRegistry } from '../skills/registry.js';
 import { packStatus } from './pack.js';
+import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { registerLoginCommand } from '../cli/login.js';
@@ -28,7 +29,7 @@ import { watchPresence } from '../visits/presence.js';
 import { call, freshToken, joinPack, pair, task } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
-import { config, homeDir, localPeer, peers, setCallsign, updatePeer } from './peers.js';
+import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
 import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
@@ -695,13 +696,16 @@ describe('LAN peers', () => {
       expect(peers(home)).toHaveLength(1);
       const [card] = await listOpen(home);
       expect(card.ctx).toContain('from C via B');
+      vi.stubEnv('OPENRAPPTER_HOME', home);
+      const find = await packFind({ words: 'rain' });
+      expect(find.hits).toEqual([]);
+      expect(find.unreached.join()).toContain('C: known, no route');
       await answer(card.id, 1, 'cli', home);
       await exchange(a.local, peer);
       await fold(a.local, peer);
       const provenance = { origin: { id: c.local.id, name: 'C' }, via: { id: b.local.id, name: 'B' } };
       expect(log(home)[0].items[0]).toMatchObject(provenance);
       expect(holdings(home).items[0]).toMatchObject(provenance);
-      vi.stubEnv('OPENRAPPTER_HOME', home);
       expect((await packStatus()).peers[0].absorb).toContain('from C via B');
       expect(readFileSync(join(home, 'agents/rain.py'), 'utf8')).toBe('rain');
       put(b.local.home, 'agents/sun.py', 'sun');
@@ -972,6 +976,131 @@ describe('LAN peers', () => {
     await b.stop();
     return peers(a.local.home)[0];
   }
+
+  function connect(left: typeof a, right: typeof a, pullOnly = false) {
+    const one = freshToken(), two = freshToken();
+    remember(left.local, { ...right.local, port: pullOnly ? 1 : right.local.port, token: one }, host, two);
+    remember(right.local, { ...left.local, token: two }, host, one);
+    if (pullOnly) visible.delete(right.local.id);
+  }
+
+  it('finds a pull-only checkout through B once, returning metadata and one late card', async () => {
+    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    try {
+      const home = a.local.home;
+      vi.stubEnv('OPENRAPPTER_HOME', home);
+      put(home, 'config.json', '{"lan":{"enabled":true,"name":"A"}}');
+      connect(a, b);
+      connect(b, c, true);
+      const dir = join(c.local.home, 'projects/clouds');
+      initRepo(dir, 'team');
+      const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+      const head = git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit-tree', git('write-tree'), '-m', 'private');
+      git('update-ref', 'HEAD', head);
+      put(dir, 'unpublished.txt', 'secret data');
+      addRepo(c.local.home, dir);
+      addVisit('Enable LAN', { machine: 'MacBook' });
+      const first = await packFind({ words: 'TEAM weather', kind: 'repo', notify: true });
+      expect(first.hits).toEqual([]);
+      expect(first.unreached[0]).toMatch(/MacBook.*known, no route.*visit .*Enable LAN/);
+      expect(first.unreached[1]).toContain('Waiting for C via B, usually checks in every 30 s');
+      const peer = peers(b.local.home).find(p => p.id === c.local.id)!;
+      const [ask] = findOffers(b.local.home, peer);
+      expect(ask.op).toBe('ask');
+      await c.checkIn();
+      const cli = new Command();
+      registerPackCommand(cli);
+      const print = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await cli.parseAsync(['pack', 'find', '--answers', first.id], { from: 'user' });
+      const output = print.mock.calls.flat().join('\n');
+      expect(output).toContain('repo:weather on C via B');
+      expect(output).toContain(`projects/clouds · example.org/team/weather · ${git('branch', '--show-current')} · HEAD ${head} · 1 dirty · use there only`);
+      expect(output).not.toContain('Waiting for C');
+      expect(output).toContain('MacBook');
+      put(dir, 'another.txt', 'not part of the original reply');
+      const replay = await call(b.local, { ...peer, port: c.local.port }, 'peer.find', ask, peer.token_we_use);
+      expect(JSON.stringify(replay.result)).not.toMatch(/secret data|private|unpublished|commits|branches|bytes|files|\/projects\//);
+      expect(replay.result).toMatchObject({ answers: [{ hits: [{ repo: { dirty: 1 } }] }] });
+      await c.checkIn();
+      expect((await packFind({ answers: first.id })).hits).toHaveLength(1);
+      expect((await listOpen(home)).filter(card => card.source === 'pack')).toHaveLength(1);
+      expect(findOffers(b.local.home, peer)).toEqual([]);
+    } finally { await c.stop(); }
+  }, 20_000);
+
+  it('turns a visit into a route at first check-in and names members with useful abilities', async () => {
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    put(a.local.home, 'config.json', '{"lan":{"enabled":true,"name":"A"}}');
+    put(a.local.home, 'agents/link.js', 'description: "net:B carrier:hatch runtime:node"');
+    addVisit('Join the pack', { machine: 'B' });
+    const first = await packFind({ words: 'forecast' });
+    expect(first.unreached[0]).toMatch(/B: known, no route.*Join the pack.*A \(net:B, carrier:hatch, runtime:node\)/);
+    connect(a, b, true);
+    put(b.local.home, 'agents/forecast.js', 'const privateText = "never returned"');
+    await b.checkIn();
+    const late = await packFind({ answers: first.id });
+    expect(late.unreached).toEqual([]);
+    expect(late.hits).toEqual([expect.stringContaining('agent:forecast.js on B')]);
+  });
+
+  it('brings a late reply back through the asker’s pull and waits for it without a second search', async () => {
+    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    try {
+      vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+      put(a.local.home, 'config.json', '{"lan":{"enabled":true,"name":"A"}}');
+      connect(b, a, true);
+      connect(b, c, true);
+      put(c.local.home, 'agents/clouds.js', 'description: "rain radar"');
+      const first = packFind({ words: 'rain radar', wait: 5, notify: true });
+      const child = peers(b.local.home).find(p => p.id === c.local.id)!;
+      await vi.waitFor(() => expect(findOffers(b.local.home, child)).toHaveLength(1));
+      await c.checkIn();
+      const asker = peers(b.local.home).find(p => p.id === a.local.id)!;
+      expect(findOffers(b.local.home, asker).some(m => m.op === 'answer' && m.answer.hits.length)).toBe(true);
+      await a.checkIn();
+      const result = await first;
+      expect(result.hits).toEqual([expect.stringContaining('agent:clouds.js on C via B')]);
+      expect(result.waiting).toBe(0);
+      expect(findOffers(b.local.home, asker)).toEqual([]);
+      expect((await listOpen()).some(card => card.source === 'pack')).toBe(false);
+    } finally { await c.stop(); }
+  }, 10_000);
+
+  it('stops at three hops and names the unreachable fourth member', async () => {
+    const extra = await Promise.all(['C', 'D', 'E'].map(async name =>
+      (await startLan(join(root, name), { ...settings, name }, run, fake, host))!));
+    try {
+      const [c, d, e] = extra;
+      vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+      put(a.local.home, 'config.json', '{"lan":{"enabled":true,"name":"A"}}');
+      connect(a, b);
+      connect(b, c);
+      connect(c, d);
+      connect(d, e);
+      for (const server of [d, e]) put(server.local.home, 'agents/demo.js', 'description: "blue sky"');
+      const result = await packFind({ words: 'blue sky' });
+      expect(result.hits).toHaveLength(1);
+      expect(result.hits[0]).toContain('on D via B via C');
+      expect(result.unreached).toEqual([expect.stringMatching(/E: known, no route within 3 hops/)]);
+      expect(existsSync(join(e.local.home, 'lan/find'))).toBe(false);
+    } finally { await Promise.all(extra.map(server => server.stop())); }
+  });
+
+  it('collects an offline answer on outbound retry and keeps kind and description filtering local', async () => {
+    const peer = await firewalled();
+    put(a.local.home, 'agents/sky.js', 'description: "clear sky"');
+    put(b.local.home, 'skills/rain/SKILL.md', 'description: "clear sky"');
+    const first = await packFind({ words: 'clear sky', kind: 'skill' });
+    expect(first.hits).toEqual([]);
+    expect(first.unreached.join()).toContain('Waiting for B');
+    b = (await startLan(b.local.home, { ...settings, name: 'B', port: peer.port }, run, fake, host))!;
+    await vi.waitFor(async () => {
+      const late = await packFind({ answers: first.id });
+      expect(late.unreached).toEqual([]);
+      expect(late.hits).toEqual([expect.stringContaining('skill:rain on B')]);
+    }, { timeout: 5000 });
+    expect((await listOpen()).some(card => card.source === 'pack')).toBe(false);
+  });
 
   it('shows both paddocks and visits without forwarding pairing or approval data', async () => {
     await pair(a.local, target(), await show());

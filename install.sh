@@ -2377,7 +2377,16 @@ join_step() {
         'gateway start') result="Gateway ready" ;;
         *) result="" ;;
     esac
-    if [[ -n "$result" ]]; then
+    if [[ "$1 ${2:-}" == 'gateway autostart' ]]; then
+        # Remote-first: autostart is not needed to join. Queue it for a visit and carry on.
+        if "$OPENRAPPTER_BIN" "$@" </dev/null >/dev/null 2>&1; then
+            echo "✓ $result"
+        else
+            echo "… Gateway autostart unavailable here; queued as a visit, continuing"
+            "$OPENRAPPTER_BIN" visit add "Turn on gateway autostart: run openrappter gateway autostart on" \
+                --why "it failed during the --join install (user systemd unavailable?)" </dev/null >/dev/null 2>&1 || true
+        fi
+    elif [[ -n "$result" ]]; then
         "$OPENRAPPTER_BIN" "$@" </dev/null >/dev/null || join_failed "$1 $2"
         echo "✓ $result"
     elif [[ "$1" == join ]]; then

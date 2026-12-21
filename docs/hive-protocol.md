@@ -205,9 +205,15 @@ Status: proven.
 5. Correct earlier claims openly when they turn out unverified.
 6. One clear question at a time, and keep working on everything that does not depend on the answer.
 
-## 13. Tending: what the hive does while it waits
+## 13. Homeostasis: what the hive does while it waits
 
-When no instruction is open, workers tend. Tending keeps the hive tidy and never surprises the owner.
+When no instruction is open, the hive holds itself steady. Each worker senses, compares what it finds with the
+healthy state below, and makes the smallest correction that restores it. It keeps the hive tidy over time and never
+surprises the owner.
+
+Healthy means: every member answers and runs a known version; every pairing is live; disks have room; no
+unpublished work exists in only one place; records match reality; no leftovers from finished work; one current
+list for the owner.
 
 It may, without asking:
 
@@ -220,7 +226,7 @@ It may, without asking:
 5. **Scan for what is new.** Holdings that appeared since the last pass, listed once. Scan only: no fold.
 6. **Keep the records true.** Inventory, visits, the handoff and one running list for the owner.
 
-It never, while tending:
+It never, in this mode:
 
 - raises a card or texts the owner, unless something is broken and cannot wait;
 - installs, folds, updates, restarts or deletes on a member;
@@ -228,7 +234,8 @@ It never, while tending:
 - touches a living install, another worker's bench, or anything behind a front door.
 
 A pass that finds nothing writes nothing. Each pass ends with one line per member in the running list, and what
-needs the owner goes there as a single list, shortest step first. Tending stops the moment an instruction arrives.
+needs the owner goes there as a single list, shortest step first. A drift it cannot correct within these limits is reported, not forced. The mode ends the moment an instruction
+arrives.
 
 ## 14. Mistakes this protocol exists to prevent
 

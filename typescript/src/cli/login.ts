@@ -22,7 +22,9 @@ async function closeSignIns(reason: string) {
 
 async function signInCard(app: string, code: string, url: string, ttl: number, retry = false) {
   const replaced = await closeSignIns('superseded');
-  const ctx = `Open ${url} and enter ${code}.`;
+  // Phone-first: the link is tappable and the code sits alone on its line, so a long-press copies just the code.
+  // (GitHub's device flow has no pre-filled verification_uri_complete.)
+  const ctx = `Tap ${url} and paste this code:\n${code}\nThen reply 1 here.`;
   const title = retry || replaced ? 'New code (the last one expired)' : `Sign ${app} in on ${thisMachine()}`;
   const card = await create(title, ['I approved it'], { ctx, ttl, source: 'github-login' });
   const relay = !notifyCommand() && relaySetting(homeDir()).peer;

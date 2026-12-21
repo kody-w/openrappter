@@ -374,6 +374,7 @@ const { execFileSync } = require('node:child_process');
 const dir = resolve(process.argv[2]);
 const url = process.argv[3];
 const flags = process.argv.slice(3);
+const option = name => flags.includes(name) ? flags[flags.indexOf(name) + 1] : undefined;
 const home = resolve(process.env.OPENRAPPTER_HOME || join(require('node:os').homedir(), '.openrappter'));
 const root = dir === join(home, 'source') ? home : dir;
 const leases = join(root, 'leases');
@@ -383,7 +384,7 @@ if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
     const file = join(leases, `${thing}.json`);
     if (!stat(file)?.isFile()) continue;
     const l = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (l.until <= Date.now()) continue;
+    if (l.until <= Date.now() || (option('--holder') && l.who === option('--holder'))) continue;
     const decision = flags.includes('--force') ? 'forced' : 'refused';
     const action = flags.includes('--check-leases') ? 'install preflight' : 'install update';
     fs.appendFileSync(join(leases, 'journal.jsonl'), JSON.stringify({ ...l, at: Date.now(), action, decision }) + '\n', { mode: 0o600 });
@@ -461,7 +462,8 @@ if (!fs.existsSync(join(dir, '.git'))) {
   if (dirty || !upstream || git(['rev-list', '-1', head, '--not', upstream])) preserve(head, dirty);
   git(['fetch', '--no-tags', ...(git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : []),
     ...(upstream ? [] : ['origin', 'main'])]);
-  const next = git(['rev-parse', upstream || 'FETCH_HEAD']);
+  // `openrappter update` names the exact commit it built and checked.
+  const next = git(['rev-parse', '--verify', `${option('--to') || upstream || 'FETCH_HEAD'}^{commit}`]);
   if (head === next) console.log('Already up to date');
   else if (!branch || git(['rev-list', '-1', head, '--not', next])) {
     console.log(`Update fetched as ${next}; local history stays active`);

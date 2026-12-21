@@ -163,7 +163,7 @@ export function watchGatewayStop(port: number) {
   });
 }
 
-async function stopGateway() {
+export async function stopGateway() {
   const file = join(homeDir(), 'gateway-run.json');
   if (!existsSync(file)) {
     if (await gatewayRunning()) throw new Error('Gateway not managed by this home; left running.');
@@ -190,6 +190,19 @@ async function stopGateway() {
     while (existsSync(file) && Date.now() < deadline) await sleep(200);
     if (await gatewayRunning(port)) throw new Error('Gateway is still running.');
   } finally { rmSync(request, { force: true }); }
+}
+
+/**
+ * Restart for a changed build. A supervisor this home doesn't own (a system service with KeepAlive) brings the
+ * gateway back by itself; starting a second copy beside it would fight over the port.
+ */
+export async function restartGateway() {
+  await stopGateway();
+  if (!ownsGatewayService(homeDir())) {
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline && !await gatewayRunning()) await sleep(300);
+  }
+  await startGateway(true);
 }
 
 export async function startGateway(quiet = false) {

@@ -55,6 +55,12 @@ export async function withGatewayLease(work: () => Promise<void>) {
   finally { change('gateway', undefined, who); }
 }
 
+/** Hold a thing for a bounded job. False when someone else holds it (their reason is printed). */
+export function takeLease(thing: string, who: string, minutes: number, why?: string) {
+  return change(thing, lease.parse({ thing, who, why, until: Date.now() + Math.ceil(minutes * 60_000) }));
+}
+export const releaseLease = (thing: string, who: string) => change(thing, undefined, who);
+
 export function allowGateway(action: string, force = false) {
   const current = held('gateway');
   if (!current) return true;

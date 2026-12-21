@@ -145,13 +145,15 @@ export class OpenRappterPack extends LitElement {
           ${this.lamp(local.lan ? 'inbound' : 'offline', `${local.name} · here · LAN ${local.lan ? 'on' : 'off'}`)}
           <small>${local.os} · ${local.version}</small>
           <small>${holds(local.holds)}</small>
+          <small>${local.abilities?.join(' ')}</small>
           ${versions.map(v => html`<small>${v}</small>`)}
           Gateway autostart: ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}
         </article>
         ${peers.map(p => html`<article>
-          ${this.lamp(p.status, `${p.name} · ${p.status === 'inbound' ? 'online' : p.status}`)}
+          ${this.lamp(p.status, `${p.name} · ${p.wide ?? (p.status === 'inbound' ? 'online' : p.status)}`)}
           <small>${[p.fingerprint, p.os, p.version].filter(Boolean).join(' · ')}</small>
           <small>${holds(p.holds)}</small>
+          <small>${p.abilities?.join(' ')} ${p.budget}</small>
           ${p.absorb ? html`<small>new to you: ${p.newToYou} · ${p.absorb}</small>` : ''}
           Last seen: ${p.lastSeen ? new Date(p.lastSeen).toLocaleString() : 'unknown'}
         </article>`)}
@@ -163,7 +165,7 @@ export class OpenRappterPack extends LitElement {
       <section>
         <h3>Gates</h3>
         ${peers.length ? peers.map(p => html`<article>
-          ${this.lamp(p.status, `${p.name} · ${gateLabel[p.status]}`)}
+          ${this.lamp(p.status, `${p.name} · ${p.wide ?? gateLabel[p.status]}`)}
         </article>`) : 'No paired machines'}
       </section>
       <section>

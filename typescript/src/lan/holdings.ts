@@ -1,8 +1,8 @@
-import { cpus, totalmem } from 'node:os';
+import { cpus, networkInterfaces, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { readAnswer } from '../needs/index.js';
+import { notifyCommand, readAnswer } from '../needs/index.js';
 import { config, identity, save, type Peer } from './peers.js';
 import { bundle, cap, directory, hash, oid, olderBody, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
 import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
@@ -65,8 +65,33 @@ export function arrived(i: Item, peer: Peer): Item {
 export function route(i: Item, peer: Pick<Peer, 'id' | 'name'>) {
   return i.origin && i.origin.id !== peer.id ? `from ${i.origin.name} via ${peer.name}` : `from ${peer.name}`;
 }
+export const abilities = z.string().regex(/^(notify|(?:carrier|os|runtime):[\w.-]{1,32}|net:[a-f0-9]{12})$/).array().max(256);
+
+function addressParts(ip: string) {
+  if (!ip.includes(':')) return ip.split('.').map(Number);
+  const [left, right] = ip.split('::');
+  const words = (side: string) => side ? side.split(':').map(x => parseInt(x, 16)) : [];
+  const head = words(left), tail = words(right);
+  return [...head, ...Array<number>(8 - head.length - tail.length).fill(0), ...tail];
+}
+
+export function localAbilities(home: string, interfaces = networkInterfaces()) {
+  const values = new Set([`os:${process.platform}`, 'runtime:node']);
+  if (notifyCommand(home)) values.add('notify');
+  if (brainAgents(home)) values.add('runtime:python');
+  for (const c of config(home).lan.carriers ?? []) values.add(`carrier:${c.name}`);
+  for (const n of Object.values(interfaces).flat()) {
+    if (!n || n.internal) continue;
+    const mask = addressParts(n.netmask);
+    const subnet = addressParts(n.address).map((word, i) => word & mask[i]);
+    values.add(`net:${hash(`${subnet}/${mask}`).slice(0, 12)}`);
+  }
+  return [...values].sort();
+}
+
 export const inventory = z.object({
   items: item.array().max(512), digest,
+  abilities: abilities.optional(),
   facts: z.object({
     os: z.string().regex(/^\w{1,20}$/), arch: z.string().regex(/^\w{1,20}$/),
     cpus: z.number().int().nonnegative(), memoryGB: z.number().nonnegative(), copilot: z.boolean(),
@@ -367,5 +392,5 @@ export function holdings(home: string, recipient?: string, paths?: Map<string, s
     }
     return !recipient || (i.origin?.id !== recipient && i.via?.id !== recipient && !(i.kind === 'memory-store' && i.origin));
   });
-  return inventory.parse({ items: values, facts, digest: listDigest(values) });
+  return inventory.parse({ items: values, facts, digest: listDigest(values), abilities: localAbilities(home) });
 }

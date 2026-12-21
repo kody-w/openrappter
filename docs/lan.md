@@ -4,6 +4,9 @@ LAN is off by default. It works with the TypeScript gateway and CLI, not the
 Python runtime. Use a private network you trust. Nearby machines can see an
 advertisement, and a name alone doesn't prove who owns a machine.
 
+Across networks, [offer a pinned channel or configure a carrier](carriers.md).
+Paired machines can lend a carrier without reading the messages.
+
 ## Joining
 
 Use the [one-line installer](../README.md#add-a-machine-to-your-pack) or, with LAN

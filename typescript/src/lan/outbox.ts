@@ -13,14 +13,14 @@ const ttlSeconds = z.number().int().positive().max(maxSeconds).default(3600);
 export const job = z.object({ task: z.string().min(1).max(16_384) });
 export const ticket = z.object({ id: z.string().uuid(), created: z.number().int(), expires: z.number().int() });
 export const directClaim = ticket.pick({ id: true }).extend({ ttl: ttlSeconds });
-const queued = ticket.extend(job.shape);
+export const queued = ticket.extend(job.shape);
 export const batch = queued.array().max(batchSize);
 export const result = z.object({ id: ticket.shape.id, answer: z.string() });
 const receipt = ticket.extend({ answer: z.string().optional() });
 export type Ticket = z.infer<typeof ticket>;
 export type Claim = z.infer<typeof directClaim>;
 
-const folder = (home: string, peer: Peer) => join(home, 'lan', 'outbox', peer.id);
+export const folder = (home: string, peer: Peer) => join(home, 'lan', 'outbox', peer.id);
 const files = (dir: string) => existsSync(dir) ? readdirSync(dir) : [];
 
 function read(path: string): unknown {
@@ -58,6 +58,26 @@ export function recentlySeen(home: string, peer: Peer, seen = lastPull(home, pee
   return seen !== null && Date.now() - seen < 3 * interval;
 }
 
+export function claimTask(home: string, peer: Peer, id: string) {
+  const base = join(folder(home, peer), id);
+  try {
+    renameSync(`${base}.queued`, `${base}.sent`);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return false;
+  }
+}
+
+// Only an explicit not-sent can release a carrier claim, and not after a concurrent pull.
+export function releaseTask(home: string, peer: Peer, id: string, claimed: number) {
+  const base = join(folder(home, peer), id);
+  const item = read(`${base}.sent`);
+  if (item && receipt.parse(item).answer === undefined && (lastPull(home, peer) ?? 0) < claimed) {
+    renameSync(`${base}.sent`, `${base}.queued`);
+  }
+}
+
 // Only the gateway advances queued -> sent -> answered. A CLI drop competes
 // with the first rename, never with a task already handed to another machine.
 export function outbox(home: string, peer: Peer, pull = false) {
@@ -78,14 +98,7 @@ export function outbox(home: string, peer: Peer, pull = false) {
       continue;
     }
     if (item.answer !== undefined || (!pull && file.endsWith('.sent'))) continue;
-    if (pull && file.endsWith('.queued')) {
-      try {
-        renameSync(path, join(dir, `${item.id}.sent`));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw error;
-      }
-    }
+    if (pull && file.endsWith('.queued') && !claimTask(home, peer, item.id)) continue;
     items.push(queued.parse(data));
     if (pull && items.length === batchSize) break;
   }

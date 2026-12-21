@@ -3,11 +3,12 @@ import { request } from 'node:https';
 import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
 import { digest, holdings } from './holdings.js';
+import { advert, recordAdvert } from './carrier-state.js';
 import { notifyCommand } from '../needs/index.js';
 import { relaySetting } from './cards.js';
 import { directTimeout, lastPull, recentlySeen, type Claim } from './outbox.js';
 import { create, withdraw } from '../needs/index.js';
-import { config, fingerprint, identity, learnName, nextCallsign, offer, peerId, peers, redactTokens, remember, save, setCallsign, type Address, type LocalPeer, type Peer } from './peers.js';
+import { config, fingerprint, identity, learnName, nextCallsign, offer, peerId, peers, redactTokens, remember, save, setCallsign, updatePeer, type Address, type LocalPeer, type Peer } from './peers.js';
 
 export const freshToken = () => randomBytes(32).toString('hex');
 export const joinSeconds = 600;
@@ -15,7 +16,8 @@ export const automatic = identity.shape.name.regex(/^RAPPTER-[1-9]\d*$/);
 
 export function unreachable(error: unknown) {
   const code = (error as NodeJS.ErrnoException | null)?.code;
-  return code && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ABORT_ERR', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code);
+  return code && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ABORT_ERR', 'EHOSTUNREACH', 'ENETUNREACH',
+    'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN'].includes(code);
 }
 
 export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string, timeout = 5000) {
@@ -56,7 +58,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
         clearTimeout(connect);
         const id = peerId(socket.getPeerCertificate().raw);
         if (id === local.id || (target.id && target.id !== id) || (bearer && !target.id)) {
-          return req.destroy(new Error('Peer identity mismatch'));
+          return req.destroy(Object.assign(new Error('Peer identity mismatch'), { code: 'PIN_MISMATCH' }));
         }
         remoteId = id;
         if (bearer) req.setHeader('Authorization', `Bearer ${bearer}`);
@@ -84,6 +86,11 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
   const existing = known.find(p => target.id ? p.id === target.id : p.host === target.host && p.port === target.port);
   if (existing) {
     await hello(local, { ...existing, host: target.host, port: target.port });
+    const current = peers(home).find(p => p.id === existing.id && p.paired_at === existing.paired_at);
+    if (!current) throw new Error('Pairing changed during join');
+    if (current.host !== target.host || current.port !== target.port) {
+      updatePeer(home, current.id, { ...current, host: target.host, port: target.port });
+    }
     return `Already paired with ${existing.name}`;
   }
   // Direct hosts have no Bonjour record. Get only public identity, then pin the approval request to that certificate.
@@ -114,17 +121,17 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
     const reply = await call(local, pinned, 'peer.join', { name, id, port, token, minimum });
     const status = z.object({ status: z.enum(['declined', 'expired', 'busy', 'conflict']) }).safeParse(reply.result);
     if (status.success) {
-      throw new Error({
+      throw Object.assign(new Error({
         declined: 'Join declined (Not now).',
         expired: 'Join expired without an answer.',
         busy: 'Member busy or join rate limit reached. Try again later.',
         conflict: 'Call sign already taken. Choose another with openrappter callsign set.',
-      }[status.data.status]);
+      }[status.data.status]), { code: status.data.status });
     }
     const result = offer.extend({ assigned: automatic.optional() }).safeParse(reply.result);
     if (!result.success || result.data.id !== info.id || result.data.name !== member.data.name ||
         (auto && !result.data.assigned)) throw new Error('Invalid join reply');
-    remember(local, result.data, target.host, token);
+    remember(local, { ...result.data, port: target.port }, target.host, token);
     if (auto) local.name = setCallsign(home, undefined, result.data.assigned);
     // Remote-first: a machine that can't text the owner sends its approval cards through the member it joined.
     const relayed = !notifyCommand(home) && !relaySetting(home).name;
@@ -136,7 +143,9 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
     await afterPair(local, result.data.id);
     return `Joined ${result.data.name} as ${local.name}${relayed ? `; approval cards go to the phone through ${result.data.name}` : ''}`;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ABORT_ERR') throw new Error('Join expired without an answer.');
+    if ((error as NodeJS.ErrnoException).code === 'ABORT_ERR') {
+      throw Object.assign(new Error('Join expired without an answer.'), { code: 'expired' });
+    }
     throw error;
   } finally {
     await withdraw(card.id);
@@ -160,6 +169,7 @@ export async function pair(local: LocalPeer, target: Address, code: string) {
 }
 
 const helloReply = identity.pick({ name: true }).extend({
+  advert: advert.optional(),
   digest: digest.optional(), knownDigest: digest.optional(),
   version: z.string().max(40).regex(/^\d+\.\d+\.\d+[\w.+-]*$/).nullable().catch(null),
   os: z.string().max(20).regex(/^[a-z0-9]+$/).nullable().catch(null),
@@ -168,6 +178,7 @@ const helloReply = identity.pick({ name: true }).extend({
 export async function helloDetails(local: LocalPeer, peer: Peer, own = holdings(local.home, peer.id).digest) {
   const reply = await call(local, peer, 'peer.hello', { name: local.name, digest: own }, peer.token_we_use);
   const info = helloReply.parse(reply.result);
+  recordAdvert(local.home, peer, info.advert);
   return { ...info, name: learnName(local.home, peer, info.name) };
 }
 
@@ -176,11 +187,16 @@ export async function hello(local: LocalPeer, peer: Peer) {
 }
 
 export async function peerStatus(local: LocalPeer, peer: Peer) {
-  const info = await helloDetails(local, peer).catch(() => undefined);
+  let blocked = false;
+  const info = await helloDetails(local, peer).catch(error => {
+    blocked = !unreachable(error);
+    return undefined;
+  });
   if (info) return { name: info.name, version: info.version, os: info.os, status: 'inbound', lastSeen: Date.now() } as const;
   const lastSeen = lastPull(local.home, peer);
   return {
     name: peer.name, os: null, version: null, lastSeen,
+    ...(blocked ? { blocked: true } : {}),
     status: recentlySeen(local.home, peer, lastSeen) ? 'pull-only' : 'offline',
   } as const;
 }

@@ -19,7 +19,8 @@ from .config import (
     _atomic_json_write,
     normalize_handle,
 )
-from .service import IMessageService, IMessageServiceError
+from .service import IMessageService, IMessageServiceError, carrier_line
+from .state import IMessageState
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -61,7 +62,37 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("preflight", help="Check configuration, imsg, and local state.")
     commands.add_parser("status", help="Show content-free runtime state.")
     commands.add_parser("run", help="Run the iMessage service in the foreground.")
+    commands.add_parser("carrier-send", help="Submit one sealed line to the running sidecar.")
+    commands.add_parser("carrier-read", help="Read sealed lines from the sidecar.")
     return parser
+
+
+def _carrier(config: IMessageConfig, command: str) -> int:
+    chat = os.environ.get("OPENRAPPTER_CARRIER_TO", "")
+    if not chat.startswith("iMessage;") or chat not in config.owner_chat_ids:
+        raise ConfigError("Carrier requires an enrolled owner chat GUID")
+    state = IMessageState(config)
+    try:
+        if command == "carrier-read":
+            cursor = os.environ.get("OPENRAPPTER_CARRIER_CURSOR", "0")
+            if not cursor.isdecimal():
+                raise ConfigError("Invalid carrier cursor")
+            for line in state.carrier_lines(chat, int(cursor)):
+                print(line)
+            return 0
+        line = sys.stdin.read(4098).removesuffix("\n")
+        if not carrier_line(line):
+            return 2
+        key = state.carrier_enqueue(chat, line)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            status = state.carrier_status(key)
+            if status not in ("waiting", "sending"):
+                return {"submitted": 0, "not_sent": 2}.get(status, 3)
+            time.sleep(0.1)
+        return 3
+    finally:
+        state.close()
 
 
 def _initialize(args: argparse.Namespace) -> int:
@@ -140,6 +171,8 @@ def main(argv: list[str] | None = None) -> int:
             return _initialize(args)
 
         config = IMessageConfig.load(args.config)
+        if args.command in ("carrier-send", "carrier-read"):
+            return _carrier(config, args.command)
         service = IMessageService(config)
         if args.command == "preflight":
             result = service.preflight()
@@ -189,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
         json.JSONDecodeError,
     ) as error:
         print(f"openrappter-imessage: {error}", file=sys.stderr)
+        if args.command == "carrier-send" and not isinstance(error, ConfigError):
+            return 3
         return 2
     except KeyboardInterrupt:
         return 130

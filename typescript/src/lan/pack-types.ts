@@ -17,10 +17,11 @@ export interface PackStatus {
   versions?: string[];
   benches?: string[][];
   fence?: { name: string; invite: string }[];
-  local: { name: string; os: string; version: string; lan: boolean; autostart: boolean | null; holds: Counts };
+  local: { name: string; os: string; version: string; lan: boolean; autostart: boolean | null; holds: Counts; abilities?: string[] };
   peers: {
     name: string; fingerprint: string; os: string | null; version: string | null;
     status: Gate; lastSeen: number | null;
+    abilities?: string[]; wide?: string; budget?: string;
     holds?: Counts; newToYou?: number; absorb?: string;
   }[];
   visits: { machine: string; what: string; why?: string; waiting: boolean }[];

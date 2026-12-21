@@ -27,7 +27,7 @@ async function signInCard(app: string, code: string, url: string, ttl: number, r
   // (GitHub's device flow has no pre-filled verification_uri_complete.)
   const ctx = `Tap ${url} and paste this code:\n${code}\nThen reply 1 here.`;
   const title = retry || replaced ? 'New code (the last one expired)' : `Sign ${app} in on ${thisMachine()}`;
-  const card = await create(title, ['I approved it'], { ctx, ttl, source: 'github-login' });
+  const card = await create(title, ['I approved it'], { class: 'other', ctx, ttl, source: 'github-login' });
   const relay = !notifyCommand() && relaySetting(homeDir()).peer;
   console.log(`… waiting for sign-in (${relay ? `card queued for ${relay.name}` : 'approval card created'})`);
   console.log(ctx);

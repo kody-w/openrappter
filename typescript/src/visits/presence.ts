@@ -21,7 +21,7 @@ export function watchPresence({ every = 60_000, idle = idleSeconds, machine: ove
       const open = listVisits().filter(v => atMachine(v, machine));
       if (!open.length) return;
       const card = await create(`You're at ${machine}: ${open.length} thing${open.length > 1 ? 's' : ''} need your hands here`,
-        ['Done, all of them', 'Later'], { ctx: checklist(open), ttl: 4 * 3600, source: 'visits' });
+        ['Done, all of them', 'Later'], { class: 'other', ctx: checklist(open), ttl: 4 * 3600, source: 'visits' });
       const poll = setInterval(async () => {
         const reply = await readAnswer(card.id).catch(() => null);
         if (!reply) return;

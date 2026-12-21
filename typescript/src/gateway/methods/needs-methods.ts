@@ -1,4 +1,4 @@
-import { answer, create, listOpen, markGateway, type Card, type CreateOptions, type Option } from '../../needs/index.js';
+import { answer, create, dispatchExternal, listOpen, markGateway, type Card, type CreateOptions, type Option } from '../../needs/index.js';
 
 interface MethodRegistrar {
   registerMethod<P, R>(
@@ -16,7 +16,7 @@ export function registerNeedsMethods(server: MethodRegistrar): void {
   server.registerMethod('needs.answer', ({ id, choice }: { id: string; choice: number }) =>
     answer(id, choice, 'gateway'), auth);
   server.registerMethod('needs.create', ({ title, opts, ctx, source, ttl }: CreateParams) =>
-    create(title, opts, { ctx, source, ttl, gateway: true }), auth);
+    create(title, opts, { ctx, source, ttl, gateway: true, class: 'other' }), auth);
 }
 
 export async function watchNeeds(onChange: (added: Card[]) => void): Promise<() => void> {
@@ -32,7 +32,10 @@ export async function watchNeeds(onChange: (added: Card[]) => void): Promise<() 
       const ids = new Set(cards.map(card => `${card.id}:${card.created}`));
       if (!stopped && previous) {
         const added = cards.filter(card => !previous?.has(`${card.id}:${card.created}`));
-        if (added.length || ids.size !== previous.size) onChange(added);
+        if (added.length || ids.size !== previous.size) {
+          const forward = await Promise.all(added.map(card => dispatchExternal(card)));
+          onChange(forward.filter((card): card is Card => !!card));
+        }
       }
       previous = ids;
     } catch (error) {

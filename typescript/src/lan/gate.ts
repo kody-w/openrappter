@@ -22,6 +22,11 @@ function recent(home: string) {
   return (load(path(home), entry.array()) ?? []).filter(g => g.firstSeen + day > Date.now());
 }
 
+export function joinPin(home: string, card: string) {
+  const gate = recent(home).find(g => g.card === card && g.status === 'waiting' && idFor(g) === card);
+  if (gate && readFileSync(join(home, 'peer-id'), 'utf8').trim() === gate.member) return gate.caller;
+}
+
 export function atGate(home: string) {
   return recent(home).filter(g => g.status === 'waiting').map(g => ({
     name: g.offered, fingerprint: fingerprint(g.caller), firstSeen: g.firstSeen,
@@ -52,7 +57,7 @@ export async function requestJoin(local: LocalPeer, remote: z.infer<typeof joini
     store();
     const title = gate.auto ? `A new machine wants to join the pack as ${offered}` : `${offered} wants to join the pack`;
     await create(title, ['Allow', 'Not now'], {
-      id: gate.card, gateway: true, source: 'lan', expires: (firstSeen + day) / 1000,
+      id: gate.card, class: 'join', gateway: true, source: 'lan', expires: (firstSeen + day) / 1000,
       ctx: `Joiner: ${fingerprint(remote.id)}\nMember ${name}: ${fingerprint(id)}\nCheck these match the other card.`,
     }, home);
     return { status: 'waiting', card: gate.card, expires: (firstSeen + day) / 1000 };
@@ -78,7 +83,7 @@ export async function requestJoin(local: LocalPeer, remote: z.infer<typeof joini
   if (gate.auto !== !!remote.minimum || (!gate.auto && gate.offered !== remote.name) ||
       others.some(p => p.name.toLowerCase() === gate.offered.toLowerCase())) return finish('conflict');
   const token = freshToken();
-  remember(local, { ...remote, name: gate.offered }, host, token);
+  remember(local, { ...remote, name: gate.offered }, host, token, gate.card);
   gate.pairedAt = peers(home).find(p => p.id === remote.id)!.paired_at;
   finish('paired');
   return { name, id, port, assigned, token };

@@ -571,7 +571,8 @@ def suggest():
             cid = "tidy-" + uuid.uuid4().hex
             cards[cid] = item
             _save("state", state)
-            card = needs.create(_title(item), opts, ctx=ctx, source="tidy", id=cid)
+            card = needs.create(_title(item), opts, ctx=ctx, source="tidy", id=cid,
+                                card_class="delete" if item["action"] == "empty" else "tidy")
             created.append(card)
             slots -= 1
         return created

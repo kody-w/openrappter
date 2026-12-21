@@ -15,6 +15,7 @@ const checkpoints = (home: string) => join(home, 'absorb', 'checkpoints');
 const path = z.string().regex(/^(agents|skills|workspace|brainstem|absorb\/held|memory\.json@[\da-f]{12}|sessions\.json@[\da-f]{12})(\/|$)/).refine(s =>
   s.split('/').every(p => p && !/[\\:]/.test(p) && p !== '.' && p !== '..'));
 const journal = z.object({
+  card: z.string().optional(),
   id: z.string().uuid(), peer: z.string(), paired: z.string(), from: z.string(), created: z.number(),
   items: z.lazy(() => item.array()), files: z.array(z.object({ path, hash: z.string() })), dirs: path.array(),
   refs: refRecord.extend({ sha256: z.string() }).array().default([]),
@@ -95,11 +96,11 @@ export function restore(home: string, id?: string) {
   return j;
 }
 
-export function checkpoint(home: string, peer: Peer | undefined, items: Item[], weld?: Journal['weld']): Journal {
+export function checkpoint(home: string, peer: Peer | undefined, items: Item[], weld?: Journal['weld'], card?: string): Journal {
   checkParents(home, 'absorb/checkpoints/file');
   const j: Journal = {
     id: randomUUID(), created: Date.now(), peer: peer?.id ?? 'local', paired: peer?.paired_at ?? '',
-    from: peer?.name ?? config(home).lan.name, weld,
+    from: peer?.name ?? config(home).lan.name, weld, card,
     items: peer ? items.map(i => arrived(i, peer)) : items, files: [], dirs: [], refs: [],
   };
   mkdirSync(join(checkpoints(home), j.id), { recursive: true, mode: 0o700 });

@@ -312,12 +312,12 @@ def _raise_card(cli, card, host, data, mirror, install):
     ctx = _install_line(data, install) if install else ""
     if cli:
         result = subprocess.run([*cli, "hatch", "approval", "--", card, title, ctx, str(data["expires"])],
-                                check=True, stdout=subprocess.PIPE, text=True, timeout=15)
+                                check=True, stdout=subprocess.PIPE, text=True, timeout=75)
         return "Hatch return required" in result.stdout.splitlines()
     # Standalone Brainstem: publish the same v1 needs file even without the CLI.
     path = _needs() / f"{card}.json"
     if not path.exists():
-        _atomic(path, json.dumps({"v": 1, "id": card, "source": "hatch", "created": time.time(),
+        _atomic(path, json.dumps({"v": 1, "id": card, "class": "invite", "source": "hatch", "created": time.time(),
                                   "title": title, "ctx": ctx, "expires": data["expires"],
                                   "opts": [{"label": "Join"}, {"label": "Not now"}]}))
         config = ROOT.parent / "config.json"

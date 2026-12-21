@@ -12,7 +12,7 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
 1. **Every consent, sign-in and pairing step has a path the owner can finish remotely, and the answer is still their
    own.** Approval cards reach the phone through `needs.notify` (see [needs.md](needs.md)); the owner's reply answers
    the card. A machine without a notifier can use `openrappter needs relay <paired-name>` to reach one that has
-   it. No AI answers a card for them.
+   it. Only a [stand-in the owner named](stand-in.md) may answer within the scope the owner set.
 2. **Nothing waits silently on a screen.** A waiting task says who must act and where. A card nobody answered says it
    timed out, not that it was declined.
 3. **Steps that truly need hands are queued, not asked one at a time.** A firewall click, an admin (UAC/sudo) prompt,

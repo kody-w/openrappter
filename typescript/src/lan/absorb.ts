@@ -200,7 +200,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
   if (auto === 'off') s.status = 'off';
   else if (!selected.length && snapshot && auto === 'ask' && !same) {
     const card = await create(`${peer.name}'s ${snapshot.description}`, ['Just use it there', 'Not now'], {
-      source: 'absorb', ctx: 'The pack lacks this copy. Only metadata is shared.',
+      class: 'other', source: 'absorb', ctx: 'The pack lacks this copy. Only metadata is shared.',
     }, home);
     s.card = card.id;
     s.status = 'waiting for an answer';
@@ -231,7 +231,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     const question = candidates.every(i => i.repo) ? 'Keep beside local branches?' :
       candidates.every(i => i.kind === 'workspace-doc') ? 'Copy beside your workspace docs?' : 'Run peer code here?';
     const card = await create(title, ['Absorb them', 'Just use them there', 'Not now'], {
-      source: 'absorb', ctx: [question, ...lines].join('\n'),
+      class: 'absorb-fold', source: 'absorb', ctx: [question, ...lines].join('\n'),
     }, home);
     s.card = card.id;
     s.status = 'waiting for an answer';
@@ -249,7 +249,7 @@ export function wanted(home: string, peer: Peer, current?: Item[]) {
     (i.kind !== 'memory-store' || s.memory?.sha256 === i.sha256) && !local.some(l => l.sha256 === i.sha256));
   if (!selected.length) return [];
   if (!s.checkpoint) {
-    s.checkpoint = checkpoint(home, peer, selected).id;
+    s.checkpoint = checkpoint(home, peer, selected, undefined, s.card).id;
     record(home, peer, s);
   }
   const items: Item[] = [];
@@ -308,7 +308,7 @@ export async function askMemory(local: LocalPeer, peer: Peer, request: z.infer<t
   const answer = await readAnswer(id, home);
   if (!answer && !await get(id, home)) {
     await create(`Copy ${local.name}'s memories (${i.entries} entries) to this machine?`, ['Copy beside', 'Not now'],
-      { source: 'absorb', id, ctx: `${peer.name} will receive ${i.name} (${i.size} bytes).${i.large ? '\nLarge store' : ''}` }, home);
+      { class: 'memory', source: 'absorb', id, ctx: `${peer.name} will receive ${i.name} (${i.size} bytes).${i.large ? '\nLarge store' : ''}` }, home);
   }
   return { ticket: request.ticket, choice: answer?.choice ?? 0 };
 }

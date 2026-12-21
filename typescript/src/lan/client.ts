@@ -127,7 +127,7 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
     current = { caller: id, notice: randomUUID(), token: freshToken(), expires: Date.now() + joinSeconds * 1000 };
     mkdirSync(join(home, 'lan'), { recursive: true, mode: 0o700 });
     save(file, JSON.stringify(current));
-    await create(title, ['Got it'], { id: current.notice, source: 'lan', expires: current.expires / 1000 }, home);
+    await create(title, ['Got it'], { id: current.notice, class: 'other', source: 'lan', expires: current.expires / 1000 }, home);
   }
   const { token, notice } = current;
   try {

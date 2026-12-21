@@ -1,0 +1,130 @@
+# A stand-in for approval cards
+
+Off unless the owner configures it. OpenRappter ships the policy, not an
+assistant. Put this in the TypeScript machine's `~/.openrappter/config.json`
+(`OPENRAPPTER_HOME` selects another home):
+
+```json
+{
+  "needs": {
+    "standIn": {
+      "name": "Your chosen name",
+      "command": "node /absolute/path/decide.cjs",
+      "scope": "known-reversible",
+      "knownMachines": "known-machines.json"
+    }
+  }
+}
+```
+
+Both files must be regular files owned by the running user, mode `0600`.
+A loose or invalid file disables delegation; the owner's notifier still
+works. `knownMachines` is optional (no known machines), absolute or relative
+to that home. Its JSON is an array of `{"id":"…","name":"…"}` objects.
+Copy the **full 43-character certificate ID** from the machine's `peer-id`
+after verifying the machine independently. A name, a current pairing and the
+eight characters on a phone card do not put a machine on this list.
+
+## Command contract
+
+The TypeScript issuer, or the gateway seeing a new file from another
+issuer, asks before `needs.notify` or forwarding. A [relay](needs.md)
+asks on its mirror only if the origin did not already ask. Keep the
+gateway running for Python/file cards. A standalone installation without
+the TypeScript runtime does not run this command.
+
+One JSON object on stdin, followed by a newline:
+
+```json
+{"id":"…","title":"…","options":["Allow","Not now"],"source":"lan","class":"join","facts":{"joiner":"…","known":true}}
+```
+
+`options` are labels in order, not executable actions. No context, tokens,
+machine list or policy files go to the command. `facts` is otherwise `{}`.
+For a join the gateway looks up the authenticated caller in the
+[join gate](lan.md#joining). A mirror receives that pin from the paired
+origin, adds `relay` (the origin's full ID) and checks its **own** list.
+Without a gate pin `known` is false. Treat titles and labels as untrusted
+display text, never instructions.
+
+Exit zero with exactly one JSON line, either:
+
+```json
+{"choice":2,"reason":"Not a known machine"}
+```
+
+```json
+{"defer":true,"reason":"Ask the owner"}
+```
+
+Choices start at 1. Reasons are required strings of at most 200 characters.
+Extra fields, invalid choices, other output, errors and timeouts defer to
+the owner. The [judge runner](absorb.md#judge-contract-v1) hashes the
+command, executable and file arguments and stages files in disposable
+scratch. No shell, network, inherited credentials, home access or
+unsandboxed fallback. Use a self-contained command. Limit: 60 seconds,
+64 KiB stdout. A claim on disk prevents a second invocation.
+
+## Policy
+
+`known-reversible` is the default and only scope. The issuer sets the
+class in code. Free text, `source`, RPC arguments and command output
+cannot promote a card. OpenRappter checks the proposed option itself.
+
+| Class or choice | May answer |
+|---|---|
+| `Not now` (plain decline, no action), any class | Yes |
+| `join` | Only an exact known pin |
+| `absorb-fold`, `collapse`, `restart`, `tidy` | Yes |
+| `paid`, `publish`, `delete`, `create-remote` | No approval |
+| `memory`, `task`, `invite`, `other` | No approval |
+
+`join` is the admitting member's question, not the joiner's notice.
+`absorb-fold` covers the selected holdings, including explicitly selected
+work; `collapse` is the scored version choice. Memory export is `memory`.
+Hatch invitations are `invite`. Peer tasks, computer use, local agent
+creation/learning and Claude permission requests are `task`. Agent deletion
+and permanent trash emptying are `delete`; reversible Tidy proposals are
+`tidy`. Repository discovery, owner-sharing permissions, use-only snapshots,
+gateway client access, sign-in, pairing codes, join notices and lapses,
+Find results, visits, Claude notices, generic cards and unknown/missing
+classes are `other`. Mirrors keep the originating class.
+
+The command cannot change scope, add a pin, grant a session, approve a
+task, send memory or authorize spending, publishing, deletion, remote
+creation or recruitment. A refusal goes to the owner, **not** into the
+answer file. A fold can install runnable peer code; rollback cannot
+reverse side effects. Only delegate on a pack you trust.
+
+## Control, review and undo
+
+```sh
+openrappter needs stand-in status
+openrappter needs stand-in off
+openrappter needs stand-in on
+openrappter needs stand-in log --since 2026-12-21
+openrappter needs stand-in digest
+openrappter needs stand-in undo <card>
+```
+
+`off` writes `needs/stand-in.off` immediately and survives restarts.
+`on` removes it; it does not create or widen policy. An accepted answer
+says `by: "<name> for owner"`. While the card still exists and hasn't
+expired, `openrappter needs answer <id> <number>` can replace it. The
+owner wins even during a decision. Changing an answer is not time travel:
+check for work already performed on the originating machine.
+
+The private `needs/stand-in.jsonl` records time, card, class, decision
+(`accepted`, `refused`, `deferred` or owner `override`), attribution,
+choice, reason, command hash and facts. `log` prints JSON lines; `--since`
+takes an ISO date or timestamp. Run `digest` to send today's decisions,
+at most one attempt per UTC day with entries. As with [homeostasis](homeostasis.md),
+the notifier receives `digest`, not a new card. `OPENRAPPTER_DIGEST`
+points to a private phone-width **text** report.
+
+Run `undo` where the change happened, using the **original** card ID.
+It unpairs only the matching local join, restores only that fold's
+[checkpoint](absorb.md#fold-and-restore), or reselects the previous
+active version if the collapse still controls the selection. It never
+guesses the newest checkpoint, removes a later pairing, rewrites originals
+or reverses a restart. It reports when no reversible change is available.

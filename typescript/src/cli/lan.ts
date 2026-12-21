@@ -14,7 +14,7 @@ function named<T extends { name: string; id: string }>(list: T[], name: string) 
   return matches[0];
 }
 
-function paired(name: string) {
+export function paired(name: string) {
   const peer = named(peers(homeDir()), name);
   if (!peer) throw new Error('No such paired peer');
   return peer;

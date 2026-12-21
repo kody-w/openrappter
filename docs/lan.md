@@ -106,8 +106,27 @@ until Studio's gateway restarts; other machines still ask. Tools that need their
 own approval still ask at Studio, and Studio's automatic approval (`full`) never
 applies to tasks from another machine.
 
-Pairing doesn't give a peer the dashboard, gateway RPCs, brainstems or a way
-to answer cards. Requests are rate-limited by source address.
+Pairing alone doesn't give a peer the dashboard, gateway RPCs, brainstems or
+permission to answer local cards. Requests are rate-limited by source address.
+
+## Approval relay
+
+On a machine without a notifier, `openrappter needs relay Studio` opts in to
+[sending new cards to Studio](needs.md#relay-to-a-phone-through-a-paired-machine).
+Studio needs a local `needs.notify`. Only a labeled mirror can be created there;
+the receiving gateway chooses its ID and uses the authenticated sender's name.
+
+The gateways use the same pinned HTTPS connection and directional tokens as
+tasks. On a card change the origin sends `peer.card`, and the notifier posts
+`peer.cardResult`. If Studio can't take inbound connections it requests cards
+in `peer.pull`. If only the origin can call out, it collects the result in the
+`peer.card` response. Check-ins retry every 30 seconds, so allow time for both
+legs before expiry. Both machines need reasonably synchronized clocks.
+
+Private `lan/cards/<peer-id>/` records bind a random ticket to a pairing and a
+specific local card. Retries reuse the mirror. A null question closes it; a
+null reply signals closure, never approval. Only the configured peer can return
+a choice for a sent, still-open card. The origin looks up the action locally.
 
 ## Firewalled peers
 

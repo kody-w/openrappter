@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { listPeers, registerLanCommand, remoteTask } from '../cli/lan.js';
+import { registerNeedsCommand } from '../cli/needs.js';
 import { saveConfig } from '../env.js';
-import { answer, get, listOpen } from '../needs/index.js';
+import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, thisMachine } from '../visits/index.js';
 import { call, freshToken, joinPack, pair, task } from './client.js';
+import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, setCallsign, updatePeer } from './peers.js';
 import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
@@ -117,6 +119,8 @@ describe('LAN peers', () => {
     expect(await waiting).toContain('RAPPTER-8');
     expect(config(a.local.home).callsign).toBe('RAPPTER-8');
     expect(peers(b.local.home).find(p => p.id === a.local.id)?.name).toBe('RAPPTER-8');
+    // No local notifier: the joiner's approval cards now go to the phone through the member it joined.
+    expect(config(a.local.home).data.needs).toMatchObject({ relay: 'B', relayId: b.local.id });
   }, 30_000);
 
   it.each(['declined', 'expired'])('does not pair when the request is %s', async status => {
@@ -189,6 +193,118 @@ describe('LAN peers', () => {
     await b.stop();
     return peers(a.local.home)[0];
   }
+
+  async function relayHomes() {
+    await pair(a.local, target(), await show());
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    vi.stubEnv('OPENRAPPTER_NEEDS_DIR', undefined);
+    vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', undefined);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    await saveConfig({ needs: { notify: '/usr/bin/true' } }, join(b.local.home, 'config.json'));
+    const cli = new Command();
+    registerNeedsCommand(cli);
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const relay = (...args: string[]) => cli.parseAsync(['needs', 'relay', ...args], { from: 'user' });
+    await relay('B');
+    return { relay, log };
+  }
+
+  it('mirrors once over pinned LAN: deadline kept, labels only on the mirror, the original action on the answer', async () => {
+    const { relay, log } = await relayHomes();
+    await relay();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('B (online'));
+    const original = await create('Private?', ['No', { label: 'Yes', action: 'allow', rec: true }], { ctx: 'detail', ttl: 90 });
+    await Promise.all([a.checkIn(), b.checkIn()]);
+    await a.checkIn();
+    const copies = await listOpen(b.local.home);
+    expect(copies).toMatchObject([{
+      title: 'A: Private?', source: 'relay:A', ctx: original.ctx, expires: original.expires,
+      opts: [{ label: 'No' }, { label: 'Yes', rec: true }],
+    }]);
+    expect(JSON.stringify(copies[0].opts)).not.toContain('allow');
+    expect(copies[0].id).not.toBe(original.id);
+    await answer(copies[0].id, 2, 'imessage', b.local.home);
+    await a.checkIn();
+    expect(await readAnswer(original.id)).toMatchObject({ choice: 2, action: 'allow', by: 'imessage via B' });
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('Private?'));
+    await relay('off');
+    await create('Local only', ['OK']);
+    await a.checkIn();
+    expect(await listOpen(b.local.home)).toEqual([]);
+  });
+
+  it('forwards new file cards and phone answers on change without waiting for the next pull', async () => {
+    await relayHomes();
+    const original: Card = {
+      v: 1, id: 'external', title: 'External', opts: [{ label: 'OK' }], created: Date.now() / 1000,
+    };
+    writeFileSync(join(await needsDir(), 'external.json'), JSON.stringify(original));
+    a.cardsChanged([original]);
+    await vi.waitFor(async () => expect(await listOpen(b.local.home)).toHaveLength(1));
+    const [copy] = await listOpen(b.local.home);
+    await answer(copy.id, 1, 'sms', b.local.home);
+    b.cardsChanged([]);
+    await vi.waitFor(async () => expect(await readAnswer(original.id)).toMatchObject({ by: 'sms via B' }));
+    vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', '/usr/bin/true');
+    await create('Local', ['OK']);
+    vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', undefined);
+    await a.checkIn();
+    expect(await listOpen(b.local.home)).toEqual([]);
+  });
+
+  it('pulls cards through a firewall and closes withdrawals in either direction', async () => {
+    await relayHomes();
+    await b.stop();
+    const first = await create('Answer', ['Yes']);
+    const second = await create('Withdraw here', ['Yes']);
+    const third = await create('Withdraw there', ['Yes']);
+    const home = b.local.home;
+    await a.checkIn();
+    expect(await listOpen(home)).toEqual([]);
+    b = (await startLan(home, { ...settings, name: 'B' }, run, fake, host))!;
+    await vi.waitFor(async () => expect(await listOpen(home)).toHaveLength(3));
+    const copies = await listOpen(home);
+    await answer(copies.find(c => c.title === 'A: Answer')!.id, 1, 'phone', home);
+    await withdraw(second.id);
+    await withdraw(copies.find(c => c.title === 'A: Withdraw there')!.id, home);
+    await b.checkIn();
+    expect(await readAnswer(first.id)).toMatchObject({ by: 'phone via B' });
+    expect(await get(third.id)).toBeNull();
+    expect(await listOpen(home)).toEqual([]);
+  });
+
+  it('rejects unknown, wrong-peer, replayed, disabled and expired relay replies', async () => {
+    const { relay } = await relayHomes();
+    const c = await localPeer(join(root, 'c'), { ...settings, port: 18791, name: 'C' });
+    await pair(c, { host, port: a.local.port }, await show(a));
+    const [origin] = peers(b.local.home);
+    const pull = async () => {
+      const { result } = await call(b.local, origin, 'peer.pull', { cards: true }, origin.token_we_use);
+      const cards = offerCard.array().parse((result as { cards: unknown }).cards);
+      return cards.find(o => o.card)!.ticket;
+    };
+    const post = (ticket: string, from = b.local) => {
+      const [target] = peers(from.home);
+      return call(from, target, 'peer.cardResult', { ticket, reply: { choice: 1, by: 'phone' } }, target.token_we_use);
+    };
+    const card = await create('Private', ['OK']);
+    const ticket = await pull();
+    await expect(post(crypto.randomUUID())).rejects.toThrow('403');
+    await expect(post(ticket, c)).rejects.toThrow('403');
+    expect(await readAnswer(card.id)).toBeNull();
+    await post(ticket);
+    await expect(post(ticket)).rejects.toThrow('403');
+    const expired = await create('Short', ['OK'], { ttl: 5 });
+    const late = await pull();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000);
+    await expect(post(late)).rejects.toThrow('403');
+    expect(await readAnswer(expired.id)).toBeNull();
+    await create('Revoked', ['OK']);
+    const active = await pull();
+    await relay('off');
+    await expect(post(active)).rejects.toThrow('403');
+  });
 
   it('pulls on startup, asks on B and returns the first result once across repeated pulls', async () => {
     const peer = await firewalled();

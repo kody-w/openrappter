@@ -96,7 +96,7 @@ export class GatewayServer {
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private stopNeedsWatcher?: () => void;
   private stopPresence?: () => void;
-  private stopLan?: () => Promise<void>;
+  private stopLan?: Awaited<ReturnType<typeof import('../lan/server.js').watchLan>>;
 
   // Rappter multi-soul manager
   private rappterManager?: RappterManager;
@@ -304,7 +304,10 @@ export class GatewayServer {
       this.httpServer!.on('error', reject);
     });
 
-    this.stopNeedsWatcher = await watchNeeds(() => this.broadcast('needs.changed', {}));
+    this.stopNeedsWatcher = await watchNeeds(added => {
+      this.broadcast('needs.changed', {});
+      this.stopLan?.cardsChanged(added);
+    });
     // Remote-first: when someone sits down here, show what was queued for hands at this machine.
     if (!process.env.VITEST) this.stopPresence = watchPresence();
     try {

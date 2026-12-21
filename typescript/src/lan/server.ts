@@ -13,6 +13,8 @@ import { runPeerTask } from '../security/ask-first.js';
 import { expired, newPairingCode, type PairingCode } from '../security/dm-pairing.js';
 import { RateLimiter } from '../security/rate-limiter.js';
 import { VERSION } from '../version.js';
+import { notifyCommand, type Card } from '../needs/index.js';
+import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
 import { automatic, call, freshToken, hello, joinSeconds, unreachable } from './client.js';
 import { address, bonjour, type Discovery } from './discovery.js';
 import { batch, complete, directClaim, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
@@ -61,11 +63,12 @@ export async function watchLan(home: string, discovery = bonjour, host = '0.0.0.
   const watcher = new ConfigWatcher({ path: join(home, 'config.json'), debounceMs: 200, onChange: reload });
   await watcher.start();
   await reload();
-  return async () => {
+  async function stop() {
     watcher.stop();
     await pending;
     await listener?.stop();
-  };
+  }
+  return Object.assign(stop, { cardsChanged: (added: Card[]) => listener?.cardsChanged(added) });
 }
 
 async function runTask(task: string) {
@@ -105,12 +108,35 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     return item ? receiveOnce(home, peer, item, ask) : ask();
   }
 
+  async function syncCards(peer: Peer, cards?: z.infer<typeof offerCard>[]) {
+    const results = cards ? [] : await mirrorResults(home, peer);
+    for (const offer of cards ?? []) {
+      if (!paired(peer)) return;
+      const result = await mirror(home, peer, offer);
+      if (result) results.push(result);
+    }
+    for (const result of results) {
+      if (!paired(peer)) return;
+      await call(local, peer, 'peer.cardResult', result, peer.token_we_use);
+    }
+    for (const offer of await cardOffers(home, peer)) {
+      if (!paired(peer)) return;
+      const response = await call(local, peer, 'peer.card', offer, peer.token_we_use);
+      if (response.result !== null && paired(peer)) {
+        const result = cardResult.parse(response.result);
+        if (result.ticket === offer.ticket) await acceptResult(home, peer, result);
+      }
+    }
+  }
+
   async function pull(peer: Peer) {
     peer.name = await hello(local, peer);
     if (!paired(peer)) return;
-    const reply = await call(local, peer, 'peer.pull', { name }, peer.token_we_use);
+    const reply = await call(local, peer, 'peer.pull', { name, cards: !!notifyCommand(home) }, peer.token_we_use);
     if (!paired(peer)) return;
-    await Promise.all(batch.parse(reply.result).map(async item => {
+    const { tasks, cards } = Array.isArray(reply.result) ? { tasks: batch.parse(reply.result), cards: [] } :
+      z.object({ tasks: batch, cards: offerCard.array() }).parse(reply.result);
+    await Promise.all([syncCards(peer, cards), ...tasks.map(async item => {
       const answer = await execute(peer, item.task, item);
       if (answer === undefined || !paired(peer)) return;
       const params = { id: item.id, answer };
@@ -118,7 +144,21 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         params.answer = JSON.stringify({ status: 'error', message: 'Result too large for LAN delivery.' });
       }
       await call(local, peer, 'peer.result', params, peer.token_we_use);
-    }));
+    })]);
+  }
+
+  // The gateway already watches this folder, including cards and answers written by other programs.
+  function cardsChanged(added: Card[]) {
+    try {
+      if (!notifyCommand(home)) for (const card of added) queueCard(home, card);
+      for (const peer of peers(home)) {
+        void syncCards(peer).catch(error => {
+          if (!unreachable(error)) console.warn('LAN approval relay failed');
+        });
+      }
+    } catch {
+      console.warn('Could not check LAN approval cards.');
+    }
   }
 
   async function checkIn() {
@@ -184,7 +224,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const deny = () => res.writeHead(403).end();
-    const reply = (value: object) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    const reply = (value: object | null) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     const host = req.socket.remoteAddress;
     if (!host || !limit.consume(host).allowed || req.headers.origin !== undefined ||
         req.method !== 'POST' || req.url !== '/' || !(req.socket instanceof TLSSocket)) return deny();
@@ -268,7 +308,21 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (input.data.name) learnName(home, peer, input.data.name);
     }
     if (method === 'peer.hello') return reply({ name, version: VERSION, capabilities: ['peer.task'] });
-    if (method === 'peer.pull') return reply(outbox(home, peer, true));
+    if (method === 'peer.pull') {
+      const tasks = outbox(home, peer, true);
+      const cards = z.object({ cards: z.literal(true) }).safeParse(params).success ? await cardOffers(home, peer) : [];
+      return reply(cards.length ? { tasks, cards } : tasks);
+    }
+    if (method === 'peer.card') {
+      const input = offerCard.safeParse(params);
+      if (!input.success || !notifyCommand(home)) return deny();
+      return reply(await mirror(home, peer, input.data) ?? null);
+    }
+    if (method === 'peer.cardResult') {
+      const input = cardResult.safeParse(params);
+      if (!input.success || !await acceptResult(home, peer, input.data)) return deny();
+      return reply({ ok: true });
+    }
     if (method === 'peer.result') {
       const input = result.safeParse(params);
       if (!input.success || !complete(home, peer, input.data)) return deny();
@@ -314,7 +368,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     timer = setInterval(tick, interval);
     timer.unref();
     tick();
-    return { local, stop, checkIn };
+    return { local, stop, checkIn, cardsChanged };
   } catch (error) {
     await stop();
     throw error;

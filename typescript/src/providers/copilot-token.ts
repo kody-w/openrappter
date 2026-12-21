@@ -7,7 +7,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -39,7 +39,7 @@ export interface ResolvedCopilotToken {
 // ── Token cache ──────────────────────────────────────────────────────────────
 
 function getDefaultCachePath(): string {
-  return path.join(os.homedir(), '.openrappter', 'credentials', 'copilot-token.json');
+  return path.join(HOME_DIR, 'credentials', 'copilot-token.json');
 }
 
 function loadCachedToken(cachePath: string): CachedCopilotToken | null {

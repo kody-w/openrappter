@@ -11,7 +11,7 @@ import { execSync } from 'child_process';
 import fs from 'fs/promises';
 import { readFileSync } from 'fs';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 import https from 'https';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
@@ -41,7 +41,7 @@ export class UpdateAgent extends BasicAgent {
       },
     };
     super('Update', metadata);
-    this.homeDir = path.join(os.homedir(), '.openrappter');
+    this.homeDir = process.env.OPENRAPPTER_PACK === '1' ? path.join(HOME_DIR, 'source') : HOME_DIR;
     this.tsDir = path.join(this.homeDir, 'typescript');
   }
 

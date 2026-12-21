@@ -99,6 +99,8 @@ if ($env:OPENRAPPTER_HOME)           { $InstallDir = $env:OPENRAPPTER_HOME }
 if ($env:OPENRAPPTER_NO_PROMPT -eq "true") { $NoPrompt = $true }
 if ($Join) { $Method = "git"; $NoPrompt = $true }
 if (-not $InstallDir) { $InstallDir = $HOME_DIR }
+$RequestedHome = $InstallDir
+$PackPort = $null
 # Git cannot clone over an existing npm user's settings.
 if ($Method -eq "git" -and $InstallDir -eq $HOME_DIR -and (Test-Path $HOME_DIR) -and
     -not (Test-Path (Join-Path $HOME_DIR ".git")) -and (Get-ChildItem $HOME_DIR -Force | Select-Object -First 1)) {
@@ -406,15 +408,35 @@ function Install-ViaGit {
     }
 
     # Create launcher script in a PATH-accessible location
-    $binDir = Join-Path (Join-Path $env:USERPROFILE ".openrappter") "bin"
+    $binDir = if ($PackPort) { Join-Path $env:USERPROFILE ".local\bin" } else { Join-Path $HOME_DIR "bin" }
     if (-not (Test-Path $binDir)) {
         New-Item -ItemType Directory -Path $binDir -Force | Out-Null
     }
 
-    $launcherPath = Join-Path $binDir "openrappter.cmd"
+    $launcherPath = Join-Path $binDir "$NAME.cmd"
     $distIndex = Join-Path (Join-Path $tsDir "dist") "index.js"
+    if ($PackPort) {
+        $nodeExe = (Get-Command node).Source
+        @"
+@echo off
+setlocal
+set "OPENRAPPTER_HOME=$HOME_DIR"
+set "OPENRAPPTER_PACK=1"
+set "OPENRAPPTER_PORT=$PackPort"
+"$nodeExe" "$distIndex" %*
+"@ | Out-File -FilePath $launcherPath -Encoding ASCII -NoClobber
+        $aliasPath = Join-Path $binDir "openrappter.cmd"
+        if (-not (Test-Path $aliasPath) -and -not (Get-Command openrappter -ErrorAction SilentlyContinue) -and
+            -not (Test-Path "$env:USERPROFILE\.openrappter\bin\openrappter.cmd")) {
+            [IO.File]::Copy($launcherPath, $aliasPath)
+            $script:PackAlias = $aliasPath
+        }
+        return
+    }
     @"
 @echo off
+setlocal
+set "OPENRAPPTER_HOME=$HOME_DIR"
 node "$distIndex" %*
 "@ | Set-Content -Path $launcherPath -Encoding ASCII
 
@@ -798,6 +820,165 @@ function Invoke-JoinStep {
     }
 }
 
+function Get-BodyPlan {
+    $scriptText = @'
+const fs = require('node:fs'), path = require('node:path'), net = require('node:net');
+const { execFileSync } = require('node:child_process');
+const [home, requested, joining, dry] = process.argv.slice(2);
+const primary = path.resolve(home, '.openrappter');
+const target = path.resolve(requested);
+const windows = process.platform === 'win32';
+const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
+const inside = (p, root) => {
+  if (!p) return false;
+  const rel = path.relative(root, p);
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+};
+const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+
+function jobs(root) {
+  const ids = new Set();
+  const real = fs.realpathSync(root);
+  const paths = [...new Set([root, real])];
+  const matches = paths.map(p => new RegExp('(?:^|[\\s="\\x27])' +
+    p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[/\\\\\\s"\\x27]|$)', windows ? 'i' : ''));
+  const add = (pid, cwd, args) => {
+    if (pid !== process.pid && pid !== process.ppid &&
+        (inside(cwd, real) || matches.some(re => re.test(args)))) ids.add(pid);
+  };
+  if (windows) {
+    const rows = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress']);
+    for (const p of JSON.parse(rows)) add(p.ProcessId, p.ExecutablePath || '', p.CommandLine);
+    // CIM omits working directories. Use the machine's Python process inventory when available.
+    const probe = require('node:child_process').spawnSync('python.exe', ['-I', '-B', '-c',
+      'import json, psutil; print(json.dumps([[p.pid, p.info["cwd"]] for p in psutil.process_iter(["cwd"])]))'],
+      { encoding: 'utf8', timeout: 10000 });
+    if (probe.status === 0) {
+      for (const [pid, cwd] of JSON.parse(probe.stdout)) add(pid, cwd, '');
+    } else {
+      console.log('Cannot verify Windows working directories; protecting this checkout.');
+      return { running: ids.size, uncertain: true };
+    }
+  } else if (process.platform === 'darwin') {
+    for (const line of run('ps', ['-axww', '-o', 'pid=,command=']).split('\n')) {
+      const m = /^\s*(\d+)\s+(.*)/.exec(line);
+      if (m) add(+m[1], '', m[2]);
+    }
+    let pid;
+    for (const line of run('lsof', ['-nP', '-a', '-u', String(process.getuid()), '-d', 'cwd', '-Fpn']).split('\n')) {
+      if (line[0] === 'p') pid = Number(line.slice(1));
+      if (line[0] === 'n') add(pid, line.slice(1), '');
+    }
+  } else {
+    for (const pid of fs.readdirSync('/proc').filter(s => /^\d+$/.test(s))) {
+      try {
+        const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ');
+        add(+pid, '', args);
+        add(+pid, fs.readlinkSync(`/proc/${pid}/cwd`), '');
+      } catch (e) {
+        if (!['ENOENT', 'EACCES', 'EPERM', 'ESRCH'].includes(e.code)) throw e;
+      }
+    }
+  }
+  return { running: ids.size, uncertain: false };
+}
+
+function inspect(root) {
+  if (!stat(root)) return;
+  if (!stat(root).isDirectory()) throw Error(`Not a plain directory: ${root}`);
+  const repo = stat(path.join(root, '.git')) ? root : path.join(root, 'source');
+  const { running, uncertain } = jobs(root);
+  if (stat(repo)?.isSymbolicLink()) throw Error(`Refusing linked checkout: ${repo}`);
+  if (!stat(path.join(repo, '.git'))) {
+    const installerOnly = fs.readdirSync(root).every(name => name === 'logs' || name === 'node' || name.endsWith('.log'));
+    if (running || stat(repo) || (!installerOnly && joining !== 'true')) {
+      throw Error(`Unrecognized home: ${root} (${running} running jobs); left untouched`);
+    }
+    return;
+  }
+  const git = (...args) => run('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo, ...args]);
+  const snapshot = () => ({
+    head: git('rev-parse', '--verify', 'HEAD').trim(),
+    status: git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'),
+    stashes: git('for-each-ref', 'refs/stash') ? git('log', '-g', '--format=%gd: %gs', 'refs/stash') : ''
+  });
+  const before = snapshot();
+  const base = git('for-each-ref', '--format=%(refname)', 'refs/remotes/origin/main').trim();
+  const range = base ? `${base}..HEAD` : 'HEAD';
+  const commits = Number(git('rev-list', '--count', range));
+  const changes = before.status.split('\n').length - 1;
+  const stashes = before.stashes.split('\n').length - 1;
+  const summary = `${commits} local commits, ${changes} changes, ${running} running jobs`;
+  const living = commits || changes || stashes || running || uncertain;
+  console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
+  if (!living) return;
+  if (joining !== 'true') throw Error('Existing body left untouched. Use --join for a second body.');
+  if (dry === '1') return { summary };
+  const store = path.join(home, 'hive-safekeeping');
+  if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
+  if (!stat(store).isDirectory() || inside(fs.realpathSync(store), fs.realpathSync(root))) throw Error('Unsafe safekeeping directory');
+  const folder = fs.mkdtempSync(path.join(store, `openrappter-${new Date().toISOString().slice(0, 10)}-`));
+  if (commits) {
+    const file = path.join(folder, 'unpublished.bundle');
+    git('bundle', 'create', file, range);
+    git('bundle', 'verify', file);
+  }
+  fs.writeFileSync(path.join(folder, 'status.txt'), before.status);
+  fs.writeFileSync(path.join(folder, 'stash.txt'), before.stashes);
+  if (JSON.stringify(before) !== JSON.stringify(snapshot())) throw Error('Body changed during safekeeping; stopped');
+  console.log(`Verified safekeeping: ${folder}`);
+  return { summary, commits, changes, stashes, running, folder, head: before.head, repo };
+}
+
+function free(port) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', e => ['EADDRINUSE', 'EACCES'].includes(e.code) ? resolve(false) : reject(e));
+    server.listen(port, '0.0.0.0', () => server.close(() => resolve(true)));
+  });
+}
+
+async function plan() {
+  const first = inspect(primary);
+  if (!first) {
+    if (target !== primary && inspect(target)) throw Error('Choose a separate, unused pack home');
+    if (!stat(path.join(target, '.git')) && !stat(path.join(target, 'source/.git'))) console.log(`${target}: fresh`);
+    return console.log('normal');
+  }
+  const pack = target === primary ? primary + '-pack' : target;
+  const brainstem = path.resolve(home, '.brainstem');
+  if (/[\r\n]/.test(pack) || inside(pack, primary) || inside(primary, pack) || inside(pack, brainstem) || stat(pack)) {
+    throw Error(`Need an unused, separate pack home: ${pack}`);
+  }
+  const bin = path.join(home, '.local', 'bin', windows ? 'openrappter-pack.cmd' : 'openrappter-pack');
+  if (stat(bin)) throw Error(`Existing launcher left untouched: ${bin}`);
+  for (const dest of [pack, bin]) {
+    let parent = path.dirname(dest);
+    while (!stat(parent)) parent = path.dirname(parent);
+    const real = fs.realpathSync(parent);
+    if (inside(real, fs.realpathSync(primary)) || (stat(brainstem) && inside(real, fs.realpathSync(brainstem)))) {
+      throw Error('Destination points inside an existing runtime');
+    }
+  }
+  let port = 18790;
+  while (!await free(port) || !await free(port + 1)) port += 2;
+  if (dry !== '1') {
+    fs.mkdirSync(path.dirname(pack), { recursive: true });
+    fs.mkdirSync(pack, { mode: 0o700 });
+    const config = { gateway: { port }, lan: { port: port + 1 }, absorb: { repos: [first.repo] }, olderBody: first };
+    fs.writeFileSync(path.join(pack, 'config.json'), JSON.stringify(config, null, 2), { flag: 'wx', mode: 0o600 });
+  }
+  console.log(`Pack ports: ${port}/${port + 1}`);
+  console.log(pack);
+  console.log(`${port} ${first.summary}`);
+}
+plan().catch(e => { console.error(e.message); process.exitCode = 1; });
+'@
+    $scriptText | & node - $env:USERPROFILE $RequestedHome ($Join.ToString().ToLowerInvariant()) ([int][bool]$DryRun)
+    if ($LASTEXITCODE -ne 0) { throw "Body inspection failed; not installing" }
+}
+
 function Install-AndJoin {
     $entry = Join-Path $InstallDir "typescript\dist\index.js"
     if ($DryRun) { Write-Output "Install OpenRappter (git)" }
@@ -807,11 +988,14 @@ function Install-AndJoin {
         $launcher = Join-Path $HOME_DIR "bin\openrappter.cmd"
         if (-not ((Test-Path $launcher) -and (Test-Path $entry) -and
             (& node $entry login --help | Select-String -Quiet -SimpleMatch '--share-brainstem'))) {
-            if ((Get-ExistingInstall) -eq 'npm') {
+            if (-not $PackPort -and (Get-ExistingInstall) -eq 'npm') {
                 Invoke-Npm uninstall -g openrappter | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Could not remove the old npm launcher" }
             }
             Install-ViaGit *> $null
+        }
+        if ($PackPort) {
+            Write-Host "Kept your existing ~/.openrappter untouched ($PackSummary); installed the pack member beside it in $HOME_DIR"
         }
         Write-Success "OpenRappter ready (git)"
     }
@@ -820,17 +1004,52 @@ function Install-AndJoin {
     try { Invoke-JoinStep gateway autostart on }
     catch {
         Write-Output "... Gateway autostart unavailable here; queued as a visit, continuing"
-        & node $entry visit add "Turn on gateway autostart: run openrappter gateway autostart on" --why "it failed during the -Join install" *> $null
+        & node $entry visit add "Turn on gateway autostart: run $NAME gateway autostart on" --why "it failed during the -Join install" *> $null
     }
     Invoke-JoinStep gateway start
     if ($JoinHost) { Invoke-JoinStep join $JoinHost } else { Invoke-JoinStep join }
-    if ($DryRun) { Write-Output "Install Brainstem" }
-    else { Install-JoinBrainstem }
-    Invoke-JoinStep login --remote --if-needed --share-brainstem
+    if (-not $DryRun -and ((Test-Path "$env:USERPROFILE\.brainstem") -or
+        ($env:OPENRAPPTER_BRAINSTEM_TOKEN_FILE -and (Test-Path -LiteralPath $env:OPENRAPPTER_BRAINSTEM_TOKEN_FILE)) -or
+        ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains 7071))) {
+        Write-Host "Skipping Brainstem setup; borrowing any existing sign-in read-only."
+        Invoke-JoinStep login --remote --if-needed
+    } else {
+        if ($DryRun) { Write-Output "Install Brainstem" }
+        else { Install-JoinBrainstem }
+        Invoke-JoinStep login --remote --if-needed --share-brainstem
+    }
     if (-not $DryRun) { Write-Success "Installation complete. Pack joined and signed in." }
+    if ($PackPort -and -not $DryRun) {
+        Write-Host "Rollback: run & `"$env:USERPROFILE\.local\bin\$NAME.cmd`" gateway autostart off; remove that launcher and $HOME_DIR."
+        if ($PackAlias) { Write-Host "Remove the alias $PackAlias too." }
+    }
 }
 
 function Main {
+    if (((Test-Path -LiteralPath $HOME_DIR) -and (Get-ChildItem -LiteralPath $HOME_DIR -Force | Select-Object -First 1)) -or
+        ((Test-Path -LiteralPath $RequestedHome) -and (Get-ChildItem -LiteralPath $RequestedHome -Force | Select-Object -First 1))) {
+        $plan = @(Get-BodyPlan)
+        if ($plan[-1] -match '^(\d+) (.+)$') {
+            $PackPort = $Matches[1]
+            $PackSummary = $Matches[2]
+            $HOME_DIR = $plan[-2]
+            $InstallDir = Join-Path $HOME_DIR 'source'
+            $NAME = 'openrappter-pack'
+            if (-not $DryRun) {
+                $env:OPENRAPPTER_PACK = '1'
+                $env:OPENRAPPTER_PORT = $PackPort
+            }
+            $plan[0..($plan.Length - 3)] | ForEach-Object { Write-Host $_ }
+        } else {
+            $plan[0..($plan.Length - 2)] | ForEach-Object { Write-Host $_ }
+            $HOME_DIR = $RequestedHome
+        }
+    } else {
+        $HOME_DIR = $RequestedHome
+        Write-Host "${HOME_DIR}: fresh"
+    }
+    $GATEWAY_PID = Join-Path $HOME_DIR "gateway.pid"
+    if (-not $DryRun) { $env:OPENRAPPTER_HOME = $HOME_DIR }
     if ($Join) { Install-AndJoin; return }
     $compact = [Console]::IsOutputRedirected -and -not $VerboseOutput -and -not $DryRun
     if (-not $compact) { Show-Banner }
@@ -1005,6 +1224,9 @@ function Main {
 }
 
 # ── Entry point ──────────────────────────────────────────────────────────────
+$originalHome = $env:OPENRAPPTER_HOME
+$originalPort = $env:OPENRAPPTER_PORT
+$originalPack = $env:OPENRAPPTER_PACK
 try {
     Main
 } catch {
@@ -1023,4 +1245,8 @@ try {
     Write-Info "https://github.com/kody-w/openrappter/issues"
     Write-Host ""
     exit 1
+} finally {
+    $env:OPENRAPPTER_HOME = $originalHome
+    $env:OPENRAPPTER_PORT = $originalPort
+    $env:OPENRAPPTER_PACK = $originalPack
 }

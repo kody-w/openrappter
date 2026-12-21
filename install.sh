@@ -624,6 +624,7 @@ INSTALL_DIR="${OPENRAPPTER_HOME:-$HOME/.openrappter}"
 MIN_NODE=20
 MIN_PYTHON_MINOR=10
 BIN_NAME="openrappter"
+PACK_PORT=""
 NPM_PACKAGE="openrappter"
 
 # Keep in step with keeper/src/brainstem.rs (RAR Keeper).
@@ -1389,7 +1390,7 @@ resolve_npm_conflicts() {
 
 # ── Gateway Daemon Restart ─────────────────────────────────
 detect_and_restart_gateway() {
-    local pid_file="$HOME/.openrappter/gateway.pid"
+    local pid_file="$INSTALL_DIR/gateway.pid"
     if [[ ! -f "$pid_file" ]]; then
         return 0
     fi
@@ -1796,19 +1797,27 @@ needs_path_activation() {
 create_launcher() {
     local bin_dir="$1"
     local launcher="$bin_dir/$BIN_NAME"
+    local launcher_home="$INSTALL_DIR"
+    if [[ "$OPT_JOIN" == true ]]; then launcher_home="$OPENRAPPTER_HOME"; fi
 
-    # Never write through a previous npm shim into a global installation.
-    if [[ -L "$launcher" ]]; then rm "$launcher"; fi
+    if [[ -n "$PACK_PORT" ]]; then
+        (set -C; : > "$launcher") || return 1
+    elif [[ -L "$launcher" ]]; then
+        rm "$launcher"
+    fi
     cat > "$launcher" << 'LAUNCHER'
 #!/usr/bin/env bash
 # openrappter launcher — routes to the installed runtime
 set -euo pipefail
-
-OPENRAPPTER_HOME="${OPENRAPPTER_HOME:-$HOME/.openrappter}"
-
 LAUNCHER
     # Share discovery with the installer without starting npm on every launch.
     {
+        if [[ -n "$PACK_PORT" ]]; then
+            printf 'export OPENRAPPTER_HOME=%q OPENRAPPTER_PORT=%q OPENRAPPTER_PACK=1\n' "$launcher_home" "$PACK_PORT"
+            echo 'readonly OPENRAPPTER_HOME OPENRAPPTER_PORT OPENRAPPTER_PACK'
+        else
+            printf 'default_home=%q\nexport OPENRAPPTER_HOME="${OPENRAPPTER_HOME:-$default_home}"\n' "$launcher_home"
+        fi
         printf 'MIN_NODE=%s\n' "$MIN_NODE"
         declare -f filter_wsl_path use_node_dir verify_node_version find_node \
             source_nvm_if_present source_fnm_if_present
@@ -1838,6 +1847,10 @@ if [[ -f "$TS_DIR/dist/index.js" ]]; then
 fi
 
 # Python runtime (fallback)
+if [[ "${OPENRAPPTER_PACK:-}" == 1 ]]; then
+    echo "Missing pack runtime: $TS_DIR/dist/index.js" >&2
+    exit 1
+fi
 PY_DIR="$OPENRAPPTER_HOME/python"
 if [[ -f "$PY_DIR/openrappter/cli.py" ]]; then
     VENV_PYTHON="$OPENRAPPTER_HOME/.venv/bin/python"
@@ -2244,7 +2257,7 @@ init_in_place() {
 
 install_via_git() {
     local is_upgrade=false
-    if [[ -d "$INSTALL_DIR/.git" ]]; then
+    if [[ -e "$INSTALL_DIR/.git" ]]; then
         is_upgrade=true
     fi
 
@@ -2257,14 +2270,12 @@ install_via_git() {
     if [[ "$is_upgrade" == "true" ]]; then
         ui_info "Updating existing git installation..."
         cd "$INSTALL_DIR"
-        # Runtime state intentionally lives beside the checkout and is
-        # untracked. Only tracked edits should prevent a safe fast-forward.
-        if [[ -z "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no 2>/dev/null || true)" ]]; then
-            run_quiet_step "Updating repository" git -C "$INSTALL_DIR" pull --ff-only
-            ui_success "Updated to latest"
-        else
-            ui_warn "Repo has tracked local changes; skipping git pull"
-        fi
+        # Fail closed if a job edited the checkout while prerequisites were being prepared.
+        local status
+        status="$(git --no-optional-locks -C "$INSTALL_DIR" status --porcelain --untracked-files=all)" || return 1
+        if [[ -n "$status" ]]; then ui_error "Local changes; not updating $INSTALL_DIR"; return 1; fi
+        run_quiet_step "Updating repository" git -C "$INSTALL_DIR" pull --ff-only
+        ui_success "Updated to latest"
     elif [[ -d "$INSTALL_DIR" ]] && only_installer_files; then
         run_quiet_step "Installing alongside logs and private Node.js" init_in_place
         ui_success "Installed to $INSTALL_DIR"
@@ -2283,7 +2294,7 @@ install_via_git() {
     cd "$INSTALL_DIR"
 
     # Fix npm prefix if needed (Linux EACCES)
-    fix_npm_prefix_if_needed
+    if [[ -z "$PACK_PORT" ]]; then fix_npm_prefix_if_needed; fi
 
     # TypeScript runtime
     ui_info "Installing TypeScript dependencies"
@@ -2358,7 +2369,7 @@ install_via_git() {
     local bin_dir
     bin_dir="$(get_bin_dir)"
     create_launcher "$bin_dir"
-    ensure_path "$bin_dir"
+    if [[ -z "$PACK_PORT" ]]; then ensure_path "$bin_dir"; fi
     ui_success "Created $bin_dir/$BIN_NAME"
 
     # PATH warning
@@ -2367,7 +2378,7 @@ install_via_git() {
 
 join_step() {
     if [[ "$DRY_RUN" == 1 ]]; then
-        echo "openrappter $*"
+        echo "$BIN_NAME $*"
         return
     fi
     local result
@@ -2383,7 +2394,7 @@ join_step() {
             echo "✓ $result"
         else
             echo "… Gateway autostart unavailable here; queued as a visit, continuing"
-            "$OPENRAPPTER_BIN" visit add "Turn on gateway autostart: run openrappter gateway autostart on" \
+            "$OPENRAPPTER_BIN" visit add "Turn on gateway autostart: run $BIN_NAME gateway autostart on" \
                 --why "it failed during the --join install (user systemd unavailable?)" </dev/null >/dev/null 2>&1 || true
         fi
     elif [[ -n "$result" ]]; then
@@ -2409,6 +2420,185 @@ join_failed() {
     exit 1
 }
 
+# Embedded identically in install.ps1: both downloads must work without a checkout.
+body_plan() {
+    node - "$HOME" "$INSTALL_DIR" "$OPT_JOIN" "$DRY_RUN" <<'BODY_JS'
+const fs = require('node:fs'), path = require('node:path'), net = require('node:net');
+const { execFileSync } = require('node:child_process');
+const [home, requested, joining, dry] = process.argv.slice(2);
+const primary = path.resolve(home, '.openrappter');
+const target = path.resolve(requested);
+const windows = process.platform === 'win32';
+const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
+const inside = (p, root) => {
+  if (!p) return false;
+  const rel = path.relative(root, p);
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep);
+};
+const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+
+function jobs(root) {
+  const ids = new Set();
+  const real = fs.realpathSync(root);
+  const paths = [...new Set([root, real])];
+  const matches = paths.map(p => new RegExp('(?:^|[\\s="\\x27])' +
+    p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:[/\\\\\\s"\\x27]|$)', windows ? 'i' : ''));
+  const add = (pid, cwd, args) => {
+    if (pid !== process.pid && pid !== process.ppid &&
+        (inside(cwd, real) || matches.some(re => re.test(args)))) ids.add(pid);
+  };
+  if (windows) {
+    const rows = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress']);
+    for (const p of JSON.parse(rows)) add(p.ProcessId, p.ExecutablePath || '', p.CommandLine);
+    // CIM omits working directories. Use the machine's Python process inventory when available.
+    const probe = require('node:child_process').spawnSync('python.exe', ['-I', '-B', '-c',
+      'import json, psutil; print(json.dumps([[p.pid, p.info["cwd"]] for p in psutil.process_iter(["cwd"])]))'],
+      { encoding: 'utf8', timeout: 10000 });
+    if (probe.status === 0) {
+      for (const [pid, cwd] of JSON.parse(probe.stdout)) add(pid, cwd, '');
+    } else {
+      console.log('Cannot verify Windows working directories; protecting this checkout.');
+      return { running: ids.size, uncertain: true };
+    }
+  } else if (process.platform === 'darwin') {
+    for (const line of run('ps', ['-axww', '-o', 'pid=,command=']).split('\n')) {
+      const m = /^\s*(\d+)\s+(.*)/.exec(line);
+      if (m) add(+m[1], '', m[2]);
+    }
+    let pid;
+    for (const line of run('lsof', ['-nP', '-a', '-u', String(process.getuid()), '-d', 'cwd', '-Fpn']).split('\n')) {
+      if (line[0] === 'p') pid = Number(line.slice(1));
+      if (line[0] === 'n') add(pid, line.slice(1), '');
+    }
+  } else {
+    for (const pid of fs.readdirSync('/proc').filter(s => /^\d+$/.test(s))) {
+      try {
+        const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ');
+        add(+pid, '', args);
+        add(+pid, fs.readlinkSync(`/proc/${pid}/cwd`), '');
+      } catch (e) {
+        if (!['ENOENT', 'EACCES', 'EPERM', 'ESRCH'].includes(e.code)) throw e;
+      }
+    }
+  }
+  return { running: ids.size, uncertain: false };
+}
+
+function inspect(root) {
+  if (!stat(root)) return;
+  if (!stat(root).isDirectory()) throw Error(`Not a plain directory: ${root}`);
+  const repo = stat(path.join(root, '.git')) ? root : path.join(root, 'source');
+  const { running, uncertain } = jobs(root);
+  if (stat(repo)?.isSymbolicLink()) throw Error(`Refusing linked checkout: ${repo}`);
+  if (!stat(path.join(repo, '.git'))) {
+    const installerOnly = fs.readdirSync(root).every(name => name === 'logs' || name === 'node' || name.endsWith('.log'));
+    if (running || stat(repo) || (!installerOnly && joining !== 'true')) {
+      throw Error(`Unrecognized home: ${root} (${running} running jobs); left untouched`);
+    }
+    return;
+  }
+  const git = (...args) => run('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', repo, ...args]);
+  const snapshot = () => ({
+    head: git('rev-parse', '--verify', 'HEAD').trim(),
+    status: git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'),
+    stashes: git('for-each-ref', 'refs/stash') ? git('log', '-g', '--format=%gd: %gs', 'refs/stash') : ''
+  });
+  const before = snapshot();
+  const base = git('for-each-ref', '--format=%(refname)', 'refs/remotes/origin/main').trim();
+  const range = base ? `${base}..HEAD` : 'HEAD';
+  const commits = Number(git('rev-list', '--count', range));
+  const changes = before.status.split('\n').length - 1;
+  const stashes = before.stashes.split('\n').length - 1;
+  const summary = `${commits} local commits, ${changes} changes, ${running} running jobs`;
+  const living = commits || changes || stashes || running || uncertain;
+  console.log(`${root}: ${living ? 'DIVERGED (living)' : 'ours-and-clean'}: ${summary}, ${stashes} stashes`);
+  if (!living) return;
+  if (joining !== 'true') throw Error('Existing body left untouched. Use --join for a second body.');
+  if (dry === '1') return { summary };
+  const store = path.join(home, 'hive-safekeeping');
+  if (!stat(store)) fs.mkdirSync(store, { mode: 0o700 });
+  if (!stat(store).isDirectory() || inside(fs.realpathSync(store), fs.realpathSync(root))) throw Error('Unsafe safekeeping directory');
+  const folder = fs.mkdtempSync(path.join(store, `openrappter-${new Date().toISOString().slice(0, 10)}-`));
+  if (commits) {
+    const file = path.join(folder, 'unpublished.bundle');
+    git('bundle', 'create', file, range);
+    git('bundle', 'verify', file);
+  }
+  fs.writeFileSync(path.join(folder, 'status.txt'), before.status);
+  fs.writeFileSync(path.join(folder, 'stash.txt'), before.stashes);
+  if (JSON.stringify(before) !== JSON.stringify(snapshot())) throw Error('Body changed during safekeeping; stopped');
+  console.log(`Verified safekeeping: ${folder}`);
+  return { summary, commits, changes, stashes, running, folder, head: before.head, repo };
+}
+
+function free(port) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', e => ['EADDRINUSE', 'EACCES'].includes(e.code) ? resolve(false) : reject(e));
+    server.listen(port, '0.0.0.0', () => server.close(() => resolve(true)));
+  });
+}
+
+async function plan() {
+  const first = inspect(primary);
+  if (!first) {
+    if (target !== primary && inspect(target)) throw Error('Choose a separate, unused pack home');
+    if (!stat(path.join(target, '.git')) && !stat(path.join(target, 'source/.git'))) console.log(`${target}: fresh`);
+    return console.log('normal');
+  }
+  const pack = target === primary ? primary + '-pack' : target;
+  const brainstem = path.resolve(home, '.brainstem');
+  if (/[\r\n]/.test(pack) || inside(pack, primary) || inside(primary, pack) || inside(pack, brainstem) || stat(pack)) {
+    throw Error(`Need an unused, separate pack home: ${pack}`);
+  }
+  const bin = path.join(home, '.local', 'bin', windows ? 'openrappter-pack.cmd' : 'openrappter-pack');
+  if (stat(bin)) throw Error(`Existing launcher left untouched: ${bin}`);
+  for (const dest of [pack, bin]) {
+    let parent = path.dirname(dest);
+    while (!stat(parent)) parent = path.dirname(parent);
+    const real = fs.realpathSync(parent);
+    if (inside(real, fs.realpathSync(primary)) || (stat(brainstem) && inside(real, fs.realpathSync(brainstem)))) {
+      throw Error('Destination points inside an existing runtime');
+    }
+  }
+  let port = 18790;
+  while (!await free(port) || !await free(port + 1)) port += 2;
+  if (dry !== '1') {
+    fs.mkdirSync(path.dirname(pack), { recursive: true });
+    fs.mkdirSync(pack, { mode: 0o700 });
+    const config = { gateway: { port }, lan: { port: port + 1 }, absorb: { repos: [first.repo] }, olderBody: first };
+    fs.writeFileSync(path.join(pack, 'config.json'), JSON.stringify(config, null, 2), { flag: 'wx', mode: 0o600 });
+  }
+  console.log(`Pack ports: ${port}/${port + 1}`);
+  console.log(pack);
+  console.log(`${port} ${first.summary}`);
+}
+plan().catch(e => { console.error(e.message); process.exitCode = 1; });
+BODY_JS
+}
+
+prepare_body() {
+    local plan result
+    if [[ ! -e "$HOME/.openrappter" && ! -L "$HOME/.openrappter" && ! -e "$INSTALL_DIR" && ! -L "$INSTALL_DIR" ]]; then
+        if [[ "$DRY_RUN" != 1 ]]; then echo "$INSTALL_DIR: fresh"; fi
+        return
+    fi
+    if ! command -v node >/dev/null && ! find_node; then
+        ui_error "Node.js is required to inspect an existing home safely; no changes made."
+        return 1
+    fi
+    plan="$(body_plan)" || { echo "$plan" >&2; return 1; }
+    result="${plan##*$'\n'}"
+    plan="${plan%$'\n'*}"
+    if [[ "$result" == normal ]]; then echo "$plan"; return; fi
+    INSTALL_DIR="${plan##*$'\n'}"
+    echo "${plan%$'\n'*}"
+    PACK_PORT="${result%% *}"
+    PACK_SUMMARY="${result#* }"
+    BIN_NAME=openrappter-pack
+}
+
 install_and_join() {
     local OPENRAPPTER_BIN="" root="$INSTALL_DIR" HAS_PYTHON=false shared_login=true
     if [[ "$DRY_RUN" == 1 ]]; then
@@ -2421,7 +2611,7 @@ install_and_join() {
             join_failed "Node: need Node.js 20+ and npm"
         fi
         node_result
-        if [[ ! -d "$root/.git" ]]; then INSTALL_DIR="$root/source"; fi
+        if [[ ! -e "$root/.git" ]]; then INSTALL_DIR="$root/source"; fi
         OPENRAPPTER_BIN="$(get_bin_dir)/$BIN_NAME"
         if [[ ! -x "$OPENRAPPTER_BIN" ]] || ! "$OPENRAPPTER_BIN" login --help </dev/null 2>/dev/null | grep -F -- '--share-brainstem' >/dev/null; then
             if ! command -v git >/dev/null; then
@@ -2437,6 +2627,12 @@ install_and_join() {
             )
         fi
         INSTALL_DIR="$root"
+        if [[ -n "$PACK_PORT" ]]; then
+            if ! command -v openrappter >/dev/null && [[ ! -e "${OPENRAPPTER_BIN%-pack}" && ! -L "${OPENRAPPTER_BIN%-pack}" ]]; then
+                ln -s "$BIN_NAME" "${OPENRAPPTER_BIN%-pack}"
+            fi
+            echo "Kept your existing ~/.openrappter untouched ($PACK_SUMMARY); installed the pack member beside it in ${root/#$HOME/\~}"
+        fi
         echo "✓ OpenRappter ready (git)"
     fi
     # Pair first so the shared sign-in has a trusted relay.
@@ -2444,13 +2640,18 @@ install_and_join() {
     join_step gateway autostart on
     join_step gateway start
     join_step join ${JOIN_HOST:+"$JOIN_HOST"}
-    if [[ "$DRY_RUN" == 1 ]]; then
-        echo "Install Brainstem"
+    if [[ "$DRY_RUN" != 1 ]] && { [[ -d "$HOME/.brainstem" || -e "${OPENRAPPTER_BRAINSTEM_TOKEN_FILE:-}" || "${OPENRAPPTER_NO_BRAINSTEM:-0}" == 1 ]] || ! brainstem_port_free; }; then
+        echo "Skipping Brainstem setup; borrowing any existing sign-in read-only."
+        join_step login --remote --if-needed
     else
-        install_brainstem
+        if [[ "$DRY_RUN" == 1 ]]; then echo "Install Brainstem"; else install_brainstem; fi
+        join_step login --remote --if-needed --share-brainstem
     fi
-    join_step login --remote --if-needed --share-brainstem
     if [[ "$DRY_RUN" != 1 ]]; then echo "✓ Installation complete. Pack joined and signed in."; fi
+    if [[ -n "$PACK_PORT" && "$DRY_RUN" != 1 ]]; then
+        printf 'Rollback: %q gateway autostart off (stop and remove pack unit); remove %q and %q.\n' "$OPENRAPPTER_BIN" "$OPENRAPPTER_BIN" "$root"
+        if [[ "$(readlink "${OPENRAPPTER_BIN%-pack}" || true)" == "$BIN_NAME" ]]; then echo "Remove the alias ${OPENRAPPTER_BIN%-pack} too."; fi
+    fi
 }
 
 # ── Main ────────────────────────────────────────────────────
@@ -2464,6 +2665,7 @@ main() {
         compact=true
         local SUCCESS="" WARN="" ERROR="" NC=""
     fi
+    prepare_body || return 1
     if [[ "$OPT_JOIN" == true ]]; then
         install_and_join
         return
@@ -2533,8 +2735,7 @@ main() {
     # ── Copilot SDK (for git method; npm method has .env in home dir) ──
     if [[ "$INSTALL_METHOD" != "git" ]]; then
         # For npm method, store .env in ~/.openrappter/
-        mkdir -p "$HOME/.openrappter"
-        INSTALL_DIR="$HOME/.openrappter"
+        mkdir -p "$INSTALL_DIR"
     fi
     setup_copilot_sdk
 

@@ -15,7 +15,7 @@ export interface TuiOptions {
  * Uses readline-based chat connected via WebSocket.
  */
 export async function startTUI(options: TuiOptions = {}): Promise<void> {
-  const port = options.port ?? 18790;
+  const port = options.port ?? Number(process.env.OPENRAPPTER_PORT ?? 18790);
   const client = new TuiGatewayClient();
   await simpleFallback(client, port, options.token);
 }

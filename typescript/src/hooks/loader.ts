@@ -33,7 +33,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 import type { HookDefinition, HookPhase } from './types.js';
 
 /** All valid hook phases — used to validate frontmatter. */
@@ -159,7 +159,7 @@ export class HookLoader {
   private hooksDir: string;
 
   constructor(hooksDir?: string) {
-    this.hooksDir = hooksDir ?? path.join(os.homedir(), '.openrappter', 'hooks');
+    this.hooksDir = hooksDir ?? path.join(HOME_DIR, 'hooks');
   }
 
   /**

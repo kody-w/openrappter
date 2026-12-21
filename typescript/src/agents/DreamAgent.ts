@@ -10,7 +10,7 @@
 import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 
@@ -79,7 +79,7 @@ export class DreamAgent extends BasicAgent {
       },
     };
     super('Dream', metadata);
-    this.memoryDir = path.join(os.homedir(), '.openrappter');
+    this.memoryDir = HOME_DIR;
     this.memoryFile = path.join(this.memoryDir, 'memory.json');
   }
 

@@ -21,7 +21,7 @@
 import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 
 export interface ChannelConfig {
   current: 'stable' | 'experimental';
@@ -31,7 +31,6 @@ export interface ChannelConfig {
   promoteEnabled: boolean;    // must be manually enabled
 }
 
-const HOME_DIR = path.join(os.homedir(), '.openrappter');
 const CHANNEL_FILE = path.join(HOME_DIR, 'channel.json');
 
 const DEFAULT_CONFIG: ChannelConfig = {

@@ -6,12 +6,18 @@ import { dirname, join } from 'node:path';
 const label = 'com.openrappter.hatch';
 const xml = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-export function serviceFile(platform: NodeJS.Platform, argv: string[], user: string, serviceLabel = label, description = 'OpenRappter Hatch') {
+export function serviceFile(platform: NodeJS.Platform, argv: string[], user: string, serviceLabel = label,
+  description = 'OpenRappter Hatch', env: Record<string, string> = {}, log?: string) {
+  const vars = Object.entries(env);
   if (platform === 'darwin') {
+    const environment = vars.length ? `<key>EnvironmentVariables</key><dict>${vars.map(([k, v]) =>
+      `<key>${xml(k)}</key><string>${xml(v)}</string>`).join('')}</dict>\n` : '';
+    const output = log ? `<key>StandardOutPath</key><string>${xml(log)}</string>
+<key>StandardErrorPath</key><string>${xml(log)}.err</string>\n` : '';
     return `<plist version="1.0"><dict>
 <key>Label</key><string>${xml(serviceLabel)}</string>
 <key>ProgramArguments</key><array>${argv.map(a => `<string>${xml(a)}</string>`).join('')}</array>
-<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+${environment}${output}<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 </dict></plist>`;
   }
   if (platform === 'win32') {
@@ -22,11 +28,13 @@ export function serviceFile(platform: NodeJS.Platform, argv: string[], user: str
 <Actions Context="User"><Exec><Command>${xml(argv[0])}</Command>
 <Arguments>${argv.slice(1).map(a => `"${xml(a)}"`).join(' ')}</Arguments></Exec></Actions></Task>`;
   }
-  const args = argv.map(a => `"${a.replace(/["\\]/g, '\\$&').replaceAll('%', '%%')}"`);
+  const quote = (s: string) => `"${s.replace(/["\\]/g, '\\$&').replaceAll('%', '%%').replaceAll('\n', '\\n')}"`;
+  const environment = vars.map(([k, v]) => `Environment=${quote(`${k}=${v}`)}\n`).join('');
+  const output = log ? `StandardOutput=append:${log.replaceAll('%', '%%')}\nStandardError=append:${log.replaceAll('%', '%%')}.err\n` : '';
   return `[Unit]
 Description=${description}
 [Service]
-ExecStart=:${args.join(' ')}
+${environment}${output}ExecStart=:${argv.map(quote).join(' ')}
 Restart=on-failure
 RestartSec=5
 [Install]

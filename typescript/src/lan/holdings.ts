@@ -4,6 +4,7 @@ import { cpus, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { config } from './peers.js';
 
 const MB = 1024 ** 2;
 const packaged = fileURLToPath(new URL('../organs/', import.meta.url));
@@ -16,7 +17,7 @@ const part = z.string().max(120).regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u)
 const relative = z.string().max(240).refine(s => s.split('/').every(p => part.safeParse(p).success));
 export const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
-export const reference = z.object({ kind: z.enum(['agent', 'skill', 'organ']), name: part, sha256: digest });
+export const reference = z.object({ kind: z.enum(['agent', 'skill', 'organ', 'repo']), name: part, sha256: digest });
 export const item = reference.extend({
   description: z.string().max(200).regex(/^[^\p{C}\p{Zl}\p{Zp}]*$/u).refine(s => !secret.test(s)),
   size: z.number().int().nonnegative(),
@@ -48,7 +49,7 @@ export function verify(i: Item, input: unknown) {
   const payload = i.kind === 'agent' ? z.strictObject({ bytes: z.base64() }).parse(input) :
     z.strictObject({ files: z.record(relative, z.base64()) }).parse(input);
   const entries = 'bytes' in payload ? [[i.name, payload.bytes]] : Object.entries(payload.files);
-  if (!entries.length || entries.length > 512 || i.kind === 'organ') throw new Error('Invalid holding');
+  if (!entries.length || entries.length > 512 || i.kind === 'organ' || i.kind === 'repo') throw new Error('Invalid holding');
   let size = 0;
   const files = new Map<string, Buffer>();
   for (const [path, encoded] of entries) {
@@ -105,13 +106,30 @@ function inspect(home: string, kind: 'agent' | 'skill', name: string) {
 
 export function fetchHolding(home: string, input: unknown) {
   const { kind, name, sha256 } = reference.parse(input);
-  const found = kind !== 'organ' && inspect(home, kind, name);
+  const found = (kind === 'agent' || kind === 'skill') && inspect(home, kind, name);
   if (!found || !found.payload || found.item.sha256 !== sha256) throw new Error('Holding unavailable or changed');
   return found.payload;
 }
 
+const count = z.number().int().nonnegative();
+export function olderBody(home: string) {
+  const { data } = config(home);
+  if (!data.olderBody) return;
+  const body = z.object({ repo: z.string(), commits: count, changes: count, stashes: count, running: count,
+    head: z.string().regex(/^[a-f0-9]{40,64}$/), folder: z.string() }).parse(data.olderBody);
+  const { repos } = z.object({ repos: z.string().array().default([]) }).parse(data.absorb ?? {});
+  if (repos.includes(body.repo)) return body;
+}
+
 export function holdings(home: string): Inventory {
   const items: Item[] = [];
+  const body = olderBody(home);
+  if (body) {
+    // Only the verified installation snapshot, never files or paths from the older checkout.
+    const description = `older copy of openrappter: ${body.commits} commits${body.changes || body.stashes ? ' and unsaved work' : ''}`;
+    items.push({ kind: 'repo', name: 'openrappter', description, size: 0,
+      sha256: hash(`${body.head}:${body.changes}:${body.stashes}`) });
+  }
   for (const kind of ['agent', 'skill'] as const) {
     for (const name of list(join(home, `${kind}s`))) {
       const found = inspect(home, kind, name);

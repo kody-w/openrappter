@@ -14,25 +14,29 @@ import { socketPath } from '../lan/server.js';
 import { gatewayRunning } from './lan.js';
 
 const entry = fileURLToPath(new URL('../index.js', import.meta.url));
-const label = 'com.openrappter.daemon';
+const pack = () => process.env.OPENRAPPTER_PACK === '1';
+const label = () => pack() ? 'com.openrappter.pack' : 'com.openrappter.daemon';
 const run = (cmd: string, args: string[]) => { execFileSync(cmd, args, { stdio: 'pipe', timeout: 15_000 }); };
 
 function unixFile(platform: NodeJS.Platform) {
-  if (platform === 'darwin') return join(homedir(), 'Library/LaunchAgents', `${label}.plist`);
+  if (platform === 'darwin') return join(homedir(), 'Library/LaunchAgents', `${label()}.plist`);
   if (platform !== 'linux') throw new Error('Gateway autostart requires macOS, Linux or Windows.');
   const systemd = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd/user');
+  if (pack()) return join(systemd, 'openrappter-pack.service');
   const legacy = join(systemd, 'openrappter.service');
   return existsSync(legacy) ? legacy : join(systemd, 'openrappter-gateway.service');
 }
 
 function startupFile() {
-  return process.env.APPDATA && join(process.env.APPDATA, 'Microsoft/Windows/Start Menu/Programs/Startup/OpenRappter Gateway.vbs');
+  return process.env.APPDATA && join(process.env.APPDATA, 'Microsoft/Windows/Start Menu/Programs/Startup',
+    pack() ? 'OpenRappter Pack.vbs' : 'OpenRappter Gateway.vbs');
 }
 
 export function autostartInstalled() {
   const platform = process.platform;
   if (platform === 'darwin' || platform === 'linux') {
     if (existsSync(unixFile(platform))) return true;
+    if (pack()) return false;
     // A system-wide service (installed by an admin, e.g. a LaunchDaemon) also starts the gateway at boot.
     const dir = platform === 'darwin' ? '/Library/LaunchDaemons' : '/etc/systemd/system';
     try {
@@ -47,11 +51,19 @@ export function autostartInstalled() {
 
 export function gatewayAutostart(mode: string, platform = process.platform, exec = run): string {
   if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use gateway autostart on|off|status');
+  // Keep the unit reproducible for removal from a different login shell.
+  const nodeDir = dirname(process.execPath);
+  const env: Record<string, string> = { OPENRAPPTER_HOME: homeDir(), PATH: platform === 'win32'
+    ? nodeDir : `${nodeDir}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` };
+  if (pack()) env.OPENRAPPTER_PACK = '1';
+  if (process.env.OPENRAPPTER_PORT) env.OPENRAPPTER_PORT = process.env.OPENRAPPTER_PORT;
   if (platform !== 'win32') {
     const file = unixFile(platform);
-    const contents = serviceFile(platform, [process.execPath, entry, '--daemon'], '', label, 'OpenRappter Gateway');
+    const contents = serviceFile(platform, [process.execPath, entry, '--daemon'], '', label(), 'OpenRappter Gateway',
+      env, join(homeDir(), 'gateway.log'));
     const existing = existsSync(file);
     if (mode === 'on') {
+      if (pack() && existing && readFileSync(file, 'utf8') !== contents) throw new Error(`Existing service left unchanged: ${file}`);
       if (!existing) {
         mkdirSync(dirname(file), { recursive: true });
         writeFileSync(file, contents, { flag: 'wx', mode: 0o600 });
@@ -63,7 +75,13 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
       }
     } else if (mode === 'off' && existing) {
       if (readFileSync(file, 'utf8') !== contents) return `Existing service left unchanged: ${file}`;
-      if (platform === 'linux') exec('systemctl', ['--user', 'disable', basename(file)]);
+      if (platform === 'linux') exec('systemctl', ['--user', 'disable', ...(pack() ? ['--now'] : []), basename(file)]);
+      if (platform === 'darwin' && pack()) {
+        const domain = `gui/${process.getuid?.()}`;
+        let loaded = true;
+        try { exec('launchctl', ['print', `${domain}/${label()}`]); } catch { loaded = false; }
+        if (loaded) exec('launchctl', ['bootout', domain, file]);
+      }
       rmSync(file);
     }
     return `Gateway autostart ${existsSync(file) ? 'on' : 'off'}: ${file}`;
@@ -72,13 +90,18 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
   const file = startupFile();
   if (!file) throw new Error('Cannot locate the user Startup folder: APPDATA is not set');
   try {
+    const command = `"${process.execPath}" "${entry}" --daemon`;
+    const vars = Object.entries(env).map(([key, value]) =>
+      `vars("${key}") = "${value.replaceAll('"', '""')}"${key === 'PATH' ? ' & ";" & vars("PATH")' : ''}\r\n`).join('');
+    const script = `\uFEFFSet vars = CreateObject("WScript.Shell").Environment("Process")\r\n${vars}` +
+      `CreateObject("WScript.Shell").Run "${command.replaceAll('"', '""')}", 0, False\r\n`;
+    if (mode !== 'status' && existsSync(file) && readFileSync(file, 'utf16le') !== script) {
+      if (mode === 'on') throw new Error(`Existing service left unchanged: ${file}`);
+      return `Existing service left unchanged: ${file}`;
+    }
     if (mode === 'on') {
-      const command = `"${process.execPath}" "${entry}" --daemon`;
-      const script = `CreateObject("WScript.Shell").Run "${command.replaceAll('"', '""')}", 0, False\r\n`;
       mkdirSync(dirname(file), { recursive: true });
-      if (!existsSync(file) || readFileSync(file, 'utf16le') !== '\uFEFF' + script) {
-        writeFileSync(file, '\uFEFF' + script, 'utf16le');
-      }
+      if (!existsSync(file)) writeFileSync(file, script, { encoding: 'utf16le', flag: 'wx' });
     } else if (mode === 'off') {
       rmSync(file, { force: true });
     }
@@ -114,7 +137,7 @@ async function startGateway() {
       const domain = `gui/${process.getuid!()}`;
       try { run('launchctl', ['bootstrap', domain, unixFile(process.platform)]); }
       catch {
-        try { run('launchctl', ['kickstart', `${domain}/${label}`]); }
+        try { run('launchctl', ['kickstart', `${domain}/${label()}`]); }
         catch { await detached(); } // No login session or no agent: run it directly.
       }
     } else {
@@ -135,7 +158,7 @@ export function registerGatewayCommand(program: Command): void {
   const gateway = program
     .command('gateway')
     .description('Start the gateway server')
-    .option('-p, --port <port>', 'Port number', '18790')
+    .option('-p, --port <port>', 'Port number', process.env.OPENRAPPTER_PORT ?? '18790')
     .option('-b, --bind <bind>', 'Bind address (loopback|all)', 'loopback')
     .option('--token <token>', 'Auth token')
     .action(async (options) => {

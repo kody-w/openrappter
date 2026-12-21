@@ -131,6 +131,25 @@ describe('LAN peers', () => {
     }
   });
 
+  it('offers only the older checkout metadata, never its path or bytes', async () => {
+    const repo = join(root, 'private-checkout');
+    put(repo, 'private.txt', 'unpublished');
+    put(b.local.home, 'config.json', JSON.stringify({
+      absorb: { repos: [repo] },
+      olderBody: { repo, folder: root, head: 'a'.repeat(40), commits: 19, changes: 53, stashes: 1, running: 8 },
+    }));
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const scan = scanned(a.local.home, peer)!;
+    expect(scan.missing).toContain('repo:openrappter');
+    expect(JSON.stringify(scan.remote)).not.toMatch(/private-checkout|unpublished/);
+    const item = scan.remote.items.find(i => i.kind === 'repo')!;
+    expect(() => fetchHolding(b.local.home, item)).toThrow('unavailable');
+    expect((await decide(1)).title).toContain('19 commits and unsaved work');
+    expect((await exchange(a.local, peer)).status).toBe('used in place');
+    expect(wanted(a.local.home, peer)).toEqual([]);
+  });
+
   it.each([1, 2, 3])('scans on join, asks once and honors answer %i on check-in', async choice => {
     const home = a.local.home;
     put(b.local.home, 'agents/rain_agent.py', 'print(1)');

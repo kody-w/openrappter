@@ -111,6 +111,69 @@ it.each(['expired_token', 'access_denied'])('login --remote respects %s despite 
   expect(existsSync(join(root, 'credentials'))).toBe(false);
 }, 20_000);
 
+it('keeps pack memory, the gateway lock, and the sign-in cache out of the first home', () => {
+  const first = join(root, '.openrappter');
+  const home = join(root, 'custom pack');
+  mkdirSync(first);
+  mkdirSync(home);
+  const env = { ...process.env, HOME: root, USERPROFILE: root, OPENRAPPTER_HOME: home, OPENRAPPTER_PACK: '1',
+    COPILOT_GITHUB_TOKEN: 'offline-test' };
+  const run = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', ...args], { env, encoding: 'utf8' });
+  writeFileSync(join(home, 'config.json'), JSON.stringify({
+    absorb: { repos: [first] },
+    olderBody: { repo: first, folder: root, head: 'a'.repeat(40), commits: 19, changes: 53, stashes: 1, running: 8 },
+  }));
+  const result = run('--input-type=module', '-e', `
+    import { MemoryAgent } from './src/agents/MemoryAgent.ts';
+    import { acquireLock } from './src/infra/gateway-lock.ts';
+    import { resolveCopilotApiToken } from './src/providers/copilot-token.ts';
+    globalThis.fetch = async () => Response.json({ token: 'session', expires_at: 1900000000 });
+    await resolveCopilotApiToken({ githubToken: 'test' });
+    if (!acquireLock()) throw Error('Lock failed');
+    await new MemoryAgent().perform({ action: 'remember', message: 'pack memory' });
+    console.log(JSON.stringify(await MemoryAgent.loadAllMemories()));
+  `);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain('pack memory');
+  expect(existsSync(join(home, 'credentials/copilot-token.json'))).toBe(true);
+  expect(existsSync(join(home, 'gateway.pid'))).toBe(true);
+  const status = run('src/index.ts', 'status');
+  expect(status.status, status.stderr).toBe(0);
+  expect(status.stdout).toContain(home);
+  expect(status.stdout).toContain(`${first} (19 local commits, 53 changes`);
+  expect(readdirSync(first)).toEqual([]);
+}, 20_000);
+
+it.each([
+  ['linux', 'systemd/user/openrappter-pack.service', 'systemd/user/openrappter.service'],
+  ['darwin', 'Library/LaunchAgents/com.openrappter.pack.plist', 'Library/LaunchAgents/com.openrappter.daemon.plist'],
+  ['win32', 'App Data/Microsoft/Windows/Start Menu/Programs/Startup/OpenRappter Pack.vbs',
+    'App Data/Microsoft/Windows/Start Menu/Programs/Startup/OpenRappter Gateway.vbs'],
+] as const)('pins the second home and port and removes only its %s service', (platform, path, legacy) => {
+  const home = join(root, 'custom pack');
+  vi.stubEnv('HOME', root);
+  vi.stubEnv('USERPROFILE', root);
+  vi.stubEnv('XDG_CONFIG_HOME', root);
+  vi.stubEnv('OPENRAPPTER_HOME', home);
+  vi.stubEnv('OPENRAPPTER_PACK', '1');
+  vi.stubEnv('OPENRAPPTER_PORT', '18794');
+  const exec = vi.fn();
+  const file = join(root, path);
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(join(root, legacy), 'first');
+  gatewayAutostart('on', platform, exec);
+  const unit = readFileSync(file, platform === 'win32' ? 'utf16le' : 'utf8');
+  expect(unit).toContain('OPENRAPPTER_HOME');
+  expect(unit).toContain(home);
+  expect(unit).toContain('PATH');
+  expect(unit).toContain('18794');
+  if (platform !== 'win32') expect(unit).toContain(join(home, 'gateway.log'));
+  gatewayAutostart('off', platform, exec);
+  if (platform === 'darwin') expect(exec).toHaveBeenCalledWith('launchctl', ['bootout', `gui/${process.getuid?.()}`, file]);
+  expect(existsSync(file)).toBe(false);
+  expect(readFileSync(join(root, legacy), 'utf8')).toBe('first');
+});
+
 it('installs one hidden per-user Windows daemon and removes only that launcher', () => {
   const run = (mode: string) => gatewayAutostart(mode, 'win32');
   expect(run('status')).toContain('autostart off');

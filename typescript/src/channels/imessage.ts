@@ -9,6 +9,7 @@ import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { HOME_DIR } from '../env.js';
 import type {
   IncomingMessage,
   OutgoingMessage,
@@ -153,7 +154,7 @@ export class IMessageChannel extends EventEmitter {
     this.lastMessageTime = Date.now();
 
     // Check if menu bar bridge is handling iMessage (has FDA + reads content directly)
-    const bridgeFlagPath = path.join(os.homedir(), '.openrappter', 'bridge-active');
+    const bridgeFlagPath = path.join(HOME_DIR, 'bridge-active');
     const isBridgeRunning = () => {
       if (!fs.existsSync(bridgeFlagPath)) return false;
       // Verify the menu bar app is actually running (flag can be stale after crash)

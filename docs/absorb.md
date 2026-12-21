@@ -26,6 +26,14 @@ to check all pairings. A pull-only peer may show its last check-in.
 The remote task still uses Studio's own approval and agent matching.
 The remote chat prompt mentions this lookup, not peer-supplied text.
 
+## Different copies are by design
+
+When `--join` finds a [living checkout](hive-protocol.md#3-arriving-at-a-machine), the new pack home
+records its path in `absorb.repos` in `config.json`. A `repo:openrappter` holding advertises the
+installation snapshot: how many commits were local and whether there was unsaved work. The path,
+file names, stash list and bundle stay local. The card offers use in place or deferral; even `auto fold`
+cannot fetch a checkout. Run `openrappter-pack doctor` to find both homes and the safekeeping folder.
+
 ## Decide once on the phone
 
 By default one [needs card](needs.md) goes through the machine's notifier

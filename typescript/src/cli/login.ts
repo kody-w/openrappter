@@ -1,4 +1,5 @@
 import type { Command } from 'commander';
+import { existsSync } from 'node:fs';
 import { initiateOAuthFlow } from '../auth/oauth.js';
 import { loadAuthProfileToken, loadCachedGitHubToken, saveDeviceLogin } from '../copilot-check.js';
 import { loadEnv } from '../env.js';
@@ -34,6 +35,7 @@ async function signInCard(app: string, code: string, url: string, ttl: number, r
 }
 
 function shareWithBrainstem(token: string, refreshToken?: string) {
+  if (process.env.OPENRAPPTER_PACK === '1' && existsSync(borrowedTokenPath())) return;
   save(borrowedTokenPath(), JSON.stringify({ access_token: token, refresh_token: refreshToken }));
 }
 

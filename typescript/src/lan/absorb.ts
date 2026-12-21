@@ -36,7 +36,7 @@ function record(home: string, peer: Peer, s: Scan) {
 }
 
 export function counts(items: Item[]) {
-  const result = { agent: 0, skill: 0, organ: 0 };
+  const result = { agent: 0, skill: 0, organ: 0, repo: 0 };
   for (const i of items) result[i.kind]++;
   return result;
 }
@@ -73,7 +73,8 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
   const missing = remote.items.filter(i => !local.has(key(i))).map(key);
   const differs = remote.items.filter(i => local.has(key(i)) && local.get(key(i)) !== i.sha256).map(key);
   const same = prior?.remote.digest === remote.digest;
-  const candidates = remote.items.filter(i => i.kind !== 'organ' && i.description !== 'too large' &&
+  const repos = remote.items.filter(i => i.kind === 'repo' && (missing.includes(key(i)) || differs.includes(key(i))));
+  const candidates = remote.items.filter(i => (i.kind === 'agent' || i.kind === 'skill') && i.description !== 'too large' &&
     (missing.includes(key(i)) || (only && differs.includes(key(i)))) && (!only?.length || only.includes(key(i))));
   const selected = candidates.map(key);
   const s: Scan = { paired: peer.paired_at, remote, missing, differs, selected, status: 'absorbed' };
@@ -86,12 +87,21 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
       ((prior.status === 'approved' && (prior.card || auto === 'fold')) ||
        (prior.status === 'waiting for an answer' && auto === 'ask'))) {
     const answer = prior.card && await readAnswer(prior.card, home);
-    if (answer) prior.status = answer.choice === 1 ? 'approved' : answer.choice === 2 ? 'used in place' : 'not now';
+    if (answer && !selected.length) prior.status = answer.choice === 1 ? 'used in place' : 'not now';
+    else if (answer) prior.status = answer.choice === 1 ? 'approved' : answer.choice === 2 ? 'used in place' : 'not now';
     else if (prior.card && !await get(prior.card, home)) prior.status = 'not now';
     return record(home, peer, { ...prior, missing, differs });
   }
   if (prior?.card) await withdraw(prior.card, home);
   if (auto === 'off') s.status = 'off';
+  else if (!selected.length && repos.length && auto === 'ask' && !same) {
+    const card = await create(`${peer.name}'s ${repos[0].description}`, ['Just use it there', 'Not now'], {
+      source: 'absorb', ctx: 'The pack lacks this copy. Only metadata is shared.',
+    }, home);
+    s.card = card.id;
+    s.status = 'waiting for an answer';
+  }
+  else if (!selected.length && same && prior.status === 'not now') s.status = 'not now';
   else if (!selected.length) s.status = missing.length || differs.length ? 'used in place' : 'absorbed';
   else if (auto === 'fold') s.status = 'approved';
   else if (same && !only && ['used in place', 'not now'].includes(prior.status)) s.status = prior.status;
@@ -102,7 +112,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     const lines = selected.slice(0, 12).map(k => `${differs.includes(k) ? 'Beside: ' : ''}${k}`.slice(0, 40));
     if (selected.length > lines.length) lines.push(`+ ${selected.length - lines.length} more`);
     const card = await create(title, ['Absorb them', 'Just use them there', 'Not now'], {
-      source: 'absorb', ctx: ['Run peer code here?', ...lines].join('\n'),
+      source: 'absorb', ctx: ['Run peer code here?', ...lines, ...repos.slice(0, 1).map(i => `Metadata only: ${i.description}`)].join('\n'),
     }, home);
     s.card = card.id;
     s.status = 'waiting for an answer';

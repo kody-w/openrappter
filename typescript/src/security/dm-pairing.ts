@@ -5,7 +5,7 @@
 
 import { randomInt } from 'crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
-import { homedir } from 'os';
+import { HOME_DIR } from '../env.js';
 import { join, dirname } from 'path';
 
 export interface PairingCode {
@@ -38,7 +38,7 @@ export class DMPairingManager {
   private pairingPath: string;
 
   constructor() {
-    this.pairingPath = join(homedir(), '.openrappter', 'pairing.json');
+    this.pairingPath = join(HOME_DIR, 'pairing.json');
     this.loadPaired();
   }
 

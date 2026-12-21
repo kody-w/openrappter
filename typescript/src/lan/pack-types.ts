@@ -1,9 +1,9 @@
 export type Gate = 'inbound' | 'pull-only' | 'offline';
 export const gateLabel = { inbound: 'Open', 'pull-only': 'Pull-only', offline: 'Locked' };
 
-type Counts = { agent: number; skill: number; organ: number };
+type Counts = { agent: number; skill: number; organ: number; repo?: number };
 export function holds(c?: Counts) {
-  return c ? `${c.agent} agents, ${c.skill} skills, ${c.organ} organs` : 'Holdings unknown';
+  return c ? `${c.agent} agents, ${c.skill} skills, ${c.organ} organs${c.repo ? `, ${c.repo} repos` : ''}` : 'Holdings unknown';
 }
 
 export interface PackStatus {

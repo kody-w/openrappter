@@ -92,7 +92,7 @@ describe('LAN peers', () => {
     const args = explicit ? ['join', `${host}:${b.local.port}`] : ['join'];
     const waiting = cli.parseAsync(args, { from: 'user' });
     const cards = await joinCards();
-    const request = cards.find(c => c.title === 'RAPPTER-1 wants to join the pack')!;
+    const request = cards.find(c => c.title === 'A new machine wants to join the pack as RAPPTER-2')!;
     const notice = cards.find(c => c.title.startsWith('Joining B'))!;
     for (const { local: { id } } of [a, b]) {
       const print = `${id.slice(0, 4)}-${id.slice(4, 8)}`;

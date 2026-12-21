@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { listVisits, thisMachine } from '../../visits/index.js';
 import { gatewayAutostart } from '../gateway.js';
+import { Command } from 'commander';
+import { registerLeaseCommand } from '../lease.js';
 
 let root: string;
 beforeEach(() => {
@@ -17,6 +19,45 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
+});
+
+async function lease(...args: string[]) {
+  const cli = new Command();
+  registerLeaseCommand(cli);
+  await cli.parseAsync(['lease', ...args], { from: 'user' });
+}
+
+it('guards gateway actions before touching the service and journals overrides until expiry', async () => {
+  const gateway = (...args: string[]) => spawnSync(process.execPath,
+    ['--no-warnings', '--import', 'tsx', 'src/index.ts', 'gateway', ...args], {
+      encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root, OPENRAPPTER_PORT: '0' },
+    });
+  await lease('take', 'gateway', '--who', 'Claude', '--for', '2', '--why', 'build rounds');
+  for (const args of [['restart'], ['stop'], ['autostart', 'off']]) {
+    const result = gateway(...args);
+    expect(result.status).toBe(75);
+    expect(result.stderr.trim()).toMatch(/^gateway held by Claude until \S+: build rounds$/);
+  }
+  expect(gateway('stop', '--force').status).toBe(0);
+  const journal = join(root, 'leases/journal.jsonl');
+  const events = readFileSync(journal, 'utf8').trim().split('\n').map(row => JSON.parse(row));
+  expect(events.map(e => e.decision)).toEqual(['refused', 'refused', 'refused', 'forced']);
+  await lease('release', 'gateway', '--who', 'Claude');
+  await lease('take', 'gateway', '--who', 'Next', '--for', '0.0001');
+  expect(gateway('stop').status).toBe(0);
+  expect(readFileSync(journal, 'utf8').trim().split('\n')).toHaveLength(4);
+}, 30000);
+
+it('waits for release of a free-form lease', async () => {
+  await lease('take', 'preview', '--who', 'worker', '--for', '1');
+  let done = false;
+  const waiting = lease('wait', 'preview', '--timeout', '3').then(() => { done = true; });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(done).toBe(false);
+  await lease('release', 'preview');
+  await waiting;
+  expect(done).toBe(true);
 });
 
 function login(command: string, response: object, ...args: string[]) {

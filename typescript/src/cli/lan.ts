@@ -116,8 +116,7 @@ async function join(host?: string, pin?: string, fallback: string[] = []) {
   console.log(await joinPack(local, found[0]));
 }
 
-export async function gatewayRunning() {
-  const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
+export async function gatewayRunning(port = Number(process.env.OPENRAPPTER_PORT ?? 18790)) {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
     return response.ok && (await response.json()).checks?.gateway === true;

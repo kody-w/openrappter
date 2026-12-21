@@ -100,7 +100,7 @@ export class OpenRappterPack extends LitElement {
     `;
   }
 
-  private panels({ local, peers, visits, unavailable, openCards, hatchery }: PackStatus) {
+  private panels({ local, peers, benches = [], visits, unavailable, openCards, hatchery }: PackStatus) {
     return html`
       <section>
         <h3>Paddocks</h3>
@@ -117,6 +117,10 @@ export class OpenRappterPack extends LitElement {
           ${p.absorb ? html`<small>new to you: ${p.newToYou} · ${p.absorb}</small>` : ''}
           Last seen: ${p.lastSeen ? new Date(p.lastSeen).toLocaleString() : 'unknown'}
         </article>`)}
+      </section>
+      <section>
+        <h3>Workbenches · ${benches.length}</h3>
+        ${benches.map(lines => html`<article>${lines.map(text => html`<div>${text}</div>`)}</article>`)}
       </section>
       <section>
         <h3>Gates</h3>

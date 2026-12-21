@@ -7,6 +7,7 @@ import { config, identity, save, type Peer } from './peers.js';
 import { bundle, cap, hash, oid, olderBody, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
 import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
 import { log } from './fold.js';
+import { bench, benchHash, openBenches } from './benches.js';
 export { hash, olderBody, stat };
 
 const MB = 1024 ** 2;
@@ -19,7 +20,7 @@ const part = z.string().max(120).regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u)
 const relative = z.string().max(240).refine(s => s.split('/').every(p => part.safeParse(p).success));
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const machine = identity.pick({ name: true, id: true });
-const kinds = z.enum(['agent', 'skill', 'organ', 'repo', 'brainstem-agent', 'workspace-doc', 'memory-store']);
+const kinds = z.enum(['agent', 'skill', 'organ', 'repo', 'brainstem-agent', 'workspace-doc', 'memory-store', 'bench']);
 export const reference = z.object({ kind: kinds, name: z.union([part, store, python]), sha256: digest,
   have: oid.array().max(512).optional() });
 export const memoryRequest = reference.extend({ kind: z.literal('memory-store'), name: store, ticket: z.string().uuid() });
@@ -30,6 +31,7 @@ const validName = (i: z.infer<typeof reference>) => {
   return part.safeParse(i.name).success;
 };
 export const item = reference.extend({
+  bench: bench.optional(),
   owner: ownerName.optional(), inPlace: z.boolean().optional(), large: z.boolean().optional(),
   entries: z.number().int().nonnegative().optional(),
   copies: z.number().int().positive().optional(),
@@ -38,6 +40,8 @@ export const item = reference.extend({
   size: z.number().int().nonnegative(),
 }).refine(i => {
   if (!validName(i)) return false;
+  if (i.kind === 'bench' || i.bench) return i.kind === 'bench' && !!i.bench && !i.repo &&
+    i.name === i.bench.id && i.size === 0 && i.sha256 === benchHash(i.bench);
   if (i.repo) return i.kind === 'repo' && repoHash(i.repo) === i.sha256 && (!i.owner || ownerOf(i.repo.origin) === i.owner);
   if (i.kind !== 'repo') return true;
   return i.name === 'openrappter' && i.size === 0 && /^older copy of openrappter: \d+ commits( and unsaved work)?$/.test(i.description);
@@ -45,7 +49,7 @@ export const item = reference.extend({
   (i.kind !== 'agent' || /\.(js|py)$/.test(i.name)) &&
   (i.description === 'too large' || i.size <= (i.kind === 'skill' || i.large ? cap : MB)));
 export type Item = z.infer<typeof item>;
-const listDigest = (items: Item[]) => hash(JSON.stringify(items.map(i => {
+export const listDigest = (items: Item[]) => hash(JSON.stringify(items.map(i => {
   const base = [i.kind, i.name, i.description, i.sha256, i.size];
   const legacy = i.copies ? [...base, i.copies, i.origin, i.via, i.repo] : base;
   return i.owner || i.inPlace || i.large || i.entries !== undefined
@@ -80,7 +84,7 @@ export function verify(i: Item, input: unknown) {
   const payload = i.kind !== 'skill' ? z.strictObject({ bytes: z.base64() }).parse(input) :
     z.strictObject({ files: z.record(relative, z.base64()) }).parse(input);
   const entries = 'bytes' in payload ? [[i.name, payload.bytes]] : Object.entries(payload.files);
-  if (!entries.length || entries.length > 512 || i.kind === 'organ' || i.kind === 'repo') throw new Error('Invalid holding');
+  if (!entries.length || entries.length > 512 || i.kind === 'organ' || i.kind === 'repo' || i.kind === 'bench') throw new Error('Invalid holding');
   let size = 0;
   const files = new Map<string, Buffer>();
   for (const [path, encoded] of entries) {
@@ -150,7 +154,7 @@ export function materialOwner(i: Item) {
 }
 
 export function canFold(home: string, i: Item, policy = permissions(home)) {
-  if (i.kind === 'repo' && !i.repo) return false;
+  if (i.kind === 'bench' || (i.kind === 'repo' && !i.repo)) return false;
   const owner = materialOwner(i);
   return i.size <= cap && i.description !== 'too large' && !i.inPlace && (!owner || policy.owners.includes(owner));
 }
@@ -186,7 +190,7 @@ function fetchCurrent(home: string, input: z.infer<typeof reference>, recipient?
       const found = inspect(home, kind, file);
       if (found?.payload && found.item.sha256 === sha256) return found.payload;
     }
-  } else if (kind !== 'organ') {
+  } else if (kind !== 'organ' && kind !== 'bench') {
     for (const found of localFiles(home, log(home), kind)) {
       if (found?.bytes && found.item.name === name && found.item.sha256 === sha256) return { bytes: found.bytes.toString('base64') };
     }
@@ -199,7 +203,7 @@ const choicesConfig = z.object({ active: z.record(z.string(), digest).default({}
 export function useVersion(home: string, spec: string) {
   const [name, prefix] = spec.split('@');
   if (!/^[a-f0-9]{6,64}$/.test(prefix)) throw new Error('Choose name@hash');
-  const choices = holdings(home).items.filter(i => i.kind !== 'repo' && i.kind !== 'organ' && i.description !== 'too large' &&
+  const choices = holdings(home).items.filter(i => !i.bench && i.kind !== 'repo' && i.kind !== 'organ' && i.description !== 'too large' &&
     i.name === name && i.sha256.startsWith(prefix));
   if (choices.length !== 1) throw new Error('Choose one available version');
   const i = choices[0];
@@ -222,7 +226,7 @@ export function clearVersions(home: string, items: Item[]) {
   if (changed) save(path, JSON.stringify({ ...data, absorb }, null, 2));
 }
 
-export function activeVersion(home: string, kind: Exclude<Item['kind'], 'repo' | 'organ'>, name: string) {
+export function activeVersion(home: string, kind: Exclude<Item['kind'], 'repo' | 'organ' | 'bench'>, name: string) {
   const { active } = choicesConfig.parse(config(home).data.absorb ?? {});
   const chosen = active[`${kind}:${name}`];
   if (!chosen) return name;
@@ -285,6 +289,11 @@ export function holdings(home: string, recipient?: string): Inventory {
   const journals = log(home).filter(j => !j.restored);
   const owner = ownerLookup();
   const policy = permissions(home);
+  for (const b of openBenches(home)) {
+    const owner = ownerOf(b.repo.origin);
+    if (recipient && owner && policy.never.includes(owner)) continue;
+    items.push({ kind: 'bench', name: b.id, bench: b, description: 'Workbench', size: 0, sha256: benchHash(b) });
+  }
   const received = new Map(journals.flatMap(j => j.items.map(i => [i.sha256, i] as const)));
   for (const kind of ['agent', 'skill'] as const) {
     for (const name of list(join(home, `${kind}s`))) {

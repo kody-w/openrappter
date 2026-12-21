@@ -47,6 +47,10 @@ const RATE_LIMIT_WINDOW_MS = 60000;
 const RATE_LIMIT_MAX_REQUESTS = 100;
 const PROTOCOL_VERSION = 3;
 const VOICE_DELIMITER = '|||VOICE|||';
+/** Largest request a client may send: the WebSocket policy below and HTTP POST bodies share it. */
+const MAX_PAYLOAD = 5_000_000;
+/** An unauthenticated POST is always refused; this is only enough to read its id. */
+const UNAUTHENTICATED_PAYLOAD = 65_536;
 
 /** Parse a response that may contain a |||VOICE||| delimiter into formatted + voice parts */
 function parseVoiceDelimiter(content: string): { text: string; voiceText: string } {
@@ -467,22 +471,57 @@ export class GatewayServer {
     if (req.method === 'POST') {
       res.setHeader('Content-Type', 'application/json');
       const authenticated = this.authenticateHttp(req);
+      // A body with no limit can grow past the largest string Node allows and take the whole gateway down. Without a
+      // valid secret every method is refused, so read only enough to echo the JSON-RPC id back in the 401.
+      const cap = authenticated ? MAX_PAYLOAD : UNAUTHENTICATED_PAYLOAD;
+      const unauthorized = (id: unknown = null) => {
+        res.writeHead(401, { 'WWW-Authenticate': 'Bearer' });
+        res.end(JSON.stringify({
+          jsonrpc: '2.0', id: id ?? null,
+          error: { code: RPC_ERROR.UNAUTHORIZED, message: 'Authentication required' },
+        }));
+      };
+      const refuse = () => {
+        res.setHeader('Connection', 'close');
+        if (authenticated) {
+          res.writeHead(413);
+          res.end(JSON.stringify({ error: `Request body over ${MAX_PAYLOAD} bytes` }), () => req.destroy());
+        } else {
+          unauthorized();
+          res.once('finish', () => req.destroy());
+        }
+      };
+      if (Number(req.headers['content-length']) > cap) {
+        refuse();
+        return;
+      }
       let body = '';
+      let bytes = 0;
+      let rejected = false;
       req.setEncoding('utf8');
-      req.on('data', (chunk: string) => { body += chunk; });
+      req.on('data', (chunk: string) => {
+        if (rejected) return;
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > cap) {
+          rejected = true;
+          body = '';
+          refuse();
+          return;
+        }
+        body += chunk;
+      });
       req.on('end', async () => {
+        if (rejected) return;
+        if (!authenticated) {
+          let id: unknown = null;
+          try { id = JSON.parse(body)?.id; } catch { /* no id to echo */ }
+          unauthorized(id);
+          return;
+        }
         try {
           const parsed = JSON.parse(body);
           const isRpc = parsed?.jsonrpc === '2.0' && parsed.method;
           const method = isRpc ? this.methods.get(parsed.method) : undefined;
-          if (!authenticated && (method?.requiresAuth || this.config.auth?.mode !== 'none')) {
-            res.writeHead(401, { 'WWW-Authenticate': 'Bearer' });
-            res.end(JSON.stringify({
-              jsonrpc: '2.0', id: parsed?.id ?? null,
-              error: { code: RPC_ERROR.UNAUTHORIZED, message: 'Authentication required' },
-            }));
-            return;
-          }
           if (isRpc) {
             if (method) {
               try {
@@ -821,7 +860,7 @@ export class GatewayServer {
         events: Object.values(GatewayEvents),
       },
       policy: {
-        maxPayload: 5_000_000,
+        maxPayload: MAX_PAYLOAD,
         maxBufferedBytes: 10_000_000,
         tickIntervalMs: this.config.heartbeatInterval ?? DEFAULT_HEARTBEAT_INTERVAL,
       },

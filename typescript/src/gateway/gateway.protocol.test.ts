@@ -237,6 +237,47 @@ describe('Gateway Protocol (openclaw-compatible)', () => {
     }));
   });
 
+  /** POST raw bytes to the gateway; resolves with the status, or 'reset' if the connection dropped first. */
+  function post(chunks: Buffer[], headers: Record<string, string | number>): Promise<number | 'reset'> {
+    return new Promise(resolve => {
+      const req = request(`http://127.0.0.1:${TEST_PORT}`, { method: 'POST', headers }, res => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on('error', () => resolve('reset'));
+      const send = (i: number) => {
+        if (i === chunks.length) return req.end();
+        if (req.destroyed) return;
+        req.write(chunks[i], () => setImmediate(() => send(i + 1)));
+      };
+      send(0);
+    });
+  }
+
+  it('refuses an oversized POST body with 413 and keeps serving', async () => {
+    const auth = { Authorization: `Bearer ${TEST_TOKEN}` };
+    // Declared too large: refused before any of it is read.
+    expect(await post([Buffer.from('{}')], { ...auth, 'Content-Length': 5_000_001 })).toBe(413);
+    // Streamed with no length: refused once the running total passes the cap.
+    const megabyte = Buffer.alloc(1_000_000, 'a');
+    const streamed = await post(Array(8).fill(megabyte), { ...auth, 'Transfer-Encoding': 'chunked' });
+    expect([413, 'reset']).toContain(streamed);
+    const health = await fetch(`http://127.0.0.1:${TEST_PORT}/health`);
+    expect([200, 503]).toContain(health.status);
+  });
+
+  it('refuses an unauthenticated POST after at most 64 KB, echoing the id when it can', async () => {
+    const megabyte = Buffer.alloc(1_000_000, 'a');
+    // Refused at once and the connection dropped: the client sees the 401 or the reset, whichever lands first.
+    expect([401, 'reset']).toContain(await post(Array(8).fill(megabyte), { 'Transfer-Encoding': 'chunked' }));
+    const response = await fetch(`http://127.0.0.1:${TEST_PORT}`, {
+      method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'status' }),
+    });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ id: 1, error: { code: RPC_ERROR.UNAUTHORIZED } });
+    expect(await post([Buffer.from('{}')], { 'Content-Length': 65_537 })).toBe(401);
+  });
+
   it.each(['Allow once', 'Always', 'No'])('applies the %s decision on reconnect', async label => {
     const id = `external-${label}`;
     const responses = await Promise.all([handshake(id), handshake(id)]);

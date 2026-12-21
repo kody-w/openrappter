@@ -22,6 +22,8 @@ import { registerTableCommand } from './cli/table.js';
 import { registerNeedsCommand } from './cli/needs.js';
 import { registerVisitCommand } from './cli/visit.js';
 import { registerPackCommand } from './cli/pack.js';
+import { registerAbsorbCommand } from './cli/absorb.js';
+import { locations } from './lan/absorb.js';
 import { registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand, remoteLogin } from './cli/login.js';
 import { registerGatewayCommand } from './cli/gateway.js';
@@ -811,11 +813,13 @@ program
 
     if (options.listAgents) {
       const agents = await registry.listAgents();
-      if (agents.length === 0) {
+      const remote = locations(HOME_DIR);
+      if (!agents.length && !remote.length) {
         console.log('No agents found');
         return;
       }
       console.log(`\n${EMOJI} Available Agents:\n`);
+      for (const location of remote) console.log(`  • ${location}`);
       for (const agent of agents) {
         console.log(`  • ${agent.name}`);
         console.log(`    ${agent.description.slice(0, 60)}...`);
@@ -916,6 +920,7 @@ registerTableCommand(program);
 registerNeedsCommand(program);
 registerVisitCommand(program);
 registerPackCommand(program);
+registerAbsorbCommand(program);
 registerLanCommand(program);
 registerLoginCommand(program);
 registerGatewayCommand(program);

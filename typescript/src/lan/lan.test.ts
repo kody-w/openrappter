@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,8 @@ import { listPeers, registerLanCommand, remoteTask } from '../cli/lan.js';
 import { registerNeedsCommand } from '../cli/needs.js';
 import { registerVisitCommand } from '../cli/visit.js';
 import { registerPackCommand } from '../cli/pack.js';
+import { registerAbsorbCommand } from '../cli/absorb.js';
+import { AgentRegistry } from '../agents/AgentRegistry.js';
 import { packStatus } from './pack.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
@@ -23,6 +25,9 @@ import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, setCallsign, updatePeer } from './peers.js';
 import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
+import { exchange, fold, locations, receive, scanned, undo, wanted } from './absorb.js';
+import { fetchHolding, holdings } from './holdings.js';
+import { log } from './fold.js';
 
 const host = '127.0.0.1';
 const settings = { enabled: true, port: 0, name: 'A' };
@@ -80,6 +85,171 @@ describe('LAN peers', () => {
       return cards;
     }, { timeout: 10_000 });
   }
+
+  function put(home: string, path: string, text: string) {
+    mkdirSync(join(home, path, '..'), { recursive: true });
+    writeFileSync(join(home, path), text);
+  }
+
+  it('exposes only bounded public code, not state, links or stale bytes', async () => {
+    const home = b.local.home;
+    const secret = 'never-publish-this';
+    for (const path of ['config.json', 'credentials/github-token.json', 'memory.json', 'logs/x.js', '.env',
+      'skills/demo/.env', 'skills/demo/peers.json', 'skills/demo/config.json', 'skills/demo/credentials/key',
+      'skills/demo/memory.json', 'skills/demo/logs/x.txt', 'agents/token.js']) {
+      put(home, path, JSON.stringify({ token: secret }));
+    }
+    put(home, 'skills/demo/SKILL.md', 'description: weather');
+    for (let n = 0; n < 6; n++) put(home, `skills/huge/file${n}`, 'x'.repeat(1024 ** 2));
+    put(home, 'agents/big.js', 'a'.repeat(1024 ** 2 + 1));
+    put(home, 'agents/demo.py', 'print(1)');
+    symlinkSync(join(home, 'memory.json'), join(home, 'agents/link.py'));
+    symlinkSync(join(home, 'credentials'), join(home, 'skills/links'));
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const { items, digest } = holdings(home);
+    expect(items.filter(i => i.kind !== 'organ').map(i => i.name)).toEqual(['big.js', 'demo.py', 'demo', 'huge']);
+    expect(items[0].description).toBe('too large');
+    expect(items[3].description).toBe('too large');
+    expect(() => fetchHolding(home, items[3])).toThrow('unavailable');
+    const skill = fetchHolding(home, items[2]);
+    expect(skill).toEqual({ files: { 'SKILL.md': Buffer.from('description: weather').toString('base64') } });
+    const reply = await call(a.local, peer, 'peer.holdings', {}, peer.token_we_use);
+    const fetched = await call(a.local, peer, 'peer.fetch', items[2], peer.token_we_use);
+    expect(fetched.result).toEqual(skill);
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    const pack = await packStatus();
+    expect(pack.peers[0]).toMatchObject({ holds: { agent: 2, skill: 2 }, newToYou: 4, absorb: 'waiting for an answer' });
+    for (const text of [secret, peer.token_we_use, peer.token_for_them_to_use, 'PRIVATE KEY']) {
+      expect(JSON.stringify([pack, fetched.result, reply.result])).not.toContain(text);
+    }
+    await expect(call(a.local, peer, 'peer.holdings', {})).rejects.toThrow('403');
+    put(home, 'agents/demo.py', 'print(2)');
+    expect(holdings(home).digest).not.toBe(digest);
+    for (const name of ['demo.py', '../memory.json', 'link.py']) {
+      await expect(call(a.local, peer, 'peer.fetch', { ...items[1], name }, peer.token_we_use)).rejects.toThrow('403');
+    }
+  });
+
+  it.each([1, 2, 3])('scans on join, asks once and honors answer %i on check-in', async choice => {
+    const home = a.local.home;
+    put(b.local.home, 'agents/rain_agent.py', 'print(1)');
+    const joining = joinPack(a.local, target());
+    const request = (await joinCards()).find(c => c.title.includes('wants to join'))!;
+    await answer(request.id, 1, 'cli');
+    await joining;
+    const [peer] = peers(home);
+    const [card] = await listOpen(home);
+    expect(card.ctx).toContain('rain_agent.py');
+    expect(locations(home, 'Rain')).toEqual(['agent:rain_agent.py on B']);
+    await exchange(a.local, peer);
+    expect(await listOpen(home)).toEqual([card]);
+    expect(existsSync(join(home, 'agents'))).toBe(false);
+    await answer(card.id, choice, 'imessage', home);
+    await a.checkIn();
+    expect(scanned(home, peer)?.status).toBe(['absorbed', 'used in place', 'not now'][choice - 1]);
+    expect(existsSync(join(home, 'agents/rain_agent.py'))).toBe(choice === 1);
+    await a.checkIn();
+    expect(await listOpen(home)).toHaveLength(0);
+    put(b.local.home, 'agents/sun.py', 'print(2)');
+    await a.checkIn();
+    expect(await listOpen(home)).toHaveLength(1);
+  });
+
+  it('checks bytes before installing, hot loads, and restores exact lock and paths', async () => {
+    const home = a.local.home;
+    vi.stubEnv('OPENRAPPTER_HOME', home);
+    const registry = new AgentRegistry(home);
+    expect(await registry.getAgent('Rain')).toBeUndefined();
+    const lock = 'skills/openrappter-skills.lock';
+    const original = '{ "skills": [] }\n';
+    put(home, lock, original);
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    put(b.local.home, 'agents/rain_agent.js', `export function createAgent(Base) {
+      return class extends Base { constructor() { super('Rain', {}); } };
+    }`);
+    put(b.local.home, 'skills/demo/SKILL.md', '# Demo');
+    put(b.local.home, 'skills/demo/scripts/run.sh', 'echo test');
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    expect(await fold(a.local, peer)).toEqual([]);
+    expect(await listOpen(home)).toHaveLength(0);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    await exchange(a.local, peer);
+    wanted(home, peer);
+    await expect(receive(home, peer, { id: log(home)[0].id, payloads: [{ bytes: 'YQ==' }] })).rejects.toThrow('hash');
+    expect(existsSync(join(home, 'agents'))).toBe(false);
+    expect(scanned(home, peer)?.status).toBe('fold failed');
+    await exchange(a.local, peer, []);
+    const [j] = await fold(a.local, peer);
+    expect((await registry.getAgent('Rain'))?.name).toBe('Rain');
+    expect(j.files).toHaveLength(3);
+    expect(readFileSync(join(home, lock), 'utf8')).toContain('demo');
+    undo(home, j.id);
+    expect(await registry.getAgent('Rain')).toBeUndefined();
+    expect(readFileSync(join(home, lock), 'utf8')).toBe(original);
+    expect(existsSync(join(home, 'skills/demo'))).toBe(false);
+    expect(existsSync(join(home, 'agents'))).toBe(false);
+    await a.checkIn();
+    expect(existsSync(join(home, 'agents'))).toBe(false);
+  });
+
+  it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {
+    const home = a.local.home;
+    vi.stubEnv('OPENRAPPTER_HOME', home);
+    vi.spyOn(bonjour, 'find').mockImplementation(fake.find);
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
+    const cli = new Command();
+    registerAbsorbCommand(cli);
+    const run = (...args: string[]) => cli.parseAsync(['absorb', ...args], { from: 'user' });
+    await run('auto', 'off');
+    const only = Array.from({ length: 9 }, (_, n) => `agent:a${n}.py`);
+    for (const id of [...only, 'agent:leave.py']) put(b.local.home, `agents/${id.slice(6)}`, 'print(1)');
+    await pair(a.local, target(), await show());
+    await run('auto', 'ask');
+    await run('fold', 'B', '--only', ...only);
+    const [card] = await listOpen(home);
+    expect(card.ctx).not.toContain('leave.py');
+    expect(existsSync(join(home, 'agents'))).toBe(false);
+    await answer(card.id, 1, 'cli', home);
+    await run('fold', 'B', '--only', ...only);
+    expect(log(home)).toHaveLength(1);
+    expect(log(home)[0].files).toHaveLength(9);
+    expect(existsSync(join(home, 'agents/leave.py'))).toBe(false);
+    await run('where', 'leave');
+    expect(output).toHaveBeenCalledWith('agent:leave.py on B');
+    await run('restore');
+    expect(existsSync(join(home, 'agents'))).toBe(false);
+  });
+
+  it('keeps differing code beside only on an explicit fold', async () => {
+    const home = a.local.home;
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    put(home, 'agents/a.py', 'mine');
+    put(b.local.home, 'agents/a.py', 'theirs');
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    expect(scanned(home, peer)?.differs).toEqual(['agent:a.py']);
+    expect(log(home)).toHaveLength(0);
+    await exchange(a.local, peer, ['agent:a.py']);
+    await fold(a.local, peer);
+    expect(readFileSync(join(home, 'agents/a.py'), 'utf8')).toBe('mine');
+    expect(readFileSync(join(home, 'agents/a.py.from-B'), 'utf8')).toBe('theirs');
+  });
+
+  it('absorbs both ways when only B can call out', async () => {
+    for (const { local } of [a, b]) put(local.home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    await pair(a.local, target(), await show());
+    await b.stop();
+    put(a.local.home, 'agents/a.py', 'from a');
+    put(b.local.home, 'agents/b.py', 'from b');
+    b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    visible.delete(b.local.id);
+    await vi.waitFor(() => expect(existsSync(join(b.local.home, 'agents/a.py'))).toBe(true));
+    await b.checkIn();
+    expect(readFileSync(join(a.local.home, 'agents/b.py'), 'utf8')).toBe('from b');
+  });
 
   it.each([true, false])('joins by card with matching fingerprints (explicit host: %s)', async explicit => {
     vi.stubEnv('OPENRAPPTER_HOME', a.local.home);

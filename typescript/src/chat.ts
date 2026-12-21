@@ -53,7 +53,7 @@ async function inlineAuth(): Promise<string | null> {
   }
 }
 
-export async function chat(message: string, registry: AgentRegistry): Promise<string> {
+export async function chat(message: string, registry: AgentRegistry, context = ''): Promise<string> {
   // First try to match an agent using keyword patterns (fallback mode)
   const agents = await registry.getAllAgents();
   const result = await matchAndExecuteAgent(message, agents);
@@ -68,7 +68,7 @@ export async function chat(message: string, registry: AgentRegistry): Promise<st
       const token = await inlineAuth();
       if (token) {
         // Retry the chat with the new token
-        return chatWithProvider(message);
+        return chatWithProvider(message, context);
       }
       // Auth failed — fall back to agents-only response
       return JSON.stringify({
@@ -84,14 +84,14 @@ export async function chat(message: string, registry: AgentRegistry): Promise<st
     });
   }
 
-  return chatWithProvider(message);
+  return chatWithProvider(message, context);
 }
 
-async function chatWithProvider(message: string): Promise<string> {
+async function chatWithProvider(message: string, context: string): Promise<string> {
   try {
     const provider = await getChatProvider();
     const response = await provider.chat([
-      { role: 'system', content: `You are ${NAME}, a helpful local-first AI assistant.` },
+      { role: 'system', content: `You are ${NAME}, a helpful local-first AI assistant.${context}` },
       { role: 'user', content: message },
     ]);
     return response.content ?? `${EMOJI} ${NAME}: I processed your request but got no response.`;
@@ -105,7 +105,7 @@ async function chatWithProvider(message: string): Promise<string> {
       if (process.stdin.isTTY) {
         const token = await inlineAuth();
         if (token) {
-          return chatWithProvider(message);
+          return chatWithProvider(message, context);
         }
       }
       return JSON.stringify({

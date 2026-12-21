@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { request } from 'node:https';
 import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
+import { digest, holdings } from './holdings.js';
 import { notifyCommand } from '../needs/index.js';
 import { relaySetting } from './cards.js';
 import { directTimeout, lastPull, recentlySeen, type Claim } from './outbox.js';
@@ -33,7 +34,8 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       let body = '';
       res.setEncoding('utf8').on('data', chunk => {
         body += chunk;
-        if (body.length > (method.startsWith('peer.join') ? 2048 : 4_000_000)) res.destroy(new Error('Peer reply too large'));
+        const cap = method.startsWith('peer.join') ? 2048 : method === 'peer.fetch' ? 7_500_000 : 4_000_000;
+        if (body.length > cap) res.destroy(new Error('Peer reply too large'));
       });
       res.on('error', reject);
       res.on('end', () => {
@@ -58,10 +60,22 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
         }
         remoteId = id;
         if (bearer) req.setHeader('Authorization', `Bearer ${bearer}`);
+        if (['peer.holdings', 'peer.delivery', 'peer.fetch'].includes(method)) req.setHeader('X-Absorb', method);
         req.end(JSON.stringify({ method, params }));
       });
     });
   });
+}
+
+async function afterPair(local: LocalPeer, id: string) {
+  try {
+    const { exchange, fold } = await import('./absorb.js');
+    const peer = peers(local.home).find(p => p.id === id)!;
+    await exchange(local, peer, undefined, true);
+    await fold(local, peer);
+  } catch {
+    console.warn('Paired; holdings exchange pending next check-in.');
+  }
 }
 
 export async function joinPack(local: LocalPeer, target: Address) {
@@ -112,6 +126,7 @@ export async function joinPack(local: LocalPeer, target: Address) {
       const needs = typeof data.needs === 'object' && data.needs ? data.needs : {};
       save(path, JSON.stringify({ ...data, needs: { ...needs, relay: result.data.name, relayId: result.data.id } }, null, 2));
     }
+    await afterPair(local, result.data.id);
     return `Joined ${result.data.name} as ${local.name}${relayed ? `; approval cards go to the phone through ${result.data.name}` : ''}`;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ABORT_ERR') throw new Error('Join expired without an answer.');
@@ -133,16 +148,18 @@ export async function pair(local: LocalPeer, target: Address, code: string) {
     local.name = setCallsign(local.home);
     console.log(`Call sign ${callsign} was taken. Renumbered to ${local.name}.`);
   }
+  await afterPair(local, result.data.id);
   return result.data.name;
 }
 
 const helloReply = identity.pick({ name: true }).extend({
+  digest: digest.optional(), knownDigest: digest.optional(),
   version: z.string().max(40).regex(/^\d+\.\d+\.\d+[\w.+-]*$/).nullable().catch(null),
   os: z.string().max(20).regex(/^[a-z0-9]+$/).nullable().catch(null),
 });
 
-async function helloDetails(local: LocalPeer, peer: Peer) {
-  const reply = await call(local, peer, 'peer.hello', { name: local.name }, peer.token_we_use);
+export async function helloDetails(local: LocalPeer, peer: Peer, own = holdings(local.home).digest) {
+  const reply = await call(local, peer, 'peer.hello', { name: local.name, digest: own }, peer.token_we_use);
   const info = helloReply.parse(reply.result);
   return { ...info, name: learnName(local.home, peer, info.name) };
 }
@@ -153,7 +170,7 @@ export async function hello(local: LocalPeer, peer: Peer) {
 
 export async function peerStatus(local: LocalPeer, peer: Peer) {
   const info = await helloDetails(local, peer).catch(() => undefined);
-  if (info) return { ...info, status: 'inbound', lastSeen: Date.now() } as const;
+  if (info) return { name: info.name, version: info.version, os: info.os, status: 'inbound', lastSeen: Date.now() } as const;
   const lastSeen = lastPull(local.home, peer);
   return {
     name: peer.name, os: null, version: null, lastSeen,

@@ -52,6 +52,8 @@ Or try the quickstart demo: `git clone https://github.com/kody-w/openrappter.git
 See your [Pack dashboard](docs/pack.md) at `/pack` or run `openrappter pack` for paired machines, visits and approvals.
 The [hive operations field notes](docs/hive-operations.md) record what running a pack across real machines has taught so far. The [hive protocol](docs/hive-protocol.md) is the rules drawn from them.
 
+Use [Absorb](docs/absorb.md) to find agents on paired machines or bring verified agents and skills home with approval.
+
 On a trusted LAN, keep one existing member's gateway running with `openrappter lan on`.
 Run **one** of these on the new machine. For phone delivery, configure a
 [card notifier](docs/needs.md#telling-the-person-notify-hook) on the existing member.

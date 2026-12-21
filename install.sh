@@ -1376,16 +1376,6 @@ resolve_npm_conflicts() {
             ui_info "Backed up old git launcher to $backup"
         fi
     fi
-
-    # Remove dangling npm symlinks
-    if [[ "$INSTALL_METHOD" == "git" ]]; then
-        local npm_bin_dir
-        npm_bin_dir="$(npm config get prefix 2>/dev/null)/bin" || true
-        if [[ -n "$npm_bin_dir" && -L "$npm_bin_dir/openrappter" && ! -e "$npm_bin_dir/openrappter" ]]; then
-            rm -f "$npm_bin_dir/openrappter"
-            ui_info "Removed dangling npm symlink at $npm_bin_dir/openrappter"
-        fi
-    fi
 }
 
 # ── Gateway Daemon Restart ─────────────────────────────────
@@ -1534,6 +1524,29 @@ check_python_meets_min() {
     [[ -n "$(get_python_cmd)" ]]
 }
 
+ensure_venv() {
+    local python="$1" dir="$2" bootstrap
+    local commit=3897b07008457fda1295d51757966f9190d612b1
+    local sha=5e94c07a6edd97b0253953e677990add4f01a9ae5a56ee3ff00fbfa17156985f
+    if [[ -x "$dir/bin/pip" ]] && "$dir/bin/python" -m pip --version >/dev/null 2>&1; then
+        return 0
+    fi
+    if "$python" -c 'import ensurepip' 2>/dev/null && "$python" -m venv "$dir"; then
+        return 0
+    fi
+
+    # Debian can ship venv without ensurepip. Bootstrap only inside this venv.
+    "$python" -m venv --without-pip "$dir" || return 1
+    bootstrap="$(mktemp)" || return 1
+    TMPFILES+=("$bootstrap")
+    if ! download_file "https://raw.githubusercontent.com/pypa/get-pip/$commit/public/get-pip.py" "$bootstrap" ||
+       ! printf '%s  %s\n' "$sha" "$bootstrap" | verify_sha256sum_file -; then
+        ui_error "Could not verify get-pip.py; refusing to run it"
+        return 1
+    fi
+    "$dir/bin/python" "$bootstrap" --quiet
+}
+
 # Only a refused connection proves the port is free. A timeout or probe error is unsafe.
 brainstem_port_free() {
     node -e '
@@ -1589,6 +1602,7 @@ install_brainstem() {
         # if a listener appeared after our probe. Scope the guard to this bash only.
         if ! mkdir -p "$INSTALL_DIR/logs" "$HOME/.brainstem" || ! cat > "$tmp/guard" <<'EOF'
 unset BASH_ENV
+sudo() { command sudo -n "$@"; }
 kill() { echo "Port 7071 became busy; refusing to stop another process."; exit 1; }
 pidfile="$HOME/.brainstem/openrappter-installer.pid"
 (set -C; echo "$$" > "$pidfile") || exit 1
@@ -1607,6 +1621,14 @@ EOF
             ui_info "Brainstem skipped: another installation or listener appeared on 7071"
             return 0
         fi
+        # The pinned installer reuses ~/.brainstem/venv but cannot bootstrap pip.
+        local python_cmd
+        python_cmd="$(MIN_PYTHON_MINOR=11 get_python_cmd)"
+        if [[ -n "$python_cmd" ]] && ! run_quiet_step "Preparing Brainstem virtual environment" \
+            ensure_venv "$python_cmd" "$HOME/.brainstem/venv"; then
+            ui_warn "Could not prepare Brainstem's virtual environment. $fallback"
+            return 0
+        fi
         [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
         deadline=$((SECONDS + 10#$limit))
         ui_info "Starting your Brainstem. For the GitHub device code, see $log"
@@ -1614,7 +1636,6 @@ EOF
             log="$(mktemp "$INSTALL_DIR/logs/brainstem-join.XXXXXX")"
             cat >> "$tmp/guard" <<'EOF'
 export NONINTERACTIVE=1
-sudo() { command sudo -n "$@"; }
 open() { :; }
 xdg-open() { :; }
 EOF
@@ -1652,13 +1673,8 @@ EOF
 
 # ── PATH Management ────────────────────────────────────────
 get_bin_dir() {
-    if [[ "$OPT_JOIN" != true && -d "/usr/local/bin" && -w "/usr/local/bin" ]]; then
-        echo "/usr/local/bin"
-    else
-        local user_bin="$HOME/.local/bin"
-        mkdir -p "$user_bin"
-        echo "$user_bin"
-    fi
+    mkdir -p "$HOME/.local/bin"
+    echo "$HOME/.local/bin"
 }
 
 ensure_path() {
@@ -1760,6 +1776,8 @@ create_launcher() {
     local bin_dir="$1"
     local launcher="$bin_dir/$BIN_NAME"
 
+    # Never write through a previous npm shim into a global installation.
+    if [[ -L "$launcher" ]]; then rm "$launcher"; fi
     cat > "$launcher" << 'LAUNCHER'
 #!/usr/bin/env bash
 # openrappter launcher — routes to the installed runtime
@@ -2176,6 +2194,26 @@ keep_tools_after_backup() {
     done
 }
 
+only_installer_files() {
+    local path
+    for path in "$INSTALL_DIR"/* "$INSTALL_DIR"/.[!.]* "$INSTALL_DIR"/..?*; do
+        [[ ! -L "$path" ]] || return 1
+        [[ -e "$path" ]] || continue
+        case "${path##*/}" in
+            logs) [[ -d "$path" ]] || return 1 ;;
+            *.log) [[ -f "$path" ]] || return 1 ;;
+            node) [[ -x "$path/bin/node" && -x "$path/bin/npm" ]] || return 1 ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+init_in_place() {
+    git init -b main "$INSTALL_DIR" &&
+        git -C "$INSTALL_DIR" remote add origin "$REPO_URL" &&
+        git -C "$INSTALL_DIR" pull --depth 1 --ff-only --set-upstream origin main
+}
+
 install_via_git() {
     local is_upgrade=false
     if [[ -d "$INSTALL_DIR/.git" ]]; then
@@ -2199,6 +2237,9 @@ install_via_git() {
         else
             ui_warn "Repo has tracked local changes; skipping git pull"
         fi
+    elif [[ -d "$INSTALL_DIR" ]] && only_installer_files; then
+        run_quiet_step "Installing alongside logs and private Node.js" init_in_place
+        ui_success "Installed to $INSTALL_DIR"
     else
         local backup=""
         if [[ -d "$INSTALL_DIR" ]]; then
@@ -2265,44 +2306,9 @@ install_via_git() {
             mv "$venv_dir" "${venv_dir}.bak.$(date +%s)"
         fi
 
-        if [[ ! -x "$venv_python" ]]; then
-            if ! run_quiet_step "Creating Python virtual environment" "$python_cmd" -m venv "$venv_dir"; then
-                # Debian-family installations may split venv support into a
-                # separate package. Attempt that once, then retry creation.
-                ui_info "Python venv support unavailable, attempting to install it"
-                if [[ "$OS" == "linux" ]]; then
-                    if command -v apt-get &>/dev/null; then
-                        if is_root; then
-                            run_quiet_step "Installing python3-venv" apt-get install -y -qq python3-venv 2>/dev/null || true
-                        else
-                            run_quiet_step "Installing python3-venv" sudo -n apt-get install -y -qq python3-venv 2>/dev/null || true
-                        fi
-                    elif command -v dnf &>/dev/null; then
-                        if is_root; then
-                            run_quiet_step "Installing python3-pip" dnf install -y -q python3-pip 2>/dev/null || true
-                        else
-                            run_quiet_step "Installing python3-pip" sudo -n dnf install -y -q python3-pip 2>/dev/null || true
-                        fi
-                    elif command -v yum &>/dev/null; then
-                        if is_root; then
-                            run_quiet_step "Installing python3-pip" yum install -y -q python3-pip 2>/dev/null || true
-                        else
-                            run_quiet_step "Installing python3-pip" sudo -n yum install -y -q python3-pip 2>/dev/null || true
-                        fi
-                    elif command -v apk &>/dev/null; then
-                        if is_root; then
-                            run_quiet_step "Installing py3-pip" apk add --no-cache py3-pip 2>/dev/null || true
-                        else
-                            run_quiet_step "Installing py3-pip" sudo -n apk add --no-cache py3-pip 2>/dev/null || true
-                        fi
-                    fi
-                fi
-
-                if ! run_quiet_step "Creating Python virtual environment" "$python_cmd" -m venv "$venv_dir"; then
-                    ui_warn "Python virtual environment creation failed — TypeScript runtime still works"
-                    HAS_PYTHON=false
-                fi
-            fi
+        if ! run_quiet_step "Creating Python virtual environment" ensure_venv "$python_cmd" "$venv_dir"; then
+            ui_warn "Python virtual environment creation failed — TypeScript runtime still works"
+            HAS_PYTHON=false
         fi
 
         if [[ "$HAS_PYTHON" == "true" ]]; then
@@ -2369,6 +2375,11 @@ install_and_join() {
         fi
         INSTALL_DIR="$root"
     fi
+    # Pair first so even Brainstem's first device code has a trusted relay.
+    join_step lan on --remote
+    join_step gateway autostart on
+    join_step gateway start
+    join_step join ${JOIN_HOST:+"$JOIN_HOST"}
     echo "Install Brainstem"
     if [[ "$DRY_RUN" != 1 ]]; then
         install_brainstem >/dev/null
@@ -2378,10 +2389,6 @@ install_and_join() {
         fi
     fi
     join_step login --remote --if-needed
-    join_step lan on --remote
-    join_step gateway autostart on
-    join_step gateway start
-    join_step join ${JOIN_HOST:+"$JOIN_HOST"}
 }
 
 # ── Main ────────────────────────────────────────────────────

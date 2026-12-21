@@ -52,8 +52,8 @@ Or try the quickstart demo: `git clone https://github.com/kody-w/openrappter.git
 See your [Pack dashboard](docs/pack.md) at `/pack` or run `openrappter pack` for paired machines, visits and approvals.
 
 On a trusted LAN, keep one existing member's gateway running with `openrappter lan on`.
-Run **one** of these on the new machine. For phone delivery, both machines need a
-[card notifier](docs/needs.md#telling-the-person-notify-hook) or a watcher on their needs folder.
+Run **one** of these on the new machine. For phone delivery, configure a
+[card notifier](docs/needs.md#telling-the-person-notify-hook) on the existing member.
 
 **macOS**
 ```bash
@@ -72,7 +72,8 @@ curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join
 
 If discovery fails or finds several machines, append the member's host or IP
 (`192.168.1.20` on macOS/Linux, `-JoinHost 192.168.1.20` on Windows).
-Complete GitHub sign-in and compare **both** fingerprints before choosing Allow.
+Compare **both** fingerprints with the new machine's terminal or card before
+choosing Allow. Then complete GitHub sign-in from the phone.
 See [Joining](docs/lan.md#joining) for retries and the first-device trust boundary.
 
 ## Get Started — Let Your AI Agent Do It

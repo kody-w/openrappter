@@ -22,7 +22,7 @@ const attempt = z.object({ caller: identity.shape.id, notice: z.string().uuid(),
 export function unreachable(error: unknown) {
   const code = (error as NodeJS.ErrnoException | null)?.code;
   return code && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ABORT_ERR', 'EHOSTUNREACH', 'ENETUNREACH',
-    'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN'].includes(code);
+    'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE'].includes(code);
 }
 
 export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string, timeout = 5000) {
@@ -85,6 +85,16 @@ async function afterPair(local: LocalPeer, id: string) {
   }
 }
 
+/**
+ * How long the member keeps its join card, from its peer.joinInfo reply. The member decides; one that doesn't say runs
+ * an older build and keeps ten minutes, so the joiner must not promise more.
+ */
+export function joinWindow(info: unknown, member: string) {
+  const patient = z.object({ joinSeconds: z.number().positive() }).safeParse(info);
+  return patient.success ? `${Math.round(patient.data.joinSeconds / 3600)} hours`
+    : `10 minutes: ${member} runs an older OpenRappter; update it for a card that waits 24 hours`;
+}
+
 export async function joinPack(local: LocalPeer, target: Address, fallback: Address[] = []) {
   const { home, id, name, port } = local;
   const known = peers(home);
@@ -119,7 +129,7 @@ export async function joinPack(local: LocalPeer, target: Address, fallback: Addr
   const auto = !callsign || data.callsignAuto === true;
   const minimum = auto ? nextCallsign([...known, member.data]) : undefined;
   const title = `Joining ${member.data.name} (${fingerprint(info.id)}) from ${name} (${fingerprint(id)})`;
-  console.log(`${title}. Compare both fingerprints before allowing on the member (24 hours).`);
+  console.log(`${title}. Compare both fingerprints before allowing on the member (${joinWindow(info.result, member.data.name)}).`);
   // Keep the directional token across command retries, including a lost final response.
   const file = join(home, 'lan', `joining-${info.id}.json`);
   let current = load(file, attempt);

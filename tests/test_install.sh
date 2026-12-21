@@ -440,6 +440,51 @@ openrappter login --remote --if-needed --share-brainstem"
 assert_eq "$(parse_args --join --dry-run; main)" "$join_plan" "join by discovery runs remote steps in order"
 assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "${join_plan/openrappter join/openrappter join 192.168.1.20:19000}" "join passes the explicit host and port"
 
+# A dry run must show the plan a real run follows: with a Brainstem already here, it is skipped, not installed.
+out="$(
+  export HOME="$TEMP_BIN/dry-brainstem"
+  mkdir -p "$HOME/.brainstem"
+  INSTALL_DIR="$HOME/.openrappter"
+  parse_args --join --dry-run; main
+)"
+assert_contains "$out" "Skipping Brainstem setup; borrowing any existing sign-in read-only." "dry run skips Brainstem setup where one exists"
+assert_contains "$out" "openrappter login --remote --if-needed" "dry run borrows the existing sign-in"
+case "$out" in *"Install Brainstem"*) fail "dry run must not plan a Brainstem install where one exists" ;; *) pass "dry run plans no Brainstem install where one exists" ;; esac
+case "$out" in *"--share-brainstem"*) fail "dry run must not share a Brainstem it did not install" ;; *) pass "dry run does not share a Brainstem it did not install" ;; esac
+
+# Dependencies come from the lockfile untouched: `npm install` rewrites it, and a changed checkout is taken for a
+# working copy on the next run.
+deps="$TEMP_BIN/deps"
+mkdir -p "$deps/typescript"
+echo '{}' > "$deps/typescript/package.json"
+echo '{}' > "$deps/typescript/package-lock.json"
+deps_block="$(sed -n '/^    # TypeScript runtime$/,/ui_success "Dependencies installed"/p' "$INSTALL_SCRIPT")"
+(
+  INSTALL_DIR="$deps"
+  ui_info() { :; }; ui_success() { :; }; ui_error() { :; }
+  run_quiet_step() { shift; "$@"; }
+  retry() { shift 2; "$@"; }
+  git() { echo "git $*" >> "$deps/calls"; }
+  npm() { echo "npm $*" >> "$deps/calls"; }
+  # The block ends inside `if [[ -f package.json ]]`; close it.
+  install_deps() { eval "$deps_block"$'\n    fi'; }
+  install_deps
+  cat "$deps/calls" > "$deps/with-lock"
+  : > "$deps/calls"
+  npm() { echo "npm $*" >> "$deps/calls"; [[ "$1" != ci ]]; }
+  install_deps
+  cat "$deps/calls" > "$deps/ci-failed"
+  : > "$deps/calls"
+  rm "$deps/typescript/package-lock.json"
+  install_deps
+  cat "$deps/calls" > "$deps/no-lock"
+)
+assert_eq "$(cat "$deps/with-lock")" "npm ci --no-fund --no-audit" "a lockfile is installed with npm ci, which never rewrites it"
+assert_eq "$(cat "$deps/ci-failed")" "npm ci --no-fund --no-audit
+npm install --no-fund --no-audit
+git -C $deps checkout -- typescript/package-lock.json" "when npm ci fails, npm install runs and the committed lockfile is put back"
+assert_eq "$(cat "$deps/no-lock")" "npm install --no-fund --no-audit" "without a lockfile, npm install runs and nothing is restored"
+
 out="$(
   export HOME="$TEMP_BIN/join"
   INSTALL_DIR="$HOME/.openrappter"

@@ -551,6 +551,7 @@ assert_contains "$out" "would install it (dry run" "dry run: a missing Homebrew 
 assert_eq "$([ -s "$remote_calls" ] && echo called || echo none)" "none" "dry run: the Homebrew installer script is never run"
 out="$(install_node 2>&1 || true)"
 assert_contains "$out" "would install it (dry run" "dry run: a missing Node.js is reported, not installed"
+assert_contains "$out" "verified nodejs.org tarball" "dry run chooses the user-space download first"
 mkdir -p "$dr_tmp/brewbin"
 printf '#!/bin/bash\nif [ "$1" = shellenv ]; then echo "export PATH=%s:\\$PATH"; fi\n' "$dr_tmp/brewbin" > "$dr_tmp/brewbin/brew"
 chmod +x "$dr_tmp/brewbin/brew"
@@ -568,6 +569,60 @@ keep_tools_after_backup "$dr_tmp/backup" >/dev/null 2>&1
 assert_eq "$(cat "$INSTALL_DIR/tools/node-v22/bin/node" 2>/dev/null)" "node" "the downloaded Node.js is carried into the fresh clone, not left in the backup"
 INSTALL_DIR="$saved_install_dir"
 PATH="$saved_path"; OS="$saved_os"; DRY_RUN="$saved_dry"; rm -rf "$dr_tmp"
+
+echo "User-space Node.js"
+node_tmp="$TEMP_BIN/node-test"
+mkdir -p "$node_tmp/release/bin" "$node_tmp/commands" "$node_tmp/split"
+printf '#!/bin/sh\necho v22.14.0\n' > "$node_tmp/release/bin/node"
+printf '#!/bin/sh\nif [ "$1" = list ]; then echo "$HOME/.openrappter/node"; exit 1; fi\nnode --version\n' > "$node_tmp/release/bin/npm"
+chmod +x "$node_tmp/release/bin/"*
+tar -czf "$node_tmp/node.tar.gz" -C "$node_tmp" release
+digest="$(node -pe 'require("crypto").createHash("sha256").update(require("fs").readFileSync(0)).digest("hex")' < "$node_tmp/node.tar.gz")"
+for tool in awk bash cp grep gzip mkdir mktemp mv shasum sha256sum tar tr uname; do
+  if command -v "$tool" >/dev/null; then ln -s "$(command -v "$tool")" "$node_tmp/commands/$tool"; fi
+done
+ln -s "$node_tmp/release/bin/node" "$node_tmp/split/node"
+ln -s "$node_tmp/release/bin/npm" "$node_tmp/commands/npm"
+node_sandbox() {
+  export HOME="$node_tmp" TMPDIR="$node_tmp" PATH="$node_tmp/commands"
+  export OPENRAPPTER_HOME="$HOME/.openrappter"
+  INSTALL_DIR="$OPENRAPPTER_HOME"
+  OS=linux
+  DRY_RUN=0
+  is_root() { return 1; }
+  sudo() { echo called >> "$HOME/sudo"; return 1; }
+  download_file() {
+    case "$1" in
+      "https://nodejs.org/dist/v$NODE_TARBALL_VERSION/"*.tar.gz)
+        archive="${1##*/}"
+        cp "$HOME/node.tar.gz" "$2" ;;
+      "https://nodejs.org/dist/v$NODE_TARBALL_VERSION/SHASUMS256.txt")
+        printf '%s  %s\n' "$digest" "$archive" > "$2" ;;
+      *) return 1 ;;
+    esac
+  }
+}
+out="$(node_sandbox; export WSL_DISTRO_NAME=Ubuntu PATH="/mnt/c/Program Files/nodejs:$HOME/split:$PATH"
+  if verify_node_version; then echo mixed; fi
+  echo "$PATH")"
+assert_eq "$out" "$node_tmp/split:$node_tmp/commands" "WSL drops Windows npm/npx and rejects a split Node/npm pair"
+out="$(node_sandbox; PATH="$HOME/release/bin:$PATH"; check_node >/dev/null && command -v node)"
+assert_eq "$out" "$node_tmp/release/bin/node" "existing working Node and npm are reused"
+out="$(node_sandbox; digest="$(printf '%064d' 0)"; install_node_tarball 2>&1 || true)"
+assert_contains "$out" "refusing to extract" "a bad checksum blocks extraction"
+assert_eq "$([[ -d "$node_tmp/.openrappter/node" ]] && echo yes || echo no)" no "unverified archive was not unpacked"
+out="$(node_sandbox; if ! verify_node_version; then install_node; fi
+  ensure_build_tools
+  echo "$(command -v node) $(command -v npm) $(detect_existing_install)")"
+assert_contains "$out" "npm prebuilt" "missing compiler only warns for a non-root user"
+assert_contains "$out" "$node_tmp/.openrappter/node/bin/node $node_tmp/.openrappter/node/bin/npm none" "verified download leads PATH without looking like an npm install"
+assert_eq "$([[ -e "$node_tmp/sudo" ]] && echo yes || echo no)" no "neither Node nor build tools called sudo"
+mv "$node_tmp/.openrappter" "$node_tmp/backup"
+mkdir -p "$node_tmp/.openrappter/typescript/dist"
+touch "$node_tmp/.openrappter/typescript/dist/index.js"
+create_launcher "$node_tmp"
+out="$(node_sandbox; keep_tools_after_backup "$HOME/backup" >/dev/null; "$node_tmp/$BIN_NAME")"
+assert_eq "$out" v22.14.0 "launcher finds private Node after the git backup with a bare PATH"
 
 echo "Your Brainstem"
 export HOME="$TEMP_BIN/home" TMPDIR="$TEMP_BIN"

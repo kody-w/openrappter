@@ -755,7 +755,7 @@ maybe_sudo() {
         fi
         "$@"
     else
-        sudo "$@"
+        sudo -n "$@"
     fi
 }
 
@@ -766,15 +766,10 @@ require_sudo() {
     if is_root; then
         return 0
     fi
-    if command -v sudo &> /dev/null; then
-        if ! sudo -n true >/dev/null 2>&1; then
-            ui_info "Administrator privileges required; enter your password"
-            sudo -v
-        fi
+    if command -v sudo &> /dev/null && sudo -n true >/dev/null 2>&1; then
         return 0
     fi
-    ui_error "sudo is required for system installs on Linux"
-    echo "  Install sudo or re-run as root."
+    ui_error "No non-interactive sudo. Ask an administrator to install $1 on this machine, then rerun the installer."
     exit 1
 }
 
@@ -796,6 +791,7 @@ install_homebrew() {
             done
         fi
         if ! command -v brew &> /dev/null; then
+            [[ "${1:-}" == "discover" ]] && return 0
             if [[ "$DRY_RUN" == "1" ]]; then
                 ui_info "Homebrew not found: would install it (dry run, nothing changed)"
                 return 0
@@ -829,83 +825,87 @@ get_node_major() {
     fi
 }
 
-check_node() {
-    # Try to find node on PATH first
-    if command -v node &>/dev/null; then
-        local node_ver
-        node_ver=$(node -v | cut -d'v' -f2 | cut -d'.' -f1)
-        if [[ "$node_ver" -ge "$MIN_NODE" ]]; then
-            ui_success "Node.js v$(node -v | cut -d'v' -f2) found"
-            return 0
-        else
-            ui_info "Node.js $(node -v) found but need v${MIN_NODE}+"
-        fi
+filter_wsl_path() {
+    if [[ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+        is_wsl=true
+        local dir clean=""
+        local -a dirs
+        IFS=: read -ra dirs <<< "$PATH"
+        for dir in "${dirs[@]}"; do
+            [[ "$dir" == /mnt/* ]] && continue
+            clean="${clean:+$clean:}$dir"
+        done
+        export PATH="$clean"
     fi
+}
 
-    # Node not found or too old — try sourcing version managers
-    # (they may have installed node but not sourced into this shell)
+use_node_dir() {
+    local dir="$1" ver
+    [[ "${is_wsl:-false}" == true && "$dir" == /mnt/* ]] && return 1
+    [[ -x "$dir/node" && -x "$dir/npm" ]] || return 1
+    ver="$("$dir/node" --version 2>/dev/null)" || return 1
+    [[ "$ver" =~ ^v([0-9]+)\. ]] || return 1
+    [[ "${BASH_REMATCH[1]}" -ge "$MIN_NODE" ]] || return 1
+    # npm's env shebang must resolve to the same Node we just checked.
+    if [[ "${check_npm:-true}" == true ]]; then
+        PATH="$dir:$PATH" "$dir/npm" --version >/dev/null 2>&1 || return 1
+    fi
+    export PATH="$dir:$PATH"
+}
+
+verify_node_version() {
+    local dir
+    local -a dirs
+    filter_wsl_path
+    IFS=: read -ra dirs <<< "$PATH"
+    for dir in "${dirs[@]}"; do
+        [[ "$dir" == /* ]] && use_node_dir "$dir" && return 0
+    done
+    return 1
+}
+
+find_node() {
+    local dir
+    filter_wsl_path
+    use_node_dir "$INSTALL_DIR/node/bin" && return 0
+    verify_node_version && return 0
     source_nvm_if_present
     source_fnm_if_present
-
-    # Check common install locations not yet on PATH
-    local extra_paths=(
-        "$HOME/.local/bin"
-        "/usr/local/bin"
-        "/opt/homebrew/bin"
-        "$HOME/.volta/bin"
-    )
-    # mise shims
-    local mise_data="${MISE_DATA_DIR:-$HOME/.local/share/mise}"
-    if [[ -d "$mise_data/shims" ]]; then
-        extra_paths+=("$mise_data/shims")
-    fi
-    for p in "${extra_paths[@]}"; do
-        if [[ -x "$p/node" ]] && ! command -v node &>/dev/null; then
-            export PATH="$p:$PATH"
-        fi
+    verify_node_version && return 0
+    for dir in "$INSTALL_DIR"/tools/node-v*/bin "$HOME/.local/bin" /usr/local/bin /opt/homebrew/bin \
+        /opt/homebrew/opt/node@"$MIN_NODE"/bin /usr/local/opt/node@"$MIN_NODE"/bin \
+        "$HOME/.volta/bin" "${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"; do
+        use_node_dir "$dir" && return 0
     done
+    return 1
+}
 
-    refresh_shell_command_cache
-
-    if command -v node &>/dev/null; then
-        local node_ver
-        node_ver=$(node -v | cut -d'v' -f2 | cut -d'.' -f1)
-        if [[ "$node_ver" -ge "$MIN_NODE" ]]; then
-            ui_success "Node.js v$(node -v | cut -d'v' -f2) found (via PATH discovery)"
-            return 0
-        else
-            ui_info "Node.js $(node -v) found but need v${MIN_NODE}+ — upgrading"
-            return 1
-        fi
+check_node() {
+    if find_node; then
+        ui_success "Node.js $(node --version) and npm found in ${PATH%%:*}"
+        return 0
     fi
-
-    ui_info "Node.js not found, installing it now"
+    ui_info "No matching Node.js ${MIN_NODE}+ and npm found"
     return 1
 }
 
 install_node() {
-    # ── Strategy: try multiple approaches in order of preference ──
-    # 1. Existing version managers (nvm, fnm, volta, mise, asdf)
-    # 2. Platform package manager (Homebrew / NodeSource)
-    # 3. Fresh nvm install
-    # 4. Direct Node.js tarball download (last resort, no root needed)
-
     if [[ "$DRY_RUN" == "1" ]]; then
-        ui_info "Node.js ${MIN_NODE}+ not found: would install it (dry run, nothing changed)"
+        ui_info "Node.js ${MIN_NODE}+ not found: would install it (dry run, nothing changed) from a verified nodejs.org tarball into $INSTALL_DIR/node"
         return 0
     fi
 
-    # Source any existing version manager environments first
-    source_nvm_if_present
-    source_fnm_if_present
+    if install_node_tarball; then
+        return 0
+    fi
 
-    # 1. Try existing version managers
+    ui_warn "Direct Node.js download unavailable; trying version managers"
     if try_version_managers; then
         return 0
     fi
 
-    # 2. Try platform package manager
     if [[ "$OS" == "macos" ]]; then
+        install_homebrew
         if command -v brew &>/dev/null; then
             ui_info "Installing Node.js via Homebrew"
             if run_quiet_step "Installing node@${MIN_NODE}" brew install "node@${MIN_NODE}"; then
@@ -922,7 +922,7 @@ install_node() {
         local nodesource_ok=false
         if command -v apt-get &>/dev/null; then
             ui_info "Installing Node.js via NodeSource (apt)"
-            require_sudo
+            require_sudo "Node.js ${MIN_NODE}+ and npm together"
             local tmp
             tmp="$(mktempfile)"
             if download_file "https://deb.nodesource.com/setup_${MIN_NODE}.x" "$tmp" 2>/dev/null; then
@@ -930,13 +930,13 @@ install_node() {
                     run_quiet_step "Configuring NodeSource repository" bash "$tmp" && \
                     run_quiet_step "Installing Node.js" apt-get install -y -qq nodejs && nodesource_ok=true
                 else
-                    run_quiet_step "Configuring NodeSource repository" sudo -E bash "$tmp" && \
-                    run_quiet_step "Installing Node.js" sudo apt-get install -y -qq nodejs && nodesource_ok=true
+                    run_quiet_step "Configuring NodeSource repository" sudo -n -E bash "$tmp" && \
+                    run_quiet_step "Installing Node.js" sudo -n apt-get install -y -qq nodejs && nodesource_ok=true
                 fi
             fi
         elif command -v dnf &>/dev/null; then
             ui_info "Installing Node.js via NodeSource (dnf)"
-            require_sudo
+            require_sudo "Node.js ${MIN_NODE}+ and npm together"
             local tmp
             tmp="$(mktempfile)"
             if download_file "https://rpm.nodesource.com/setup_${MIN_NODE}.x" "$tmp" 2>/dev/null; then
@@ -944,13 +944,13 @@ install_node() {
                     run_quiet_step "Configuring NodeSource repository" bash "$tmp" && \
                     run_quiet_step "Installing Node.js" dnf install -y -q nodejs && nodesource_ok=true
                 else
-                    run_quiet_step "Configuring NodeSource repository" sudo bash "$tmp" && \
-                    run_quiet_step "Installing Node.js" sudo dnf install -y -q nodejs && nodesource_ok=true
+                    run_quiet_step "Configuring NodeSource repository" sudo -n bash "$tmp" && \
+                    run_quiet_step "Installing Node.js" sudo -n dnf install -y -q nodejs && nodesource_ok=true
                 fi
             fi
         elif command -v yum &>/dev/null; then
             ui_info "Installing Node.js via NodeSource (yum)"
-            require_sudo
+            require_sudo "Node.js ${MIN_NODE}+ and npm together"
             local tmp
             tmp="$(mktempfile)"
             if download_file "https://rpm.nodesource.com/setup_${MIN_NODE}.x" "$tmp" 2>/dev/null; then
@@ -958,8 +958,8 @@ install_node() {
                     run_quiet_step "Configuring NodeSource repository" bash "$tmp" && \
                     run_quiet_step "Installing Node.js" yum install -y -q nodejs && nodesource_ok=true
                 else
-                    run_quiet_step "Configuring NodeSource repository" sudo bash "$tmp" && \
-                    run_quiet_step "Installing Node.js" sudo yum install -y -q nodejs && nodesource_ok=true
+                    run_quiet_step "Configuring NodeSource repository" sudo -n bash "$tmp" && \
+                    run_quiet_step "Installing Node.js" sudo -n yum install -y -q nodejs && nodesource_ok=true
                 fi
             fi
         fi
@@ -974,19 +974,13 @@ install_node() {
         ui_info "NodeSource install didn't succeed — trying next method"
     fi
 
-    # 3. Try fresh nvm install
+    # Try fresh nvm install
     ui_info "Trying Node.js installation via nvm (fresh install)"
     if install_node_nvm 2>/dev/null; then
         refresh_shell_command_cache
         if verify_node_version; then
             return 0
         fi
-    fi
-    ui_info "nvm install didn't succeed — trying direct download"
-
-    # 4. Last resort: direct tarball download (no root needed)
-    if install_node_tarball; then
-        return 0
     fi
 
     # All methods failed — give a helpful error
@@ -1017,20 +1011,6 @@ install_node_nvm() {
     nvm install "$MIN_NODE" --default
     nvm use "$MIN_NODE"
     ui_success "Node.js $(node --version) installed via nvm"
-}
-
-# ── Node.js verification ────────────────────────────────────
-verify_node_version() {
-    refresh_shell_command_cache
-    if ! command -v node &>/dev/null; then
-        return 1
-    fi
-    local ver
-    ver="$(node --version 2>/dev/null | sed 's/^v//' | cut -d. -f1)"
-    if [[ "$ver" -ge "$MIN_NODE" ]] 2>/dev/null; then
-        return 0
-    fi
-    return 1
 }
 
 # ── Version Manager Detection ───────────────────────────────
@@ -1121,28 +1101,26 @@ try_version_managers() {
     return 1
 }
 
-# ── Direct Node.js tarball download (last-resort fallback) ──
+# ── Direct Node.js tarball download ─────────────────────────
 NODE_TARBALL_VERSION="${OPENRAPPTER_NODE_VERSION:-22.14.0}"
 
 install_node_tarball() {
     local node_ver="$NODE_TARBALL_VERSION"
     local os_name arch_name
     os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
-    arch_name="$(uname -m)"
-
-    case "$arch_name" in
-        x86_64|amd64) arch_name="x64" ;;
-        aarch64)      arch_name="arm64" ;;
-    esac
+    arch_name="$(detect_arch)"
 
     local tarball="node-v${node_ver}-${os_name}-${arch_name}.tar.xz"
     local url="https://nodejs.org/dist/v${node_ver}/${tarball}"
-    local node_dir="$INSTALL_DIR/tools/node-v${node_ver}"
+    local node_dir="$INSTALL_DIR/node"
 
-    ui_info "Downloading Node.js v${node_ver} tarball directly (fallback)..."
+    ui_info "Downloading Node.js v${node_ver} from nodejs.org into $node_dir"
 
-    local tmp_tar
-    tmp_tar="$(mktempfile)"
+    local tmp_tar shasums_tmp
+    tmp_tar="$(mktemp)" || return 1
+    TMPFILES+=("$tmp_tar")
+    shasums_tmp="$(mktemp)" || return 1
+    TMPFILES+=("$shasums_tmp")
 
     # Try .tar.xz first, fall back to .tar.gz
     local use_xz=true
@@ -1164,30 +1142,17 @@ install_node_tarball() {
     fi
 
     # Verify SHA-256
-    local shasums_tmp
-    shasums_tmp="$(mktempfile)"
-    if download_file "https://nodejs.org/dist/v${node_ver}/SHASUMS256.txt" "$shasums_tmp" 2>/dev/null; then
-        local expected_sha actual_sha=""
-        expected_sha="$(grep "$tarball" "$shasums_tmp" | awk '{print $1}' | head -1)"
-        if [[ -n "$expected_sha" ]]; then
-            if command -v sha256sum &>/dev/null; then
-                actual_sha="$(sha256sum "$tmp_tar" | awk '{print $1}')"
-            elif command -v shasum &>/dev/null; then
-                actual_sha="$(shasum -a 256 "$tmp_tar" | awk '{print $1}')"
-            fi
-            if [[ -n "$actual_sha" && "$actual_sha" != "$expected_sha" ]]; then
-                ui_error "Node.js checksum mismatch (expected $expected_sha, got $actual_sha)"
-                return 1
-            fi
-            if [[ -n "$actual_sha" ]]; then
-                ui_success "Node.js checksum verified"
-            fi
-        fi
-    else
-        ui_warn "Could not download checksums — skipping verification"
+    local expected_sha
+    if ! download_file "https://nodejs.org/dist/v${node_ver}/SHASUMS256.txt" "$shasums_tmp" ||
+       ! expected_sha="$(awk -v name="$tarball" '$2 == name {print $1}' "$shasums_tmp")" ||
+       [[ ! "$expected_sha" =~ ^[[:xdigit:]]{64}$ ]] ||
+       ! printf '%s  %s\n' "$expected_sha" "$tmp_tar" | verify_sha256sum_file -; then
+        ui_error "Could not verify SHA-256 for $tarball; refusing to extract it"
+        return 1
     fi
+    ui_success "Node.js checksum verified"
 
-    mkdir -p "$node_dir"
+    mkdir -p "$node_dir" || return 1
     if [[ "$use_xz" == "true" ]]; then
         if ! tar -xJf "$tmp_tar" -C "$node_dir" --strip-components=1 2>/dev/null; then
             ui_error "Failed to extract Node.js tarball (.tar.xz)"
@@ -1200,15 +1165,12 @@ install_node_tarball() {
         fi
     fi
 
-    export PATH="$node_dir/bin:$PATH"
-    refresh_shell_command_cache
-
-    if verify_node_version; then
+    if use_node_dir "$node_dir/bin"; then
         ui_success "Node.js $(node --version) installed via direct download to $node_dir"
         return 0
     fi
 
-    ui_error "Node.js tarball extracted but node binary not working"
+    ui_error "Node.js tarball extracted but Node.js ${MIN_NODE}+ and npm are not usable"
     return 1
 }
 
@@ -1235,10 +1197,8 @@ fix_npm_prefix_if_needed() {
 
 # ── Installation Method Detection ───────────────────────────
 detect_existing_install() {
-    # Check for npm global install
-    local npm_bin=""
-    npm_bin="$(npm list -g --depth=0 openrappter 2>/dev/null || true)"
-    if [[ "$npm_bin" == *"openrappter"* ]]; then
+    # The npm prefix itself may contain ".openrappter" even on a fresh install.
+    if npm list -g --depth=0 openrappter >/dev/null 2>&1; then
         echo "npm"
         return 0
     fi
@@ -1302,8 +1262,12 @@ ensure_build_tools() {
         return 0
     fi
 
-    # Check if gcc and make are available
-    if command -v gcc &>/dev/null && command -v make &>/dev/null; then
+    if command -v g++ &>/dev/null && command -v make &>/dev/null; then
+        return 0
+    fi
+
+    if ! is_root; then
+        ui_warn "Using npm prebuilt binaries. If a native module must compile, ask an administrator to install make and a C++ compiler (build-essential on Ubuntu), then retry."
         return 0
     fi
 
@@ -1313,36 +1277,14 @@ ensure_build_tools() {
     fi
 
     ui_info "Installing build tools for native modules"
-    require_sudo
-
     if command -v apt-get &>/dev/null; then
-        if is_root; then
-            run_quiet_step "Installing build-essential" apt-get install -y -qq build-essential
-        else
-            run_quiet_step "Installing build-essential" sudo apt-get install -y -qq build-essential
-        fi
+        run_quiet_step "Installing build-essential" apt-get install -y -qq build-essential
     elif command -v dnf &>/dev/null; then
-        if is_root; then
-            # shellcheck disable=SC2046
-            run_quiet_step "Installing Development Tools" dnf groupinstall -y -q "Development Tools"
-        else
-            # shellcheck disable=SC2046
-            run_quiet_step "Installing Development Tools" sudo dnf groupinstall -y -q "Development Tools"
-        fi
+        run_quiet_step "Installing Development Tools" dnf groupinstall -y -q "Development Tools"
     elif command -v yum &>/dev/null; then
-        if is_root; then
-            # shellcheck disable=SC2046
-            run_quiet_step "Installing Development Tools" yum groupinstall -y -q "Development Tools"
-        else
-            # shellcheck disable=SC2046
-            run_quiet_step "Installing Development Tools" sudo yum groupinstall -y -q "Development Tools"
-        fi
+        run_quiet_step "Installing Development Tools" yum groupinstall -y -q "Development Tools"
     elif command -v apk &>/dev/null; then
-        if is_root; then
-            run_quiet_step "Installing build-base" apk add --no-cache build-base
-        else
-            run_quiet_step "Installing build-base" sudo apk add --no-cache build-base
-        fi
+        run_quiet_step "Installing build-base" apk add --no-cache build-base
     else
         ui_warn "Could not detect package manager for build tools — native modules may fail"
         return 0
@@ -1389,6 +1331,10 @@ install_via_npm() {
 
     refresh_shell_command_cache
 
+    # The private npm bin is already on this process's PATH, not the next shell's.
+    if [[ "${PATH%%:*}" == "$INSTALL_DIR/node/bin" ]]; then
+        ensure_path "$INSTALL_DIR/node/bin"
+    fi
     # Verify binary is on PATH
     if command -v openrappter &>/dev/null; then
         ui_success "openrappter binary found on PATH"
@@ -1510,26 +1456,26 @@ install_git() {
     if [[ "$OS" == "macos" ]]; then
         run_quiet_step "Installing Git" brew install git
     elif [[ "$OS" == "linux" ]]; then
-        require_sudo
+        require_sudo "Git (git)"
         if command -v apt-get &> /dev/null; then
             if is_root; then
                 run_quiet_step "Updating package index" apt-get update -qq
                 run_quiet_step "Installing Git" apt-get install -y -qq git
             else
-                run_quiet_step "Updating package index" sudo apt-get update -qq
-                run_quiet_step "Installing Git" sudo apt-get install -y -qq git
+                run_quiet_step "Updating package index" sudo -n apt-get update -qq
+                run_quiet_step "Installing Git" sudo -n apt-get install -y -qq git
             fi
         elif command -v dnf &> /dev/null; then
             if is_root; then
                 run_quiet_step "Installing Git" dnf install -y -q git
             else
-                run_quiet_step "Installing Git" sudo dnf install -y -q git
+                run_quiet_step "Installing Git" sudo -n dnf install -y -q git
             fi
         elif command -v yum &> /dev/null; then
             if is_root; then
                 run_quiet_step "Installing Git" yum install -y -q git
             else
-                run_quiet_step "Installing Git" sudo yum install -y -q git
+                run_quiet_step "Installing Git" sudo -n yum install -y -q git
             fi
         else
             ui_error "Could not detect package manager for Git"
@@ -1696,7 +1642,7 @@ get_bin_dir() {
 
 ensure_path() {
     local bin_dir="$1"
-    if [[ ":$PATH:" != *":$bin_dir:"* ]]; then
+    if ! path_has_dir "$ORIGINAL_PATH" "$bin_dir"; then
         local shell_rc=""
         case "$(basename "${SHELL:-/bin/bash}")" in
             zsh)  shell_rc="$HOME/.zshrc" ;;
@@ -1727,7 +1673,13 @@ ensure_path() {
             fi
         fi
 
-        export PATH="$bin_dir:$PATH"
+    fi
+    if ! path_has_dir "$PATH" "$bin_dir"; then
+        if [[ "${PATH%%:*}" == "$INSTALL_DIR/node/bin" ]]; then
+            export PATH="$INSTALL_DIR/node/bin:$bin_dir:${PATH#*:}"
+        else
+            export PATH="$bin_dir:$PATH"
+        fi
     fi
 }
 
@@ -1794,34 +1746,13 @@ set -euo pipefail
 
 OPENRAPPTER_HOME="${OPENRAPPTER_HOME:-$HOME/.openrappter}"
 
-# ── Ensure Node.js is discoverable ──
-# 1. Bundled Node.js (direct tarball install)
-if [[ -d "$OPENRAPPTER_HOME/tools" ]]; then
-    for node_dir in "$OPENRAPPTER_HOME"/tools/node-v*/bin; do
-        if [[ -x "$node_dir/node" ]]; then
-            export PATH="$node_dir:$PATH"
-            break
-        fi
-    done
-fi
-
-# 2. Source nvm if needed
-if [[ -s "$HOME/.nvm/nvm.sh" ]]; then
-    export NVM_DIR="$HOME/.nvm"
-    . "$NVM_DIR/nvm.sh" 2>/dev/null || true
-fi
-
-# 3. Source fnm if available
-if command -v fnm &>/dev/null; then
-    eval "$(fnm env 2>/dev/null)" || true
-fi
-
-# 4. Check common paths
-for _p in "$HOME/.volta/bin" "$HOME/.local/bin" "/opt/homebrew/bin"; do
-    if [[ -x "$_p/node" ]] && ! command -v node &>/dev/null; then
-        export PATH="$_p:$PATH"
-    fi
-done
+LAUNCHER
+    # Share discovery with the installer without starting npm on every launch.
+    {
+        printf 'MIN_NODE=%s\n' "$MIN_NODE"
+        declare -f filter_wsl_path use_node_dir verify_node_version find_node \
+            source_nvm_if_present source_fnm_if_present
+        cat << 'LAUNCHER'
 
 # TypeScript runtime (primary)
 TS_DIR="$OPENRAPPTER_HOME/typescript"
@@ -1833,8 +1764,10 @@ if [[ -f "$TS_DIR/dist/index.js" ]]; then
         . "$OPENRAPPTER_HOME/.env" 2>/dev/null || true
         set +a
     fi
-    if ! command -v node &>/dev/null; then
-        echo "Error: Node.js not found. Install Node.js 20+ and try again."
+    INSTALL_DIR="$OPENRAPPTER_HOME"
+    check_npm=false
+    if ! find_node; then
+        echo "Error: Install Node.js ${MIN_NODE}+ and npm together and try again."
         echo "  https://nodejs.org/en/download"
         exit 1
     fi
@@ -1858,7 +1791,7 @@ echo "Error: openrappter is not properly installed."
 echo "Run: curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash"
 exit 1
 LAUNCHER
-
+    } >> "$launcher"
     chmod +x "$launcher"
 }
 
@@ -1926,7 +1859,7 @@ install_gh_cli() {
             return 1
         fi
     elif [[ "$OS" == "linux" ]]; then
-        require_sudo
+        require_sudo "GitHub CLI (gh)"
         if command -v apt-get &>/dev/null; then
             # Official GitHub APT repo
             local keyring="/usr/share/keyrings/githubcli-archive-keyring.gpg"
@@ -1937,7 +1870,7 @@ install_gh_cli() {
                 if is_root; then
                     install -m 0644 "$tmp_key" "$keyring" 2>/dev/null || cp "$tmp_key" "$keyring"
                 else
-                    sudo install -m 0644 "$tmp_key" "$keyring" 2>/dev/null || sudo cp "$tmp_key" "$keyring"
+                    sudo -n install -m 0644 "$tmp_key" "$keyring" 2>/dev/null || sudo -n cp "$tmp_key" "$keyring"
                 fi
             fi
             local list_file="/etc/apt/sources.list.d/github-cli.list"
@@ -1949,21 +1882,21 @@ install_gh_cli() {
                 run_quiet_step "Updating package index" apt-get update -qq
                 run_quiet_step "Installing gh" apt-get install -y -qq gh
             else
-                echo "$entry" | sudo tee "$list_file" >/dev/null
-                run_quiet_step "Updating package index" sudo apt-get update -qq
-                run_quiet_step "Installing gh" sudo apt-get install -y -qq gh
+                echo "$entry" | sudo -n tee "$list_file" >/dev/null
+                run_quiet_step "Updating package index" sudo -n apt-get update -qq
+                run_quiet_step "Installing gh" sudo -n apt-get install -y -qq gh
             fi
         elif command -v dnf &>/dev/null; then
             if is_root; then
                 run_quiet_step "Installing gh" dnf install -y -q 'dnf-command(config-manager)' && dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && dnf install -y -q gh
             else
-                run_quiet_step "Installing gh" sudo dnf install -y -q 'dnf-command(config-manager)' && sudo dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && sudo dnf install -y -q gh
+                run_quiet_step "Installing gh" sudo -n dnf install -y -q 'dnf-command(config-manager)' && sudo -n dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && sudo -n dnf install -y -q gh
             fi
         elif command -v yum &>/dev/null; then
             if is_root; then
                 run_quiet_step "Installing gh" yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && yum install -y -q gh
             else
-                run_quiet_step "Installing gh" sudo yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && sudo yum install -y -q gh
+                run_quiet_step "Installing gh" sudo -n yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && sudo -n yum install -y -q gh
             fi
         else
             ui_warn "Could not auto-install gh — install manually: https://cli.github.com"
@@ -2203,19 +2136,20 @@ setup_copilot_sdk() {
 }
 
 # ── Install via Git (extracted from original main) ─────────
-# The Node.js this installer downloads lives in $INSTALL_DIR/tools. On a Mac with no Node.js, that folder is the only
-# thing in $INSTALL_DIR when the git install backs the folder up, so carry it into the fresh clone: without it, npm
-# install runs with a Node.js that is no longer there (found rehearsing a fresh-Mac install, 2026-12-20).
+# Carry the downloaded runtime (including older tools/node-v* installs) into the fresh clone.
 keep_tools_after_backup() {
     local backup="$1"
     if [[ -n "$backup" && -f "$backup/logs/brainstem-installer.log" ]]; then
         mkdir -p "$INSTALL_DIR/logs"
         mv "$backup/logs/brainstem-installer.log" "$INSTALL_DIR/logs/"
     fi
-    if [[ -n "$backup" && -d "$backup/tools" && ! -e "$INSTALL_DIR/tools" ]]; then
-        mv "$backup/tools" "$INSTALL_DIR/tools"
-        ui_info "Kept the Node.js installed for OpenRappter ($INSTALL_DIR/tools)"
-    fi
+    local dir
+    for dir in node tools; do
+        if [[ -n "$backup" && -d "$backup/$dir" && ! -e "$INSTALL_DIR/$dir" ]]; then
+            mv "$backup/$dir" "$INSTALL_DIR/$dir"
+            ui_info "Kept the Node.js installed for OpenRappter ($INSTALL_DIR/$dir)"
+        fi
+    done
 }
 
 install_via_git() {
@@ -2316,25 +2250,25 @@ install_via_git() {
                         if is_root; then
                             run_quiet_step "Installing python3-venv" apt-get install -y -qq python3-venv 2>/dev/null || true
                         else
-                            run_quiet_step "Installing python3-venv" sudo apt-get install -y -qq python3-venv 2>/dev/null || true
+                            run_quiet_step "Installing python3-venv" sudo -n apt-get install -y -qq python3-venv 2>/dev/null || true
                         fi
                     elif command -v dnf &>/dev/null; then
                         if is_root; then
                             run_quiet_step "Installing python3-pip" dnf install -y -q python3-pip 2>/dev/null || true
                         else
-                            run_quiet_step "Installing python3-pip" sudo dnf install -y -q python3-pip 2>/dev/null || true
+                            run_quiet_step "Installing python3-pip" sudo -n dnf install -y -q python3-pip 2>/dev/null || true
                         fi
                     elif command -v yum &>/dev/null; then
                         if is_root; then
                             run_quiet_step "Installing python3-pip" yum install -y -q python3-pip 2>/dev/null || true
                         else
-                            run_quiet_step "Installing python3-pip" sudo yum install -y -q python3-pip 2>/dev/null || true
+                            run_quiet_step "Installing python3-pip" sudo -n yum install -y -q python3-pip 2>/dev/null || true
                         fi
                     elif command -v apk &>/dev/null; then
                         if is_root; then
                             run_quiet_step "Installing py3-pip" apk add --no-cache py3-pip 2>/dev/null || true
                         else
-                            run_quiet_step "Installing py3-pip" sudo apk add --no-cache py3-pip 2>/dev/null || true
+                            run_quiet_step "Installing py3-pip" sudo -n apk add --no-cache py3-pip 2>/dev/null || true
                         fi
                     fi
                 fi
@@ -2387,7 +2321,7 @@ main() {
     # ── Stage 1: Preparing environment ──
     ui_stage "Preparing environment"
 
-    install_homebrew
+    install_homebrew discover
 
     if ! check_node; then
         install_node

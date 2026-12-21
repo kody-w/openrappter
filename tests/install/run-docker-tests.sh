@@ -44,10 +44,10 @@ for test_name in "${TESTS[@]}"; do
 
     if docker build --no-cache -t "openrappter-test-${test_name}" "$test_dir"; then
         echo "✓ PASS: $test_name"
-        ((PASS++))
+        ((++PASS))
     else
         echo "✗ FAIL: $test_name"
-        ((FAIL++))
+        ((++FAIL))
     fi
 
     # Clean up copied files

@@ -4,12 +4,10 @@ FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && \
-    apt-get install -y curl sudo && \
+    apt-get install -y curl ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
-# Create non-root user with sudo access
-RUN useradd -m -s /bin/bash testuser && \
-    echo "testuser ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+RUN useradd -m -s /bin/bash testuser
 
 # Copy the installer
 COPY install.sh /tmp/install.sh
@@ -28,6 +26,10 @@ RUN bash -c '\
   detect_os_or_die && \
   echo "OS=$OS" && \
   test "$OS" = "linux" && echo "OS=linux OK" && \
+  ! command -v sudo && ! check_node && install_node && \
+  test "$(command -v node)" = "$HOME/.openrappter/node/bin/node" && \
+  test "$(command -v npm)" = "$HOME/.openrappter/node/bin/npm" && \
+  ensure_build_tools && \
   echo "=== Arch detection ===" && \
   arch="$(detect_arch)" && echo "arch=$arch" && \
   test -n "$arch" && echo "arch non-empty OK" && \

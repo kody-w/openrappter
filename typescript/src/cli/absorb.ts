@@ -5,12 +5,15 @@ import { unreachable } from '../lan/client.js';
 import { address, bonjour } from '../lan/discovery.js';
 import { log } from '../lan/fold.js';
 import { holdings, key, route, useVersion } from '../lan/holdings.js';
-import { addRepo } from '../lan/repos.js';
+import { addRepo, discoverRepos } from '../lan/repos.js';
 import { config, homeDir, localPeer, peers, save } from '../lan/peers.js';
 import { paired } from './lan.js';
 import { line } from './visit.js';
 
 async function check(name?: string, only?: string[]) {
+  if (only?.some(id => id.startsWith('memory-store:')) && (!name || only.length !== 1)) {
+    throw new Error('Choose one peer and one memory store');
+  }
   const home = homeDir();
   const { lan } = config(home);
   if (!lan.enabled) throw new Error('Run openrappter lan on first.');
@@ -30,7 +33,9 @@ async function check(name?: string, only?: string[]) {
             line(`${peer.name}'s ${i.description} the pack lacks (metadata only)`);
             continue;
           }
-          line(`${id} ${route(i, peer)}${i.description === 'too large' ? ' (too large)' : ''}`);
+          const note = i.entries !== undefined ? ` (${i.size} bytes, ${i.entries} entries)` :
+            i.kind === 'brainstem-agent' ? ' (callable there)' : '';
+          line(`${id} ${route(i, peer)}${note}${i.large || i.description === 'too large' ? ' (large)' : ''}`);
         }
       }
       s.details.forEach(line);
@@ -46,7 +51,14 @@ async function check(name?: string, only?: string[]) {
 
 export function registerAbsorbCommand(program: Command) {
   const cmd = program.command('absorb').description('Discover and take in paired holdings');
-  cmd.command('repos').command('add <path>').action((path: string) => {
+  const repos = cmd.command('repos');
+  repos.command('discover').action(async () => {
+    mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
+    const found = await discoverRepos(homeDir());
+    if (!found.length) line('No new repositories.');
+    found.forEach(line);
+  });
+  repos.command('add <path>').action((path: string) => {
     mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
     line(`Repository ${addRepo(homeDir(), path)}`);
   });
@@ -64,7 +76,9 @@ export function registerAbsorbCommand(program: Command) {
     for (const i of holdings(homeDir()).items.filter(i => i.name === name && !i.repo)) {
       line(`${name}@${i.sha256.slice(0, 12)} (${i.copies} copies)`);
     }
-    line('Remote task: openrappter --task "..." --on <peer>');
+    const brain = rows.find(r => r.startsWith('brainstem-agent:') && r.includes(' on '));
+    const prefix = brain ? `${brain.split(' ')[0]} ` : '';
+    line(`Remote task: openrappter --task "${prefix}..." --on <peer>`);
   });
   cmd.command('auto <mode>').action((value: string) => {
     const auto = policy.parse(value);

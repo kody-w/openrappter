@@ -39,9 +39,11 @@ cannot fetch this older checkout or write refs into it. Run `openrappter-pack do
 By default one [needs card](needs.md) goes through the machine's notifier
 or configured relay for a changed inventory with missing, transferable items:
 
-> RAPPTER-2 holds 7 things this machine lacks (5 agents, 2 skills)
+> RAPPTER-2 holds 7 things this machine lacks
 >
 > Run peer code here?<br>
+> 5 agents<br>
+> 2 skills<br>
 > agent:rain_agent.js<br>
 > skill:weather
 >
@@ -65,6 +67,47 @@ this machine. `off` keeps discovery but stops cards and folds. `fold`
 pre-approves missing code. Use it only if you trust every paired machine
 to run code as you. A matching hash proves integrity, not safety.
 
+## Brainstem, workspace and memory
+
+```sh
+openrappter absorb scan RAPPTER-2
+openrappter --task "brainstem-agent:rain_agent.py Forecast for tomorrow?" --on RAPPTER-2
+openrappter absorb fold RAPPTER-2 --only brainstem-agent:rain_agent.py
+openrappter absorb fold RAPPTER-2 --only workspace-doc:SOUL.md
+openrappter absorb fold RAPPTER-2 --only memory-store:memory.json
+```
+
+**Brainstem agents** default to use there. After the usual remote task
+approval the named machine asks its own Brainstem on loopback, in a new
+session. Scan reads the [organ's agents directory](organs.md) first, then
+other agent and recovery folders under `~/.brainstem`. It looks for a
+`BasicAgent` declaration with metadata without importing Python. Tests,
+virtual environments, worktrees, hidden folders and dependencies stay out.
+Copies count once on the card. For example, “3 versions of
+context_memory_agent, all available” means three hashes, not three installs.
+Select a name explicitly to bring its versions over. A single new agent
+goes in the local agents directory; multiple versions stay beside one
+another until `absorb use`. Without a local Brainstem, approved files stay
+inactive under `~/.openrappter/absorb/held/`. Absorb never starts Python.
+
+**Workspace docs** are `SOUL.md`, `IDENTITY.md`, `USER.md` and
+`BOOTSTRAP.md`. Even if you have no original, a fold writes a side copy
+like `workspace/SOUL.from-RAPPTER-2.md`. Later versions use a
+`SOUL.md@<short-hash>/` directory. Review them yourself or with your
+assistant. Only `absorb use SOUL.md@<short-hash>` changes which version
+OpenRappter reads; it doesn't edit the original.
+
+**Memory stores** are `memory.json` and `sessions.json`. Scan shows only
+name, size and entry count, never entries or excerpts. As with other
+holdings the inventory uses a digest and copy count. Identical stores
+count once. Neither the normal card nor automatic folding includes them.
+Choose one peer and one store with `--only`. The holding machine asks
+“Copy RAPPTER-2's memories (N entries) to this machine?” and names the
+destination. It checks the answer against that pairing, request, name and
+hash before sending anything, including on pull-only connections. The
+copy lands at `memory.json@<short-hash>/memory.json` (likewise for
+sessions), never merged, loaded automatically or passed along.
+
 ## Different copies are by design
 
 > you encountering different out of sync stuff on one repo is by design and needs to be considered using this pattern above
@@ -77,11 +120,33 @@ The Git install is included automatically. Add other checkouts individually
 on each machine. `absorb.repos` in local `config.json` starts empty unless the installer registered a safekept body.
 
 ```sh
+openrappter absorb repos discover
 openrappter absorb repos add ~/work/weather
 openrappter absorb scan Studio
 openrappter absorb fold Studio --only repo:weather@0123456789ab
 openrappter absorb fold Studio --only repo:weather@0123456789ab:wip
 ```
+
+`repos discover` looks only at immediate child directories of your home.
+It shows checkout names and normalized origins, not branch or file data.
+The add card covers that exact list. Run discovery again or wait for a
+scan to apply the answer. Discovery alone adds nothing to peer listings.
+
+Adding a repository is separate from permission to copy. Each machine
+starts with an empty `absorb.owners` list, including for OpenRappter
+itself. For each new origin owner, scan asks:
+
+> Absorb material from team?
+>
+> 1. Yes, fold and spread
+> 2. Use it there only
+> 3. Never
+
+Only the first answer allows transfer on that machine. The other two
+are remembered in `absorb.inPlace` and `absorb.never`; the latter also
+hides local material from peers. The rule follows files inside checkouts
+and received versions across hops. A peer can't override it with `auto`
+or a direct fetch.
 
 Use the checkout ID from scan. A match needs the same root commit and
 normalized origin. SSH and HTTPS use the same host/project name; user
@@ -165,8 +230,9 @@ for a local Copilot sign-in file, not a live token check. Each item has
 kind, name, description (200 characters maximum), SHA-256 and byte size.
 Organs in the install are presence markers only.
 
-`peer.fetch {kind,name,sha256}` returns `{bytes}` for a user `.js` or
-`.py` agent, or `{files}` mapping relative skill paths to base64 bytes.
+`peer.fetch {kind,name,sha256}` returns `{bytes}` for a single file,
+or `{files}` mapping relative skill paths to base64 bytes. Memory
+additionally requires the ticket from the dedicated card exchange.
 Skills hash sorted path/content-hash pairs. Repo requests can include
 known commit IDs so a bundle need not carry shared history. Bundles are
 capped at 5 MiB, SHA-256 checked, verified with `git bundle verify` and
@@ -183,6 +249,8 @@ backup, config, credentials, tokens, peer records, memory, environment
 or logs are requested. Hidden and private paths, links, unsafe paths
 and recognizable embedded secrets are excluded. Don't embed secrets
 in code: pattern checks cannot recognize arbitrary private text.
-Files over 1 MiB and skills over 5 MiB or 512 files are marked
-`too large`, never fetched. [Pack](pack.md) shows counts and state,
+Single files above 1 MiB get a separate **Large** line and require a
+card even in automatic mode. The hard transfer limit is 5 MiB. Skills
+are limited to 512 files, 1 MiB per file and 5 MiB total. Items beyond
+these limits stay there. [Pack](pack.md) shows counts by kind and state,
 not file contents, hashes or card text.

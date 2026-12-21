@@ -12,11 +12,11 @@ export function registerPackCommand(program: Command) {
       const { local, peers } = pack;
       line('Paddocks');
       line(`${local.name} (here) ${local.os} ${local.version}`);
-      line(holds(local.holds));
+      holds(local.holds).split('\n').forEach(line);
       line(`LAN ${local.lan ? 'on' : 'off'} / autostart ${local.autostart === null ? 'unknown' : local.autostart ? 'on' : 'off'}`);
       for (const p of peers) {
         line(`${p.name} [${p.fingerprint}]`);
-        line(holds(p.holds));
+        holds(p.holds).split('\n').forEach(line);
         if (p.absorb) line(`new to you: ${p.newToYou} / ${p.absorb}`);
         line([p.status, p.os, p.version].filter(Boolean).join(' '));
         line(`Last seen: ${p.lastSeen ? new Date(p.lastSeen).toISOString() : 'unknown'}`);

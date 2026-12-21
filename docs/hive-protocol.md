@@ -149,7 +149,8 @@ Status: listing by hand; absorb designed.
 4. Every distinct version of a name is kept side by side, shown as "two versions", stored once.
 5. Each item carries its owner. Material owned by an employer or another person is used where it sits and is never
    copied off without the owner's yes.
-6. Secrets, sign-in tokens, memory and logs are never taken.
+6. Secrets, sign-in tokens and logs are never taken. Memory is listed by name, size and entry count only, and
+   moves only when the owner names that store and answers a card of its own.
 7. Oversize items are a line on the card, never a silent skip.
 8. Copies are verified by hash, behind a checkpoint that can be restored.
 9. A repository that has diverged is taken in under its own name, never reset.

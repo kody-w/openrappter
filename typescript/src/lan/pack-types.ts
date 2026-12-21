@@ -1,9 +1,10 @@
 export type Gate = 'inbound' | 'pull-only' | 'offline';
 export const gateLabel = { inbound: 'Open', 'pull-only': 'Pull-only', offline: 'Locked' };
 
-type Counts = { agent: number; skill: number; organ: number; repo: number };
+type Counts = Record<'agent' | 'skill' | 'organ' | 'repo' | 'brainstem-agent' | 'workspace-doc' | 'memory-store', number>;
 export function holds(c?: Counts) {
-  return c ? `${c.agent} agents, ${c.skill} skills, ${c.organ} organs, ${c.repo} repos` : 'Holdings unknown';
+  return c ? Object.entries(c).filter(([, n]) => n).map(([kind, n]) =>
+    `${n} ${kind.replace('-', ' ')}${n === 1 ? '' : 's'}`).join('\n') || 'No holdings' : 'Holdings unknown';
 }
 
 export interface PackStatus {

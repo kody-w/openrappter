@@ -12,26 +12,28 @@ export async function ensureHomeDir(): Promise<void> {
 
 export async function loadEnv(filePath: string = ENV_FILE): Promise<Record<string, string>> {
   try {
-    const data = await fs.readFile(filePath, 'utf-8');
-    const env: Record<string, string> = {};
-    for (const line of data.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) continue;
-      const eqIdx = trimmed.indexOf('=');
-      if (eqIdx > 0) {
-        const key = trimmed.slice(0, eqIdx).trim();
-        let val = trimmed.slice(eqIdx + 1).trim();
-        // Strip surrounding quotes
-        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-          val = val.slice(1, -1);
-        }
-        env[key] = val;
-      }
-    }
-    return env;
+    return parseEnv(await fs.readFile(filePath, 'utf-8'));
   } catch {
     return {};
   }
+}
+
+export function parseEnv(data: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const line of data.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx > 0) {
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      env[key] = val;
+    }
+  }
+  return env;
 }
 
 export async function saveEnv(env: Record<string, string>, filePath: string = ENV_FILE): Promise<void> {

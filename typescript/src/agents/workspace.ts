@@ -344,9 +344,11 @@ export async function ensureWorkspace(dir?: string): Promise<void> {
  */
 export async function loadWorkspaceFiles(dir: string): Promise<WorkspaceFile[]> {
   const files: WorkspaceFile[] = [];
+  const { activeVersion } = await import('../lan/holdings.js');
 
   for (const name of WORKSPACE_FILES) {
-    const filePath = path.join(dir, name);
+    const selected = path.basename(dir) === 'workspace' ? activeVersion(path.dirname(dir), 'workspace-doc', name) : name;
+    const filePath = path.resolve(dir, selected);
     try {
       const content = await fs.readFile(filePath, 'utf-8');
       files.push({ name, path: filePath, content, missing: false });

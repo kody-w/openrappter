@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import { createServer as controlServer, type Socket } from 'node:net';
@@ -16,8 +16,10 @@ import { VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
 import { automatic, call, freshToken, helloDetails, joinSeconds, unreachable } from './client.js';
-import { digest, fetchHolding, holdings, inventory, reference } from './holdings.js';
-import { delivery, exchange, fold, receive, requestItems, scan, scanned, sendItems, wanted } from './absorb.js';
+import { activeVersion, digest, holdings, inventory, memoryRequest, reference, release } from './holdings.js';
+import { brainAgents, inspectFile, python } from './holding-files.js';
+import { askMemory, delivery, exchange, fold, memoryDecision, memoryReply, receive,
+  requestItems, scan, scanned, sendItems, wanted } from './absorb.js';
 import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { batch, complete, directClaim, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
@@ -81,6 +83,26 @@ async function runTask(task: string) {
     ' To locate an agent, the owner can use openrappter absorb where <name> and choose --task "..." --on <peer>. Do not delegate automatically.');
 }
 
+async function brainTask(home: string, peer: Peer, task: string) {
+  const match = /^brainstem-agent:(\S+)\s+([\s\S]+)$/.exec(task);
+  const dir = brainAgents(home);
+  if (!dir || !match || !python.safeParse(match[1]).success) throw new Error('Choose a local Brainstem agent');
+  const name = match[1];
+  if (!holdings(home, peer.id).items.some(i => i.kind === 'brainstem-agent' && i.name === name)) {
+    throw new Error('Brainstem agent unavailable');
+  }
+  const selected = activeVersion(home, 'brainstem-agent', name);
+  const file = selected === name ? join(dir, name) : selected;
+  if (!inspectFile('brainstem-agent', name, file)) throw new Error('Choose an available Brainstem version');
+  const reply = await fetch('http://127.0.0.1:7071/chat', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error',
+    body: JSON.stringify({ user_input: `Use the Brainstem agent ${selected} for this request:\n${match[2]}`, session_id: randomUUID() }),
+    signal: AbortSignal.timeout(300_000),
+  });
+  if (!reply.ok) throw new Error('Brainstem unavailable');
+  return z.object({ response: z.string() }).parse(await reply.json()).response;
+}
+
 export async function startLan(home: string, settings: Settings, run = runTask,
   discovery: Discovery = bonjour, host = '0.0.0.0') {
   if (!settings.enabled) return;
@@ -106,7 +128,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         if (!paired(peer) || (item && 'expires' in item && Date.now() >= item.expires)) {
           throw new Error('LAN task no longer valid');
         }
-        return run(task);
+        return task.startsWith('brainstem-agent:') ? brainTask(home, peer, task) : run(task);
       }, peer.id);
       return redactTokens(answer, known);
     };
@@ -151,9 +173,13 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     async function absorb() {
       if (!info.digest || !paired(peer)) return;
       const remote = scanned(home, peer)?.remote;
-      const pulled = z.object({ digest, want: requestItems.optional() }).parse(reply.result);
+      const pulled = z.object({ digest, want: requestItems.optional(), memory: memoryRequest.optional() }).parse(reply.result);
       if (pulled.digest !== remote?.digest) await exchange(local, peer);
       else await scan(home, peer, remote);
+      if (pulled.memory && paired(peer)) {
+        const decision = await askMemory(local, peer, pulled.memory);
+        if (decision.choice) await call(local, peer, 'peer.memoryReply', decision, peer.token_we_use);
+      }
       if (pulled.want && paired(peer)) await sendItems(local, peer, pulled.want);
       if (paired(peer)) await fold(local, peer);
     }
@@ -345,8 +371,18 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       return reply(holdings(home, peer.id));
     }
     if (method === 'peer.fetch') {
-      try { return reply(fetchHolding(home, params)); }
+      try { return reply(await release(home, peer, params)); }
       catch { return deny(); }
+    }
+    if (method === 'peer.memory') {
+      try { return reply(await askMemory(local, peer, memoryRequest.parse(params))); }
+      catch { return deny(); }
+    }
+    if (method === 'peer.memoryReply') {
+      const input = memoryReply.safeParse(params);
+      if (!input.success) return deny();
+      memoryDecision(home, peer, input.data);
+      return reply({});
     }
     if (method === 'peer.delivery') {
       const input = delivery.safeParse(params);
@@ -377,8 +413,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         const remote = scanned(home, peer)?.remote;
         if (remote?.digest === check.data.digest) await scan(home, peer, remote);
         const items = remote?.digest === check.data.digest ? wanted(home, peer) : [];
-        const want = items.length ? { id: scanned(home, peer)?.checkpoint, items: items.map(i => reference.parse(i)) } : undefined;
-        return reply({ tasks, cards, visits, digest: holdings(home, peer.id).digest, want });
+        const s = scanned(home, peer);
+        const want = items.length ? { id: s?.checkpoint, items: items.map(i => s?.memory ?? reference.parse(i)) } : undefined;
+        const memory = s?.status === 'waiting for an answer' ? s.memory : undefined;
+        return reply({ tasks, cards, visits, digest: holdings(home, peer.id).digest, want, memory });
       }
       return reply(visits.length ? { tasks, cards, visits } : cards.length ? { tasks, cards } : tasks);
     }

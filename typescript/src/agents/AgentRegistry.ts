@@ -96,11 +96,15 @@ export class AgentRegistry {
       if (!(await fs.lstat(userAgentsDir)).isDirectory()) return;
       const files = await fs.readdir(userAgentsDir, { withFileTypes: true });
       const installed = new Set(log(homeDir()).filter(j => !j.restored).flatMap(j => j.files.map(f => f.path)));
-      const agentFiles = files.filter(f => f.isFile() && f.name.endsWith('.js') && !f.name.includes('.from-'));
+      const agentFiles = files.filter(f => (f.isFile() && f.name.endsWith('.js') && !f.name.includes('.from-')) ||
+        (f.isDirectory() && /\.js@[a-f0-9]{12}$/.test(f.name)));
 
       for (const file of agentFiles) {
         try {
-          const active = activeVersion(homeDir(), 'agent', file.name);
+          const name = file.name.replace(/@[a-f0-9]{12}$/, '');
+          const active = activeVersion(homeDir(), 'agent', name);
+          if (file.isDirectory() && active !== path.join(file.name, name)) continue;
+          if (!file.isDirectory() && active !== name) continue;
           const filePath = path.join(userAgentsDir, active);
           if (active !== file.name) {
             const instance = await loadUserAgent(filePath);

@@ -12,7 +12,7 @@ import { safeCompare } from '../security/safe-compare.js';
 import { runPeerTask } from '../security/ask-first.js';
 import { expired, newPairingCode, type PairingCode } from '../security/dm-pairing.js';
 import { RateLimiter } from '../security/rate-limiter.js';
-import { VERSION } from '../version.js';
+import { BUILD, VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
 import { call, freshToken, helloDetails, joinSeconds, unreachable } from './client.js';
@@ -337,7 +337,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     const { method, params } = data.data;
     if (transfer && transfer !== method) return deny();
     // joinSeconds tells a joiner how long this member keeps its card; older members don't send it and keep ten minutes.
-    if (method === 'peer.joinInfo') return reply({ name, id, port: local.port, joinSeconds });
+    // version and build let another machine see what this member runs before it is paired (doctor's pack check).
+    if (method === 'peer.joinInfo') {
+      return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}) });
+    }
     if (method === 'peer.join') {
       if (body.length > 2048 || caller === id) return deny();
       const input = joining.safeParse(params);

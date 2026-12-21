@@ -14,6 +14,7 @@
  *   - Memory system status
  *   - Disk space
  *   - Gateway port availability
+ *   - Pack: LAN listener, each paired member answering and advertising, unpaired machines nearby
  *
  * Output: colored table of check results (pass/warn/fail)
  */
@@ -24,6 +25,7 @@ import { existsSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { HOME_DIR } from '../env.js';
 import { olderBody } from '../lan/holdings.js';
+import { packChecks } from '../lan/pack-health.js';
 import { join } from 'path';
 import { createConnection } from 'net';
 
@@ -252,11 +254,14 @@ async function checkGatewayPort(port = Number(process.env.OPENRAPPTER_PORT ?? 18
     sock.setTimeout(1500);
     sock.on('connect', () => {
       sock.destroy();
-      resolve({
-        name: 'Gateway Port',
-        status: 'warn',
-        message: `Port ${port} is in use (gateway may already be running)`,
-      });
+      // A running gateway is the healthy state, not a warning. Only another program on its port is.
+      fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1500) })
+        .then(res => res.json() as Promise<{ status?: unknown }>)
+        .then(health => typeof health?.status === 'string', () => false)
+        .then(gateway => resolve(gateway
+          ? { name: 'Gateway Port', status: 'pass', message: `Gateway running on port ${port}` }
+          : { name: 'Gateway Port', status: 'warn', message: `Port ${port} is in use by another program`,
+            detail: 'The gateway cannot start there. Stop that program or set OPENRAPPTER_PORT.' }));
     });
     sock.on('error', () => {
       resolve({
@@ -294,6 +299,11 @@ export async function runDoctorChecks(): Promise<CheckResult[]> {
     checkDiskSpace(),
     await checkGatewayPort(),
   ];
+  try {
+    checks.push(...await packChecks(HOME_DIR));
+  } catch {
+    checks.push({ name: 'Pack', status: 'warn', message: 'Could not check the pack' });
+  }
   const older = olderBody(HOME_DIR);
   if (older) checks.unshift(
     { name: 'Pack member', status: 'pass', message: HOME_DIR },

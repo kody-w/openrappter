@@ -1,0 +1,80 @@
+/**
+ * Pack health, as doctor reports it: is this machine's LAN listener up, does each paired member answer, is it
+ * advertising, and is anyone on the network not paired yet. Read-only: it asks members only for public identity.
+ */
+import { createConnection } from 'node:net';
+import { BUILD } from '../version.js';
+import { call } from './client.js';
+import { bonjour, type Discovery } from './discovery.js';
+import { config, localPeer, peers } from './peers.js';
+
+export interface PackCheck {
+  name: string;
+  status: 'pass' | 'warn' | 'fail';
+  message: string;
+  detail?: string;
+}
+
+function listening(port: number) {
+  return new Promise<boolean>(done => {
+    const socket = createConnection(port, '127.0.0.1');
+    const finish = (ok: boolean) => { socket.destroy(); done(ok); };
+    socket.once('connect', () => finish(true)).once('error', () => finish(false)).setTimeout(1500, () => finish(false));
+  });
+}
+
+/** What a member says it runs. A member that names no build is on an OpenRappter from before builds were reported. */
+function runs(info: unknown) {
+  const { version, build } = (info ?? {}) as { version?: unknown; build?: unknown };
+  if (typeof build === 'string') return `${typeof version === 'string' ? `${version} ` : ''}build ${build}`;
+  return 'an older OpenRappter (build not reported)';
+}
+
+export async function packChecks(home: string, discovery: Discovery = bonjour, look = 1500): Promise<PackCheck[]> {
+  const { lan } = config(home);
+  const paired = peers(home);
+  if (!lan.enabled) {
+    return paired.length ? [{ name: 'Pack', status: 'warn', message: `LAN is off; ${paired.length} paired machine(s) can't be reached`,
+      detail: 'Run: openrappter lan on' }] : [];
+  }
+  const checks: PackCheck[] = [];
+  const up = await listening(lan.port);
+  checks.push(up ? { name: 'Pack listener', status: 'pass', message: `Listening on ${lan.port}${BUILD ? ` (build ${BUILD})` : ''}` }
+    : { name: 'Pack listener', status: 'fail', message: `LAN is on but nothing listens on ${lan.port}`,
+      detail: 'Run: openrappter gateway start' });
+  const local = await localPeer(home, lan);
+  const found = (await discovery.find(look)).filter(p => p.id !== local.id);
+  for (const peer of paired) {
+    const seen = found.find(p => p.id === peer.id);
+    const name = `Pack: ${peer.name}`;
+    let info: unknown;
+    const ask = () => call(local, { host: seen?.host ?? peer.host, port: seen?.port ?? peer.port, id: peer.id }, 'peer.joinInfo', {});
+    try {
+      // A busy member can miss one five-second window; ask twice before calling it unreachable.
+      info = (await ask().catch(ask)).result;
+    } catch {
+      checks.push({ name, status: 'warn', message: `Paired, but not answering at ${peer.host}:${peer.port}`,
+        detail: 'It may be asleep, off this network, or behind a firewall (it can still reach this machine).' });
+      continue;
+    }
+    const theirs = (info as { build?: unknown }).build;
+    const differs = typeof theirs !== 'string' || (BUILD !== undefined && theirs !== BUILD);
+    checks.push({
+      name, status: seen && !differs ? 'pass' : 'warn',
+      message: `Answering; runs ${runs(info)}${seen ? '' : '; not advertising on the network'}`,
+      detail: [
+        differs ? `This machine runs${BUILD ? ` build ${BUILD}` : ' an unknown build'}; update the older one so both have the same fixes.` : '',
+        seen ? '' : 'New machines cannot find it to join; paired ones still reach it by address. Restart its gateway.',
+      ].filter(Boolean).join(' ') || undefined,
+    });
+  }
+  for (const stranger of found.filter(p => !paired.some(peer => peer.id === p.id))) {
+    checks.push({ name: `Pack: ${stranger.name}`, status: 'warn', message: `On the network at ${stranger.host}:${stranger.port} but not paired`,
+      detail: `Run: openrappter join ${stranger.host}:${stranger.port}` });
+  }
+  if (!paired.length && !found.length) {
+    checks.push({ name: 'Pack', status: 'warn', message: 'LAN is on, but no paired or nearby machines',
+      detail: 'Run: openrappter join <host>' });
+  }
+  return checks;
+}

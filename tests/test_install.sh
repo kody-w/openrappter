@@ -812,6 +812,19 @@ launch'
     assert_eq "$(echo "$out" | grep -c "^$step" || true)" 1 "one non-TTY result: $step"
   done
 fi
+stub_dir="$(mktemp -d)"
+cat > "$stub_dir/openrappter" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$(dirname "$0")/calls"
+[[ "$1 $2" == "gateway autostart" ]] && exit 1
+exit 0
+STUB
+chmod +x "$stub_dir/openrappter"
+out="$(OPENRAPPTER_BIN="$stub_dir/openrappter" DRY_RUN=0 join_step gateway autostart on 2>&1)"; rc=$?
+assert_eq "$rc" 0 "autostart failure does not stop --join"
+assert_contains "$out" "queued as a visit, continuing" "autostart failure says it was queued"
+assert_contains "$(cat "$stub_dir/calls")" "visit add Turn on gateway autostart" "autostart failure queues a visit"
+rm -rf "$stub_dir"
 if out="$(OPT_JOIN=true busy=1 install_brainstem 2>&1)"; then
   fail "join continued after Brainstem failed"
 else

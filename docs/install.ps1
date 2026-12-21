@@ -816,7 +816,12 @@ function Install-AndJoin {
         Write-Success "OpenRappter ready (git)"
     }
     Invoke-JoinStep lan on --remote
-    Invoke-JoinStep gateway autostart on
+    # Remote-first: autostart is not needed to join. Queue it for a visit and carry on.
+    try { Invoke-JoinStep gateway autostart on }
+    catch {
+        Write-Output "... Gateway autostart unavailable here; queued as a visit, continuing"
+        & node $entry visit add "Turn on gateway autostart: run openrappter gateway autostart on" --why "it failed during the -Join install" *> $null
+    }
     Invoke-JoinStep gateway start
     if ($JoinHost) { Invoke-JoinStep join $JoinHost } else { Invoke-JoinStep join }
     if ($DryRun) { Write-Output "Install Brainstem" }

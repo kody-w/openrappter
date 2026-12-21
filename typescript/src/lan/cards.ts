@@ -2,12 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { answer, create, get, NeedClosed, notifyCommand, readAnswer, withdraw, type Card } from '../needs/index.js';
+import { answer, create, expire, get, NeedClosed, notifyCommand, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { config, peers, save, type Peer } from './peers.js';
 
 const ticket = z.string().uuid();
 const question = z.object({
   title: z.string(), ctx: z.string().nullish(), expires: z.number().nullable().default(null),
+  joinRequest: z.boolean().optional(),
   opts: z.array(z.object({ label: z.string(), action: z.unknown().optional(), rec: z.boolean().optional() })).min(1).max(9),
 });
 export const offerCard = z.object({ ticket, card: question.nullable() });
@@ -65,7 +66,9 @@ export async function cardOffers(home: string, peer: Peer) {
     }
     if (!existsSync(path)) continue;
     if (!item.sent) save(path, JSON.stringify({ ...item, sent: true }));
-    offers.push({ ticket: key, card: card ? question.parse(card) : null });
+    const copy = card ? question.parse(card) : null;
+    if (copy && card?.gateway && card.id.startsWith('join-')) copy.joinRequest = true;
+    offers.push({ ticket: key, card: copy });
   }
   return offers;
 }
@@ -112,11 +115,11 @@ async function updateMirror(home: string, peer: Peer, { ticket, card }: z.infer<
     // At most five open mirrors per peer: a paired peer can never flood the owner's phone.
     if (tickets(dir).length >= 5) return closed;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const id = randomUUID();
+    const id = card.joinRequest ? `join-${randomUUID()}` : randomUUID();
     // Labels only: a mirror never carries the origin's machine-readable actions.
     const opts = card.opts.map(({ label, rec }) => (rec ? { label, rec } : { label }));
     const copy = await create(`${peer.name}: ${card.title}`, opts, {
-      id, ctx: card.ctx, source: `relay:${peer.name}`, expires: card.expires,
+      id, ctx: card.ctx, source: `relay:${peer.name}`, expires: card.expires, gateway: true,
     }, home);
     save(path, JSON.stringify({ id, digest: digest(copy), paired: peer.paired_at, sent: true }));
     return;
@@ -133,7 +136,8 @@ async function mirrorResult(home: string, peer: Peer, ticket: string, item: z.in
   if (!local || item.paired !== peer.paired_at || digest(local) !== item.digest) return closed;
   const reply = await readAnswer(item.id, home);
   if (close || (local.expires != null && local.expires <= Date.now() / 1000)) {
-    if (!reply) await withdraw(item.id, home);
+    if (!reply && item.id.startsWith('join-')) await expire(item.id, 'join closed', home);
+    else if (!reply) await withdraw(item.id, home);
     return closed;
   }
   if (reply) return { ticket, reply: { choice: reply.choice, by: reply.by } };

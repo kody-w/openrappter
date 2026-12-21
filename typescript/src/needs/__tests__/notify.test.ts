@@ -2,7 +2,9 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { create, get } from '../index.js';
+import { Command } from 'commander';
+import { registerNeedsCommand } from '../../cli/needs.js';
+import { create, get, readAnswer } from '../index.js';
 
 describe('needs notify hook', () => {
   afterEach(() => { delete process.env.OPENRAPPTER_NEEDS_NOTIFY; delete process.env.OPENRAPPTER_NEEDS_DIR; });
@@ -18,6 +20,23 @@ describe('needs notify hook', () => {
     const card = await create('Run a task from Studio?', ['Allow', 'Not now']);
     for (let i = 0; i < 100 && !existsSync(out); i++) await new Promise(r => setTimeout(r, 20));
     expect(readFileSync(out, 'utf8').trim()).toBe(`${card.id} ${join(dir, 'needs')}`);
+  });
+
+  it('records notifier text verbatim without choosing an option', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'notify-'));
+    const script = join(dir, 'notify.sh');
+    writeFileSync(script, '#!/bin/sh\necho "Which machine?"\n', { mode: 0o700 });
+    process.env.OPENRAPPTER_NEEDS_DIR = dir;
+    process.env.OPENRAPPTER_NEEDS_NOTIFY = script;
+    const card = await create('Join?', ['Allow', 'Not now']);
+    const text = join(dir, `${card.id}.reply.txt`);
+    for (let i = 0; i < 100 && !readFileSync(text, 'utf8'); i++) await new Promise(r => setTimeout(r, 20));
+    expect(readFileSync(text, 'utf8')).toBe('Which machine?\n');
+    const cli = new Command();
+    registerNeedsCommand(cli);
+    await cli.parseAsync(['needs', 'answer', card.id, '1e0', '--by', 'phone'], { from: 'user' });
+    expect(readFileSync(text, 'utf8')).toBe('Which machine?\n1e0\n');
+    expect(await readAnswer(card.id)).toBeNull();
   });
 
   it('a missing or broken notifier never breaks the card', async () => {

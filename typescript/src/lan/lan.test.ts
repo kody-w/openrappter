@@ -922,25 +922,77 @@ describe('LAN peers', () => {
     const waiting = joinPack(a.local, target());
     const request = (await joinCards()).find(c => c.opts.length === 2)!;
     if (status === 'declined') await answer(request.id, 2, 'cli');
-    else vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 601_000);
+    else vi.spyOn(Date, 'now').mockReturnValue(Date.now() + day + 1000);
     await expect(waiting).rejects.toThrow(status);
     expect(peers(a.local.home)).toEqual([]);
     expect(peers(b.local.home)).toEqual([]);
     expect(await listOpen()).toEqual([]);
   }, 30_000);
 
-  it('checks TLS identity and limits join cards to one open and three per source per hour', async () => {
-    const { id, name, port } = a.local;
-    const send = (pin = id) => call(a.local, target(), 'peer.join', { id: pin, name, port, token: freshToken() });
-    await expect(send(b.local.id)).rejects.toThrow('403');
-    for (let i = 0; i < 3; i++) {
-      const pending = send();
-      const [request] = await joinCards(1);
-      expect((await send()).result).toEqual({ status: 'busy' });
-      await answer(request.id, 2, 'cli');
-      expect((await pending).result).toEqual({ status: 'declined' });
+  it('keeps the same card across a listener restart and joins on an hours-late answer', async () => {
+    const { home, port } = b.local;
+    vi.stubEnv('OPENRAPPTER_HOME', home);
+    const pending = joinPack(a.local, target());
+    const card = (await joinCards()).find(c => c.opts.length === 2)!;
+    await b.stop();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3 * 3600_000);
+    b = (await startLan(home, { ...settings, name: 'B', port }, run, fake, host))!;
+    const retry = await call(a.local, target(), 'peer.join', {
+      id: a.local.id, name: a.local.name, port: a.local.port, token: freshToken(), minimum: 'RAPPTER-2',
+    });
+    expect(retry.result).toMatchObject({ status: 'waiting', card: card.id });
+    expect(await joinCards()).toContainEqual(card);
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const cli = new Command();
+    registerPackCommand(cli);
+    await cli.parseAsync(['pack'], { from: 'user' });
+    expect(output.mock.calls.flat().join(' ')).toMatch(/RAPPTER-2 .*at the gate for 3h 0m/);
+    await answer(card.id, 1, 'imessage');
+    await expect(pending).resolves.toContain('Joined B');
+    expect(peers(home)[0].id).toBe(a.local.id);
+    expect((await packStatus()).gate).toEqual([]);
+  }, 30000);
+
+  it.each(['member', 'caller'])('rejects a changed %s fingerprint and reports the lapse once', async side => {
+    const waiting = joinPack(a.local, target());
+    const card = (await joinCards()).find(c => c.opts.length === 2)!;
+    if (side === 'member') put(b.local.home, 'peer-id', a.local.id);
+    else {
+      const file = 'lan/gate.json';
+      const records = readFileSync(join(b.local.home, file), 'utf8');
+      const changed = a.local.id.slice(0, -1) + (a.local.id.endsWith('A') ? 'B' : 'A');
+      put(b.local.home, file, records.replace(a.local.id, changed));
     }
-    expect((await send()).result).toEqual({ status: 'busy' });
+    await answer(card.id, 1, 'imessage');
+    await expect(waiting).rejects.toThrow('expired');
+    expect(peers(b.local.home)).toEqual([]);
+    expect((await listOpen()).map(c => c.id)).toEqual([`lapsed-${card.id}`]);
+  });
+
+  it('reports an answer past the deadline once, without granting approval', async () => {
+    const { id, name, port } = a.local;
+    await call(a.local, target(), 'peer.join', { id, name, port, token: freshToken() });
+    const [card] = await joinCards(1);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + day + 1);
+    for (let i = 0; i < 2; i++) await expect(answer(card.id, 1, 'phone')).rejects.toThrow('closed');
+    expect(await readAnswer(card.id)).toBeNull();
+    expect((await listOpen()).map(c => c.id)).toEqual([`lapsed-${card.id}`]);
+  });
+
+  it('checks TLS identity and limits distinct join cards to one open and three per source per hour', async () => {
+    const send = (local: typeof a.local, pin = local.id) => call(local, target(), 'peer.join',
+      { id: pin, name: local.name, port: local.port, token: freshToken() });
+    await expect(send(a.local, b.local.id)).rejects.toThrow('403');
+    for (let i = 0; i < 3; i++) {
+      const local = await localPeer(join(root, `caller-${i}`), { ...settings, port: 18791 });
+      await send(local);
+      const [request] = await joinCards(1);
+      expect((await send(a.local)).result).toEqual({ status: 'busy' });
+      await answer(request.id, 2, 'cli');
+      expect((await send(local)).result).toEqual({ status: 'declined' });
+      expect((await send(local)).result).toEqual({ status: 'declined' });
+    }
+    expect((await send(a.local)).result).toEqual({ status: 'busy' });
     expect(await listOpen()).toEqual([]);
   }, 30_000);
 
@@ -1277,9 +1329,12 @@ describe('LAN peers', () => {
     const denied = acceptChannel(a.local, offer);
     await answer((await joinCards()).find(c => c.opts.length === 2)!.id, 2, 'cli');
     expect((await denied).code).toBe(3);
+    expect((await acceptChannel(a.local, offer)).code).toBe(3);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + day + 1);
     const joining = acceptChannel(a.local, offer);
     await answer((await joinCards()).find(c => c.opts.length === 2)!.id, 1, 'cli');
     expect((await joining).code).toBe(0);
+    vi.mocked(Date.now).mockRestore();
     const [peer] = peers(a.local.home);
     updatePeer(a.local.home, peer.id, { ...peer, port: 1 });
     configureRoad(a);
@@ -1633,6 +1688,25 @@ describe('LAN peers', () => {
     expect(await listOpen(b.local.home)).toMatchObject([{
       title: expect.stringContaining('New code (the last one expired)'), ctx: expect.stringContaining('NEXT-5678'),
     }]);
+  });
+
+  it('keeps a relayed join answerable for hours, and explains a later lapse once on the phone', async () => {
+    await relayHomes();
+    const caller = await localPeer(join(root, 'new'), { ...settings, port: 18791 });
+    const send = () => call(caller, { host, port: a.local.port }, 'peer.join',
+      { id: caller.id, name: 'New', port: caller.port, token: freshToken() });
+    await send();
+    await a.checkIn();
+    const [copy] = await listOpen(b.local.home);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3600_000);
+    await send();
+    await a.checkIn();
+    expect(await listOpen(b.local.home)).toEqual([copy]);
+    clock.mockReturnValue(Date.now() + day);
+    await a.checkIn();
+    for (let i = 0; i < 2; i++) await expect(answer(copy.id, 1, 'phone', b.local.home)).rejects.toThrow('closed');
+    expect((await listOpen(b.local.home)).map(c => c.id)).toEqual([`lapsed-${copy.id}`]);
+    expect(peers(a.local.home)).toHaveLength(1);
   });
 
   it('forwards new file cards and phone answers on change without waiting for the next pull', async () => {

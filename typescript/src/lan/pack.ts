@@ -11,6 +11,7 @@ import { config, fingerprint, homeDir, localPeer, peers, redactTokens } from './
 import { packVisits } from './visits.js';
 import { counts, packBenches, scanned } from './absorb.js';
 import { benchLines } from './benches.js';
+import { atGate } from './gate.js';
 import { holdings, key } from './holdings.js';
 import { carrierState, lastAdvert, wideRoute } from './carrier-state.js';
 import { z } from 'zod';
@@ -107,6 +108,7 @@ export async function packStatus(): Promise<PackStatus> {
     versions: [...versions].filter(([, hashes]) => hashes.size > 1).map(([id, hashes]) => display(`${id}: ${hashes.size} versions`)),
     peers: machines.map(p => ({ ...p, name: display(p.name) })),
     benches: packBenches(home).map(({ bench }) => benchLines(bench).map(display)),
+    gate: atGate(home).map(g => ({ ...g, name: display(g.name) })),
     fence: await atFence(join(home, 'hatch'), known),
     visits: visits.open.map(v => ({
       machine: display(v.machine), what: display(v.what), why: v.why && display(v.why),

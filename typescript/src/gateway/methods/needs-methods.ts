@@ -1,4 +1,4 @@
-import { answer, create, listOpen, type Card, type CreateOptions, type Option } from '../../needs/index.js';
+import { answer, create, listOpen, markGateway, type Card, type CreateOptions, type Option } from '../../needs/index.js';
 
 interface MethodRegistrar {
   registerMethod<P, R>(
@@ -16,10 +16,11 @@ export function registerNeedsMethods(server: MethodRegistrar): void {
   server.registerMethod('needs.answer', ({ id, choice }: { id: string; choice: number }) =>
     answer(id, choice, 'gateway'), auth);
   server.registerMethod('needs.create', ({ title, opts, ctx, source, ttl }: CreateParams) =>
-    create(title, opts, { ctx, source, ttl }), auth);
+    create(title, opts, { ctx, source, ttl, gateway: true }), auth);
 }
 
 export async function watchNeeds(onChange: (added: Card[]) => void): Promise<() => void> {
+  markGateway(true);
   let previous: Set<string> | undefined;
   let stopped = false;
   let polling = false;
@@ -43,6 +44,7 @@ export async function watchNeeds(onChange: (added: Card[]) => void): Promise<() 
   await poll();
   const timer = setInterval(poll, 2000);
   return () => {
+    markGateway(false);
     stopped = true;
     clearInterval(timer);
   };

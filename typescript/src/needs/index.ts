@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { access, link, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, appendFile, link, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -26,6 +26,7 @@ export interface Card {
   created: number;
   expires?: number | null;
   closedReason?: string;
+  gateway?: boolean;
 }
 
 export interface Answer {
@@ -39,11 +40,18 @@ export interface Answer {
 }
 
 export interface CreateOptions {
+  gateway?: boolean;
   id?: string;
   ctx?: string | null;
   source?: string;
   ttl?: number | null;
   expires?: number | null;
+}
+
+// Only cards issued in this process, not every card in the shared needs directory.
+let gatewayRunning = false;
+export function markGateway(running: boolean) {
+  gatewayRunning = running;
 }
 
 const now = () => Date.now() / 1000;
@@ -103,7 +111,7 @@ function validOptions(opts: Option[]): boolean {
 }
 
 export async function create(title: string, opts: (string | Option)[], {
-  id = randomUUID().replaceAll('-', ''), ctx = null, source = 'openrappter', ttl = null, expires,
+  id = randomUUID().replaceAll('-', ''), ctx = null, source = 'openrappter', ttl = null, expires, gateway = gatewayRunning,
 }: CreateOptions = {}, home = homeDir()): Promise<Card> {
   const path = await pathFor(id, false, home);
   if (typeof title !== 'string') throw new NeedError('Missing title');
@@ -122,7 +130,8 @@ export async function create(title: string, opts: (string | Option)[], {
     expires: expires === undefined ? (ttl == null ? null : created + ttl) : expires,
   };
   if (ctx != null) card.ctx = ctx;
-  await publish(path, card);
+  if (gateway) card.gateway = true;
+  await publish(path, card, true);
   await notify(card, home);
   return card;
 }
@@ -157,14 +166,24 @@ async function notify(card: Card, home: string): Promise<void> {
     return;
   }
   try {
-    const child = spawn(command, [card.id], {
-      detached: true, stdio: 'ignore', env: { ...process.env, OPENRAPPTER_NEEDS_DIR: await needsDir(home) },
-    });
-    child.on('error', () => {});
-    child.unref();
+    const dir = await needsDir(home);
+    // A detached notifier can outlive the gateway. Keep its words, never infer consent from prose.
+    const output = await open(join(dir, `${card.id}.reply.txt`), 'a', 0o600);
+    try {
+      const child = spawn(command, [card.id], {
+        detached: true, stdio: ['ignore', output.fd, 'ignore'], env: { ...process.env, OPENRAPPTER_NEEDS_DIR: dir },
+      });
+      child.on('error', () => console.warn(`Notifier failed for ${card.id}`));
+      child.unref();
+    } finally { await output.close(); }
   } catch {
-    // A broken notifier never blocks or breaks the card.
+    console.warn(`Could not notify for ${card.id}`);
   }
+}
+
+export async function recordText(id: string, text: string, home?: string) {
+  if (!await get(id, home)) throw new NeedError('No such card');
+  await appendFile(join(await needsDir(home), `${id}.reply.txt`), `${text}\n`, { mode: 0o600 });
 }
 
 export async function get(id: string, home?: string): Promise<Card | null> {
@@ -206,13 +225,30 @@ export async function expire(id: string, reason: string, home?: string): Promise
   });
 }
 
+export async function reportLapse(card: Card, home?: string) {
+  const id = `lapsed-${card.id}`;
+  if (await get(id, home)) return;
+  try {
+    await create(`Join lapsed: ${card.title}`, ['Got it'], {
+      id, source: 'lan', ctx: 'No machine was added. Compare both fingerprints on a new request.', ttl: 86400,
+      gateway: false,
+    }, home);
+  } catch (error) {
+    if (!await get(id, home)) throw error;
+  }
+}
+
 export async function answer(id: string, choice: number, by: string, home?: string): Promise<Answer> {
   const card = await get(id, home);
   const path = await pathFor(id, true, home);
+  if (card?.gateway && id.startsWith('join-') && expired(card) && !await exists(path)) {
+    await reportLapse(card, home);
+  }
   if (!card || expired(card) || await exists(path)) throw new NeedClosed(`Card closed or already answered: ${id}`);
   if (!Number.isInteger(choice) || choice < 1 || choice > card.opts.length) {
     throw new RangeError('Invalid choice');
   }
+
   const { label, action } = card.opts[choice - 1];
   const result: Answer = { v: 1, id, choice, label, by, answered: now() };
   if (action !== undefined) result.action = action;
@@ -268,6 +304,7 @@ export async function prune(maxAgeDays = 7): Promise<number> {
     const answered = ids.has(`${id}.answer`);
     if (!answered && !expired(card)) continue;
     await rm(await pathFor(id), { force: true });
+    await rm(join(await needsDir(), `${id}.reply.txt`), { force: true });
     if (answered) await rm(await pathFor(id, true), { force: true });
     count++;
   }

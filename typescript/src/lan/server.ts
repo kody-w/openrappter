@@ -15,7 +15,8 @@ import { RateLimiter } from '../security/rate-limiter.js';
 import { VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
-import { automatic, call, freshToken, helloDetails, joinSeconds, unreachable } from './client.js';
+import { call, freshToken, helloDetails, unreachable } from './client.js';
+import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, holdings, inventory, memoryRequest, reference, release } from './holdings.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
@@ -30,8 +31,8 @@ import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from 
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
 import { batch, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
-import { create, wait, withdraw } from '../needs/index.js';
-import { config, fingerprint, learnName, localPeer, nextCallsign, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
+import { create, withdraw } from '../needs/index.js';
+import { config, learnName, localPeer, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
 
 // Windows has no Unix sockets: a named pipe per OpenRappter home. Pipes can be opened by other local users, so the
 // CLI must also send the key in pairKeyPath (a file only this user can read) before a code is shown, on every OS.
@@ -41,7 +42,6 @@ export const socketPath = (home: string) => process.platform === 'win32'
 export const pairKeyPath = (home: string) => join(home, 'lan', 'pair.key');
 export const readPairKey = (home: string) => readFileSync(pairKeyPath(home), 'utf8').trim();
 const pairing = offer.extend({ code: z.string() });
-const joining = offer.extend({ minimum: automatic.optional() }).strict();
 const request = z.object({ method: z.string(), params: z.unknown() });
 const direct = job.extend({ claim: directClaim.optional() });
 
@@ -117,7 +117,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   const limit = new RateLimiter({ maxTokens: 30, refillRate: 1, refillInterval: 2000 });
   const transfers = new RateLimiter({ maxTokens: 16, refillRate: 1, refillInterval: 2000 });
   let joins: { host: string; time: number }[] = [];
-  let joiningNow = false;
+  await restoreGate(local);
+  let joiningNow = Promise.resolve();
   let active: { pairing: PairingCode; socket: Socket; attempts: number; cancel: () => void } | undefined;
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
@@ -213,6 +214,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
 
   // The gateway already watches this folder, including cards and answers written by other programs.
   function cardsChanged(added: Card[]) {
+    joiningNow = joiningNow.then(async () => { await restoreGate(local); })
+      .catch(() => console.error('Could not check LAN join cards.'));
     try {
       if (!notifyCommand(home)) for (const card of added) queueCard(home, card);
       for (const peer of peers(home)) {
@@ -338,48 +341,15 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (body.length > 2048 || caller === id) return deny();
       const input = joining.safeParse(params);
       if (!input.success || input.data.id !== caller) return deny();
-      const time = Date.now();
-      joins = joins.filter(j => time - j.time < 3600_000);
-      if (joiningNow || joins.length >= 5 || joins.filter(j => j.host === host).length >= 3) {
-        return reply({ status: 'busy' });
-      }
-      joins.push({ host, time });
-      joiningNow = true;
-      let cardId: string | undefined;
-      try {
-        const remote = input.data;
-        // An automatic joiner has only a provisional name (often RAPPTER-1, like the first machine). Show the number it
-        // will get, so the card never looks like an existing machine asking to join.
-        const preview = remote.minimum
-          ? `A new machine wants to join the pack as ${nextCallsign([local, ...peers(home).filter(p => p.id !== caller)], remote.minimum)}`
-          : `${remote.name} wants to join the pack`;
-        const card = await create(preview, ['Allow', 'Not now'], {
-          ctx: `Joiner: ${fingerprint(caller)}\nMember ${name}: ${fingerprint(id)}\nCheck these match the other card.`,
-          source: 'lan', ttl: joinSeconds,
-        });
-        cardId = card.id;
-        if (res.destroyed || stopped) return;
-        res.once('close', () => {
-          if (!res.writableEnded) void withdraw(card.id).catch(() => console.error('Could not withdraw join card'));
-        });
-        const answer = await wait(card.id, joinSeconds);
-        await withdraw(card.id);
-        cardId = undefined;
-        if (res.destroyed || stopped) return;
-        if (!answer || Date.now() >= card.expires! * 1000) return reply({ status: 'expired' });
-        if (answer.choice !== 1) return reply({ status: 'declined' });
-        const others = [local, ...peers(home).filter(p => p.id !== caller)];
-        const assigned = remote.minimum ? nextCallsign(others, remote.minimum) : undefined;
-        if (!assigned && others.some(p => p.name.toLowerCase() === remote.name.toLowerCase())) {
-          return reply({ status: 'conflict' });
-        }
-        const token = freshToken();
-        remember(local, { ...remote, name: assigned ?? remote.name }, host, token);
-        return reply({ name, id, port: local.port, token, assigned });
-      } finally {
-        joiningNow = false;
-        if (cardId) await withdraw(cardId);
-      }
+      const work = joiningNow.then(() => requestJoin(local, input.data, host, () => {
+        const time = Date.now();
+        joins = joins.filter(j => time - j.time < 3600_000);
+        if (joins.length >= 5 || joins.filter(j => j.host === host).length >= 3) return false;
+        joins.push({ host, time });
+        return true;
+      }));
+      joiningNow = work.then(() => {}, () => {}); // handle() reports errors to this caller
+      return reply(await work);
     }
     if (method === 'peer.pair') {
       const input = pairing.safeParse(params);
@@ -517,6 +487,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     control.close();
     server.close();
     server.closeAllConnections();
+    await joiningNow;
     await unpublish?.();
   }
   try {

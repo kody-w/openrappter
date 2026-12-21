@@ -65,3 +65,28 @@ your phone as a numbered question. A broken notifier never affects the card. The
 
 `openrappter needs list` shows open cards; `openrappter needs show <id>` prints one as JSON.
 
+## Relay to a phone through a paired machine
+
+If the PC cannot text you but the Mac can, [pair them](lan.md), leave both TypeScript gateways running with LAN
+enabled, and set up `needs.notify` on the Mac. On the PC:
+
+```sh
+openrappter needs relay Studio  # the Mac's paired name
+openrappter needs relay         # setting and reachability: online, pull-only or offline
+openrappter needs relay off
+```
+
+The setting is `needs.relay` in `config.json`. The CLI also saves `needs.relayId` to pin the selection across
+renames. Choose the peer again with the CLI to change it. A local notifier (including `OPENRAPPTER_NEEDS_NOTIFY`)
+takes priority, even if the command fails. There is no forwarding chain.
+
+New cards stay open locally. The Mac gets a separate card titled `PC: <title>` with source `relay:PC`, the same
+context, options and absolute deadline. Its normal notifier carries your question and reply. A reply from
+`imessage` appears on the PC as `imessage via Studio`. The first answer received on the PC wins. Withdrawal
+closes the other copy on the next exchange; expiry does not wait for the network. Turning relay off stops
+accepting answers without withdrawing the original.
+
+**Choose a peer you trust.** It sees the full question and can submit a choice or withdraw a card sent to it.
+The PC authenticates the Mac, not the person using its phone channel. The Mac cannot pick an arbitrary local
+card ID, change the original options or answer a closed card.
+

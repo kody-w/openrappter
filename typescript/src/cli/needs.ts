@@ -1,9 +1,40 @@
 import type { Command } from 'commander';
-import { answer, get, listOpen } from '../needs/index.js';
+import { answer, get, listOpen, notifyCommand } from '../needs/index.js';
+import { relaySetting } from '../lan/cards.js';
+import { hello } from '../lan/client.js';
+import { address, bonjour } from '../lan/discovery.js';
+import { recentlySeen } from '../lan/outbox.js';
+import { config, homeDir, localPeer } from '../lan/peers.js';
+import { paired } from './lan.js';
+import { saveConfig } from '../env.js';
+
+async function relay(requested?: string) {
+  const home = homeDir();
+  const { data, lan, path } = config(home);
+  if (requested !== undefined) {
+    const peer = requested === 'off' ? undefined : paired(requested);
+    const needs = typeof data.needs === 'object' ? data.needs : {};
+    const updated = { ...data, needs: { ...needs, relay: peer?.name, relayId: peer?.id } };
+    await saveConfig(updated, path);
+    return console.log(`Approval relay: ${peer?.name ?? 'off'}`);
+  }
+  const { name, peer } = relaySetting(home);
+  if (!name) return console.log('Approval relay: off');
+  let status = 'offline';
+  if (peer && lan.enabled) {
+    const local = await localPeer(home, lan);
+    const target = address(peer, await bonjour.find(1200));
+    const online = await hello(local, target).catch(() => undefined);
+    if (online) status = 'online (inbound)';
+    else if (recentlySeen(home, peer)) status = 'pull-only';
+  }
+  console.log(`Approval relay: ${peer?.name ?? name} (${status})${notifyCommand(home) ? '; local notifier takes priority' : ''}`);
+}
 
 // Approval cards from the command line: list the open ones and answer one (for a notifier relaying a person's reply).
 export function registerNeedsCommand(program: Command): void {
   const needs = program.command('needs').description('Approval cards: list open ones, answer one');
+  needs.command('relay [peer]').description('Show the approval relay, choose a paired peer, or turn it off').action(relay);
   needs.command('list').description('Open approval cards').action(async () => {
     const open = await listOpen();
     if (!open.length) return console.log('No open cards.');

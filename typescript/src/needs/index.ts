@@ -5,6 +5,7 @@ import { access, link, mkdir, readFile, readdir, rename, rm, writeFile } from 'n
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { homeDir } from '../lan/peers.js';
 
 export class NeedError extends Error {}
 export class NeedClosed extends NeedError {}
@@ -41,21 +42,22 @@ export interface CreateOptions {
   ctx?: string | null;
   source?: string;
   ttl?: number | null;
+  expires?: number | null;
 }
 
 const now = () => Date.now() / 1000;
 const validId = (id: string) => typeof id === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(id);
 const expired = (card: Card) => card.expires != null && card.expires <= now();
 
-export async function needsDir(): Promise<string> {
-  const dir = (process.env.OPENRAPPTER_NEEDS_DIR || '~/.openrappter/needs').replace(/^~(?=\/|$)/, homedir());
+export async function needsDir(home = homeDir()): Promise<string> {
+  const dir = (process.env.OPENRAPPTER_NEEDS_DIR || join(home, 'needs')).replace(/^~(?=\/|$)/, homedir());
   await mkdir(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 
-async function pathFor(id: string, answer = false): Promise<string> {
+async function pathFor(id: string, answer = false, home?: string): Promise<string> {
   if (!validId(id)) throw new NeedError('Invalid need id');
-  return join(await needsDir(), id + (answer ? '.answer.json' : '.json'));
+  return join(await needsDir(home), id + (answer ? '.answer.json' : '.json'));
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -100,26 +102,27 @@ function validOptions(opts: Option[]): boolean {
 }
 
 export async function create(title: string, opts: (string | Option)[], {
-  id = randomUUID().replaceAll('-', ''), ctx = null, source = 'openrappter', ttl = null,
-}: CreateOptions = {}): Promise<Card> {
-  const path = await pathFor(id);
+  id = randomUUID().replaceAll('-', ''), ctx = null, source = 'openrappter', ttl = null, expires,
+}: CreateOptions = {}, home = homeDir()): Promise<Card> {
+  const path = await pathFor(id, false, home);
   if (typeof title !== 'string') throw new NeedError('Missing title');
   if (ctx != null && typeof ctx !== 'string') throw new NeedError('Invalid context');
   if (typeof source !== 'string') throw new NeedError('Invalid source');
   if (ttl != null && !Number.isFinite(ttl)) throw new NeedError('Invalid ttl');
+  if (expires != null && !Number.isFinite(expires)) throw new NeedError('Invalid expiry');
   const options = Array.isArray(opts) ? opts.map(opt => typeof opt === 'string' ? { label: opt } : opt) : [];
   if (!validOptions(options)) throw new NeedError('Expected 1 to 9 labeled options');
-  if (await exists(path) || await exists(await pathFor(id, true))) {
+  if (await exists(path) || await exists(await pathFor(id, true, home))) {
     throw new NeedError(`Card already exists: ${id}`);
   }
   const created = now();
   const card: Card = {
     v: 1, id, title, opts: options, source, created,
-    expires: ttl == null ? null : created + ttl,
+    expires: expires === undefined ? (ttl == null ? null : created + ttl) : expires,
   };
   if (ctx != null) card.ctx = ctx;
   await publish(path, card);
-  await notify(card);
+  await notify(card, home);
   return card;
 }
 
@@ -127,10 +130,10 @@ export async function create(title: string, opts: (string | Option)[], {
  * `needs.notify` in ~/.openrappter/config.json. It gets the card id as its one argument and OPENRAPPTER_NEEDS_DIR in
  * its environment, runs detached, and anything it does wrong never affects the card. The answer still has to come
  * back through answer(): the notifier only carries the question to the person. */
-export function notifyCommand(): string | null {
+export function notifyCommand(home = homeDir()): string | null {
   if (process.env.OPENRAPPTER_NEEDS_NOTIFY) return process.env.OPENRAPPTER_NEEDS_NOTIFY;
   try {
-    const file = join(process.env.OPENRAPPTER_HOME || join(homedir(), '.openrappter'), 'config.json');
+    const file = join(home, 'config.json');
     if (!existsSync(file)) return null;
     const value = (JSON.parse(readFileSync(file, 'utf8')) as { needs?: { notify?: unknown } }).needs?.notify;
     return typeof value === 'string' && value ? value.replace(/^~(?=\/|$)/, homedir()) : null;
@@ -139,12 +142,22 @@ export function notifyCommand(): string | null {
   }
 }
 
-async function notify(card: Card): Promise<void> {
-  const command = notifyCommand();
-  if (!command) return;
+async function notify(card: Card, home: string): Promise<void> {
+  const command = notifyCommand(home);
+  if (!command) {
+    if (!card.source?.startsWith('relay:') && !expired(card)) {
+      try {
+        const { queueCard } = await import('../lan/cards.js');
+        queueCard(home, card);
+      } catch {
+        console.warn('Could not queue approval card for LAN relay.');
+      }
+    }
+    return;
+  }
   try {
     const child = spawn(command, [card.id], {
-      detached: true, stdio: 'ignore', env: { ...process.env, OPENRAPPTER_NEEDS_DIR: await needsDir() },
+      detached: true, stdio: 'ignore', env: { ...process.env, OPENRAPPTER_NEEDS_DIR: await needsDir(home) },
     });
     child.on('error', () => {});
     child.unref();
@@ -153,8 +166,8 @@ async function notify(card: Card): Promise<void> {
   }
 }
 
-export async function get(id: string): Promise<Card | null> {
-  const card = await read(await pathFor(id));
+export async function get(id: string, home?: string): Promise<Card | null> {
+  const card = await read(await pathFor(id, false, home));
   if (card?.v !== 1 || card.id !== id || typeof card.title !== 'string' ||
       !validOptions(card.opts) || !Number.isFinite(card.created) ||
       (card.expires != null && !Number.isFinite(card.expires)) ||
@@ -162,26 +175,26 @@ export async function get(id: string): Promise<Card | null> {
   return card;
 }
 
-async function files(): Promise<Set<string>> {
-  const entries = await readdir(await needsDir(), { withFileTypes: true });
+async function files(home?: string): Promise<Set<string>> {
+  const entries = await readdir(await needsDir(home), { withFileTypes: true });
   return new Set(entries.filter(entry => entry.isFile() && entry.name.endsWith('.json'))
     .map(entry => entry.name.slice(0, -5)));
 }
 
-export async function listOpen(): Promise<Card[]> {
+export async function listOpen(home?: string): Promise<Card[]> {
   const cards: Card[] = [];
-  const ids = await files();
+  const ids = await files(home);
   for (const id of ids) {
     if (!validId(id) || ids.has(`${id}.answer`)) continue;
-    const card = await get(id);
+    const card = await get(id, home);
     if (card && !expired(card)) cards.push(card);
   }
   return cards.sort((a, b) => a.created - b.created);
 }
 
-export async function answer(id: string, choice: number, by: string): Promise<Answer> {
-  const card = await get(id);
-  const path = await pathFor(id, true);
+export async function answer(id: string, choice: number, by: string, home?: string): Promise<Answer> {
+  const card = await get(id, home);
+  const path = await pathFor(id, true, home);
   if (!card || expired(card) || await exists(path)) throw new NeedClosed(`Card closed or already answered: ${id}`);
   if (!Number.isInteger(choice) || choice < 1 || choice > card.opts.length) {
     throw new RangeError('Invalid choice');
@@ -193,8 +206,8 @@ export async function answer(id: string, choice: number, by: string): Promise<An
   return result;
 }
 
-export async function readAnswer(id: string): Promise<Answer | null> {
-  const result = await read(await pathFor(id, true));
+export async function readAnswer(id: string, home?: string): Promise<Answer | null> {
+  const result = await read(await pathFor(id, true, home));
   return result?.v === 1 && result.id === id && Number.isInteger(result.choice) &&
     Number.isFinite(result.answered) ? result : null;
 }
@@ -211,8 +224,8 @@ export async function wait(id: string, timeout: number, poll = 0.25): Promise<An
   }
 }
 
-export async function withdraw(id: string): Promise<void> {
-  if (await get(id)) await rm(await pathFor(id), { force: true });
+export async function withdraw(id: string, home?: string): Promise<void> {
+  if (await get(id, home)) await rm(await pathFor(id, false, home), { force: true });
 }
 
 export async function prune(maxAgeDays = 7): Promise<number> {

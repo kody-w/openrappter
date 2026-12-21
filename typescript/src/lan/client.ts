@@ -2,9 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { request } from 'node:https';
 import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
+import { notifyCommand } from '../needs/index.js';
+import { relaySetting } from './cards.js';
 import { directTimeout, type Claim } from './outbox.js';
 import { create, withdraw } from '../needs/index.js';
-import { config, fingerprint, identity, learnName, nextCallsign, offer, peerId, peers, redactTokens, remember, setCallsign, type Address, type LocalPeer, type Peer } from './peers.js';
+import { config, fingerprint, identity, learnName, nextCallsign, offer, peerId, peers, redactTokens, remember, save, setCallsign, type Address, type LocalPeer, type Peer } from './peers.js';
 
 export const freshToken = () => randomBytes(32).toString('hex');
 export const joinSeconds = 600;
@@ -102,7 +104,14 @@ export async function joinPack(local: LocalPeer, target: Address) {
         (auto && !result.data.assigned)) throw new Error('Invalid join reply');
     remember(local, result.data, target.host, token);
     if (auto) local.name = setCallsign(home, undefined, result.data.assigned);
-    return `Joined ${result.data.name} as ${local.name}`;
+    // Remote-first: a machine that can't text the owner sends its approval cards through the member it joined.
+    const relayed = !notifyCommand(home) && !relaySetting(home).name;
+    if (relayed) {
+      const { path, data } = config(home);
+      const needs = typeof data.needs === 'object' && data.needs ? data.needs : {};
+      save(path, JSON.stringify({ ...data, needs: { ...needs, relay: result.data.name, relayId: result.data.id } }, null, 2));
+    }
+    return `Joined ${result.data.name} as ${local.name}${relayed ? `; approval cards go to the phone through ${result.data.name}` : ''}`;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ABORT_ERR') throw new Error('Join expired without an answer.');
     throw error;

@@ -10,8 +10,9 @@ an Allow card on a Mac, a firewall click on a MacBook, a sign-in on a Windows PC
 ## The rules
 
 1. **Every consent, sign-in and pairing step has a path the owner can finish remotely, and the answer is still their
-   own.** Approval cards reach the phone through the configured [needs relay](needs.md); the owner's reply answers
-   the card. No AI answers a card for them.
+   own.** Approval cards reach the phone through `needs.notify` (see [needs.md](needs.md)); the owner's reply answers
+   the card. A machine without a notifier can use `openrappter needs relay <paired-name>` to reach one that has
+   it. No AI answers a card for them.
 2. **Nothing waits silently on a screen.** A waiting task says who must act and where. A card nobody answered says it
    timed out, not that it was declined.
 3. **Steps that truly need hands are queued, not asked one at a time.** A firewall click, an admin (UAC/sudo) prompt,
@@ -58,6 +59,8 @@ for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Wind
   rule to a visit. Linux needs a working `systemctl --user` session. Missing Git, Python 3.11+, build tools
   or OS package permissions may need local setup before rerunning the installer.
 - [LAN tasks](lan.md#firewalled-peers) now work by outbound pull (rule 5). Ordinary messages still need that path.
+- [Approval relay](lan.md#approval-relay) works with one-way LAN access. If neither gateway can reach the other
+  before expiry, the card cannot reach the phone or get its reply through that peer.
 - A visit queued for another machine stays where it was queued; it should travel to that machine over LAN, and
   `visit list --all` should gather every machine's visits.
 - Windows has no presence signal yet.

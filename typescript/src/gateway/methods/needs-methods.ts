@@ -1,4 +1,4 @@
-import { answer, create, listOpen, type CreateOptions, type Option } from '../../needs/index.js';
+import { answer, create, listOpen, type Card, type CreateOptions, type Option } from '../../needs/index.js';
 
 interface MethodRegistrar {
   registerMethod<P, R>(
@@ -19,16 +19,20 @@ export function registerNeedsMethods(server: MethodRegistrar): void {
     create(title, opts, { ctx, source, ttl }), auth);
 }
 
-export async function watchNeeds(onChange: () => void): Promise<() => void> {
-  let previous: string | undefined;
+export async function watchNeeds(onChange: (added: Card[]) => void): Promise<() => void> {
+  let previous: Set<string> | undefined;
   let stopped = false;
   let polling = false;
   async function poll() {
     if (polling) return;
     polling = true;
     try {
-      const ids = (await listOpen()).map(card => card.id).sort().join(',');
-      if (!stopped && previous !== undefined && ids !== previous) onChange();
+      const cards = await listOpen();
+      const ids = new Set(cards.map(card => `${card.id}:${card.created}`));
+      if (!stopped && previous) {
+        const added = cards.filter(card => !previous?.has(`${card.id}:${card.created}`));
+        if (added.length || ids.size !== previous.size) onChange(added);
+      }
       previous = ids;
     } catch (error) {
       console.warn('Failed to poll approval cards:', error);

@@ -1,6 +1,6 @@
 import { LitElement, css, html, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { gateLabel, holds, type Gate, type PackStatus } from '../../../src/lan/pack-types.js';
+import { gateLabel, holds, type FindResults, type Gate, type PackStatus } from '../../../src/lan/pack-types.js';
 import { gateway } from '../services/gateway.js';
 
 @customElement('openrappter-pack')
@@ -48,11 +48,17 @@ export class OpenRappterPack extends LitElement {
     .inbound { color: #83ffb3; }
     .pull-only { color: #ffd479; }
     .offline { color: #ffa69b; }
+    form { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+    input { min-width: 0; flex: 1; }
+    input, button { font: inherit; padding: 0.5rem; }
   `;
 
   @property({ type: Boolean }) connected = false;
   @state() private pack?: PackStatus;
   @state() private failed = false;
+  @state() private results?: FindResults;
+  @state() private finding = false;
+  @state() private findFailed = false;
   private timer?: number;
   private loading = false;
 
@@ -76,6 +82,7 @@ export class OpenRappterPack extends LitElement {
     try {
       this.pack = await gateway.call<PackStatus>('pack.status');
       this.failed = false;
+      if (this.results?.unreached.length && !this.finding) void this.find({ answers: this.results.id });
     } catch {
       this.failed = true;
     } finally {
@@ -87,6 +94,19 @@ export class OpenRappterPack extends LitElement {
     return html`<div class="lamp ${status}">${text}</div>`;
   }
 
+  private async find(params: { words: string } | { answers: string }) {
+    this.finding = true;
+    this.findFailed = false;
+    if ('words' in params) this.results = undefined;
+    try {
+      this.results = await gateway.call<FindResults>('pack.find', params);
+    } catch {
+      this.findFailed = true;
+    } finally {
+      this.finding = false;
+    }
+  }
+
   render() {
     const pack = this.pack;
     const stale = !this.connected || this.failed;
@@ -96,6 +116,23 @@ export class OpenRappterPack extends LitElement {
         <small role="status">${stale ? (pack ? 'Update unavailable · last snapshot' : 'Waiting for gateway')
           : pack ? 'Monitoring · 15 s refresh' : 'Checking paddocks…'}</small>
       </header>
+      <section>
+        <h3>Find</h3>
+        <form @submit=${(event: SubmitEvent) => {
+          event.preventDefault();
+          const words = new FormData(event.currentTarget as HTMLFormElement).get('words');
+          if (typeof words === 'string' && words.trim()) void this.find({ words });
+        }}>
+          <input type="search" name="words" aria-label="Find holdings" required maxlength="512" placeholder="Name or origin">
+          <button ?disabled=${!this.connected || this.finding}>Find</button>
+        </form>
+        <div aria-live="polite">
+          ${this.findFailed ? html`<small>Find unavailable. Check the gateway.</small>` : ''}
+          ${this.results?.hits.map(hit => html`<article>${hit}</article>`)}
+          ${this.results?.unreached.map(reason => html`<article class="offline">${reason}</article>`)}
+          ${this.results && !this.results.hits.length ? html`<small>No matches in replies so far.</small>` : ''}
+        </div>
+      </section>
       ${pack ? this.panels(pack) : ''}
     `;
   }

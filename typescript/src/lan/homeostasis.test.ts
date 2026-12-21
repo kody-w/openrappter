@@ -1,0 +1,297 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { DreamAgent } from '../agents/DreamAgent.js';
+import * as visits from '../visits/index.js';
+import { create } from '../needs/index.js';
+import { withGatewayLease } from '../cli/lease.js';
+import { bestMember } from './abilities.js';
+import { duringTask } from './activity.js';
+import { scan, wanted } from './absorb.js';
+import { collapseEvidence } from './collapse.js';
+import { audit, digestHive, proposals } from './digest.js';
+import { checkpoint, log, restore } from './fold.js';
+import { dig, eligible, harvest, harvestList, job } from './harvest.js';
+import { hash, holdings } from './holdings.js';
+import { ladder, tend, watchHomeostasis } from './homeostasis.js';
+import { runIsolated, sandbox, scratch } from './judge-runner.js';
+import { append, changes, history, merge } from './ledger.js';
+import { resting } from './pack.js';
+import { day, exclusive, folder, vitals } from './rest-store.js';
+import { tidy } from './upkeep.js';
+
+let home: string;
+const a = 'a'.repeat(43), b = 'b'.repeat(43);
+const item = { kind: 'agent' as const, name: 'rain.js', sha256: hash('rain'), copies: 2 };
+const other = { ...item, sha256: hash('other') };
+const now = Date.UTC(2026, 11, 21);
+const configure = (opts: object) => writeFileSync(join(home, 'config.json'),
+  JSON.stringify({ callsign: 'A', homeostasis: { minFreeGB: 0.001, ...opts } }));
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'rest-'));
+  vi.stubEnv('OPENRAPPTER_HOME', home);
+  vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
+  vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', '');
+  vi.spyOn(visits, 'idleSeconds').mockReturnValue(600);
+  configure({});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+it('runs due gateway rhythms only while idle and stops with the gateway', async () => {
+  vi.useFakeTimers();
+  const stop = watchHomeostasis(home);
+  await duringTask(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(existsSync(folder(home))).toBe(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(vitals(home)?.gateway).toBe(true);
+  const time = vitals(home)?.time;
+  stop();
+  await vi.advanceTimersByTimeAsync(day);
+  expect(vitals(home)?.time).toBe(time);
+});
+
+it('orders owner steps by age then length', () => {
+  writeFileSync(join(home, 'visits.json'), JSON.stringify(['later', 'longer', 'a'].map((what, n) =>
+    ({ id: String(n), what, added: n ? 1 : 2, machine: 'A' }))));
+  expect(resting(home, [], s => s).waiting.map(w => w.text)).toEqual(['A: a', 'A: longer', 'A: later']);
+});
+
+it('merges by key independent of arrival order and flags both contradictory records', () => {
+  const first = changes(a, [], [item, other], now);
+  const second = changes(b, [], [item], now);
+  const rows = [...first, ...second];
+  expect(merge([...rows, ...second])).toEqual(merge([...rows].reverse()));
+  expect(collapseEvidence(merge(rows).view).get('agent:rain.js')?.get(item.sha256)).toBe(4);
+  const conflict = { ...first[0], copies: 5 };
+  const merged = merge([conflict, ...rows, conflict]);
+  expect(merged.contradictions).toHaveLength(2);
+  expect(merged.ledger).toHaveLength(4);
+  expect(merged).toEqual(merge([...rows, conflict]));
+});
+
+it('keeps changed and gone history while projecting current versions and copies', () => {
+  const first = changes(a, [], [item], now);
+  const next = changes(a, first, [other], now);
+  expect(next.map(d => d.change)).toEqual(['changed']);
+  const past = [...first, ...next];
+  expect(merge(past).view).toEqual(next);
+  const gone = changes(a, past, [], now);
+  expect(gone[0]).toMatchObject({ change: 'gone', copies: 0 });
+  expect(merge([...gone, ...past])).toMatchObject({ view: [], ledger: [...past, ...gone] });
+});
+
+it('does not raise a card, install, select or write outside homeostasis; repeats leave all mtimes intact', async () => {
+  mkdirSync(join(home, 'agents'));
+  writeFileSync(join(home, 'agents', 'rain.js'), 'rain');
+  const snapshot = () => readdirSync(home, { recursive: true, encoding: 'utf8' }).sort()
+    .filter(f => statSync(join(home, f)).isFile()).map(f => [f, statSync(join(home, f)).mtimeMs]);
+  const before = snapshot();
+  await tend({ gateway: true, dryRun: true });
+  expect(snapshot()).toEqual(before);
+  const first = await tend({ gateway: true });
+  expect(first.ran).toContain('sense');
+  expect(first.ran).not.toContain('digest');
+  const after = snapshot();
+  expect(after.filter(([f]) => !String(f).startsWith('homeostasis/'))).toEqual(before);
+  await tend({ gateway: true });
+  expect(snapshot()).toEqual(after);
+  expect(history(home).find(d => d.name === item.name)?.change).toBe('new');
+  expect(vitals(home)?.level).toBe('safe');
+});
+
+it('keeps ask and automatic folds out of a tending pass', async () => {
+  const peer = { id: b, name: 'B', host: 'localhost', port: 1234, paired_at: new Date(now).toISOString(),
+    token_for_them_to_use: hash('issued'), token_we_use: hash('used') };
+  writeFileSync(join(home, 'peers.json'), JSON.stringify([peer]));
+  const remote = join(home, 'there');
+  mkdirSync(join(remote, 'agents'), { recursive: true });
+  writeFileSync(join(remote, 'agents', item.name), 'rain');
+  await exclusive(home, async () => {
+    expect((await scan(home, peer, holdings(remote))).missing).toContain('agent:rain.js');
+    expect(wanted(home, peer)).toEqual([]);
+  });
+  expect(resting(home, [], s => s).waiting[0].text).toContain('rain.js');
+  expect(readdirSync(home).sort()).toEqual(['config.json', 'homeostasis', 'peers.json', 'there']);
+});
+
+it('enforces both disable switches', async () => {
+  configure({ enabled: false });
+  expect(await tend()).toMatchObject({ disabled: true });
+  configure({});
+  vi.stubEnv('OPENRAPPTER_NO_HOMEOSTASIS', '1');
+  expect(await tend()).toMatchObject({ disabled: true });
+  expect(existsSync(folder(home))).toBe(false);
+});
+
+it('drops immediately on activity or low memory, and tidies rather than harvesting on low disk', async () => {
+  configure({ minDiskGB: 1e9 });
+  const result = await tend({ gateway: true });
+  expect(result.ran).toContain('tidy');
+  expect(result.ran).not.toContain('harvest');
+  expect(result.members[0].reason).toBe('short of disk');
+  configure({ minFreeGB: 1e9 });
+  expect((await tend({ gateway: true })).members[0].reason).toBe('short of memory');
+  configure({});
+  await duringTask(async () => expect((await tend({ gateway: true })).members[0].reason).toBe('owner active'));
+  expect(ladder({ gateway: true, memory: true, disk: true, active: false, paired: false,
+    listed: true, digested: true, safe: true }).level).toBe('safe');
+});
+
+it('shelves verified bytes before rotating, skipping linked files and open cards', async () => {
+  configure({ logBytes: 2 });
+  await create('expired', ['no'], { id: 'old', ttl: -1 });
+  await create('open', ['yes'], { id: 'open' });
+  writeFileSync(join(home, 'gateway.log'), 'large');
+  mkdirSync(join(home, 'scratch'));
+  const scratch = join(home, 'scratch', 'old');
+  writeFileSync(scratch, 'notes');
+  utimesSync(scratch, 1, 1);
+  writeFileSync(join(home, 'scratch', 'journal.json'), '{}');
+  utimesSync(join(home, 'scratch', 'journal.json'), 1, 1);
+  symlinkSync(join(home, 'config.json'), join(home, 'scratch', 'link'));
+  expect(await tidy(home, Date.now(), false)).toEqual(['needs/old.json', 'gateway.log', 'scratch/journal.json', 'scratch/old']);
+  expect(readFileSync(join(folder(home), 'shelf', hash('large'), 'gateway.log'), 'utf8')).toBe('large');
+  expect(statSync(join(home, 'gateway.log')).size).toBe(0);
+  expect(existsSync(join(home, 'needs', 'open.json'))).toBe(true);
+  expect(existsSync(join(home, 'scratch', 'link'))).toBe(true);
+  writeFileSync(scratch, 'notes');
+  utimesSync(scratch, 1, 1);
+  writeFileSync(join(folder(home), 'shelf', hash('notes'), 'scratch_old'), 'damaged');
+  await expect(tidy(home, Date.now(), false)).rejects.toThrow('verification');
+  expect(readFileSync(scratch, 'utf8')).toBe('notes');
+});
+
+it('pins Dream to audit, never dream or prune, and never includes memory excerpts', async () => {
+  const data = JSON.stringify({ a: { message: 'private text', timestamp: '2000-01-01', importance: 1 } });
+  writeFileSync(join(home, 'memory.json'), data);
+  const spy = vi.spyOn(DreamAgent.prototype, 'perform');
+  expect(await audit(home)).toMatchObject({ stale_pruned: 1 });
+  expect(spy.mock.calls).toEqual([[{ action: 'audit', dry_run: true }]]);
+  expect(readFileSync(join(home, 'memory.json'), 'utf8')).toBe(data);
+});
+
+it('only shelves restored checkpoints past the cutoff and respects a gateway lease', async () => {
+  const old = checkpoint(home, undefined, []);
+  restore(home, old.id);
+  const active = checkpoint(home, undefined, []);
+  expect(await tidy(home, Date.now(), false)).toEqual([]);
+  expect(await tidy(home, Date.now() + 31 * day, false)).toEqual([`absorb/checkpoints/${old.id}/journal.json`]);
+  expect(log(home).map(j => j.id)).toEqual([active.id]);
+  const touch = vi.fn();
+  await withGatewayLease(async () => expect(await withGatewayLease(touch)).toBe(false));
+  expect(touch).not.toHaveBeenCalled();
+  expect(await withGatewayLease(touch)).toBe(true);
+});
+
+it('only notifies once per changed UTC day and reports prolonged symptoms', async () => {
+  const notifier = join(home, 'notify');
+  writeFileSync(notifier, '#!/bin/sh\nprintf "%s\\n" "$1" >> "$OPENRAPPTER_DIGEST.sent"\n', { mode: 0o700 });
+  vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', notifier);
+  configure({ notice: true });
+  await tend({ gateway: true, rhythm: 'pulse' });
+  const self = { ...vitals(home)!, belowSince: now - day };
+  const report = await digestHive(home, [self], now);
+  expect(report.symptoms).toContain('A below Belonging for a day');
+  const sent = join(folder(home), 'digest.json.sent');
+  expect(existsSync(sent)).toBe(false);
+  append(home, changes(self.id, [], [item], now));
+  await digestHive(home, [self], now);
+  append(home, changes(self.id, history(home), [other], now + 1));
+  await digestHive(home, [self], now + 1);
+  await digestHive(home, [self], now + day);
+  expect(readFileSync(sent, 'utf8')).toBe('digest\n');
+  expect(existsSync(join(home, 'needs'))).toBe(false);
+});
+
+it('validates proposals against the view and never proposes copying a specialty', async () => {
+  await tend({ gateway: true, rhythm: 'pulse' });
+  const self = vitals(home)!;
+  const peer = { ...self, id: b, name: 'B', specialties: [item.name] };
+  const view = changes(b, [], [item], now);
+  append(home, view);
+  const p = { action: 'assimilate', member: b, target: self.id, name: item.name, kind: item.kind, sha256: item.sha256 };
+  expect(() => proposals({ proposals: [p] }, view, [self, peer])).toThrow();
+  expect((await digestHive(home, [self, peer], now)).proposals).toEqual([]);
+  peer.specialties = [];
+  expect(proposals({ proposals: [p] }, view, [self, peer])).toHaveLength(1);
+  expect(() => proposals({ proposals: [{ ...p, command: 'run' }] }, view, [self, peer])).toThrow();
+  expect(() => proposals({ proposals: [{ ...p, sha256: hash('missing') }] }, view, [self, peer])).toThrow();
+});
+
+it('restricts classes and paid work and prefers the specialist', () => {
+  const j = job.parse({ class: 'local', name: 'render', needs: ['blender'], minutes: 2, command: 'blender' });
+  for (const kind of ['publish', 'delete', 'other-owner', 'card']) expect(eligible(job.parse({ ...j, class: kind }), true)).toBe(false);
+  expect(eligible({ ...j, paid: true }, false)).toBe(false);
+  expect(eligible({ ...j, modelSignIn: true }, false)).toBe(false);
+  expect(eligible({ ...j, source: 'accepted', paid: true }, true)).toBe(false);
+  expect(eligible({ ...j, paid: true }, true)).toBe(true);
+  expect(bestMember([{ id: a, specialties: [], abilities: j.needs }, { id: b, specialties: j.needs, abilities: j.needs }], j.needs).id).toBe(b);
+});
+
+async function sandboxFixtures() {
+  // As in collapse.test.ts, a nested OS sandbox may be forbidden in CI.
+  try { await scratch(dir => runIsolated(dir, [process.execPath, '-v'], 0)); }
+  catch (error) {
+    if (!(error instanceof Error) || !/sandbox_apply: Operation not permitted|bwrap.*(?:ENOENT|not permitted|namespace)/i.test(error.message)) throw error;
+    vi.spyOn(sandbox, 'launch').mockImplementation((dir, [node, ...args]) => {
+      if (node !== process.execPath) throw Error('Node fixtures only');
+      const flag = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
+      return [node, flag, `--allow-fs-read=${dir}`, `--allow-fs-write=${dir}`, ...args];
+    });
+  }
+}
+
+it('keeps work in the draft directory, stops on return and leaves the job resumable', async () => {
+  await sandboxFixtures();
+  await tend({ gateway: true, rhythm: 'pulse' });
+  const self = vitals(home)!;
+  const backlog = folder(home, 'backlog');
+  mkdirSync(backlog);
+  const write = (command: string) => writeFileSync(join(backlog, 'a.json'), JSON.stringify({
+    name: 'away', class: 'local', needs: ['node'], minutes: 1, command,
+  }));
+  write(`node -e "setTimeout(()=>{},30000)"`);
+  let checks = 0;
+  expect(await harvest(home, self, [self], () => ++checks === 1, false)).toMatchObject({ paused: 'away' });
+  expect(harvestList(home)).toEqual([]);
+  write(`node -e "require('fs').writeFileSync('draft','ok');require('fs').writeFileSync('${home}/escape','bad')"`);
+  await harvest(home, self, [self], () => true, false);
+  expect(existsSync(join(home, 'escape'))).toBe(false);
+  expect(readFileSync(join(folder(home), 'harvest/away/work/draft'), 'utf8')).toBe('ok');
+  expect(harvestList(home)[0].code).not.toBe(0);
+});
+
+it('reports loose authored files locally and only hashes in the hive', async () => {
+  const root = join(home, 'projects');
+  mkdirSync(join(root, 'loose'), { recursive: true });
+  writeFileSync(join(root, 'loose', 'essay.md'), 'essay');
+  writeFileSync(join(root, 'another.txt'), 'essay');
+  configure({ roots: [root] });
+  const report = await dig(home, a, new Set([hash('essay')]), false, () => true);
+  expect(report.projects[0].status).toBe('not a repo');
+  expect(report.files.map(f => f.known)).toEqual([true, true]);
+  expect(history(home)).toMatchObject([{ kind: 'loose', copies: 2, sha256: hash('essay') }]);
+  expect(JSON.stringify(history(home))).not.toContain('essay');
+  expect(readFileSync(join(root, 'loose', 'essay.md'), 'utf8')).toBe('essay');
+});
+
+it('passes reports on stdin and rejects cold-store claims outside the report', async () => {
+  await sandboxFixtures();
+  const root = join(home, 'work');
+  mkdirSync(root);
+  writeFileSync(join(root, 'draft.txt'), 'draft');
+  const tool = join(home, 'store.cjs');
+  configure({ roots: [root], coldStore: `node "${tool}"` });
+  writeFileSync(tool, `console.log(JSON.stringify({stored:['${hash('unlisted')}']}))`);
+  await expect(dig(home, a, new Set(), false, () => true)).rejects.toThrow();
+  expect(existsSync(join(folder(home), 'cold-store.json'))).toBe(false);
+  writeFileSync(tool, `const {files}=JSON.parse(require('fs').readFileSync(0));console.log(JSON.stringify({stored:[files[0].sha256]}))`);
+  await dig(home, a, new Set(), false, () => true);
+  expect(JSON.parse(readFileSync(join(folder(home), 'cold-store.json'), 'utf8'))).toEqual({ stored: [hash('draft')] });
+});

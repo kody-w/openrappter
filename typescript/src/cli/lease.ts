@@ -38,10 +38,21 @@ function change(thing: string, next?: Lease, who?: string) {
   mkdirSync(lock, { mode: 0o700 });
   try {
     const current = held(thing);
-    if (current && (next || (who && current.who !== who))) return busy(current);
+    if (current && (next || (who && current.who !== who))) {
+      busy(current);
+      return false;
+    }
     if (next) save(file, JSON.stringify(next));
     else if (current) unlinkSync(file);
+    return true;
   } finally { rmdirSync(lock); }
+}
+
+export async function withGatewayLease(work: () => Promise<void>) {
+  const who = `homeostasis-${process.pid}`;
+  if (held('gateway') || !change('gateway', { thing: 'gateway', who, until: Date.now() + 60_000 })) return false;
+  try { await work(); return true; }
+  finally { change('gateway', undefined, who); }
 }
 
 export function allowGateway(action: string, force = false) {
@@ -61,7 +72,7 @@ export function registerLeaseCommand(program: Command) {
       change(thing, lease.parse({ thing, who: opts.who, why: opts.why, until: Date.now() + Math.ceil(minutes * 60_000) }));
     });
   cmd.command('release <thing>').option('--who <worker>', 'Only release this worker’s lease')
-    .action((thing: string, opts) => change(thing, undefined, opts.who));
+    .action((thing: string, opts) => { change(thing, undefined, opts.who); });
   cmd.command('list').action(() => {
     if (!existsSync(folder())) return;
     for (const file of readdirSync(folder()).sort()) {

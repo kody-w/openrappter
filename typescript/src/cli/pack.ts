@@ -3,6 +3,9 @@ import { packStatus } from '../lan/pack.js';
 import { packFind } from '../lan/find.js';
 import { gateLabel, holds } from '../lan/pack-types.js';
 import { line } from './visit.js';
+import { rhythm, tend } from '../lan/homeostasis.js';
+import { harvestList } from '../lan/harvest.js';
+import { homeDir } from '../lan/peers.js';
 
 export function registerPackCommand(program: Command) {
   const pack = program.command('pack').description('Show this machine and its paired pack')
@@ -42,6 +45,35 @@ export function registerPackCommand(program: Command) {
         console.log(command); // Let the terminal wrap without breaking copy/paste.
       }
     });
+  for (const action of ['tend', 'dig']) {
+    const command = pack.command(action).description(action === 'dig' ? 'Report local projects and loose authored files' : 'Run due homeostasis rhythms')
+      .option('--dry-run', 'Preview without changing anything');
+    if (action === 'tend') command.option('--rhythm <name>', rhythm.options.join('|'));
+    command.action(async opts => {
+      const report = await tend({ rhythm: action === 'dig' ? 'harvest' : rhythm.optional().parse(opts.rhythm),
+        dig: action === 'dig', dryRun: opts.dryRun });
+      if (pack.opts().json) return console.log(JSON.stringify(report));
+      if ('disabled' in report) return line('Homeostasis disabled');
+      report.members.forEach(m => line(`${m.name}: ${m.level}, ${m.reason}`));
+      line(report.ran.length ? report.ran.join(', ') : 'Nothing due');
+      report.changes?.forEach(d => line(`${d.change}: ${d.kind}:${d.name}`));
+      report.digest?.jobs.forEach(line);
+      report.dig?.projects.forEach(p => line(`${p.status}: ${p.path}`));
+      report.dig?.files.forEach(f => line(`${f.sha256} ${f.known ? 'known' : 'new'} ${f.path}`));
+    });
+  }
+  pack.command('waiting').description('Show owner steps, oldest first').action(async () => {
+    const rows = (await packStatus()).resting!.waiting;
+    if (pack.opts().json) return console.log(JSON.stringify(rows));
+    rows.forEach(w => line(w.text));
+    if (!rows.length) line('Nothing waiting');
+  });
+  pack.command('harvest').description('List local drafts, newest first').action(() => {
+    const rows = harvestList(homeDir());
+    if (pack.opts().json) return console.log(JSON.stringify(rows));
+    rows.forEach(r => line(`${new Date(r.finished).toISOString()} ${r.name}: ${r.code ? `exit ${r.code}` : 'draft ready'}`));
+    if (!rows.length) line('No drafts yet');
+  });
   pack.command('find [words...]').description('Locate holdings across the pack, up to three hops away')
     .option('--kind <kind>', 'Only this kind of holding')
     .option('--wait <seconds>', 'Allow time for late check-ins', Number)

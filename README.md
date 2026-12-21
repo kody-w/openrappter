@@ -50,6 +50,7 @@ Or try the quickstart demo: `git clone https://github.com/kody-w/openrappter.git
 ## Add a machine to your pack
 
 See your [Pack dashboard](docs/pack.md) at `/pack` or run `openrappter pack` for paired machines, visits and approvals.
+[Homeostasis](docs/homeostasis.md) keeps the pack listed while idle. Preview a pass with `openrappter pack tend --dry-run` and see owner steps with `openrappter pack waiting`.
 The [hive operations field notes](docs/hive-operations.md) record what running a pack across real machines has taught so far. The [hive protocol](docs/hive-protocol.md) is the rules drawn from them.
 
 Use [Absorb](docs/absorb.md) to find agents on paired machines or bring verified agents and skills home with approval.

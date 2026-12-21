@@ -9,6 +9,7 @@ import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, inst
 import { log } from './fold.js';
 import { choices } from './choices.js';
 import { bench, benchHash, openBenches } from './benches.js';
+import { abilities, capabilities } from './abilities.js';
 export { hash, olderBody, stat };
 
 const MB = 1024 ** 2;
@@ -68,6 +69,7 @@ export function route(i: Item, peer: Pick<Peer, 'id' | 'name'>) {
 export const inventory = z.object({
   items: item.array().max(512), digest,
   facts: z.object({
+    ...capabilities.partial().shape,
     os: z.string().regex(/^\w{1,20}$/), arch: z.string().regex(/^\w{1,20}$/),
     cpus: z.number().int().nonnegative(), memoryGB: z.number().nonnegative(), copilot: z.boolean(),
   }),
@@ -337,11 +339,7 @@ export function holdings(home: string, recipient?: string, paths?: Map<string, s
       paths?.set(hash(`organ:${name}`), join(organs, name));
     }
   }
-  const credentials = join(home, 'credentials');
-  const facts = {
-    os: process.platform, arch: process.arch, cpus: cpus().length, memoryGB: Math.round(totalmem() / 1024 ** 3),
-    copilot: !!(stat(credentials)?.isDirectory() && stat(join(credentials, 'github-token.json'))?.isFile()),
-  };
+  const facts = holdingFacts(home);
   for (const { item, source } of repoSources(home, journals)) {
     items.push(item);
     if (paths && !paths.has(item.sha256)) paths.set(item.sha256, directory(home, source));
@@ -368,4 +366,12 @@ export function holdings(home: string, recipient?: string, paths?: Map<string, s
     return !recipient || (i.origin?.id !== recipient && i.via?.id !== recipient && !(i.kind === 'memory-store' && i.origin));
   });
   return inventory.parse({ items: values, facts, digest: listDigest(values) });
+}
+
+export function holdingFacts(home: string) {
+  const credentials = join(home, 'credentials');
+  return {
+    ...abilities(home), os: process.platform, arch: process.arch, cpus: cpus().length, memoryGB: Math.round(totalmem() / 1024 ** 3),
+    copilot: !!(stat(credentials)?.isDirectory() && stat(join(credentials, 'github-token.json'))?.isFile()),
+  };
 }

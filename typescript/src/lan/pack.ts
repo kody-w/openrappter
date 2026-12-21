@@ -12,6 +12,42 @@ import { packVisits } from './visits.js';
 import { counts, packBenches, scanned } from './absorb.js';
 import { benchLines } from './benches.js';
 import { holdings, key } from './holdings.js';
+import { z } from 'zod';
+import { restState } from './homeostasis.js';
+import { harvestList } from './harvest.js';
+import { history } from './ledger.js';
+import { day, folder, load, vitals } from './rest-store.js';
+import { loadVisits } from '../visits/index.js';
+
+export function resting(home: string, cards: Awaited<ReturnType<typeof listOpen>>, display: (s: string) => string,
+  visits: Awaited<ReturnType<typeof packVisits>>['open'] = loadVisits(home).filter(v => !v.done)) {
+  const state = restState(home);
+  const known = peers(home);
+  const members = [vitals(home), ...known.map(p => state.members.find(m => m.id === p.id))];
+  const waiting = [
+    ...Object.values(state.waiting).flat(),
+    ...visits.map(v => ({ since: v.added ?? 0, text: `${v.machine}: ${v.what}` })),
+    ...cards.map(c => ({ since: Math.floor(c.created * 1000), text: `Review ${c.source === 'absorb' ? 'absorb ' : ''}approval in needs` })),
+  ];
+  for (const peer of known) {
+    const listed = load(join(folder(home), `listed-${peer.id}.json`),
+      z.object({ paired: z.string(), missing: z.string().array() }));
+    if (listed?.paired === peer.paired_at) {
+      for (const id of listed.missing) if (!waiting.some(w => w.text.startsWith(`${id} listed`))) {
+        waiting.push({ since: Date.parse(peer.paired_at), text: `${id} listed on ${peer.name}` });
+      }
+    }
+  }
+  return {
+    members: members.map((p, i) => ({
+      name: display(i ? known[i - 1].name : config(home).lan.name), time: p?.time, level: p?.level, reason: p?.reason,
+    })),
+    changes: history(home).filter(d => d.digest === Math.floor(Date.now() / day)).length,
+    waiting: waiting.map(w => ({ ...w, text: display(w.text) }))
+      .sort((a, b) => a.since - b.since || a.text.length - b.text.length),
+    harvest: harvestList(home),
+  };
+}
 
 const unix = 'curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join';
 const hatchery = {
@@ -57,6 +93,7 @@ export async function packStatus(): Promise<PackStatus> {
       .replace(/[\w-]{43,}/g, '[redacted]');
   }
   return {
+    resting: resting(home, cards, display, visits.open),
     local: {
       name: display(config(home).lan.name), os: process.platform, version: VERSION,
       lan: lan.enabled, autostart: autostartInstalled(), holds: counts(here),

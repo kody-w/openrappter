@@ -26,12 +26,15 @@ it('opens /pack, keeps the snapshot on a failed refresh and stops polling on dep
       peers: [{ name: 'Desk', status: 'pull-only', fingerprint: 'ABCD-1234' }],
       visits: [{ machine: 'Desk', what: 'Attach drive' }], unavailable: ['Desk'],
       openCards: 2, hatchery: { Linux: 'install --join' },
+      resting: { members: [{ name: 'Studio', level: 'thriving', reason: 'harvesting', time: 123 }],
+        changes: 3, waiting: [{ text: 'Check pairing' }], harvest: [{ name: 'render', code: 0, finished: 456 }] },
     };
   });
   const app = document.body.appendChild(new OpenRappterApp());
   await vi.advanceTimersByTimeAsync(0);
   const page = app.shadowRoot!.querySelector('openrappter-pack')!;
-  for (const text of ['Studio', 'Desk · Pull-only', 'Attach drive', '2 open approval cards', '--join']) {
+  for (const text of ['Studio', 'Desk · Pull-only', 'Attach drive', '2 open approval cards', '--join',
+    'Resting', 'thriving, harvesting', '3 changes today', 'Waiting (1)', 'Check pairing', 'render: draft ready']) {
     expect(page.shadowRoot!.textContent).toContain(text);
   }
   page.shadowRoot!.querySelector('input')!.value = 'clouds';

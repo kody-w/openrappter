@@ -783,7 +783,7 @@ program
 program
   .argument('[message]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
-  .option('--on <peer-name>', 'Run --task on a paired machine')
+  .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
   .option('--wait', 'Wait for a queued LAN result (default)', true)
   .option('--no-wait', 'Return the queued LAN task ID immediately')
   .option('--ttl <seconds>', 'LAN task lifetime in seconds (default 3600)', Number)

@@ -49,7 +49,7 @@ export class DreamAgent extends BasicAgent {
   private memoryDir: string;
   private memoryFile: string;
 
-  constructor() {
+  constructor(home = HOME_DIR) {
     const metadata: AgentMetadata = {
       name: 'Dream',
       description:
@@ -79,7 +79,7 @@ export class DreamAgent extends BasicAgent {
       },
     };
     super('Dream', metadata);
-    this.memoryDir = HOME_DIR;
+    this.memoryDir = home;
     this.memoryFile = path.join(this.memoryDir, 'memory.json');
   }
 

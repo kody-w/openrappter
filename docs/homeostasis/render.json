@@ -1,0 +1,8 @@
+{
+  "name": "scene-preview",
+  "class": "local",
+  "needs": ["blender", "gpu"],
+  "input": "/projects/scene",
+  "command": "blender -b /projects/scene/preview.blend -o ./frame-#### -F PNG -f 1",
+  "minutes": 30
+}

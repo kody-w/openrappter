@@ -204,7 +204,7 @@ function changes(dir: string, home: string) {
   return status.filter(line => {
     if (!line.startsWith('?? ')) return true;
     const name = line.slice(3);
-    if (dir === root && /^(benches|leases)\//.test(name)) return false;
+    if (dir === root && /^(benches|leases|homeostasis)\//.test(name)) return false;
     if (dir === join(root, 'source') && /^(memory|sessions)\.json$/i.test(name)) return false;
     return dir !== root || !/^(?:\.|absorb\/|agents\/|credentials\/|lan\/|logs\/|needs\/|node\/|skills\/|tools\/|workspace\/|(?:data|memory)\/(?:sessions|memory)\.json$|(?:memory|sessions)\.json@|[^/]*\.(?:json|pid|log)$|peer-id$)/i.test(name);
   });

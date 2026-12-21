@@ -1,0 +1,8 @@
+{
+  "name": "preview-batch",
+  "class": "local",
+  "needs": ["ffmpeg"],
+  "input": "/projects/clips",
+  "command": "ffmpeg -nostdin -y -loglevel error -i /projects/clips/one.mov -i /projects/clips/two.mov -map 0:v -vf scale=640:-2 one.mp4 -map 1:v -vf scale=640:-2 two.mp4",
+  "minutes": 20
+}

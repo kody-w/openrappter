@@ -220,6 +220,13 @@ Status: proven.
 
 ## 13. Homeostasis: what the hive does while it waits
 
+[Homeostasis commands and contracts](homeostasis.md). **Proven in TypeScript tests**:
+idle scheduling, ladder gates, unchanged file times, verified shelving, audit-only memory,
+one notice per changed day, paired delta replay and contradiction retention. The
+[pass tests](../typescript/src/lan/homeostasis.test.ts) and [paired tests](../typescript/src/lan/lan.test.ts)
+use disposable homes. This is not proof of unattended operation across every OS,
+backup restoration or automatic safekeeping of unpublished work.
+
 When no instruction is open, the hive holds itself steady. Each worker senses, compares what it finds with the
 healthy state below, and makes the smallest correction that restores it. It keeps the hive tidy over time and never
 surprises the owner.

@@ -10,6 +10,7 @@ import { activeVersion, canFold, holdings, inspect, item, key, localFiles, owner
 import { judge, weld, type Candidate, type Verdict } from './judge.js';
 import { config, localPeer, peers, type Peer } from './peers.js';
 import { cap, hash } from './repos.js';
+import { history, merge, type Delta } from './ledger.js';
 
 const settings = (home: string) => z.object({
   margin: z.number().nonnegative().default(0), auto: policy.default('ask'), collapser: z.string().min(1).optional(),
@@ -23,6 +24,20 @@ interface Version {
   active: boolean;
 }
 
+// A digest supplies evidence only. A candidate still needs a live holding
+// and must pass the ordinary permissions and byte checks on demand.
+export function collapseEvidence(rows: Delta[]) {
+  const versions = new Map<string, Map<string, number>>();
+  for (const i of rows) {
+    if (i.kind !== 'agent' && i.kind !== 'brainstem-agent') continue;
+    const id = `${i.kind}:${i.name}`;
+    const group = versions.get(id) ?? new Map<string, number>();
+    group.set(i.sha256, (group.get(i.sha256) ?? 0) + i.copies);
+    versions.set(id, group);
+  }
+  return versions;
+}
+
 function wave(home: string, name: string) {
   const versions = new Map<string, Version>();
   function add(i: Item, peer?: Peer) {
@@ -34,6 +49,8 @@ function wave(home: string, name: string) {
   for (const i of holdings(home).items) add(i);
   for (const p of peers(home)) for (const i of scanned(home, p)?.remote.items ?? []) add(i, p);
   const rows = [...versions.values()].sort((a, b) => a.item.sha256.localeCompare(b.item.sha256));
+  const evidence = collapseEvidence(merge(history(home)).view);
+  for (const v of rows) v.copies = Math.max(v.copies, evidence.get(key(v.item))?.get(v.item.sha256) ?? 0);
   if (!rows.length) throw new Error(`No holding named ${name}`);
   const kind = rows[0].item.kind;
   if (kind === 'repo' || kind === 'organ' || kind === 'bench' || rows.some(v => v.item.kind !== kind)) {

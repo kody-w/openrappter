@@ -37,6 +37,10 @@ import { activeVersion, fetchHolding, hash, holdings, key, useVersion } from './
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
 import { holds } from './pack-types.js';
+import { append, changes, exchangeDeltas, history, merge } from './ledger.js';
+import { tend } from './homeostasis.js';
+import * as presence from '../visits/index.js';
+import { DreamAgent } from '../agents/DreamAgent.js';
 
 const host = '127.0.0.1';
 const settings = { enabled: true, port: 0, name: 'A' };
@@ -1100,6 +1104,49 @@ describe('LAN peers', () => {
       expect(late.hits).toEqual([expect.stringContaining('skill:rain on B')]);
     }, { timeout: 5000 });
     expect((await listOpen()).some(card => card.source === 'pack')).toBe(false);
+  });
+
+  it('exchanges paged changes on one paired route, replays cleanly and rejects a forged author', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const rows = Array.from({ length: 260 }, (_, n) =>
+      ({ kind: 'agent' as const, name: `a${n}.js`, copies: 1, sha256: hash(String(n)) }));
+    append(a.local.home, changes(a.local.id, [], rows, Date.now()));
+    append(b.local.home, changes(b.local.id, [], rows.slice(1), Date.now()));
+    await exchangeDeltas(a.local, peer);
+    await exchangeDeltas(a.local, peer);
+    expect(history(a.local.home)).toHaveLength(519);
+    expect(merge(history(a.local.home))).toEqual(merge(history(b.local.home)));
+    const [first] = history(a.local.home);
+    await expect(call(a.local, peer, 'peer.holdings', {
+      since: 0, stream: { since: 0, deltas: [{ ...first, member: peer.id }], more: false },
+    }, peer.token_we_use)).rejects.toThrow();
+    expect(history(b.local.home)).toHaveLength(519);
+  });
+
+  it('runs sense and digest on paired machines without asking, folding or changing a selection', async () => {
+    vi.spyOn(presence, 'idleSeconds').mockReturnValue(300);
+    await pair(a.local, target(), await show());
+    const dream = vi.spyOn(DreamAgent.prototype, 'perform');
+    for (const { local } of [a, b]) {
+      put(local.home, 'config.json', JSON.stringify({
+        lan: { enabled: true, name: local.name, port: local.port }, homeostasis: { minFreeGB: 0.001 },
+      }));
+      put(local.home, `agents/${local.name}.js`, local.name);
+    }
+    const before = (await listOpen()).map(c => c.id);
+    for (const { local } of [a, b]) {
+      await tend({ gateway: true, rhythm: 'pulse' }, local.home);
+      await tend({ gateway: true, rhythm: 'sense' }, local.home);
+    }
+    const result = await tend({ gateway: true, rhythm: 'digest' }, a.local.home);
+    expect(result.ran).toEqual(['digest']);
+    expect(result.members.map(m => m.name)).toEqual(['A', 'B']);
+    expect(merge(history(a.local.home))).toEqual(merge(history(b.local.home)));
+    expect(dream.mock.calls).toEqual([[{ action: 'audit', dry_run: true }]]);
+    expect((await listOpen()).map(c => c.id)).toEqual(before);
+    expect(readdirSync(join(a.local.home, 'agents'))).toEqual(['A.js']);
+    expect(config(a.local.home).data.absorb).toBeUndefined();
   });
 
   it('shows both paddocks and visits without forwarding pairing or approval data', async () => {

@@ -7,6 +7,7 @@ import { config, defaultPort, homeDir, identity, localPeer, peers, setCallsign, 
 import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
 import { drop, enqueue, job, newClaim, newTicket, outbox, waitForResult } from '../lan/outbox.js';
+import { ability, bestMember } from '../lan/abilities.js';
 
 function named<T extends { name: string; id: string }>(list: T[], name: string) {
   const matches = list.filter(p => p.name.toLowerCase() === name.toLowerCase() || p.id === name);
@@ -28,6 +29,14 @@ function enabled() {
 
 export async function remoteTask(name: string, message: string, { wait = true, ttl }: { wait?: boolean; ttl?: number } = {}) {
   const local = await localPeer(homeDir(), enabled());
+  if (name.startsWith('best:')) {
+    const { restState } = await import('../lan/homeostasis.js');
+    const needs = ability.array().parse(name.slice(5).split(','));
+    const known = peers(local.home);
+    const match = bestMember(restState(local.home).members.filter(m => known.some(p => p.id === m.id)), needs);
+    if (!match) throw new Error('No paired member advertises those abilities');
+    name = match.id;
+  }
   const peer = address(paired(name), await bonjour.find(1200));
   job.parse({ task: message });
   console.error(`Sent to ${peer.name}. The person at ${peer.name} must allow it on an approval card there (or on their ` +
@@ -116,13 +125,17 @@ async function join(host?: string, pin?: string, fallback: string[] = []) {
   console.log(await joinPack(local, found[0]));
 }
 
-export async function gatewayRunning(port = Number(process.env.OPENRAPPTER_PORT ?? 18790)) {
+export async function gatewayHealth(port = Number(process.env.OPENRAPPTER_PORT ?? 18790)) {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
-    return response.ok && (await response.json()).checks?.gateway === true;
+    if (response.ok) return (await response.json()).checks as { gateway: boolean; busy?: boolean };
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export async function gatewayRunning(port?: number) {
+  return (await gatewayHealth(port))?.gateway === true;
 }
 
 export function registerLanCommand(program: Command) {

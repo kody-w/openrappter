@@ -11,6 +11,7 @@ import { brainAgents } from './holding-files.js';
 import { holds } from './pack-types.js';
 import { cap, comparison, decideOwners, discoverRepos, permissions, sameRepo } from './repos.js';
 import { config, peers, save, type LocalPeer, type Peer } from './peers.js';
+import { isTending, store } from './rest-store.js';
 
 export const policy = z.enum(['ask', 'fold', 'off']);
 const mode = (home: string) => z.object({ auto: policy.default('ask') }).parse(config(home).data.absorb ?? {}).auto;
@@ -131,6 +132,11 @@ function classify(local: Item[], peer: Peer, remote: Inventory) {
 async function compare(home: string, peer: Peer, remote: Inventory, only?: string[]) {
   const prior = scanned(home, peer);
   const auto = mode(home);
+  if (isTending(home)) {
+    const { missing, versions, details } = classify(holdings(home).items, peer, remote);
+    if (auto === 'ask') store(home, `listed-${peer.id}.json`, { paired: peer.paired_at, missing });
+    return { paired: peer.paired_at, remote, missing, versions, details, selected: [], status: 'off' as const };
+  }
   await discoverRepos(home, false);
   const local = holdings(home).items;
   await decideOwners(home, new Set([...local, ...remote.items].map(materialOwner).filter(n => n !== undefined)));
@@ -234,6 +240,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
 }
 
 export function wanted(home: string, peer: Peer, current?: Item[]) {
+  if (isTending(home)) return [];
   const s = scanned(home, peer);
   const auto = mode(home);
   if (!s || s.status !== 'approved' || auto === 'off' || (!s.card && !s.memory && auto !== 'fold')) return [];
@@ -294,6 +301,7 @@ export async function receive(home: string, peer: Peer, input: z.infer<typeof de
 
 export async function askMemory(local: LocalPeer, peer: Peer, request: z.infer<typeof memoryRequest>) {
   const { home } = local;
+  if (isTending(home)) return { ticket: request.ticket, choice: 0 };
   const i = holdings(home, peer.id).items.find(i => i.kind === request.kind && i.name === request.name && i.sha256 === request.sha256);
   if (!i || !canFold(home, i)) throw new Error('Store unavailable');
   const id = memoryCard(peer, request);
@@ -324,6 +332,7 @@ async function requestMemory(local: LocalPeer, peer: Peer, s: Scan) {
 
 export async function fold(local: LocalPeer, peer: Peer) {
   const home = local.home;
+  if (isTending(home)) return [];
   const done = [];
   const scan = scanned(home, peer);
   if (scan?.memory) await requestMemory(local, peer, scan);

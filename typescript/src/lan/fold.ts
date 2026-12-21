@@ -6,7 +6,7 @@ import type { BasicAgent } from '../agents/BasicAgent.js';
 import { SkillsRegistry } from '../skills/registry.js';
 import { arrived, clearVersions, hash, item, key, stat, verify, type Item } from './holdings.js';
 import { dropRefs, importBundle, refExists, refRecord, sameRepo } from './repos.js';
-import { save, type Peer } from './peers.js';
+import { config, save, type Peer } from './peers.js';
 import { brainAgents, installedPath } from './holding-files.js';
 
 const lock = 'skills/openrappter-skills.lock';
@@ -19,6 +19,7 @@ const journal = z.object({
   items: z.lazy(() => item.array()), files: z.array(z.object({ path, hash: z.string() })), dirs: path.array(),
   refs: refRecord.extend({ sha256: z.string() }).array().default([]),
   brainRoot: z.string().optional(),
+  weld: z.object({ 'welded-from': z.string().array(), by: z.string(), digest: z.string() }).optional(),
   previous: z.string().optional(), lockHash: z.string().optional(), restored: z.number().optional(),
 });
 type Journal = z.infer<typeof journal>;
@@ -94,11 +95,12 @@ export function restore(home: string, id?: string) {
   return j;
 }
 
-export function checkpoint(home: string, peer: Peer, items: Item[]): Journal {
+export function checkpoint(home: string, peer: Peer | undefined, items: Item[], weld?: Journal['weld']): Journal {
   checkParents(home, 'absorb/checkpoints/file');
   const j: Journal = {
-    id: randomUUID(), created: Date.now(), peer: peer.id, paired: peer.paired_at, from: peer.name,
-    items: items.map(i => arrived(i, peer)), files: [], dirs: [], refs: [],
+    id: randomUUID(), created: Date.now(), peer: peer?.id ?? 'local', paired: peer?.paired_at ?? '',
+    from: peer?.name ?? config(home).lan.name, weld,
+    items: peer ? items.map(i => arrived(i, peer)) : items, files: [], dirs: [], refs: [],
   };
   mkdirSync(join(checkpoints(home), j.id), { recursive: true, mode: 0o700 });
   write(home, j);

@@ -4,6 +4,8 @@ import { exchange, fold, locations, policy, undo } from '../lan/absorb.js';
 import { unreachable } from '../lan/client.js';
 import { address, bonjour } from '../lan/discovery.js';
 import { log } from '../lan/fold.js';
+import { collapse, versions } from '../lan/collapse.js';
+import { choiceLog } from '../lan/choices.js';
 import { holdings, key, route, useVersion } from '../lan/holdings.js';
 import { addRepo, discoverRepos } from '../lan/repos.js';
 import { config, homeDir, localPeer, peers, save } from '../lan/peers.js';
@@ -66,6 +68,11 @@ export function registerAbsorbCommand(program: Command) {
     useVersion(homeDir(), version);
     line(`Active: ${version}`);
   });
+  cmd.command('versions <name>').action((name: string) => versions(homeDir(), name).forEach(line));
+  cmd.command('collapse <name>').option('--judge <cmd>').option('--plan').option('--reconsider')
+    .action(async (name: string, opts: { judge?: string; plan?: boolean; reconsider?: boolean }) => {
+      (await collapse(homeDir(), name, opts)).forEach(line);
+    });
   cmd.command('scan [peer]').action((name?: string) => check(name));
   cmd.command('fold [peer]').option('--only <kind:name...>').action((name: string | undefined, opts: { only?: string[] }) =>
     check(name, opts.only ?? []));
@@ -90,6 +97,11 @@ export function registerAbsorbCommand(program: Command) {
   });
   cmd.command('restore [id]').action((id?: string) => line(`Restored ${undo(homeDir(), id)}`));
   cmd.command('log').action(() => {
+    for (const e of choiceLog(homeDir())) {
+      line(`${e.key} ${e.action} ${e.status ?? ''} ${e.winner ?? e.active ?? ''}`.trim());
+      if (e.judge) line(`Judge: ${e.judge}`);
+      if (e.weld) line(`${e.weld.sha256} by ${e.weld.by} welded-from: ${e.weld['welded-from'].join(', ')}`);
+    }
     for (const j of log(homeDir())) {
       line(`${j.id} from ${j.from} ${new Date(j.created).toISOString()}${j.restored ? ' restored' : ''}`);
       for (const f of j.files) line(`${f.path} ${f.hash}`);

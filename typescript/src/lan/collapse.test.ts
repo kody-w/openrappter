@@ -1,0 +1,287 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { runIsolated, sandbox, scratch } from './judge-runner.js';
+import { judge, parseVerdict } from './judge.js';
+import { answer, listOpen } from '../needs/index.js';
+import { choices } from './choices.js';
+import { collapse, versions } from './collapse.js';
+import { log } from './fold.js';
+import { activeVersion, hash, holdings, listDigest, useVersion } from './holdings.js';
+import { scan } from './absorb.js';
+import { localPeer, peers, remember } from './peers.js';
+import { startLan } from './server.js';
+import { packStatus } from './pack.js';
+
+// Some CI workers cannot nest Seatbelt or create Linux namespaces.
+// Only trusted Node fixtures use runtime permissions there.
+const unavailable = await scratch(async dir => {
+  try {
+    await runIsolated(dir, [process.execPath, '-v'], 1);
+    return false;
+  } catch (e) {
+    if (!(e instanceof Error) || !/sandbox_apply: Operation not permitted|bwrap.*(?:ENOENT|not permitted|namespace)|no supported OS sandbox/i.test(e.message)) throw e;
+    return true;
+  }
+});
+
+let home: string;
+beforeEach(() => {
+  if (unavailable) vi.spyOn(sandbox, 'launch').mockImplementation((dir, [node, ...args]) => {
+    if (node !== process.execPath) throw Error('Node fixtures only');
+    const flag = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
+    return [node, flag, `--allow-fs-read=${dir}`, `--allow-fs-write=${dir}`, ...args];
+  });
+  home = mkdtempSync(join(tmpdir(), 'merit-'));
+  vi.stubEnv('OPENRAPPTER_HOME', home);
+  vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
+  vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', '');
+  mkdirSync(join(home, 'agents'));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+it('uses a throwaway home, blocks absolute reads and network, and bounds execution', async () => {
+  vi.stubEnv('PRIVATE_VALUE', 'private');
+  const file = join(home, 'private');
+  writeFileSync(file, 'private');
+  await scratch(async dir => {
+    const result = await runIsolated(dir, [process.execPath, '-e', `
+      const fs = require('node:fs');
+      if (process.cwd() !== process.env.HOME || process.env.PRIVATE_VALUE) process.exit(1);
+      try { fs.readFileSync(${JSON.stringify(file)}); process.exit(2); } catch {}
+      if (${unavailable && !process.allowedNodeEnvironmentFlags.has('--allow-net')}) process.exit(0);
+      try { require('node:net').connect(80, '127.0.0.1').on('error', e => console.log(e.code)); }
+      catch (e) { console.log(e.code); }
+    `], 2);
+    expect(result.code).toBe(0);
+    if (!unavailable || process.allowedNodeEnvironmentFlags.has('--allow-net')) {
+      expect(result.stdout).toMatch(/EPERM|EACCES|ENETUNREACH|ECONNREFUSED|ERR_ACCESS_DENIED/);
+    }
+    await expect(runIsolated(dir, [process.execPath, '-e', 'while(true){}'], 1, '', 150)).rejects.toThrow('timeout');
+    if (unavailable) {
+      vi.restoreAllMocks();
+      await expect(async () => runIsolated(dir, [process.execPath, '-v'], 1)).rejects.toThrow('Unable to judge');
+    }
+  });
+});
+
+const name = 'rain_agent.js';
+const source = (description: string, extra = '') => `export function createAgent(Base) {
+    return class Rain extends Base {
+      constructor() { super('Rain', { name:'Rain', description:'Forecast',
+        parameters:{ type:'object', properties:{ query:{ type:'string', description:'${description}' } } } }); }
+      perform() { return '{}'; }
+      ${extra}
+    };
+  }`;
+
+it('reads the final finite score and notes, distinguishing rejection from inability', () => {
+  expect(parseVerdict(0, '{"notes":"ok"}\nSCORE: -3.5e1\n\n')).toEqual({ score: -35, notes: 'ok' });
+  expect(parseVerdict(0, 'SCORE: 12\nlog').score).toBe(0);
+  expect(parseVerdict(1, 'no').score).toBeNull();
+  expect(() => parseVerdict(2, ' ')).toThrow('Unable to judge');
+  expect(() => parseVerdict(0, 'SCORE: 1e400')).toThrow('invalid SCORE');
+});
+
+it('requires load, valid metadata and passing tests before awarding documentation points', async () => {
+  const { evaluate } = await judge(name);
+  const check = async (s: string, tests = new Map<string, Buffer>()) =>
+    (await evaluate({ name, bytes: Buffer.from(s), copies: 1, tests })).score;
+  expect(await check(source('Place'))).toBeGreaterThan((await check(source('')))!);
+  expect(await check('export const stub = true')).toBeNull();
+  expect(await check(source('Place').replace("type:'string'", "type:'wrong'"))).toBeNull();
+  expect(await check(source('Place', 'selftest(){return false}'))).toBeNull();
+  expect(await check(source('Place'), new Map([['rain_agent.test.js', Buffer.from('throw Error()')]]))).toBeNull();
+});
+
+const mine = source('City');
+const other = source('', 'selftest(){ return true }');
+const side = (s: string) => `${name}@${hash(s).slice(0, 12)}`;
+function put(s: string, active = false) {
+  const dir = join(home, 'agents', active ? '' : side(s));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), s);
+}
+function configure(absorb: object) {
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ absorb }));
+}
+const active = () => activeVersion(home, 'agent', name);
+const journal = () => choices(home, `agent:${name}`).entries;
+
+it('compares different improvements, keeps ties and exact margins, and honors an explicit pick', async () => {
+  put(mine, true);
+  put(other);
+  configure({ auto: 'fold', margin: 0.5 });
+  await collapse(home, name, { plan: true });
+  expect(journal()).toEqual([]);
+  await collapse(home, name);
+  expect(active()).toBe(name);
+  const tool = join(home, 'judge.cjs');
+  writeFileSync(tool, `console.log('SCORE: 7')`);
+  configure({ auto: 'fold' });
+  await collapse(home, name, { judge: `node "${tool}"` });
+  expect(active()).toBe(name);
+  await collapse(home, name);
+  expect(active()).toBe(join(side(other), name));
+  useVersion(home, side(mine));
+  await collapse(home, name);
+  expect(journal().at(-1)?.action).toBe('owner-pick');
+  expect(active()).toBe(name);
+  await collapse(home, name, { reconsider: true });
+  expect(active()).toBe(join(side(other), name));
+  expect(readFileSync(join(home, 'agents', name), 'utf8')).toBe(mine);
+  expect(readFileSync(join(home, 'agents', side(other), name), 'utf8')).toBe(other);
+});
+
+it('stops a silent judge, hashes its files and supplies copies without letting a stub win', async () => {
+  put(mine, true);
+  put(mine);
+  put('export const stub = 1');
+  configure({ auto: 'fold' });
+  const file = join(home, 'tool.cjs');
+  const opts = { judge: `node ${file}` };
+  writeFileSync(file, 'process.exit(2)');
+  await expect(collapse(home, name, opts)).rejects.toThrow('Unable to judge');
+  expect(journal()).toEqual([]);
+  writeFileSync(file, `console.log('SCORE: ' + (process.env.ABSORB_COPIES === '2' ? 2 : 100))`);
+  await collapse(home, name, opts);
+  expect(versions(home, name).join('\n')).toContain('score 2 here · 2 copies · active');
+  expect(active()).toBe(name);
+  writeFileSync(file, `console.log('SCORE: 3')`);
+  await collapse(home, name, opts);
+  expect(journal()[0].judge).not.toBe(journal()[1].judge);
+});
+
+it('judges a new child, keeps a weaker one beside its parents, and records its lineage', async () => {
+  put(other, true);
+  put(mine);
+  const file = join(home, 'weld.cjs');
+  const child = source('');
+  writeFileSync(file, `const fs = require('node:fs');
+    const { paths, output, judge } = JSON.parse(fs.readFileSync(0));
+    if (paths.length < 2 || judge !== 'default') process.exit(1);
+    fs.writeFileSync(output, ${JSON.stringify(child)});`);
+  configure({ auto: 'fold', collapser: `node ${file}` });
+  await collapse(home, name, { plan: true });
+  expect(log(home)).toHaveLength(0);
+  await collapse(home, name);
+  expect(active()).toBe(name);
+  expect(versions(home, name).find(v => v.startsWith(side(child)))).toContain('score 6.5');
+  expect(log(home)[0].weld).toMatchObject({ by: 'weld.cjs', 'welded-from': [hash(mine), hash(other)].sort() });
+  await collapse(home, name);
+  expect(log(home)).toHaveLength(1);
+  expect(journal()).toHaveLength(1);
+});
+
+it('keeps a winning child in the proposal until its exact bytes are approved', async () => {
+  put(mine, true);
+  put(other);
+  const file = join(home, 'combine.cjs');
+  const child = source('City', 'selftest(){ return true }');
+  writeFileSync(file, `const fs = require('node:fs');
+    fs.writeFileSync(JSON.parse(fs.readFileSync(0)).output, ${JSON.stringify(child)});`);
+  configure({ collapser: `node ${file}` });
+  await collapse(home, name);
+  expect(log(home)).toHaveLength(0);
+  const [card] = await listOpen(home);
+  writeFileSync(file, 'throw Error("should not run again")');
+  await answer(card.id, 1, 'test', home);
+  expect(active()).toBe(join(side(child), name));
+  expect(readFileSync(join(home, 'agents', active()), 'utf8')).toBe(child);
+  expect((await packStatus()).versions).toContain(`agent:${name}: 3 versions`);
+});
+
+it('never lets a pending recommendation replace a later explicit pick', async () => {
+  put(mine, true);
+  put(other);
+  await collapse(home, name);
+  const [card] = await listOpen(home);
+  useVersion(home, side(mine));
+  await answer(card.id, 1, 'test', home);
+  expect(active()).toBe(name);
+  expect(journal().at(-1)?.action).toBe('owner-pick');
+});
+
+it('lists same-name Brainstem stubs but never offers them for transfer', () => {
+  vi.stubEnv('HOME', home);
+  const live = join(home, '.brainstem/src/rapp_brainstem/agents');
+  const recovery = join(home, '.brainstem/recovery');
+  const file = 'context_memory_agent.py';
+  mkdirSync(live, { recursive: true });
+  mkdirSync(recovery, { recursive: true });
+  writeFileSync(join(live, file), 'class Memory(BasicAgent):\n    metadata = {"name":"Memory"}');
+  writeFileSync(join(recovery, file), 'pass');
+  expect(versions(home, file)).toHaveLength(2);
+  expect(holdings(home).items.find(i => i.sha256 === hash('pass'))?.inPlace).toBe(true);
+});
+
+it.each([1, 2, 3])('asks once and applies answer %i only to the proposed hashes', async choice => {
+  put(mine, true);
+  put(other);
+  await collapse(home, name);
+  await collapse(home, name);
+  const cards = await listOpen(home);
+  expect(cards).toHaveLength(1);
+  expect(cards[0].opts.map(o => o.label)).toEqual(['Use it', 'Keep mine', 'Show why']);
+  expect(active()).toBe(name);
+  await answer(cards[0].id, choice, 'test', home);
+  expect(active()).toBe(choice === 1 ? join(side(other), name) : name);
+  const lines = await collapse(home, name);
+  expect(active()).toBe(choice === 1 ? join(side(other), name) : name);
+  if (choice === 3) expect(lines.join('\n')).toContain('tests passed');
+  expect(await listOpen(home)).toEqual([]);
+});
+
+it('keeps one decision across 100 identical collapses and does not move the originals', async () => {
+  put(mine, true);
+  put(other);
+  configure({ auto: 'fold' });
+  await collapse(home, name);
+  const first = journal();
+  for (let n = 1; n < 100; n++) await collapse(home, name);
+  expect(journal()).toEqual(first);
+  expect(active()).toBe(join(side(other), name));
+  expect(readFileSync(join(home, 'agents', name), 'utf8')).toBe(mine);
+  expect(log(home)).toHaveLength(0);
+}, 60000);
+
+it('fetches verified peer bytes for judging only and rechecks the pairing on approval', async () => {
+  const lan = { enabled: true, port: 18791, name: 'A' };
+  const host = '127.0.0.1';
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ lan }));
+  const local = await localPeer(home, lan);
+  const remote = join(home, 'peer');
+  const server = (await startLan(remote, { ...lan, port: 0, name: 'B' }, undefined,
+    { find: async () => [], advertise: () => async () => {} }, host))!;
+  try {
+    const a = hash('a'), b = hash('b');
+    remember(server.local, { ...local, token: a }, host, b);
+    remember(local, { ...server.local, token: b }, host, a);
+    put(mine, true);
+    mkdirSync(join(remote, 'agents'));
+    const file = join(remote, 'agents', name);
+    writeFileSync(file, other);
+    const inventory = holdings(remote);
+    const [peer] = peers(home);
+    const restricted = inventory.items.map(i => i.name === name ? { ...i, inPlace: true } : i);
+    await scan(home, peer, { ...inventory, items: restricted, digest: listDigest(restricted) });
+    await collapse(home, name);
+    expect(await listOpen(home)).toHaveLength(0);
+    await scan(home, peer, inventory);
+    await collapse(home, name, { plan: true });
+    expect(log(home)).toHaveLength(0);
+    await collapse(home, name);
+    const [card] = await listOpen(home);
+    expect(log(home)).toHaveLength(0);
+    await answer(card.id, 1, 'test', home);
+    expect(active()).toBe(join(side(other), name));
+    expect(versions(home, name).join('\n')).toContain('from B · 2 copies · active');
+    expect(readFileSync(file, 'utf8')).toBe(other);
+    expect(readFileSync(join(home, 'agents', name), 'utf8')).toBe(mine);
+  } finally { await server.stop(); }
+});

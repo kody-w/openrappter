@@ -217,6 +217,10 @@ export async function answer(id: string, choice: number, by: string, home?: stri
   const result: Answer = { v: 1, id, choice, label, by, answered: now() };
   if (action !== undefined) result.action = action;
   await publish(path, result, true);
+  if (card.source === 'absorb' && id.startsWith('collapse-')) {
+    const { applyCollapseAnswer } = await import('../lan/collapse.js');
+    await applyCollapseAnswer(home ?? homeDir(), result);
+  }
   return result;
 }
 

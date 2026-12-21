@@ -110,7 +110,7 @@ export function declaresAgent(text: string) {
     /\bmetadata\s*(?::[^=\n]+)?=\s*\{/.test(body));
 }
 
-export function inspectFile(kind: Kind, name: string, path: string) {
+export function inspectFile(kind: Kind, name: string, path: string, listStub = false) {
   if ((stat(path)?.size ?? 0) > cap) {
     const info = oversized(path, kind === 'memory-store');
     if (!info || (kind === 'brainstem-agent' && !declaresAgent(info.prefix))) return;
@@ -120,7 +120,11 @@ export function inspectFile(kind: Kind, name: string, path: string) {
   if (!bytes) return;
   const text = bytes.toString();
   if (secret.test(text) || text.includes('\0') || !Buffer.from(text).equals(bytes)) return;
-  if (kind === 'brainstem-agent' && !declaresAgent(text)) return;
+  if (kind === 'brainstem-agent' && !declaresAgent(text)) {
+    if (listStub) return { path, item: { kind, name, sha256: hash(bytes), size: bytes.length,
+      large: bytes.length > 1024 ** 2, description: 'Undeclared version', inPlace: true } };
+    return;
+  }
   const entries = kind === 'memory-store' ? entryCount(text) : undefined;
   if (kind === 'memory-store' && entries === undefined) return;
   return { path, bytes, item: { kind, name, sha256: hash(bytes), size: bytes.length, entries,
@@ -155,7 +159,21 @@ export function* holdingFiles(home: string, kind?: Kind) {
   }
   if (!kind || kind === 'brainstem-agent') {
     const live = brainAgents(home);
-    if (live) for (const path of brainFiles(live, undefined, true)) yield inspectFile('brainstem-agent', basename(path), path);
-    for (const path of brainFiles(brainRoot(home), live)) yield inspectFile('brainstem-agent', basename(path), path);
+    const declared = new Set<string>();
+    const skipped: string[] = [];
+    const paths = [...(live ? brainFiles(live, undefined, true) : []), ...brainFiles(brainRoot(home), live)];
+    for (const path of paths) {
+      const found = inspectFile('brainstem-agent', basename(path), path);
+      if (!found) skipped.push(path);
+      else {
+        declared.add(found.item.name);
+        yield found;
+      }
+    }
+    // Keep same-name recovery stubs visible without offering non-agent Python for transfer.
+    for (const path of skipped) {
+      const name = basename(path);
+      if (declared.has(name)) yield inspectFile('brainstem-agent', name, path, true);
+    }
   }
 }

@@ -11,7 +11,7 @@ import { config, fingerprint, homeDir, localPeer, peers, redactTokens } from './
 import { packVisits } from './visits.js';
 import { counts, packBenches, scanned } from './absorb.js';
 import { benchLines } from './benches.js';
-import { holdings } from './holdings.js';
+import { holdings, key } from './holdings.js';
 
 const unix = 'curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join';
 const hatchery = {
@@ -24,6 +24,13 @@ export async function packStatus(): Promise<PackStatus> {
   const home = homeDir();
   const { lan } = config(home);
   const known = peers(home);
+  const here = holdings(home).items;
+  const versions = new Map<string, Set<string>>();
+  for (const i of [...here, ...known.flatMap(p => scanned(home, p)?.remote.items ?? [])]) {
+    if (i.kind === 'bench' || i.kind === 'repo' || i.kind === 'organ') continue;
+    const hashes = versions.get(key(i)) ?? new Set<string>();
+    versions.set(key(i), hashes.add(i.sha256));
+  }
   const local = lan.enabled && known.length ? await localPeer(home, lan) : null;
   const found = local ? await bonjour.find(1500).catch(() => {
     console.warn('Bonjour unavailable; checking saved pack addresses.');
@@ -52,8 +59,9 @@ export async function packStatus(): Promise<PackStatus> {
   return {
     local: {
       name: display(config(home).lan.name), os: process.platform, version: VERSION,
-      lan: lan.enabled, autostart: autostartInstalled(), holds: counts(holdings(home).items),
+      lan: lan.enabled, autostart: autostartInstalled(), holds: counts(here),
     },
+    versions: [...versions].filter(([, hashes]) => hashes.size > 1).map(([id, hashes]) => display(`${id}: ${hashes.size} versions`)),
     peers: machines.map(p => ({ ...p, name: display(p.name) })),
     benches: packBenches(home).map(({ bench }) => benchLines(bench).map(display)),
     fence: await atFence(join(home, 'hatch'), known),

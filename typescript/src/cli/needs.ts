@@ -55,5 +55,6 @@ export function registerNeedsCommand(program: Command): void {
       if (!Number.isInteger(n)) { process.exitCode = 2; return console.error('Choice must be a number'); }
       const a = await answer(id, n, opts.by);
       console.log(`Answered ${id}: ${a.choice}`);
+      if (id.startsWith('collapse-') && n === 3) console.log((await get(id))?.ctx);
     });
 }

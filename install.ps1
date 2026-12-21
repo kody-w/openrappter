@@ -48,6 +48,7 @@ param(
     [switch]$NoCopilot,
     [switch]$NoOnboard,
     [switch]$Join,
+    [switch]$Force,
     [string]$JoinHost = "",
     [switch]$DryRun,
     [switch]$VerboseOutput,
@@ -364,21 +365,34 @@ function Install-ViaNpm {
 
 # ── git install ──────────────────────────────────────────────────────────────
 
-function Install-ViaGit {
-    if (-not (Test-GitAvailable)) {
-        Install-Git
-    }
-
-    if ((Test-Path $InstallDir) -and (Get-ChildItem $InstallDir -Force | Select-Object -First 1)) {
-        Write-Info "Keeping existing installation at $InstallDir..."
-        if (-not $DryRun) {
-            $update = @'
+function Invoke-InstallUpdate($Directory, $Mode) {
+    $update = @'
 // Embedded verbatim in both standalone installers. Node is already bootstrapped.
 const fs = require('node:fs');
 const { join, resolve } = require('node:path');
 const { execFileSync } = require('node:child_process');
 const dir = resolve(process.argv[2]);
 const url = process.argv[3];
+const flags = process.argv.slice(3);
+const home = resolve(process.env.OPENRAPPTER_HOME || join(require('node:os').homedir(), '.openrappter'));
+const leases = join(dir === join(home, 'source') ? home : dir, 'leases');
+const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
+if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
+  for (const thing of ['install', 'gateway']) {
+    const file = join(leases, `${thing}.json`);
+    if (!stat(file)?.isFile()) continue;
+    const l = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (l.until <= Date.now()) continue;
+    const decision = flags.includes('--force') ? 'forced' : 'refused';
+    const action = flags.includes('--check-leases') ? 'install preflight' : 'install update';
+    fs.appendFileSync(join(leases, 'journal.jsonl'), JSON.stringify({ ...l, at: Date.now(), action, decision }) + '\n', { mode: 0o600 });
+    if (decision === 'refused') {
+      console.error(`${thing} held by ${l.who} until ${new Date(l.until).toISOString()}${l.why ? `: ${l.why}` : ''}`);
+      process.exit(75);
+    }
+  }
+}
+if (flags.includes('--check-leases')) process.exit(0);
 const git = (args, env = {}, input) => execFileSync('git', ['--no-optional-locks', ...args], {
   cwd: dir, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...env }, input,
 }).trim();
@@ -445,8 +459,23 @@ if (!fs.existsSync(join(dir, '.git'))) {
   }
 }
 '@
-            $update | & node - $InstallDir $REPO_URL | ForEach-Object { Write-Host $_ }
-            if ($LASTEXITCODE -ne 0) { throw "Could not update the installation" }
+    $flags = @()
+    if ($Force) { $flags += '--force' }
+    if ($Mode) { $flags += $Mode }
+    $update | & node - $Directory $REPO_URL @flags | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -eq 75) { exit 75 }
+    if ($LASTEXITCODE -ne 0) { throw "Could not update the installation" }
+}
+
+function Install-ViaGit {
+    if (-not (Test-GitAvailable)) {
+        Install-Git
+    }
+
+    if ((Test-Path $InstallDir) -and (Get-ChildItem $InstallDir -Force | Select-Object -First 1)) {
+        Write-Info "Keeping existing installation at $InstallDir..."
+        if (-not $DryRun) {
+            Invoke-InstallUpdate $InstallDir
         }
     } else {
         Write-Info "Cloning $REPO_URL to $InstallDir..."
@@ -1107,6 +1136,9 @@ function Install-AndJoin {
 }
 
 function Main {
+    if (-not $DryRun -and (Test-Path -LiteralPath (Join-Path $RequestedHome 'leases'))) {
+        Invoke-InstallUpdate $RequestedHome '--check-leases'
+    }
     if (((Test-Path -LiteralPath $HOME_DIR) -and (Get-ChildItem -LiteralPath $HOME_DIR -Force | Select-Object -First 1)) -or
         ((Test-Path -LiteralPath $RequestedHome) -and (Get-ChildItem -LiteralPath $RequestedHome -Force | Select-Object -First 1))) {
         $plan = @(Get-BodyPlan)

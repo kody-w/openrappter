@@ -1,13 +1,14 @@
 export type Gate = 'inbound' | 'pull-only' | 'offline';
 export const gateLabel = { inbound: 'Open', 'pull-only': 'Pull-only', offline: 'Locked' };
 
-type Counts = Record<'agent' | 'skill' | 'organ' | 'repo' | 'brainstem-agent' | 'workspace-doc' | 'memory-store', number>;
+type Counts = Record<'agent' | 'skill' | 'organ' | 'repo' | 'brainstem-agent' | 'workspace-doc' | 'memory-store', number> & { bench?: number };
 export function holds(c?: Counts) {
   return c ? Object.entries(c).filter(([, n]) => n).map(([kind, n]) =>
-    `${n} ${kind.replace('-', ' ')}${n === 1 ? '' : 's'}`).join('\n') || 'No holdings' : 'Holdings unknown';
+    `${n} ${kind.replace('-', ' ')}${n === 1 ? '' : kind === 'bench' ? 'es' : 's'}`).join('\n') || 'No holdings' : 'Holdings unknown';
 }
 
 export interface PackStatus {
+  benches?: string[][];
   fence?: { name: string; invite: string }[];
   local: { name: string; os: string; version: string; lan: boolean; autostart: boolean | null; holds: Counts };
   peers: {

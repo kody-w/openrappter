@@ -1,0 +1,73 @@
+# Side by side
+
+> even across Claude code chats collaborating in this hive actively it is by design and should be able to work side by side in a healthy manner using this approach without issues
+>
+> Kody, December 21, 2026
+
+## Before touching files
+
+Open a bench in your own worktree. Read the lines **before** the ID.
+If another worker is covering the same files, divide the work first.
+An overlap is information, not a stop sign.
+
+```sh
+openrappter bench open --who "claude: pack view" --intent "Show active workers"
+openrappter bench list --all
+openrappter bench beat <id>
+```
+
+`--repo <path>` selects another checkout. The last line is the ID.
+The scan matches [Absorb](absorb.md) root commit and normalized origin.
+It compares names since the merge base, including local work in progress.
+For a peer, it uses the branch tip in the last inventory if the objects
+are here. Unknown means there isn't enough information, not a clear path.
+No fetch, branch switch or merge is needed.
+
+Beat more often than every 30 minutes. After that the bench shows as
+**quiet**, still available. `list` reads this home. `--all` and
+[Pack](pack.md) include the last check-in from each paired machine.
+The shared declaration contains the ID, worker, machine, repo identity,
+branch, home-relative worktree, intent (up to 200 characters), start
+and heartbeat. Keep these fields public to your pack. File names from
+the comparison, work bytes, close notes and leases stay local.
+
+## Before using a live resource
+
+```sh
+openrappter lease list
+openrappter lease wait gateway --timeout 60
+openrappter lease take gateway --who "claude: pack view" --for 20 --why "build rounds"
+openrappter lease release gateway --who "claude: pack view"
+```
+
+Wait counts seconds; take counts minutes. Check that take succeeded
+before starting. Release only your own lease. A lease expires on its
+own. `gateway`, `install` and names you choose are local to this home.
+
+A gateway lease protects `gateway stop`, `gateway restart` and
+`gateway autostart off`. Updates check both `install` and `gateway`
+because an installer can replace the running service. A held resource
+returns 75 with the worker, deadline and reason. Wait rather than
+interrupt a round. An intentional override takes `--force` (`-Force`
+in PowerShell). Refusals and overrides go to
+`~/.openrappter/leases/journal.jsonl`. Other tools must honor leases
+themselves.
+
+## Leave your work beside theirs
+
+```sh
+openrappter bench close <id> --note "Pack view ready for review"
+```
+
+With other benches open, read the names brought onto the default
+branch since you started. Decide what to fold in yourself. The note
+stays in `~/.openrappter/benches/`.
+
+> duplicates collapse is literally a wave becoming a particle when desired to our advantage
+>
+> Kody, December 21, 2026
+
+Collapse is a view. Holdings count copies per SHA-256 without moving
+the originals. Two contents under one name are **2 versions, both
+available**. A fold keeps the extra version at `<name>@<short-hash>`.
+Only `openrappter absorb use <name>@<hash>` selects it.

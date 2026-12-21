@@ -638,6 +638,7 @@ INSTALL_METHOD="${OPENRAPPTER_INSTALL_METHOD:-}"
 OPT_NO_PROMPT="${OPENRAPPTER_NO_PROMPT:-false}"
 OPT_SET_NPM_PREFIX=false
 OPT_JOIN=false
+OPT_FORCE=false
 JOIN_HOST=""
 
 print_usage() {
@@ -650,6 +651,7 @@ Usage:
 
 Options:
   --join [host[:port]]               Install and join a pack using phone cards
+  --force                            Override a live lease (journaled)
   --method npm|git                   Install method (default: npm)
   --dir <path>                       Install directory for git method (default: ~/.openrappter)
   --dry-run                          Print what would happen (no changes)
@@ -687,6 +689,7 @@ EOF
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --force) OPT_FORCE=true; shift ;;
             --join)
                 OPT_JOIN=true
                 OPT_NO_PROMPT=true
@@ -2258,13 +2261,35 @@ init_in_place() {
 }
 
 update_install() {
-    node - "$INSTALL_DIR" "$REPO_URL" <<'UPDATE_INSTALL'
+    local override=""
+    if [[ "$OPT_FORCE" == true ]]; then override=--force; fi
+    node - "$INSTALL_DIR" "$REPO_URL" "$override" "$@" <<'UPDATE_INSTALL'
 // Embedded verbatim in both standalone installers. Node is already bootstrapped.
 const fs = require('node:fs');
 const { join, resolve } = require('node:path');
 const { execFileSync } = require('node:child_process');
 const dir = resolve(process.argv[2]);
 const url = process.argv[3];
+const flags = process.argv.slice(3);
+const home = resolve(process.env.OPENRAPPTER_HOME || join(require('node:os').homedir(), '.openrappter'));
+const leases = join(dir === join(home, 'source') ? home : dir, 'leases');
+const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
+if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
+  for (const thing of ['install', 'gateway']) {
+    const file = join(leases, `${thing}.json`);
+    if (!stat(file)?.isFile()) continue;
+    const l = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (l.until <= Date.now()) continue;
+    const decision = flags.includes('--force') ? 'forced' : 'refused';
+    const action = flags.includes('--check-leases') ? 'install preflight' : 'install update';
+    fs.appendFileSync(join(leases, 'journal.jsonl'), JSON.stringify({ ...l, at: Date.now(), action, decision }) + '\n', { mode: 0o600 });
+    if (decision === 'refused') {
+      console.error(`${thing} held by ${l.who} until ${new Date(l.until).toISOString()}${l.why ? `: ${l.why}` : ''}`);
+      process.exit(75);
+    }
+  }
+}
+if (flags.includes('--check-leases')) process.exit(0);
 const git = (args, env = {}, input) => execFileSync('git', ['--no-optional-locks', ...args], {
   cwd: dir, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...env }, input,
 }).trim();
@@ -2346,7 +2371,7 @@ install_via_git() {
         local status
         status="$(git --no-optional-locks -C "$INSTALL_DIR" status --porcelain --untracked-files=all)" || return 1
         if [[ -n "$status" ]]; then ui_error "Local changes; not updating $INSTALL_DIR"; return 1; fi
-        update_install >&2 || return 1
+        update_install >&2 || return $?
     elif [[ -d "$INSTALL_DIR" ]] && only_installer_files; then
         run_quiet_step "Installing alongside logs and private Node.js" init_in_place
         ui_success "Installed to $INSTALL_DIR"
@@ -2354,12 +2379,12 @@ install_via_git() {
         ui_info "Kept user settings at $INSTALL_DIR; installing beside them in source"
         INSTALL_DIR="$INSTALL_DIR/source"
         if [[ -d "$INSTALL_DIR" ]]; then
-            update_install >&2 || return 1
+            update_install >&2 || return $?
         else
             run_quiet_step "Cloning openrappter" git clone "$REPO_URL" "$INSTALL_DIR"
         fi
     elif [[ -d "$INSTALL_DIR" ]]; then
-        update_install >&2 || return 1
+        update_install >&2 || return $?
     else
         run_quiet_step "Cloning openrappter" git clone "$REPO_URL" "$INSTALL_DIR"
         ui_success "Cloned to $INSTALL_DIR"
@@ -2659,6 +2684,9 @@ prepare_body() {
         ui_error "Node.js is required to inspect an existing home safely; no changes made."
         return 1
     fi
+    if [[ "$DRY_RUN" != 1 && -d "$INSTALL_DIR/leases" ]]; then
+        update_install --check-leases || return $?
+    fi
     plan="$(body_plan)" || { echo "$plan" >&2; return 1; }
     result="${plan##*$'\n'}"
     plan="${plan%$'\n'*}"
@@ -2736,7 +2764,7 @@ main() {
         compact=true
         local SUCCESS="" WARN="" ERROR="" NC=""
     fi
-    prepare_body || return 1
+    prepare_body || return $?
     if [[ "$OPT_JOIN" == true ]]; then
         install_and_join
         return

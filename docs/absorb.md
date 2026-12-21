@@ -83,8 +83,8 @@ session. Scan reads the [organ's agents directory](organs.md) first, then
 other agent and recovery folders under `~/.brainstem`. It looks for a
 `BasicAgent` declaration with metadata without importing Python. Tests,
 virtual environments, worktrees, hidden folders and dependencies stay out.
-Copies count once on the card. For example, “3 versions of
-context_memory_agent, all available” means three hashes, not three installs.
+Copies count once on the card. For example, “context_memory_agent.py:
+3 versions, all available” means three hashes, not three installs.
 Select a name explicitly to bring its versions over. A single new agent
 goes in the local agents directory; multiple versions stay beside one
 another until `absorb use`. Without a local Brainstem, approved files stay
@@ -92,8 +92,7 @@ inactive under `~/.openrappter/absorb/held/`. Absorb never starts Python.
 
 **Workspace docs** are `SOUL.md`, `IDENTITY.md`, `USER.md` and
 `BOOTSTRAP.md`. Even if you have no original, a fold writes a side copy
-like `workspace/SOUL.from-RAPPTER-2.md`. Later versions use a
-`SOUL.md@<short-hash>/` directory. Review them yourself or with your
+like `workspace/SOUL.md@<short-hash>/SOUL.md`. Review them yourself or with your
 assistant. Only `absorb use SOUL.md@<short-hash>` changes which version
 OpenRappter reads; it doesn't edit the original.
 
@@ -229,6 +228,7 @@ returns `{items, digest, facts}` and can carry the caller's list as
 for a local Copilot sign-in file, not a live token check. Each item has
 kind, name, description (200 characters maximum), SHA-256 and byte size.
 Organs in the install are presence markers only.
+[Workbenches](side-by-side.md) share declarations only, never a fetchable payload.
 
 `peer.fetch {kind,name,sha256}` returns `{bytes}` for a single file,
 or `{files}` mapping relative skill paths to base64 bytes. Memory

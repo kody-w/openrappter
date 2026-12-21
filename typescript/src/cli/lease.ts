@@ -1,0 +1,83 @@
+import type { Command } from 'commander';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { z } from 'zod';
+import { homeDir, save } from '../lan/peers.js';
+import { visitText } from '../visits/index.js';
+import { line } from './visit.js';
+
+const name = z.string().regex(/^[\w-][\w.-]{0,99}$/);
+const lease = z.object({ thing: name, who: visitText, until: z.number().int(), why: visitText.optional() });
+type Lease = z.infer<typeof lease>;
+const folder = () => join(homeDir(), 'leases');
+const path = (thing: string) => join(folder(), `${name.parse(thing)}.json`);
+const reason = (l: Lease) => `${l.thing} held by ${l.who} until ${new Date(l.until).toISOString()}${l.why ? `: ${l.why}` : ''}`;
+
+function held(thing: string) {
+  let bytes: string;
+  try { bytes = readFileSync(path(thing), 'utf8'); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw e;
+  }
+  const l = lease.parse(JSON.parse(bytes));
+  if (l.until > Date.now()) return l;
+}
+
+function busy(l: Lease) {
+  process.exitCode = 75;
+  console.error(reason(l));
+}
+
+// Serialize expiry/replacement and release. Readers only ever see complete records.
+function change(thing: string, next?: Lease, who?: string) {
+  const file = path(thing);
+  mkdirSync(folder(), { recursive: true, mode: 0o700 });
+  const lock = `${file}.lock`;
+  mkdirSync(lock, { mode: 0o700 });
+  try {
+    const current = held(thing);
+    if (current && (next || (who && current.who !== who))) return busy(current);
+    if (next) save(file, JSON.stringify(next));
+    else if (current) unlinkSync(file);
+  } finally { rmdirSync(lock); }
+}
+
+export function allowGateway(action: string, force = false) {
+  const current = held('gateway');
+  if (!current) return true;
+  const event = { ...current, at: Date.now(), action, decision: force ? 'forced' : 'refused' };
+  appendFileSync(join(folder(), 'journal.jsonl'), JSON.stringify(event) + '\n', { mode: 0o600 });
+  if (!force) busy(current);
+  return force;
+}
+
+export function registerLeaseCommand(program: Command) {
+  const cmd = program.command('lease').description('Reserve a live resource on this machine');
+  cmd.command('take <thing>').requiredOption('--who <worker>').requiredOption('--for <minutes>').option('--why <reason>')
+    .action((thing: string, opts) => {
+      const minutes = z.coerce.number().positive().max(1e8).parse(opts.for);
+      change(thing, lease.parse({ thing, who: opts.who, why: opts.why, until: Date.now() + Math.ceil(minutes * 60_000) }));
+    });
+  cmd.command('release <thing>').option('--who <worker>', 'Only release this worker’s lease')
+    .action((thing: string, opts) => change(thing, undefined, opts.who));
+  cmd.command('list').action(() => {
+    if (!existsSync(folder())) return;
+    for (const file of readdirSync(folder()).sort()) {
+      if (!file.endsWith('.json')) continue;
+      const l = held(file.slice(0, -5));
+      if (l) line(reason(l));
+    }
+  });
+  cmd.command('wait <thing>').requiredOption('--timeout <seconds>').action(async (thing: string, opts) => {
+    const deadline = Date.now() + z.coerce.number().nonnegative().parse(opts.timeout) * 1000;
+    for (;;) {
+      const current = held(thing);
+      if (!current) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return busy(current);
+      await sleep(Math.min(250, remaining, current.until - Date.now()));
+    }
+  });
+}

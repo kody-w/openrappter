@@ -82,6 +82,16 @@ printf "\033[1m▸ Script basics\033[0m\n"
 assert_file_exists "$INSTALL_SCRIPT" "install.sh exists"
 assert_executable "$INSTALL_SCRIPT" "install.sh is executable"
 assert_file_exists "$REPO_ROOT/docs/install.sh" "docs/install.sh exists (GitHub Pages)"
+lease_home="$TEMP_BIN/leased"
+mkdir -p "$lease_home/leases"
+printf '%s\n' '{"thing":"install","who":"Claude","until":4102444800000,"why":"build rounds"}' > "$lease_home/leases/install.json"
+code=0
+result="$(OPENRAPPTER_INSTALL_SH_NO_RUN=0 OPENRAPPTER_HOME="$lease_home" bash "$INSTALL_SCRIPT" --no-prompt 2>&1)" || code=$?
+assert_eq "$code" 75 "lease refuses an update before touching the install"
+assert_eq "$result" "install held by Claude until 2100-01-01T00:00:00.000Z: build rounds" "one-line holder reason"
+assert_contains "$(cat "$lease_home/leases/journal.jsonl")" '"decision":"refused"' "records refusal"
+INSTALL_DIR="$lease_home" OPT_FORCE=true update_install --check-leases
+assert_contains "$(cat "$lease_home/leases/journal.jsonl")" '"decision":"forced"' "records explicit override"
 
 # Check the docs copy matches the root copy
 ((TESTS_RUN++)) || true

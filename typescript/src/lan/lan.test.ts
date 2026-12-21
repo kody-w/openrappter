@@ -1928,7 +1928,8 @@ describe('LAN peers', () => {
     await vi.waitFor(() => expect(outbox(a.local.home, peer)).toHaveLength(1));
     const checking = b.checkIn();
     await vi.waitFor(async () => expect(await listOpen()).toHaveLength(1));
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+    // A queued task's card waits until a minute before the task itself lapses (an hour by default), not five minutes.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_541_000);
     await checking;
     expect(await waiting).toContain('expired');
     expect(run).not.toHaveBeenCalled();

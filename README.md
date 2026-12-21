@@ -50,6 +50,7 @@ Or try the quickstart demo: `git clone https://github.com/kody-w/openrappter.git
 ## Add a machine to your pack
 
 See your [Pack dashboard](docs/pack.md) at `/pack` or run `openrappter pack` for paired machines, visits and approvals.
+The [hive operations field notes](docs/hive-operations.md) record what running a pack across real machines has taught so far.
 
 On a trusted LAN, keep one existing member's gateway running with `openrappter lan on`.
 Run **one** of these on the new machine. For phone delivery, configure a

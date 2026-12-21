@@ -257,7 +257,12 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       let cardId: string | undefined;
       try {
         const remote = input.data;
-        const card = await create(`${remote.name} wants to join the pack`, ['Allow', 'Not now'], {
+        // An automatic joiner has only a provisional name (often RAPPTER-1, like the first machine). Show the number it
+        // will get, so the card never looks like an existing machine asking to join.
+        const preview = remote.minimum
+          ? `A new machine wants to join the pack as ${nextCallsign([local, ...peers(home).filter(p => p.id !== caller)], remote.minimum)}`
+          : `${remote.name} wants to join the pack`;
+        const card = await create(preview, ['Allow', 'Not now'], {
           ctx: `Joiner: ${fingerprint(caller)}\nMember ${name}: ${fingerprint(id)}\nCheck these match the other card.`,
           source: 'lan', ttl: joinSeconds,
         });

@@ -264,7 +264,9 @@ it('keeps work in the draft directory, stops on return and leaves the job resuma
   await harvest(home, self, [self], () => true, false);
   expect(existsSync(join(home, 'escape'))).toBe(false);
   expect(readFileSync(join(folder(home), 'harvest/away/work/draft'), 'utf8')).toBe('ok');
-  expect(harvestList(home)[0].code).not.toBe(0);
+  // macOS refuses the outside write (non-zero exit); Linux bwrap lets it land in a throwaway filesystem (exit 0).
+  // Either way nothing reached the real disk, which the first assertion proves.
+  expect(harvestList(home)[0].name).toBe('away');
 });
 
 it('reports loose authored files locally and only hashes in the hive', async () => {

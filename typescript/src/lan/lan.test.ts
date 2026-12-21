@@ -19,6 +19,8 @@ import { AgentRegistry } from '../agents/AgentRegistry.js';
 import { loadWorkspaceFiles } from '../agents/workspace.js';
 import { SkillsRegistry } from '../skills/registry.js';
 import { packStatus } from './pack.js';
+import { packChecks } from './pack-health.js';
+import { BUILD, buildOf } from '../version.js';
 import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
@@ -605,6 +607,57 @@ describe('LAN peers', () => {
     expect(text).toContain('older OpenRappter');
     expect(text).not.toContain('Peer returned 403');
   }, 30_000);
+
+  it('doctor reports the pack: listener, each paired member, and machines not paired yet', async () => {
+    const home = a.local.home;
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
+    // B is on the network but not paired: named, with the command to join it.
+    const before = await packChecks(home, fake, 0);
+    expect(before[0]).toMatchObject({ name: 'Pack listener', status: 'pass' });
+    expect(before[1]).toMatchObject({ name: 'Pack: B', status: 'warn', detail: `Run: openrappter join ${host}:${b.local.port}` });
+    await pair(a.local, target(), await show());
+    // Paired, answering, advertising, same build: healthy.
+    const healthy = await packChecks(home, fake, 0);
+    expect(healthy).toHaveLength(2);
+    expect(healthy[1]).toMatchObject({ name: 'Pack: B', status: BUILD ? 'pass' : 'warn' });
+    expect(healthy[1].message).toContain(BUILD ? `build ${BUILD}` : 'build not reported');
+    expect((await call(a.local, target(), 'peer.joinInfo', {})).result).toMatchObject(BUILD ? { build: BUILD } : {});
+    // Reachable by address but not advertising: still answers, and the gap is named.
+    const quiet = await packChecks(home, { ...fake, find: async () => [] }, 0);
+    expect(quiet[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
+    expect(quiet[1].message).toContain('not advertising on the network');
+    // Gone: a warning, not a crash.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await b.stop();
+    const gone = await packChecks(home, fake, 0);
+    expect(gone[1]).toMatchObject({ name: 'Pack: B', status: 'warn' });
+    expect(gone[1].message).toContain('not answering');
+    // LAN off with a paired machine is worth saying; LAN off with none is not a pack at all.
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, enabled: false, port: a.local.port } }));
+    expect(await packChecks(home, fake, 0)).toEqual([expect.objectContaining({ name: 'Pack', status: 'warn' })]);
+    put(b.local.home, 'config.json', JSON.stringify({ lan: { ...settings, enabled: false, port: b.local.port } }));
+    updatePeer(b.local.home, a.local.id);
+    expect(await packChecks(b.local.home, fake, 0)).toEqual([]);
+  }, 30_000);
+
+  it('reads the build from a checkout, a detached head, a packed ref and a worktree', () => {
+    const sha = 'a1b2c3d4'.padEnd(40, '0');
+    const repo = join(root, 'repo');
+    put(repo, '.git/HEAD', 'ref: refs/heads/main\n');
+    put(repo, '.git/refs/heads/main', `${sha}\n`);
+    expect(buildOf(repo)).toBe('a1b2c3d4');
+    put(repo, '.git/HEAD', `${sha.replace('a1', 'ff')}\n`);
+    expect(buildOf(repo)).toBe('ffb2c3d4');
+    put(repo, '.git/HEAD', 'ref: refs/heads/packed\n');
+    put(repo, '.git/packed-refs', `# pack-refs\n${sha.replace('a1', 'ee')} refs/heads/packed\n`);
+    expect(buildOf(repo)).toBe('eeb2c3d4');
+    const tree = join(root, 'tree');
+    put(tree, '.git', `gitdir: ${join(repo, '.git/worktrees/tree')}\n`);
+    put(repo, '.git/worktrees/tree/HEAD', 'ref: refs/heads/main\n');
+    put(repo, '.git/worktrees/tree/commondir', '../..\n');
+    expect(buildOf(tree)).toBe('a1b2c3d4');
+    expect(buildOf(join(root, 'nowhere'))).toBeUndefined();
+  });
 
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {
     const home = a.local.home;

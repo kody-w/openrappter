@@ -1,10 +1,10 @@
 import Bonjour from 'bonjour-service';
 import { isIPv4 } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { VERSION } from '../version.js';
+import { BUILD, VERSION } from '../version.js';
 import { identity, type LocalPeer, type Peer } from './peers.js';
 
-export type Found = Pick<LocalPeer, 'name' | 'id' | 'port'> & { host: string; version: string };
+export type Found = Pick<LocalPeer, 'name' | 'id' | 'port'> & { host: string; version: string; build?: string };
 export interface Discovery {
   advertise(peer: Found): () => Promise<void>;
   find(ms: number): Promise<Found[]>;
@@ -21,7 +21,7 @@ const warn = () => console.warn('Bonjour unavailable; try pairing by host.');
 export const bonjour: Discovery = {
   advertise({ id, name, port }) {
     const mdns = new Bonjour({}, warn);
-    mdns.publish({ ...service, name: `OpenRappter-${id}`, port, txt: { name, id, version: VERSION } })
+    mdns.publish({ ...service, name: `OpenRappter-${id}`, port, txt: { name, id, version: VERSION, ...(BUILD ? { build: BUILD } : {}) } })
       .on('error', warn);
     return () => new Promise<void>(resolve => mdns.unpublishAll(() => mdns.destroy(resolve)));
   },
@@ -35,7 +35,8 @@ export const bonjour: Discovery = {
         const data = identity.safeParse({ ...entry.txt, port: entry.port });
         const host = entry.referer?.address ?? entry.addresses?.find(isIPv4);
         if (data.success && host && isIPv4(host) && typeof entry.txt.version === 'string') {
-          found.push({ ...data.data, host, version: entry.txt.version });
+          const build = typeof entry.txt.build === 'string' && /^[0-9a-f]{8}$/.test(entry.txt.build) ? entry.txt.build : undefined;
+          found.push({ ...data.data, host, version: entry.txt.version, ...(build ? { build } : {}) });
         }
       }
       return found;

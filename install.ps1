@@ -107,7 +107,7 @@ if ($Method -eq "git" -and $InstallDir -eq $HOME_DIR -and (Test-Path $HOME_DIR) 
 
 # ── Colors ───────────────────────────────────────────────────────────────────
 function Write-Accent   { param([string]$Text) Write-Host $Text -ForegroundColor Green }
-function Write-Info     { param([string]$Text) Write-Host "  $Text" -ForegroundColor DarkGray }
+function Write-Info     { param([string]$Text) if (-not $compact) { Write-Host "  $Text" -ForegroundColor DarkGray } }
 function Write-Success  { param([string]$Text) Write-Host "  [OK] $Text" -ForegroundColor Cyan }
 function Write-Warn     { param([string]$Text) Write-Host "  [!] $Text" -ForegroundColor Yellow }
 function Write-Err      { param([string]$Text) Write-Host "  [X] $Text" -ForegroundColor Red }
@@ -115,6 +115,7 @@ function Write-Kv       { param([string]$Key, [string]$Val) Write-Host ("  {0,-1
 
 function Write-Stage {
     param([string]$Label)
+    if ($compact) { return }
     $script:INSTALL_STAGE++
     Write-Host ""
     Write-Host "  [$script:INSTALL_STAGE/$INSTALL_TOTAL] $Label" -ForegroundColor Green
@@ -741,9 +742,9 @@ $UPGRADE_MESSAGES = @(
 
 function Install-JoinBrainstem {
     $kernel = Join-Path $env:USERPROFILE ".brainstem\src\rapp_brainstem\brainstem.py"
-    if (Test-Path $kernel) { return }
+    if (Test-Path $kernel) { Write-Success "Brainstem already installed"; return }
     if (Get-NetTCPConnection -LocalPort 7071 -State Listen -ErrorAction SilentlyContinue) {
-        throw "Port 7071 is busy. Check its listener before retrying."
+        throw "Brainstem: port 7071 is busy"
     }
     # Same installer and pin as keeper/src/brainstem.rs. Never stop another listener or open a local browser.
     $commit = "542ad72fc6a0af9f83b9f7115f91ba4af804a71f"
@@ -758,63 +759,76 @@ function Install-JoinBrainstem {
 function Stop-Process { throw "Port 7071 became busy." }
 function Start-Process { }
 function Start-Job { }
-& ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 -LiteralPath $args[0]))) --version brainstem-v0.6.16
+# The verified pin has no install-only flag. The paired CLI owns sign-in.
+$source = Get-Content -Raw -Encoding UTF8 -LiteralPath $args[0]
+if (-not $source.Contains('$needsAuth = $true')) { throw "Unexpected Brainstem sign-in step" }
+& ([scriptblock]::Create($source.Replace('$needsAuth = $true', '$needsAuth = $false'))) --version brainstem-v0.6.16
 '@ | Set-Content -Encoding UTF8 "$base-run.ps1"
     $child = Start-Process powershell -WindowStyle Hidden -PassThru `
         -ArgumentList "-NoProfile -NonInteractive -File `"$base-run.ps1`" `"$base.ps1`"" `
         -RedirectStandardOutput "$base.log" -RedirectStandardError "$base.err"
     $deadline = (Get-Date).AddMinutes(10)
-    $shown = $false
     while ((Get-Date) -lt $deadline) {
-        if (-not $shown -and (Get-Content -Raw "$base.log") -match 'Your code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})') {
-            Invoke-JoinStep login --remote --brainstem-code $Matches[1]
-            $shown = $true
-        }
-        if ($child.HasExited) { break }
         if (Test-Path $kernel) {
             try {
                 Invoke-RestMethod -Uri http://127.0.0.1:7071/health -TimeoutSec 1 | Out-Null
+                Write-Success "Brainstem running"
                 return
             } catch [Net.WebException] { }
         }
+        if ($child.HasExited) { throw "Brainstem: installer stopped (log: $base.log)" }
         Start-Sleep -Seconds 1
     }
-    throw "Brainstem not ready. Check Python 3.11+, $base.log and $base.err."
+    throw "Brainstem: health check timed out (log: $base.log)"
 }
 
 function Invoke-JoinStep {
     if ($DryRun) { Write-Output "openrappter $args"; return }
-    & node $entry @args
-    if ($LASTEXITCODE -ne 0) { throw "Failed: openrappter $args" }
+    $step = "$args"
+    & node $entry @args | ForEach-Object {
+        if ($_ -match '^Joined (.+?) as ') { Write-Success "Joined the pack via $($Matches[1])" }
+        elseif ($_ -match '^Already paired') { Write-Success $_ }
+        elseif ($step -match '^(join|login)') { Write-Output $_ }
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Failed: openrappter $step" }
+    switch ($step) {
+        'lan on --remote' { Write-Success 'LAN enabled' }
+        'gateway autostart on' { Write-Success 'Gateway autostart enabled' }
+        'gateway start' { Write-Success 'Gateway ready' }
+    }
 }
 
 function Install-AndJoin {
-    Write-Output "Install OpenRappter (git)"
     $entry = Join-Path $InstallDir "typescript\dist\index.js"
-    if (-not $DryRun) {
+    if ($DryRun) { Write-Output "Install OpenRappter (git)" }
+    else {
         if ((Get-NodeVersion) -lt $MIN_NODE) { Install-NodeJs *> $null }
+        Write-Success "Node v$(Get-NodeVersion) in $((Get-Command node).Source)"
         $launcher = Join-Path $HOME_DIR "bin\openrappter.cmd"
         if (-not ((Test-Path $launcher) -and (Test-Path $entry) -and
-            (& node $entry --help | Select-String -Quiet -SimpleMatch 'join [host]'))) {
+            (& node $entry login --help | Select-String -Quiet -SimpleMatch '--share-brainstem'))) {
             if ((Get-ExistingInstall) -eq 'npm') {
                 Invoke-Npm uninstall -g openrappter | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Could not remove the old npm launcher" }
             }
             Install-ViaGit *> $null
         }
+        Write-Success "OpenRappter ready (git)"
     }
     Invoke-JoinStep lan on --remote
     Invoke-JoinStep gateway autostart on
     Invoke-JoinStep gateway start
     if ($JoinHost) { Invoke-JoinStep join $JoinHost } else { Invoke-JoinStep join }
-    Write-Output "Install Brainstem"
-    if (-not $DryRun) { Install-JoinBrainstem }
-    Invoke-JoinStep login --remote --if-needed
+    if ($DryRun) { Write-Output "Install Brainstem" }
+    else { Install-JoinBrainstem }
+    Invoke-JoinStep login --remote --if-needed --share-brainstem
+    if (-not $DryRun) { Write-Success "Installation complete. Pack joined and signed in." }
 }
 
 function Main {
     if ($Join) { Install-AndJoin; return }
-    Show-Banner
+    $compact = [Console]::IsOutputRedirected -and -not $VerboseOutput -and -not $DryRun
+    if (-not $compact) { Show-Banner }
 
     if ($DryRun) {
         Show-InstallPlan
@@ -856,7 +870,7 @@ function Main {
 
     $existingMethod = Get-ExistingInstall
     $isUpgrade = $existingMethod -ne "none"
-    Show-InstallPlan
+    if (-not $compact) { Show-InstallPlan }
 
     # ── Stage 3: Install openrappter ──
     Write-Stage "Installing openrappter"
@@ -873,7 +887,18 @@ function Main {
     }
 
     # ── Copilot SDK setup ──
-    Setup-CopilotSdk
+    if (-not $NoPrompt -and -not $NoCopilot -and $Method -eq 'git' -and
+        ($compact -or (Test-Path "$env:USERPROFILE\.brainstem\src\rapp_brainstem\brainstem.py"))) {
+        $entry = Join-Path $InstallDir "typescript\dist\index.js"
+        $loginArgs = @('login', '--remote', '--if-needed')
+        if (Test-Path "$env:USERPROFILE\.brainstem\src\rapp_brainstem\brainstem.py") {
+            $loginArgs += '--share-brainstem'
+        }
+        & node $entry @loginArgs
+        if ($LASTEXITCODE -ne 0) { throw "GitHub sign-in failed" }
+    } else {
+        Setup-CopilotSdk
+    }
 
     # ── Stage 4: Finalizing setup ──
     Write-Stage "Finalizing setup"
@@ -902,6 +927,11 @@ function Main {
         } catch {}
     } else {
         Write-Warn "Launcher not on PATH. After restarting your terminal, run: openrappter gateway autostart on"
+    }
+
+    if ($compact) {
+        Write-Success "Installation complete ($Method)"
+        return
     }
 
     # Resolve installed version
@@ -973,7 +1003,7 @@ function Main {
 try {
     Main
 } catch {
-    if ($Join) { Write-Err "Installation failed: $_ Fix the error and rerun -Join."; exit 1 }
+    if ($Join) { Write-Err "$_"; Write-Info "Installation incomplete. Rerun -Join."; exit 1 }
     Write-Host ""
     Write-Err "Installation failed: $_"
     Write-Host ""

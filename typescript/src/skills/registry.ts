@@ -4,7 +4,7 @@
  */
 
 import { readdir, readFile, writeFile, mkdir, rm } from 'fs/promises';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { homedir } from 'os';
 
 export interface Skill {
@@ -254,17 +254,17 @@ export class SkillsRegistry {
    */
   async loadSkill(skillId: string): Promise<Skill | null> {
     const installed = this.installed.get(skillId);
-    if (!installed) {
-      return null;
-    }
-
-    if (this.loaded.has(skillId)) {
+    const { activeVersion } = await import('../lan/holdings.js');
+    const active = activeVersion(dirname(this.skillsDir), 'skill', skillId);
+    if (!installed && active === skillId) return null;
+    const path = active !== skillId ? join(this.skillsDir, active) : installed!.path;
+    if (this.loaded.has(skillId) && active === skillId) {
       return this.loaded.get(skillId)!;
     }
 
     try {
       // Read SKILL.md if exists
-      const skillMdPath = join(installed.path, 'SKILL.md');
+      const skillMdPath = join(path, 'SKILL.md');
       let skillContent: string | null = null;
       try {
         skillContent = await readFile(skillMdPath, 'utf8');
@@ -273,13 +273,14 @@ export class SkillsRegistry {
       }
 
       // Parse skill from SKILL.md or manifest
+      const manifest: SkillManifest = installed?.manifest ?? { id: skillId, name: skillId, version: 'local', description: '' };
       const skill: Skill = {
-        id: installed.manifest.id,
-        name: installed.manifest.name,
-        version: installed.manifest.version,
-        description: installed.manifest.description,
-        author: installed.manifest.author,
-        tags: installed.manifest.tags,
+        id: manifest.id,
+        name: manifest.name,
+        version: manifest.version,
+        description: manifest.description,
+        author: manifest.author,
+        tags: manifest.tags,
         tools: [],
         prompts: [],
         examples: [],
@@ -293,7 +294,7 @@ export class SkillsRegistry {
         if (frontmatter.examples) skill.examples = frontmatter.examples as SkillExample[];
       }
 
-      this.loaded.set(skillId, skill);
+      if (active === skillId) this.loaded.set(skillId, skill);
       return skill;
     } catch (error) {
       console.error(`Failed to load skill ${skillId}:`, error);
@@ -389,7 +390,7 @@ export class SkillsRegistry {
       const entries = await readdir(this.skillsDir, { withFileTypes: true });
 
       for (const entry of entries) {
-        if (entry.isDirectory()) {
+        if (entry.isDirectory() && !/@[a-f0-9]{12}$/.test(entry.name)) {
           const manifestPath = join(this.skillsDir, entry.name, 'manifest.json');
           try {
             const manifestData = await readFile(manifestPath, 'utf8');

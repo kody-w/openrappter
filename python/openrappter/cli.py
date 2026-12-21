@@ -23,6 +23,7 @@ Dependencies:
 
 import importlib
 import importlib.util
+import hashlib
 import inspect
 import json
 import os
@@ -97,14 +98,26 @@ class AgentRegistry:
         
         # Scan for agent files
         files = list(self.agents_dir.glob("*_agent.py"))
+        active = {}
         if self.user_agents_dir:
             files.extend(self.user_agents_dir.glob("*_agent.py"))
+            config = self.user_agents_dir.parent / "config.json"
+            if config.is_file():
+                active = json.loads(config.read_text()).get("absorb", {}).get("active", {})
         for file_path in files:
             if file_path.name.startswith("_") or file_path.name == "basic_agent.py":
                 continue
             
             try:
                 user_agent = file_path.parent == self.user_agents_dir
+                if user_agent:
+                    chosen = active.get(f"agent:{file_path.name}")
+                    if chosen and hashlib.sha256(file_path.read_bytes()).hexdigest() != chosen:
+                        if not re.fullmatch(r"[a-f0-9]{64}", chosen):
+                            raise ValueError("Invalid agent version")
+                        file_path = file_path.parent / f"{file_path.name}@{chosen[:12]}" / file_path.name
+                        if hashlib.sha256(file_path.read_bytes()).hexdigest() != chosen:
+                            raise ValueError("Agent version changed")
                 module_name = f"user_{file_path.stem}" if user_agent else file_path.stem
                 spec = importlib.util.spec_from_file_location(
                     f"agents.{module_name}", 

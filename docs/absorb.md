@@ -57,6 +57,72 @@ this machine. `off` keeps discovery but stops cards and folds. `fold`
 pre-approves missing code. Use it only if you trust every paired machine
 to run code as you. A matching hash proves integrity, not safety.
 
+## Different copies are by design
+
+> you encountering different out of sync stuff on one repo is by design and needs to be considered using this pattern above
+>
+> It should feel like seamless flocks ...
+>
+> Kody, December 21, 2026
+
+The Git install is included automatically. Add other checkouts individually
+on each machine. `absorb.repos` in local `config.json` starts empty.
+
+```sh
+openrappter absorb repos add ~/work/weather
+openrappter absorb scan Studio
+openrappter absorb fold Studio --only repo:weather@0123456789ab
+openrappter absorb fold Studio --only repo:weather@0123456789ab:wip
+```
+
+Use the checkout ID from scan. A match needs the same root commit and
+normalized origin. SSH and HTTPS use the same host/project name; user
+information, query, fragment and `.git` are left out. Local origins are
+hashed. A checkout ID is the first 12 hex digits of the SHA-256 of the
+canonical local path, not the path itself.
+
+Scan compares reachable commit IDs and local branch tips, lists branches
+unique to each side and reports divergence and work counts. For example:
+“RAPPTER-2's copy of openrappter has 3 commits and unsaved work this machine
+lacks”. Holdings include HEAD, current branch and stash count, not stash
+contents, working files or file names.
+
+Fold verifies a Git bundle and creates only new refs under
+`refs/absorbed/<callsign>/<checkout>/<branch>`. An existing tip stays
+available when a new one arrives. Unsaved work requires its own explicit
+`:wip` selection, even in auto mode. The peer uses a private index to
+snapshot staged and working bytes; the result lands at
+`refs/absorbed/<callsign>/wip`. Neither checkout switches branches.
+Restore removes the journaled refs only if their tips still match.
+
+The Git installers keep local history at `refs/absorbed/local/<timestamp>`
+and staged and working bytes at the matching `-wip` ref. Only a safe
+fast-forward updates the active copy. Otherwise the fetched history stays
+beside it. A complete folder missing only `.git` is adopted in place.
+
+## The hive
+
+> this is how the distributed rappter pack hive will work
+>
+> duplicates collapse is literally a wave becoming a particle when desired to our advantage
+>
+> Kody, December 21, 2026
+
+There is no master copy. If A pairs with B and B pairs with C, A can
+receive C's agent, skill or repo refs **from C via B**. The journal and
+holdings retain the original call sign and pin and the last hop's call
+sign and pin. A trusts its connection to B; B reports C's provenance.
+Items aren't offered back to their source. SHA-256 identifies the item
+across routes, including a “Not now” decision on this machine.
+
+Holdings show one entry per hash with a `copies` count. The view does
+not move or remove the originals. Two contents under one name mean
+**2 versions, both available**. An explicit fold stores another version
+at `<name>@<short-hash>` without switching the active one. List the
+choices with `openrappter absorb where rain_agent.js`, then select one
+with `openrappter absorb use rain_agent.js@0123456789ab`. The choice
+applies at discovery, without rewriting the original file.
+
 ## Fold and restore
 
 ```sh
@@ -72,9 +138,7 @@ private journal under `~/.openrappter/absorb/checkpoints/<id>/` before
 fetching. Both ends check SHA-256. JavaScript agents use the existing
 `createAgent` factory loader; Python files are installed, not executed
 by Node. Skills go into `skills/` and its `openrappter-skills.lock`.
-No dependencies are installed. Same kind and name but different bytes
-means **differs**. Only an explicit fold takes that copy, beside the
-original as `<name>.from-<callsign>`, without activating it.
+No dependencies are installed.
 
 Restore defaults to the latest active checkpoint. It removes the added
 files and empty directories and puts the previous lock bytes back. It
@@ -95,12 +159,18 @@ Organs in the install are presence markers only.
 
 `peer.fetch {kind,name,sha256}` returns `{bytes}` for a user `.js` or
 `.py` agent, or `{files}` mapping relative skill paths to base64 bytes.
-Skills hash sorted path/content-hash pairs. A receiver that can't call
+Skills hash sorted path/content-hash pairs. Repo requests can include
+known commit IDs so a bundle need not carry shared history. Bundles are
+capped at 5 MiB, SHA-256 checked, verified with `git bundle verify` and
+checked against the approved tips. A receiver that can't call
 back sends `want` in the pull response. The caller posts `peer.delivery`
 with the checkpoint ID and verified-against-the-list payloads. Requests
 are rate limited; batches carry at most eight items and 5 MiB.
 
-Only publish shareable code under `agents/` and `skills/`. No home
+Only offer repositories whose history and work are shareable with paired
+machines. A work snapshot includes non-ignored untracked files, excluding
+loose runtime records when the checkout is also the private home. Git history and work
+snapshots are not secret-scanned. For `agents/` and `skills/`, no home
 backup, config, credentials, tokens, peer records, memory, environment
 or logs are requested. Hidden and private paths, links, unsafe paths
 and recognizable embedded secrets are excluded. Don't embed secrets

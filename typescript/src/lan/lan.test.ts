@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,7 @@ import { registerVisitCommand } from '../cli/visit.js';
 import { registerPackCommand } from '../cli/pack.js';
 import { registerAbsorbCommand } from '../cli/absorb.js';
 import { AgentRegistry } from '../agents/AgentRegistry.js';
+import { SkillsRegistry } from '../skills/registry.js';
 import { packStatus } from './pack.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
@@ -25,9 +27,10 @@ import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, setCallsign, updatePeer } from './peers.js';
 import { enqueue, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
-import { exchange, fold, locations, receive, scanned, undo, wanted } from './absorb.js';
-import { fetchHolding, holdings } from './holdings.js';
+import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
+import { activeVersion, fetchHolding, hash, holdings, key, useVersion } from './holdings.js';
 import { log } from './fold.js';
+import { addRepo, cap, importBundle } from './repos.js';
 
 const host = '127.0.0.1';
 const settings = { enabled: true, port: 0, name: 'A' };
@@ -67,7 +70,7 @@ describe('LAN peers', () => {
     display = createConnection(socketPath(server.local.home));
     display.write(`${readPairKey(server.local.home)}\n`);
     const [line] = await once(display, 'data');
-    expect(String(line)).toMatch(/^(?:[AB]|RAPPTER-1): \d{6}\n$/);
+    expect(String(line)).toMatch(/^(?:[ABC]|RAPPTER-1): \d{6}\n$/);
     return String(line).trim().slice(-6);
   }
 
@@ -205,7 +208,7 @@ describe('LAN peers', () => {
     const run = (...args: string[]) => cli.parseAsync(['absorb', ...args], { from: 'user' });
     await run('auto', 'off');
     const only = Array.from({ length: 9 }, (_, n) => `agent:a${n}.py`);
-    for (const id of [...only, 'agent:leave.py']) put(b.local.home, `agents/${id.slice(6)}`, 'print(1)');
+    for (const id of [...only, 'agent:leave.py']) put(b.local.home, `agents/${id.slice(6)}`, `print('${id}')`);
     await pair(a.local, target(), await show());
     await run('auto', 'ask');
     await run('fold', 'B', '--only', ...only);
@@ -230,13 +233,195 @@ describe('LAN peers', () => {
     put(b.local.home, 'agents/a.py', 'theirs');
     await pair(a.local, target(), await show());
     const [peer] = peers(home);
-    expect(scanned(home, peer)?.differs).toEqual(['agent:a.py']);
+    expect(scanned(home, peer)?.details).toContain('agent:a.py: 2 versions, both available');
     expect(log(home)).toHaveLength(0);
     await exchange(a.local, peer, ['agent:a.py']);
     await fold(a.local, peer);
     expect(readFileSync(join(home, 'agents/a.py'), 'utf8')).toBe('mine');
-    expect(readFileSync(join(home, 'agents/a.py.from-B'), 'utf8')).toBe('theirs');
+    const spec = `a.py@${hash('theirs').slice(0, 12)}`;
+    expect(activeVersion(home, 'agent', 'a.py')).toBe('a.py');
+    useVersion(home, spec);
+    expect(readFileSync(join(home, 'agents', activeVersion(home, 'agent', 'a.py')), 'utf8')).toBe('theirs');
+    const remote = holdings(b.local.home);
+    const state = join(home, 'absorb', `${peer.id}.json`);
+    const saved = statSync(state).mtimeMs;
+    for (let n = 0; n < 100; n++) {
+      await scan(home, peer, remote, []);
+      expect(await fold(a.local, peer)).toEqual([]);
+    }
+    expect(log(home)).toHaveLength(1);
+    expect(statSync(state).mtimeMs).toBe(saved);
+    expect(holdings(home).items.filter(i => i.name === 'a.py')).toHaveLength(2);
+    undo(home);
+    expect(activeVersion(home, 'agent', 'a.py')).toBe('a.py');
   });
+
+  it('resolves selected JS and skill versions without rewriting either original', async () => {
+    const home = a.local.home;
+    vi.stubEnv('OPENRAPPTER_HOME', home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    for (const local of [a.local, b.local]) {
+      put(local.home, 'agents/test_agent.js', `export function createAgent(Base) {
+        return class extends Base { constructor() { super('${local.name}', {}); } };
+      }`);
+      put(local.home, 'skills/demo/SKILL.md', `---\nprompts:\n  - ${local.name}\n---\n`);
+    }
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    await exchange(a.local, peer, []);
+    await fold(a.local, peer);
+    expect(await new AgentRegistry(home).getAgent('B')).toBeUndefined();
+    for (const i of holdings(b.local.home).items.filter(i => i.kind !== 'organ')) {
+      useVersion(home, `${i.name}@${i.sha256.slice(0, 12)}`);
+    }
+    expect((await new AgentRegistry(home).getAgent('B'))?.name).toBe('B');
+    expect((await new SkillsRegistry(join(home, 'skills')).loadSkill('demo'))?.prompts).toEqual(['B']);
+    expect(readFileSync(join(home, 'skills/demo/SKILL.md'), 'utf8')).toContain('- A');
+    expect(readFileSync(join(home, 'agents/test_agent.js'), 'utf8')).toContain("super('A'");
+  });
+
+  it('carries the first pin across A-B-C, filters return offers and remembers a hash across routes', async () => {
+    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    try {
+      const home = a.local.home;
+      put(b.local.home, 'config.json', '{"absorb":{"auto":"fold"}}');
+      put(c.local.home, 'agents/rain.py', 'rain');
+      put(c.local.home, 'agents/rain2.py', 'rain');
+      expect(holdings(c.local.home).items[0].copies).toBe(2);
+      await pair(b.local, { host, port: c.local.port }, await show(c));
+      display.destroy();
+      expect(holdings(b.local.home, c.local.id).items.some(i => i.name === 'rain.py')).toBe(false);
+      await pair(a.local, target(), await show());
+      const [peer] = peers(home);
+      expect(peers(home)).toHaveLength(1);
+      const [card] = await listOpen(home);
+      expect(card.ctx).toContain('from C via B');
+      await answer(card.id, 1, 'cli', home);
+      await exchange(a.local, peer);
+      await fold(a.local, peer);
+      const provenance = { origin: { id: c.local.id, name: 'C' }, via: { id: b.local.id, name: 'B' } };
+      expect(log(home)[0].items[0]).toMatchObject(provenance);
+      expect(holdings(home).items[0]).toMatchObject(provenance);
+      vi.stubEnv('OPENRAPPTER_HOME', home);
+      expect((await packStatus()).peers[0].absorb).toContain('from C via B');
+      expect(readFileSync(join(home, 'agents/rain.py'), 'utf8')).toBe('rain');
+      put(b.local.home, 'agents/sun.py', 'sun');
+      await exchange(a.local, peer);
+      await answer((await listOpen(home))[0].id, 3, 'cli', home);
+      await exchange(a.local, peer);
+      put(c.local.home, 'agents/other.py', 'sun');
+      display.destroy();
+      await pair(a.local, { host, port: c.local.port }, await show(c));
+      expect(await listOpen(home)).toHaveLength(0);
+    } finally { await c.stop(); }
+  });
+
+  it('scans clones, folds verified branches and explicit work beside, then restores only those refs', async () => {
+    const home = a.local.home;
+    const left = join(root, 'left');
+    const right = join(root, 'right');
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const advance = (dir: string, text: string, parent?: string) => {
+      put(dir, 'file', text);
+      git(dir, 'add', 'file');
+      const id = git(dir, 'commit-tree', git(dir, 'write-tree'), '-m', text, ...parent ? ['-p', parent] : []);
+      git(dir, 'update-ref', 'refs/heads/main', id);
+      return id;
+    };
+    git(root, 'init', '-q', '-b', 'main', left);
+    git(left, 'config', 'user.name', 'Test');
+    git(left, 'config', 'user.email', 'test@example.invalid');
+    const base = advance(left, 'base');
+    git(root, 'clone', '-q', left, right);
+    git(right, 'config', 'user.name', 'Test');
+    git(right, 'config', 'user.email', 'test@example.invalid');
+    git(left, 'remote', 'add', 'origin', 'git@example.org:pack/demo.git');
+    git(right, 'remote', 'set-url', 'origin', 'https://user:private-value@example.org/pack/demo.git?token=private-value');
+    advance(left, 'left', base);
+    const tip = advance(right, 'right', base);
+    git(right, 'branch', 'new/idea');
+    git(left, 'update-ref', 'refs/absorbed/old/demo', base);
+    put(right, 'file', 'staged');
+    git(right, 'add', 'file');
+    put(right, 'file', 'unsaved');
+    put(right, 'notes', 'loose');
+    put(left, 'file', 'local work');
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    addRepo(home, left);
+    const id = addRepo(b.local.home, right);
+    const tree = (dir: string) => [git(dir, 'rev-parse', 'HEAD'), git(dir, 'branch', '-v', '--no-abbrev'),
+      readFileSync(join(dir, '.git/index')), readFileSync(join(dir, 'file')), git(dir, 'status', '--porcelain')];
+    const before = [tree(left), tree(right)];
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    const s = await exchange(a.local, peer);
+    expect(s.details.join()).toContain('ahead 1 [new/idea], behind 1 [], diverged; 1 uncommitted, 1 untracked');
+    expect(JSON.stringify(s.remote)).not.toContain('private-value');
+    expect(JSON.stringify(s.remote)).not.toContain(root);
+    expect([tree(left), tree(right)]).toEqual(before);
+    const here = holdings(home).items.find(i => i.repo)!.repo!;
+    const item = s.remote.items.find(i => i.repo)!;
+    const payload = fetchHolding(b.local.home, item);
+    for (const bundle of ['YWJj', Buffer.alloc(cap + 1).toString('base64')]) {
+      expect(() => importBundle(home, here, item.repo!, 'B', { ...payload, bundle })).toThrow();
+    }
+    if (!('bundle' in payload)) throw new Error('Expected bundle');
+    const damaged = Buffer.from(payload.bundle, 'base64');
+    damaged[damaged.length - 1] ^= 1;
+    expect(() => importBundle(home, here, item.repo!, 'B', {
+      bundle: damaged.toString('base64'), sha256: hash(damaged),
+    })).toThrow();
+    expect(git(left, 'for-each-ref', '--format=%(refname)', 'refs/absorbed')).toBe('refs/absorbed/old/demo');
+    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'fold', repos: [left] } }));
+    await exchange(a.local, peer, []);
+    const [j] = await fold(a.local, peer);
+    expect(j.refs.map(r => r.ref)).toEqual([`refs/absorbed/B/${id}/main`, `refs/absorbed/B/${id}/new/idea`]);
+    expect(git(left, 'rev-parse', j.refs[0].ref)).toBe(tip);
+    await exchange(a.local, peer, [key(s.remote.items.find(i => i.repo?.wip)!)]);
+    const [wip] = await fold(a.local, peer);
+    expect(git(left, 'show', 'refs/absorbed/B/wip:file')).toBe('unsaved');
+    expect(git(left, 'show', 'refs/absorbed/B/wip^2:file')).toBe('staged');
+    expect(git(left, 'show', 'refs/absorbed/B/wip:notes')).toBe('loose');
+    expect([tree(left), tree(right)]).toEqual(before);
+    const third = join(root, 'third');
+    git(root, 'clone', '-q', left, third);
+    git(third, 'remote', 'set-url', 'origin', 'ssh://git@example.org/pack/demo');
+    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    try {
+      put(c.local.home, 'config.json', '{"absorb":{"auto":"fold"}}');
+      addRepo(c.local.home, third);
+      display.destroy();
+      await pair(c.local, { host, port: a.local.port }, await show(a));
+      const [hop] = peers(c.local.home);
+      expect(git(third, 'rev-parse', `refs/absorbed/B/${id}/main`)).toBe(tip);
+      expect(log(c.local.home)[0].items[0]).toMatchObject({ origin: { id: b.local.id }, via: { id: a.local.id } });
+      await exchange(c.local, hop, [key(s.remote.items.find(i => i.repo?.wip)!)]);
+      await fold(c.local, hop);
+      expect(git(third, 'show', 'refs/absorbed/B/wip:file')).toBe('unsaved');
+    } finally { await c.stop(); }
+    undo(home, wip.id);
+    undo(home, j.id);
+    expect(git(left, 'for-each-ref', '--format=%(refname)', 'refs/absorbed')).toBe('refs/absorbed/old/demo');
+    const ids = [id];
+    for (const name of ['second', 'third']) {
+      const dir = join(root, `copy-${name}`);
+      git(root, 'clone', '-q', right, dir);
+      git(dir, 'remote', 'set-url', 'origin', 'git@example.org:pack/demo.git');
+      git(dir, 'branch', '-m', name);
+      git(dir, 'branch', 'new/idea');
+      ids.push(addRepo(b.local.home, dir));
+    }
+    await exchange(a.local, peer, ['repo:demo']);
+    const [copies] = await fold(a.local, peer);
+    for (const checkout of ids) {
+      expect(git(left, 'rev-parse', `refs/absorbed/B/${checkout}/new/idea`)).toBe(tip);
+    }
+    await exchange(a.local, peer, ['repo:demo']);
+    expect(await fold(a.local, peer)).toEqual([]);
+    undo(home, copies.id);
+    expect(git(left, 'for-each-ref', '--format=%(refname)', 'refs/absorbed')).toBe('refs/absorbed/old/demo');
+  }, 30000);
 
   it('absorbs both ways when only B can call out', async () => {
     for (const { local } of [a, b]) put(local.home, 'config.json', '{"absorb":{"auto":"fold"}}');

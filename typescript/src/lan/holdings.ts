@@ -1,9 +1,12 @@
-import { createHash } from 'node:crypto';
 import { constants, lstatSync, readFileSync, readdirSync, openSync, closeSync, fstatSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { config, identity, save, type Peer } from './peers.js';
+import { bundle, hash, oid, refExists, repoHash, repository, repos } from './repos.js';
+import { log } from './fold.js';
+export { hash };
 
 const MB = 1024 ** 2;
 const packaged = fileURLToPath(new URL('../organs/', import.meta.url));
@@ -14,24 +17,39 @@ const part = z.string().max(120).regex(/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u)
   .refine(s => !/[ .]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)|^__proto__$|\.from-/i.test(s) &&
     !privateName.test(s) && !secret.test(s));
 const relative = z.string().max(240).refine(s => s.split('/').every(p => part.safeParse(p).success));
-export const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
-export const reference = z.object({ kind: z.enum(['agent', 'skill', 'organ']), name: part, sha256: digest });
+const machine = identity.pick({ name: true, id: true });
+export const reference = z.object({ kind: z.enum(['agent', 'skill', 'organ', 'repo']), name: part, sha256: digest,
+  have: oid.array().max(512).optional() });
 export const item = reference.extend({
+  copies: z.number().int().positive().optional(),
+  origin: machine.optional(), via: machine.optional(), repo: repository.optional(),
   description: z.string().max(200).regex(/^[^\p{C}\p{Zl}\p{Zp}]*$/u).refine(s => !secret.test(s)),
   size: z.number().int().nonnegative(),
-}).refine(i => (i.kind !== 'agent' || /\.(js|py)$/.test(i.name)) &&
+}).refine(i => (i.kind === 'repo' ? i.repo && repoHash(i.repo) === i.sha256 : !i.repo) &&
+  (i.kind !== 'agent' || /\.(js|py)$/.test(i.name)) &&
   (i.description === 'too large' || i.size <= (i.kind === 'agent' ? MB : 5 * MB)));
 export type Item = z.infer<typeof item>;
-const listDigest = (items: Item[]) => hash(JSON.stringify(items.map(i => [i.kind, i.name, i.description, i.sha256, i.size])));
-export const key = (i: Pick<Item, 'kind' | 'name'>) => `${i.kind}:${i.name}`;
+const listDigest = (items: Item[]) => hash(JSON.stringify(items.map(i => {
+  const base = [i.kind, i.name, i.description, i.sha256, i.size];
+  return i.copies ? [...base, i.copies, i.origin, i.via, i.repo] : base;
+})));
+export const key = (i: Pick<Item, 'kind' | 'name' | 'repo'>) =>
+  i.repo ? `repo:${i.name}@${i.repo.checkout}${i.repo.wip ? ':wip' : ''}` : `${i.kind}:${i.name}`;
+export function arrived(i: Item, peer: Peer): Item {
+  const via = { id: peer.id, name: peer.name };
+  return { ...i, copies: 1, origin: i.origin ?? via, via };
+}
+export function route(i: Item, peer: Pick<Peer, 'id' | 'name'>) {
+  return i.origin && i.origin.id !== peer.id ? `from ${i.origin.name} via ${peer.name}` : `from ${peer.name}`;
+}
 export const inventory = z.object({
   items: item.array().max(512), digest,
   facts: z.object({
     os: z.string().regex(/^\w{1,20}$/), arch: z.string().regex(/^\w{1,20}$/),
     cpus: z.number().int().nonnegative(), memoryGB: z.number().nonnegative(), copilot: z.boolean(),
   }),
-}).refine(v => listDigest(v.items) === v.digest && new Set(v.items.map(key)).size === v.items.length);
+}).refine(v => listDigest(v.items) === v.digest && new Set(v.items.map(i => i.sha256)).size === v.items.length);
 export type Inventory = z.infer<typeof inventory>;
 export type Payload = { bytes: string } | { files: Record<string, string> };
 
@@ -61,10 +79,12 @@ export function verify(i: Item, input: unknown) {
   return files;
 }
 
-function inspect(home: string, kind: 'agent' | 'skill', name: string) {
+function inspect(home: string, kind: 'agent' | 'skill', file: string) {
   const root = join(home, `${kind}s`);
+  const name = file.replace(/@[a-f0-9]{12}$/, '');
   if (!stat(root)?.isDirectory() || !part.safeParse(name).success || (kind === 'agent' && !/\.(js|py)$/.test(name))) return;
-  const base = join(root, name);
+  const base = kind === 'agent' && file !== name ? join(root, file, name) : join(root, file);
+  if (file !== name && !stat(join(root, file))?.isDirectory()) return;
   const files = new Map<string, string>();
   let size = 0;
   let large = false;
@@ -94,7 +114,7 @@ function inspect(home: string, kind: 'agent' | 'skill', name: string) {
     } finally { closeSync(fd); }
   }
   const ok = walk(base, kind === 'agent' ? name : '');
-  if (large) return { item: { kind, name, description: 'too large', sha256: hash(`too large:${size}`), size } };
+  if (large) return { item: { kind, name, description: 'too large', sha256: hash(`${kind}:${name}:too large:${size}`), size } };
   if (!ok || !files.size) return;
   const payload: Payload = kind === 'agent' ? { bytes: files.get(name)! } : { files: Object.fromEntries(files) };
   const source = Buffer.from(files.get(kind === 'agent' ? name : 'SKILL.md') ?? '', 'base64').toString();
@@ -104,18 +124,84 @@ function inspect(home: string, kind: 'agent' | 'skill', name: string) {
 }
 
 export function fetchHolding(home: string, input: unknown) {
-  const { kind, name, sha256 } = reference.parse(input);
-  const found = kind !== 'organ' && inspect(home, kind, name);
-  if (!found || !found.payload || found.item.sha256 !== sha256) throw new Error('Holding unavailable or changed');
-  return found.payload;
+  const { kind, name, sha256, have } = reference.parse(input);
+  if (kind === 'repo') {
+    const found = repoSources(home).find(s => s.item.name === name && s.item.sha256 === sha256);
+    if (found) return bundle(home, found.source, found.item.repo!, have ?? [], found.work);
+  } else if (kind !== 'organ') {
+    for (const file of [name, `${name}@${sha256.slice(0, 12)}`]) {
+      const found = inspect(home, kind, file);
+      if (found?.payload && found.item.sha256 === sha256) return found.payload;
+    }
+  }
+  throw new Error('Holding unavailable or changed');
 }
 
-export function holdings(home: string): Inventory {
+const choicesConfig = z.object({ active: z.record(z.string(), digest).default({}) }).passthrough();
+
+export function useVersion(home: string, spec: string) {
+  const [name, prefix] = spec.split('@');
+  if (!/^[a-f0-9]{6,64}$/.test(prefix)) throw new Error('Choose name@hash');
+  const choices = holdings(home).items.filter(i => ['agent', 'skill'].includes(i.kind) &&
+    i.name === name && i.sha256.startsWith(prefix));
+  if (choices.length !== 1) throw new Error('Choose one available version');
+  const i = choices[0];
+  const { data, path } = config(home);
+  const absorb = choicesConfig.parse(data.absorb ?? {});
+  if (absorb.active[key(i)] === i.sha256) return;
+  absorb.active[key(i)] = i.sha256;
+  save(path, JSON.stringify({ ...data, absorb }, null, 2));
+}
+
+export function clearVersions(home: string, items: Item[]) {
+  const { data, path } = config(home);
+  const absorb = choicesConfig.parse(data.absorb ?? {});
+  let changed = false;
+  for (const i of items) {
+    if (absorb.active[key(i)] !== i.sha256) continue;
+    delete absorb.active[key(i)];
+    changed = true;
+  }
+  if (changed) save(path, JSON.stringify({ ...data, absorb }, null, 2));
+}
+
+export function activeVersion(home: string, kind: 'agent' | 'skill', name: string) {
+  const { active } = choicesConfig.parse(config(home).data.absorb ?? {});
+  const chosen = active[`${kind}:${name}`];
+  if (!chosen || inspect(home, kind, name)?.item.sha256 === chosen) return name;
+  const file = `${name}@${chosen.slice(0, 12)}`;
+  if (inspect(home, kind, file)?.item.sha256 !== chosen) throw new Error(`Version unavailable: ${file}`);
+  return kind === 'agent' ? join(file, name) : file;
+}
+
+function repoSources(home: string, journals = log(home)) {
+  const sources: { source: string; item: Item; work?: string }[] = repos(home).map(({ name, repo }) => ({
+    source: repo.checkout, item: item.parse({ kind: 'repo', name: part.safeParse(name).success ? name : 'repo', repo, size: 0,
+      description: repo.wip ? 'Unsaved work' : 'Repository', sha256: repoHash(repo) }),
+  }));
+  for (const j of journals) {
+    if (j.restored) continue;
+    for (const i of j.items) {
+      const ref = j.refs.find(r => r.sha256 === i.sha256);
+      if (i.repo && ref && refExists(home, ref)) {
+        sources.push({ source: ref.checkout, item: i, work: i.repo.wip && ref.tip });
+      }
+    }
+  }
+  return sources;
+}
+
+export function holdings(home: string, recipient?: string): Inventory {
   const items: Item[] = [];
+  const journals = log(home).filter(j => !j.restored);
+  const received = new Map(journals.flatMap(j => j.items.map(i => [i.sha256, i] as const)));
   for (const kind of ['agent', 'skill'] as const) {
     for (const name of list(join(home, `${kind}s`))) {
       const found = inspect(home, kind, name);
-      if (found) items.push(found.item);
+      if (found) {
+        const prior = received.get(found.item.sha256);
+        items.push({ ...found.item, origin: prior?.origin, via: prior?.via });
+      }
     }
   }
   const organs = stat(packaged)?.isDirectory() ? packaged : checkout;
@@ -129,5 +215,14 @@ export function holdings(home: string): Inventory {
     os: process.platform, arch: process.arch, cpus: cpus().length, memoryGB: Math.round(totalmem() / 1024 ** 3),
     copilot: !!(stat(credentials)?.isDirectory() && stat(join(credentials, 'github-token.json'))?.isFile()),
   };
-  return inventory.parse({ items, facts, digest: listDigest(items) });
+  items.push(...repoSources(home, journals).map(s => s.item));
+  const unique = new Map<string, Item>();
+  for (const i of items) {
+    if (recipient && (i.origin?.id === recipient || i.via?.id === recipient)) continue;
+    const prior = unique.get(i.sha256);
+    if (prior) prior.copies = (prior.copies ?? 1) + 1;
+    else unique.set(i.sha256, { ...i, copies: 1 });
+  }
+  const values = [...unique.values()];
+  return inventory.parse({ items: values, facts, digest: listDigest(values) });
 }

@@ -4,7 +4,7 @@ import { TLSSocket } from 'node:tls';
 import { z } from 'zod';
 import { notifyCommand } from '../needs/index.js';
 import { relaySetting } from './cards.js';
-import { directTimeout, type Claim } from './outbox.js';
+import { directTimeout, lastPull, recentlySeen, type Claim } from './outbox.js';
 import { create, withdraw } from '../needs/index.js';
 import { config, fingerprint, identity, learnName, nextCallsign, offer, peerId, peers, redactTokens, remember, save, setCallsign, type Address, type LocalPeer, type Peer } from './peers.js';
 
@@ -136,9 +136,29 @@ export async function pair(local: LocalPeer, target: Address, code: string) {
   return result.data.name;
 }
 
-export async function hello(local: LocalPeer, peer: Peer) {
+const helloReply = identity.pick({ name: true }).extend({
+  version: z.string().max(40).regex(/^\d+\.\d+\.\d+[\w.+-]*$/).nullable().catch(null),
+  os: z.string().max(20).regex(/^[a-z0-9]+$/).nullable().catch(null),
+});
+
+async function helloDetails(local: LocalPeer, peer: Peer) {
   const reply = await call(local, peer, 'peer.hello', { name: local.name }, peer.token_we_use);
-  return learnName(local.home, peer, offer.pick({ name: true }).parse(reply.result).name);
+  const info = helloReply.parse(reply.result);
+  return { ...info, name: learnName(local.home, peer, info.name) };
+}
+
+export async function hello(local: LocalPeer, peer: Peer) {
+  return (await helloDetails(local, peer)).name;
+}
+
+export async function peerStatus(local: LocalPeer, peer: Peer) {
+  const info = await helloDetails(local, peer).catch(() => undefined);
+  if (info) return { ...info, status: 'inbound', lastSeen: Date.now() } as const;
+  const lastSeen = lastPull(local.home, peer);
+  return {
+    name: peer.name, os: null, version: null, lastSeen,
+    status: recentlySeen(local.home, peer, lastSeen) ? 'pull-only' : 'offline',
+  } as const;
 }
 
 export async function task(local: LocalPeer, peer: Peer, task: string, claim?: Claim) {

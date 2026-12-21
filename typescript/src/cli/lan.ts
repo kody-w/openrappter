@@ -1,12 +1,12 @@
 import type { Command } from 'commander';
 import { createConnection, isIPv4 } from 'node:net';
 import { saveConfig } from '../env.js';
-import { hello, joinPack, pair, task, unreachable } from '../lan/client.js';
+import { joinPack, pair, peerStatus, task, unreachable } from '../lan/client.js';
 import { address, bonjour, type Discovery } from '../lan/discovery.js';
 import { config, defaultPort, homeDir, localPeer, peers, setCallsign, updatePeer } from '../lan/peers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
-import { drop, enqueue, job, newClaim, newTicket, outbox, recentlySeen, waitForResult } from '../lan/outbox.js';
+import { drop, enqueue, job, newClaim, newTicket, outbox, waitForResult } from '../lan/outbox.js';
 
 function named<T extends { name: string; id: string }>(list: T[], name: string) {
   const matches = list.filter(p => p.name.toLowerCase() === name.toLowerCase() || p.id === name);
@@ -60,9 +60,9 @@ export async function listPeers(discovery: Discovery) {
   }
   await Promise.all(known.map(async peer => {
     const target = address(peer, found);
-    const online = await hello(local, target).catch(() => undefined);
-    const status = online ? 'online (inbound)' : recentlySeen(local.home, peer) ? 'pull-only' : 'offline';
-    console.log(`${online ?? peer.name}  paired  ${status}  ${target.host}:${target.port}  ${peer.id}`);
+    const info = await peerStatus(local, target);
+    const status = info.status === 'inbound' ? 'online (inbound)' : info.status;
+    console.log(`${info.name}  paired  ${status}  ${target.host}:${target.port}  ${peer.id}`);
   }));
   if (!known.length && !found.length) console.log('No peers found.');
 }

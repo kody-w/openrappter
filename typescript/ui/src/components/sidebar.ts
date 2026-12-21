@@ -5,7 +5,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 
-type View = 'chat' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'zen' | 'accounts';
+export type View = 'chat' | 'pack' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'zen' | 'accounts';
 
 interface NavItem {
   id: View;
@@ -47,7 +47,22 @@ export class OpenRappterSidebar extends LitElement {
 
     nav {
       flex: 1;
+      overflow-y: auto;
       padding: 1rem 0;
+    }
+
+    select { display: none; }
+    @media (max-width: 720px) {
+      :host { position: static; width: auto; border: 0; }
+      .logo, nav, .footer { display: none; }
+      select {
+        display: block;
+        font: inherit;
+        padding: 0.8rem;
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        border: 1px solid var(--border);
+      }
     }
 
     .nav-section {
@@ -83,7 +98,7 @@ export class OpenRappterSidebar extends LitElement {
 
     .nav-item.active {
       background: var(--accent);
-      color: white;
+      color: #071c16;
     }
 
     .nav-icon {
@@ -119,6 +134,7 @@ export class OpenRappterSidebar extends LitElement {
 
   private navItems: NavItem[] = [
     { id: 'chat', label: 'Chat', icon: '💬' },
+    { id: 'pack', label: 'Pack', icon: '🦕' },
     { id: 'channels', label: 'Channels', icon: '📡' },
     { id: 'sessions', label: 'Sessions', icon: '📋' },
     { id: 'agents', label: 'Agents', icon: '🤖' },
@@ -146,6 +162,10 @@ export class OpenRappterSidebar extends LitElement {
 
   render() {
     return html`
+      <select aria-label="Dashboard page" @change=${(e: Event) =>
+        this.handleClick(this.navItems[(e.target as HTMLSelectElement).selectedIndex].id)}>
+        ${this.navItems.map(item => html`<option .selected=${item.id === this.currentView}>${item.label}</option>`)}
+      </select>
       <div class="logo">
         <span class="logo-icon">🦖</span>
         <span class="logo-text">OpenRappter</span>
@@ -154,22 +174,25 @@ export class OpenRappterSidebar extends LitElement {
       <nav>
         <div class="nav-section">
           <div class="nav-section-title">Main</div>
-          ${this.navItems.slice(0, 8).map(
+          ${this.navItems.slice(0, 9).map(
             (item) => html`
-              <div
+              <a href=${item.id === 'pack' ? '/pack' : '/'}
                 class="nav-item ${this.currentView === item.id ? 'active' : ''}"
-                @click=${() => this.handleClick(item.id)}
+                @click=${(event: MouseEvent) => {
+                  event.preventDefault();
+                  this.handleClick(item.id);
+                }}
               >
                 <span class="nav-icon">${item.icon}</span>
                 <span class="nav-label">${item.label}</span>
-              </div>
+              </a>
             `
           )}
         </div>
 
         <div class="nav-section">
           <div class="nav-section-title">System</div>
-          ${this.navItems.slice(8).map(
+          ${this.navItems.slice(9).map(
             (item) => html`
               <div
                 class="nav-item ${this.currentView === item.id ? 'active' : ''}"

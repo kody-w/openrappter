@@ -1,0 +1,41 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { OpenRappterApp } from '../components/app.js';
+import '../components/sidebar.js';
+import '../components/pack.js';
+import { gateway } from '../services/gateway.js';
+
+afterEach(() => {
+  document.body.replaceChildren();
+  history.replaceState(null, '', '/');
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+it('opens /pack, keeps the snapshot on a failed refresh and stops polling on departure', async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, '', '/pack');
+  vi.spyOn(gateway, 'connect').mockResolvedValue();
+  vi.spyOn(gateway, 'subscribe').mockResolvedValue();
+  const call = vi.spyOn(gateway, 'call').mockImplementation(async method => {
+    if (method !== 'pack.status') return null;
+    return {
+      local: { name: 'Studio', lan: true, os: 'linux', version: '1.0.0', autostart: false },
+      peers: [{ name: 'Desk', status: 'pull-only', fingerprint: 'ABCD-1234' }],
+      visits: [{ machine: 'Desk', what: 'Attach drive' }], unavailable: ['Desk'],
+      openCards: 2, hatchery: { Linux: 'install --join' },
+    };
+  });
+  const app = document.body.appendChild(new OpenRappterApp());
+  await vi.advanceTimersByTimeAsync(0);
+  const page = app.shadowRoot!.querySelector('openrappter-pack')!;
+  for (const text of ['Studio', 'Desk · Pull-only', 'Attach drive', '2 open approval cards', '--join']) {
+    expect(page.shadowRoot!.textContent).toContain(text);
+  }
+  call.mockRejectedValueOnce(new Error('offline'));
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(page.shadowRoot!.textContent).toContain('last snapshot');
+  expect(page.shadowRoot!.textContent).toContain('Attach drive');
+  app.remove();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(call.mock.calls.filter(([method]) => method === 'pack.status')).toHaveLength(2);
+});

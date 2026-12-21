@@ -1,0 +1,59 @@
+import { autostartInstalled } from '../cli/gateway.js';
+import { listOpen } from '../needs/index.js';
+import { VERSION } from '../version.js';
+import { peerStatus } from './client.js';
+import { address, bonjour } from './discovery.js';
+import { lastPull } from './outbox.js';
+import type { PackStatus } from './pack-types.js';
+import { config, fingerprint, homeDir, localPeer, peers, redactTokens } from './peers.js';
+import { packVisits } from './visits.js';
+
+const unix = 'curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- --join';
+const hatchery = {
+  macOS: unix,
+  'Windows (PowerShell)': '& ([scriptblock]::Create((irm https://kody-w.github.io/openrappter/install.ps1))) -Join',
+  Linux: unix,
+};
+
+export async function packStatus(): Promise<PackStatus> {
+  const home = homeDir();
+  const { lan } = config(home);
+  const known = peers(home);
+  const local = lan.enabled && known.length ? await localPeer(home, lan) : null;
+  const found = local ? await bonjour.find(1500).catch(() => {
+    console.warn('Bonjour unavailable; checking saved pack addresses.');
+    return [];
+  }) : [];
+  const targets = known.map(peer => address(peer, found));
+  const [machines, visits, cards] = await Promise.all([
+    Promise.all(targets.map(async peer => {
+      const info = local ? await peerStatus(local, peer) : {
+        name: peer.name, os: null, version: null, status: 'offline' as const, lastSeen: lastPull(home, peer),
+      };
+      return { fingerprint: fingerprint(peer.id), ...info };
+    })),
+    packVisits(local ? targets : []),
+    listOpen(home),
+  ]);
+
+  // Visits can contain pasted text. Never forward pairing data or private delivery records.
+  function display(text: string) {
+    return redactTokens(text, known)
+      .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, '[redacted]')
+      .replace(/[\w-]{43,}/g, '[redacted]');
+  }
+  return {
+    local: {
+      name: display(config(home).lan.name), os: process.platform, version: VERSION,
+      lan: lan.enabled, autostart: autostartInstalled(),
+    },
+    peers: machines.map(p => ({ ...p, name: display(p.name) })),
+    visits: visits.open.map(v => ({
+      machine: display(v.machine), what: display(v.what), why: v.why && display(v.why),
+      waiting: v.link?.pending === 'add',
+    })),
+    unavailable: (local ? visits.offline : known.map(p => p.name)).map(display),
+    openCards: cards.length,
+    hatchery,
+  };
+}

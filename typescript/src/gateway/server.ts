@@ -27,6 +27,7 @@ import type {
 } from './types.js';
 import { RPC_ERROR, GatewayEvents } from './types.js';
 import { registerShowcaseMethods } from './methods/showcase-methods.js';
+import { packStatus } from '../lan/pack.js';
 import { registerRappterMethods } from './methods/rappter-methods.js';
 import { registerAuthMethods } from './methods/auth-methods.js';
 import { registerBackupMethods } from './methods/backup-methods.js';
@@ -1119,6 +1120,7 @@ export class GatewayServer {
 
     // Showcase methods
     registerShowcaseMethods(this);
+    this.registerMethod('pack.status', packStatus, { requiresAuth: true });
 
     // Auth profile methods (device-code login, switch, remove)
     registerAuthMethods(this, {

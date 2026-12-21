@@ -16,6 +16,7 @@ import { registerConfigMethods } from './config-methods.js';
 import { registerCronMethods } from './cron-methods.js';
 import { registerAgentsMethods } from './agents-methods.js';
 import { registerShowcaseMethods } from './showcase-methods.js';
+import { packStatus } from '../../lan/pack.js';
 import { registerChannelsMethods } from './channels-methods.js';
 import { registerConnectionsMethods } from './connections-methods.js';
 import { registerSystemMethods } from './system-methods.js';
@@ -58,6 +59,7 @@ export function registerAllMethods(
   registerCronMethods(server, deps);
   registerAgentsMethods(server, deps);
   registerShowcaseMethods(server, deps);
+  server.registerMethod('pack.status', packStatus, { requiresAuth: true });
   registerChannelsMethods(server, deps);
   registerConnectionsMethods(server, deps);
   registerSystemMethods(server, deps);

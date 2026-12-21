@@ -8,6 +8,8 @@ import { Command } from 'commander';
 import { listPeers, registerLanCommand, remoteTask } from '../cli/lan.js';
 import { registerNeedsCommand } from '../cli/needs.js';
 import { registerVisitCommand } from '../cli/visit.js';
+import { registerPackCommand } from '../cli/pack.js';
+import { packStatus } from './pack.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
@@ -195,6 +197,52 @@ describe('LAN peers', () => {
     await b.stop();
     return peers(a.local.home)[0];
   }
+
+  it('shows both paddocks and visits without forwarding pairing or approval data', async () => {
+    await pair(a.local, target(), await show());
+    vi.spyOn(bonjour, 'find').mockImplementation(fake.find);
+    await visit(b, 'add', 'Attach drive');
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    const [peer] = peers(a.local.home);
+    const pending = addVisit(`Check ${peer.token_we_use}`, { machine: 'B' });
+    const card = await create('Private', ['Secret option'], { ctx: 'Secret context' });
+    const snapshot = await packStatus();
+    expect(snapshot).toMatchObject({
+      local: { name: 'A', os: process.platform, version: VERSION, lan: true },
+      peers: [{ name: 'B', status: 'inbound', os: process.platform, version: VERSION,
+        fingerprint: expect.stringMatching(/^.{4}-.{4}$/), lastSeen: expect.any(Number) }],
+      openCards: 1, unavailable: [],
+    });
+    expect(snapshot.visits).toContainEqual({ machine: 'B', what: 'Attach drive', waiting: false });
+    expect(snapshot.visits).toContainEqual({ machine: 'B', what: 'Check [redacted]', waiting: true });
+    const text = JSON.stringify(snapshot);
+    for (const secret of [peer.token_we_use, peer.token_for_them_to_use, peer.id, a.local.id,
+      'PRIVATE KEY', readPairKey(a.local.home), pending.link!.ticket, card.id, 'Secret option', 'Secret context']) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it('prints the same pack as JSON and phone lines, distinguishing pull-only and offline', async () => {
+    const peer = await firewalled();
+    outbox(a.local.home, peer, true);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const cli = new Command();
+    registerPackCommand(cli);
+    await cli.parseAsync(['pack'], { from: 'user' });
+    const output = log.mock.calls.flat().join('\n');
+    for (const label of ['Paddocks', 'Gates', 'B: Pull-only', 'Ranger visits', 'Radio', 'Hatchery', '--join', '-Join']) {
+      expect(output).toContain(label);
+    }
+    expect(output.split('Hatchery')[0].split('\n').every(line => line.length <= 40)).toBe(true);
+    log.mockClear();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 90_000);
+    await cli.parseAsync(['pack', '--json'], { from: 'user' });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({
+      peers: [{ name: 'B', status: 'offline', lastSeen: expect.any(Number) }], unavailable: ['B'],
+    });
+  });
 
   async function visit(server: typeof a, ...args: string[]) {
     vi.stubEnv('OPENRAPPTER_HOME', server.local.home);

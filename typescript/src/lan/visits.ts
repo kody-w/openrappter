@@ -94,9 +94,8 @@ export async function deliverVisit(v: Visit) {
   }
 }
 
-export async function packVisits() {
+export async function packVisits(known = peers(homeDir())) {
   const home = homeDir();
-  const known = peers(home);
   const open = listVisits();
   if (!known.length) return { open, offline: [] };
   const local = await localPeer(home, config(home).lan);

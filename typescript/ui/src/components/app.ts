@@ -5,8 +5,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { gateway } from '../services/gateway.js';
-
-type View = 'chat' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'zen' | 'accounts';
+import type { View } from './sidebar.js';
 
 @customElement('openrappter-app')
 export class OpenRappterApp extends LitElement {
@@ -18,9 +17,16 @@ export class OpenRappterApp extends LitElement {
 
     .main-content {
       flex: 1;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       margin-left: 240px;
+    }
+
+    @media (max-width: 720px) {
+      :host { flex-direction: column; }
+      .main-content { margin-left: 0; }
+      .header { flex-wrap: wrap; }
     }
 
     .header {
@@ -87,7 +93,7 @@ export class OpenRappterApp extends LitElement {
   `;
 
   @state()
-  private currentView: View = 'chat';
+  private currentView: View = location.pathname === '/pack' ? 'pack' : 'chat';
 
   @state()
   private connected = false;
@@ -97,6 +103,7 @@ export class OpenRappterApp extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener('popstate', this.onPopState);
     this.connectToGateway();
 
     // Update status when connection state changes
@@ -127,14 +134,29 @@ export class OpenRappterApp extends LitElement {
     }
   }
 
+  disconnectedCallback() {
+    window.removeEventListener('popstate', this.onPopState);
+    super.disconnectedCallback();
+  }
+
+  private onPopState = () => {
+    this.currentView = location.pathname === '/pack' ? 'pack' : 'chat';
+  };
+
   private handleNavigation(e: CustomEvent<{ view: View }>) {
-    this.currentView = e.detail.view;
+    const { view } = e.detail;
+    if ((view === 'pack') !== (this.currentView === 'pack')) {
+      history.pushState(null, '', view === 'pack' ? '/pack' : '/');
+    }
+    this.currentView = view;
   }
 
   private renderView() {
     switch (this.currentView) {
       case 'chat':
         return html`<openrappter-chat></openrappter-chat>`;
+      case 'pack':
+        return html`<openrappter-pack .connected=${this.connected}></openrappter-pack>`;
       case 'channels':
         return html`<openrappter-channels></openrappter-channels>`;
       case 'sessions':
@@ -193,6 +215,7 @@ export class OpenRappterApp extends LitElement {
   private getViewTitle(): string {
     const titles: Record<View, string> = {
       chat: 'Chat',
+      pack: 'Pack',
       channels: 'Channels',
       sessions: 'Sessions',
       cron: 'Cron Jobs',

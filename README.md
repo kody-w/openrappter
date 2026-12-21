@@ -49,6 +49,8 @@ Or try the quickstart demo: `git clone https://github.com/kody-w/openrappter.git
 
 ## Add a machine to your pack
 
+See your [Pack dashboard](docs/pack.md) at `/pack` or run `openrappter pack` for paired machines, visits and approvals.
+
 On a trusted LAN, keep one existing member's gateway running with `openrappter lan on`.
 Run **one** of these on the new machine. For phone delivery, both machines need a
 [card notifier](docs/needs.md#telling-the-person-notify-hook) or a watcher on their needs folder.

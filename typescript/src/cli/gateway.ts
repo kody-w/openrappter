@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -23,6 +23,26 @@ function unixFile(platform: NodeJS.Platform) {
   const systemd = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd/user');
   const legacy = join(systemd, 'openrappter.service');
   return existsSync(legacy) ? legacy : join(systemd, 'openrappter-gateway.service');
+}
+
+function startupFile() {
+  return process.env.APPDATA && join(process.env.APPDATA, 'Microsoft/Windows/Start Menu/Programs/Startup/OpenRappter Gateway.vbs');
+}
+
+export function autostartInstalled() {
+  const platform = process.platform;
+  if (platform === 'darwin' || platform === 'linux') {
+    if (existsSync(unixFile(platform))) return true;
+    // A system-wide service (installed by an admin, e.g. a LaunchDaemon) also starts the gateway at boot.
+    const dir = platform === 'darwin' ? '/Library/LaunchDaemons' : '/etc/systemd/system';
+    try {
+      return readdirSync(dir).some(f => /^(com\.)?openrappter[\w.-]*\.(plist|service)$/.test(f));
+    } catch {
+      return false;
+    }
+  }
+  const file = platform === 'win32' && startupFile();
+  return file ? existsSync(file) : null;
 }
 
 export function gatewayAutostart(mode: string, platform = process.platform, exec = run): string {
@@ -48,9 +68,8 @@ export function gatewayAutostart(mode: string, platform = process.platform, exec
     return `Gateway autostart ${existsSync(file) ? 'on' : 'off'}: ${file}`;
   }
 
-  const appData = process.env.APPDATA;
-  if (!appData) throw new Error('Cannot locate the user Startup folder: APPDATA is not set');
-  const file = join(appData, 'Microsoft/Windows/Start Menu/Programs/Startup/OpenRappter Gateway.vbs');
+  const file = startupFile();
+  if (!file) throw new Error('Cannot locate the user Startup folder: APPDATA is not set');
   try {
     if (mode === 'on') {
       const command = `"${process.execPath}" "${entry}" --daemon`;

@@ -15,6 +15,7 @@ import { allowGateway } from './lease.js';
 import { listOpen } from '../needs/index.js';
 import { socketPath } from '../lan/server.js';
 import { gatewayRunning } from './lan.js';
+import { resumable } from '../lan/repos.js';
 
 const entry = fileURLToPath(new URL('../index.js', import.meta.url));
 const pack = () => process.env.OPENRAPPTER_PACK === '1';
@@ -261,7 +262,8 @@ export function registerGatewayCommand(program: Command): void {
   for (const action of ['stop', 'restart']) {
     gateway.command(action).option('--force', 'Override a gateway lease or open card').action(async opts => {
       if (!allowGateway(`gateway ${action}`, opts.force)) return;
-      const card = !opts.force && (await listOpen()).find(c => c.gateway);
+      // A card that is resumed from files alone does not need this process (repos.ts).
+      const card = !opts.force && (await listOpen()).find(c => c.gateway && !resumable(c));
       if (card) {
         process.exitCode = 75;
         return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);

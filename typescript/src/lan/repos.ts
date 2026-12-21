@@ -44,6 +44,13 @@ const paths = z.object({
 export const permissions = (home: string) => paths.parse(config(home).data.absorb ?? {});
 const checkout = (dir: string) => hash(dir).slice(0, 12);
 
+export function olderBody(home: string, data = config(home).data) {
+  if (!data.olderBody) return;
+  const body = z.object({ repo: z.string(), commits: count, changes: count, stashes: count, running: count,
+    head: oid, folder: z.string() }).parse(data.olderBody);
+  if (paths.parse(data.absorb ?? {}).repos.includes(body.repo)) return body;
+}
+
 export function addRepo(home: string, path: string) {
   const dir = realpathSync(git(path, 'rev-parse', '--show-toplevel'));
   const { data, path: file } = config(home);
@@ -61,8 +68,13 @@ function directories(home: string) {
   const runtime = fileURLToPath(new URL('../../../', import.meta.url));
   const install = existsSync(join(home, '.git')) ? home :
     existsSync(join(source, '.git')) || process.env.OPENRAPPTER_HOME || !import.meta.url.includes('/dist/') ? source : runtime;
-  const dirs = [install, ...paths.parse(config(home).data.absorb ?? {}).repos];
-  return [...new Set(dirs.filter(d => existsSync(join(d, '.git'))).map(d => realpathSync(d)))];
+  const { data } = config(home);
+  const dirs = [install, ...paths.parse(data.absorb ?? {}).repos];
+  // A safekept body is neither a bundle source nor a destination for absorbed refs.
+  const older = olderBody(home, data);
+  const protectedDir = older && existsSync(older.repo) ? realpathSync(older.repo) : undefined;
+  return [...new Set(dirs.filter(d => existsSync(join(d, '.git'))).map(d => realpathSync(d)))]
+    .filter(d => d !== protectedDir);
 }
 
 function directory(home: string, id: string) {

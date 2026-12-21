@@ -14,10 +14,10 @@
 import type { Command } from 'commander';
 import { promises as fs } from 'fs';
 import { join } from 'path';
-import { homedir } from 'os';
+import { HOME_DIR } from '../env.js';
 import { spawn } from 'child_process';
 
-const CONFIG_DIR = join(homedir(), '.openrappter');
+const CONFIG_DIR = HOME_DIR;
 const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
 
 /** Fields whose values should be redacted in display output */

@@ -29,6 +29,10 @@ async function check(name?: string, only?: string[]) {
       for (const i of s.remote.items) {
         const id = key(i);
         if (s.missing.includes(id) || s.versions.includes(id)) {
+          if (i.kind === 'repo' && !i.repo) {
+            line(`${peer.name}'s ${i.description} the pack lacks (metadata only)`);
+            continue;
+          }
           const note = i.entries !== undefined ? ` (${i.size} bytes, ${i.entries} entries)` :
             i.kind === 'brainstem-agent' ? ' (callable there)' : '';
           line(`${id} ${route(i, peer)}${note}${i.large || i.description === 'too large' ? ' (large)' : ''}`);

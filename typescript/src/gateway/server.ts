@@ -11,7 +11,7 @@ import { safeCompare } from '../security/safe-compare.js';
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 import type {
   GatewayConfig,
   GatewayStatus,
@@ -148,7 +148,7 @@ export class GatewayServer {
   /* ---- persistence ---- */
 
   private get dataDir(): string {
-    const dir = process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter');
+    const dir = process.env.OPENRAPPTER_HOME || HOME_DIR;
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return dir;
   }
@@ -1228,7 +1228,7 @@ export class GatewayServer {
     const mapping = GatewayServer.CHANNEL_ENV_MAP[channelType];
     if (!mapping) return;
 
-    const envFile = path.join(os.homedir(), '.openrappter', '.env');
+    const envFile = path.join(HOME_DIR, '.env');
     const existing: Record<string, string> = {};
 
     // Read existing env file

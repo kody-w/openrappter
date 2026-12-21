@@ -142,6 +142,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     const other = scanned(home, p);
     return other && ['waiting for an answer', 'approved'].includes(other.status) ? other.selected : [];
   }));
+  const snapshot = available.find(i => i.kind === 'repo' && !i.repo);
   const candidates = available.filter(i => {
     if (i.kind === 'organ' || !allowed(i)) return false;
     const id = key(i);
@@ -164,14 +165,21 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
       ((prior.status === 'approved' && (prior.card || auto === 'fold')) ||
        (prior.status === 'waiting for an answer' && (auto === 'ask' || prior.selected.some(h =>
          available.some(i => i.sha256 === h && i.large)))))) {
-    if (answer) {
+    if (answer && !prior.selected.length) prior.status = answer.choice === 1 ? 'used in place' : 'not now';
+    else if (answer) {
       prior.status = answer.choice === 1 ? 'approved' : answer.choice === 2 ? 'used in place' : 'not now';
     } else if (prior.status === 'waiting for an answer' && prior.card && !await get(prior.card, home)) prior.status = 'not now';
     return record(home, peer, { ...prior, missing, versions, details });
   }
   if (prior?.card) await withdraw(prior.card, home);
   if (auto === 'off') s.status = 'off';
-  else if (!selected.length) s.status = same && prior.status === 'not now' ? 'not now' :
+  else if (!selected.length && snapshot && auto === 'ask' && !same) {
+    const card = await create(`${peer.name}'s ${snapshot.description}`, ['Just use it there', 'Not now'], {
+      source: 'absorb', ctx: 'The pack lacks this copy. Only metadata is shared.',
+    }, home);
+    s.card = card.id;
+    s.status = 'waiting for an answer';
+  } else if (!selected.length) s.status = same && prior.status === 'not now' ? 'not now' :
     missing.length || versions.length ? 'used in place' : 'absorbed';
   else if (memory) {
     if (selected.length !== 1) throw new Error('Choose one store version');
@@ -194,6 +202,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     }
     if (candidates.some(i => i.kind === 'brainstem-agent') && !brainAgents(home)) lines.push('Keep under absorb/held/ until Brainstem is installed.');
     if (candidates.some(i => i.kind === 'workspace-doc')) lines.push('Keep workspace copies beside yours.');
+    if (snapshot) lines.push(`Metadata only: ${snapshot.description}`);
     const question = candidates.every(i => i.repo) ? 'Keep beside local branches?' :
       candidates.every(i => i.kind === 'workspace-doc') ? 'Copy beside your workspace docs?' : 'Run peer code here?';
     const card = await create(title, ['Absorb them', 'Just use them there', 'Not now'], {

@@ -8,7 +8,7 @@
 
 import fs from 'fs/promises';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -35,7 +35,7 @@ export interface AgentIdentity {
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
-export const WORKSPACE_DIR = path.join(os.homedir(), '.openrappter', 'workspace');
+export const WORKSPACE_DIR = path.join(HOME_DIR, 'workspace');
 
 const STATE_FILE = 'workspace-state.json';
 

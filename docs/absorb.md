@@ -26,6 +26,14 @@ to check all pairings. A pull-only peer may show its last check-in.
 The remote task still uses Studio's own approval and agent matching.
 The remote chat prompt mentions this lookup, not peer-supplied text.
 
+## Safekept bodies
+
+When `--join` finds a [living checkout](hive-protocol.md#3-arriving-at-a-machine), the new pack home
+records its path in `absorb.repos` in `config.json`. A `repo:openrappter` holding advertises the
+installation snapshot: how many commits were local and whether there was unsaved work. The path,
+file names, stash list and bundle stay local. The card offers use in place or deferral; even `auto fold`
+cannot fetch this older checkout or write refs into it. Run `openrappter-pack doctor` to find both homes and the safekeeping folder.
+
 ## Decide once on the phone
 
 By default one [needs card](needs.md) goes through the machine's notifier
@@ -109,7 +117,7 @@ sessions), never merged, loaded automatically or passed along.
 > Kody, December 21, 2026
 
 The Git install is included automatically. Add other checkouts individually
-on each machine. `absorb.repos` in local `config.json` starts empty.
+on each machine. `absorb.repos` in local `config.json` starts empty unless the installer registered a safekept body.
 
 ```sh
 openrappter absorb repos discover

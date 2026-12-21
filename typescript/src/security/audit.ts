@@ -4,7 +4,7 @@
  */
 
 import { statSync, existsSync, lstatSync, readFileSync } from 'fs';
-import { homedir } from 'os';
+import { HOME_DIR } from '../env.js';
 import { join } from 'path';
 
 export interface AuditFinding {
@@ -21,7 +21,7 @@ export class SecurityAuditor {
    */
   checkFilesystemPerms(): AuditFinding[] {
     const findings: AuditFinding[] = [];
-    const openrappterDir = join(homedir(), '.openrappter');
+    const openrappterDir = HOME_DIR;
 
     // Check if directory exists
     if (!existsSync(openrappterDir)) {
@@ -90,7 +90,7 @@ export class SecurityAuditor {
    */
   checkGatewayConfig(): AuditFinding[] {
     const findings: AuditFinding[] = [];
-    const configPath = join(homedir(), '.openrappter', 'config.yml');
+    const configPath = join(HOME_DIR, 'config.yml');
 
     if (!existsSync(configPath)) {
       return findings; // No config yet
@@ -144,7 +144,7 @@ export class SecurityAuditor {
    */
   checkChannelSecurity(): AuditFinding[] {
     const findings: AuditFinding[] = [];
-    const configPath = join(homedir(), '.openrappter', 'config.yml');
+    const configPath = join(HOME_DIR, 'config.yml');
 
     if (!existsSync(configPath)) {
       return findings;
@@ -182,7 +182,7 @@ export class SecurityAuditor {
    */
   checkConfigSecrets(): AuditFinding[] {
     const findings: AuditFinding[] = [];
-    const configPath = join(homedir(), '.openrappter', 'config.yml');
+    const configPath = join(HOME_DIR, 'config.yml');
 
     if (!existsSync(configPath)) {
       return findings;
@@ -243,7 +243,7 @@ export class SecurityAuditor {
    */
   checkBrowserSecurity(): AuditFinding[] {
     const findings: AuditFinding[] = [];
-    const configPath = join(homedir(), '.openrappter', 'config.yml');
+    const configPath = join(HOME_DIR, 'config.yml');
 
     if (!existsSync(configPath)) {
       return findings;

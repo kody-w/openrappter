@@ -5,7 +5,7 @@
 
 import { readdir, readFile, writeFile, mkdir, rm } from 'fs/promises';
 import { dirname, join } from 'path';
-import { homedir } from 'os';
+import { HOME_DIR } from '../env.js';
 
 export interface Skill {
   id: string;
@@ -78,7 +78,7 @@ export interface SkillSearchResult {
 // Skills are public GitHub repos with skill.json + skill.md at their root
 const GITHUB_RAW = 'https://raw.githubusercontent.com';
 const GITHUB_API = 'https://api.github.com';
-const DEFAULT_SKILLS_DIR = join(homedir(), '.openrappter', 'skills');
+const DEFAULT_SKILLS_DIR = join(HOME_DIR, 'skills');
 
 export class SkillsRegistry {
   private skillsDir: string;

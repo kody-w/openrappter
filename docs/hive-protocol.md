@@ -46,7 +46,8 @@ Each step says how far it has got:
 
 ## 3. Arriving at a machine
 
-Status: proven on Windows and Linux for a bare machine; by hand on a Mac with a living install.
+Status: proven on Windows and Linux for a bare machine; **proven by the product** for a living checkout
+in the isolated installer and gateway tests. The original Mac exercise was by hand.
 
 1. **Look before changing anything.** What is installed, what is running, what state exists, which ports are taken.
 2. **Check every existing route first** (section 4). An old key, a link, a service that already pairs the machines.
@@ -57,8 +58,9 @@ Status: proven on Windows and Linux for a bare machine; by hand on a Mac with a 
    - *Living*: local commits not published, changed or new files, a stash, or jobs running from it.
 4. **A living body stays byte-identical.** Do not update it, move it, or run an installer over it.
 5. **Safekeep before anything else.** Write the unpublished commits as a bundle, verify it, and save the list of
-   changed files, in a folder outside the install. This creates files beside the body and changes nothing in it.
-   Confirm the body's commit and change count are the same after as before.
+   changed files and stashes in `~/hive-safekeeping/openrappter-<date>-<id>/`. No bundle is needed if there
+   are no unpublished commits. Confirm HEAD, status and stash list are unchanged. The lists are not copies
+   of unsaved files; keep the original.
 6. **Install the pack member as a second body**, in its own home, with:
    - its own launcher under a different name; an existing launcher is never replaced;
    - its home pinned in that launcher, so no command can fall back to the first body;
@@ -71,6 +73,16 @@ Status: proven on Windows and Linux for a bare machine; by hand on a Mac with a 
 
 For a fresh or clean machine, steps 3 to 6 collapse into the one-line install with `--join`. An optional step that
 fails there queues a visit and the install carries on.
+
+On a living checkout, a plain install stops. `--join` (`-Join` in PowerShell) builds under
+`~/.openrappter-pack/source` or an unused `OPENRAPPTER_HOME` beside the original. Use
+`~/.local/bin/openrappter-pack` (`.cmd` on Windows). `status` shows both homes. The installer checks
+local `origin/main` without fetching into the checkout. On Windows, if Python's `psutil` is not
+available to check working directories, it protects the checkout rather than assuming it is idle.
+
+Rollback: run the pack launcher's `gateway autostart off` to remove only `com.openrappter.pack`,
+`openrappter-pack.service` or `OpenRappter Pack.vbs`. Stop a separately started gateway before removing
+the pack launcher, any alias the installer created, and the pack home. Keep the safekeeping folder.
 
 ## 4. Connecting a machine
 

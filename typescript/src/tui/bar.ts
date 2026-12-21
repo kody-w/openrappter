@@ -417,7 +417,7 @@ function render(state: TuiState): void {
 }
 
 export async function startTuiBar(options: TuiBarOptions = {}): Promise<void> {
-  const port = options.port ?? 18790;
+  const port = options.port ?? Number(process.env.OPENRAPPTER_PORT ?? 18790);
 
   const state: TuiState = {
     connected: false,

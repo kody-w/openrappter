@@ -21,7 +21,9 @@
 import type { Command } from 'commander';
 import { execSync } from 'child_process';
 import { existsSync, statSync } from 'fs';
-import { homedir, tmpdir } from 'os';
+import { tmpdir } from 'os';
+import { HOME_DIR } from '../env.js';
+import { olderBody } from '../lan/holdings.js';
 import { join } from 'path';
 import { createConnection } from 'net';
 
@@ -159,7 +161,7 @@ function checkApiKeys(): CheckResult {
 }
 
 function checkDatabase(): CheckResult {
-  const dbPath = join(homedir(), '.openrappter', 'openrappter.db');
+  const dbPath = join(HOME_DIR, 'openrappter.db');
   try {
     if (existsSync(dbPath)) {
       const stat = statSync(dbPath);
@@ -187,8 +189,8 @@ function checkDatabase(): CheckResult {
 }
 
 function checkMemorySystem(): CheckResult {
-  const memPath = join(homedir(), '.openrappter', 'memory.json');
-  const memDir = join(homedir(), '.openrappter', 'memories');
+  const memPath = join(HOME_DIR, 'memory.json');
+  const memDir = join(HOME_DIR, 'memories');
   if (existsSync(memPath) || existsSync(memDir)) {
     return { name: 'Memory System', status: 'pass', message: 'Memory storage found' };
   }
@@ -244,7 +246,7 @@ function checkDiskSpace(): CheckResult {
   }
 }
 
-async function checkGatewayPort(port = 18790): Promise<CheckResult> {
+async function checkGatewayPort(port = Number(process.env.OPENRAPPTER_PORT ?? 18790)): Promise<CheckResult> {
   return new Promise((resolve) => {
     const sock = createConnection(port, '127.0.0.1');
     sock.setTimeout(1500);
@@ -292,6 +294,12 @@ export async function runDoctorChecks(): Promise<CheckResult[]> {
     checkDiskSpace(),
     await checkGatewayPort(),
   ];
+  const older = olderBody(HOME_DIR);
+  if (older) checks.unshift(
+    { name: 'Pack member', status: 'pass', message: HOME_DIR },
+    { name: 'Older copy', status: existsSync(older.repo) ? 'pass' : 'warn',
+      message: `${older.repo}: ${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install; safekeeping: ${older.folder}` },
+  );
   return checks;
 }
 

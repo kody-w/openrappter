@@ -14,7 +14,7 @@ import { execFileSync, execSync } from 'child_process';
 import { BAR_OPEN_COMMAND, resolveAppPath } from '../cli/bar.js';
 import fs from 'fs/promises';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 
@@ -89,7 +89,7 @@ export class DailyTipAgent extends BasicAgent {
       },
     };
     super('DailyTip', metadata);
-    this.stateFile = path.join(os.homedir(), '.openrappter', 'tip-state.json');
+    this.stateFile = path.join(HOME_DIR, 'tip-state.json');
   }
 
   private async getState(): Promise<{ startDate: string; lastDay: number }> {

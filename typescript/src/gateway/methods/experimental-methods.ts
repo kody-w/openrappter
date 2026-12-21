@@ -6,7 +6,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../../env.js';
 import { experimentalConfigSchema, experimentalFeatureDescriptions } from '../../config/sections/experimental.js';
 
 interface MethodRegistrar {
@@ -17,7 +17,7 @@ interface MethodRegistrar {
   ): void;
 }
 
-const CONFIG_PATH = path.join(os.homedir(), '.openrappter', 'experimental.json');
+const CONFIG_PATH = path.join(HOME_DIR, 'experimental.json');
 
 function loadExperimentalConfig(): Record<string, unknown> {
   try {

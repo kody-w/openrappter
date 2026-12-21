@@ -403,6 +403,35 @@ describe('LAN peers', () => {
     }
   });
 
+  it.each([false, true])('offers only the older checkout metadata, never its path or bytes (Git: %s)', async hasGit => {
+    const repo = join(root, 'private-checkout');
+    let head = 'a'.repeat(40);
+    if (hasGit) {
+      execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+      const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+      head = git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit-tree', git('write-tree'), '-m', 'private');
+      git('update-ref', 'HEAD', head);
+    }
+    put(repo, 'private.txt', 'unpublished');
+    put(b.local.home, 'config.json', JSON.stringify({
+      absorb: { repos: [repo] },
+      olderBody: { repo, folder: root, head, commits: 19, changes: 53, stashes: 1, running: 8 },
+    }));
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const scan = scanned(a.local.home, peer)!;
+    expect(scan.missing).toContain('repo:openrappter');
+    expect(scan.remote.items.filter(i => i.kind === 'repo')).toHaveLength(1);
+    expect(JSON.stringify(scan.remote)).not.toMatch(/private-checkout|unpublished/);
+    const item = scan.remote.items.find(i => i.kind === 'repo')!;
+    expect(() => fetchHolding(b.local.home, item)).toThrow('unavailable');
+    expect((await decide(1)).title).toContain('19 commits and unsaved work');
+    expect((await exchange(a.local, peer)).status).toBe('used in place');
+    expect(wanted(a.local.home, peer)).toEqual([]);
+    put(a.local.home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    expect((await exchange(a.local, peer, ['repo:openrappter'])).selected).toEqual([]);
+  });
+
   it.each([1, 2, 3])('scans on join, asks once and honors answer %i on check-in', async choice => {
     const home = a.local.home;
     put(b.local.home, 'agents/rain_agent.py', 'print(1)');
@@ -713,7 +742,7 @@ describe('LAN peers', () => {
     expect(await fold(a.local, peer)).toEqual([]);
     undo(home, copies.id);
     expect(git(left, 'for-each-ref', '--format=%(refname)', 'refs/absorbed')).toBe('refs/absorbed/old/demo');
-  }, 30000);
+  }, 90000); // real git work across three checkouts: 25 to 35 s on a loaded machine
 
   it('absorbs both ways when only B can call out', async () => {
     for (const { local } of [a, b]) put(local.home, 'config.json', '{"absorb":{"auto":"fold"}}');

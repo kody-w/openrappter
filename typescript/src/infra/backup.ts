@@ -13,8 +13,8 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { HOME_DIR } from '../env.js';
 
-const HOME_DIR = path.join(os.homedir(), '.openrappter');
 const BACKUPS_DIR = path.join(HOME_DIR, 'backups');
 const MAX_BACKUPS = 5;
 

@@ -10,7 +10,7 @@
 import { randomUUID } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
-import os from 'os';
+import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata, MemoryEcho } from './types.js';
 
@@ -69,7 +69,7 @@ export class MemoryAgent extends BasicAgent {
     };
     super('Memory', metadata);
 
-    this.memoryDir = path.join(os.homedir(), '.openrappter');
+    this.memoryDir = HOME_DIR;
     this.memoryFile = path.join(this.memoryDir, 'memory.json');
   }
 
@@ -121,7 +121,7 @@ export class MemoryAgent extends BasicAgent {
 
   /** Load all memory entries — used by Assistant for context injection */
   static async loadAllMemories(): Promise<Record<string, MemoryEntry>> {
-    const memFile = path.join(os.homedir(), '.openrappter', 'memory.json');
+    const memFile = path.join(HOME_DIR, 'memory.json');
     try {
       const data = await fs.readFile(memFile, 'utf-8');
       return JSON.parse(data);

@@ -14,7 +14,7 @@ import { BaseChannel } from './base.js';
 import type { OutgoingMessage } from './types.js';
 
 const execFileAsync = promisify(execFile);
-const LABEL = 'com.openrappter.imessage';
+const LABEL = process.env.OPENRAPPTER_PACK === '1' ? 'com.openrappter.pack.imessage' : 'com.openrappter.imessage';
 
 export class IMessageProxyChannel extends BaseChannel {
   private readonly home: string;

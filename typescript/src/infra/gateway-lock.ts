@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
-import { homedir } from 'os';
+import { HOME_DIR } from '../env.js';
 import { join } from 'path';
 
-const LOCK_FILE = join(homedir(), '.openrappter', 'gateway.pid');
+const LOCK_FILE = join(HOME_DIR, 'gateway.pid');
 
 export function acquireLock(): boolean {
   if (isGatewayRunning()) {

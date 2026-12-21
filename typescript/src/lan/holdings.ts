@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { readAnswer } from '../needs/index.js';
 import { config, identity, save, type Peer } from './peers.js';
-import { bundle, cap, hash, oid, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
+import { bundle, cap, hash, oid, olderBody, ownerLookup, ownerName, ownerOf, permissions, refExists, repoHash, repository, repos } from './repos.js';
 import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
 import { log } from './fold.js';
-export { hash, stat };
+export { hash, olderBody, stat };
 
 const MB = 1024 ** 2;
 const packaged = fileURLToPath(new URL('../organs/', import.meta.url));
@@ -36,8 +36,12 @@ export const item = reference.extend({
   origin: machine.optional(), via: machine.optional(), repo: repository.optional(),
   description: z.string().max(200).regex(/^[^\p{C}\p{Zl}\p{Zp}]*$/u).refine(s => !secret.test(s)),
   size: z.number().int().nonnegative(),
-}).refine(i => validName(i) && (i.kind === 'repo' ? i.repo && repoHash(i.repo) === i.sha256 && (!i.owner || ownerOf(i.repo.origin) === i.owner) : !i.repo) &&
-  (i.kind !== 'memory-store' || (i.entries !== undefined && i.description === (i.size > cap ? 'too large' : i.name))) &&
+}).refine(i => {
+  if (!validName(i)) return false;
+  if (i.repo) return i.kind === 'repo' && repoHash(i.repo) === i.sha256 && (!i.owner || ownerOf(i.repo.origin) === i.owner);
+  if (i.kind !== 'repo') return true;
+  return i.name === 'openrappter' && i.size === 0 && /^older copy of openrappter: \d+ commits( and unsaved work)?$/.test(i.description);
+}).refine(i => (i.kind !== 'memory-store' || (i.entries !== undefined && i.description === (i.size > cap ? 'too large' : i.name))) &&
   (i.kind !== 'agent' || /\.(js|py)$/.test(i.name)) &&
   (i.description === 'too large' || i.size <= (i.kind === 'skill' || i.large ? cap : MB)));
 export type Item = z.infer<typeof item>;
@@ -76,7 +80,7 @@ export function verify(i: Item, input: unknown) {
   const payload = i.kind !== 'skill' ? z.strictObject({ bytes: z.base64() }).parse(input) :
     z.strictObject({ files: z.record(relative, z.base64()) }).parse(input);
   const entries = 'bytes' in payload ? [[i.name, payload.bytes]] : Object.entries(payload.files);
-  if (!entries.length || entries.length > 512 || i.kind === 'organ') throw new Error('Invalid holding');
+  if (!entries.length || entries.length > 512 || i.kind === 'organ' || i.kind === 'repo') throw new Error('Invalid holding');
   let size = 0;
   const files = new Map<string, Buffer>();
   for (const [path, encoded] of entries) {
@@ -146,6 +150,7 @@ export function materialOwner(i: Item) {
 }
 
 export function canFold(home: string, i: Item, policy = permissions(home)) {
+  if (i.kind === 'repo' && !i.repo) return false;
   const owner = materialOwner(i);
   return i.size <= cap && i.description !== 'too large' && !i.inPlace && (!owner || policy.owners.includes(owner));
 }
@@ -194,7 +199,7 @@ const choicesConfig = z.object({ active: z.record(z.string(), digest).default({}
 export function useVersion(home: string, spec: string) {
   const [name, prefix] = spec.split('@');
   if (!/^[a-f0-9]{6,64}$/.test(prefix)) throw new Error('Choose name@hash');
-  const choices = holdings(home).items.filter(i => !i.repo && i.kind !== 'organ' && i.description !== 'too large' &&
+  const choices = holdings(home).items.filter(i => i.kind !== 'repo' && i.kind !== 'organ' && i.description !== 'too large' &&
     i.name === name && i.sha256.startsWith(prefix));
   if (choices.length !== 1) throw new Error('Choose one available version');
   const i = choices[0];
@@ -271,6 +276,12 @@ function* localFiles(home: string, journals: ReturnType<typeof log>, kind?: Para
 
 export function holdings(home: string, recipient?: string): Inventory {
   const items: Item[] = [];
+  const body = olderBody(home);
+  if (body) {
+    const description = `older copy of openrappter: ${body.commits} commits${body.changes || body.stashes ? ' and unsaved work' : ''}`;
+    items.push({ kind: 'repo', name: 'openrappter', description, size: 0,
+      sha256: hash(`${body.head}:${body.changes}:${body.stashes}`) });
+  }
   const journals = log(home).filter(j => !j.restored);
   const owner = ownerLookup();
   const policy = permissions(home);

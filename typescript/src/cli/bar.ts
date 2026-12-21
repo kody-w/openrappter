@@ -83,7 +83,7 @@ export async function installBarApp(): Promise<void> {
 }
 
 /** Check if gateway is running on the default port */
-async function isGatewayRunning(port = 18790): Promise<boolean> {
+async function isGatewayRunning(port = Number(process.env.OPENRAPPTER_PORT ?? 18790)): Promise<boolean> {
   const net = await import('net');
   return new Promise<boolean>((resolve) => {
     const sock = net.createConnection({ host: '127.0.0.1', port }, () => {
@@ -106,7 +106,7 @@ export interface BarOptions {
  * Main entry point for the `openrappter bar` command.
  */
 export async function launchBar(options: BarOptions): Promise<void> {
-  const port = parseInt(options.port || '18790', 10);
+  const port = parseInt(options.port || process.env.OPENRAPPTER_PORT || '18790', 10);
 
   if (options.tui) {
     const { startTuiBar } = await import('../tui/bar.js');

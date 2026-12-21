@@ -205,7 +205,32 @@ Status: proven.
 5. Correct earlier claims openly when they turn out unverified.
 6. One clear question at a time, and keep working on everything that does not depend on the answer.
 
-## 13. Mistakes this protocol exists to prevent
+## 13. Tending: what the hive does while it waits
+
+When no instruction is open, workers tend. Tending keeps the hive tidy and never surprises the owner.
+
+It may, without asking:
+
+1. **Look.** Each member's health, version, disk, gateway, pairings and last check-in. Test each recorded route
+   and correct records that have gone stale.
+2. **Safekeep.** Bundle unpublished work found on any member and verify the bundle. Changes nothing in place.
+3. **Sweep its own leftovers.** Merged branches and worktrees it made, its scratch files, its finished tasks.
+   Never another worker's, and never anything with uncommitted work.
+4. **Finish what is already approved.** Queued builds, reviews, tests, documents, the next brief in line.
+5. **Scan for what is new.** Holdings that appeared since the last pass, listed once. Scan only: no fold.
+6. **Keep the records true.** Inventory, visits, the handoff and one running list for the owner.
+
+It never, while tending:
+
+- raises a card or texts the owner, unless something is broken and cannot wait;
+- installs, folds, updates, restarts or deletes on a member;
+- chooses between versions;
+- touches a living install, another worker's bench, or anything behind a front door.
+
+A pass that finds nothing writes nothing. Each pass ends with one line per member in the running list, and what
+needs the owner goes there as a single list, shortest step first. Tending stops the moment an instruction arrives.
+
+## 14. Mistakes this protocol exists to prevent
 
 | Mistake | Rule |
 |---|---|
@@ -221,7 +246,7 @@ Status: proven.
 | Thousands of duplicate snapshot copies | Section 6 steps 2, 4 and 10 |
 | A safety check that hung on one folder and stalled a build for 43 minutes | Section 10 step 3: say what is in flight; check that it started |
 
-## 14. Proven and not proven
+## 15. Proven and not proven
 
 Proven:
 

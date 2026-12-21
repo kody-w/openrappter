@@ -159,9 +159,10 @@ async function mirrorResult(home: string, peer: Peer, ticket: string, item: z.in
   if (reply) return { ticket, reply: { choice: reply.choice, by: reply.by, standIn: reply.standIn } };
 }
 
-export async function mirrorResults(home: string, peer: Peer) {
+export async function mirrorState(home: string, peer: Peer) {
   const dir = folder(home, peer, 'in');
   const results: z.infer<typeof cardResult>[] = [];
+  const open: string[] = [];
   for (const key of tickets(dir)) {
     const path = join(dir, key);
     if (!existsSync(path)) continue;
@@ -169,6 +170,11 @@ export async function mirrorResults(home: string, peer: Peer) {
     if (item.paired !== peer.paired_at) continue;
     const result = await mirrorResult(home, peer, key, item);
     if (result) results.push(result);
+    else open.push(key);
   }
-  return results;
+  return { results, open };
+}
+
+export async function mirrorResults(home: string, peer: Peer) {
+  return (await mirrorState(home, peer)).results;
 }

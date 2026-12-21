@@ -4,7 +4,7 @@
  */
 import { createConnection } from 'node:net';
 import { BUILD } from '../version.js';
-import { call } from './client.js';
+import { call, PeerError, unreachable } from './client.js';
 import { bonjour, type Discovery } from './discovery.js';
 import { config, localPeer, peers } from './peers.js';
 
@@ -48,12 +48,19 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
     const seen = found.find(p => p.id === peer.id);
     const name = `Pack: ${peer.name}`;
     let info: unknown;
-    const ask = () => call(local, { host: seen?.host ?? peer.host, port: seen?.port ?? peer.port, id: peer.id }, 'peer.joinInfo', {});
+    const ask = () => call(local, { host: seen?.host ?? peer.host, port: seen?.port ?? peer.port, id: peer.id }, 'peer.joinInfo', {}, peer.token_we_use);
     try {
       // A busy member can miss one five-second window; ask twice before calling it unreachable.
-      info = (await ask().catch(ask)).result;
-    } catch {
-      checks.push({ name, status: 'warn', message: `Paired, but not answering at ${peer.host}:${peer.port}`,
+      info = (await ask().catch(error => {
+        if (!unreachable(error)) throw error;
+        return ask();
+      })).result;
+    } catch (error) {
+      if (error instanceof PeerError && (error.status === 429 || error.status === 403)) {
+        checks.push({ name, status: 'warn', message: error.status === 429 ? 'refused: busy' : 'refused: not paired' });
+        continue;
+      }
+      checks.push({ name, status: 'warn', message: `no answer at ${peer.host}:${peer.port}`,
         detail: 'It may be asleep, off this network, or behind a firewall (it can still reach this machine).' });
       continue;
     }

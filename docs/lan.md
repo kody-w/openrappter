@@ -150,7 +150,15 @@ own approval still ask at Studio, and Studio's automatic approval (`full`) never
 applies to tasks from another machine.
 
 Pairing alone doesn't give a peer the dashboard, gateway RPCs, brainstems or
-permission to answer local cards. Requests are rate-limited by source address.
+permission to answer local cards. Without a matching certificate and token,
+requests share a source-address budget of 30 calls (16 for transfers), refilling
+one every two seconds. Each authenticated peer has its own 640-call bucket.
+A steady check-in takes one `peer.pull` even with an open mirror. A 32-item
+fold used 24 fetches after the first eight arrived by delivery. The bucket
+allows all 512 inventory entries to be fetched in one burst plus 128 other
+calls, with 128 calls replenished per 30-second tick. A limit returns HTTP 429
+with `Retry-After` in seconds. A pinned busy reply counts as contact, not a
+task pull. Older gateways may still return 403 for a limit or a pairing error.
 
 Paired machines can inventory and fetch shareable user agents and skills.
 See [Absorb](absorb.md) for exclusions, phone approval before installation,
@@ -164,8 +172,10 @@ Studio needs a local `needs.notify`. Only a labeled mirror can be created there;
 the receiving gateway chooses its ID and uses the authenticated sender's name.
 
 The gateways use the same pinned HTTPS connection and directional tokens as
-tasks. On a card change the origin sends `peer.card`, and the notifier posts
-`peer.cardResult`. If Studio can't take inbound connections it requests cards
+tasks. The first change between check-ins triggers a sync; further changes
+wait for the next tick. The origin sends `peer.card`, and the notifier posts
+`peer.cardResult`. A pull lists still-open mirror tickets to avoid resending
+unchanged questions. If Studio can't take inbound connections it requests cards
 in `peer.pull`. If only the origin can call out, it collects the result in the
 `peer.card` response. Check-ins retry every 30 seconds, so allow time for both
 legs before expiry. Both machines need reasonably synchronized clocks.
@@ -209,7 +219,7 @@ cannot close unrelated visits or answer the presence card.
 Leave LAN enabled and both gateways running. If Studio can't accept incoming
 connections, it can still call the sender. No firewall change, relay or new port
 is needed. `openrappter peers` shows `online (inbound)` for a direct connection,
-`pull-only` for a peer that checked in within 90 seconds but didn't answer,
+`busy` for a pinned rate-limit response, `pull-only` for a peer that checked in within 90 seconds but didn't answer,
 and `offline` otherwise.
 
 The CLI tries direct delivery first. A refused, reset or timed-out connection

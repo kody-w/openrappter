@@ -2275,9 +2275,10 @@ const flags = process.argv.slice(3);
 const option = name => flags.includes(name) ? flags[flags.indexOf(name) + 1] : undefined;
 const home = resolve(process.env.OPENRAPPTER_HOME || join(require('node:os').homedir(), '.openrappter'));
 const root = dir === join(home, 'source') ? home : dir;
-const leases = join(root, 'leases');
 const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
-if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
+// A checkout kept outside the home (a release folder) is still governed by the home's leases and cards.
+for (const leases of [...new Set([join(root, 'leases'), join(home, 'leases')])]) {
+  if (!stat(dir)?.isDirectory() || !stat(leases)?.isDirectory()) continue;
   for (const thing of ['install', 'gateway']) {
     const file = join(leases, `${thing}.json`);
     if (!stat(file)?.isFile()) continue;
@@ -2292,8 +2293,11 @@ if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
     }
   }
 }
-const needs = (process.env.OPENRAPPTER_NEEDS_DIR || join(root, 'needs')).replace(/^~(?=\/|$)/, require('node:os').homedir());
-if (!flags.includes('--force') && stat(needs)?.isDirectory()) {
+const tilde = p => p.replace(/^~(?=\/|$)/, require('node:os').homedir());
+const cardFolders = process.env.OPENRAPPTER_NEEDS_DIR ? [tilde(process.env.OPENRAPPTER_NEEDS_DIR)]
+  : [...new Set([join(root, 'needs'), join(home, 'needs')])];
+for (const needs of cardFolders) {
+  if (flags.includes('--force') || !stat(needs)?.isDirectory()) continue;
   for (const file of fs.readdirSync(needs)) {
     if (!/^[\w.-]{1,80}\.json$/.test(file) || file.endsWith('.answer.json')) continue;
     if (!stat(join(needs, file))?.isFile()) continue;

@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- `openrappter update` now updates: it builds the new commit beside the running copy, checks leases and cards, swaps,
+  restarts, checks the pack still connects in both directions, and puts the previous build back by itself if anything
+  is worse. `--check`, `--rollback`, `--force`. See docs/update.md.
+- A pack keeps itself on one build: members take a new build one at a time (`update.mode`: ask, auto, off).
+- Inventory scans run in the background; a gateway that stalls says so; a member that connects but does not answer
+  shows as slow to answer.
+
 ## [Unreleased]
 
 ### Added

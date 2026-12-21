@@ -18,41 +18,11 @@ import { releaseLease, takeLease } from '../cli/lease.js';
 import { call } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
 import { create } from '../needs/index.js';
+import { short, storeState, updateSettings, updateState } from './state.js';
+export * from './state.js';
 
 const exec = promisify(execFile);
-const sha = z.string().regex(/^[a-f0-9]{40}$/);
-export const short = (commit: string) => commit.slice(0, 8);
-export const settings = z.object({
-  mode: z.enum(['off', 'ask', 'auto']).default('ask'),
-  channel: z.enum(['main', 'stable']).default('main'),
-  soakMinutes: z.number().positive().max(24 * 60).default(30),
-}).catch({ mode: 'ask', channel: 'main', soakMinutes: 30 });
-export type Settings = z.infer<typeof settings>;
-export const updateSettings = (home: string) => settings.parse(config(home).data.update ?? {});
-
-const state = z.object({
-  bad: z.record(z.string(), z.object({ reason: z.string(), at: z.number() })).default({}),
-  seen: z.record(z.string(), z.number()).default({}),
-  declined: z.string().array().default([]),
-  applied: z.object({ from: sha, to: sha, at: z.number(), lock: z.boolean().default(false) }).optional(),
-  checked: z.object({ at: z.number(), target: sha, behind: z.number(), ahead: z.number() }).optional(),
-  running: z.object({ pid: z.number(), at: z.number(), to: sha }).optional(),
-});
-export type State = z.infer<typeof state>;
 const folder = (home: string) => join(home, 'update');
-export function updateState(home: string): State {
-  try { return state.parse(JSON.parse(readFileSync(join(folder(home), 'state.json'), 'utf8'))); }
-  catch { return state.parse({}); }
-}
-export function storeState(home: string, next: State) {
-  mkdirSync(folder(home), { recursive: true, mode: 0o700 });
-  // Verdicts about builds nobody offers any more are noise.
-  const trim = (o: Record<string, unknown>) => Object.keys(o).slice(0, -16).forEach(k => delete o[k]);
-  trim(next.bad);
-  trim(next.seen);
-  next.declined = next.declined.slice(-16);
-  save(join(folder(home), 'state.json'), JSON.stringify(next, null, 2));
-}
 function journal(home: string, entry: Record<string, unknown>) {
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   appendFileSync(join(folder(home), 'journal.jsonl'), JSON.stringify({ at: Date.now(), ...entry }) + '\n', { mode: 0o600 });
@@ -64,7 +34,7 @@ const updater = fileURLToPath(new URL('../../bin/update-install.cjs', import.met
 
 async function git(root: string, ...args: string[]) {
   const { stdout } = await exec('git', ['--no-optional-locks', '-C', root, ...args], {
-    maxBuffer: 64 * 1024 ** 2, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    maxBuffer: 64 * 1024 ** 2, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   });
   return stdout.trim();
 }
@@ -152,6 +122,19 @@ async function cleanStage(root: string, stage: string) {
 }
 
 export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string } = {}): Promise<Outcome> {
+  let done: Outcome | undefined;
+  try { return done = await attempt(home, deps, opts); }
+  finally {
+    // Whatever happened, the homeostasis step must not start this build again on stale notes.
+    const s = updateState(home);
+    delete s.running;
+    if (done?.status === 'updated' && done.to && s.checked?.target === done.to) s.checked = { ...s.checked, behind: 0, ahead: 0 };
+    if (done?.status === 'kept-local' && done.to && !s.declined.includes(done.to)) s.declined.push(done.to);
+    storeState(home, s);
+  }
+}
+
+async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string }): Promise<Outcome> {
   const root = opts.root ?? installRoot();
   const found = await check(home, root);
   if (found.status === 'no-checkout') {
@@ -203,7 +186,7 @@ export async function update(home: string, deps: Deps, opts: { force?: boolean; 
 
   const wasRunning = await deps.running();
   const before = wasRunning ? await deps.reach() : [];
-  if (!takeLease('gateway', who, 20, `updating to ${short(to)}`)) {
+  if (!takeLease('gateway', who, 20, `updating to ${short(to)}`, opts.force)) {
     await cleanStage(root, stage);
     return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
   }
@@ -373,35 +356,4 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       await create(title, ['Got it'], { class: 'other', source: 'update', ctx: detail, gateway: false }, home);
     },
   };
-}
-
-// --- the pack converges, one member at a time -------------------------------------------------------------------------
-
-export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[] }
-export type Decision = { action: 'none' | 'ask' | 'update' } | { action: 'wait'; line: string };
-
-/**
- * Whether this member should take a build now. The lowest id goes first; each next member waits until every member
- * before it has run the build for the soak time, nobody moves while another member is still soaking, and nobody takes
- * a build that any member put back. A member that never moves holds the others for a day, no longer.
- */
-export function decide(input: { mode: Settings['mode']; self: string; target: string; state: State; members: Member[];
-  now: number; soakMs: number }): Decision {
-  const { mode, self, target, state: s, members, now, soakMs } = input;
-  const build = short(target);
-  if (mode === 'off') return { action: 'none' };
-  if (s.bad[target]) {
-    return { action: 'wait', line: `Build ${build} was tried here and put back (${s.bad[target].reason}); waiting for a newer build` };
-  }
-  const undone = members.find(m => m.bad?.includes(build));
-  if (undone) return { action: 'wait', line: `${undone.name} tried build ${build} and put it back; this machine stays as it is` };
-  const minutes = Math.round(soakMs / 60_000);
-  const soaking = members.find(m => m.build === build && m.since !== undefined && now - m.since < soakMs);
-  if (soaking) return { action: 'wait', line: `${soaking.name} is trying build ${build}; waiting until it has run for ${minutes} minutes` };
-  const first = members.find(m => m.follows && m.id < self && m.build !== build);
-  if (first && now - (s.seen[target] ?? now) < 24 * 3_600_000) {
-    return { action: 'wait', line: `${first.name} takes build ${build} first; this machine follows ${minutes} minutes after it` };
-  }
-  if (s.declined.includes(target)) return { action: 'none' };
-  return { action: mode === 'auto' ? 'update' : 'ask' };
 }

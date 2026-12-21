@@ -15,6 +15,7 @@ import { allowGateway } from './lease.js';
 import { listOpen } from '../needs/index.js';
 import { socketPath } from '../lan/server.js';
 import { gatewayRunning } from './lan.js';
+import { BUILD } from '../version.js';
 
 const entry = fileURLToPath(new URL('../index.js', import.meta.url));
 const pack = () => process.env.OPENRAPPTER_PACK === '1';
@@ -152,7 +153,7 @@ export function watchGatewayStop(port: number) {
   const file = join(home, 'gateway-run.json');
   const id = randomUUID();
   const request = join(home, `stop-${id}.json`);
-  const run = JSON.stringify({ id, port });
+  const run = JSON.stringify({ id, port, ...(BUILD ? { build: BUILD } : {}) });
   save(file, run);
   watchFile(request, { interval: 200, persistent: false }, current => {
     if (current.isFile()) process.emit('SIGINT');

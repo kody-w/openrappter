@@ -207,6 +207,10 @@ Status: proven.
 7. On an approval card, [a stand-in the owner named](stand-in.md) may answer within the scope he set; outside it, only the owner.
 8. Before restarting or updating any member's gateway, list its open cards and take the gateway lease
    ([side by side](side-by-side.md)). A machine can arrive at any moment, and its card is waiting on the owner.
+   `openrappter update` and `openrappter gateway restart` do both for you; doing it by hand is the exception.
+9. A member changes its build with [`openrappter update`](update.md), never by pulling and restarting by hand. It
+   builds beside the running copy, asks the pack before and after whether both directions still connect, and puts the
+   previous build back by itself if anything is worse. The pack takes a build one member at a time.
 
 ## 10. Workers side by side
 
@@ -381,6 +385,7 @@ Rules for sessions talking to sessions:
 | Counted missing backups against a list a month old | Section 12 step 3: refresh the list before counting |
 | Published installers while a check that is not required was failing | Section 10 step 8 |
 | A sandbox profile shipped that nothing had ever run under | Section 16: a builder that cannot run a guard has not proven it; the reviewer runs it |
+| Members were moved to new builds by hand: clone, build, switch, restart, then look. One restart skipped the lease, and a build that made the leader vanish stayed up for two hours | Section 9 step 9: `openrappter update` does the whole sequence, checks the pack both ways and undoes itself. A new build reaches the pack one member at a time, and stops at the first member that puts it back |
 | An inventory scan on the request path made the busiest machine vanish from the pack: each hello and pull ran git across every checkout (3 to 4 s), past the 5 s client timeout, and the timeouts were logged nowhere | Nothing on a request path or a check-in tick may scan. The gateway answers from a background scan, logs any stall over 1 s, and a member that connects but doesn't answer shows as "slow to answer", never silently offline. After moving a member to a new build, check from another member that it still answers |
 
 ## 16. Proven and not proven

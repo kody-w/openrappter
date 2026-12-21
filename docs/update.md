@@ -1,0 +1,77 @@
+# Updating
+
+One command updates a machine, and a pack keeps itself on one build without anyone carrying it round.
+
+```
+openrappter update            # take the newest build
+openrappter update --check    # only say whether one is out
+openrappter update --rollback # return to the build before the last update
+```
+
+## What `update` does
+
+It does what a careful person does by hand, in this order, and stops at the first thing that is not right:
+
+1. Looks for a newer build. A build is always one exact commit: on the `main` channel the newest commit of the public
+   main branch, on `stable` the newest release tag.
+2. Leaves a copy with its own commits, or with edits the new build would overwrite, exactly as it is and says so.
+   Your work is never reset. Local edits that don't collide are kept as they are.
+3. Checks that no worker holds the gateway or the install ([leases](side-by-side.md)) and that no open card needs the
+   gateway alive.
+4. Builds the new commit **beside** the running copy (a staging checkout under `update/stage` in the home folder).
+   A build that fails changes nothing.
+5. Asks every paired machine two things and remembers the answers: does it answer us, and can it reach us
+   (it calls back and says).
+6. Takes the gateway lease, fast-forwards the checkout to the commit it built, and swaps the built files in. The
+   previous build stays on disk as `typescript/dist.previous`.
+7. Restarts the gateway, if it was running.
+8. Watches the restarted gateway (90 seconds unless `--soak` says otherwise): it must report the new build, keep
+   answering on the pack port, and not stall.
+9. Asks every paired machine the same two things again. **Nothing that worked before may have stopped working.**
+10. If step 7, 8 or 9 fails it puts the previous build back, restarts, and raises a card saying what was undone and
+    why. That build is not tried again on this machine until a newer one is out (or `--force`).
+
+Every step is written to `update/journal.jsonl` in the home folder with the exact commits.
+
+`--force` overrides a gateway lease, an open gateway card, or an earlier failed try of the same build. It does not
+override your local work.
+
+## The pack converges by itself
+
+While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build every six hours. What it then does
+is set once per machine in `config.json`:
+
+```json
+{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30 } }
+```
+
+| mode | what happens when a newer build is out |
+| --- | --- |
+| `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now |
+| `auto` | the machine updates itself |
+| `off` | nothing; run `openrappter update` yourself |
+
+Members take a build **one at a time**:
+
+- The member with the lowest id goes first. Each next member waits until every member before it has run the build for
+  `soakMinutes`.
+- Nobody moves while another member is still inside its soak time.
+- If any member put a build back, no other member takes it. Each says so in Heal's waiting list.
+- A member that never moves (its owner has not answered, it is switched off) holds the others for a day, no longer.
+
+So a bad build stops at the first machine, which undoes it by itself, and the rest of the pack never sees it.
+
+"Not now" is remembered for that build; the next build asks again. `openrappter doctor` shows where the machine
+stands: the build it runs, whether a newer one is out, and any build it put back.
+
+## What it needs
+
+- A copy installed by the installer (a git checkout). A copy with no checkout is told to run the installer again.
+- git, node and npm on the path, as the installer set them up.
+- A copy run from source (`npm run dev`, a workbench) never updates itself.
+
+## Not proven yet
+
+- A gateway run by systemd on Linux: the self-started update runs as its own transient unit (`systemd-run --user`)
+  so that stopping the service does not stop the updater. Written from the documentation, not yet run on a machine.
+- Windows: see the pull request for the first real run.

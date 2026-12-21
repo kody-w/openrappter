@@ -17,6 +17,7 @@ import { recentlySeen, retries } from './outbox.js';
 import { config, homeDir, identity, localPeer, peers, type LocalPeer } from './peers.js';
 import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings, store, vitals, type Pulse } from './rest-store.js';
 import { checkShelf, heal, tidy } from './upkeep.js';
+import { heal as healPacks, healers } from './healers.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'sense', 'tidy', 'digest', 'harvest']);
 type Rhythm = z.infer<typeof rhythm>;
@@ -120,14 +121,21 @@ async function pass(home: string, opts: Options) {
   const members = [self, ...s.members];
   const result: { ran: Rhythm[]; members: Pulse[]; changes?: ReturnType<typeof changes>; swept?: string[];
     digest?: Awaited<ReturnType<typeof digestHive>>; harvest?: Awaited<ReturnType<typeof harvest>>;
-    dig?: Awaited<ReturnType<typeof dig>> } = { ran, members };
+    dig?: Awaited<ReturnType<typeof dig>>; healed?: string[] } = { ran, members };
   if (wants('pulse', due('pulse'))) record('pulse');
   const symptom = !v.gateway || !v.paired || loadVisits(home).some(i => i.link?.pending) ||
     remote.some(m => retries(home, m.peer).length);
-  if (wants('heal', symptom || !!s.waiting.heal?.length) && !v.active) {
+  // Packs that name a healer are checked hourly as well as on any symptom (healers.ts).
+  const packHealers = healers(home).length > 0;
+  const packsDue = packHealers && (!s.last.heal || now - s.last.heal >= cadence.sense);
+  if (wants('heal', symptom || packsDue || !!s.waiting.heal?.length) && !v.active) {
     const issues = dry ? [] : await heal(home, v.gateway, local);
     if (!v.paired) issues.push('Check LAN pairing');
+    const packs = await healPacks(home, dry);
+    issues.push(...packs.issues);
+    result.healed = packs.did;
     record('heal', issues);
+    if (!dry && packHealers) s.last.heal = now;
   }
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   if (wants('tidy', due('tidy') || !v.disk) && ready()) {

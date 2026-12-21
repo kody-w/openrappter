@@ -200,6 +200,14 @@ pub fn deck_list(ctx: &Ctx) -> Out {
         }
     }
     let active = util::read_json(&ctx.p("deck.json")).and_then(|v| v["active"].as_str().map(String::from));
+    // RAR cards kept in this computer's Brainstem homes (found by the last full sweep); carry takes them along.
+    let kept: Vec<String> = util::read_json(&ctx.p("orphans.json"))
+        .and_then(|r| r["rar_cards"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+        .filter(|p| Path::new(p).is_file())
+        .collect();
     let loose = cards.iter().filter(|(_, _, d)| d.is_none()).count();
     let text = if decks.is_empty() {
         format!("Your RAR holds {} cards and no decks yet.", cards.len())
@@ -210,9 +218,15 @@ pub fn deck_list(ctx: &Ctx) -> Out {
             .collect();
         format!("Your RAR holds {} cards. Decks: {}.", cards.len(), list.join(", "))
     };
+    let text = if kept.is_empty() {
+        text
+    } else {
+        let names: Vec<String> = kept.iter().filter_map(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().trim_end_matches(".card.html").to_string())).collect();
+        format!("{text} Kept in your Brainstems: {} RAR card{} ({}).", kept.len(), if kept.len() == 1 { "" } else { "s" }, names.join(", "))
+    };
     Out::ok(
         text,
-        json!({"cards": cards.len(), "loose_cards": loose, "active": active,
+        json!({"cards": cards.len(), "loose_cards": loose, "active": active, "rar_cards": kept.iter().map(|p| ctx.show(Path::new(p))).collect::<Vec<_>>(),
         "decks": decks.iter().map(|(d, c)| json!({"deck": d, "cards": c})).collect::<Vec<_>>()}),
     )
 }

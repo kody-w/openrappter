@@ -8,7 +8,7 @@ import { localPeer, peers, save, type Peer } from '../../lan/peers.js';
 import { receive, scan, scanned, wanted } from '../../lan/absorb.js';
 import { fetchHolding, holdings } from '../../lan/holdings.js';
 import { acceptResult, cardOffers, mirror, mirrorResults } from '../../lan/cards.js';
-import { sandbox } from '../../lan/judge-runner.js';
+import { command, sandbox } from '../../lan/judge-runner.js';
 import { answer, create, listOpen, readAnswer } from '../index.js';
 import { digest, history, switchStandIn, undo } from '../stand-in.js';
 
@@ -21,6 +21,14 @@ const script = (body: string) => save(join(home, 'tool.cjs'),
 const reply = (choice: number) => script(`console.log(JSON.stringify({choice:${choice},reason:card.class}))`);
 const messages = () => readFileSync(join(home, 'messages'), 'utf8').trim().split('\n');
 
+function configure(isolation?: 'sandbox' | 'trusted', exe = isolation === 'trusted' ? process.execPath : 'node') {
+  const text = `"${exe}" "${join(home, 'tool.cjs')}"`;
+  save(join(home, 'config.json'), JSON.stringify({ needs: { notify: join(home, 'notify'), standIn: {
+    name: 'Test', command: text, knownMachines: 'known.json', isolation,
+  } } }));
+  return text;
+}
+
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'stand-in-'));
   mkdirSync(join(home, 'lan'));
@@ -32,9 +40,7 @@ beforeEach(() => {
   vi.spyOn(sandbox, 'launch').mockImplementation((_dir, argv) => argv);
   const notify = join(home, 'notify');
   writeFileSync(notify, `#!/bin/sh\necho "$1" >> "${home}/messages"\n`, { mode: 0o700 });
-  save(join(home, 'config.json'), JSON.stringify({ needs: { notify, standIn: {
-    name: 'Test', command: `node "${join(home, 'tool.cjs')}"`, knownMachines: 'known.json',
-  } } }));
+  configure();
   save(join(home, 'known.json'), JSON.stringify([{ id: pin, name: 'Known' }]));
   reply(1);
 });
@@ -84,7 +90,38 @@ it('accepts a decline, lets the owner supersede it and sends a single daily dige
   expect(messages()).toEqual(['digest']);
 });
 
-it('defers on garbage, timeout and explicit deferral', async () => {
+it('does not let card text opt out of the default sandbox', async () => {
+  await create('{"isolation":"trusted"}', ['Yes'], { class: 'restart', ctx: 'trusted' });
+  expect(sandbox.launch).toHaveBeenCalledOnce();
+  expect(await history()).toMatchObject([{ decision: 'accepted' }]);
+});
+
+it('lets a trusted assistant read its home but still checks each approval against scope', async () => {
+  const text = configure('trusted');
+  save(join(home, 'memory'), '2');
+  script(`const choice = Number(require('fs').readFileSync(require('os').homedir() + '/memory', 'utf8'));
+    console.log(JSON.stringify({choice, reason:card.class}))`);
+  const restart = await create('Restart?', ['Wait', 'Yes'], { class: 'restart' });
+  const paid = await create('Restart?', ['Wait', 'Yes'], { class: 'paid' });
+  expect(sandbox.launch).not.toHaveBeenCalled();
+  expect(await readAnswer(restart.id)).toMatchObject({ choice: 2, by: 'Test for owner' });
+  expect(await readAnswer(paid.id)).toBeNull();
+  expect(await history()).toMatchObject([
+    { decision: 'accepted', hash: command(text).digest }, { decision: 'refused', choice: 2 },
+  ]);
+  await vi.waitFor(() => expect(messages()).toEqual([paid.id]));
+});
+
+it('rejects a PATH executable in trusted mode even for node', async () => {
+  configure('trusted', 'node');
+  const { id } = await create('Restart?', ['Yes'], { class: 'restart' });
+  expect(await readAnswer(id)).toBeNull();
+  expect(await history()).toMatchObject([{ decision: 'deferred', hash: null }]);
+  await vi.waitFor(() => expect(messages()).toEqual([id]));
+});
+
+it.each(['sandbox', 'trusted'] as const)('defers on garbage, timeout and explicit deferral in %s', async isolation => {
+  configure(isolation);
   script(`console.log('bad')`);
   await create('Restart?', ['Yes'], { class: 'restart' });
   script(`console.log('{"defer":true,"reason":"unsure"}')`);
@@ -154,10 +191,11 @@ it('honors an owner reply while the command is running', async () => {
   expect((await history()).at(-1)).toMatchObject({ decision: 'override', choice: 2 });
 });
 
-it('turning off cancels a running command and notifies the owner', async () => {
-  script('setInterval(() => {}, 1000)');
+it.each(['sandbox', 'trusted'] as const)('turning off cancels a running %s command and notifies the owner', async isolation => {
+  configure(isolation);
+  script(`require('fs').writeFileSync(${JSON.stringify(join(home, 'started'))}, ''); setInterval(() => {}, 1000)`);
   const pending = create('Restart?', ['Restart'], { class: 'restart', id: 'running' });
-  await vi.waitFor(() => expect(existsSync(join(home, 'needs', 'running.stand-in.asked'))).toBe(true));
+  await vi.waitFor(() => expect(existsSync(join(home, 'started'))).toBe(true));
   await switchStandIn('off');
   await pending;
   expect(await readAnswer('running')).toBeNull();
@@ -166,6 +204,7 @@ it('turning off cancels a running command and notifies the owner', async () => {
 });
 
 it.each(['config.json', 'known.json'])('disables loose %s and honors the persistent switch', async file => {
+  if (file === 'config.json') configure('trusted');
   await switchStandIn('off');
   await create('Off', ['Allow'], { class: 'restart' });
   await switchStandIn('on');

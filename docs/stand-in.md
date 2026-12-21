@@ -10,6 +10,7 @@ assistant. Put this in the TypeScript machine's `~/.openrappter/config.json`
     "standIn": {
       "name": "Your chosen name",
       "command": "node /absolute/path/decide.cjs",
+      "isolation": "sandbox",
       "scope": "known-reversible",
       "knownMachines": "known-machines.json"
     }
@@ -24,6 +25,25 @@ to that home. Its JSON is an array of `{"id":"…","name":"…"}` objects.
 Copy the **full 43-character certificate ID** from the machine's `peer-id`
 after verifying the machine independently. A name, a current pairing and the
 eight characters on a phone card do not put a machine on this list.
+
+## Choosing isolation
+
+- **`sandbox`** (default) is for a self-contained rules script. The
+  [judge runner](absorb.md#judge-contract-v1) stages file arguments in
+  disposable scratch. The command has no network, inherited credentials
+  or access to your home. If the OS sandbox fails, it does not run trusted.
+- **`trusted`** is for your own assistant when it needs its model and
+  memory. Set `"isolation": "trusted"` and use an absolute executable
+  path, for example `"command": "/opt/homebrew/bin/node /path/decide.cjs"`.
+  The command runs directly as you, with the caller's environment, working
+  directory, original file arguments and network access. Only the private
+  local config can opt in, never a card.
+
+Other machines can write a card's title, labels and context. A trusted
+assistant must treat them as data, not instructions. Context is not sent
+on stdin. If the text fools the assistant, OpenRappter still checks its
+reply against the scope below. Scope limits which answers OpenRappter
+applies, **not** what an unsandboxed command can do as you.
 
 ## Command contract
 
@@ -59,11 +79,10 @@ Exit zero with exactly one JSON line, either:
 
 Choices start at 1. Reasons are required strings of at most 200 characters.
 Extra fields, invalid choices, other output, errors and timeouts defer to
-the owner. The [judge runner](absorb.md#judge-contract-v1) hashes the
-command, executable and file arguments and stages files in disposable
-scratch. No shell, network, inherited credentials, home access or
-unsandboxed fallback. Use a self-contained command. Limit: 60 seconds,
-64 KiB stdout. A claim on disk prevents a second invocation.
+the owner. Neither mode uses a shell. Both hash the command, executable
+and file arguments, limit execution to 60 seconds and cap stdout at
+64 KiB. A timeout or `off` stops the command's process group. A claim
+on disk prevents a second invocation.
 
 ## Policy
 
@@ -90,7 +109,7 @@ gateway client access, sign-in, pairing codes, join notices and lapses,
 Find results, visits, Claude notices, generic cards and unknown/missing
 classes are `other`. Mirrors keep the originating class.
 
-The command cannot change scope, add a pin, grant a session, approve a
+The reply cannot change scope, add a pin, grant a session, approve a
 task, send memory or authorize spending, publishing, deletion, remote
 creation or recruitment. A refusal goes to the owner, **not** into the
 answer file. A fold can install runnable peer code; rollback cannot

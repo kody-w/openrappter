@@ -74,7 +74,7 @@ export async function harvest(home: string, self: Pulse, members: Pulse[], idle:
     }
     if (dry || !idle()) return { waiting, next: j.name };
     const dir = ensure(home, 'harvest', j.name, 'work');
-    const tool = command(j.command, false);
+    const tool = command(j.command, { snapshotFiles: false });
     try {
       started?.();
       const { code, stdout } = await runIsolated(dir, tool.stage(dir), 0, '', j.minutes * 60_000,

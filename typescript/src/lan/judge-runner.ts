@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, join, resolve } from 'node:path';
+import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
 import { hash } from './repos.js';
 
 export async function scratch<T>(work: (dir: string) => Promise<T>, root = tmpdir()) {
@@ -11,10 +11,11 @@ export async function scratch<T>(work: (dir: string) => Promise<T>, root = tmpdi
 }
 
 // No shell expansion. Snapshot file arguments so the bytes hashed are the bytes run.
-export function command(text: string, snapshotFiles = true) {
+export function command(text: string, { snapshotFiles = true, requireAbsolute = false } = {}) {
   const words = text.match(/"[^"]*"|'[^']*'|[^\s'"]+/g)?.map(w => /^['"]/.test(w) ? w.slice(1, -1) : w);
   if (!words?.[0] || /['"]/.test(text.replace(/"[^"]*"|'[^']*'/g, ''))) throw new Error('Invalid judge command');
   const [name, ...args] = words;
+  if (requireAbsolute && !isAbsolute(name)) throw new Error('Expected an absolute executable path');
   const path = name === 'node' ? process.execPath : name.includes('/') ? resolve(name) :
     process.env.PATH?.split(delimiter).map(p => join(p, name)).find(p => statSync(p, { throwIfNoEntry: false })?.isFile());
   if (!path) throw new Error(`Unable to judge: command not found: ${name}`);
@@ -23,7 +24,7 @@ export function command(text: string, snapshotFiles = true) {
     statSync(a, { throwIfNoEntry: false })?.isFile() ? readFileSync(a) : undefined);
   const digest = hash(JSON.stringify([text, hash(readFileSync(exe)), ...files.map(f => f && hash(f))]));
   return {
-    digest, name: basename(files[0] ? args[0] : name),
+    digest, name: basename(files[0] ? args[0] : name), argv: words,
     stage(dir: string) {
       const argv = args.map((a, i) => {
         const bytes = files[i];
@@ -44,9 +45,14 @@ export function runIsolated(dir: string, argv: string[], copies: number, input =
     PATH: '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin', LANG: 'en_US.UTF-8',
   };
   const isolated = sandbox.launch(dir, argv, readOnly);
-  const [tool, ...args] = idle ? ['/usr/bin/nice', '-n', '15', ...isolated] : isolated;
+  const launch = idle ? ['/usr/bin/nice', '-n', '15', ...isolated] : isolated;
+  return runCommand(launch, input, timeout, idle, { cwd: dir, env });
+}
+
+export function runCommand([tool, ...args]: string[], input: string, timeout: number,
+  idle?: () => boolean, isolation?: { cwd: string; env: NodeJS.ProcessEnv }) {
   return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
-    const child = spawn(tool, args, { cwd: dir, env, detached: true });
+    const child = spawn(tool, args, { ...isolation, detached: true });
     let stdout = '', stderr = '', failure = '';
     function stop(reason: string) {
       failure = reason;
@@ -72,7 +78,7 @@ export function runIsolated(dir: string, argv: string[], copies: number, input =
     child.stderr.setEncoding('utf8').on('data', s => { stderr = (stderr + s).slice(-500); });
     child.once('close', code => {
       clear();
-      if (failure || code === null || /^(sandbox-exec|bwrap):/m.test(stderr)) {
+      if (failure || code === null || (isolation && /^(sandbox-exec|bwrap):/m.test(stderr))) {
         reject(new Error(`Unable to judge: ${failure || stderr || 'interrupted'}`));
       } else resolve({ code, stdout });
     });

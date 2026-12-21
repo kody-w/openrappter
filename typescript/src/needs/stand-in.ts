@@ -11,6 +11,7 @@ export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', '
 export type CardClass = z.infer<typeof cardClass>;
 const settings = z.strictObject({
   name: identity.shape.name, command: z.string().trim().min(1),
+  isolation: z.enum(['sandbox', 'trusted']).default('sandbox'),
   scope: z.literal('known-reversible').default('known-reversible'), knownMachines: z.string().min(1).optional(),
 });
 const machines = identity.pick({ id: true, name: true }).array();
@@ -103,13 +104,16 @@ export function permitted(card: Card, choice: number, known: boolean, relay?: Re
 type Policy = NonNullable<ReturnType<typeof policy>>;
 
 async function propose(card: Card, config: Policy, event: Decision, dir: string) {
-  const { command, runIsolated, scratch } = await import('../lan/judge-runner.js');
-  const tool = command(config.command);
+  const { command, runCommand, runIsolated, scratch } = await import('../lan/judge-runner.js');
+  const trusted = config.isolation === 'trusted';
+  const tool = command(config.command, { requireAbsolute: trusted });
   event.hash = tool.digest;
   const input = JSON.stringify({ id: card.id, title: card.title, options: card.opts.map(o => o.label),
-    source: card.source ?? 'openrappter', class: event.class, facts: event.facts });
+    source: card.source ?? 'openrappter', class: event.class, facts: event.facts }) + '\n';
   const enabled = () => !existsSync(join(dir, 'stand-in.off'));
-  const { code, stdout } = await scratch(path => runIsolated(path, tool.stage(path), 1, input + '\n', 60_000, enabled));
+  const { code, stdout } = trusted
+    ? await runCommand(tool.argv, input, 60_000, enabled)
+    : await scratch(path => runIsolated(path, tool.stage(path), 1, input, 60_000, enabled));
   if (code !== 0 || /[\r\n]/.test(stdout.replace(/\r?\n$/, ''))) throw new Error('invalid output');
   const reply = response.parse(JSON.parse(stdout));
   if ('choice' in reply) {

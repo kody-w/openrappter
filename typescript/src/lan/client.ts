@@ -25,6 +25,8 @@ export function unreachable(error: unknown) {
     'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE'].includes(code);
 }
 
+export const slow = (error: unknown) => (error as { slow?: boolean } | null)?.slow === true;
+
 export class PeerError extends Error {
   constructor(readonly status: number, readonly retryAfter?: string) {
     super(status === 429 ? 'Peer busy (HTTP 429); try next check-in' : `Peer returned ${status}`);
@@ -67,7 +69,8 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       req.destroy(Object.assign(new Error('Peer connection timed out'), { code: 'ETIMEDOUT' }));
     }, 5000);
     req.once('close', () => clearTimeout(connect));
-    req.on('error', reject);
+    // Connected and identified, then silent: the member is there but slow, not gone.
+    req.on('error', error => reject(remoteId && unreachable(error) ? Object.assign(error, { slow: true }) : error));
     req.on('socket', socket => {
       if (!(socket instanceof TLSSocket)) return req.destroy(new Error('TLS required'));
       socket.once('secureConnect', () => {
@@ -249,7 +252,11 @@ export async function peerStatus(local: LocalPeer, peer: Peer) {
   } catch (error) {
     const pulled = lastPull(local.home, peer);
     const info = { name: peer.name, os: null, version: null, lastSeen: lastSeenAt(local.home, peer, pulled) };
-    if (error instanceof PeerError && error.status === 429) return { ...info, status: 'busy' } as const;
+    const missedAfterBusy = unreachable(error) && info.lastSeen !== pulled && recentlySeen(local.home, peer, info.lastSeen);
+    if ((error instanceof PeerError && error.status === 429) || missedAfterBusy) {
+      return { ...info, status: 'busy' } as const;
+    }
+    if (slow(error)) return { ...info, status: 'slow' } as const;
     return {
       ...info, ...(!unreachable(error) ? { blocked: true } : {}),
       status: recentlySeen(local.home, peer, pulled) ? 'pull-only' : 'offline',

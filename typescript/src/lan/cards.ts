@@ -55,7 +55,7 @@ async function original(home: string, peer: Peer, item: z.infer<typeof record>, 
 }
 
 // Retry the same ticket until a terminal reply. A null question closes a previously delivered mirror.
-export async function cardOffers(home: string, peer: Peer) {
+export async function cardOffers(home: string, peer: Peer, changesOnly = false) {
   const dir = folder(home, peer, 'out');
   const offers: z.infer<typeof offerCard>[] = [];
   for (const key of tickets(dir)) {
@@ -63,6 +63,7 @@ export async function cardOffers(home: string, peer: Peer) {
     if (!existsSync(path)) continue;
     const item = readRecord(path);
     const card = await original(home, peer, item);
+    if (changesOnly && card && item.sent) continue; // The next pull retries unconfirmed offers.
     if (!card && (!item.sent || item.paired !== peer.paired_at)) {
       rmSync(path, { force: true });
       continue;

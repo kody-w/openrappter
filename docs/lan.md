@@ -153,7 +153,13 @@ Pairing alone doesn't give a peer the dashboard, gateway RPCs, brainstems or
 permission to answer local cards. Without a matching certificate and token,
 requests share a source-address budget of 30 calls (16 for transfers), refilling
 one every two seconds. Each authenticated peer has its own 640-call bucket.
-A steady check-in takes one `peer.pull` even with an open mirror. A 32-item
+On `732088fd`, a steady check-in used `peer.hello` and `peer.pull`, plus
+`peer.card` at the origin of an open mirror. That fit the 15 calls replenished
+per tick. With three open questions, a change every two seconds triggered
+45 card calls in the first tick and starved subsequent check-ins. A fold
+also hit the separate transfer limit on fetch 17. Both limits returned 403.
+
+A steady check-in now takes one `peer.pull` even with an open mirror. A 32-item
 fold used 24 fetches after the first eight arrived by delivery. The bucket
 allows all 512 inventory entries to be fetched in one burst plus 128 other
 calls, with 128 calls replenished per 30-second tick. A limit returns HTTP 429
@@ -219,7 +225,8 @@ cannot close unrelated visits or answer the presence card.
 Leave LAN enabled and both gateways running. If Studio can't accept incoming
 connections, it can still call the sender. No firewall change, relay or new port
 is needed. `openrappter peers` shows `online (inbound)` for a direct connection,
-`busy` for a pinned rate-limit response, `pull-only` for a peer that checked in within 90 seconds but didn't answer,
+`busy` for a pinned rate-limit response (kept for up to 90 seconds if the next
+probe gets no answer), `pull-only` for a peer that checked in within 90 seconds but didn't answer,
 and `offline` otherwise.
 
 The CLI tries direct delivery first. A refused, reset or timed-out connection

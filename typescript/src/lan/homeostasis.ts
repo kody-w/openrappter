@@ -13,7 +13,7 @@ import { mentions } from './find.js';
 import { dig, harvest } from './harvest.js';
 import { holdingFacts, holdings, stat } from './holdings.js';
 import { append, changes, exchangeDeltas, history } from './ledger.js';
-import { recentlySeen, retries } from './outbox.js';
+import { lastSeenAt, recentlySeen, retries } from './outbox.js';
 import { config, homeDir, identity, localPeer, peers, type LocalPeer } from './peers.js';
 import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings, store, vitals, type Pulse } from './rest-store.js';
 import { checkShelf, heal, tidy } from './upkeep.js';
@@ -58,7 +58,8 @@ async function probe(local: LocalPeer, cached: Pulse[]) {
       if (info.pulse && info.pulse.id !== peer.id) throw new Error('Pulse identity mismatch');
       return { peer, live: true, inbound: true, last: info.pulse ? { ...info.pulse, name: peer.name } : prior };
     } catch {
-      return { peer, live: recentlySeen(local.home, peer), inbound: false, last: prior };
+      const seen = lastSeenAt(local.home, peer);
+      return { peer, live: recentlySeen(local.home, peer, seen), inbound: false, last: prior };
     }
   }));
 }

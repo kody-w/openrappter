@@ -15,9 +15,11 @@ import { RateLimiter } from '../security/rate-limiter.js';
 import { BUILD, VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, mirrorState, offerCard, queueCard } from './cards.js';
-import { call, freshToken, helloDetails, joinSeconds, PeerError, readHello, unreachable } from './client.js';
+import { call, freshToken, helloDetails, joinSeconds, PeerError, readHello, slow, unreachable } from './client.js';
 import { joining, requestJoin, restoreGate } from './gate.js';
-import { activeVersion, digest, holdings, inventory, memoryRequest, reference, release } from './holdings.js';
+import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
+import { scanStatus } from './inventory-cache.js';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
 import { duringTask } from './activity.js';
@@ -125,6 +127,29 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   let active: { pairing: PairingCode; socket: Socket; attempts: number; cancel: () => void } | undefined;
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  const stopScans = serveHoldings(home);
+  // A gateway that stops answering must say so. Stalls are synchronous work; name what last started.
+  let section = 'start';
+  const loop = monitorEventLoopDelay({ resolution: 20 });
+  loop.enable();
+  let stalls: { at: number; ms: number; section: string }[] = [];
+  const watch = setInterval(() => {
+    const ms = Math.round(loop.max / 1e6);
+    loop.reset();
+    const now = Date.now();
+    if (ms >= 1000) {
+      stalls.push({ at: now, ms, section });
+      console.warn(`LAN gateway stalled ${ms} ms; last started: ${section}.`);
+    }
+    stalls = stalls.filter(s => now - s.at < 3_600_000).slice(-200);
+    const worst = stalls.reduce<typeof stalls[number] | undefined>((a, b) => !a || b.ms > a.ms ? b : a, undefined);
+    try {
+      mkdirSync(join(home, 'lan'), { recursive: true, mode: 0o700 });
+      writeFileSync(join(home, 'lan', 'health.json'), JSON.stringify({ at: now, worst, scan: scanStatus(home) }), { mode: 0o600 });
+    } catch { /* Health is advisory. */ }
+  }, 10_000);
+  watch.unref();
+  const nextQuietLog = new Map<string, number>();
 
   function paired(peer: Peer) {
     return !stopped && peers(home).some(p => p.id === peer.id && p.paired_at === peer.paired_at);
@@ -158,7 +183,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (!paired(peer)) return;
       await call(local, peer, 'peer.cardResult', result, peer.token_we_use);
     }
-    for (const offer of await cardOffers(home, peer)) {
+    for (const offer of await cardOffers(home, peer, cards === undefined)) {
       if (!paired(peer)) return;
       if (offer.card && open.includes(offer.ticket)) continue;
       const response = await call(local, peer, 'peer.card', offer, peer.token_we_use);
@@ -170,10 +195,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   async function pull(peer: Peer, connected: () => void) {
-    const own = holdings(home, peer.id);
+    const own = quickHoldings(home, peer.id); // Unknown until the first background scan ends.
     const reply = await call(local, peer, 'peer.pull', {
-      name, cards: !!notifyCommand(home), visits: true, finds: true, digest: own.digest,
-      advert: loanOffer(home, peer, own.abilities),
+      name, cards: !!notifyCommand(home), visits: true, finds: true, digest: own?.digest,
+      advert: own && loanOffer(home, peer, own.abilities),
     }, peer.token_we_use);
     connected();
     if (!paired(peer)) return;
@@ -183,10 +208,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         hello: z.unknown().optional(), open: z.string().uuid().array().default([]),
         finds: findBatch.default([]), carries: carryBatch.default([]) }).parse(reply.result);
     // Older members don't include their hello in the pull response.
-    const info = hello ? readHello(local, peer, hello) : await helloDetails(local, peer, own.digest);
+    const info = hello ? readHello(local, peer, hello) : await helloDetails(local, peer, own?.digest);
     peer.name = info.name;
     async function absorb() {
-      if (!info.digest || !paired(peer)) return;
+      if (!own || !info.digest || !paired(peer)) return; // Own inventory unknown until the first scan ends.
       const remote = scanned(home, peer)?.remote;
       const pulled = z.object({ digest, want: requestItems.optional(), memory: memoryRequest.optional() }).parse(reply.result);
       if (info.knownDigest !== own.digest) await exchange(local, peer, undefined, true);
@@ -216,8 +241,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   const nextBusyLog = new Map<string, number>();
+  const relayed = new Set<string>();
   function busy(peer: Peer, error: unknown) {
     if (!(error instanceof PeerError && error.status === 429)) return false;
+    relayed.add(peer.id); // File events must also wait for the next tick.
     if (Date.now() >= (nextBusyLog.get(peer.id) ?? 0)) {
       nextBusyLog.set(peer.id, Date.now() + 60_000);
       console.warn(`LAN peer ${peer.name} busy; retrying next check-in.`);
@@ -226,7 +253,6 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   // Send the first change promptly. The regular pull catches up with the rest of the burst.
-  const relayed = new Set<string>();
   function cardsChanged(added: Card[]) {
     joiningNow = joiningNow.then(async () => { await restoreGate(local); })
       .catch(() => console.error('Could not check LAN join cards.'));
@@ -245,6 +271,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   async function checkIn() {
+    section = 'check-in';
     relayed.clear();
     try { prune(home); } catch { console.error('Cannot remove expired LAN tasks.'); }
     if (config(home).lan.carriers?.length) {
@@ -264,6 +291,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         if (!unreachable(error)) {
           console.warn(`LAN check-in with ${peer.name} failed: ${checkInReason(error)}`);
           return;
+        }
+        if (Date.now() >= (nextQuietLog.get(peer.id) ?? 0)) {
+          nextQuietLog.set(peer.id, Date.now() + 600_000);
+          console.warn(slow(error) ? `LAN peer ${peer.name} connected but was slow to answer; retrying each check-in.`
+            : `LAN peer ${peer.name} did not answer (${(error as NodeJS.ErrnoException).code}); retrying each check-in.`);
         }
       }
       if (!sending.has(peer.id) && paired(peer)) {
@@ -412,7 +444,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       const input = z.object({ offer: inventory.optional() }).safeParse(params);
       if (!input.success) return deny();
       if (input.data.offer) await scan(home, peer, input.data.offer);
-      return reply(holdings(home, peer.id));
+      return reply(await freshHoldings(home, peer.id));
     }
     if (method === 'peer.fetch') {
       try { return reply(await release(home, peer, params)); }
@@ -443,11 +475,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       name, version: VERSION, pulse: enabled(home) ? vitals(home) : undefined,
     });
     if (method === 'peer.hello') {
-      const own = holdings(home, peer.id);
+      const own = quickHoldings(home, peer.id);
       return reply({
         name, os: process.platform, version: VERSION, capabilities: ['peer.task'],
-        advert: loanOffer(home, peer, own.abilities),
-        digest: own.digest, knownDigest: scanned(home, peer)?.remote.digest,
+        advert: own && loanOffer(home, peer, own.abilities),
+        digest: own?.digest, knownDigest: scanned(home, peer)?.remote.digest,
       });
     }
     if (method === 'peer.visits') {
@@ -472,10 +504,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         const s = scanned(home, peer);
         const want = items.length ? { id: s?.checkpoint, items: items.map(i => s?.memory ?? reference.parse(i)) } : undefined;
         const memory = s?.status === 'waiting for an answer' ? s.memory : undefined;
-        const own = holdings(home, peer.id);
-        const hello = { name, advert: loanOffer(home, peer, own.abilities), digest: own.digest, knownDigest: remote?.digest };
+        const own = quickHoldings(home, peer.id);
+        const hello = { name, advert: own && loanOffer(home, peer, own.abilities), digest: own?.digest, knownDigest: remote?.digest };
         const { open } = await mirrorState(home, peer);
-        return reply({ tasks, cards, visits, finds, carries, digest: own.digest, want, memory, hello, open });
+        return reply({ tasks, cards, visits, finds, carries, digest: own?.digest, want, memory, hello, open });
       }
       return reply(finds || visits.length ? { tasks, cards, visits, finds } : cards.length ? { tasks, cards } : tasks);
     }
@@ -512,6 +544,9 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   async function stop() {
     stopped = true;
     clearInterval(timer);
+    clearInterval(watch);
+    loop.disable();
+    stopScans?.();
     finish('Gateway stopped');
     control.close();
     server.close();

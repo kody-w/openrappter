@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs';
 import { cpus, networkInterfaces, totalmem } from 'node:os';
+import { Worker } from 'node:worker_threads';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -8,6 +10,7 @@ import { bundle, cap, directory, hash, oid, olderBody, ownerLookup, ownerName, o
 import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
 import { log } from './fold.js';
 import { choices } from './choices.js';
+import { cached, fresh, invalidate, serve, serving, type Builder } from './inventory-cache.js';
 import { bench, benchHash, openBenches } from './benches.js';
 import { abilities, abilityList, capabilities } from './abilities.js';
 export { hash, olderBody, stat };
@@ -236,6 +239,7 @@ export function selectVersion(home: string, i: Item, automatic: boolean) {
   }
   absorb.active[id] = i.sha256;
   save(path, JSON.stringify({ ...data, absorb }, null, 2));
+  invalidate(home);
 }
 
 export function clearVersions(home: string, items: Item[]) {
@@ -248,7 +252,10 @@ export function clearVersions(home: string, items: Item[]) {
     delete absorb.automatic[key(i)];
     changed = true;
   }
-  if (changed) save(path, JSON.stringify({ ...data, absorb }, null, 2));
+  if (changed) {
+    save(path, JSON.stringify({ ...data, absorb }, null, 2));
+    invalidate(home);
+  }
 }
 
 export function activeVersion(home: string, kind: Exclude<Item['kind'], 'repo' | 'organ' | 'bench'>, name: string) {
@@ -303,8 +310,65 @@ export function* localFiles(home: string, journals: ReturnType<typeof log>, kind
   }
 }
 
+/** One full scan: every item before any per-recipient view. Slow on a machine with many checkouts. */
+export type Scan = { items: Item[]; hidden: string[]; facts: ReturnType<typeof holdingFacts>; paths: [string, string][] };
+
+const workerFile = fileURLToPath(new URL('./holdings-worker.js', import.meta.url));
+function scanInWorker(home: string) {
+  return new Promise<Scan>((resolve, reject) => {
+    const worker = new Worker(workerFile, { workerData: { home } });
+    worker.once('message', resolve).once('error', reject)
+      .once('exit', code => { if (code) reject(new Error(`Inventory scan exited ${code}`)); });
+  });
+}
+
+/**
+ * A gateway answers from a background scan so no request or check-in waits on git. Returns a stop function, or
+ * undefined where the built worker isn't present (source runs, tests) and scans stay inline.
+ */
+export function serveHoldings(home: string, build?: Builder<Scan>) {
+  if (!build && !existsSync(workerFile)) return;
+  return serve(home, build ?? scanInWorker);
+}
+
+/** The cached view at once, or undefined before a serving gateway's first scan ends. Never scans when serving. */
+export function quickHoldings(home: string, recipient?: string) {
+  if (!serving(home)) return holdings(home, recipient);
+  const scan = cached<Scan>(home);
+  return scan && view(home, scan, recipient);
+}
+
+/** For a caller that may wait: a scan at most a minute old, without blocking the event loop. */
+export async function freshHoldings(home: string, recipient?: string, maxAge = 60_000) {
+  const scan = await fresh<Scan>(home, maxAge);
+  return scan ? view(home, scan, recipient) : holdings(home, recipient);
+}
+
 // Keep local paths out of inventories, their digests and fold journals.
 export function holdings(home: string, recipient?: string, paths?: Map<string, string>): Inventory {
+  let scan = cached<Scan>(home);
+  if (!scan) scan = collect(home);
+  if (paths) for (const [sha, path] of scan.paths) paths.set(sha, path);
+  return view(home, scan, recipient);
+}
+
+function view(home: string, scan: Scan, recipient?: string): Inventory {
+  const policy = permissions(home);
+  const hidden = new Set(scan.hidden);
+  const values = scan.items.map(i => ({ ...i })).filter(i => {
+    if (recipient && i.kind === 'bench' && hidden.has(i.sha256)) return false;
+    if (i.owner && !policy.owners.includes(i.owner)) {
+      if (recipient && (i.origin || policy.never.includes(i.owner))) return false;
+      i.inPlace = true;
+    }
+    return !recipient || (i.origin?.id !== recipient && i.via?.id !== recipient && !(i.kind === 'memory-store' && i.origin));
+  });
+  return inventory.parse({ items: values, facts: scan.facts, digest: listDigest(values), abilities: scan.facts.abilities });
+}
+
+export function collect(home: string): Scan {
+  const paths = new Map<string, string>();
+  const hidden: string[] = [];
   const items: Item[] = [];
   const body = olderBody(home);
   if (body) {
@@ -317,7 +381,7 @@ export function holdings(home: string, recipient?: string, paths?: Map<string, s
   const policy = permissions(home);
   for (const b of openBenches(home)) {
     const owner = ownerOf(b.repo.origin);
-    if (recipient && owner && policy.never.includes(owner)) continue;
+    if (owner && policy.never.includes(owner)) hidden.push(benchHash(b));
     items.push({ kind: 'bench', name: b.id, bench: b, description: 'Workbench', size: 0, sha256: benchHash(b) });
   }
   const received = new Map(journals.flatMap(j => j.items.map(i => [i.sha256, i] as const)));
@@ -326,7 +390,7 @@ export function holdings(home: string, recipient?: string, paths?: Map<string, s
       const found = inspect(home, kind, name);
       if (found) {
         const dir = join(home, `${kind}s`, name);
-        if (paths && !paths.has(found.item.sha256)) {
+        if (!paths.has(found.item.sha256)) {
           paths.set(found.item.sha256, kind === 'agent' && name !== found.item.name ? join(dir, found.item.name) : dir);
         }
         items.push({ ...found.item, owner: owner(stat(dir)?.isDirectory() ? dir : dirname(dir)) });
@@ -336,19 +400,19 @@ export function holdings(home: string, recipient?: string, paths?: Map<string, s
   for (const found of localFiles(home, journals)) {
     if (!found) continue;
     items.push({ ...found.item, owner: owner(dirname(found.path)) });
-    if (paths && (!paths.has(found.item.sha256) || found.item.kind === 'memory-store')) paths.set(found.item.sha256, found.path);
+    if (!paths.has(found.item.sha256) || found.item.kind === 'memory-store') paths.set(found.item.sha256, found.path);
   }
   const organs = stat(packaged)?.isDirectory() ? packaged : checkout;
   for (const name of list(organs)) {
     if (part.safeParse(name).success && stat(join(organs, name))?.isDirectory()) {
       items.push({ kind: 'organ', name, description: `Installed organ: ${name}`, sha256: hash(`organ:${name}`), size: 0 });
-      paths?.set(hash(`organ:${name}`), join(organs, name));
+      paths.set(hash(`organ:${name}`), join(organs, name));
     }
   }
   const facts = holdingFacts(home);
   for (const { item, source } of repoSources(home, journals)) {
     items.push(item);
-    if (paths && !paths.has(item.sha256)) paths.set(item.sha256, directory(home, source));
+    if (!paths.has(item.sha256)) paths.set(item.sha256, directory(home, source));
   }
   const unique = new Map<string, Item>();
   for (const i of items) {
@@ -364,14 +428,7 @@ export function holdings(home: string, recipient?: string, paths?: Map<string, s
     const owner = i.owner && !policy.owners.includes(i.owner) ? i.owner : prior?.owner ?? i.owner;
     unique.set(i.sha256, { ...best, owner, copies: (prior?.copies ?? 0) + 1 });
   }
-  const values = [...unique.values()].filter(i => {
-    if (i.owner && !policy.owners.includes(i.owner)) {
-      if (recipient && (i.origin || policy.never.includes(i.owner))) return false;
-      i.inPlace = true;
-    }
-    return !recipient || (i.origin?.id !== recipient && i.via?.id !== recipient && !(i.kind === 'memory-store' && i.origin));
-  });
-  return inventory.parse({ items: values, facts, digest: listDigest(values), abilities: facts.abilities });
+  return { items: [...unique.values()], hidden, facts, paths: [...paths] };
 }
 
 export function holdingFacts(home: string) {

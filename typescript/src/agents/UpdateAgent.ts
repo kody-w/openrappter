@@ -43,7 +43,8 @@ export class UpdateAgent extends BasicAgent {
     };
     super('Update', metadata);
     const home = homeDir();
-    this.homeDir = existsSync(path.join(home, '.git')) ? home : path.join(home, 'source');
+    this.homeDir = process.env.OPENRAPPTER_PACK !== '1' && existsSync(path.join(home, '.git'))
+      ? home : path.join(home, 'source');
     this.tsDir = path.join(this.homeDir, 'typescript');
   }
 

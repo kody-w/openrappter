@@ -5,7 +5,7 @@ export class RpcClient {
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idCounter = 0;
 
-  async connect(port = 18790, token?: string): Promise<void> {
+  async connect(port = Number(process.env.OPENRAPPTER_PORT ?? 18790), token?: string): Promise<void> {
     return new Promise((resolve, reject) => {
       this.ws = new WebSocket(`ws://127.0.0.1:${port}`);
       this.ws.on('open', async () => {

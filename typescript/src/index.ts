@@ -26,7 +26,9 @@ import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
 import { registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand, remoteLogin } from './cli/login.js';
-import { registerGatewayCommand } from './cli/gateway.js';
+import { gatewayAutostart, registerGatewayCommand } from './cli/gateway.js';
+import { registerDoctorCommand } from './cli/doctor.js';
+import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
 
 const execAsync = promisify(exec);
@@ -877,7 +879,7 @@ program
       const hasWebUI = fs.existsSync(path.join(webRoot, 'index.html'));
       const { port } = await startGatewayInProcess(hasWebUI ? { webRoot } : undefined);
       const { startBrainstemKeepalive } = await import('./infra/brainstem-keepalive.js');
-      startBrainstemKeepalive();
+      if (process.env.OPENRAPPTER_PACK !== '1') startBrainstemKeepalive();
       console.log(`${EMOJI} ${NAME} gateway running on ws://127.0.0.1:${port}`);
       if (hasWebUI) console.log(`${EMOJI} Web UI: http://127.0.0.1:${port}`);
       console.log('Press Ctrl+C to stop\n');
@@ -924,6 +926,7 @@ registerAbsorbCommand(program);
 registerLanCommand(program);
 registerLoginCommand(program);
 registerGatewayCommand(program);
+registerDoctorCommand(program);
 program.command('status').description('Show status').action(async () => {
   await registry.discoverAgents();
   await statusCommand();
@@ -1274,7 +1277,9 @@ program
     }
 
     // Install launchd agent (macOS) so daemon survives reboots
-    if (process.platform === 'darwin') {
+    if (process.env.OPENRAPPTER_PACK === '1') {
+      log.info(gatewayAutostart('status'));
+    } else if (process.platform === 'darwin') {
       const plistPath = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.openrappter.daemon.plist');
       try {
         const nodeBin = process.execPath;
@@ -1499,6 +1504,8 @@ async function statusCommand(): Promise<void> {
   console.log(`  Version:  ${VERSION}`);
   console.log(`  Machine:  ${thisMachine()}`);
   console.log(`  Home:     ${HOME_DIR}`);
+  const older = olderBody(HOME_DIR);
+  if (older) console.log(`  Older copy: ${older.repo} (${older.commits} local commits, ${older.changes} changes, ${older.stashes} stashes at install)`);
   console.log(`  Copilot:  ${copilotOk ? chalk.green('✅ Available (direct API)') : chalk.yellow('❌ No GitHub token — run: openrappter onboard')}`);
   console.log(`  Telegram: ${hasTelegram ? chalk.green('✅ Connected') : chalk.dim('⬚  Not configured')}`);
   console.log(`  Setup:    ${config.setupComplete ? chalk.green('✅ Complete') : chalk.yellow('Not run — try: openrappter onboard')}`);
@@ -1534,7 +1541,7 @@ program
   .option('--tui', 'Launch terminal-based bar instead of macOS app')
   .option('--build', 'Build the macOS app from source')
   .option('--no-gateway', "Don't auto-start the gateway daemon")
-  .option('-p, --port <port>', 'Gateway port', '18790')
+  .option('-p, --port <port>', 'Gateway port', process.env.OPENRAPPTER_PORT ?? '18790')
   .action(async (options: { tui?: boolean; build?: boolean; gateway?: boolean; port?: string }) => {
     await ensureHomeDir();
     const envVars = await loadEnv();

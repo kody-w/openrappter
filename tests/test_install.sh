@@ -92,6 +92,8 @@ else
 fi
 
 assert_eq "$(cmp -s "$REPO_ROOT/install.ps1" "$REPO_ROOT/docs/install.ps1" && echo same)" same "Windows download matches install.ps1"
+assert_eq "$(sed -n '/^const fs = require.*node:net/,/^plan().catch/p' "$INSTALL_SCRIPT")" \
+  "$(sed -n '/^const fs = require.*node:net/,/^plan().catch/p' "$REPO_ROOT/install.ps1")" "both installers run the same body inspection"
 if command -v pwsh >/dev/null; then
   win_tmp="$(mktemp -d)"
   if HOME="$win_tmp" USERPROFILE="$win_tmp" pwsh -NoProfile -File "$SCRIPT_DIR/install/windows.ps1" "$win_tmp" >/dev/null; then
@@ -212,6 +214,17 @@ assert_contains "$launcher_content" "typescript" "launcher references TypeScript
 assert_contains "$launcher_content" "python" "launcher references Python fallback"
 assert_contains "$launcher_content" "exec node" "launcher uses exec for Node.js"
 assert_contains "$launcher_content" '#!/usr/bin/env bash' "launcher has proper shebang"
+(
+  export OPENRAPPTER_HOME="$TEMP_BIN/fresh-join"
+  OPT_JOIN=true
+  INSTALL_DIR="$OPENRAPPTER_HOME/source"
+  mkdir -p "$INSTALL_DIR/typescript/dist"
+  echo 'console.log(process.env.OPENRAPPTER_HOME)' > "$INSTALL_DIR/typescript/dist/index.js"
+  create_launcher "$OPENRAPPTER_HOME"
+  unset OPENRAPPTER_HOME
+  "$TEMP_BIN/fresh-join/openrappter"
+) > "$TEMP_BIN/fresh-home-path"
+assert_eq "$(cat "$TEMP_BIN/fresh-home-path")" "$TEMP_BIN/fresh-join" "fresh join pins the state root, not the source directory"
 echo custom > "$TEMP_BIN/$BIN_NAME"
 create_launcher "$TEMP_BIN"
 assert_eq "$(cat "$TEMP_BIN/$BIN_NAME"@*)" custom "previous launcher stays beside the new one"
@@ -317,6 +330,9 @@ assert_contains "$script_content" ".venv/bin/python" "launcher uses the isolated
 assert_contains "$script_content" "-m venv" "installer creates an isolated Python environment"
 assert_contains "$script_content" "--status" "script verifies with --status"
 assert_contains "$script_content" "OPENRAPPTER_INSTALL_SH_NO_RUN" "script supports no-run mode for testing"
+assert_contains "$script_content" "update_install >&2" "existing installs use the preserving updater"
+assert_contains "$script_content" "--untracked-files=all" "untracked work prevents git updates"
+assert_contains "$script_content" "pull --ff-only" "fresh git initialization never rebases"
 assert_contains "$script_content" "'merge', '--ff-only', '--no-autostash'" "git updates never rebase or auto-stash"
 for script in install.sh install.ps1; do
   cmp "$REPO_ROOT/$script" "$REPO_ROOT/docs/$script"
@@ -407,6 +423,7 @@ out="$(
   INSTALL_DIR="$HOME/.openrappter"
   DRY_RUN=0
   check_node() { return 0; }
+  brainstem_port_free() { return 0; }
   install_via_git() { :; }
   setup_copilot_sdk() { exit 42; }
   copilot_device_code_login() { exit 42; }
@@ -704,6 +721,15 @@ out="$(update_install)"
 assert_contains "$out" "Kept your folder beside" "another folder is kept and reported"
 assert_eq "$(cat "$INSTALL_DIR/tools/runtime")" retained "private runtime comes along"
 assert_eq "$(cat "$INSTALL_DIR".kept-*/tools/runtime)" retained "beside copy stays intact"
+INSTALL_DIR="$node_tmp/.openrappter"
+mkdir -p "$INSTALL_DIR/tools/node-v22/bin"
+echo node > "$INSTALL_DIR/tools/node-v22/bin/node"
+update_install >/dev/null
+assert_eq "$(cat "$INSTALL_DIR/tools/node-v22/bin/node")" node "the downloaded Node.js is carried into the fresh clone, not left in the backup"
+mkdir -p "$INSTALL_DIR/typescript/dist"
+touch "$INSTALL_DIR/typescript/dist/index.js"
+out="$(node_sandbox; "$node_tmp/$BIN_NAME")"
+assert_eq "$out" v22.14.0 "launcher finds private Node after the git backup with a bare PATH"
 INSTALL_DIR="$saved_install_dir"; REPO_URL="$saved_repo_url"
 
 echo "Fresh git install and user-space pip"
@@ -760,6 +786,137 @@ assert_file_exists "$fresh/.openrappter/.venv/bin/python.bootstrapped" "OpenRapp
 assert_file_exists "$fresh/.brainstem/venv/bin/python.bootstrapped" "Brainstem bootstraps pip with the venv Python"
 assert_eq "$(find "$fresh" -name sudo -o -name apt)" "" "missing ensurepip requires neither sudo nor apt"
 assert_eq "$(find "$fresh/bad" -name python.bootstrapped)" "" "unverified get-pip.py never runs"
+
+echo "Living install"
+living="$(mktemp -d "$TEMP_BIN/living.XXXXXX")"
+old="$living/.openrappter"
+pack="$living/.openrappter-pack"
+bin="$living/.local/bin"
+mkdir -p "$bin" "$living/.brainstem"
+if [[ "$(uname -s)" == Darwin ]]; then
+  # macOS CI may deny process enumeration. Supply the two native output formats.
+  printf '#!/bin/sh\nif test -f "$HOME/ready"; then echo "12345 node main.js"; fi\nif test -f "$HOME/args"; then echo "12346 node $HOME/.openrappter/task.js"; fi\n' > "$bin/ps"
+  printf '#!/bin/sh\nif test -f "$HOME/ready"; then echo p12345; echo "n$(cd "$HOME/.openrappter" && pwd -P)"; fi\n' > "$bin/lsof"
+  chmod +x "$bin/ps" "$bin/lsof"
+fi
+echo original > "$bin/openrappter"
+echo untouched > "$living/.brainstem/.copilot_token"
+git init -q -b main "$old"
+# Synthetic objects and refs in an empty test repository, no working-tree operations.
+tree="$(git -C "$old" mktree </dev/null)"
+fixture_object() {
+  printf 'tree %s\n%sauthor Fixture <test@example.org> 1000000000 +0000\ncommitter Fixture <test@example.org> 1000000000 +0000\n\nfixture\n' \
+    "$tree" "$1" | git -C "$old" hash-object -w -t commit --stdin
+}
+base="$(fixture_object '')"
+tip="$(fixture_object "parent $base
+")"
+git -C "$old" update-ref HEAD "$base"
+git -C "$old" update-ref refs/remotes/origin/main "$base"
+living_plan() (
+  export HOME="$living" USERPROFILE="$living" PATH="$bin:$PATH"
+  INSTALL_DIR="$old"
+  OPT_JOIN=true DRY_RUN=1
+  body_plan
+)
+assert_contains "$(living_plan)" "ours-and-clean" "a clean tracked checkout is reusable"
+if [[ "$(uname -s)" == Darwin ]]; then
+  touch "$living/args"
+  assert_contains "$(living_plan)" "DIVERGED (living): 0 local commits, 0 changes, 1 running jobs" "a process argument alone protects a clean checkout"
+  rm "$living/args"
+fi
+touch "$old/new"
+assert_contains "$(living_plan)" "1 changes" "untracked work alone protects a body"
+rm "$old/new"
+git -C "$old" update-ref HEAD "$tip"
+assert_contains "$(living_plan)" "DIVERGED (living): 1 local commits, 0 changes" "unpublished history alone protects a body"
+git -C "$old" update-ref HEAD "$base"
+git -C "$old" update-ref --create-reflog refs/stash "$tip"
+assert_contains "$(living_plan)" "DIVERGED (living): 0 local commits, 0 changes, 0 running jobs, 1 stashes" "a stash alone protects a body"
+git -C "$old" update-ref HEAD "$tip"
+echo private > "$old/new"
+cp -R "$old" "$living/before"
+(
+  export HOME="$living" USERPROFILE="$living" PATH="$bin:$PATH" OPENRAPPTER_BRAINSTEM_TOKEN_FILE="$living/.brainstem/.copilot_token"
+  INSTALL_DIR="$old"
+  DRY_RUN=0
+  if main; then exit 1; fi
+  [[ ! -e "$pack" ]]
+  # Hold the normal port, or leave an existing listener untouched.
+  (cd "$old" && exec node -e '
+    const s = require("net").createServer();
+    const ready = () => require("fs").writeFileSync(process.env.HOME + "/ready", "");
+    s.on("error", e => { if (e.code !== "EADDRINUSE") throw e; ready(); });
+    s.listen(18791, "127.0.0.1", ready);
+    setTimeout(() => process.exit(), 30000);
+  ') &
+  listener=$!
+  trap 'kill "$listener" 2>/dev/null || true; wait "$listener" 2>/dev/null || true' EXIT
+  for i in {1..100}; do [[ ! -f "$living/ready" ]] || break; sleep .05; done
+  [[ -f "$living/ready" ]]
+  git() {
+    [[ "$1" == clone && "$INSTALL_DIR" == "$pack/source" ]] || exit 42
+    mkdir -p "$INSTALL_DIR/typescript"
+    echo '{}' > "$INSTALL_DIR/typescript/package.json"
+  }
+  npm() {
+    if [[ "$*" == "run build" ]]; then
+      mkdir dist
+      cat > dist/index.js <<'EOF'
+const { OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: port, OPENRAPPTER_PACK: pack } = process.env;
+const args = process.argv.slice(2).join(' ');
+if (pack !== '1' || !home.endsWith('-pack') || +port <= 18791) process.exit(42);
+require('fs').appendFileSync(home + '/calls', `${args}\n`);
+if (args.startsWith('gateway autostart') && process.env.TEST_TS) {
+  require('tsx/cjs/api').require(process.env.TEST_TS + '/src/cli/gateway.ts', __filename)
+    .gatewayAutostart(process.argv[4], 'darwin', () => {});
+}
+EOF
+    fi
+  }
+  if [[ -d "$REPO_ROOT/typescript/node_modules/tsx" ]]; then
+    export TEST_TS="$REPO_ROOT/typescript" NODE_PATH="$REPO_ROOT/typescript/node_modules"
+  fi
+  install_brainstem() { exit 42; }
+  parse_args --join studio
+  main
+  if [[ -n "${TEST_TS:-}" ]]; then [[ -e "$living/Library/LaunchAgents/com.openrappter.pack.plist" ]]; fi
+  OPENRAPPTER_HOME="$old" OPENRAPPTER_PORT=18790 "$bin/openrappter-pack" gateway autostart off
+  [[ ! -e "$living/Library/LaunchAgents/com.openrappter.pack.plist" ]]
+) > "$living/output"
+assert_contains "$(cat "$living/output")" "1 local commits, 1 changes, 1 running jobs" "counts unpublished work and a cwd-only job"
+assert_contains "$(cat "$living/output")" "Rollback:" "join ends with rollback"
+assert_file_exists "$pack/config.json" "second body records its ports"
+assert_contains "$(cat "$pack/config.json")" "$old" "old repo registered for absorb"
+assert_contains "$(cat "$pack/calls")" "join studio" "pack launcher joins with the pinned home and free ports"
+assert_contains "$(cat "$pack/calls")" "gateway autostart off" "pack launcher ignores conflicting home and port"
+assert_eq "$(grep login "$pack/calls")" "login --remote --if-needed" "existing sign-in is never shared back"
+assert_eq "$(cat "$living/.brainstem/.copilot_token")" untouched "Brainstem token survives"
+assert_eq "$(cat "$bin/openrappter")" original "existing launcher survives"
+assert_eq "$(cat "$living"/hive-safekeeping/*/status.txt)" "?? new" "safekeeping saves status"
+assert_contains "$(cat "$living"/hive-safekeeping/*/stash.txt)" "stash@{0}" "safekeeping saves stash list"
+git -C "$old" bundle verify "$living"/hive-safekeeping/*/unpublished.bundle >/dev/null
+assert_eq "$(diff -r "$living/before" "$old")" "" "original including git index unchanged through install and autostart"
+rm "$bin/openrappter-pack"
+rm -rf "$pack"
+assert_eq "$(diff -r "$living/before" "$old")" "" "pack rollback leaves first body byte-identical"
+(
+  ln -s "$(command -v node)" "$bin/node"
+  ln -s "$(command -v npm)" "$bin/npm"
+  export HOME="$living" USERPROFILE="$living" PATH="$bin:/usr/bin:/bin:/usr/sbin:/sbin" OPENRAPPTER_HOME="$living/custom home"
+  INSTALL_DIR="$OPENRAPPTER_HOME"
+  DRY_RUN=0
+  parse_args --join
+  rm "$bin/openrappter"
+  install_via_git() {
+    mkdir -p "$INSTALL_DIR/typescript/dist"
+    echo 'console.log(process.env.OPENRAPPTER_HOME)' > "$INSTALL_DIR/typescript/dist/index.js"
+    create_launcher "$bin"
+  }
+  main >/dev/null
+  OPENRAPPTER_HOME="$old" "$bin/openrappter"
+) > "$living/alias"
+assert_eq "$(cat "$living/alias")" "$living/custom home" "missing default launcher aliases the pinned custom pack home"
 
 echo "Your Brainstem"
 export HOME="$TEMP_BIN/home" TMPDIR="$TEMP_BIN"

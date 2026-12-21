@@ -121,7 +121,8 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     const other = scanned(home, p);
     return other && ['waiting for an answer', 'approved'].includes(other.status) ? other.selected : [];
   }));
-  const candidates = available.filter(i => i.kind !== 'organ' && i.description !== 'too large' &&
+  const snapshot = available.find(i => i.kind === 'repo' && !i.repo);
+  const candidates = available.filter(i => i.kind !== 'organ' && (i.kind !== 'repo' || i.repo) && i.description !== 'too large' &&
     (!i.repo?.wip || only?.includes(key(i))) && (missing.includes(key(i)) || only) &&
     (!only?.length || only.includes(key(i)) || (!i.repo?.wip && only.includes(`${i.kind}:${i.name}`))) &&
     (only || (!deferred.has(i.sha256) && !pendingElsewhere.has(i.sha256))));
@@ -135,14 +136,21 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
       prior.selected.every(h => available.some(i => i.sha256 === h && prior.versions.includes(key(i)) === versions.includes(key(i)))) &&
       ((prior.status === 'approved' && (prior.card || auto === 'fold')) ||
        (prior.status === 'waiting for an answer' && auto === 'ask'))) {
-    if (answer) {
+    if (answer && !prior.selected.length) prior.status = answer.choice === 1 ? 'used in place' : 'not now';
+    else if (answer) {
       prior.status = answer.choice === 1 ? 'approved' : answer.choice === 2 ? 'used in place' : 'not now';
     } else if (prior.status === 'waiting for an answer' && prior.card && !await get(prior.card, home)) prior.status = 'not now';
     return record(home, peer, { ...prior, missing, versions, details });
   }
   if (prior?.card) await withdraw(prior.card, home);
   if (auto === 'off') s.status = 'off';
-  else if (!selected.length) s.status = same && prior.status === 'not now' ? 'not now' :
+  else if (!selected.length && snapshot && auto === 'ask' && !same) {
+    const card = await create(`${peer.name}'s ${snapshot.description}`, ['Just use it there', 'Not now'], {
+      source: 'absorb', ctx: 'The pack lacks this copy. Only metadata is shared.',
+    }, home);
+    s.card = card.id;
+    s.status = 'waiting for an answer';
+  } else if (!selected.length) s.status = same && prior.status === 'not now' ? 'not now' :
     missing.length || versions.length ? 'used in place' : 'absorbed';
   else if (auto === 'fold') s.status = 'approved';
   else {
@@ -153,6 +161,7 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     const lines = candidates.slice(0, 12).map(i =>
       `${summaries.get(i.sha256) ?? key(i)} ${route(i, peer)}${versions.includes(key(i)) ? ' (2 versions, both available)' : ''}`);
     if (selected.length > lines.length) lines.push(`+ ${selected.length - lines.length} more`);
+    if (snapshot) lines.push(`Metadata only: ${snapshot.description}`);
     const card = await create(title, ['Absorb them', 'Just use them there', 'Not now'], {
       source: 'absorb', ctx: [candidates.every(i => i.repo) ? 'Keep beside local branches?' : 'Run peer code here?', ...lines].join('\n'),
     }, home);

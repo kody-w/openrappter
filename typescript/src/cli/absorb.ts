@@ -26,6 +26,10 @@ async function check(name?: string, only?: string[]) {
       for (const i of s.remote.items) {
         const id = key(i);
         if (s.missing.includes(id) || s.versions.includes(id)) {
+          if (i.kind === 'repo' && !i.repo) {
+            line(`${peer.name}'s ${i.description} the pack lacks (metadata only)`);
+            continue;
+          }
           line(`${id} ${route(i, peer)}${i.description === 'too large' ? ' (too large)' : ''}`);
         }
       }

@@ -4,6 +4,36 @@ LAN is off by default. It works with the TypeScript gateway and CLI, not the
 Python runtime. Use a private network you trust. Nearby machines can see an
 advertisement, and a name alone doesn't prove who owns a machine.
 
+## Joining
+
+Use the [one-line installer](../README.md#add-a-machine-to-your-pack) or, with LAN
+already on, run `openrappter join` on the new machine. Keep the member's gateway
+running and reachable. Discovery selects a single other advertisement. To skip
+Bonjour, use `openrappter join studio.local`, `openrappter join 192.168.1.20`
+or `openrappter join 192.168.1.20:18791`. Rerunning against a paired member
+checks the saved pin and token instead of asking again.
+
+1. Read the joiner's **Joining** card or terminal. It shows both certificate
+   fingerprints (first eight ID characters, in two groups of four).
+2. On the intended member's **wants to join the pack** card, compare **both**
+   fingerprints exactly, including case. Only then choose **Allow**. Choose
+   **Not now** for anything unexpected. No answer in ten minutes means expired.
+
+Both machines need independent [card delivery](needs.md) for phone-only setup.
+A new install cannot route its sign-in or fingerprint through an untrusted peer.
+An unpaired LAN caller can read public identity and request a card, not answer it.
+The member checks the caller's TLS certificate against the offer and accepts
+one pending request, up to five per hour and three per source per hour per listener.
+The joiner pins the endpoint it first contacted for the request. A rogue endpoint
+can claim to be a member, so use a trusted address and don't rely on a name alone.
+On approval each stores the other's pin and separate directional tokens, just as
+with code pairing. Automatic joiners take the next number above both machines'
+known peers; manual names stay fixed. Tasks still require their own approval.
+
+The installer uses `lan on --remote`. On Windows it queues a missing Private
+firewall rule as a visit instead of requesting elevation. [Outbound pull](#firewalled-peers)
+works without this change. At least the member must accept the initial connection.
+
 ## Pair once
 
 1. On both machines, run `openrappter lan on`. A running gateway picks it up

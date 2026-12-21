@@ -26,15 +26,16 @@ it('never lets a peer take a name another paired peer uses (cards show names)', 
 it('on a clash of automatic call signs only the larger id renumbers, after recording the peer name', () => {
   const big = home('z');
   updatePeer(big, 'a'.repeat(43), peer('a', 'DESKTOP-OLD'));
-  setCallsign(big);                                     // RAPPTER-1, auto
-  expect(learnName(big, peers(big)[0], 'RAPPTER-1')).toBe('RAPPTER-1');
-  expect(config(big).callsign).toBe('RAPPTER-2');       // gave way, skipping the peer's new number
+  setCallsign(big);                                     // RAPPTER-2, auto: the one paired machine holds a number
+  expect(config(big).callsign).toBe('RAPPTER-2');
+  expect(learnName(big, peers(big)[0], 'RAPPTER-2')).toBe('RAPPTER-2');
+  expect(config(big).callsign).toBe('RAPPTER-3');       // gave way, skipping the peer's new number
 
   const small = home('a');
   updatePeer(small, 'z'.repeat(43), peer('z', 'OTHER'));
   setCallsign(small);
-  expect(learnName(small, peers(small)[0], 'RAPPTER-1')).toBe('OTHER');   // we keep ours; the peer will renumber
-  expect(config(small).callsign).toBe('RAPPTER-1');
+  expect(learnName(small, peers(small)[0], 'RAPPTER-2')).toBe('OTHER');   // we keep ours; the peer will renumber
+  expect(config(small).callsign).toBe('RAPPTER-2');
 });
 
 it('a hand-set call sign never changes on a clash', () => {

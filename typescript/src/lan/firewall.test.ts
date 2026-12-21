@@ -1,8 +1,10 @@
 import { confirm } from '@clack/prompts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { offerFirewall } from './firewall.js';
+import { addVisit } from '../visits/index.js';
 
 vi.mock('@clack/prompts', () => ({ confirm: vi.fn() }));
+vi.mock('../visits/index.js', () => ({ addVisit: vi.fn(() => ({ id: 'visit' })) }));
 const exec = vi.fn((_file: string, _args: string[]) => '');
 const log = vi.fn();
 
@@ -24,6 +26,13 @@ it('only checks the rule and prints the offer when declined', async () => {
   expect(exec).toHaveBeenCalledTimes(1);
   expect(exec.mock.calls[0][1].at(-1)).toContain('Get-NetFirewallRule');
   expect(log).toHaveBeenCalledWith(expect.stringContaining('New-NetFirewallRule'));
+});
+
+it('queues a missing rule in remote mode without a prompt or elevation', async () => {
+  await offerFirewall(18791, false, exec, true);
+  expect(exec).toHaveBeenCalledTimes(1);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(addVisit).toHaveBeenCalledWith(expect.stringContaining('lan on --firewall'), expect.any(Object));
 });
 
 it.each([true, false])('elevates the printed command once with explicit approval (flag: %s)', async flag => {

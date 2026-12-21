@@ -634,6 +634,8 @@ BRAINSTEM_READY=false
 INSTALL_METHOD="${OPENRAPPTER_INSTALL_METHOD:-}"
 OPT_NO_PROMPT="${OPENRAPPTER_NO_PROMPT:-false}"
 OPT_SET_NPM_PREFIX=false
+OPT_JOIN=false
+JOIN_HOST=""
 
 print_usage() {
     cat <<EOF
@@ -644,6 +646,7 @@ Usage:
   curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash -s -- [options]
 
 Options:
+  --join [host[:port]]               Install and join a pack using phone cards
   --method npm|git                   Install method (default: npm)
   --dir <path>                       Install directory for git method (default: ~/.openrappter)
   --dry-run                          Print what would happen (no changes)
@@ -681,6 +684,12 @@ EOF
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --join)
+                OPT_JOIN=true
+                OPT_NO_PROMPT=true
+                shift
+                if [[ $# -gt 0 && "$1" != -* ]]; then JOIN_HOST="$1"; shift; fi
+                ;;
             --method)
                 INSTALL_METHOD="$2"
                 shift 2
@@ -1601,6 +1610,15 @@ EOF
         [[ "$limit" =~ ^[0-9]+$ ]] || limit=600
         deadline=$((SECONDS + 10#$limit))
         ui_info "Starting your Brainstem. For the GitHub device code, see $log"
+        if [[ "$OPT_JOIN" == true ]]; then
+            log="$(mktemp "$INSTALL_DIR/logs/brainstem-join.XXXXXX")"
+            cat >> "$tmp/guard" <<'EOF'
+export NONINTERACTIVE=1
+sudo() { command sudo -n "$@"; }
+open() { :; }
+xdg-open() { :; }
+EOF
+        fi
         (umask 077; run_brainstem_installer "$tmp" </dev/null >>"$log" 2>&1) &
         pid=$!
         local shown_code=""
@@ -1609,6 +1627,9 @@ EOF
             if [[ -z "$shown_code" && -f "$log" ]]; then
                 shown_code="$(brainstem_code_from_log "$log")"
                 if [[ -n "$shown_code" ]]; then
+                    if [[ "$OPT_JOIN" == true ]]; then
+                        "$OPENRAPPTER_BIN" login --remote --brainstem-code "$shown_code" >&2
+                    fi
                     ui_info "Sign in to GitHub once: open https://github.com/login/device and enter the code  $shown_code"
                     ui_info "Your Brainstem keeps that sign-in alive; OpenRappter uses it."
                 fi
@@ -1631,7 +1652,7 @@ EOF
 
 # ── PATH Management ────────────────────────────────────────
 get_bin_dir() {
-    if [[ -d "/usr/local/bin" ]] && [[ -w "/usr/local/bin" ]]; then
+    if [[ "$OPT_JOIN" != true && -d "/usr/local/bin" && -w "/usr/local/bin" ]]; then
         echo "/usr/local/bin"
     else
         local user_bin="$HOME/.local/bin"
@@ -1756,6 +1777,9 @@ LAUNCHER
 
 # TypeScript runtime (primary)
 TS_DIR="$OPENRAPPTER_HOME/typescript"
+if [[ ! -f "$TS_DIR/dist/index.js" && -f "$OPENRAPPTER_HOME/source/typescript/dist/index.js" ]]; then
+    TS_DIR="$OPENRAPPTER_HOME/source/typescript"
+fi
 if [[ -f "$TS_DIR/dist/index.js" ]]; then
     # Load env vars (GITHUB_TOKEN etc.)
     if [[ -f "$OPENRAPPTER_HOME/.env" ]]; then
@@ -2225,7 +2249,8 @@ install_via_git() {
 
     # Python runtime (optional)
     local python_cmd
-    python_cmd="$(get_python_cmd)"
+    python_cmd=""
+    if [[ "$OPT_JOIN" != true ]]; then python_cmd="$(get_python_cmd)"; fi
 
     if [[ -n "$python_cmd" ]] && check_python_meets_min; then
         HAS_PYTHON=true
@@ -2306,11 +2331,68 @@ install_via_git() {
     warn_shell_path_missing_dir "$bin_dir" "bin dir"
 }
 
+join_step() {
+    if [[ "$DRY_RUN" == 1 ]]; then
+        echo "openrappter $*"
+    elif ! "$OPENRAPPTER_BIN" "$@" </dev/null; then
+        echo "Failed: openrappter $*. Fix the error above and rerun --join." >&2
+        exit 1
+    fi
+}
+
+install_and_join() {
+    local OPENRAPPTER_BIN="" root="$INSTALL_DIR" HAS_PYTHON=false
+    echo "Install OpenRappter (git)"
+    if [[ "$DRY_RUN" != 1 ]]; then
+        detect_os_or_die >/dev/null
+        export GIT_TERMINAL_PROMPT=0 OPENRAPPTER_HOME="$root"
+        export PATH="$root/tools/node-v$NODE_TARBALL_VERSION/bin:$PATH"
+        if ! check_node >/dev/null && ! install_node_tarball >/dev/null; then
+            echo "Install Node.js 20 or newer, then rerun --join." >&2
+            exit 1
+        fi
+        if [[ ! -d "$root/.git" ]]; then INSTALL_DIR="$root/source"; fi
+        OPENRAPPTER_BIN="$(get_bin_dir)/$BIN_NAME"
+        if [[ ! -x "$OPENRAPPTER_BIN" ]] || ! "$OPENRAPPTER_BIN" --help </dev/null 2>/dev/null | grep -F 'join [host]' >/dev/null; then
+            if ! command -v git >/dev/null; then
+                if [[ "$OS" == linux ]] && (is_root || sudo -n true 2>/dev/null); then
+                    install_git </dev/null >/dev/null
+                else
+                    echo "Install Git, then rerun --join." >&2
+                    exit 1
+                fi
+            fi
+            (
+                trap 'if [[ $? != 0 ]]; then echo "Check Git, Node.js and build prerequisites, then rerun --join." >&2; fi' EXIT
+                install_via_git </dev/null >/dev/null
+            )
+        fi
+        INSTALL_DIR="$root"
+    fi
+    echo "Install Brainstem"
+    if [[ "$DRY_RUN" != 1 ]]; then
+        install_brainstem >/dev/null
+        if [[ "$BRAINSTEM_READY" != true ]]; then
+            echo "Brainstem not ready. Check Python 3.11+, port 7071 and $root/logs, then rerun --join." >&2
+            exit 1
+        fi
+    fi
+    join_step login --remote --if-needed
+    join_step lan on --remote
+    join_step gateway autostart on
+    join_step gateway start
+    join_step join ${JOIN_HOST:+"$JOIN_HOST"}
+}
+
 # ── Main ────────────────────────────────────────────────────
 main() {
     if [[ "$HELP" == "1" ]]; then
         print_usage
         return 0
+    fi
+    if [[ "$OPT_JOIN" == true ]]; then
+        install_and_join
+        return
     fi
 
     bootstrap_gum_temp || true

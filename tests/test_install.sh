@@ -384,6 +384,16 @@ HELP=0
 parse_args --dry-run
 assert_eq "$DRY_RUN" "1" "parse_args sets DRY_RUN"
 
+join_plan="Install OpenRappter (git)
+Install Brainstem
+openrappter login --remote --if-needed
+openrappter lan on --remote
+openrappter gateway autostart on
+openrappter gateway start
+openrappter join"
+assert_eq "$(parse_args --join --dry-run; main)" "$join_plan" "join by discovery runs remote steps in order"
+assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "$join_plan 192.168.1.20:19000" "join passes the explicit host and port"
+
 DRY_RUN=0
 parse_args --verbose
 assert_eq "$VERBOSE" "1" "parse_args sets VERBOSE"

@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import { createConnection, isIPv4 } from 'node:net';
 import { saveConfig } from '../env.js';
-import { hello, pair, task, unreachable } from '../lan/client.js';
+import { hello, joinPack, pair, task, unreachable } from '../lan/client.js';
 import { address, bonjour, type Discovery } from '../lan/discovery.js';
 import { config, defaultPort, homeDir, localPeer, peers, setCallsign, updatePeer } from '../lan/peers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
@@ -67,7 +67,7 @@ export async function listPeers(discovery: Discovery) {
   if (!known.length && !found.length) console.log('No peers found.');
 }
 
-async function join(name?: string, code?: string, notify = false) {
+async function pairCode(name?: string, code?: string, notify = false) {
   const lan = enabled();
   if (!name) {
     let key: string;
@@ -94,7 +94,22 @@ async function join(name?: string, code?: string, notify = false) {
   console.log(`Paired with ${await pair(local, target, code)}`);
 }
 
-async function gatewayRunning() {
+async function join(host?: string) {
+  const local = await localPeer(homeDir(), enabled());
+  if (host) {
+    const match = /^([\w.-]+)(?::(\d{1,5}))?$/.exec(host);
+    if (!match || Number(match[2]) > 65535 || Number(match[2]) === 0) throw new Error('Use join host[:port]');
+    console.log(await joinPack(local, { host: match[1], port: Number(match[2] ?? defaultPort) }));
+    return;
+  }
+  const found = (await bonjour.find(1500)).filter(p => p.id !== local.id);
+  const [known] = peers(local.home);
+  if (known) return console.log(await joinPack(local, address(known, found)));
+  if (found.length !== 1) throw new Error(`${found.length ? 'Several members' : 'No member'} found. Use openrappter join host[:port].`);
+  console.log(await joinPack(local, found[0]));
+}
+
+export async function gatewayRunning() {
   const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
   try {
     const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
@@ -113,11 +128,17 @@ export function registerLanCommand(program: Command) {
   sign.action(showCallsign);
   sign.command('set <name>').action((name: string) => { setCallsign(homeDir(), name); showCallsign(); });
   sign.command('auto').action(() => { setCallsign(homeDir()); showCallsign(); });
+  program.command('join [host]').description('Join a LAN pack with an approval card').action(async (host?: string) => {
+    await join(host);
+    // Queue the Windows visit under the final call sign, not the pre-join hostname.
+    if (process.platform === 'win32') await offerFirewall(enabled().port, false, undefined, true);
+  });
   program.command('lan <mode> [action] [id]').description('Turn LAN on or off, show status, request a pair-code, or manage the outbox')
     .option('--notify', 'Send the pairing code to the owner through a needs card')
     .option('--firewall', 'Allow node through Windows Firewall on Private networks when turning LAN on')
-    .action(async (mode: string, action: string | undefined, id: string | undefined, options: { firewall?: boolean; notify?: boolean }) => {
-      if (mode === 'pair-code') return join(undefined, undefined, options.notify);
+    .option('--remote', 'Defer inbound firewall setup until join instead of prompting')
+    .action(async (mode: string, action: string | undefined, id: string | undefined, options: { firewall?: boolean; notify?: boolean; remote?: boolean }) => {
+      if (mode === 'pair-code') return pairCode(undefined, undefined, options.notify);
       if (options.notify) throw new Error('Use lan pair-code --notify');
       if (mode === 'outbox') {
         const home = homeDir();
@@ -139,13 +160,13 @@ export function registerLanCommand(program: Command) {
       }
       if (action || (mode !== 'on' && mode !== 'off')) throw new Error('Use lan on|off|status|pair-code|outbox');
       const saved = typeof data.lan === 'object' ? data.lan : {};
-      await saveConfig({ ...data, lan: { ...saved, enabled: mode === 'on' } }, path);
+      if (lan.enabled !== (mode === 'on')) await saveConfig({ ...data, lan: { ...saved, enabled: mode === 'on' } }, path);
       console.log(await gatewayRunning() ? `LAN is ${mode}` : `LAN configured ${mode}. Applies at next gateway start.`);
-      if (mode === 'on') await offerFirewall(lan.port, options.firewall);
+      if (mode === 'on' && !options.remote) await offerFirewall(lan.port, options.firewall);
     });
   program.command('peers').description('List nearby and paired machines').action(() => listPeers(bonjour));
   program.command('pair [name-or-host] [code]').description('Show or enter a LAN pairing code')
-    .action((name?: string, code?: string) => join(name, code));
+    .action((name?: string, code?: string) => pairCode(name, code));
   program.command('unpair <name>').description('Forget a LAN peer').action((name: string) => {
     const peer = paired(name);
     updatePeer(homeDir(), peer.id);

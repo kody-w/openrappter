@@ -40,17 +40,25 @@ export function config(home = homeDir()) {
   return { path, data, callsign, lan: { ...lan, name: callsign ?? lan.name } };
 }
 
-export function setCallsign(home: string, requested?: string) {
+export const fingerprint = (id: string) => `${id.slice(0, 4)}-${id.slice(4, 8)}`;
+
+export function nextCallsign(known: { name: string }[], minimum = 'RAPPTER-1') {
+  let highest = BigInt(minimum.slice('RAPPTER-'.length)) - 1n;
+  // Every paired machine holds a number, even one still known by its hostname (it may already be RAPPTER-1).
+  if (BigInt(known.length) > highest) highest = BigInt(known.length);
+  for (const peer of known) {
+    const match = /^RAPPTER-(\d+)$/i.exec(peer.name);
+    if (match && BigInt(match[1]) > highest) highest = BigInt(match[1]);
+  }
+  return name.parse(`RAPPTER-${highest + 1n}`);
+}
+
+export function setCallsign(home: string, requested?: string, minimum?: string) {
   const { path, data } = readConfig(home);
   const known = peers(home);
   let callsign: string;
   if (requested === undefined) {
-    let highest = 0n;
-    for (const peer of known) {
-      const match = /^RAPPTER-(\d+)$/i.exec(peer.name);
-      if (match && BigInt(match[1]) > highest) highest = BigInt(match[1]);
-    }
-    callsign = name.parse(`RAPPTER-${highest + 1n}`);
+    callsign = nextCallsign(known, minimum);
   } else {
     callsign = name.parse(requested);
     if (known.some(p => p.name.toLowerCase() === callsign.toLowerCase())) {

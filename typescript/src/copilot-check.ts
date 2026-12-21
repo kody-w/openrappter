@@ -18,7 +18,7 @@ interface CachedGitHubToken {
 }
 
 /** Load a cached GitHub token from the credentials file */
-function loadCachedGitHubToken(): string | null {
+export function loadCachedGitHubToken(): string | null {
   try {
     const data = fs.readFileSync(GITHUB_TOKEN_FILE, 'utf-8');
     const cached = JSON.parse(data) as CachedGitHubToken;

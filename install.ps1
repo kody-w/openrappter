@@ -47,6 +47,8 @@ param(
     [switch]$NoPrompt,
     [switch]$NoCopilot,
     [switch]$NoOnboard,
+    [switch]$Join,
+    [string]$JoinHost = "",
     [switch]$DryRun,
     [switch]$VerboseOutput,
 
@@ -95,6 +97,7 @@ if ($env:OPENRAPPTER_INSTALL_METHOD -and -not $PSBoundParameters.ContainsKey("Me
 if ($env:OPENRAPPTER_VERSION)        { $Version = $env:OPENRAPPTER_VERSION }
 if ($env:OPENRAPPTER_HOME)           { $InstallDir = $env:OPENRAPPTER_HOME }
 if ($env:OPENRAPPTER_NO_PROMPT -eq "true") { $NoPrompt = $true }
+if ($Join) { $Method = "git"; $NoPrompt = $true }
 if (-not $InstallDir) { $InstallDir = $HOME_DIR }
 # Git cannot clone over an existing npm user's settings.
 if ($Method -eq "git" -and $InstallDir -eq $HOME_DIR -and (Test-Path $HOME_DIR) -and
@@ -188,6 +191,29 @@ function Get-NodeVersion {
 function Install-NodeJs {
     Write-Info "Node.js >= $MIN_NODE required but not found."
 
+    if ($Join) {
+        # The machine-wide MSI can stop on UAC. Use the official per-user zip instead.
+        $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+        $version = 'v22.14.0'
+        $name = "node-$version-win-$arch"
+        $tools = Join-Path $env:LOCALAPPDATA 'OpenRappter\tools'
+        New-Item -ItemType Directory -Force -Path $tools | Out-Null
+        $zip = Join-Path $tools "$name.zip"
+        $url = "https://nodejs.org/dist/$version"
+        Invoke-WebRequest -UseBasicParsing -Uri "$url/$name.zip" -OutFile $zip
+        $sums = Invoke-RestMethod -Uri "$url/SHASUMS256.txt"
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+        if ($sums -notmatch "(?m)^$hash  $([regex]::Escape($name))\.zip\r?$") { throw "Node.js checksum mismatch" }
+        Expand-Archive $zip -DestinationPath $tools -Force
+        Remove-Item $zip
+        $bin = Join-Path $tools $name
+        $env:Path = "$bin;$env:Path"
+        $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+        if ($userPath -notlike "*$bin*") { [Environment]::SetEnvironmentVariable("Path", "$bin;$userPath", "User") }
+        if ((Get-NodeVersion) -lt $MIN_NODE) { throw "Install Node.js 20 or newer" }
+        return
+    }
+
     # Try winget first (built into Windows 11 and recent Windows 10)
     $hasWinget = $null -ne (Get-Command winget -ErrorAction SilentlyContinue)
     if ($hasWinget) {
@@ -234,6 +260,12 @@ function Test-GitAvailable {
 }
 
 function Install-Git {
+    if ($Join) {
+        & winget install --id Git.Git --scope user --accept-source-agreements --accept-package-agreements --silent
+        $env:Path += ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+        if (-not (Test-GitAvailable)) { throw "Install Git for the current user" }
+        return
+    }
     $hasWinget = $null -ne (Get-Command winget -ErrorAction SilentlyContinue)
     if ($hasWinget) {
         Write-Info "Installing Git via winget..."
@@ -707,7 +739,81 @@ $UPGRADE_MESSAGES = @(
 # MAIN
 # ═══════════════════════════════════════════════════════════════════════════════
 
+function Install-JoinBrainstem {
+    $kernel = Join-Path $env:USERPROFILE ".brainstem\src\rapp_brainstem\brainstem.py"
+    if (Test-Path $kernel) { return }
+    if (Get-NetTCPConnection -LocalPort 7071 -State Listen -ErrorAction SilentlyContinue) {
+        throw "Port 7071 is busy. Check its listener before retrying."
+    }
+    # Same installer and pin as keeper/src/brainstem.rs. Never stop another listener or open a local browser.
+    $commit = "542ad72fc6a0af9f83b9f7115f91ba4af804a71f"
+    $logs = Join-Path $HOME_DIR "logs"
+    New-Item -ItemType Directory -Force -Path $logs | Out-Null
+    $base = Join-Path $logs ("brainstem-" + [guid]::NewGuid())
+    Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/kody-w/rapp-installer/$commit/install.ps1" -OutFile "$base.ps1" -TimeoutSec 120
+    if ((Get-FileHash "$base.ps1" -Algorithm SHA256).Hash -ne "747a5a8b2e6a41292a4b8b1a719fea588bdd21c523e3a3edb474dd651a8a2fda") {
+        throw "Brainstem installer checksum mismatch. Not running it."
+    }
+    @'
+function Stop-Process { throw "Port 7071 became busy." }
+function Start-Process { }
+function Start-Job { }
+& ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 -LiteralPath $args[0]))) --version brainstem-v0.6.16
+'@ | Set-Content -Encoding UTF8 "$base-run.ps1"
+    $child = Start-Process powershell -WindowStyle Hidden -PassThru `
+        -ArgumentList "-NoProfile -NonInteractive -File `"$base-run.ps1`" `"$base.ps1`"" `
+        -RedirectStandardOutput "$base.log" -RedirectStandardError "$base.err"
+    $deadline = (Get-Date).AddMinutes(10)
+    $shown = $false
+    while ((Get-Date) -lt $deadline) {
+        if (-not $shown -and (Get-Content -Raw "$base.log") -match 'Your code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})') {
+            Invoke-JoinStep login --remote --brainstem-code $Matches[1]
+            $shown = $true
+        }
+        if ($child.HasExited) { break }
+        if (Test-Path $kernel) {
+            try {
+                Invoke-RestMethod -Uri http://127.0.0.1:7071/health -TimeoutSec 1 | Out-Null
+                return
+            } catch [Net.WebException] { }
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "Brainstem not ready. Check Python 3.11+, $base.log and $base.err."
+}
+
+function Invoke-JoinStep {
+    if ($DryRun) { Write-Output "openrappter $args"; return }
+    & node $entry @args
+    if ($LASTEXITCODE -ne 0) { throw "Failed: openrappter $args" }
+}
+
+function Install-AndJoin {
+    Write-Output "Install OpenRappter (git)"
+    $entry = Join-Path $InstallDir "typescript\dist\index.js"
+    if (-not $DryRun) {
+        if ((Get-NodeVersion) -lt $MIN_NODE) { Install-NodeJs *> $null }
+        $launcher = Join-Path $HOME_DIR "bin\openrappter.cmd"
+        if (-not ((Test-Path $launcher) -and (Test-Path $entry) -and
+            (& node $entry --help | Select-String -Quiet -SimpleMatch 'join [host]'))) {
+            if ((Get-ExistingInstall) -eq 'npm') {
+                Invoke-Npm uninstall -g openrappter | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "Could not remove the old npm launcher" }
+            }
+            Install-ViaGit *> $null
+        }
+    }
+    Write-Output "Install Brainstem"
+    if (-not $DryRun) { Install-JoinBrainstem }
+    Invoke-JoinStep login --remote --if-needed
+    Invoke-JoinStep lan on --remote
+    Invoke-JoinStep gateway autostart on
+    Invoke-JoinStep gateway start
+    if ($JoinHost) { Invoke-JoinStep join $JoinHost } else { Invoke-JoinStep join }
+}
+
 function Main {
+    if ($Join) { Install-AndJoin; return }
     Show-Banner
 
     if ($DryRun) {
@@ -867,6 +973,7 @@ function Main {
 try {
     Main
 } catch {
+    if ($Join) { Write-Err "Installation failed: $_ Fix the error and rerun -Join."; exit 1 }
     Write-Host ""
     Write-Err "Installation failed: $_"
     Write-Host ""

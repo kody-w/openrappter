@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import path from 'path';
 import { homeDir } from '../lan/peers.js';
 import { hotAgents, log } from '../lan/fold.js';
+import { activeVersion } from '../lan/holdings.js';
 import { pathToFileURL } from 'url';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentInfo } from './types.js';
@@ -99,7 +100,13 @@ export class AgentRegistry {
 
       for (const file of agentFiles) {
         try {
-          const filePath = path.join(userAgentsDir, file.name);
+          const active = activeVersion(homeDir(), 'agent', file.name);
+          const filePath = path.join(userAgentsDir, active);
+          if (active !== file.name) {
+            const instance = await loadUserAgent(filePath);
+            if (!this.agents.has(instance.name)) this.agents.set(instance.name, instance);
+            continue;
+          }
           if (installed.has(`agents/${file.name}`)) {
             if (!hotAgents.has(filePath)) hotAgents.set(filePath, await loadUserAgent(filePath));
             continue;

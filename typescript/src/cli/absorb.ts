@@ -4,7 +4,8 @@ import { exchange, fold, locations, policy, undo } from '../lan/absorb.js';
 import { unreachable } from '../lan/client.js';
 import { address, bonjour } from '../lan/discovery.js';
 import { log } from '../lan/fold.js';
-import { key } from '../lan/holdings.js';
+import { holdings, key, route, useVersion } from '../lan/holdings.js';
+import { addRepo } from '../lan/repos.js';
 import { config, homeDir, localPeer, peers, save } from '../lan/peers.js';
 import { paired } from './lan.js';
 import { line } from './visit.js';
@@ -24,12 +25,13 @@ async function check(name?: string, only?: string[]) {
       line(`${peer.name}: ${s.status}`);
       for (const i of s.remote.items) {
         const id = key(i);
-        if (s.missing.includes(id) || s.differs.includes(id)) {
-          line(`${id} ${s.differs.includes(id) ? 'differs' : 'missing'}${i.description === 'too large' ? ' (too large)' : ''}`);
+        if (s.missing.includes(id) || s.versions.includes(id)) {
+          line(`${id} ${route(i, peer)}${i.description === 'too large' ? ' (too large)' : ''}`);
         }
       }
+      s.details.forEach(line);
       if (only && s.status === 'approved') {
-        for (const j of await fold(local, peer)) line(`${j.id}: ${j.files.map(f => f.path).join(', ')}`);
+        for (const j of await fold(local, peer)) line(`${j.id}: ${[...j.files.map(f => f.path), ...j.refs.map(r => r.ref)].join(', ')}`);
       }
     } catch (error) {
       if (!unreachable(error)) throw error;
@@ -40,6 +42,14 @@ async function check(name?: string, only?: string[]) {
 
 export function registerAbsorbCommand(program: Command) {
   const cmd = program.command('absorb').description('Discover and take in paired holdings');
+  cmd.command('repos').command('add <path>').action((path: string) => {
+    mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
+    line(`Repository ${addRepo(homeDir(), path)}`);
+  });
+  cmd.command('use <version>').action((version: string) => {
+    useVersion(homeDir(), version);
+    line(`Active: ${version}`);
+  });
   cmd.command('scan [peer]').action((name?: string) => check(name));
   cmd.command('fold [peer]').option('--only <kind:name...>').action((name: string | undefined, opts: { only?: string[] }) =>
     check(name, opts.only ?? []));
@@ -47,6 +57,9 @@ export function registerAbsorbCommand(program: Command) {
     const rows = locations(homeDir(), name);
     if (!rows.length) return line('No known holder.');
     rows.forEach(line);
+    for (const i of holdings(homeDir()).items.filter(i => i.name === name && !i.repo)) {
+      line(`${name}@${i.sha256.slice(0, 12)} (${i.copies} copies)`);
+    }
     line('Remote task: openrappter --task "..." --on <peer>');
   });
   cmd.command('auto <mode>').action((value: string) => {
@@ -62,6 +75,8 @@ export function registerAbsorbCommand(program: Command) {
     for (const j of log(homeDir())) {
       line(`${j.id} from ${j.from} ${new Date(j.created).toISOString()}${j.restored ? ' restored' : ''}`);
       for (const f of j.files) line(`${f.path} ${f.hash}`);
+      for (const r of j.refs) line(`${r.ref} ${r.tip}`);
+      for (const i of j.items) if (i.via) line(`${key(i)} ${route(i, i.via)}`);
     }
   });
 }

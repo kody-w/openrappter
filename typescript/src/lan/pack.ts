@@ -34,7 +34,7 @@ export async function packStatus(): Promise<PackStatus> {
       };
       const scan = scanned(home, peer);
       return { fingerprint: fingerprint(peer.id), ...info, holds: scan && counts(scan.remote.items),
-        newToYou: scan?.missing.length, absorb: scan?.status };
+        newToYou: scan?.missing.length, absorb: scan && [scan.status, ...scan.details.map(display)].join(' · ') };
     })),
     packVisits(local ? targets : []),
     listOpen(home),

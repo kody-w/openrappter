@@ -1222,7 +1222,7 @@ detect_existing_install() {
     fi
 
     # Check for git clone install
-    if [[ -d "$INSTALL_DIR/.git" ]]; then
+    if [[ -e "$INSTALL_DIR/.git" ]]; then
         echo "git"
         return 0
     fi
@@ -1369,7 +1369,18 @@ install_via_npm() {
     fi
 }
 
-# ── npm Conflict Resolution ────────────────────────────────
+keep_launcher() {
+    local file="$1" digest version
+    digest="$(node -e 'console.log(require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$file")" || return 1
+    version="$file@${digest:0:12}"
+    if [[ -e "$version" ]]; then
+        cmp -s "$file" "$version" || return 1
+    else
+        cp -p "$file" "$version" || return 1
+    fi
+    echo "Kept previous launcher at $version" >&2
+}
+
 resolve_npm_conflicts() {
     local bin_dir
     bin_dir="$(get_bin_dir)"
@@ -1378,11 +1389,9 @@ resolve_npm_conflicts() {
     # (npm creates its own symlink via package.json "bin")
     if [[ "$INSTALL_METHOD" == "npm" && -f "$bin_dir/$BIN_NAME" ]]; then
         # Check if it's our handwritten launcher (not an npm symlink)
-        if grep -q "openrappter launcher" "$bin_dir/$BIN_NAME" 2>/dev/null; then
-            local backup
-            backup="${bin_dir}/${BIN_NAME}.git-backup.$(date +%s)"
-            mv "$bin_dir/$BIN_NAME" "$backup"
-            ui_info "Backed up old git launcher to $backup"
+        if [[ ! -L "$bin_dir/$BIN_NAME" ]] && grep -q "openrappter launcher" "$bin_dir/$BIN_NAME" 2>/dev/null; then
+            keep_launcher "$bin_dir/$BIN_NAME" || return 1
+            rm "$bin_dir/$BIN_NAME"
         fi
     fi
 }
@@ -1795,10 +1804,11 @@ needs_path_activation() {
 # ── Launcher Script ────────────────────────────────────────
 create_launcher() {
     local bin_dir="$1"
-    local launcher="$bin_dir/$BIN_NAME"
+    local target="$bin_dir/$BIN_NAME" launcher
+    launcher="$(mktemp "$bin_dir/.launcher.XXXXXX")" || return 1
+    TMPFILES+=("$launcher")
 
     # Never write through a previous npm shim into a global installation.
-    if [[ -L "$launcher" ]]; then rm "$launcher"; fi
     cat > "$launcher" << 'LAUNCHER'
 #!/usr/bin/env bash
 # openrappter launcher — routes to the installed runtime
@@ -1855,7 +1865,12 @@ echo "Run: curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash"
 exit 1
 LAUNCHER
     } >> "$launcher"
-    chmod +x "$launcher"
+    if [[ -f "$target" && ! -L "$target" ]]; then
+        if cmp -s "$launcher" "$target" && [[ -x "$target" ]]; then rm "$launcher"; return 0; fi
+        keep_launcher "$target" || return 1
+    fi
+    chmod 755 "$launcher"
+    mv -f "$launcher" "$target"
 }
 
 # ── Resolve Binary ──────────────────────────────────────────
@@ -2206,22 +2221,6 @@ setup_copilot_sdk() {
 }
 
 # ── Install via Git (extracted from original main) ─────────
-# Carry the downloaded runtime (including older tools/node-v* installs) into the fresh clone.
-keep_tools_after_backup() {
-    local backup="$1"
-    if [[ -n "$backup" && -f "$backup/logs/brainstem-installer.log" ]]; then
-        mkdir -p "$INSTALL_DIR/logs"
-        mv "$backup/logs/brainstem-installer.log" "$INSTALL_DIR/logs/"
-    fi
-    local dir
-    for dir in node tools; do
-        if [[ -n "$backup" && -d "$backup/$dir" && ! -e "$INSTALL_DIR/$dir" ]]; then
-            mv "$backup/$dir" "$INSTALL_DIR/$dir"
-            ui_info "Kept the Node.js installed for OpenRappter ($INSTALL_DIR/$dir)"
-        fi
-    done
-}
-
 only_installer_files() {
     local path
     for path in "$INSTALL_DIR"/* "$INSTALL_DIR"/.[!.]* "$INSTALL_DIR"/..?*; do
@@ -2239,45 +2238,111 @@ only_installer_files() {
 init_in_place() {
     git init -b main "$INSTALL_DIR" &&
         git -C "$INSTALL_DIR" remote add origin "$REPO_URL" &&
-        git -C "$INSTALL_DIR" pull --depth 1 --ff-only --set-upstream origin main
+        git -C "$INSTALL_DIR" pull --ff-only --set-upstream origin main
+}
+
+update_install() {
+    node - "$INSTALL_DIR" "$REPO_URL" <<'UPDATE_INSTALL'
+// Embedded verbatim in both standalone installers. Node is already bootstrapped.
+const fs = require('node:fs');
+const { join, resolve } = require('node:path');
+const { execFileSync } = require('node:child_process');
+const dir = resolve(process.argv[2]);
+const url = process.argv[3];
+const git = (args, env = {}, input) => execFileSync('git', ['--no-optional-locks', ...args], {
+  cwd: dir, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ...env }, input,
+}).trim();
+
+function preserve(head, dirty) {
+  let wip;
+  if (dirty) {
+    const tmp = fs.mkdtempSync(join(require('node:os').tmpdir(), 'openrappter-index-'));
+    try {
+      const env = { GIT_INDEX_FILE: join(tmp, 'index'), GIT_AUTHOR_NAME: 'OpenRappter',
+        GIT_COMMITTER_NAME: 'OpenRappter', GIT_AUTHOR_EMAIL: 'local@invalid', GIT_COMMITTER_EMAIL: 'local@invalid',
+        GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' };
+      fs.copyFileSync(git(['rev-parse', '--path-format=absolute', '--git-path', 'index']), env.GIT_INDEX_FILE);
+      const staged = git(['commit-tree', git(['write-tree'], env), '-p', head, '-m', 'Index'], env);
+      git(['add', '-A', '--', '.'], env);
+      wip = git(['commit-tree', git(['write-tree'], env), '-p', head, '-p', staged, '-m', 'Unsaved work'], env);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+  const previous = git(['for-each-ref', '--format=%(objectname) %(refname)', 'refs/absorbed/local']).split('\n');
+  const kept = previous.find(line => line.startsWith(`${wip || head} `) && line.endsWith('-wip') === !!wip);
+  const ref = kept ? kept.split(' ')[1].replace(/-wip$/, '') : `refs/absorbed/local/${Date.now()}`;
+  if (!kept) git(['update-ref', '--stdin'], {}, `create ${ref} ${head}\n` + (wip ? `create ${ref}-wip ${wip}\n` : ''));
+  console.log(`kept your local changes as ${ref}${wip ? ` and ${ref}-wip` : ''}`);
+}
+
+if (!fs.existsSync(join(dir, '.git'))) {
+  if (!url || fs.lstatSync(dir).isSymbolicLink()) throw new Error('Expected an installation directory');
+  const fresh = fs.mkdtempSync(`${dir}.install-`);
+  execFileSync('git', ['clone', '--quiet', '--', url, fresh]);
+  const meta = join(fresh, '.git');
+  const edits = git([`--git-dir=${meta}`, `--work-tree=${dir}`, 'diff', '--name-only', 'HEAD', '--']);
+  if (!edits) {
+    fs.renameSync(meta, join(dir, '.git'));
+    fs.rmSync(fresh, { recursive: true, force: true });
+    console.log(`Adopted ${dir} in place`);
+  } else {
+    const beside = `${dir}.kept-${Date.now()}`;
+    fs.renameSync(dir, beside);
+    console.log(`Kept your folder beside the install at ${beside}`);
+    fs.renameSync(fresh, dir);
+    for (const name of ['node', 'tools', 'logs/brainstem-installer.log']) {
+      const src = join(beside, name);
+      if (fs.existsSync(src) && !fs.existsSync(join(dir, name))) fs.cpSync(src, join(dir, name), { recursive: true });
+    }
+  }
+} else {
+  const head = git(['rev-parse', 'HEAD']);
+  const dirty = git(['status', '--porcelain', '--untracked-files=all']);
+  const branch = git(['branch', '--show-current']);
+  const upstream = branch && git(['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`]);
+  if (dirty || !upstream || git(['rev-list', '-1', head, '--not', upstream])) preserve(head, dirty);
+  git(['fetch', '--no-tags', ...(git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : []),
+    ...(upstream ? [] : ['origin', 'main'])]);
+  const next = git(['rev-parse', upstream || 'FETCH_HEAD']);
+  if (head === next) console.log('Already up to date');
+  else if (!branch || git(['rev-list', '-1', head, '--not', next])) {
+    console.log(`Update fetched as ${next}; local history stays active`);
+  } else if (dirty && git(['diff', '--name-only', '-z', head, next]).split('\0')
+    .some(path => path && git(['status', '--porcelain', '--', `:(literal)${path}`]))) {
+    console.log(`Update fetched as ${next}; local history stays active with unsaved work`);
+  } else {
+    git(['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', next]);
+    console.log(`Updated to ${next}`);
+  }
+}
+UPDATE_INSTALL
 }
 
 install_via_git() {
-    local is_upgrade=false
-    if [[ -d "$INSTALL_DIR/.git" ]]; then
-        is_upgrade=true
-    fi
-
     # Git is required for this method
     if ! check_git; then
         install_git
     fi
 
     # Clone or update repo
-    if [[ "$is_upgrade" == "true" ]]; then
+    if [[ -e "$INSTALL_DIR/.git" ]]; then
         ui_info "Updating existing git installation..."
-        cd "$INSTALL_DIR"
-        # Runtime state intentionally lives beside the checkout and is
-        # untracked. Only tracked edits should prevent a safe fast-forward.
-        if [[ -z "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no 2>/dev/null || true)" ]]; then
-            run_quiet_step "Updating repository" git -C "$INSTALL_DIR" pull --ff-only
-            ui_success "Updated to latest"
-        else
-            ui_warn "Repo has tracked local changes; skipping git pull"
-        fi
+        update_install >&2 || return 1
     elif [[ -d "$INSTALL_DIR" ]] && only_installer_files; then
         run_quiet_step "Installing alongside logs and private Node.js" init_in_place
         ui_success "Installed to $INSTALL_DIR"
-    else
-        local backup=""
+    elif [[ -d "$INSTALL_DIR" && ! -e "$INSTALL_DIR/typescript" && "$INSTALL_DIR" == "${OPENRAPPTER_HOME:-$HOME/.openrappter}" ]]; then
+        ui_info "Kept user settings at $INSTALL_DIR; installing beside them in source"
+        INSTALL_DIR="$INSTALL_DIR/source"
         if [[ -d "$INSTALL_DIR" ]]; then
-            ui_warn "$INSTALL_DIR exists but is not a git repo — backing up"
-            backup="${INSTALL_DIR}.bak.$(date +%s)"
-            mv "$INSTALL_DIR" "$backup"
+            update_install >&2 || return 1
+        else
+            run_quiet_step "Cloning openrappter" git clone "$REPO_URL" "$INSTALL_DIR"
         fi
-        run_quiet_step "Cloning openrappter" git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+    elif [[ -d "$INSTALL_DIR" ]]; then
+        update_install >&2 || return 1
+    else
+        run_quiet_step "Cloning openrappter" git clone "$REPO_URL" "$INSTALL_DIR"
         ui_success "Cloned to $INSTALL_DIR"
-        keep_tools_after_backup "$backup"
     fi
 
     cd "$INSTALL_DIR"
@@ -2288,12 +2353,6 @@ install_via_git() {
     # TypeScript runtime
     ui_info "Installing TypeScript dependencies"
     cd "$INSTALL_DIR/typescript"
-
-    # Clean stale build artifacts (prevents old compiled files from lingering after upgrades)
-    if [[ -d dist ]]; then
-        rm -rf dist
-        ui_info "Cleaned stale dist/ directory"
-    fi
 
     if [[ -f package.json ]]; then
         if ! retry 3 2 run_quiet_step "Installing npm dependencies" npm install --no-fund --no-audit; then
@@ -2331,7 +2390,9 @@ install_via_git() {
         # Rebuild stale or incompatible environments without modifying the
         # externally managed system/Homebrew interpreter (PEP 668).
         if [[ -x "$venv_python" ]] && ! python_cmd_meets_min "$venv_python"; then
-            mv "$venv_dir" "${venv_dir}.bak.$(date +%s)"
+            local previous="${venv_dir}.kept-$(date +%s)"
+            mv "$venv_dir" "$previous"
+            ui_info "Kept previous Python environment at $previous"
         fi
 
         if ! run_quiet_step "Creating Python virtual environment" ensure_venv "$python_cmd" "$venv_dir"; then
@@ -2421,7 +2482,7 @@ install_and_join() {
             join_failed "Node: need Node.js 20+ and npm"
         fi
         node_result
-        if [[ ! -d "$root/.git" ]]; then INSTALL_DIR="$root/source"; fi
+        if [[ ! -e "$root/.git" && ! -f "$root/typescript/package.json" ]]; then INSTALL_DIR="$root/source"; fi
         OPENRAPPTER_BIN="$(get_bin_dir)/$BIN_NAME"
         if [[ ! -x "$OPENRAPPTER_BIN" ]] || ! "$OPENRAPPTER_BIN" login --help </dev/null 2>/dev/null | grep -F -- '--share-brainstem' >/dev/null; then
             if ! command -v git >/dev/null; then
@@ -2660,7 +2721,7 @@ main() {
     if [[ "$INSTALL_METHOD" == "git" ]]; then
         ui_kv "Install dir" "$INSTALL_DIR"
         ui_kv "Command" "$bin_dir/$BIN_NAME"
-        ui_kv "Update" "cd $INSTALL_DIR && git pull && cd typescript && npm run build"
+        ui_kv "Update" "Run this installer again with --method git"
     else
         ui_kv "Method" "npm global"
         ui_kv "Update" "npm update -g openrappter"

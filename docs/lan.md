@@ -22,7 +22,8 @@ checks the saved pin and token instead of asking again.
    fingerprints exactly, including case. Only then choose **Allow**. Choose
    **Not now** for anything unexpected. The request expires 24 hours after first contact.
    A machine that another member is already paired with is admitted by
-   [the pack](stand-in.md#the-pack-answers-by-default) without this card.
+   [the pack](stand-in.md#the-pack-answers-by-default) without your answer,
+   unless you declined or unpaired it here before.
 
 Leave `join` running. It polls the pinned member and reconnects after a gateway
 restart. If interrupted, rerun it: the same machine gets the same decision,

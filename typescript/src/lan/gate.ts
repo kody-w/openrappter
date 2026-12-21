@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { create, expire, get, readAnswer, reportLapse } from '../needs/index.js';
 import { automatic, freshToken } from './client.js';
-import { fingerprint, identity, nextCallsign, offer, peers, remember, save, type LocalPeer } from './peers.js';
+import { fingerprint, identity, nextCallsign, offer, peers, remember, save, type LocalPeer, turnAway } from './peers.js';
 import { day, load } from './rest-store.js';
 
 const cardId = z.string().regex(/^join-[\w-]{43}$/);
@@ -104,7 +104,10 @@ export async function restoreGate(local: LocalPeer) {
       if (reply) await reportLapse(card, home);
       else await expire(gate.card, 'join lapsed', home);
       gate.status = 'expired';
-    } else if (reply && reply.choice !== 1) gate.status = 'declined';
+    } else if (reply && reply.choice !== 1) {
+      gate.status = 'declined';
+      if (!reply.standIn) turnAway(home, gate.caller); // The owner said no: the pack does not say yes later.
+    }
     else {
       if (reply) approved = gate.card;
       continue;

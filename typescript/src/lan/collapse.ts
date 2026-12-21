@@ -261,7 +261,8 @@ export async function collapse(home: string, name: string, opts: { judge?: strin
       const why = scores.filter(s => s.sha256 === current || s.sha256 === winner)
         .map(s => `${s.sha256.slice(0, 4)}: ${s.notes.slice(0, 100) || `score ${s.score}`}`);
       if (!await get(card, home)) await create(title, ['Use it', 'Keep mine', 'Show why'].map(label => ({ label, action: id })), {
-        id: card, class: 'collapse', source: 'absorb', ctx: `Margin ${margin}\n${why.join('\n')}`,
+        id: card, class: 'collapse', source: 'absorb',
+        ctx: `Margin ${margin}\n${why.join('\n')}${next.item.large ? `\nLarge: ${name}` : ''}`,
       }, home);
       return [...lines, 'Waiting for your answer'];
     }

@@ -10,27 +10,46 @@ On once a machine is paired with at least one other. No command runs and no
 model is asked. The pack says yes to three cards, each the first option of a
 card OpenRappter itself issues, and each one can be [undone](#control-review-and-undo):
 
-| Card | The pack answers | When |
+| Card | The pack answers | Only when |
 |---|---|---|
-| `<member> holds N things this machine lacks` | **Absorb them** | Always: the member is paired |
-| `<name>: version … scores higher` | **Use it** | Always: the scored choice |
-| `<name> wants to join the pack` | **Allow** | Only if a member already holds a pairing with that exact certificate |
+| `<member> holds N things this machine lacks` | **Absorb them** | That member is known (below) |
+| `<name>: version … scores higher` | **Use it** | Every member is known |
+| `<name> wants to join the pack` | **Allow** | Another member is paired with that exact certificate |
 
-**Vouching.** For a join the admitting machine asks each member it can
-reach (`peer.vouch`) whether it is paired with the joiner's full
-43-character certificate ID. The owner approved that pairing once, so the
-pack does not ask again for the same machine. A name, a fingerprint prefix
-or the joiner's own word never counts. Quiet, pull-only and older members
-don't vouch; with no voucher the card goes to the owner as before.
+**Known.** A member is known when the owner answered its join card on
+this machine, or when another member is paired with it. One new peer by
+itself is never enough: the single member a fresh install just joined
+still needs the owner's answer before its code is taken in.
 
-Tasks, memory, spending, publishing, deleting, invitations, restarts,
-Tidy, notices and any card the pack does not recognise go to the owner.
-The pack never chooses a decline for the owner either.
+**Vouching.** To find out, the machine asks each member it can reach
+(`peer.vouch`) whether it is paired with the full 43-character
+certificate ID. The owner approved that pairing once, so the pack does
+not ask again for the same machine.
 
-**You hear about it once a day.** The gateway reports each earlier day's
-pack answers in one message: the notifier's `digest`, or without a notifier
-one `Got it` card through the [approval relay](needs.md). Days where the
-pack only passed cards on are not reported.
+- A name, a fingerprint prefix or the machine's own word never counts.
+- A member does not pass on a pairing a stand-in made, only one the owner made.
+- A machine the owner declined (**Not now**) or unpaired here, including
+  by `undo`, is never admitted by the pack again. Pairing it again
+  yourself lifts that.
+- Quiet, pull-only and older members don't vouch; with no voucher the
+  card goes to the owner as before.
+
+A paired member is trusted to answer `peer.vouch` honestly, as it is
+already trusted with the pack's work. Pair only machines you trust.
+
+**Left to the owner.** Large items and unsaved work, which absorb asks
+about even when set to fold by itself. Tasks, memory, spending,
+publishing, deleting, invitations, restarts, Tidy, notices, and any card
+the pack does not recognise. The pack never chooses a decline, and it
+answers only its own machine's cards: a card mirrored from another
+machine is that machine's to decide.
+
+**You hear about it once a day.** The gateway sends one message for each
+earlier day that has pack answers, listing only those: the notifier's
+`digest`, or without a notifier one `Got it` card through the
+[approval relay](needs.md). A send that fails is tried again. A machine
+with neither a notifier nor a relay cannot report; its answers stay in
+`needs stand-in log`.
 
 **Turning it off.** Any one of these, and the owner answers everything:
 
@@ -40,14 +59,14 @@ openrappter needs stand-in off        # writes needs/stand-in.off
 
 or `"needs": {"standIn": false}` in `config.json`, or
 `OPENRAPPTER_STAND_IN=off`. A relay's stand-in does not answer for a
-machine whose owner turned it off.
+machine on this build whose owner turned it off.
 
 **With a relay.** The pack's rules don't use up a relay's named stand-in:
 a card the pack passed on can still be answered by the stand-in the owner
 named on the relay machine, within the policy below.
 
-A fold can install runnable code from a paired member. Pair only machines
-you trust, and turn the stand-in off on a machine where that is too much.
+A fold can install runnable code from a paired member. Turn the stand-in
+off on a machine where that is too much.
 
 ## Naming your own stand-in
 

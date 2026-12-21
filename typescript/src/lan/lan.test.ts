@@ -26,7 +26,7 @@ import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { history as decisions } from '../needs/stand-in.js';
-import { vouchers } from './vouch.js';
+import { vouch, vouchers } from './vouch.js';
 import { registerLoginCommand } from '../cli/login.js';
 import { ApprovalSession, askFirst } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
@@ -35,7 +35,7 @@ import { watchPresence } from '../visits/presence.js';
 import { call, freshToken, helloDetails, joinPack, joinWindow, pair, peerStatus, task, unreachable } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
-import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
+import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, turnedAway, updatePeer } from './peers.js';
 import { enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
@@ -1065,6 +1065,39 @@ describe('LAN peers', () => {
       await expect(waiting).rejects.toThrow('declined');
     }, 30_000);
 
+    it('does not admit a machine the owner declined or unpaired, however many members know it', async () => {
+      await ownerAdmits(c, b);
+      await ownerAdmits(c, a);
+      turnAway(b.local.home, a.local.id);
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join')).toMatchObject([{
+        card: card.id, decision: 'deferred', reason: 'No pack member knows this machine', facts: { known: false, vouchedBy: [] } }]));
+      // The owner's own yes pairs it and lifts the refusal; unpairing or undoing puts it back.
+      await answer(card.id, 1, 'cli');
+      await waiting;
+      expect(turnedAway(b.local.home)).toEqual([]);
+      updatePeer(b.local.home, a.local.id);
+      expect(turnedAway(b.local.home)).toEqual([a.local.id]);
+    }, 30_000);
+
+    it('remembers the owner\'s Not now, and does not pass on a pairing the pack made by itself', async () => {
+      await ownerAdmits(c, b);
+      const refused = joinPack(a.local, target());
+      await answer((await joinCard()).id, 2, 'cli');
+      await expect(refused).rejects.toThrow('declined');
+      expect(turnedAway(b.local.home)).toEqual([a.local.id]);
+      // b admitted c by the owner's answer, so b vouches for c. Had the pack admitted c, b would not pass that on.
+      const [member] = peers(c.local.home);
+      const known = (home: string, id: string) => vouch(home, member.id, id);
+      expect(await known(b.local.home, c.local.id)).toEqual({ known: true });
+      const card = peers(b.local.home).find(p => p.id === c.local.id)!.joinCard!;
+      writeFileSync(join(await needsDir(), `${card}.answer.json`), JSON.stringify({ v: 1, id: card, choice: 1,
+        label: 'Allow', by: 'The pack for owner', answered: Date.now() / 1000, standIn: true }));
+      expect(await known(b.local.home, c.local.id)).toEqual({ known: false });
+      expect(await known(b.local.home, a.local.id)).toEqual({ known: false });
+    }, 30_000);
+
     it('vouches only for an exact current pairing, never for the asker', async () => {
       await ownerAdmits(c, b);
       const [member] = peers(c.local.home);
@@ -1073,7 +1106,7 @@ describe('LAN peers', () => {
       expect(await ask(c.local.id)).toEqual({ known: false });
       await expect(call(c.local, member, 'peer.vouch', { id: 'C' }, member.token_we_use)).rejects.toThrow();
       await expect(call(a.local, target(), 'peer.vouch', { id: c.local.id })).rejects.toThrow();
-      expect(await vouchers(b.local.home, c.local.id, false)).toEqual(['this machine']);
+      expect(await vouchers(b.local.home, c.local.id)).toEqual([]); // Nobody but b itself knows c.
     }, 30_000);
   });
 

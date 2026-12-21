@@ -32,7 +32,7 @@ export async function watchNeeds(onChange: (added: Card[]) => void): Promise<() 
       // Every ten minutes: tell the owner, once, what the pack answered for them on earlier days.
       if (Date.now() - reported >= 600_000) {
         reported = Date.now();
-        await (await import('../../needs/stand-in.js')).reportEarlier().catch(() => []);
+        void import('../../needs/stand-in.js').then(m => m.reportEarlier()).catch(() => []);
       }
       const cards = await listOpen();
       const ids = new Set(cards.map(card => `${card.id}:${card.created}`));

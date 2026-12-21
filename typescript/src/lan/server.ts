@@ -456,7 +456,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (method === 'peer.vouch') {
       const input = z.object({ id: z.string().regex(/^[\w-]{43}$/) }).safeParse(params);
       if (!input.success) return deny();
-      return reply(vouch(home, peer.id, input.data.id));
+      return reply(await vouch(home, peer.id, input.data.id));
     }
     if (method === 'peer.memory') {
       try { return reply(await askMemory(local, peer, memoryRequest.parse(params))); }

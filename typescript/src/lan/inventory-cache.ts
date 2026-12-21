@@ -50,6 +50,12 @@ export function serve<T>(home: string, build: Builder<T>) {
   };
 }
 
+/** A caller that could not wait scanned inline: keep the result so the next one need not. */
+export function seed(home: string, raw: unknown) {
+  const e = served.get(home);
+  if (e && !e.raw) { e.raw = raw; e.built = Date.now(); }
+}
+
 export const serving = (home: string) => served.has(home);
 export const cached = <T>(home: string) => served.get(home)?.raw as T | undefined;
 

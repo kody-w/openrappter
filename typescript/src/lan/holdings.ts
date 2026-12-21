@@ -10,7 +10,7 @@ import { bundle, cap, directory, hash, oid, olderBody, ownerLookup, ownerName, o
 import { brainAgents, declaresAgent, entryCount, holdingFiles, inspectFile, installedPath, list, oversized, python, readRegular, secret, stat, store, workspace } from './holding-files.js';
 import { log } from './fold.js';
 import { choices } from './choices.js';
-import { cached, fresh, invalidate, serve, serving, type Builder } from './inventory-cache.js';
+import { cached, fresh, invalidate, seed, serve, serving, type Builder } from './inventory-cache.js';
 import { bench, benchHash, openBenches } from './benches.js';
 import { abilities, abilityList, capabilities } from './abilities.js';
 export { hash, olderBody, stat };
@@ -203,6 +203,10 @@ function fetchCurrent(home: string, input: z.infer<typeof reference>, recipient?
       if (found?.payload && found.item.sha256 === sha256) return found.payload;
     }
   } else if (kind !== 'organ' && kind !== 'bench') {
+    // The scan already knows where this version lives; walking every tree again per fetch stalls the gateway.
+    const known = cached<Scan>(home)?.paths.find(([sha]) => sha === sha256)?.[1];
+    const direct = known ? inspectFile(kind, name, known) : undefined;
+    if (direct?.bytes && direct.item.name === name && direct.item.sha256 === sha256) return { bytes: direct.bytes.toString('base64') };
     for (const found of localFiles(home, log(home), kind)) {
       if (found?.bytes && found.item.name === name && found.item.sha256 === sha256) return { bytes: found.bytes.toString('base64') };
     }
@@ -347,7 +351,10 @@ export async function freshHoldings(home: string, recipient?: string, maxAge = 6
 // Keep local paths out of inventories, their digests and fold journals.
 export function holdings(home: string, recipient?: string, paths?: Map<string, string>): Inventory {
   let scan = cached<Scan>(home);
-  if (!scan) scan = collect(home);
+  if (!scan) {
+    scan = collect(home);
+    seed(home, scan);
+  }
   if (paths) for (const [sha, path] of scan.paths) paths.set(sha, path);
   return view(home, scan, recipient);
 }

@@ -18,7 +18,7 @@ import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, mirrorStat
 import { call, freshToken, helloDetails, joinSeconds, PeerError, readHello, slow, unreachable } from './client.js';
 import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
-import { scanStatus } from './inventory-cache.js';
+import { fresh, scanStatus } from './inventory-cache.js';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
@@ -271,6 +271,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   async function checkIn() {
+    await fresh(home, Infinity); // The first scan runs in the background; don't scan inline for it.
+    if (stopped) return;
     section = 'check-in';
     relayed.clear();
     try { prune(home); } catch { console.error('Cannot remove expired LAN tasks.'); }

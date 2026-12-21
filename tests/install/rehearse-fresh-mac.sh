@@ -16,7 +16,7 @@ VF=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)
 P="(version 1)(allow default)(deny file-read* (subpath \"/opt/homebrew\") (subpath \"/usr/local\"))(deny file-write*)(allow file-write* (subpath \"$W\") (subpath \"/dev\") (subpath \"$VF\"))"
 probe=$(sandbox-exec -p "$P" /bin/sh -c 'touch /opt/.rehearse-probe 2>/dev/null && echo leak')
 [ -z "$probe" ] || { rm -f /opt/.rehearse-probe; echo "sandbox not enforced: refusing"; exit 77; }
-run() { (cd "$W" && sandbox-exec -p "$P" env -i HOME="$W/fresh-home" PATH="$W/fresh-home/.local/bin:$(ls -d "$W"/fresh-home/.openrappter/tools/node-*/bin 2>/dev/null | head -1):/usr/bin:/bin:/usr/sbin:/sbin" \
+run() { (cd "$W" && sandbox-exec -p "$P" env -i HOME="$W/fresh-home" PATH="$W/fresh-home/.local/bin:$W/fresh-home/.openrappter/node/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   TMPDIR="$W/tmp/" NPM_CONFIG_PREFIX="$W/npm" OPENRAPPTER_PORT=18890 TERM=dumb "$@"); }
 echo "== rehearsal folder: $W"
 run bash "$W/install.sh" --no-prompt --no-onboard > "$W/install.log" 2>&1; rc=$?

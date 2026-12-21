@@ -46,8 +46,8 @@ to close it on both machines. Unknown names stay local.
 
 Remote sign-in prints GitHub's URL and device code and posts both to a short-lived card. Leave the command running
 and approve on GitHub from your phone. Replying "I approved it" only acknowledges the card; GitHub must grant access.
-The CLI saves the credentials locally and withdraws the card on completion, denial or expiry. For both sign-in and
-[pairing](lan.md), phone delivery requires a relay watching that machine's needs directory.
+The CLI saves the credentials locally and withdraws the card on completion, denial or expiry.
+The [join installers](lan.md#joining) pair first so the member can relay the GitHub sign-in card.
 
 The [join installers](../README.md#add-a-machine-to-your-pack) enable `openrappter gateway autostart on`
 for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Windows Startup launcher).
@@ -55,9 +55,9 @@ for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Wind
 
 ## Known gaps (fix in this direction)
 
-- A fresh machine has no built-in phone destination or LAN card relay. Preconfigure `needs.notify` or a
-  watcher for phone-only setup; otherwise read GitHub's device code and the joiner's fingerprints from
-  the installing terminal. Never forward a device code to an unpaired LAN host.
+- A fresh machine has no trusted relay until pairing succeeds. Preconfigure `needs.notify` or a
+  watcher to see the joiner's fingerprints on the phone; otherwise read them from the installing
+  terminal. Never forward a device code to an unpaired LAN host.
 - macOS may require Local Network access or an inbound firewall click. Windows can defer the inbound
   rule to a visit. Linux needs a working `systemctl --user` session. Missing Git, Python 3.11+, build tools
   or OS package permissions may need local setup before rerunning the installer.

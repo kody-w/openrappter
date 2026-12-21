@@ -37,15 +37,31 @@ if ($Method -ne 'npm') { throw 'Environment override ignored' }
 
 $plan = @(
     'Install OpenRappter (git)'
-    'Install Brainstem'
-    'openrappter login --remote --if-needed'
     'openrappter lan on --remote'
     'openrappter gateway autostart on'
     'openrappter gateway start'
     'openrappter join'
+    'Install Brainstem'
+    'openrappter login --remote --if-needed'
 ) -join "`n"
 $script = [scriptblock]::Create((Get-Content -Raw $installer))
 if (((& $script -DryRun -Join) -join "`n") -ne $plan) { throw 'Incorrect discovery join steps' }
-if (((& $script -Join -JoinHost 192.168.1.20:19000 -DryRun) -join "`n") -ne "$plan 192.168.1.20:19000") {
+$explicit = $plan.Replace('openrappter join', 'openrappter join 192.168.1.20:19000')
+if (((& $script -Join -JoinHost 192.168.1.20:19000 -DryRun) -join "`n") -ne $explicit) {
     throw 'Incorrect explicit host join steps'
+}
+
+function Setup-CopilotSdk { throw 'Interactive setup during -Join' }
+function Invoke-CopilotDeviceLogin { throw 'Interactive device login during -Join' }
+function Install-JoinBrainstem { Invoke-JoinStep login --remote --brainstem-code ABCD-1234 }
+function Get-NodeVersion { 22 }
+function Get-ExistingInstall { 'none' }
+function Install-ViaGit {}
+function node { $calls.Add("$($args[1..($args.Length - 1)])"); $global:LASTEXITCODE = 0 }
+$calls = [Collections.Generic.List[string]]::new()
+$DryRun = $false
+$Join = $true
+Main
+if (($calls -join ',') -ne 'lan on --remote,gateway autostart on,gateway start,join,login --remote --brainstem-code ABCD-1234,login --remote --if-needed') {
+    throw "Unexpected join commands: $calls"
 }

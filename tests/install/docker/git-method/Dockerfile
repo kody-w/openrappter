@@ -11,7 +11,7 @@ RUN chmod +x /tmp/install.sh
 RUN bash /tmp/install.sh --method git --no-onboard --no-copilot --no-prompt
 
 # Verify launcher script was created
-RUN test -x /usr/local/bin/openrappter || test -x /root/.local/bin/openrappter
+RUN test ! -e /usr/local/bin/openrappter && test -x /root/.local/bin/openrappter
 
 # Verify git clone directory exists
 RUN test -d /root/.openrappter/.git

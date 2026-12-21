@@ -19,8 +19,10 @@ checks the saved pin and token instead of asking again.
    fingerprints exactly, including case. Only then choose **Allow**. Choose
    **Not now** for anything unexpected. No answer in ten minutes means expired.
 
-Both machines need independent [card delivery](needs.md) for phone-only setup.
-A new install cannot route its sign-in or fingerprint through an untrusted peer.
+Both machines need independent [card delivery](needs.md) to compare fingerprints
+without the joiner's terminal. The installer pairs **before** GitHub sign-in.
+If the joiner has no notifier or configured relay, it selects the paired member
+as its [approval relay](#approval-relay) for sign-in and subsequent cards.
 An unpaired LAN caller can read public identity and request a card, not answer it.
 The member checks the caller's TLS certificate against the offer and accepts
 one pending request, up to five per hour and three per source per hour per listener.

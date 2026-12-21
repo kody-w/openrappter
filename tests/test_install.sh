@@ -63,8 +63,12 @@ assert_executable() {
 }
 
 # ── Source the script for function access ───────────────────
+TEMP_BIN="$(mktemp -d)"
+export HOME="$TEMP_BIN" USERPROFILE="$TEMP_BIN" TMPDIR="$TEMP_BIN/"
+unset OPENRAPPTER_HOME
 export OPENRAPPTER_INSTALL_SH_NO_RUN=1
 source "$INSTALL_SCRIPT"
+trap 'rm -rf "$TEMP_BIN"' EXIT
 
 # Pre-load script content for content assertion tests
 script_content="$(cat "$INSTALL_SCRIPT")"
@@ -184,6 +188,7 @@ fi
 printf "\n\033[1m▸ Bin directory\033[0m\n"
 
 bin_dir="$(get_bin_dir)"
+assert_eq "$bin_dir" "$HOME/.local/bin" "launcher is always per-user, never /usr/local/bin"
 assert_not_empty "$bin_dir" "get_bin_dir returns a path"
 
 ((TESTS_RUN++)) || true
@@ -195,9 +200,6 @@ fi
 
 # ── Launcher Script ──
 printf "\n\033[1m▸ Launcher script generation\033[0m\n"
-
-TEMP_BIN="$(mktemp -d)"
-trap 'rm -rf "$TEMP_BIN"' EXIT
 
 create_launcher "$TEMP_BIN"
 assert_file_exists "$TEMP_BIN/$BIN_NAME" "launcher script is created"
@@ -385,14 +387,38 @@ parse_args --dry-run
 assert_eq "$DRY_RUN" "1" "parse_args sets DRY_RUN"
 
 join_plan="Install OpenRappter (git)
-Install Brainstem
-openrappter login --remote --if-needed
 openrappter lan on --remote
 openrappter gateway autostart on
 openrappter gateway start
-openrappter join"
+openrappter join
+Install Brainstem
+openrappter login --remote --if-needed"
 assert_eq "$(parse_args --join --dry-run; main)" "$join_plan" "join by discovery runs remote steps in order"
-assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "$join_plan 192.168.1.20:19000" "join passes the explicit host and port"
+assert_eq "$(parse_args --dry-run --join 192.168.1.20:19000; main)" "${join_plan/openrappter join/openrappter join 192.168.1.20:19000}" "join passes the explicit host and port"
+
+out="$(
+  export HOME="$TEMP_BIN/join"
+  INSTALL_DIR="$HOME/.openrappter"
+  DRY_RUN=0
+  check_node() { return 0; }
+  install_via_git() { :; }
+  setup_copilot_sdk() { exit 42; }
+  copilot_device_code_login() { exit 42; }
+  install_brainstem() { "$OPENRAPPTER_BIN" login --remote --brainstem-code ABCD-1234; BRAINSTEM_READY=true; }
+  launcher="$(get_bin_dir)/$BIN_NAME"
+  printf '#!/bin/bash\necho "$*" >> "$HOME/calls"\n' > "$launcher"
+  chmod +x "$launcher"
+  parse_args --join studio
+  main >/dev/null
+  cat "$HOME/calls"
+)"
+assert_eq "$out" "--help
+lan on --remote
+gateway autostart on
+gateway start
+join studio
+login --remote --brainstem-code ABCD-1234
+login --remote --if-needed" "join precedes both remote cards without interactive sign-in"
 
 DRY_RUN=0
 parse_args --verbose
@@ -634,6 +660,61 @@ create_launcher "$node_tmp"
 out="$(node_sandbox; keep_tools_after_backup "$HOME/backup" >/dev/null; "$node_tmp/$BIN_NAME")"
 assert_eq "$out" v22.14.0 "launcher finds private Node after the git backup with a bare PATH"
 
+echo "Fresh git install and user-space pip"
+fresh="$TEMP_BIN/fresh"
+mkdir -p "$fresh/.openrappter/logs"
+echo kept > "$fresh/.openrappter/logs/brainstem-installer.log"
+touch "$fresh/.openrappter/setup.log"
+(
+  export HOME="$fresh" SHELL=/bin/bash
+  INSTALL_DIR="$HOME/.openrappter"
+  mkdir -p "$HOME/.local/bin"
+  echo original > "$HOME/old-target"
+  ln -s "$HOME/old-target" "$HOME/.local/bin/openrappter"
+  git() {
+    echo "$*" >> "$HOME/git-calls"
+    if [[ "$*" == *" pull "* ]]; then
+      mkdir -p "$INSTALL_DIR/typescript"
+      touch "$INSTALL_DIR/typescript/package.json"
+    fi
+  }
+  npm() { :; }
+  get_python_cmd() { :; }
+  fix_npm_prefix_if_needed() { :; }
+  install_via_git
+) > "$fresh/output"
+assert_contains "$(cat "$fresh/git-calls")" "pull --depth 1" "logs-only directory is initialized in place"
+assert_eq "$(cat "$fresh/.openrappter/logs/brainstem-installer.log")" kept "Brainstem log survives git setup"
+assert_file_exists "$fresh/.openrappter/setup.log" "top-level log survives git setup"
+assert_eq "$(find "$fresh" -name '.openrappter.bak.*')" "" "no backup on fresh install"
+assert_executable "$fresh/.local/bin/openrappter" "git launcher stays in the user's home"
+assert_eq "$(cat "$fresh/old-target")" original "launcher does not write through an existing npm symlink"
+assert_contains "$(cat "$fresh/.bashrc")" "$fresh/.local/bin" "launcher PATH persists"
+touch "$fresh/.openrappter/.env"
+assert_eq "$(INSTALL_DIR="$fresh/.openrappter" only_installer_files || echo protect)" protect "hidden settings still require backup"
+
+(
+  export HOME="$fresh"
+  sudo() { touch "$HOME/sudo"; return 1; }
+  apt-get() { touch "$HOME/apt"; return 1; }
+  no_ensurepip() {
+    [[ "$#" == 4 && "$*" == "-m venv --without-pip $4" ]] || return 1
+    mkdir -p "$4/bin"
+    printf '#!/bin/bash\n[[ -f "$1" ]] && touch "$0.bootstrapped"\n' > "$4/bin/python"
+    chmod +x "$4/bin/python"
+  }
+  download_file() { printf test > "$2"; }
+  verify_sha256sum_file() { cat > "$HOME/checksum"; }
+  ensure_venv no_ensurepip "$HOME/.openrappter/.venv"
+  ensure_venv no_ensurepip "$HOME/.brainstem/venv"
+  verify_sha256sum_file() { return 1; }
+  if ensure_venv no_ensurepip "$HOME/bad" >/dev/null 2>&1; then exit 1; fi
+)
+assert_file_exists "$fresh/.openrappter/.venv/bin/python.bootstrapped" "OpenRappter bootstraps pip with the venv Python"
+assert_file_exists "$fresh/.brainstem/venv/bin/python.bootstrapped" "Brainstem bootstraps pip with the venv Python"
+assert_eq "$(find "$fresh" -name sudo -o -name apt)" "" "missing ensurepip requires neither sudo nor apt"
+assert_eq "$(find "$fresh/bad" -name python.bootstrapped)" "" "unverified get-pip.py never runs"
+
 echo "Your Brainstem"
 export HOME="$TEMP_BIN/home" TMPDIR="$TEMP_BIN"
 INSTALL_DIR="$HOME/.openrappter"
@@ -642,6 +723,8 @@ mkdir -p "$(dirname "$kernel")"
 OPENRAPPTER_NO_BRAINSTEM=0
 OPENRAPPTER_BRAINSTEM_WAIT=4
 brainstem_port_free() { [[ "${busy:-0}" == 0 ]]; }
+get_python_cmd() { echo python3; }
+ensure_venv() { echo "$2" > "$HOME/prepared"; }
 curl() {
   if [[ "$*" == *"/health"* ]]; then
     [[ -f "$HOME/healthy" ]]
@@ -666,6 +749,7 @@ assert_eq "$([[ -e "$INSTALL_DIR/logs" ]] && echo yes || echo no)" no "bad check
 fixture='echo "$BROWSER $* $(type -t kill)"'
 digest="$(printf '%s' "$fixture" | node -pe 'require("crypto").createHash("sha256").update(require("fs").readFileSync(0)).digest("hex")')"
 out="$(BRAINSTEM_SHA256="$digest" install_brainstem)"
+assert_eq "$(cat "$HOME/prepared")" "$HOME/.brainstem/venv" "prepares the venv reused by the pinned Brainstem installer"
 assert_contains "$(cat "$INSTALL_DIR/logs/brainstem-installer.log")" "true --version brainstem-v0.6.16 function" "pinned launch guards against a late kill"
 unset fixture
 run_brainstem_installer() {

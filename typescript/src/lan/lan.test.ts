@@ -26,7 +26,7 @@ import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { registerLoginCommand } from '../cli/login.js';
-import { ApprovalSession, askFirst } from '../security/ask-first.js';
+import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, listVisits, thisMachine } from '../visits/index.js';
 import { watchPresence } from '../visits/presence.js';
@@ -2340,6 +2340,17 @@ process.exit(${code});
     display.end();
     await once(display, 'close');
     await expect(pair(a.local, target(), code)).rejects.toThrow('403');
+  });
+
+  it('rejects a remote task still waiting for a second approval after Allow', async () => {
+    connect(a, b);
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    run.mockResolvedValueOnce(blocked('pending'));
+    const result = remoteTask('B', 'create');
+    await decide(1);
+    await expect(result).rejects.toThrow(/waiting for a second approval/i);
   });
 
   it('waits for local consent, including nested tools, without borrowing full or session grants', async () => {

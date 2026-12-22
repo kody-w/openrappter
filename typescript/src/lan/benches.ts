@@ -48,8 +48,11 @@ export function declare(home: string, who: string, intent: string, repo = proces
   const dir = realpathSync(git(repo, 'rev-parse', '--show-toplevel'));
   const branch = git(dir, 'branch', '--show-current') || null;
   const now = Date.now();
+  // Declarations travel to other members, so the home-relative folder is written one way on every system.
+  const below = relative(realpathSync(homedir()), dir);
+  const worktree = (process.platform === 'win32' ? below.replaceAll('\\', '/') : below) || '.';
   const b = bench.parse({ id: randomUUID(), who, intent, machine: config(home).lan.name,
-    repo: repoIdentity(dir), branch, worktree: relative(realpathSync(homedir()), dir) || '.', started: now, heartbeat: now });
+    repo: repoIdentity(dir), branch, worktree, started: now, heartbeat: now });
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   save(path(home, b.id), JSON.stringify({ ...b, ...defaultBranch(dir) }));
   return b;

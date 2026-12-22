@@ -41,9 +41,8 @@ export function auto(dir: string, now = Date.now()): Auto | undefined {
   const file = autoFile(dir);
   if (!existsSync(file)) return;
   try {
-    // Windows has no owner uid or mode bits to check; the home folder's own protection applies there.
-    const raw = process.platform === 'win32' ? JSON.parse(readFileSync(file, 'utf8')) : privateJson(file);
-    const state = autoState.parse(raw);
+    // Windows has no owner uid or mode bits, so privateJson refuses there and the switch stays off, like any stand-in.
+    const state = autoState.parse(privateJson(file));
     return state.until > now && state.until - now <= maxAuto ? state : undefined;
   } catch { return undefined; }
 }
@@ -94,6 +93,7 @@ export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: 
   const file = autoFile(dir);
   if (action === 'off') rmSync(file, { force: true });
   if (action === 'on') {
+    if (process.platform === 'win32') throw new Error('Auto-approve is not available on Windows yet: it cannot check there that the switch file is private to you');
     const state: Auto = { until: Date.now() + duration(opts.for ?? '2h'), tasks: !!opts.tasks };
     rmSync(file, { force: true });
     writeFileSync(file, JSON.stringify(state), { mode: 0o600 });

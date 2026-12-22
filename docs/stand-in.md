@@ -146,7 +146,7 @@ While it is on, the approving option (the recommended one, else the first) is ch
 - Every answer is in the same log and digest, as `Auto-approve for owner`, and `undo` works the same way.
 - While it is on it answers in place of a configured stand-in command.
 - `--tasks` lets any paired machine run work here without asking. Use it for a short session on a pack you trust.
-- Not yet run on Windows. There the switch file is protected only by the home folder's own permissions.
+- Not available on Windows yet, like any stand-in: nothing there checks that the switch file is private to you.
 
 ## Control, review and undo
 

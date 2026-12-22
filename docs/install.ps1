@@ -411,6 +411,8 @@ for (const needs of cardFolders) {
     // `openrappter update` restarts the gateway, and these two questions are resumed from files alone (lan/repos.ts).
     if (option('--to') !== undefined || option('--holder') !== undefined) {
       if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
+      if (typeof card.source === 'string' && card.source.startsWith('relay:') && card.expires == null &&
+        /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id)) continue;
     }
     console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
     process.exit(75);

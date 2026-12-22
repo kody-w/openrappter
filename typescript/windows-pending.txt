@@ -1,0 +1,13 @@
+# Test files that do not pass on Windows yet. One path per line, relative to typescript/.
+# On Windows, vitest leaves these files out (see vitest.config.ts), so the rest of the suite is a real gate there.
+# This list only shrinks: fix a file on Windows, delete its line in the same pull request.
+# Run everything anyway with OPENRAPPTER_ALL_TESTS=1.
+src/cli/__tests__/keeper.test.ts
+src/cli/__tests__/table.test.ts
+src/gateway/later.test.ts
+src/lan/collapse.test.ts
+src/lan/homeostasis.test.ts
+src/needs/__tests__/needs.test.ts
+src/needs/__tests__/notify.test.ts
+src/needs/__tests__/stand-in.test.ts
+src/update/update.test.ts

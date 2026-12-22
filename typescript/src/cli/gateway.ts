@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -173,7 +174,7 @@ export async function stopGateway() {
   }
   const { id, port } = JSON.parse(readFileSync(file, 'utf8'));
   if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || !Number.isInteger(port)) throw new Error('Invalid gateway run');
-  if (!await gatewayRunning(port)) return;
+  if (!await gatewayAlive(port)) return;
   if (process.platform === 'darwin' && existsSync(unixFile(process.platform))) {
     // A KeepAlive job must be unloaded, not just stopped. Leave its login file installed.
     const unit = unixFile(process.platform);
@@ -184,25 +185,67 @@ export async function stopGateway() {
       if (loaded) run('launchctl', ['bootout', domain, unit]);
     }
   }
-  if (!await gatewayRunning(port)) return;
+  if (!await gatewayAlive(port)) return;
   const request = join(homeDir(), `stop-${id}.json`);
   save(request, 'true');
+  // The run is over when its file is gone, or names a new run because a supervisor already started the next one.
+  const over = () => {
+    try { return JSON.parse(readFileSync(file, 'utf8')).id !== id; }
+    catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+  };
   try {
-    const deadline = Date.now() + 15_000;
-    while (existsSync(file) && Date.now() < deadline) await sleep(200);
-    if (await gatewayRunning(port)) throw new Error('Gateway is still running.');
+    const deadline = Date.now() + STOP_LIMIT;
+    while (!over() && Date.now() < deadline) await sleep(200);
+    if (!over() && await gatewayAlive(port)) throw new Error('Gateway is still running.');
   } finally { rmSync(request, { force: true }); }
+}
+
+/** A frozen gateway on a busy machine was seen silent for 165 s; it reads the request when it comes back. */
+const STOP_LIMIT = 180_000;
+
+/**
+ * Is a gateway there, even one too busy to answer? The system accepts connections for a frozen process, so a held
+ * port that says nothing in time counts as alive. Taking silence for absence leaves the old build running.
+ */
+export async function gatewayAlive(port: number, wait = 3000): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(wait) });
+    return ((await response.json()) as { checks?: { gateway?: boolean } }).checks?.gateway === true;
+  } catch (error) { return (error as Error).name === 'TimeoutError' && await portHeld(port); }
 }
 
 /**
  * Restart for a changed build. A supervisor this home doesn't own (a system service with KeepAlive) brings the
  * gateway back by itself; starting a second copy beside it would fight over the port.
  */
+const portHeld = (port: number) => new Promise<boolean>(resolve => {
+  const socket = connect({ host: '127.0.0.1', port });
+  const done = (held: boolean) => { socket.destroy(); resolve(held); };
+  socket.setTimeout(1000, () => done(false)).once('connect', () => done(true)).once('error', () => done(false));
+});
+/** Is a gateway process for this install alive, whoever started it? It may be up but not listening yet. */
+async function supervised() {
+  if (process.platform === 'win32') return false;
+  try {
+    const out = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 5000 });
+    return out.split('\n').some(line => line.includes(' --daemon') && line.includes('dist/index.js') &&
+      Number(line.trim().split(/\s+/)[0]) !== process.pid);
+  } catch { return false; }
+}
+
 export async function restartGateway() {
   await stopGateway();
   if (!ownsGatewayService(homeDir())) {
-    const deadline = Date.now() + 12_000;
-    while (Date.now() < deadline && !await gatewayRunning()) await sleep(300);
+    // Give whatever kept the old one alive time to bring the new one up: a large home takes minutes, and a copy
+    // started beside it would fight over the port. Twelve seconds is enough to see that nothing is coming back
+    // only when nothing holds the port either.
+    const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
+    const quick = Date.now() + 12_000;
+    const patient = Date.now() + 180_000;
+    while (Date.now() < patient && !await gatewayRunning()) {
+      if (Date.now() > quick && !await portHeld(port) && !await supervised()) break;
+      await sleep(500);
+    }
   }
   await startGateway(true);
 }

@@ -10,13 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Auto-approve mode.** `openrappter needs auto on [--for 2h] [--tasks]` is a time-boxed switch per machine. It answers fold, collapse, restart, tidy and update cards (tasks only with `--tasks`) and leaves paid, publish, delete, remote creation, memory, invitations, unknown joins and everything else to the owner. See docs/stand-in.md.
+- **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
 
 ### Fixed
 
+- **A busy machine can take a build again.** The updater put a good build back for one freeze of five seconds, on a machine whose old build had frozen dozens of times that day. Where the running build itself froze within the last day, only a freeze of a minute counts against the new one; freezes of a build that was put back do not loosen anything.
+- **Going back to an older build keeps the resting work going.** A resting step saved by a newer build was an unknown name to the older one, and every pass failed on it. Unknown steps are now left out.
+- **A frozen gateway is stopped, not skipped.** `gateway stop`, `gateway restart` and `openrappter update` asked the gateway once whether it was there and gave it one second. On a busy machine it did not answer in time, was taken for stopped, and the old build went on running, so a good update was put back. A port that is held but silent now counts as a running gateway, and it has three minutes to act on the request.
+- **An update waits for a supervised gateway instead of starting a second one.** On a member whose gateway is kept alive by a system service, the old copy went on answering for a minute while it shut down; the updater read that as the new build failing, and after twelve seconds started a copy of its own beside the service. It now waits up to three minutes while a gateway process is alive or the port is held, and gives the old copy two and a half minutes to stop answering. The build was put back safely both times.
+- **An update no longer mistakes a busy or slow-starting gateway for a stopped or broken one.** Found on the first real update of a large home: one quick probe after the build said the gateway was not running, so the new build was put in place without a restart or a check; and that gateway takes two minutes to start, where the watch allowed fifteen seconds. The updater now asks several times and looks at the port itself, gives starting up to five minutes, and begins the watch when the new build first answers.
+- **A member that shows other members' questions can be restarted and updated.** A copy of another member's never-expiring question is kept in files, so it no longer holds `gateway stop`, `gateway restart` or `openrappter update`. Found on the first real update of the lead member, which was refused by a question relayed from another machine. A relayed join still holds.
 - **Owner and repositories questions no longer hold a gateway restart.** `gateway stop` and `gateway restart` refuse while a gateway-issued card is open, so that a join waiting on the owner is not cut. The two Absorb questions that never expire ("Absorb material from <owner>?" and "Add these repositories to Absorb?") were caught by the same guard, which left a member unable to restart until the owner answered. They are resumed from files alone, so they are now let through; every other gateway card still holds. Found on a Windows member that had three owner questions open when a fix build arrived.
 
 ### Added
 
+- **Findings: a work list that fills itself.** A failed doctor check, a build that would not compile or was put back, and a gateway stall of five seconds or more are each written to `<home>/findings/`, counted when they repeat and closed when they stop (`openrappter findings`). The list stays on the machine. With it comes a written merge rule for any builder ([docs/hive-protocol.md](docs/hive-protocol.md)).
 - `openrappter update` now updates: it builds the new commit beside the running copy, checks leases and cards, swaps,
   restarts, checks the pack still connects in both directions, and puts the previous build back by itself if anything
   is worse. `--check`, `--rollback`, `--force`. See docs/update.md.

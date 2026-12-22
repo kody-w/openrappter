@@ -861,6 +861,28 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect((await followPulls(home, deps()))[0]).toContain('to be repaired');
   });
 
+  it('asks once more for a check that fails for the first time in a run that was run again', async () => {
+    const boundary = (job: number) => ({ name: 'Boundary', conclusion: 'FAILURE', detailsUrl: `https://github.com/someone/rappter/actions/runs/5/job/${job}` });
+    const windows = pr as { statusCheckRollup: object[] };
+    pr = failing(head, { statusCheckRollup: [boundary(40)] }); // Windows waits for it, and was skipped.
+    expect(await followPulls(home, deps())).toEqual(['#7 gateway: Boundary failed; asked for once more']);
+    pr = windows;
+    expect(await followPulls(home, deps())).toEqual(['#7 gateway: Windows failed; asked for once more']);
+    expect(mine().broken).toBeUndefined();
+    expect(await followPulls(home, deps())).toEqual(['#7 gateway: Windows failed twice; to be repaired']);
+  });
+
+  it('does not let one whose finding is gone stand in the way of the next', async () => {
+    await twice();
+    const s = buildState(home);
+    delete s.attempts[f.id].fault;
+    storeState(home, s);
+    rmSync(join(home, 'findings'), { recursive: true });
+    expect((await repair(home, deps(), { asked: true })).message).toContain('its finding is gone');
+    expect(mine().broken).toBeUndefined();
+    expect((await followPulls(home, deps()))[0]).toContain('a person decides');
+  });
+
   it('tells a person when GitHub keeps refusing to run a check once more', async () => {
     let asked = 0;
     const gh = deps().gh;

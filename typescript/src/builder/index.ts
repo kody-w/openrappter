@@ -550,10 +550,12 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
   const own = findings(home, true).find(item => item.id === id);
   const f = a.fault ?? (own && { ...own, from: ['here'] });
   const [pair, repo] = [assistants(set), await sourceRepo(set)];
-  if (!f || !a.broken || !a.head) return nothing;
+  const change = (more: Partial<Attempt>) => { const s = buildState(home); Object.assign(s.attempts[id], more); storeState(home, s); };
+  if (!a.broken || !a.head) return nothing;
+  // Nobody knows any more what it was to fix. It must not stand in the way of the next one.
+  if (!f) { change({ broken: undefined, repairs: maxRepairs }); return { status: 'nothing', message: `#${a.pr}: its finding is gone; a person decides.` }; }
   if (process.platform === 'win32' || !pair || !repo) return refused('it needs macOS or Linux, a coding assistant and a known repository');
   const branch = `build/${id}`;
-  const change = (more: Partial<Attempt>) => { const s = buildState(home); Object.assign(s.attempts[id], more); storeState(home, s); };
   return atWork(home, set, id, async clean => {
     const git = gitIn(clean);
     let started = false;
@@ -852,19 +854,20 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         if (failed.length) {
           // A check can fail by chance, or for something on main. Ask once for the same commit again before believing it.
           const names = failed.map(c => c.name).join(', ');
-          if (a.reran?.head !== a.head) a.reran = { head: a.head!, runs: [], jobs: [], refused: 0 };
+          if (a.reran?.head !== a.head) a.reran = { head: a.head!, names: [], jobs: [], refused: 0 };
+          const again = a.reran!;
           let refused = false;
-          if (a.reran!.refused < maxRefusals) for (const run of new Set(failed.map(c => c.run).filter(run => !a.reran!.runs.includes(run)))) {
+          // By name: in a run that was run again, a check can fail that was skipped or cancelled the first time.
+          if (again.refused < maxRefusals) for (const run of new Set(failed.filter(c => !again.names.includes(c.name)).map(c => c.run))) {
             try {
               await deps.gh('run', 'rerun', run, '-R', repo!, '--failed');
-              a.reran!.runs.push(run);
-              a.reran!.jobs.push(...failed.filter(c => c.run === run).map(c => c.job));
+              for (const c of failed) if (c.run === run) { again.names.push(c.name); again.jobs.push(c.job); }
             } catch { refused = true; } // Asked again at the next look.
           }
-          if (refused) a.reran!.refused++;
-          if (a.reran!.refused >= maxRefusals) wait = `${names} failed; GitHub will not run it again; a person decides`;
+          if (refused) again.refused++;
+          if (again.refused >= maxRefusals) wait = `${names} failed; GitHub will not run it again; a person decides`;
           else if (refused) wait = `${names} failed; GitHub did not take the request to run it again yet`;
-          else if (failed.every(c => a.reran!.jobs.includes(c.job))) {
+          else if (failed.some(c => again.jobs.includes(c.job))) {
             wait = `${names} failed; asked for once more`; // Until GitHub shows a new attempt, which is a new job.
           } else if ((a.repairs ?? 0) < maxRepairs) {
             a.broken = { head: a.head! };

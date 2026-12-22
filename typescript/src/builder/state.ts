@@ -36,8 +36,8 @@ const attempt = z.object({
   approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
-  /** Its checks failed on GitHub: the commit, and the runs and jobs that were asked for again, the commit to repair, and how often it was. */
-  reran: z.object({ head: z.string(), runs: z.string().array(), jobs: z.string().array(), refused: z.int().default(0) }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
+  /** Its checks failed on GitHub: the commit, and the checks (and their jobs) that were asked for again, the commit to repair, and how often it was. */
+  reran: z.object({ head: z.string(), names: z.string().array(), jobs: z.string().array(), refused: z.int().default(0) }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
   /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `after` is the commit before
    * it, which GitHub may still show; `draft` whether it was a draft of the builder's own making, which the repair settles. */
   unsaid: z.object({ title: z.string(), after: z.string(), draft: z.boolean().default(false) }).optional(),

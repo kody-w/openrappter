@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Time asleep is no longer reported as a gateway stall.** The clock runs on while a Mac sleeps, so doctor reported a laptop that had slept for fifteen minutes as stalled for fifteen minutes. The sleep macOS recorded is now taken off; a gateway that was starved or stopped while the machine was awake is still reported.
 - **One overloaded member no longer holds up the pack's updates.** A build was put back because another member, busy with something else, did not answer for a moment; every member then refused that build. The updater now asks for up to three minutes, and when the member stays silent on the previous build too, it does not count against the build.
 - **A gateway never scans its inventory on its own thread.** When the first scan after a start failed, the next request ran one there and the member went silent for minutes. It now says it is not ready and tries again soon, and one slow `git` answer no longer loses the whole scan.
 - **A busy machine can take a build again.** The updater put a good build back for one freeze of five seconds, on a machine whose old build had frozen dozens of times that day. Where the running build itself froze within the last day, only a freeze of a minute counts against the new one; freezes of a build that was put back do not loosen anything.

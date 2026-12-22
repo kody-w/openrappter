@@ -125,7 +125,10 @@ export class Assistant {
     if (!(learn instanceof LearnNewAgent)) return;
 const now = learn.getLoadedAgents();
     const mayGo = (name: string) => { const agent = this.agents.get(name); return !agent || grownAgents.has(agent); };
-    for (const name of learn.gone) if (!now.has(name) && mayGo(name)) this.agents.delete(name);
+    for (const [name, agent] of this.agents) {
+      const from = grownAgents.get(agent);
+      if (from && (learn.gone.get(from.file) ?? 0) > from.turn) this.agents.delete(name);
+    }
     for (const [name, agent] of now) if (mayGo(name)) this.agents.set(name, agent);
   }
 

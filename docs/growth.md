@@ -64,9 +64,10 @@ organisms that join make a new one while both parents stay as they are.
 
 Working today: a copy remembers which ability it was asked for and lacks, and offers to learn it when it is asked for again. It writes
 the agent with its own model, asks with a card that says what the code reaches, uses it at once in every conversation,
-keeps it in its home folder and offers it to the others. A copy can take in another's agents and documents, beside its
-own. Not there yet: trying out what it learned before it relies on it, as LearnNew 3 and the Wish Well do; an identity of
-its own; and uniting two histories. A memory
+keeps it in its home folder and offers it to the others. Before it is kept it has to pass a trial written from the wish
+alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so. A copy can take in another's agents and documents, beside its own.
+Not there yet: looking whether what it learned still works some days later, as the Wish Well does; an identity of its
+own; and uniting two histories. A memory
 store is copied beside the other today, never merged.
 
 ## One cycle
@@ -75,13 +76,38 @@ store is copied beside the other today, never merged.
    a builder with neither invents work.
 2. **Look first.** Search what exists before writing, here and in [the owner's canon](canon.md). Reuse, then extend, then build.
 3. **Grow one thing.** One cause, one change, one test that fails without it.
-4. **Attack it.** Another AI, in a session of its own, reads the code and not the writer's words. What it finds goes back.
-   After a few rounds, stop and hand it to a person.
+4. **Attack it.** Another AI, in a session of its own, reads the code and not the writer's words. Then one tries to break it
+   by running it, in the states its own tests leave out. What they find goes back. After a few rounds, stop.
 5. **Prove it where it lives.** The checks run on every system it ships to. Then it runs for real, beside the old one, with
    throwaway data. Say what was tried and what was not.
 6. **Spread it slowly.** One copy, then its neighbours. Each reports back.
 7. **Undo without asking** when a copy is worse than before, and write that down. It is the next finding.
 8. **Leave a trace.** The test, the reason and the mistake stay. The next builder knows only what was written down.
+
+## It improves the builder first
+
+What limits growth is not how fast changes are written, but how many of them are right. So the first thing the loop improves
+is the loop. When a fault gets past the builder and somebody else finds it, there are two things to mend: the change, and
+the step that let it through. The second is worth more, because every later change goes through it.
+
+- Each miss is asked: which step should have caught this, and what would it have had to do? That becomes a change to the
+  builder, with a test, on the same road as every other.
+- A better step is shown to be better on a miss that is known, before it is trusted with new ones.
+  The first version of the breaker, given a change with a known fault, ran nothing and answered that all was well. The
+  second was told what it may run and had to show that it did, and found the fault.
+- It gets better at building and at finding fault. It does not get to decide what it may do: a change to who may approve
+  or merge, or to its own limits, waits for the person, however good the builder has become.
+
+## The person is not on the path
+
+A person who has to say yes to each step sets the speed of the whole. So nothing waits for them that does not have to:
+
+- What the project can decide, it decides, and reports.
+- What is theirs to decide (below) is put to them once, as one plain question, and **the work goes round it**. One question
+  that waits stops one thing, never the line.
+- "Stopped, waiting for a person" is itself a fault of the loop, to be looked into like any other.
+
+This takes the person out of the building, not out of the deciding. Silence stays no.
 
 ## The nightly look back
 
@@ -143,6 +169,8 @@ reported in terms of what it changes for them.
   minutes. **Every message has one written form, and a reader that says when it cannot read.**
 - Changes that were green alone failed together. **Test the set you are going to ship.**
 - Tests ran in the owner's real home folder. **Throwaway homes and spare ports, always.**
+- A builder's change passed its tests and a reader, and would still have broken machines that run two versions of a program.
+  Somebody who ran it with both saw that in minutes. **Reading finds what is wrong in the text; running finds what is missing.**
 - An update called itself good while a part was missing that only one command needed. **Try the thing, not its version number.**
 
 ## Where OpenRappter stands

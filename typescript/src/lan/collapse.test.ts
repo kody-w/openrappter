@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runIsolated, sandbox, scratch } from './judge-runner.js';
 import { isolateNodeFixtures, unavailable } from './sandbox-fixture.js';
 import { judge, parseVerdict } from './judge.js';
-import { grownFrom, lived, pastCalls } from './life.js';
+import { grew, type BasicAgent } from '../agents/BasicAgent.js';
+import { lived, pastCalls } from './life.js';
 import { answer, listOpen } from '../needs/index.js';
 import { history, undo } from '../needs/stand-in.js';
 import { choices } from './choices.js';
@@ -291,8 +292,8 @@ it('fetches verified peer bytes for judging only and rechecks the pairing on app
 });
 
 it('keeps what a grown agent was really asked, and nothing that must not be kept', () => {
-  const grown = {}, builtin = {};
-  grownFrom(grown, join(home, 'agents', side(mine), name));
+  const grown = {} as BasicAgent, builtin = {} as BasicAgent;
+  grew(grown, join(home, 'agents', side(mine), name));
   lived(home, builtin, { query: 'x' });
   expect(existsSync(join(home, 'life'))).toBe(false);
   for (let n = 0; n < 14; n++) lived(home, grown, { query: `Q${n}` });
@@ -315,8 +316,8 @@ it('prefers the version that still handles real past uses over the better docume
   configure({ auto: 'fold' });
   await collapse(home, name);
   expect(active()).toBe(name);
-  const agent = {};
-  grownFrom(agent, name);
+  const agent = {} as BasicAgent;
+  grew(agent, name);
   for (const query of ['Oslo', 'Rome', 'Bonn', 'Paris']) lived(home, agent, { query });
   await collapse(home, name);
   expect(active()).toBe(join(side(works), name));

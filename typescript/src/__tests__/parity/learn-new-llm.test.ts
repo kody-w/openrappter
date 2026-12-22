@@ -117,7 +117,7 @@ describe('LearnNewAgent LLM Integration', () => {
 
       expect(parsed.status).toBe('success');
       expect(parsed.hot_loaded).toBe(true);
-      expect(mockProvider.callCount).toBe(1);
+      expect(mockProvider.callCount).toBe(2); // A trial first, then the code.
 
       // Verify the LLM-generated code was written
       const filePath = path.join(tmpDir, 'llm_test_agent.js');

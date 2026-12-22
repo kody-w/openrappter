@@ -115,6 +115,39 @@ creation or recruitment. A refusal goes to the owner, **not** into the
 answer file. A fold can install runnable peer code; rollback cannot
 reverse side effects. Only delegate on a pack you trust.
 
+## Auto-approve
+
+For when you want the pack to move without waiting on your phone. It is a switch you turn on for a limited
+time on each machine that should answer for itself; no command or assistant is involved.
+
+```sh
+openrappter needs auto on              # two hours
+openrappter needs auto on --for 30m    # 1m to 24h
+openrappter needs auto on --tasks      # also approve tasks from paired machines
+openrappter needs auto status
+openrappter needs auto off
+```
+
+While it is on, the approving option (the recommended one, else the first) is chosen for:
+
+| Class | Auto-approve |
+|---|---|
+| `absorb-fold`, `collapse`, `restart`, `tidy` | Yes |
+| `update` | Yes; an update undoes itself if the pack is worse afterwards |
+| `join` | Only an exact known pin from a configured stand-in's `knownMachines`; otherwise the owner |
+| `task` | Only with `--tasks` |
+| `paid`, `publish`, `delete`, `create-remote`, `memory`, `invite`, `other` | Never; these still ask you |
+
+- It ends by itself. The longest time is 24 hours, and a hand-edited file cannot extend it.
+- Turning it on also answers cards of those classes that were already waiting on that machine. A relayed copy is
+  answered on the machine that issued it, by that machine's own switch; a relay's switch cannot approve an update
+  or a task for another machine.
+- `openrappter needs stand-in off` holds it, like any stand-in. `needs answer` still replaces an automatic answer.
+- Every answer is in the same log and digest, as `Auto-approve for owner`, and `undo` works the same way.
+- While it is on it answers in place of a configured stand-in command.
+- `--tasks` lets any paired machine run work here without asking. Use it for a short session on a pack you trust.
+- Not yet run on Windows. There the switch file is protected only by the home folder's own permissions.
+
 ## Control, review and undo
 
 ```sh

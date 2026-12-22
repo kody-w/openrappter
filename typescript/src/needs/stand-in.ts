@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
 import { homeDir, identity, peers, updatePeer } from '../lan/peers.js';
-import { answer, get, NeedClosed, needsDir, notifyCommand, readAnswer, type Answer, type Card } from './index.js';
+import { answer, get, listUnanswered, NeedClosed, needsDir, notifyCommand, readAnswer, type Answer, type Card } from './index.js';
 
 export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'task', 'memory',
   'paid', 'publish', 'delete', 'create-remote', 'invite', 'other']).catch('other');
@@ -30,9 +30,43 @@ function privateJson(file: string, config = false) {
   } finally { closeSync(fd); }
 }
 
+// Auto-approve: the owner's own time-boxed switch. No command runs; the first (approving) option is chosen for the
+// classes approves() allows, and everything else still goes to the owner.
+const maxAuto = 24 * 3_600_000;
+const autoState = z.strictObject({ until: z.number(), tasks: z.boolean().default(false) });
+export type Auto = z.infer<typeof autoState>;
+const autoFile = (dir: string) => join(dir, 'auto-approve.json');
+
+export function auto(dir: string, now = Date.now()): Auto | undefined {
+  const file = autoFile(dir);
+  if (!existsSync(file)) return;
+  try {
+    // Windows has no owner uid or mode bits to check; the home folder's own protection applies there.
+    const raw = process.platform === 'win32' ? JSON.parse(readFileSync(file, 'utf8')) : privateJson(file);
+    const state = autoState.parse(raw);
+    return state.until > now && state.until - now <= maxAuto ? state : undefined;
+  } catch { return undefined; }
+}
+
+function duration(text: string) {
+  const m = /^(\d+)\s*(m|h)$/.exec(text.trim());
+  const ms = m ? Number(m[1]) * (m[2] === 'h' ? 3_600_000 : 60_000) : NaN;
+  if (!(ms >= 60_000 && ms <= maxAuto)) throw new Error('Expected a time from 1m to 24h, for example 30m or 2h');
+  return ms;
+}
+
 export function policy(home: string, dir: string) {
+  if (existsSync(join(dir, 'stand-in.off'))) return;
+  const configured = configuredPolicy(home);
+  const state = auto(dir);
+  if (!state) return configured;
+  return { name: 'Auto-approve', command: '', isolation: 'sandbox' as const, scope: 'known-reversible' as const,
+    knownMachines: configured?.knownMachines, known: configured?.known ?? [], auto: state };
+}
+
+function configuredPolicy(home: string) {
   let file = join(home, 'config.json');
-  if (existsSync(join(dir, 'stand-in.off')) || !existsSync(file)) return;
+  if (!existsSync(file)) return;
   try {
     const raw = privateJson(file, true);
     if (raw === undefined) return;
@@ -52,6 +86,33 @@ export async function switchStandIn(action: 'on' | 'off' | 'status') {
   if (action === 'on') rmSync(file, { force: true });
   const active = policy(homeDir(), dir);
   return active ? `Stand-in on: ${active.name} (${active.scope})` : 'Stand-in off';
+}
+
+export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: string; tasks?: boolean } = {}) {
+  const home = homeDir();
+  const dir = await needsDir(home);
+  const file = autoFile(dir);
+  if (action === 'off') rmSync(file, { force: true });
+  if (action === 'on') {
+    const state: Auto = { until: Date.now() + duration(opts.for ?? '2h'), tasks: !!opts.tasks };
+    rmSync(file, { force: true });
+    writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
+  }
+  const state = auto(dir);
+  if (!state) return 'Auto-approve off';
+  const until = `Auto-approve on until ${new Date(state.until).toISOString()}: fold, collapse, restart, tidy, update` +
+    `${state.tasks ? ', tasks' : ''}, and joins from known machines. Everything else still asks you.`;
+  if (existsSync(join(dir, 'stand-in.off'))) return `${until}\nHeld by "stand-in off": run openrappter needs stand-in on`;
+  if (action !== 'on') return until;
+  // Cards that were already waiting when the switch was turned on. A relayed copy is answered where it was issued.
+  const active = policy(home, dir);
+  let answered = 0;
+  for (const card of active ? await listUnanswered(home) : []) {
+    if (card.source?.startsWith('relay:')) continue;
+    await ask(card, home, dir, active!);
+    if ((await readAnswer(card.id, home))?.standIn) answered++;
+  }
+  return answered ? `${until}\nAnswered ${answered} card(s) that were waiting.` : until;
 }
 
 interface Decision {
@@ -94,16 +155,33 @@ function claim(path: string, content = '') {
 
 export interface RelayFacts { relay: string; joiner?: string; asked?: boolean; decline?: number }
 
-export function permitted(card: Card, choice: number, known: boolean, relay?: RelayFacts) {
+// Which classes may be approved for the owner. Auto-approve adds an update (it undoes itself) and, only if the
+// owner asked for them, tasks. Nothing here ever covers paid, publish, delete, create-remote, memory, invite or other.
+function approves(kind: CardClass, known: boolean, state?: Auto) {
+  if (kind === 'join') return known;
+  if (['absorb-fold', 'collapse', 'restart', 'tidy'].includes(kind)) return true;
+  return !!state && (kind === 'update' || (kind === 'task' && state.tasks));
+}
+
+export function permitted(card: Card, choice: number, known: boolean, relay?: RelayFacts, state?: Auto) {
   const opt = card.opts[choice - 1];
   if (opt?.label === 'Not now' && opt.action === undefined && (!relay || relay.decline === choice)) return true;
-  if (card.class === 'join') return known;
-  return ['absorb-fold', 'collapse', 'restart', 'tidy'].includes(card.class ?? 'other');
+  return approves(cardClass.parse(card.class), known, state);
 }
 
 type Policy = NonNullable<ReturnType<typeof policy>>;
 
 async function propose(card: Card, config: Policy, event: Decision, dir: string) {
+  if ('auto' in config) {
+    if (!approves(event.class, event.facts.known === true, config.auto)) {
+      event.reason = 'Outside auto-approve';
+      return;
+    }
+    const recommended = card.opts.findIndex(o => o.rec);
+    event.choice = recommended < 0 ? 1 : recommended + 1;
+    event.reason = `Auto-approve until ${new Date(config.auto.until).toISOString()}`;
+    return;
+  }
   const { command, runCommand, runIsolated, scratch } = await import('../lan/judge-runner.js');
   const trusted = config.isolation === 'trusted';
   const tool = command(config.command, { requireAbsolute: trusted });
@@ -141,7 +219,7 @@ export async function ask(card: Card, home: string, dir: string, config: Policy,
       e instanceof Error && e.message.includes('timeout') ? 'timeout' : 'Invalid reply or command failed';
   }
   if (event.choice !== null) {
-    if (!permitted(card, event.choice, facts.known === true, relay)) event.decision = 'refused';
+    if (!permitted(card, event.choice, facts.known === true, relay, 'auto' in config ? config.auto : undefined)) event.decision = 'refused';
     else if (JSON.stringify(await get(card.id, home)) !== JSON.stringify(card)) event.reason = 'Card changed';
     else if (!isDeepStrictEqual(policy(home, dir), config)) event.reason = 'Stand-in off or policy changed';
     else {

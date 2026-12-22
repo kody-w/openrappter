@@ -10,7 +10,7 @@ import { fetchHolding, holdings } from '../../lan/holdings.js';
 import { acceptResult, cardOffers, mirror, mirrorResults } from '../../lan/cards.js';
 import { command, sandbox } from '../../lan/judge-runner.js';
 import { answer, create, listOpen, readAnswer } from '../index.js';
-import { digest, history, switchStandIn, undo } from '../stand-in.js';
+import { auto, digest, history, permitted, switchAuto, switchStandIn, undo } from '../stand-in.js';
 
 let home: string;
 const pin = 'A'.repeat(43);
@@ -233,4 +233,78 @@ it('restores the checkpoint actually created for the approved fold', async () =>
   expect(existsSync(path)).toBe(true);
   expect(await undo(card!)).toContain(id);
   expect(existsSync(path)).toBe(false);
+});
+
+// Auto-approve: no stand-in command is configured in these tests, so every accepted answer comes from the switch.
+const bare = () => save(join(home, 'config.json'), JSON.stringify({ needs: { notify: join(home, 'notify') } }));
+
+it('auto-approve answers reversible cards and updates, and leaves everything else to the owner', async () => {
+  bare();
+  expect(await switchAuto('status')).toBe('Auto-approve off');
+  expect(await switchAuto('on', { for: '30m' })).toMatch(/^Auto-approve on until .*update, and joins from known machines/);
+  const update = await create('Update Here to build 1234abcd?', ['Update', 'Not now'], { class: 'update' });
+  expect(await readAnswer(update.id)).toMatchObject({ choice: 1, by: 'Auto-approve for owner', standIn: true });
+  const collapse = await create('Use it?', ['Use it', 'Keep mine'], { class: 'collapse' });
+  expect(await readAnswer(collapse.id)).toMatchObject({ choice: 1 });
+  for (const kind of ['task', 'paid', 'publish', 'delete', 'create-remote', 'memory', 'invite', 'other', undefined] as const) {
+    const card = await create('Approve this update', ['Yes', 'Not now'], { class: kind, source: 'update' });
+    expect(await readAnswer(card.id)).toBeNull();
+    await vi.waitFor(() => expect(messages()).toContain(card.id));
+  }
+  const rows = await history();
+  expect(rows.filter(r => r.decision === 'accepted').map(r => r.class)).toEqual(['update', 'collapse']);
+  expect(rows.filter(r => r.decision === 'deferred').every(r => r.reason === 'Outside auto-approve')).toBe(true);
+  // The owner still wins over an automatic answer.
+  expect(await answer(update.id, 2, 'owner')).toMatchObject({ choice: 2 });
+});
+
+it('auto-approve takes tasks only when asked, prefers the recommended option, and never admits an unknown machine', async () => {
+  bare();
+  await switchAuto('on');
+  const quiet = await create('Run a task from Desk?', ['Allow', 'Not now'], { class: 'task' });
+  expect(await readAnswer(quiet.id)).toBeNull();
+  expect(await switchAuto('on', { for: '1h', tasks: true })).toMatch(/update, tasks, and joins/);
+  const task = await create('Run a task from Desk?', ['Allow', 'Not now'], { class: 'task' });
+  expect(await readAnswer(task.id)).toMatchObject({ choice: 1 });
+  const rec = await create('Tidy?', ['Remove all', { label: 'Remove safe ones', rec: true }], { class: 'tidy' });
+  expect(await readAnswer(rec.id)).toMatchObject({ choice: 2 });
+  const local = await localPeer(home, { enabled: true, port: 1234, name: 'Here' });
+  const { card } = await requestJoin(local, { id: pin, name: 'Desk', port: 1234, token: peer.token_we_use }, 'localhost', () => true);
+  expect(await readAnswer(card!)).toBeNull(); // No known-machines list without a configured stand-in.
+  expect(peers(home)).toHaveLength(0);
+});
+
+it('auto-approve ends on time, on "off", and under "stand-in off"; turning it on answers cards already waiting', async () => {
+  bare();
+  const waiting = await create('Update Here to build 1234abcd?', ['Update', 'Not now'], { class: 'update' });
+  const other = await create('Absorb material from someone?', ['Yes', 'Never'], { class: 'other' });
+  expect(await readAnswer(waiting.id)).toBeNull();
+  await switchStandIn('off');
+  expect(await switchAuto('on')).toMatch(/Held by "stand-in off"/);
+  expect(await readAnswer(waiting.id)).toBeNull();
+  await switchStandIn('on');
+  expect(await switchAuto('on')).toMatch(/Answered 1 card\(s\) that were waiting/);
+  expect(await readAnswer(waiting.id)).toMatchObject({ choice: 1 });
+  expect(await readAnswer(other.id)).toBeNull();
+  await switchAuto('off');
+  expect(await readAnswer((await create('Update?', ['Update', 'Not now'], { class: 'update' })).id)).toBeNull();
+  await switchAuto('on', { for: '1m' });
+  const dir = join(home, 'needs');
+  expect(auto(dir)).toBeDefined();
+  expect(auto(dir, Date.now() + 61_000)).toBeUndefined();
+  for (const bad of ['0m', '25h', '2d', 'forever']) await expect(switchAuto('on', { for: bad })).rejects.toThrow(/1m to 24h/);
+  // A hand-edited file cannot outlast the limit or loosen its permissions.
+  save(join(dir, 'auto-approve.json'), JSON.stringify({ until: Date.now() + 48 * 3_600_000, tasks: true }));
+  expect(auto(dir)).toBeUndefined();
+  save(join(dir, 'auto-approve.json'), JSON.stringify({ until: Date.now() + 60_000 }));
+  chmodSync(join(dir, 'auto-approve.json'), 0o644);
+  expect(auto(dir)).toBeUndefined();
+});
+
+it('a relayed automatic answer needs this machine to have its own switch on', () => {
+  const card = { v: 1 as const, id: 'x', title: 'Update?', opts: [{ label: 'Update' }, { label: 'Not now' }], created: 0, class: 'update' as const };
+  expect(permitted(card, 1, false)).toBe(false);
+  expect(permitted(card, 1, false, undefined, { until: Date.now() + 1000, tasks: false })).toBe(true);
+  expect(permitted({ ...card, class: 'task' }, 1, false, undefined, { until: Date.now() + 1000, tasks: false })).toBe(false);
+  expect(permitted({ ...card, class: 'delete' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
 });

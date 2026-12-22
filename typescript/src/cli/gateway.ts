@@ -165,18 +165,20 @@ export function recordCrashes() {
   });
 }
 
-const own = fileURLToPath(new URL('../../', import.meta.url));
+const here = new URL('../../', import.meta.url).href;
 /** Messages quote addresses and headers. What could be a token does not go into a file others are given to read. */
 const redact = (text: string) => text.replace(/\d{6,}:[\w-]{20,}/g, '…').replace(/\?[^\s)"']+/g, '?…').replace(/(:\/\/)[^\s/@]+@/g, '$1…@').replace(/[\w+=-]{24,}/g, '…');
 
 /** What a crash is called and what is written down about it. Named by place, not by message or line: a restart loop must
  * count up one finding, not write a new one each time. */
-export function crashNote(error: unknown) {
+export function crashNote(error: unknown, own = here) {
   const { name, message, stack, code, cause } = (error instanceof Error ? error
     : { name: 'Thrown value', message: inspect(error) }) as NodeJS.ErrnoException;
+  // Node names our modules by address (file:///C:/a%20b), and other code by path.
+  const roots = [own, fileURLToPath(own)];
   // Our own frames, each with only the last folder of its path. An installed copy lies in a node_modules folder itself.
   const frames = String(stack ?? '').split('\n').map(line => line.trim())
-    .filter(line => line.startsWith('at ') && !/node:/.test(line) && !line.split(own).pop()!.includes('node_modules'))
+    .filter(line => line.startsWith('at ') && !/node:/.test(line) && !roots.reduce((rest, root) => rest.split(root).pop()!, line).includes('node_modules'))
     .map(line => line.replace(/(^at |\()(?:async )?(?:file:\/\/)?(?:\/|[A-Za-z]:[/\\]).*[/\\]([^/\\]+[/\\][^/\\]+:\d+:\d+)/, '$1$2'));
   const why = cause instanceof Error ? ` (cause: ${redact(String(cause.message)).slice(0, 100)})` : '';
   return { subject: [name, code, frames[0]?.replace(/:\d+:\d+/, '')].filter(Boolean).join(' '),

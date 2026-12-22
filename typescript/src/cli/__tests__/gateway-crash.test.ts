@@ -81,4 +81,14 @@ describe('what a crash is called', () => {
   it('survives a message that is not text', () => {
     expect(crashNote(failed({ toString: () => 'odd' }, `x (${own}dist/a/b.js:1:1)`)).detail).toContain('TypeError: odd');
   });
+
+  it('knows our own place in a copy installed by npm, as Node writes it', () => {
+    // On Windows, and wherever the path has a space, the address of a module does not look like its path.
+    for (const root of [process.platform === 'win32' ? 'file:///C:/Us' + 'ers/Ann%20Lee/npm/node_modules/openrappter/' : 'file:///opt/my%20tools/lib/node_modules/openrappter/']) {
+      const subject = (frame: string) => crashNote(failed('a', `send (${root}node_modules/ws/a.js:1:2)`, frame), root).subject;
+      expect(subject(`reply (${root}dist/lan/server.js:10:5)`)).toBe('TypeError at reply (lan/server.js)');
+      expect(subject(`post (${root}dist/channels/slack.js:7:1)`)).toBe('TypeError at post (channels/slack.js)');
+      expect(subject(`post (${fileURLToPath(root)}dist/channels/slack.js:7:1)`)).toBe('TypeError at post (channels/slack.js)');
+    }
+  });
 });

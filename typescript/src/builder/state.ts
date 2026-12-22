@@ -37,9 +37,10 @@ const attempt = z.object({
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
   /** Its checks failed on GitHub: the commit, and the runs and jobs that were asked for again, the commit to repair, and how often it was. */
-  reran: z.object({ head: z.string(), runs: z.string().array(), jobs: z.string().array() }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
-  /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `over` is a hash of the words it replaces. */
-  unsaid: z.object({ title: z.string(), over: z.string() }).optional(),
+  reran: z.object({ head: z.string(), runs: z.string().array(), jobs: z.string().array(), refused: z.int().default(0) }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
+  /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `over` is a hash of the words it replaces,
+   * `draft` whether it was a draft of the builder's own making, which the repair settles. */
+  unsaid: z.object({ title: z.string(), over: z.string(), draft: z.boolean().default(false) }).optional(),
   /** What it was built from. */
   fault: finding.extend({ from: z.string().array() }).optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */
@@ -119,6 +120,7 @@ export const pull = z.object({
  * for the commit it was given to) or changed it: then it is theirs. */
 export function failedChecks(a: Attempt, p: z.infer<typeof pull>) {
   if (p.headRefOid !== a.head || p.comments.length || p.reviews.length) return [];
+  if (p.isDraft && a.outcome !== 'draft' && !a.unsaid?.draft) return []; // A person made it a draft, to hold it.
   if (p.statusCheckRollup.some(c => !(c.conclusion || (c.state && c.state !== 'PENDING' && c.state !== 'EXPECTED')))) return [];
   return p.statusCheckRollup.flatMap(c => {
     const at = /\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(c.detailsUrl ?? '');
@@ -126,6 +128,8 @@ export function failedChecks(a: Attempt, p: z.infer<typeof pull>) {
   });
 }
 export const maxRepairs = 2;
+/** How often GitHub may refuse to run a check again before a person is told. */
+export const maxRefusals = 3;
 /** The pull request to repair next, if any. */
 export const toRepair = (s: State) => openPulls(s).find(([, a]) => a.broken && a.broken.head === a.head && (a.repairs ?? 0) < maxRepairs);
 

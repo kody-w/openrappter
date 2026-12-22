@@ -66,8 +66,8 @@ A build runs its checks on one machine; GitHub runs them on three systems. When 
 3. Only a repair the reader has no objection to is pushed, on top of the same branch. The pull request's text is written
    anew; nothing is added as a comment.
 
-After two repairs a person decides. Once somebody comments, reviews or pushes, it is theirs, and the builder leaves it
-alone. A check no machine took is not a failure. A repair counts toward `perDay`, and comes before a new build.
+After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,
+reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alone. A check no machine took is not a failure. A repair counts toward `perDay`, and comes before a new build.
 
 ## What it merges
 

@@ -16,7 +16,7 @@ import { closeFinding, findings, type Finding } from '../findings/index.js';
 import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
-import { buildSettings, buildState, failedChecks, folder, holdsMerge, maxRepairs, mayStart, needsPerson, next, openPulls, pull, storeState, toRepair,
+import { buildSettings, buildState, failedChecks, folder, holdsMerge, maxRefusals, maxRepairs, mayStart, needsPerson, next, openPulls, pull, storeState, toRepair,
   type Attempt, type Settings } from './state.js';
 export * from './state.js';
 export { common };
@@ -417,16 +417,16 @@ const wordsFor = (home: string, id: string) => join(folder(home), `words-${id}.m
 const wordsOf = (p: z.infer<typeof pull>) => createHash('sha256').update(`${p.title}\n${p.body.replaceAll('\r\n', '\n').trim()}`).digest('hex');
 /**
  * Give a repaired pull request its new title and text, and take it out of draft: the objections it was one for are
- * settled. `p` is how it was just seen. Once a person wrote on it, changed it or closed it, the words are theirs.
+ * settled. A draft a person made is a hold, and stays one. `p` is how it was just seen. Once a person wrote on it, changed it or closed it, the words are theirs.
  */
 async function sayRepaired(home: string, deps: Deps, repo: string, id: string, a: Attempt, p: z.infer<typeof pull>) {
-  const { title, over } = a.unsaid!;
+  const { title, over, draft } = a.unsaid!;
   // Its own title may be there already, when only the step after that failed.
   if (p.state === 'OPEN' && p.headRefOid === a.head && !p.comments.length && !p.reviews.length && (wordsOf(p) === over || p.title === title) &&
     existsSync(wordsFor(home, id))) {
     // In its text, not as a comment: a comment is a person's word, and leaves the rest to them.
     await deps.gh('pr', 'edit', String(a.pr), '-R', repo, '--title', title, '--body-file', wordsFor(home, id));
-    if (p.isDraft) await deps.gh('pr', 'ready', String(a.pr), '-R', repo);
+    if (p.isDraft && draft) await deps.gh('pr', 'ready', String(a.pr), '-R', repo);
   }
   delete a.unsaid;
 }
@@ -757,7 +757,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     writeFileSync(wordsFor(home, f.id), body);
     const s = buildState(home);
     const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
-      waiting: 'repaired; its checks run again', unsaid: { title, over: wordsOf(now) } });
+      waiting: 'repaired; its checks run again', unsaid: { title, over: wordsOf(now), draft: s.attempts[f.id].outcome === 'draft' } });
     storeState(home, s);
     // GitHub may still show the old commit for a moment; the push went through, so the new one is there.
     await sayRepaired(home, deps, repo, f.id, a, { ...now, headRefOid: next }).catch(error => deps.log(`#${mend.pr}: its text comes later (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`));
@@ -851,16 +851,18 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         if (failed.length) {
           // A check can fail by chance, or for something on main. Ask once for the same commit again before believing it.
           const names = failed.map(c => c.name).join(', ');
-          if (a.reran?.head !== a.head) a.reran = { head: a.head!, runs: [], jobs: [] };
+          if (a.reran?.head !== a.head) a.reran = { head: a.head!, runs: [], jobs: [], refused: 0 };
           let refused = false;
-          for (const run of new Set(failed.map(c => c.run).filter(run => !a.reran!.runs.includes(run)))) {
+          if (a.reran!.refused < maxRefusals) for (const run of new Set(failed.map(c => c.run).filter(run => !a.reran!.runs.includes(run)))) {
             try {
               await deps.gh('run', 'rerun', run, '-R', repo!, '--failed');
               a.reran!.runs.push(run);
               a.reran!.jobs.push(...failed.filter(c => c.run === run).map(c => c.job));
             } catch { refused = true; } // Asked again at the next look.
           }
-          if (refused) wait = `${names} failed; GitHub did not take the request to run it again yet`;
+          if (refused) a.reran!.refused++;
+          if (a.reran!.refused >= maxRefusals) wait = `${names} failed; GitHub will not run it again; a person decides`;
+          else if (refused) wait = `${names} failed; GitHub did not take the request to run it again yet`;
           else if (failed.every(c => a.reran!.jobs.includes(c.job))) {
             wait = `${names} failed; asked for once more`; // Until GitHub shows a new attempt, which is a new job.
           } else if ((a.repairs ?? 0) < maxRepairs) {

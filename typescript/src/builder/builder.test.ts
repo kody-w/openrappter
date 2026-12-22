@@ -860,13 +860,52 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect((await followPulls(home, deps()))[0]).toContain('to be repaired');
   });
 
-  it('says later what it could not say at once, and is repaired all the same', async () => {
+  it('tells a person when GitHub keeps refusing to run a check once more', async () => {
+    let asked = 0;
+    const gh = deps().gh;
+    const refuses = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'rerun') { asked++; throw new Error('no scope'); } return gh(...args); } };
+    let last = '';
+    for (let i = 0; i < 6; i++) [last] = await followPulls(home, refuses);
+    expect(last).toBe('#7 gateway: Windows failed; GitHub will not run it again; a person decides');
+    expect(asked).toBe(3);
+    expect(mine().broken).toBeUndefined();
+  });
+
+  it('leaves a pull request a person made a draft on hold', async () => {
     pr = failing(head, { isDraft: true });
+    await followPulls(home, deps());
+    expect(calls.filter(c => c[0] === 'run')).toEqual([]);
+    // Held after its checks had failed twice, and before the repair began.
+    pr = failing(head);
+    await twice();
+    expect(mine().broken).toBeDefined();
+    pr = { ...pr, isDraft: true };
+    expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    expect(tip()).toBe(head);
+    // Held after the repair was pushed, before GitHub took its text.
+    pr = failing(head);
+    await muted();
+    pr = { ...failing(tip(), { isDraft: true }), statusCheckRollup: [] };
+    await followPulls(home, deps());
+    expect(did('edit')).toHaveLength(1);
+    expect(did('ready')).toEqual([]);
+  });
+
+  /** The reader had objected when it was opened, so the builder made it a draft. */
+  const ownDraft = () => {
+    const s = buildState(home);
+    Object.assign(s.attempts[f.id], { outcome: 'draft', approved: false });
+    storeState(home, s);
+    pr = failing(head, { isDraft: true });
+  };
+
+  it('says later what it could not say at once, and is repaired all the same', async () => {
+    ownDraft();
     await twice();
     const gh = deps().gh;
     const quiet = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'edit') throw new Error('timed out'); return gh(...args); } };
     expect(await repair(home, quiet, { asked: true })).toMatchObject({ status: 'opened' });
-    expect(mine()).toMatchObject({ outcome: 'opened', head: tip(), unsaid: { title: 'Fix the stall' } });
+    expect(mine()).toMatchObject({ outcome: 'opened', head: tip(), unsaid: { title: 'Fix the stall', draft: true } });
     expect(did('ready')).toEqual([]);
     pr = { ...failing(tip(), { isDraft: true }), statusCheckRollup: [] };
     await followPulls(home, deps());

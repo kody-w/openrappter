@@ -1,3 +1,4 @@
+import { findings } from '../findings/index.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -131,6 +132,7 @@ describe('self-update', () => {
     const next = commit(origin, 'typescript/src.txt', 'three');
     asked = 0;
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: next });
+    expect(findings(home)).toEqual([]);
     expect(live()).toBe('three');
   });
 
@@ -211,6 +213,11 @@ describe('self-update', () => {
     expect(live()).toBe('one');
     rmSync(join(home, 'needs', `join-${'a'.repeat(43)}.json`));
     card(`owner-${'b'.repeat(64)}`, 'absorb');
+    // A copy of another member's never-expiring question waits in files; a relayed join does not get past.
+    card('3d42dc82-1f1d-4609-9650-f2c4f54014e4', 'relay:RAPPTER-2');
+    card('join-3d42dc82-1f1d-4609-9650-f2c4f54014e4', 'relay:RAPPTER-2');
+    expect((await update(home, d, { root: install })).message).toContain('Gateway card join-3d42dc82');
+    rmSync(join(home, 'needs', 'join-3d42dc82-1f1d-4609-9650-f2c4f54014e4.json'));
     expect(await update(home, d, { root: install })).toMatchObject({ status: 'updated' });
   });
 
@@ -261,6 +268,8 @@ describe('self-update', () => {
     expect(await update(home, d, { root: install })).toMatchObject({ status: 'build-failed' });
     expect(updateState(home).bad[to]).toBeDefined();
     expect(existsSync(join(install, '.update-stage'))).toBe(false);
+    // The failed build is on the work list, and the next build that is taken and checked closes it.
+    expect(findings(home)).toMatchObject([{ kind: 'update', subject: `build ${short(to)}`, count: 1 }]);
     expect(sh(install, 'worktree', 'list').split('\n')).toHaveLength(1);
     expect(existsSync(join(home, 'leases/install.json'))).toBe(false);
     const next = commit(origin, 'typescript/src.txt', 'three');

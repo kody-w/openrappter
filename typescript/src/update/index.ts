@@ -4,11 +4,13 @@
  * both directions. If any of that fails, put the previous build back and say why. Nothing here resets local work:
  * a copy with its own commits or conflicting edits is left alone and reported.
  */
+import { findings, note, settle } from '../findings/index.js';
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -26,6 +28,14 @@ const folder = (home: string) => join(home, 'update');
 function journal(home: string, entry: Record<string, unknown>) {
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   appendFileSync(join(folder(home), 'journal.jsonl'), JSON.stringify({ at: Date.now(), ...entry }) + '\n', { mode: 0o600 });
+  // A build that could not be taken is work for whoever builds next; one that was taken closes what came before.
+  const to = typeof entry.to === 'string' ? short(entry.to) : undefined;
+  if (!to) return;
+  if (['build-failed', 'not-moved', 'rolled-back', 'rollback-failed'].includes(String(entry.event))) {
+    note(home, 'update', `build ${to}`, `${entry.event}: ${entry.reason ?? 'no reason recorded'}${entry.stuck ? ` (${entry.stuck})` : ''}`);
+  } else if (entry.event === 'verified') {
+    for (const item of findings(home)) if (item.kind === 'update') settle(home, 'update', item.subject, `build ${to} was taken and checked`);
+  }
 }
 
 /** The checkout this code runs from: typescript/dist/update (or src/update) sits three folders below it. */
@@ -216,7 +226,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
 
   const wasRunning = await deps.running();
   const before = wasRunning ? await deps.reach() : [];
-  if (!takeLease('gateway', who, 20 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
+  if (!takeLease('gateway', who, 25 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
     await cleanStage(root, stage);
     return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
   }
@@ -391,6 +401,13 @@ function ask(tls: object, port: number, timeout: number) {
   });
 }
 
+const START_LIMIT = 5 * 60_000;
+const listening = (port: number) => new Promise<boolean>(resolve => {
+  const socket = connect({ host: '127.0.0.1', port });
+  const done = (open: boolean) => { socket.destroy(); resolve(open); };
+  socket.setTimeout(1000, () => done(false)).once('connect', () => done(true)).once('error', () => done(false));
+});
+
 export function realDeps(home: string, say: (line: string) => void = console.log): Deps {
   const lan = () => config(home).lan;
   return {
@@ -400,7 +417,16 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       await npm(stageTs, 'run', 'build');
       await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000 });
     },
-    running: () => gatewayRunning(),
+    // One quick probe is not proof of absence: a machine that has just built is busy and may answer late. Treating a
+    // live gateway as stopped would move its files and never restart or check it.
+    async running() {
+      for (let i = 0; i < 4; i++) {
+        if (await gatewayRunning()) return true;
+        if (!await listening(Number(process.env.OPENRAPPTER_PORT ?? 18790))) return false;
+        await sleep(1500);
+      }
+      return true; // Something holds the gateway's port and is slow to answer: that is a gateway, not an absence.
+    },
     stop: () => stopGateway(),
     restart: () => restartGateway(),
     async reach() {
@@ -426,20 +452,32 @@ export function realDeps(home: string, say: (line: string) => void = console.log
         return;
       }
       const { tls } = await localPeer(home, lan());
-      let misses = 0;
+      // Starting comes first and has its own allowance: a large home takes minutes to come up, and that is not a fault.
+      // The watch proper starts when the new build first answers.
+      const startBy = started + START_LIMIT;
       let matched = false;
-      while (Date.now() < deadline) {
+      while (!matched && Date.now() < startBy) {
+        try {
+          const running = await ask(tls, lan().port, 2500);
+          if (running === build) matched = true;
+          // The old copy can go on answering while it shuts down; that is not the new build failing.
+          else if (running && Date.now() - started > 150_000) return `it still runs build ${running}, not ${build}`;
+        } catch { /* Not up yet. */ }
+        if (!matched) await sleep(3000);
+      }
+      if (!matched) return `it did not start answering on the pack port within ${START_LIMIT / 60_000} minutes`;
+      const until = Date.now() + seconds * 1000;
+      let misses = 0;
+      while (Date.now() < until) {
+        await sleep(3000);
         try {
           const running = await ask(tls, lan().port, 2500);
           misses = 0;
-          if (running === build) matched = true;
-          else if (running && Date.now() - started > 20_000) return `it runs build ${running}, not ${build}`;
+          if (running !== build) return `it runs build ${running ?? 'unknown'}, not ${build}`;
         } catch {
-          if (++misses >= 3 && Date.now() - started > 15_000) return 'it stopped answering on the pack port';
+          if (++misses >= 3) return 'it stopped answering on the pack port';
         }
-        await sleep(3000);
       }
-      if (!matched) return `it never reported build ${build}`;
       try {
         const health = JSON.parse(readFileSync(join(home, 'lan', 'health.json'), 'utf8')) as { worst?: { at: number; ms: number } };
         if (health.worst && health.worst.at > started + 20_000 && health.worst.ms >= 5000) return `it stalled for ${health.worst.ms} ms`;

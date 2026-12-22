@@ -18,6 +18,16 @@ export function address(peer: Peer, found: Found[]) {
 const service = { type: 'openrappter', protocol: 'tcp' } as const;
 const warn = () => console.warn('Bonjour unavailable; try pairing by host.');
 
+/**
+ * A socket error (another program holding port 5353, a network that went away) comes out on the library's inner object,
+ * and nobody listening there means it ends the whole gateway. Being found is worth less than running.
+ */
+function open(failed: () => void) {
+  const mdns = new Bonjour({}, failed);
+  (mdns as unknown as { server?: { mdns?: { on(event: 'error', heard: () => void): void } } }).server?.mdns?.on('error', failed);
+  return mdns;
+}
+
 /** How often a member announces itself afresh. A socket that lost the network keeps running and hears nothing. */
 export const renewal = 10 * 60_000;
 
@@ -26,7 +36,7 @@ export const bonjour: Discovery = {
     let warned = false;
     const start = () => {
       const failed = () => { if (!warned) warn(); warned = true; };
-      const mdns = new Bonjour({}, failed);
+      const mdns = open(failed);
       // The name holds this machine's own certificate id, so nobody else can have it. With the probe, a gateway that
       // starts while the copy it replaces still answers takes itself for a stranger and stays silent until restarted.
       mdns.publish({ ...service, name: `OpenRappter-${id}`, port, probe: false,
@@ -36,8 +46,8 @@ export const bonjour: Discovery = {
     let mdns = start();
     const timer = setInterval(() => {
       const old = mdns;
-      mdns = start();
-      old.destroy(); // Without a goodbye: it is the same service, and the new copy is already answering.
+      try { mdns = start(); } catch { return; } // Keep the old copy and try again next time.
+      old.destroy(); // Without a goodbye: it is the same service, and the new copy takes over at once.
     }, renewal);
     timer.unref();
     return () => new Promise<void>(resolve => {
@@ -46,7 +56,7 @@ export const bonjour: Discovery = {
     });
   },
   async find(ms) {
-    const mdns = new Bonjour({}, warn);
+    const mdns = open(warn);
     const browser = mdns.find(service);
     try {
       await sleep(ms);

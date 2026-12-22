@@ -361,6 +361,11 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
         return { status: 'nothing', message: `#${taken.number} already covers ${f.id} (${taken.state.toLowerCase()}).` };
       }
       merged = pulls.map(p => p.headRefOid);
+      // It was picked only to look for a pull request this copy may have opened before it went down. There is none.
+      if (!opts.asked && (buildState(home).attempts[f.id]?.tries ?? 0) >= 3 && buildState(home).attempts[f.id].outcome === 'building') {
+        remember(home, f, { outcome: 'gave-up', why: 'tried three times' });
+        return { status: 'nothing', message: `${f.id} was tried three times.` };
+      }
     }
     await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: quiet });
     const base = (await git('rev-parse', 'HEAD')).trim();
@@ -381,7 +386,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       }
       claim = mine;
     }
-    remember(home, f, { outcome: 'building' });
+    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0 });
     const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: claim ?? '', holds: sha => { claim = sha; }, started: () => {
       started = true;
       const s = buildState(home);

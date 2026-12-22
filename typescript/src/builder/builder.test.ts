@@ -311,6 +311,12 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     const s = buildState(home);
     s.attempts[f.id] = { at: Date.now() - 7 * 3_600_000, tries: 3, outcome: 'building', subject: 'gateway', why: '', approved: true, files: ['src.js'], based: 0, head: 'a'.repeat(40) };
     storeState(home, s);
+    configure({ mode: 'pr' });
+    writer(`fs.writeFileSync(${JSON.stringify(join(root, 'fourth'))},'');${fixes}${says()}`);
+    expect(await build(home, deps())).toMatchObject({ status: 'nothing', message: `${f.id} was tried three times.` });
+    expect(existsSync(join(root, 'fourth'))).toBe(false);
+    expect(next(findings(home), buildState(home))).toBeUndefined();
+    storeState(home, s);
     taken = [{ number: 8, state: 'OPEN', mergedAt: null, isCrossRepository: false, headRefOid: 'a'.repeat(40) }];
     expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
     expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 8 });

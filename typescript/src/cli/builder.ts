@@ -1,13 +1,13 @@
 import type { Command } from 'commander';
 import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps } from '../builder/index.js';
 import { saveConfig } from '../env.js';
-import { findings } from '../findings/index.js';
-import { config, homeDir } from '../lan/peers.js';
+import { gatherFindings, workList } from '../findings/pack.js';
+import { config, homeDir, localPeer } from '../lan/peers.js';
 
-async function setMode(home: string, mode: 'off' | 'pr' | 'merge') {
+async function setMode(home: string, mode: 'off' | 'pr' | 'merge', faults?: 'here' | 'pack') {
   const { data, path } = config(home);
   const old = typeof data.builder === 'object' ? data.builder : {};
-  await saveConfig({ ...data, builder: { ...old, mode } }, path);
+  await saveConfig({ ...data, builder: { ...old, mode, ...(faults ? { faults } : {}) } }, path);
 }
 const words = { off: 'Builder off.', pr: 'Builder on: it opens pull requests; a person merges them.',
   merge: 'Builder on: it opens pull requests and merges the ones the merge rule allows.' };
@@ -16,13 +16,14 @@ export function registerBuilderCommand(program: Command): void {
   const cmd = program.command('builder').description('Fix what this copy noticed going wrong with itself: one finding, one pull request');
   cmd.command('on').description('Build by itself while the machine is idle (uses your coding assistant\'s plan)')
     .option('--merge', 'Also merge its own pull requests when every line of the merge rule holds')
-    .action(async (opts: { merge?: boolean }) => {
+    .option('--pack', 'Also work on what paired members say is wrong with them. They can then start work here without a card')
+    .action(async (opts: { merge?: boolean; pack?: boolean }) => {
       if (process.platform === 'win32') {
         process.exitCode = 75;
         return console.error('The builder runs on macOS and Linux. Turn it on on a paired member there; it covers this machine\'s kind of fault too.');
       }
-      await setMode(homeDir(), opts.merge ? 'merge' : 'pr');
-      console.log(words[opts.merge ? 'merge' : 'pr']);
+      await setMode(homeDir(), opts.merge ? 'merge' : 'pr', opts.pack ? 'pack' : 'here');
+      console.log(`${words[opts.merge ? 'merge' : 'pr']} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}`);
     });
   cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
   cmd.command('status', { isDefault: true }).action(() => {
@@ -33,14 +34,16 @@ export function registerBuilderCommand(program: Command): void {
     for (const [id, a] of Object.entries(s.attempts)) {
       console.log(`${id}  ${a.outcome.padEnd(8)}  ${a.pr ? `#${a.pr}  ` : ''}${a.subject}${a.waiting ? ` (${a.waiting})` : a.why ? ` (${a.why})` : ''}`);
     }
-    const item = next(findings(home), s);
-    console.log(item ? `Next: ${item.id} ${item.subject}` : 'Nothing to build.');
+    const item = next(workList(home, set.faults), s);
+    console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
   });
   cmd.command('run [finding]').description('Build one finding now')
     .option('--local', 'Stop before pushing; leave the result in the builder\'s own checkout')
     .action(async (id: string | undefined, opts: { local?: boolean }) => {
+      const { lan } = config(homeDir());
+      if (lan.enabled) await gatherFindings(homeDir(), await localPeer(homeDir(), lan));
       const done = await build(homeDir(), realDeps(), { id, asked: true, local: opts.local });
       console.log(done.message);
       process.exitCode = { opened: 0, draft: 0, kept: 0, nothing: 0, 'not-code': 0, refused: 75, 'gave-up': 1 }[done.status];

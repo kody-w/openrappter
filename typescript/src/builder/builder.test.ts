@@ -3,9 +3,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { findings, note, type Finding } from '../findings/index.js';
+import { findingId, findings, note, type Finding } from '../findings/index.js';
+import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, privateWhere, run,
+import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, privateWhere, run,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -56,7 +57,7 @@ beforeEach(() => {
   writer(fixes + says());
   reader(approves);
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
@@ -91,6 +92,42 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     note(home, 'stall', 'gateway', 'It stalled');
     writer(fixes + says(`,left:'x'.repeat(9000)`));
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+  });
+
+  it.each([['claude', 'copilot'], ['copilot', 'claude']])('uses the assistant that is signed in when %s is not', async (out, signedIn) => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!${process.execPath}\n${body}`, { mode: 0o700 });
+    tool(out, `console.log('Not logged in · Please run /login');process.exitCode=1`);
+    tool(signedIn, `const fs=require('fs');if(process.argv.join(' ').includes('task.md')){${fixes}${says()}}else{${approves}}`);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    configure({ writer: undefined, reader: undefined });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ tries: 1, approved: true });
+    expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain(`**Second reader** (${signedIn}`);
+    expect(git(bare, 'log', '-1', '--format=%B', `build/${f.id}`)).toContain(`Written by ${signedIn}, read by ${signedIn}.`);
+  });
+
+  it('builds a fault another member wrote down only when the owner allows it, and never merges that by itself', async () => {
+    const id = findingId('stall', 'elsewhere');
+    const said = { v: 1 as const, id, kind: 'stall' as const, subject: 'elsewhere', detail: 'It stalled', first: 1, last: Date.now(), count: 3, from: ['Attic'] };
+    vi.spyOn(pack, 'workList').mockImplementation((h, faults) => faults === 'pack' ? [said] : findings(h).map(f => ({ ...f, from: ['here'] })));
+    configure({ mode: 'pr' });
+    expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
+    const start = vi.fn();
+    tendBuilder(home, start, Date.now(), true);
+    expect(start).not.toHaveBeenCalled();
+    configure({ mode: 'merge', faults: 'pack' });
+    tendBuilder(home, start, Date.now(), true);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(await build(home, deps())).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `build/${id}:src.js`)).toBe('fixed');
+    const a = buildState(home).attempts[id];
+    expect(a.foreign).toBe(true);
+    expect(holdsMerge(buildSettings(home), a, {} as never)).toBe('another member asked for it, so a person merges it');
+    configure({});
+    expect(await build(home, deps(), { asked: true, id: 'ffff' })).toMatchObject({ status: 'nothing' });
   });
 
   it('opens a draft that says so when the reader still objects', async () => {
@@ -430,6 +467,11 @@ describe('merging its own', () => {
     expect(did('merge')).toEqual([['pr', 'merge', '7', '-R', 'someone/rappter', '--squash', '--match-head-commit', head]]);
     expect(findings(home)).toEqual([]);
     expect(findings(home, true)[0].closed?.why).toBe('fixed in #7');
+    // Other members are told with the time of the merge, not of noticing it; without one they are not told.
+    const s = buildState(home);
+    expect(fixedHere(s)).toEqual([]);
+    s.attempts[f.id].mergedAt = 1_797_000_000_000;
+    expect(fixedHere(s)).toEqual([{ id: f.id, pr: 7, at: 1_797_000_000_000 }]);
     expect(buildState(home).attempts[f.id].tries).toBe(0);
   });
 

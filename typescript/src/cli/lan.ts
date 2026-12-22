@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { saveConfig } from '../env.js';
-import { joinPack, pair, peerStatus, task, unreachable } from '../lan/client.js';
+import { joinPack, pair, peerStatus, task, unreachable, slow } from '../lan/client.js';
 import { address, bonjour, type Discovery } from '../lan/discovery.js';
 import { carrier, config, defaultPort, homeDir, identity, localPeer, peers, save, setCallsign, updatePeer } from '../lan/peers.js';
 import { acceptChannel, channels, watchChannels } from '../lan/channels.js';
@@ -12,7 +12,7 @@ import { carrierState, statePath, wideRoute } from '../lan/carrier-state.js';
 import { queueWide } from '../lan/carriers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
-import { drop, enqueue, job, newClaim, newTicket, outbox, waitForResult } from '../lan/outbox.js';
+import { complete, drop, enqueue, forgetDirect, job, newClaim, newTicket, noteDirect, outbox, savedAnswer, waitForResult } from '../lan/outbox.js';
 import { ability, bestMember } from '../lan/abilities.js';
 import { form, formation, formations, report } from '../lan/formation.js';
 
@@ -63,13 +63,26 @@ export async function remoteTask(name: string, message: string, { wait = true, t
   console.error(`Sent to ${peer.name}. The person at ${peer.name} must allow it on an approval card there (or on their ` +
     `phone, if that machine texts its cards).`);
   const direct = newClaim(ttl);
+  noteDirect(local.home, peer, direct, message);
+  console.error(`If this command stops first, read the answer with: openrappter lan outbox read ${direct.id}`);
+  let answer: string | undefined;
+  let reached: true | undefined;
   try {
-    return taskAnswer(await task(local, peer, message, direct));
+    answer = await task(local, peer, message, direct);
+    complete(local.home, peer, { id: direct.id, answer });
   } catch (error) {
-    if (!unreachable(error)) throw error;
+    if (!unreachable(error)) {
+      forgetDirect(local.home, peer, direct.id);
+      throw error;
+    }
+    // The connection can break after the member took the task, and a check-in may have brought the answer already.
+    answer = savedAnswer(local.home, direct.id);
+    if (slow(error)) reached = true;
   }
+  if (answer !== undefined) return taskAnswer(answer);
+  forgetDirect(local.home, peer, direct.id);
   const item = newTicket(direct);
-  enqueue(local.home, peer, item, message);
+  enqueue(local.home, peer, item, message, reached);
   console.error(`${peer.name} can't take incoming connections right now; the task is queued and will run ` +
     `when ${peer.name} checks in (it asks its owner first)`);
   return wait ? taskAnswer(await waitForResult(local.home, peer, item)) : item.id;
@@ -311,7 +324,11 @@ export function registerLanCommand(program: Command) {
           console.log(`Dropped ${id}`);
           return;
         }
-        if (action) throw new Error('Use lan outbox [drop <id>]');
+        if (action === 'read' && id) {
+          console.log(savedAnswer(home, id) ?? 'No answer yet.');
+          return;
+        }
+        if (action) throw new Error('Use lan outbox [read|drop <id>]');
         const rows = peers(home).flatMap(peer => outbox(home, peer).map(item =>
           `${item.id}  ${peer.name}  expires ${new Date(item.expires).toISOString()}`));
         console.log(rows.join('\n') || 'No queued tasks.');

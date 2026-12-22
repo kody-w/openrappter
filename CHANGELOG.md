@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A restarted member can be found on the network again.** A gateway that started while the copy it replaced was still answering heard its own name, took it for a stranger's and never announced itself, so new machines could not find it to join until another restart. It now always announces itself, and does so afresh every ten minutes in case the network went away.
 - **A busy machine can take a build again.** The updater put a good build back for one freeze of five seconds, on a machine whose old build had frozen dozens of times that day. Where the running build itself froze within the last day, only a freeze of a minute counts against the new one; freezes of a build that was put back do not loosen anything.
 - **Going back to an older build keeps the resting work going.** A resting step saved by a newer build was an unknown name to the older one, and every pass failed on it. Unknown steps are now left out.
 - **A frozen gateway is stopped, not skipped.** `gateway stop`, `gateway restart` and `openrappter update` asked the gateway once whether it was there and gave it one second. On a busy machine it did not answer in time, was taken for stopped, and the old build went on running, so a good update was put back. A port that is held but silent now counts as a running gateway, and it has three minutes to act on the request.

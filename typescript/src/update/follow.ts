@@ -13,7 +13,7 @@ import { check, installRoot } from './index.js';
 import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type State } from './state.js';
 
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
-  bad: z.string().array().optional(), proven: z.string().array().optional() });
+  bad: z.string().array().optional(), passed: z.string().array().optional(), proven: z.string().array().optional() });
 export const recheck = 6 * 3_600_000;
 
 export async function members(local: LocalPeer): Promise<Member[]> {

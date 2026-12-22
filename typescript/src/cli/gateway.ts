@@ -9,6 +9,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { inspect } from 'node:util';
+import { note } from '../findings/index.js';
 import { addVisit } from '../visits/index.js';
 import { serviceFile } from '../infra/hatch-service.js';
 import { config, homeDir, save } from '../lan/peers.js';
@@ -146,6 +148,41 @@ function lanReady() {
     const finish = (ready: boolean) => { socket.destroy(); resolve(ready); };
     socket.once('connect', () => finish(true)).once('error', () => finish(false)).setTimeout(1000, () => finish(false));
   });
+}
+
+/**
+ * A crash leaves its reason behind: a finding, the full error on stderr, and a non-zero exit so the supervisor starts
+ * the gateway again. Node hands a rejection nobody handled to this same event. The state is unknown: never carry on.
+ */
+export function recordCrashes() {
+  const home = homeDir();
+  process.on('uncaughtException', (error: unknown) => {
+    try {
+      console.error('Gateway crashed:', error);
+      const { subject, detail } = crashNote(error);
+      note(home, 'crash', subject, detail);
+    } finally { process.exit(1); }
+  });
+}
+
+const here = new URL('../../', import.meta.url).href;
+/** Messages quote addresses and headers. What could be a token does not go into a file others are given to read. */
+const redact = (text: string) => text.replace(/\d{6,}:[\w-]{20,}/g, '…').replace(/\?[^\s)"']+/g, '?…').replace(/(:\/\/)[^\s/@]+@/g, '$1…@').replace(/[\w+=-]{24,}/g, '…');
+
+/** What a crash is called and what is written down about it. Named by place, not by message or line: a restart loop must
+ * count up one finding, not write a new one each time. */
+export function crashNote(error: unknown, own = here) {
+  const { name, message, stack, code, cause } = (error instanceof Error ? error
+    : { name: 'Thrown value', message: inspect(error) }) as NodeJS.ErrnoException;
+  // Node names our modules by address (file:///C:/a%20b), and other code by path.
+  const roots = [own, fileURLToPath(own)];
+  // Our own frames, each with only the last folder of its path. An installed copy lies in a node_modules folder itself.
+  const frames = String(stack ?? '').split('\n').map(line => line.trim())
+    .filter(line => line.startsWith('at ') && !/node:/.test(line) && !roots.reduce((rest, root) => rest.split(root).pop()!, line).includes('node_modules'))
+    .map(line => line.replace(/(^at |\()(?:async )?(?:file:\/\/)?(?:\/|[A-Za-z]:[/\\]).*[/\\]([^/\\]+[/\\][^/\\]+:\d+:\d+)/, '$1$2'));
+  const why = cause instanceof Error ? ` (cause: ${redact(String(cause.message)).slice(0, 100)})` : '';
+  return { subject: [name, code, frames[0]?.replace(/:\d+:\d+/, '')].filter(Boolean).join(' '),
+    detail: [`${name}: ${redact(String(message)).slice(0, 200)}${why}`, ...frames].join(' ') };
 }
 
 // Address this run, never a possibly recycled PID from another worker.
@@ -291,6 +328,7 @@ export function registerGatewayCommand(program: Command): void {
     .option('-b, --bind <bind>', 'Bind address (loopback|all)', 'loopback')
     .option('--token <token>', 'Auth token')
     .action(async (options) => {
+      recordCrashes();
       const { GatewayServer } = await import('../gateway/server.js');
       const { doorsEnabled } = await import('../gateway/doors.js');
       const port = parseInt(options.port, 10);

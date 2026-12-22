@@ -110,8 +110,24 @@ describe('LAN peers', () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.clearAllMocks();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
+
+  /**
+   * Each member also checks in on its own 30-second timer. A test that drives them by hand can run longer than that on a
+   * slow machine, and a check-in in the middle of it adds requests or replaces what it is about to fold. This starts a
+   * member with that timer on a clock nobody advances.
+   */
+  async function quiet(home: string, name = settings.name) {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try { return (await startLan(home, { ...settings, name }, run, fake, host))!; }
+    finally { vi.useRealTimers(); }
+  }
+  async function byHand() {
+    await Promise.all([a.stop(), b.stop()]);
+    a = await quiet(a.local.home);
+    b = await quiet(b.local.home, 'B');
+  }
 
   async function show(server = b) {
     display = createConnection(socketPath(server.local.home));
@@ -851,6 +867,7 @@ describe('LAN peers', () => {
   });
 
   it('scans clones, folds verified branches and explicit work beside, then restores only those refs', async () => {
+    await byHand();
     const home = a.local.home;
     const left = join(root, 'left');
     const right = join(root, 'right');
@@ -927,7 +944,7 @@ describe('LAN peers', () => {
     const third = join(root, 'third');
     git(root, 'clone', '-q', left, third);
     git(third, 'remote', 'set-url', 'origin', 'ssh://git@example.org/pack/demo');
-    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    const c = await quiet(join(root, 'c'), 'C');
     try {
       put(c.local.home, 'config.json', '{"absorb":{"auto":"fold","owners":["pack"]}}');
       addRepo(c.local.home, third);
@@ -961,7 +978,7 @@ describe('LAN peers', () => {
     expect(await fold(a.local, peer)).toEqual([]);
     undo(home, copies.id);
     expect(git(left, 'for-each-ref', '--format=%(refname)', 'refs/absorbed')).toBe('refs/absorbed/old/demo');
-  }, 90000); // real git work across three checkouts: 25 to 35 s on a loaded machine
+  }, 240_000); // Real git work across three checkouts: over 30 s alone on a guarded Mac, and three times that when it is busy.
 
   it('absorbs both ways when only B can call out', async () => {
     for (const { local } of [a, b]) put(local.home, 'config.json', '{"absorb":{"auto":"fold"}}');
@@ -1824,15 +1841,7 @@ process.exit(${code});
 
   it('checks in both ways for thirty minutes with an open card and a multi-batch fold', async () => {
     vi.stubEnv('HOME', root);
-    // Each member also checks in on its own 30-second timer. This test drives every check-in by hand and counts the
-    // requests; on a slow machine it runs longer than 30 real seconds, and a timer firing inside the loop added pulls
-    // of its own. Start both members again with that timer on a clock nobody advances.
-    await Promise.all([a.stop(), b.stop()]);
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    try {
-      a = (await startLan(a.local.home, settings, run, fake, host))!;
-      b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
-    } finally { vi.useRealTimers(); }
+    await byHand(); // It counts the requests of every check-in.
     await relayHomes();
     const home = a.local.home;
     for (let i = 0; i < 32; i++) put(b.local.home, `agents/item${i}.py`, `print(${i})`);

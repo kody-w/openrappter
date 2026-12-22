@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.stubEnv('OPENRAPPTER_HOME', home);
   vi.stubEnv('OPENRAPPTER_NEEDS_DIR', undefined);
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 const write = async (path: string, content = 'x') => JSON.parse(await new ShellAgent().execute({ action: 'write', path, content }));
 
 it('does not let the file tool answer an approval card', async () => {

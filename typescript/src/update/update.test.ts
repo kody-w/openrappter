@@ -578,9 +578,7 @@ describe('self-update', () => {
       expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]);
       expect(s.started).toBe(1); // One updater at a time.
 
-      const state = updateState(home);
-      delete state.running;
-      storeState(home, state);
+      expect(await update(home, deps(), { root: install, to })).toMatchObject({ status: 'updated' });
       const next = commit(origin, 'typescript/src.txt', 'three');
       s.time = Date.now() + 7 * 3_600_000;
       await follow(home, local, s);
@@ -632,6 +630,13 @@ describe('self-update', () => {
       expect(await listOpen(home)).toEqual([]);
     });
 
+    it('keeps what a rollback by hand wrote while the members were being asked', async () => {
+      const to = commit(origin, 'typescript/src.txt', 'two');
+      const s = seam({ members: async () => { const state = updateState(home); state.bad[to] = { reason: 'by hand', at: 1 }; storeState(home, state); return []; } });
+      expect(await follow(home, local, s)).toEqual([expect.stringContaining('by hand')]);
+      expect(updateState(home).bad[to]).toMatchObject({ reason: 'by hand' });
+    });
+
     it('waits a day for a member that never moves, and not another day for each build', async () => {
       writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { mode: 'auto' } }));
       const s = seam({ members: async () => [{ id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 }] });
@@ -643,6 +648,11 @@ describe('self-update', () => {
       expect(await update(home, deps(), { root: install, to })).toMatchObject({ status: 'updated' });
       s.time += hour;
       expect(await follow(home, local, s)).toEqual([]);
+      const answers = s.members; // It misses a call, and answers again.
+      s.members = async () => [{ id: 'a', name: 'A' }];
+      s.time += hour;
+      expect(await follow(home, local, s)).toEqual([]);
+      s.members = answers;
       to = commit(origin, 'typescript/src.txt', 'three');
       s.time += 7 * hour;
       expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]);

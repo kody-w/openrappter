@@ -68,7 +68,8 @@ const ahead = (s: State, target: string) => s.checked?.newer.includes(target) ? 
 export function watchMembers(s: State, members: Member[], now: number) {
   const known = s.checked;
   s.still = Object.fromEntries(members.filter(m => known && m.build !== short(known.target))
-    .map(m => [m.id, s.still[m.id]?.build === (m.build ?? '') ? s.still[m.id] : { build: m.build ?? '', at: now }]));
+    // One that does not answer just now has not moved, as far as anyone knows.
+    .map(m => [m.id, s.still[m.id] && (!m.build || s.still[m.id].build === m.build) ? s.still[m.id] : { build: m.build ?? '', at: now }]));
 }
 
 /**
@@ -84,7 +85,7 @@ function lower(s: State, members: Member[], self: string, target: string, now: n
     const on = all.indexOf(m.build ?? '');
     if (on >= 0 && on <= at) return false; // It runs that build, or is past it.
     const still = s.still[m.id];
-    return now - (s.seen[target] ?? now) < day && !(still?.build === (m.build ?? '') && now - still.at >= day);
+    return now - (s.seen[target] ?? now) < day && !(still && (!m.build || still.build === m.build) && now - still.at >= day);
   });
 }
 

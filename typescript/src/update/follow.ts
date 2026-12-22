@@ -10,7 +10,7 @@ import { peers, type LocalPeer } from '../lan/peers.js';
 import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
-import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member } from './state.js';
+import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type State } from './state.js';
 
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
   bad: z.string().array().optional(), proven: z.string().array().optional() });
@@ -59,10 +59,13 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
     if (found.status === 'no-checkout') return [];
     s = updateState(home);
   }
+  if (s.checked?.behind && local) others ??= await deps.members(local);
+  // Asking the members takes seconds. An update or rollback by hand may have written meanwhile, and that stands.
+  const note = (change: (state: State) => void) => { s = updateState(home); change(s); storeState(home, s); };
+  s = updateState(home);
+  if (others) note(state => watchMembers(state, others!, now));
   const known = s.checked;
   if (!known) return [];
-  if (known.behind && local) others ??= await deps.members(local);
-  if (others) { watchMembers(s, others, now); storeState(home, s); }
   let target = choose(s, others ?? [], local?.id ?? '', now, soakMs) ?? known.target;
   // The owner's yes was for the build the card named. It holds, whatever has come out or was proven since.
   for (const sha of known.newer) {
@@ -79,14 +82,13 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   }
   if (!known.behind) return [];
   if (known.ahead) return [`Build ${short(known.target)} is out; this copy has its own commits and stays as it is`];
-  if (!s.seen[target]) { s.seen[target] = now; storeState(home, s); }
+  if (!s.seen[target]) note(state => { state.seen[target] ??= now; });
   const build = short(target);
   const card = `update-${build}`;
   const answer = await readAnswer(card, home);
   if (answer && !s.declined.includes(target) && !tried(s, target, now)) {
     if (answer.choice !== 1) {
-      s.declined.push(target);
-      storeState(home, s);
+      note(state => { state.declined.push(target); });
       return [];
     }
   }
@@ -111,8 +113,7 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   if (!spare && answer?.choice !== 1) return [`Build ${build} is out; it is taken when this machine has memory to spare`];
   const pid = deps.start(home, target);
   if (pid) {
-    s.running = { pid, at: now, to: target };
-    storeState(home, s);
+    note(state => { state.running = { pid, at: now, to: target }; });
   }
   return [`Updating to build ${build}`];
 }

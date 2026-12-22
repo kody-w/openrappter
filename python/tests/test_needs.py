@@ -255,6 +255,23 @@ def test_archived_answer_still_counts(folder):
     assert needs.read_answer("fold-1")["by"] == "imessage"
 
 
+@pytest.mark.parametrize("choice", [1, 1.0])
+def test_a_numbered_choice_always_closes_a_card(folder, choice):
+    card = needs.create("Update?", ["Update", "Later"])
+    (folder / f"{card['id']}.answer.json").write_text(json.dumps({"v": 1, "id": card["id"], "choice": choice}))
+    assert needs.list_open() == []
+    assert type(needs.read_answer(card["id"])["choice"]) is int
+    with pytest.raises(needs.NeedClosed):
+        needs.answer(card["id"], 2, "owner")
+
+
+def test_a_note_need_not_be_an_object(folder):
+    card = needs.create("Update?", ["Update", "Later"])
+    (folder / f"{card['id']}.answer.json").write_text('"Update, says copilot"')
+    assert [c["id"] for c in needs.list_open()] == [card["id"]]
+    assert needs.answer(card["id"], 2, "owner")["choice"] == 2
+
+
 @pytest.mark.parametrize("words", [{"label": "Update"}, {"choice": "Update"}, {"v": 1, "choice": True}])
 def test_words_that_are_no_answer_neither_close_nor_block_a_card(folder, words):
     card = needs.create("Update?", ["Update", "Later"])

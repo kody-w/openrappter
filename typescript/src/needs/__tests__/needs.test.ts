@@ -179,9 +179,16 @@ describe('gateway approval RPCs', () => {
     }
   });
 
-  it('never reopens a card with a numbered choice, which another program may have acted on', async () => {
+  it('takes a file that is not an object for a note', async () => {
     const card = await create('Update?', ['Update', 'Later']);
-    await writeFile(join(dir, `${card.id}.answer.json`), JSON.stringify({ v: 1, id: card.id, choice: 1 }));
+    await writeFile(join(dir, `${card.id}.answer.json`), '"Update, says copilot"');
+    expect((await listOpen()).map(c => c.id)).toEqual([card.id]);
+    expect(await answer(card.id, 2, 'owner')).toMatchObject({ choice: 2 });
+  });
+
+  it.each(['1', '1.0'])('never reopens a card with a numbered choice (%s), which another program may have acted on', async choice => {
+    const card = await create('Update?', ['Update', 'Later']);
+    await writeFile(join(dir, `${card.id}.answer.json`), `{"v":1,"id":"${card.id}","choice":${choice}}`);
     expect(await listOpen()).toEqual([]);
     await expect(answer(card.id, 2, 'owner')).rejects.toThrow(/already answered/i);
   });

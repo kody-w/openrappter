@@ -165,20 +165,24 @@ def answer(id: str, choice: int, by: str) -> dict:
 
 def read_answer(id: str) -> dict | None:
     result = _read(_path(id, ".answer.json"))
-    return result if _is_answer(result, id) else _archived_answer(id)
+    return {**result, "choice": int(result["choice"])} if _is_answer(result, id) else _archived_answer(id)
 
 
-def _is_answer(value: dict | None, id: str) -> bool:
+def _is_answer(value: object, id: str) -> bool:
     """The one line between an answer and a note, the same in TypeScript and the installer: some program may already
     have acted on a numbered choice, so a file with one always closes the card."""
-    return bool(value) and value.get("id") == id and type(value.get("choice")) is int
+    choice = value.get("choice") if isinstance(value, dict) and value.get("id") == id else None
+    return type(choice) is int or (type(choice) is float and choice.is_integer())
 
 
 def _only_note(id: str) -> bool:
     """Whole, but no answer: an assistant's or an older program's own words, without a numbered choice. It approves
     nothing, so it must not close the card either: the owner would never be asked, and their own answer refused.
     A file that is not whole may still be on its way and is left alone."""
-    value = _read(_path(id, ".answer.json"))
+    try:
+        value = json.loads(_path(id, ".answer.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return False
     return value is not None and not _is_answer(value, id)
 
 

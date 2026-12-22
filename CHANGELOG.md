@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On Windows the gateway no longer opens a console for every small program it starts.** It runs without a window, so Windows made one each time, about two seconds a call. An inventory scan took 45 to 60 seconds, around the clock; it now takes about four.
 - **On Windows two programs saving a memory at once no longer lose one.** The Python memory agent locked its file on macOS and Linux only. On every system it also no longer takes a damaged file for an empty one, which erased the rest at the next save.
 - **The assistant no longer forgets everything because of one bad moment.** A memory file that could not be read, for example because another program was halfway through writing it, counted as empty, and the next thing remembered was saved over all the rest. Several memories saved at once also replaced each other. Saves are now whole, take turns, and stop with an error when the file cannot be read.
+- **`openrappter findings show <id>` opens what a paired member noticed.** `findings --pack` listed it, and `show` then said "No such finding". Closing one that belongs to another member now says where to close it.
 
 ### Added
 

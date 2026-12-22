@@ -3,6 +3,7 @@
 
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py write <name> <commit> [<commit it began at>]
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py catch <decisions.json>
+  RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py meaning <meaning.json>
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py verify
 
 A frame lists every part the lineage grew since the two parted: where it is, what it says it is for, what it offers and
@@ -131,7 +132,7 @@ def verify():
                 raise SystemExit(f"{path}: step {step}: {reason}")
             body = frame["payload"]
             if folder.name == "genus":
-                if missing := unknown(body):
+                if missing := frame["kind"] == "body.catch" and unknown(body):
                     raise SystemExit(f"{path}: not in its lineage: {', '.join(missing)}")
             elif any(body[k] != v for k, v in parts(body["tip"], body["began"]).items()):
                 raise SystemExit(f"{path}: does not match git")
@@ -144,6 +145,8 @@ if __name__ == "__main__":
         write(*sys.argv[2:])
     elif sys.argv[1:2] == ["catch"] and len(sys.argv) == 3:
         catch(sys.argv[2])
+    elif sys.argv[1:2] == ["meaning"] and len(sys.argv) == 3:
+        add("genus", "body.meaning", json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")))
     elif sys.argv[1:] == ["verify"]:
         verify()
     else:

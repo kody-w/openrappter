@@ -1,0 +1,57 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.meaning",
+ "stream_id": "rappid:@kody-w/openrappter-genus:dbb6bc6e6f14ecf77b5131730b1026d37026911d184fdfd14deca72255c563db",
+ "seq": 1,
+ "utc": "2026-12-22T19:07:40.000Z",
+ "payload": {
+  "schema": "openrappter-meaning/1",
+  "term": "self-building",
+  "is": "Instances of one genus live out their own lives in parallel, each leaving frames. What their lives show to be better is dream caught back into the genus, and every instance can grow from there again.",
+  "in_the_owners_words": [
+   "It's all just RAPP frames being dream caught back as individual instances of these same genus living out their lives all by design to keep it as simple as possible",
+   "this is not drift this is parallel evolution",
+   "since it's all RAPP frames nothing ever goes away so these experimentations can happen without threat of killing the genus because any frame can be resumed if a dead end is hit for whatever reason in the evolutionary path on one lineage",
+   "And this is what -self building going forward means"
+  ],
+  "said": "2026-12-22",
+  "loop": [
+   {
+    "step": "live",
+    "means": "An instance grows from the genus in its own way, for its own person, machine and need."
+   },
+   {
+    "step": "frame",
+    "means": "What it became is written as a static RAPP frame on its own stream. Nobody else writes there."
+   },
+   {
+    "step": "read together",
+    "means": "The frames of several instances are loaded side by side, as they are."
+   },
+   {
+    "step": "catch",
+    "means": "What several grew by themselves shows a real need. The best of each goes back into the genus, as a frame bound to the ones it came from. Where they disagree, both answers are kept."
+   },
+   {
+    "step": "prove",
+    "means": "A caught trait enters the mainline as an ordinary change, under the merge rule."
+   },
+   {
+    "step": "go on",
+    "means": "Every instance keeps living and may take the new trait. None is merged over, corrected or ended by the catch."
+   }
+  ],
+  "dead_end": "Stop there, leave the frames, and resume from any earlier one. A dead end costs an instance some time, never the genus.",
+  "keeps_it_true": [
+   "Frames are only added, never rewritten.",
+   "The bytes a frame names stay reachable. Clear a copy only after another was read back and matched.",
+   "Resuming is tried, not assumed."
+  ],
+  "does_not_change": "What the person decides stays with the person. That an experiment can be undone is no reason to skip a yes: a message sent, money spent, a thing deleted or a private thing made public does not come back with a frame."
+ },
+ "payload_hash": "8cfa1933c301d7b23d39cf6390154f274c4478b483c7f2e698c57c0608c6095e",
+ "prev": "5acc36016ce17cabdd0b3d469d8074c895f95ee49140e6ec1ab5644d63a26bc2",
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "be9bf7346ce1be04b3540eaf639b2fcec13e96f8cddb8965c6a8086df2629e8d"
+}

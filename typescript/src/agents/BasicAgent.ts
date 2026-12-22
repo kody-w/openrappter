@@ -643,6 +643,8 @@ export function unfit(agent: BasicAgent): string | undefined {
   if (!about || typeof about !== 'object') return 'it does not say what it is (metadata)';
   if (typeof about.name !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(about.name)) return 'its name is not one word of letters and digits';
   if (typeof about.description !== 'string' || !about.description.trim()) return 'it does not say what it does (description)';
-  if (!about.parameters || typeof about.parameters !== 'object' || (about.parameters as { type?: unknown }).type !== 'object') return 'its parameters are not an object schema';
+  // None at all, or an empty one, means that it takes nothing.
+  const { parameters } = about as { parameters?: { type?: unknown } | null };
+  if (parameters != null && (typeof parameters !== 'object' || Object.keys(parameters).length && parameters.type !== 'object')) return 'its parameters are not an object schema';
   return typeof agent.perform === 'function' ? undefined : 'it has no perform';
 }

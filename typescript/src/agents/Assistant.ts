@@ -62,8 +62,9 @@ const saysItCannot = new RegExp(["\\bI(?:['’]m| am)? (?:currently |still |also
 const noticeWithin = 5000;
 
 const offers = 'I can try to learn it:';
+const toldUnfit = new WeakSet<BasicAgent>();
 const asTool = (agent: BasicAgent): Tool => ({ type: 'function', function: { name: agent.metadata.name, description: agent.metadata.description,
-  parameters: agent.metadata.parameters as unknown as Record<string, unknown> } });
+  parameters: (agent.metadata.parameters?.type ? agent.metadata.parameters : { type: 'object', properties: {}, required: [] }) as unknown as Record<string, unknown> } });
 
 /** Whose run a message belongs to. A symbol, so that a shortened copy keeps it and no provider is sent it. */
 const ofRun = Symbol('ofRun');
@@ -588,6 +589,10 @@ const now = learn.getLoadedAgents();
   private buildTools(): Tool[] {
     this.takeInLearned();
     // Wish is asked for by noticeWish only. One agent that is not right would make the model's service refuse every message.
+    for (const [name, agent] of this.agents) {
+      const wrong = unfit(agent);
+      if (wrong && !toldUnfit.has(agent)) { toldUnfit.add(agent); console.warn(`The agent ${name} is not used: ${wrong}.`); }
+    }
     return [...this.agents.values()].filter(agent => !unfit(agent) && agent.metadata.name !== 'Wish').map(asTool);
   }
 

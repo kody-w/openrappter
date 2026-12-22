@@ -9,7 +9,7 @@
  * - Graceful shutdown
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
@@ -17,6 +17,7 @@ import { Assistant } from './Assistant.js';
 import { BasicAgent } from './BasicAgent.js';
 import { LearnNewAgent, reaches } from './LearnNewAgent.js';
 import { WishAgent } from './WishAgent.js';
+import { loadUserAgent } from './AgentRegistry.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
 
@@ -206,6 +207,7 @@ describe('Assistant (direct Copilot API)', () => {
       expect(reaches("import { exec } from 'node:child_process'; eval(x)")).toBe('other programs, code it makes itself');
       expect(reaches("import { env } from 'node:process'")).toContain('sign-ins');
       expect(reaches("const { env } = process")).toContain('sign-ins');
+      expect(reaches('// process the text')).toContain('nothing');
       for (const name of ['node:sqlite', 'node:module', 'cluster', 'worker_threads', 'dns', 'axios']) expect(reaches(`import x from '${name}'`)).not.toContain('nothing');
       expect(reaches("import path from 'node:path'; import { createHash } from 'crypto'; return 1")).toContain('nothing');
       const agents = join(home, 'agents'), learn = new LearnNewAgent(agents, undefined, 'full');
@@ -227,7 +229,7 @@ describe('Assistant (direct Copilot API)', () => {
 
     it('takes away an agent that would stop every answer', async () => {
       const { say, call } = grow();
-      for (const inner of ['undefined', about('My Fax!'), about('Shell'), "{ name: 'Fax', description: '', parameters: { type: 'object' } }", "{ name: 'Fax', description: 'd' }"]) {
+      for (const inner of ['undefined', about('My Fax!'), about('Shell'), "{ name: 'Fax', description: '', parameters: { type: 'object' } }", "{ name: 'Fax', description: 'd', parameters: { type: 'string' } }"]) {
         const { agentLogs } = await say(call('LearnNew', { description: 'send a fax', name: 'Fax' }), { content: program('Fax', inner) }, { content: 'ok' });
         expect(agentLogs.join()).toContain('taken away again');
         expect(readdirSync(join(home, 'agents'))).toEqual([]);
@@ -247,6 +249,18 @@ describe('Assistant (direct Copilot API)', () => {
       // Vitest gives the first module again for the same path, Node does not: so it is the agent in use that is looked at.
       expect((assistant as unknown as { agents: Map<string, BasicAgent> }).agents.get('Fax')).toBe(loaded());
       expect((await say(call('LearnNew', { description: 'x', name: 'Shell' }), call('Shell', {}), { content: 'ok' })).agentLogs.join()).toMatch(/already.*real/s);
+    });
+
+    it('knows after a restart what it had learned before, and lets that be deleted and learned anew', async () => {
+      const agents = join(home, 'agents');
+      mkdirSync(agents);
+      writeFileSync(join(agents, 'morse_sound_agent.js'), program('MorseSound', "{ name: 'MorseSound', description: 'd' }"));
+      const { say, call, assistant, shared } = grow([['MorseSound', await loadUserAgent(join(agents, 'morse_sound_agent.js'))]]);
+      expect((await say(call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain('"says":"one"');
+      expect((await say(call('LearnNew', { action: 'delete', name: 'morse' }), call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain('Unknown agent: MorseSound');
+      expect((await say(call('LearnNew', { description: 'morse', name: 'MorseSound' }), { content: program('MorseSound', about('MorseSound')) }, { content: 'ok' })).agentLogs.join()).toContain('Created and loaded');
+      await say({ content: 'hi' });
+      expect((assistant as unknown as { agents: Map<string, BasicAgent> }).agents.get('MorseSound')).toBe(shared.getLoadedAgents().get('MorseSound'));
     });
 
     it('does not wait for a question that hangs, and asks none for a job or for words that only look like it', async () => {

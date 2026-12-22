@@ -44,7 +44,7 @@ export function reaches(code: string): string {
     else if (!inside.has(bare)) found.add(known.find(([, is]) => is.test(bare))?.[0] ?? `parts of this computer (${bare})`);
   }
   if (/\bfetch\s*\(|WebSocket|EventSource/.test(code)) found.add('the network');
-  if (/\bprocess\b/.test(code)) found.add('your settings and sign-ins in the environment');
+  if (/\bprocess\s*[.[]|=\s*process\b/.test(code)) found.add('your settings and sign-ins in the environment');
   if (/\beval\b|\bFunction\s*\(|\bimport\s*\(\s*[^'"\s]|globalThis/.test(code)) found.add('code it makes itself');
   return [...found].join(', ') || 'nothing outside itself that shows';
 }
@@ -706,7 +706,8 @@ ${performBody}
       if (decision !== 'allowed') return blocked(decision);
       await fs.unlink(filePath);
       // Also from what is in use, by the name in the file: it may have been found by a part of it.
-      for (const loaded of [...this.loadedAgents.keys(), name, this.sanitizeName(name)]) {
+      const named = fileName.replace(/_agent\.js$/, '').split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+      for (const loaded of new Set([...this.loadedAgents.keys(), name, this.sanitizeName(name), named])) {
         if (`${this.toSnakeCase(loaded)}_agent.js` === fileName) { this.loadedAgents.delete(loaded); this.gone.add(loaded); }
       }
       return JSON.stringify({

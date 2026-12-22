@@ -5,6 +5,9 @@
 >
 > Think of code as its own memory: code/memory first design.
 >
+> Two different instances of OpenRappter that grew independently by design can be used as signal of what should go back into
+> the genus. This is not drift, this is parallel evolution.
+>
 > The owner, December 22, 2026
 
 What came before is intent, not a fixed plan. This page says where two things do one job, what each does that the other
@@ -17,6 +20,50 @@ it unless it says so.
 2. **Same job, different place:** share the format and the code that does it, and keep two callers.
 3. **Different job, same words:** rename one.
 4. **A niche has to be shown.** Name a situation in which the other one fails. "It was built for something else" is not one.
+
+## Two lineages, one genus
+
+OpenRappter has grown twice from the same bones, the commit `f1b45cb6` of July 11, 2026:
+
+- **The many-minds lineage** grew inward: many minds on one computer, a creature on the screen, Synapse. 487 commits, kept
+  on `archive/public-main-pre-reset-20261214`.
+- **The many-machines lineage** is main since December 14: many computers, each with its own instance, that find, help and
+  heal each other. 130 commits so far.
+
+Neither is a mistake of the other. Read together, they say what the genus needs:
+
+| What we see | What it means |
+|---|---|
+| Both grew it | The need is real. It belongs in the genus, in the simplest form that serves both |
+| Both grew it, differently | The difference is the niche. The genus takes what is shared, each keeps its own way of doing it |
+| One grew it and uses it | A trait of that lineage. It stays there and can travel to others as a card |
+| One grew it and nothing uses it | Let it go there |
+| One reaches for the other's | They already want to be joined at that point |
+
+**What both grew**
+
+| Need | Many minds | Many machines | For the genus |
+|---|---|---|---|
+| Ask the person | cards in one folder (`needs.rs`) | the same card, answered from any channel (`needs/`) | the card. Almost the same shape in both, so probably carried over, not grown twice |
+| A yes before acting | `doors.rs` | `security/ask-first.ts` | a caller asks once, and the answer is a card |
+| Know what is already here | `find.rs`: every AI on this computer | `lan/find.ts`: ask every paired machine | one question, "where is it?", asked near first, then far |
+| Two workers, one thing | `hold.rs`: a hold on any path | `lan/benches.ts`: a lease on a repository | say what you are changing, and let go after |
+| Clear up without losing anything | `tidy.rs`: programs, with undo | `tidy.py`: files, after a yes | nothing goes without a way back |
+| Tend itself while nobody is asking | `nightly.rs` | `lan/homeostasis.ts` | a quiet pass that changes little and reports only what needs a person |
+| Update without breaking | `swap.rs` | `update/`: build beside, check, undo by itself | the second, which covers more |
+| Think with a sign-in that is already there | `helper_mind.rs` | `providers/borrowed-token.ts` | borrow what is present, and own no key |
+| Notice its own faults | `trouble.rs`: a report a person sends | `findings/`: a work list the builder takes up | the finding |
+| See the whole pack | `pack.rs`: the minds on this computer | `lan/pack.ts`: the machines | one view of members, wherever they live |
+
+The last row says most. Both lineages came to **many members, one organism**: one inside a computer, the other between
+computers. A member is the same thing in both, a soul with its agents and its memory. That is the home, and it is what
+should go back into the genus first.
+
+**How far to trust this.** The same owner directed both, and main grew its versions one to two weeks after the other lineage
+did. So growing twice proves the need. It does not prove that either form is best, and each row needs its own check.
+
+**Keep both alive.** Joining the genus must not end a lineage. Neither is merged over the other, and each goes on growing
+where it lives.
 
 ## Code is memory
 
@@ -31,9 +78,8 @@ Two differences are real and stay:
 
 ## Keeper and Synapse
 
-[Keeper](../keeper/README.md) files agents in a RAR, loads decks and looks after the Brainstem. Synapse was a host that
-answered for many Brainstem homes at one address. It left main when main was restored on December 14 (`20996cc1`) and is
-kept on `archive/public-main-pre-reset-20261214`, in `src/synapse*.rs` and `synapse/worker.py`.
+[Keeper](../keeper/README.md) files agents in a RAR, loads decks and looks after the Brainstem. Synapse is the many-minds lineage's host: it
+answers for many Brainstem homes at one address (`src/synapse*.rs` and `synapse/worker.py` on that lineage's branch).
 
 | | Keeper | Synapse | Same job? |
 |---|---|---|---|
@@ -68,10 +114,12 @@ kept on `archive/public-main-pre-reset-20261214`, in `src/synapse*.rs` and `syna
 
 **What stays apart:** isolation, waking, `branch` and `keep` with Synapse; RARs, cards, filing, sharing and `carry` with Keeper.
 
-**One thing to settle first.** Main still reads Synapse's folders (`typescript/src/lan/healers.ts` looks in `synapse/packs`
-and `synapse/homes`), though nothing in main writes them. Either homes come back as the shared format, which this page
-recommends, or that code goes. Bringing back all of Synapse is not recommended: main needs the home, not the host, until
-two callers on one machine need keeping apart.
+**Where they already reach for each other.** On December 21, a week after the lineages parted, main learned to run the healers
+of Synapse packs (`typescript/src/lan/healers.ts` reads `synapse/packs` and `synapse/homes`). That is a joint, not a leftover.
+It should rest on the written home format rather than on folder names that only one side defines.
+
+**For the genus:** the home. **For the many-minds lineage:** the host that keeps homes apart, which stays alive and grows
+there. Main takes it in when two callers on one machine need keeping apart, by carrying it over, not by building a third one.
 
 ## Other places where one would do
 
@@ -90,6 +138,6 @@ two callers on one machine need keeping apart.
 2. **The home as one written format**, with one history for code and memory. Everything else rests on it.
 3. **Keeper loads a deck into a home.** That also lets a frame wake beside the deck in use (#767).
 4. **One LearnNew**, once a home can hold and undo what it learns.
-5. **Synapse's isolation**, when two callers on one machine need it.
+5. **Synapse's host**, carried over from its own lineage when two callers on one machine need it.
 
 Each step ends with something deleted. A step that only adds has not unified anything.

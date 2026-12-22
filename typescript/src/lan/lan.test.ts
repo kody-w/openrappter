@@ -1125,6 +1125,14 @@ describe('LAN peers', () => {
       expect(turnedAway(b.local.home)).toEqual([]);
       updatePeer(b.local.home, a.local.id);
       expect(turnedAway(b.local.home)).toEqual([a.local.id]);
+      // A damaged list forgets nobody: it stays as it is, and until it is repaired the pack vouches for no one.
+      const list = join(b.local.home, 'lan', 'turned-away.json');
+      writeFileSync(list, '["');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect(await vouchers(b.local.home, a.local.id)).toEqual([]);
+      turnAway(b.local.home, c.local.id);
+      expect(readFileSync(list, 'utf8')).toBe('["');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('admits nobody by itself'));
     }, 30_000);
 
     it('remembers the owner\'s Not now, and does not pass on a pairing the pack made by itself', async () => {

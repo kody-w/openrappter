@@ -8,7 +8,7 @@ import { config, localPeer, peers, turnedAway, type Peer } from './peers.js';
  * pull-only or on an older build simply don't vouch.
  */
 export async function vouchers(home: string, id: string, timeout = 3000): Promise<string[]> {
-  if (turnedAway(home).includes(id)) return [];
+  if (turnedAway(home)?.includes(id) ?? true) return [];
   const members = peers(home).filter(p => p.id !== id);
   if (!members.length) return [];
   const local = await localPeer(home, config(home).lan);

@@ -123,12 +123,16 @@ export function redactTokens(text: string, known: Peer[]) {
 
 // Machines the owner declined or unpaired here. The pack never admits one of these by itself; pairing it again does.
 const awayFile = (home: string) => join(home, 'lan', 'turned-away.json');
-export function turnedAway(home: string): string[] {
-  try { return z.string().array().parse(JSON.parse(readFileSync(awayFile(home), 'utf8'))); } catch { return []; }
+/** Undefined when the list is there but cannot be read: then nobody is vouched in, and it is not written over. */
+export function turnedAway(home: string): string[] | undefined {
+  if (!existsSync(awayFile(home))) return [];
+  try { return z.string().array().parse(JSON.parse(readFileSync(awayFile(home), 'utf8'))); } catch { return undefined; }
 }
 export function turnAway(home: string, id: string, away = true) {
-  const list = turnedAway(home).filter(other => other !== id);
-  if (!away && list.length === turnedAway(home).length) return;
+  const known = turnedAway(home);
+  if (!known) return console.warn(`Cannot read ${awayFile(home)}; the pack admits nobody by itself until it is repaired or removed.`);
+  const list = known.filter(other => other !== id);
+  if (!away && list.length === known.length) return;
   if (away) list.push(id);
   mkdirSync(join(home, 'lan'), { recursive: true, mode: 0o700 });
   save(awayFile(home), JSON.stringify(list.slice(-500)));

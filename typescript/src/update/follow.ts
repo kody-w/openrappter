@@ -10,10 +10,10 @@ import { peers, type LocalPeer } from '../lan/peers.js';
 import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
-import { decide, short, storeState, tried, updateSettings, updateState, type Member } from './state.js';
+import { choose, decide, short, storeState, tried, updateSettings, updateState, type Member } from './state.js';
 
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
-  bad: z.string().array().optional() });
+  bad: z.string().array().optional(), proven: z.string().array().optional() });
 export const recheck = 6 * 3_600_000;
 
 export async function members(local: LocalPeer): Promise<Member[]> {
@@ -25,8 +25,9 @@ export async function members(local: LocalPeer): Promise<Member[]> {
   }));
 }
 
-/** Start `openrappter update` in a process of its own: it restarts the gateway. */
-export const startUpdate = (home: string) => detach(home, 'update', ['update']);
+/** Start `openrappter update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
+ * not one that came out since. */
+export const startUpdate = (home: string, to: string) => detach(home, 'update', ['update', '--to', to]);
 const start = startUpdate;
 
 export interface Follow { check: typeof check; members: typeof members; start: typeof start; now: () => number; installed: boolean }
@@ -38,10 +39,19 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   const { mode, soakMinutes } = updateSettings(home);
   if (mode === 'off' || !deps.installed) return [];
   const now = deps.now();
+  const soakMs = soakMinutes * 60_000;
   let s = updateState(home);
   if (s.running && now - s.running.at < 45 * 60_000) return [`Updating to build ${short(s.running.to)}`];
   // Fetching is the slow part; an open card or a wait is rechecked every pass from what is already known.
-  if (!s.checked || now - s.checked.at >= recheck) {
+  let others: Member[] | undefined;
+  let stale = !s.checked || now - s.checked.at >= recheck;
+  if (!stale && local && now - s.checked!.at >= soakMs) {
+    // A member runs a build this one has not heard of: look now, not in some hours.
+    others = await deps.members(local);
+    const heard = [...s.checked!.newer, ...(s.applied ? [s.applied.to] : [])].map(short);
+    stale = others.some(m => m.build && !heard.includes(m.build));
+  }
+  if (stale) {
     let root: string;
     try { root = installRoot(); } catch { return []; }
     const found = await deps.check(home, root).catch(() => undefined);
@@ -51,15 +61,17 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   }
   const known = s.checked;
   if (!known) return [];
+  if (known.behind && local) others ??= await deps.members(local);
+  const target = choose(s, others ?? [], now, soakMs) ?? known.target;
   // A question about a build this copy has, or has gone past, is nobody's to answer any more. Taken back, not closed:
   // should that build be on offer again, it is asked again.
-  const current = known.behind ? `update-${short(known.target)}` : undefined;
+  const current = known.behind ? `update-${short(target)}` : undefined;
   for (const old of await listOpen(home)) {
     if (/^update-[0-9a-f]{8}$/.test(old.id) && old.source === 'update' && old.id !== current) await withdraw(old.id, home);
   }
   if (!known.behind) return [];
   if (known.ahead) return [`Build ${short(known.target)} is out; this copy has its own commits and stays as it is`];
-  const target = known.target;
+  if (!s.seen[target]) { s.seen[target] = now; storeState(home, s); }
   const build = short(target);
   const card = `update-${build}`;
   const answer = await readAnswer(card, home);
@@ -70,18 +82,17 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
       return [];
     }
   }
-  const others = local ? await deps.members(local) : [];
   const verdict = decide({ mode: answer?.choice === 1 ? 'auto' : mode, self: local?.id ?? '', target, state: s,
-    members: others, now, soakMs: soakMinutes * 60_000 });
+    members: others ?? [], now, soakMs });
   if (verdict.action === 'wait') return [verdict.line];
   if (verdict.action === 'none') return [];
   if (verdict.action === 'ask') {
     if (!await get(card, home)) {
-      const proven = others.filter(m => m.build === build && m.since !== undefined)
+      const proven = (others ?? []).filter(m => m.build === build && m.since !== undefined)
         .map(m => `${m.name} has run it for ${Math.max(1, Math.round((now - m.since!) / 3_600_000))} hour(s).`);
       await create(`Update ${local?.name ?? 'this machine'} to build ${build}?`, ['Update', 'Not now'], {
         id: card, class: 'update', source: 'update', gateway: false,
-        ctx: [`${known.behind} commit(s) newer than what runs here.`, ...proven,
+        ctx: [`${known.newer.includes(target) ? known.newer.length - known.newer.indexOf(target) : known.behind} commit(s) newer than what runs here.`, ...proven,
           'It builds beside the running copy, restarts the gateway, checks the pack still connects both ways, and puts the old build back by itself if anything is worse.'].join(' '),
       }, home);
     }
@@ -89,7 +100,7 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   }
   // Building takes memory. By itself it waits for some; when the owner said yes, it goes ahead.
   if (!spare && answer?.choice !== 1) return [`Build ${build} is out; it is taken when this machine has memory to spare`];
-  const pid = deps.start(home);
+  const pid = deps.start(home, target);
   if (pid) {
     s.running = { pid, at: now, to: target };
     storeState(home, s);

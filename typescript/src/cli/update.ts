@@ -8,11 +8,12 @@ export function registerUpdateCommand(program: Command): void {
   program
     .command('update')
     .description('Update this copy: build beside the running one, swap, restart, check the pack, undo by itself if worse')
+    .option('--to <commit>', 'Take this build of the channel instead of the newest one')
     .option('--check', 'Only say whether a newer build is out')
     .option('--rollback', 'Return to the build before the last update')
     .option('--force', 'Override a gateway lease, an open gateway card, or an earlier failed try of this build')
     .option('--soak <seconds>', 'How long to watch the restarted gateway before asking the pack', '90')
-    .action(async (opts: { check?: boolean; rollback?: boolean; force?: boolean; soak: string }) => {
+    .action(async (opts: { to?: string; check?: boolean; rollback?: boolean; force?: boolean; soak: string }) => {
       const home = homeDir();
       const deps = realDeps(home);
       if (opts.rollback) {
@@ -22,7 +23,7 @@ export function registerUpdateCommand(program: Command): void {
         return;
       }
       if (opts.check) {
-        const found = await check(home);
+        const found = await check(home, undefined, opts.to);
         const { channel, mode } = updateSettings(home);
         if (found.status === 'no-checkout') return console.log('This copy was not installed from a checkout. Run the installer again to update it.');
         const tried = triedHere(updateState(home), found.target);
@@ -36,7 +37,7 @@ export function registerUpdateCommand(program: Command): void {
       }
       const soak = Number(opts.soak);
       if (!Number.isFinite(soak) || soak < 10 || soak > 3600) throw new Error('Choose --soak between 10 and 3600 seconds');
-      const done = await update(home, deps, { force: opts.force, soak });
+      const done = await update(home, deps, { force: opts.force, soak, to: opts.to });
       console.log(done.message);
       process.exitCode = outcomes[done.status];
     });

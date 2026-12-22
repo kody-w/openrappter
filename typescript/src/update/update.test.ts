@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { tried, stallAllowance, check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
+import { tried, stallAllowance, check, choose, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
 
 // Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
 // and a test cut off midway leaves its folder in use for the cleanup.
@@ -320,6 +320,38 @@ describe('self-update', () => {
     expect(from).not.toBe(to);
   });
 
+  it('takes a named build of the channel, and only such a one', async () => {
+    const two = commit(origin, 'typescript/src.txt', 'two');
+    const three = commit(origin, 'typescript/src.txt', 'three');
+    sh(origin, 'checkout', '-qb', 'side');
+    const side = commit(origin, 'typescript/src.txt', 'side');
+    sh(origin, 'checkout', '-q', 'main');
+    for (const no of [side, 'f'.repeat(40), 'main', '--force', '']) await expect(update(home, deps(), { root: install, to: no })).rejects.toThrow('There is no build');
+    expect(live()).toBe('one');
+    expect(await update(home, deps(), { root: install, to: short(two) })).toMatchObject({ status: 'updated', to: two });
+    expect(live()).toBe('two');
+    expect(updateState(home)).toMatchObject({ checked: { target: three, behind: 1, newer: [three] }, proven: [] });
+    expect(await update(home, deps(), { root: install, to: two })).toMatchObject({ status: 'current' });
+    // It ran for the trial time, so it stays on offer after this machine moved on.
+    const s = updateState(home); s.applied!.at -= 31 * 60_000; storeState(home, s);
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: three });
+    expect(updateState(home).proven).toEqual([short(two)]);
+    expect(await update(home, deps(), { root: install, to: two })).toMatchObject({ status: 'current', message: expect.stringContaining('already') }); // Never backwards.
+    expect(live()).toBe('three');
+  });
+
+  it('takes a named build that a shallow checkout does not have yet', async () => {
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    commit(origin, 'typescript/src.txt', 'three');
+    rmSync(install, { recursive: true, force: true });
+    execFileSync('git', ['clone', '-q', '--depth', '1', `file://${origin}`, install]);
+    sh(install, 'fetch', '-q', '--depth', '1', 'origin', sh(origin, 'rev-list', '--max-parents=0', 'HEAD'));
+    sh(install, 'reset', '-q', '--hard', 'FETCH_HEAD');
+    put(install, 'typescript/dist/index.js', 'one');
+    mkdirSync(join(install, 'typescript/node_modules'), { recursive: true });
+    expect(await update(home, deps(), { root: install, to })).toMatchObject({ status: 'updated', to });
+  });
+
   it('updates a shallow checkout, as the installer may leave one', async () => {
     commit(origin, 'typescript/src.txt', 'two');
     commit(origin, 'typescript/src.txt', 'three');
@@ -431,6 +463,33 @@ describe('self-update', () => {
       expect(decide({ ...base, state: state(), members: [{ ...soaking, since: base.now - 31 * 60_000 }] })).toEqual({ action: 'update' });
     });
 
+    it('takes a proven build although main has moved on, and leaves a member its own trial', () => {
+      const [mid, old] = ['b'.repeat(40), 'c'.repeat(40)];
+      const s = () => ({ ...state(), checked: { at: base.now, target, behind: 3, ahead: 0, newer: [target, mid, old] } });
+      const pick = (members: Member[], st = s()) => choose(st, members, base.now, base.soakMs);
+      const a = { id: 'a', name: 'A', follows: true, build, since: base.now - 60_000, proven: [short(mid), short(old)] };
+      expect(pick([])).toBe(target);
+      expect(pick([a])).toBe(mid); // The newest that is proven, not the newest.
+      expect(pick([{ ...a, proven: [] }])).toBe(target);
+      expect(pick([{ ...a, proven: [], build: short(old), since: 0 }])).toBe(old); // Proven by running it still.
+      expect(pick([a, { id: 'z', name: 'Z', bad: [short(mid)] }])).toBe(old);
+      expect(pick([a], { ...s(), declined: [mid] })).toBe(old);
+      expect(pick([a], { ...s(), bad: { [mid]: { reason: 'it stalled', at: 1 } } })).toBe(old);
+      // The lowest member is already trying the next one. That does not hold up the one it has proven.
+      expect(decide({ ...base, target: mid, state: s(), members: [a] })).toEqual({ action: 'update' });
+      // Still one at a time: another member is trying this very build.
+      expect(decide({ ...base, target: mid, state: s(), members: [a, { id: 'z', name: 'Z', build: short(mid), since: base.now - 60_000 }] }))
+        .toMatchObject({ action: 'wait', line: expect.stringContaining('Z is trying') });
+      // A lower member on an old build takes it first.
+      expect(decide({ ...base, target: mid, state: s(), members: [a, { id: 'b', name: 'B', follows: true, build: 'old00000', since: 0 }] }))
+        .toMatchObject({ action: 'wait', line: expect.stringContaining('B takes build') });
+      // Nothing is proven, and a member is trying an older one than the newest: wait for it.
+      expect(decide({ ...base, state: s(), members: [{ ...a, proven: [], build: short(old) }] })).toMatchObject({ action: 'wait', line: expect.stringContaining(`A is trying build ${short(old)}`) });
+      const trying = { ...s(), applied: { from: old, to: mid, at: base.now - 60_000, lock: false } };
+      expect(decide({ ...base, state: trying, members: [{ id: 'z', name: 'Z', follows: true }] })).toMatchObject({ action: 'wait', line: expect.stringContaining('This machine is trying') });
+      expect(decide({ ...base, state: trying, members: [] })).toEqual({ action: 'update' }); // Nobody waits for it.
+    });
+
     it('never takes a build that was put back anywhere, and stops waiting for a member that never moves', () => {
       expect(decide({ ...base, state: state(), members: [{ id: 'z', name: 'Z', bad: [build] }] }))
         .toMatchObject({ action: 'wait', line: `Z tried build ${build} and put it back; this machine stays as it is` });
@@ -504,6 +563,25 @@ describe('self-update', () => {
       s.time += 7 * 3_600_000;
       expect(await follow(home, local, s)).toEqual([`Waiting for your answer: update to build ${short(second)}`]);
       expect(await open()).toContain(`update-${short(second)}`);
+    });
+
+    it('starts the proven build by its commit, and looks again when a member runs one it has not heard of', async () => {
+      writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { mode: 'auto' } }));
+      const first = commit(origin, 'typescript/src.txt', 'two');
+      const a = { id: 'a', name: 'A', follows: true, build: short(first), since: Date.now() - 60_000 };
+      const started: string[] = [];
+      let pack: Member[] = [a];
+      const s = seam({ members: async () => pack, start: (_, to) => { started.push(to); return 4242; } });
+      expect(await follow(home, local, s)).toEqual([expect.stringContaining('A is trying')]);
+      const second = commit(origin, 'typescript/src.txt', 'three');
+      pack = [{ ...a, build: short(second), since: Date.now(), proven: [short(first)] }];
+      s.time += 31 * 60_000;
+      pack[0].since = s.time;
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(first)}`]);
+      expect(s.checks).toBe(2);
+      expect(started).toEqual([first]);
+      expect(await update(home, deps(), { root: install, to: started[0] })).toMatchObject({ status: 'updated', to: first });
+      expect(updateState(home).checked).toMatchObject({ target: second, behind: 1, newer: [second] });
     });
 
     it('updates by itself in auto mode, waits its turn, and does nothing when off', async () => {

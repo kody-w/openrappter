@@ -2,6 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## The Goal
+
+An adaptive digital organism that builds itself, on the bones the owner laid down. Before starting or merging anything, ask
+whether it gets us there: see [Growth](docs/growth.md#the-question-behind-every-decision).
+
 ## Development Philosophy
 
 Make a plan, write test cases, build the application, run those tests until the application passes, then publish to the public repo and let the user know when they can test.

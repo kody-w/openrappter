@@ -20,6 +20,23 @@ The picture only helps to remember the parts. What counts is the right-hand colu
 | **Homeostasis** | Limits on speed, cost and number of open changes. Growth without them is a tumour. | [resting steps](homeostasis.md), `perDay`, `maxOpen` |
 | **Membrane** | What the person decides. Nothing inside may open it further; the person can, for stated kinds of question, until they close it again. | [approval cards](needs.md), and [stand-ins](stand-in.md) the owner turned on |
 
+## The question behind every decision
+
+The owner's goal, and the test they set for every choice made here (22 December 2026): "does this get us to our final
+goal of this being an adaptive digital organism that builds itself based on the bones I laid out over the past 2 years?"
+
+Whoever builds, reviews or merges asks it before starting:
+
+- **Builds itself.** Does the next cycle need the person less, or go better, because of this? Mend a broken step of the
+  cycle before adding something new beside it.
+- **Adaptive.** Does it let a copy notice, learn or change by itself, where a person had to before?
+- **On the bones.** Does it extend what the owner laid down? One file is one agent, and the code is the contract. Context
+  is gathered before acting. It runs on the owner's own machines first. Differences between machines are kept. Look for the
+  older version of an idea before writing a new one.
+
+Three times no: leave it, and say so. The question picks what to work on. It does not replace a check, a second reader or
+the owner's word, and "it serves the goal" is never a reason to open [the membrane](#the-membrane).
+
 ## One cycle
 
 1. **Feel.** A real failure in real use becomes a finding. A change answers a finding or something the person asked for;

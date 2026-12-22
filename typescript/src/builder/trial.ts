@@ -6,10 +6,14 @@
  * by a NAME, which a throwaway home does not change. So the member sees only what is listed here: a home, folders and a port
  * of its own, no word of the environment that is not named, and stand-ins for every program that acts on the machine. The
  * trial starts nothing before it has looked that the stand-ins are what would be found.
+ *
+ * What it does not see: members talking to each other, and what goes wrong later than half a minute after a start. It is no
+ * sandbox: code that names a program by its full path gets the real one, as in the builder's tests.
  */
 import { execFile, execFileSync } from 'node:child_process';
-import { chmodSync, constants, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { request } from 'node:https';
 import { delimiter, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -22,9 +26,9 @@ const ownersPorts = [18790, 18791, 7071];
 const minute = 60_000;
 
 export interface Trial { ran: string[]; failed?: string }
-interface Member { dir: string; install: string; port: number; env: NodeJS.ProcessEnv }
+interface Member { dir: string; install: string; port: number; lan: number; env: NodeJS.ProcessEnv }
 
-/** The whole environment of the member. Nothing is taken over from ours but how to reach git, node and npm. */
+/** The whole environment of the member. Nothing is taken over from ours but how to reach git, node, npm and the network. */
 export function memberEnv(dir: string, port: number, path = process.env.PATH ?? ''): NodeJS.ProcessEnv {
   const bin = join(dir, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -39,7 +43,8 @@ export function memberEnv(dir: string, port: number, path = process.env.PATH ?? 
     symlinkSync(at, join(bin, name));
   }
   mkdirSync(join(dir, 'user'), { recursive: true });
-  return { HOME: join(dir, 'user'), OPENRAPPTER_HOME: join(dir, 'home'), OPENRAPPTER_PORT: String(port), OPENRAPPTER_KEEP_BRAINSTEM: '0',
+  const proxy = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(https?|no)_proxy$/i.test(name)));
+  return { ...proxy, HOME: join(dir, 'user'), OPENRAPPTER_HOME: join(dir, 'h'), OPENRAPPTER_LAN_ALONE: '1', OPENRAPPTER_PORT: String(port), OPENRAPPTER_KEEP_BRAINSTEM: '0',
     PATH: [bin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter), TMPDIR: dir, LANG: 'C', CI: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
 }
 
@@ -52,6 +57,8 @@ export function unsafe(env: NodeJS.ProcessEnv, dir: string): string | undefined 
   }
   for (const key of ['HOME', 'OPENRAPPTER_HOME']) if (!env[key]?.startsWith(`${dir}/`)) return `${key} is not a throwaway one`;
   if (ownersPorts.includes(Number(env.OPENRAPPTER_PORT ?? 18790))) return 'the port is one of the owner\'s';
+  if (env.OPENRAPPTER_LAN_ALONE !== '1') return 'it would announce itself on the network';
+  if (join(dir, 'h', 'lan', 'pair.sock').length > 103) return 'the name of its folder is too long for a socket';
   return undefined;
 }
 
@@ -70,20 +77,31 @@ async function answers(m: Member, ms: number): Promise<string | undefined> {
     try {
       const r = await fetch(`http://127.0.0.1:${m.port}/health`, { signal: AbortSignal.timeout(2000) });
       if ((await r.json() as { checks?: { gateway?: boolean } }).checks?.gateway) {
-        return (JSON.parse(readFileSync(join(m.dir, 'home', 'gateway-run.json'), 'utf8')) as { build?: string }).build;
+        return (JSON.parse(readFileSync(join(m.dir, 'h', 'gateway-run.json'), 'utf8')) as { build?: string }).build;
       }
     } catch { /* Not yet. */ }
   }
   return undefined;
 }
 
-/** Ends whatever runs from this member's folder, whoever started it. The folder's name is in every command line of it. */
+/** Whether the member's side for the pack takes connections: the gateway says it is well without it. */
+const packSide = (m: Member) => new Promise<boolean>(done => {
+  const req = request({ host: '127.0.0.1', port: m.lan, method: 'POST', agent: false, rejectUnauthorized: false, timeout: 5000 }, res => { res.resume(); done(true); });
+  req.on('timeout', () => req.destroy()).on('error', () => done(false)).end('{}');
+});
+
+/** Ends the member's own gateways and what they started, and nothing that merely names its folder, as an editor or a shell does. */
 function endAll(dir: string) {
   try {
-    for (const row of execFileSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 10_000 }).split('\n')) {
-      const pid = Number(row.trim().split(/\s+/)[0]);
-      if (row.includes(`${dir}/`) && pid && pid !== process.pid) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
+    const rows = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', timeout: 10_000, maxBuffer: 1 << 26 }).split('\n')
+      .map(row => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row)).filter(row => !!row).map(([, pid, up, command]) => ({ pid: Number(pid), up: Number(up), command }));
+    const own = (command: string) => [process.execPath, join(dir, 'bin', 'node'), 'node'].some(node => command.startsWith(`${node} ${dir}/install/`));
+    const end = new Set(rows.filter(row => own(row.command)).map(row => row.pid));
+    for (let more = true; more;) {
+      more = false;
+      for (const row of rows) if (end.has(row.up) && !end.has(row.pid)) { end.add(row.pid); more = true; }
     }
+    for (const pid of end) if (pid !== process.pid) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
   } catch { /* Then its own stop, before, has to do. */ }
 }
 
@@ -93,14 +111,15 @@ const last = (error: unknown) => {
 };
 
 /**
- * @param tree the checkout with the change in it, its dependencies installed
+ * @param tree the checkout with the change in it. What git ignores in it is no part of the change.
  * @param base the commit of main the change is on
- * @param dir  an empty folder made for this, which the caller removes
+ * @param folder an empty folder made for this, which the caller removes
  */
-export async function liveTrial(tree: string, base: string, dir: string, ms = 20 * minute, log: (line: string) => void = () => undefined): Promise<Trial> {
+export async function liveTrial(tree: string, base: string, folder: string, ms = 25 * minute, log: (line: string) => void = () => undefined): Promise<Trial> {
   if (process.platform === 'win32') return { ran: [], failed: 'a live trial needs macOS or Linux' };
+  const dir = realpathSync(folder); // Processes show the real one.
   const ran: string[] = [], until = Date.now() + ms, left = () => Math.max(1000, until - Date.now());
-  const m: Member = { dir, install: join(dir, 'install'), port: await freePort(), env: {} };
+  const m: Member = { dir, install: join(dir, 'install'), port: await freePort(), lan: await freePort(), env: {} };
   m.env = memberEnv(dir, m.port);
   const why = unsafe(m.env, dir);
   if (why) return { ran, failed: `not started: ${why}` };
@@ -116,35 +135,47 @@ export async function liveTrial(tree: string, base: string, dir: string, ms = 20
   };
   /** Take what is on the member's main, and be found running it. */
   const take = async (sha: string, what: string) => {
-    await own('update', '--soak', '10');
+    await own('update', '--soak', '30');
     const runs = await answers(m, Math.min(minute, left()));
     if (runs !== sha.slice(0, 8)) throw new Error(`the gateway ${runs ? `runs build ${runs}, not ${sha.slice(0, 8)}` : 'does not answer'}`);
+    if (!await packSide(m)) throw new Error('its side for the pack does not answer');
     ran.push(what);
     log(`Live trial: ${what}`);
   };
   let at = 'setting up the member';
   try {
     // Its main is the base; the change comes on top as one commit, the way a merge brings it.
-    await exec('git', ['clone', '--quiet', '--bare', '--no-local', tree, bare], { env: m.env, timeout: left() });
+    // The objects of the tree are only looked at, so nothing is changed in what was read and checked.
+    const ofTree = async (name: string) => (await exec('git', ['-C', tree, 'rev-parse', '--path-format=absolute', '--git-path', name], { env: m.env })).stdout.trim();
+    await exec('git', ['init', '--quiet', '--bare', bare], { env: m.env });
+    writeFileSync(join(bare, 'objects', 'info', 'alternates'), `${await ofTree('objects')}\n`);
+    if (existsSync(await ofTree('shallow'))) writeFileSync(join(bare, 'shallow'), readFileSync(await ofTree('shallow')));
     await git(bare, 'update-ref', 'refs/heads/main', base);
     await git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/main');
     await exec('git', ['clone', '--quiet', bare, m.install], { env: m.env, timeout: left() });
-    // Through an index of its own, so that nothing is changed in the tree that was read and checked.
-    const index = { ...m.env, GIT_INDEX_FILE: join(dir, 'index'), GIT_OBJECT_DIRECTORY: join(bare, 'objects'),
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: (await exec('git', ['-C', tree, 'rev-parse', '--path-format=absolute', '--git-path', 'objects'], { env: m.env })).stdout.trim() };
-    const inTree = async (...args: string[]) => (await exec('git', ['-C', tree, ...args], { env: index, maxBuffer: 1 << 26, timeout: left() })).stdout.trim();
-    await inTree('read-tree', base);
-    await inTree('add', '-A');
-    const changed = await git(bare, 'commit-tree', await inTree('write-tree'), '-p', base, '-m', 'the change');
-    const next = await git(bare, 'commit-tree', `${changed}^{tree}`, '-p', changed, '-m', 'nothing new');
+    const index = { ...m.env, GIT_INDEX_FILE: join(dir, 'index'), GIT_DIR: bare, GIT_WORK_TREE: realpathSync(tree) };
+    const ofChange = async (...args: string[]) => (await exec('git', args, { cwd: tree, env: index, maxBuffer: 1 << 26, timeout: left() })).stdout.trim();
+    await ofChange('read-tree', base);
+    await ofChange('add', '-A');
+    const changed = await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', base, '-m', 'the change');
+    // The next one touches the list of dependencies, so that the updater of the change has to install them as well.
+    writeFileSync(join(dir, 'lock'), `${await git(bare, 'show', `${changed}:typescript/package-lock.json`)}\n\n`);
+    await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', join(dir, 'lock'))},typescript/package-lock.json`);
+    const next = await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', changed, '-m', 'only the list of dependencies touched');
 
-    cpSync(join(tree, 'typescript', 'node_modules'), join(ts, 'node_modules'), { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
-    if (await git(bare, 'diff', '--name-only', base, changed, '--', 'typescript/package-lock.json')) {
-      await exec('npm', ['ci', '--no-audit', '--no-fund'], { cwd: ts, env: m.env, maxBuffer: 1 << 26, timeout: left() }); // Those of the base.
+    // One that does not know how to stay alone must not be let onto the network.
+    for (const [sha, name] of [[base, 'main'], [changed, 'the change']]) {
+      if (!await git(bare, 'grep', '-l', 'OPENRAPPTER_LAN_ALONE', sha, '--', 'typescript/src').catch(() => '')) throw new Error(`${name} does not know how to stay alone`);
     }
+
+    // Installed anew and not copied: what lies in the tree can be a link to somebody else's.
+    await exec('npm', ['ci', '--no-audit', '--no-fund'], { cwd: ts, env: m.env, maxBuffer: 1 << 26, timeout: left() });
     await exec('npm', ['run', 'build'], { cwd: ts, env: m.env, maxBuffer: 1 << 26, timeout: left() });
-    await own('gateway', 'start');
-    if (await answers(m, minute) !== base.slice(0, 8)) throw new Error('the gateway of main did not come up');
+    mkdirSync(join(dir, 'h'), { recursive: true });
+    writeFileSync(join(dir, 'h', 'config.json'), JSON.stringify({ callsign: 'TRIAL-1', lan: { enabled: true, port: m.lan, name: 'TRIAL-1' }, update: { mode: 'off' } }), { mode: 0o600 });
+    await own('gateway', 'start').catch(() => undefined); // It waits half a minute; a slow machine is given longer.
+    if (await answers(m, 3 * minute) !== base.slice(0, 8)) throw new Error('the gateway of main did not come up');
+    if (!await packSide(m)) throw new Error('the side for the pack of main does not answer');
     const before = await sick();
 
     at = 'updating to the change';
@@ -156,10 +187,11 @@ export async function liveTrial(tree: string, base: string, dir: string, ms = 20
     ran.push('doctor finds nothing that was not there before');
     at = 'updating from the change';
     await git(bare, 'update-ref', 'refs/heads/main', next);
-    await take(next, 'the change updated itself once more');
+    await take(next, 'the change installed dependencies and updated itself once more');
     at = 'going back';
     await own('update', '--rollback');
     if (await answers(m, Math.min(minute, left())) !== changed.slice(0, 8)) throw new Error('after going back the gateway does not run the build before');
+    if (!await packSide(m)) throw new Error('after going back its side for the pack does not answer');
     ran.push('it went back to the build before');
     return { ran };
   } catch (error) {

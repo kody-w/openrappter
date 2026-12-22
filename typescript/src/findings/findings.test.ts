@@ -28,7 +28,10 @@ describe('findings', () => {
     expect(findings(home).map(f => f.subject)).toEqual(['Pack listener']);
     fromDoctor(home, [{ name: 'Pack listener', status: 'pass', message: 'Listening' }]);
     expect(findings(home)).toEqual([]);
-    expect(findings(home, true)[0].closed?.why).toBe('the check passes');
+    expect(findings(home, true)[0].closed?.why).toBe('doctor no longer reports it failing');
+    fromDoctor(home, [{ name: 'Pack listener', status: 'fail', message: 'again' }]);
+    fromDoctor(home, []); // The check is no longer run (LAN turned off): nothing is left open for ever.
+    expect(findings(home)).toEqual([]);
   });
 
   it('closes by a short id, clips long text, and never throws at its caller', () => {
@@ -39,6 +42,10 @@ describe('findings', () => {
     if (process.platform !== 'win32') expect(statSync(join(home, 'findings', `${item.id}.json`)).mode & 0o077).toBe(0);
     expect(closeFinding(home, item.id.slice(0, 5))?.closed?.why).toBe('closed by hand');
     expect(closeFinding(home, 'zzzz')).toBeUndefined();
+    // A short id names the open one even when a closed one shares the prefix; a broken folder reads as empty.
+    const open = note(home, 'note', 'another', 'x')!;
+    expect(closeFinding(home, '')?.id).toBe(open.id);
     expect(note(join(home, 'findings', `${item.id}.json`), 'note', 'a', 'b')).toBeUndefined(); // A home that cannot hold a folder.
+    expect(findings(join(home, 'findings', `${item.id}.json`))).toEqual([]);
   });
 });

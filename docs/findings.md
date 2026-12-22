@@ -17,13 +17,13 @@ openrappter findings --all --json
 
 | Kind | When | Closed when |
 | --- | --- | --- |
-| `doctor` | `openrappter doctor` reports FAIL for a check | the same check passes |
+| `doctor` | `openrappter doctor` reports FAIL for a check | doctor no longer reports it failing |
 | `update` | a build did not compile here, could not be moved into place, or was put back | a later build is taken and passes its checks |
 | `stall` | the gateway did not answer for five seconds or more (other members see that as vanishing) | by hand, or by a builder that fixed the cause |
 | `note` | someone ran `findings add` | by hand |
 
 The same fault seen again raises the count on the same item; a closed one that
-comes back opens again.
+comes back opens again. Closed findings are kept for 30 days.
 
 ## What stays private
 

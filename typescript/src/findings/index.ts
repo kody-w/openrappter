@@ -6,7 +6,7 @@
  * on the machine (it names private paths and machines); whoever picks an item up writes any public text themselves.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { save } from '../lan/peers.js';
@@ -68,22 +68,38 @@ export function settle(home: string, kind: Finding['kind'], subject: string, why
   } catch { return undefined; }
 }
 
+const KEEP_CLOSED = 30 * 86_400_000;
 export function findings(home: string, all = false): Finding[] {
-  if (!existsSync(folder(home))) return [];
-  return readdirSync(folder(home)).filter(name => /^[0-9a-f]{12}\.json$/.test(name))
-    .map(name => read(home, name.slice(0, 12))).filter((item): item is Finding => !!item && (all || !item.closed))
-    .sort((a, b) => b.last - a.last);
+  try {
+    if (!existsSync(folder(home))) return [];
+    const list: Finding[] = [];
+    for (const name of readdirSync(folder(home))) {
+      if (!/^[0-9a-f]{12}\.json$/.test(name)) continue;
+      const item = read(home, name.slice(0, 12));
+      if (!item) continue;
+      // A closed finding is history; a month of it is enough to see what came back.
+      if (item.closed && Date.now() - item.closed.at > KEEP_CLOSED) { rmSync(file(home, item.id), { force: true }); continue; }
+      if (all || !item.closed) list.push(item);
+    }
+    return list.sort((a, b) => b.last - a.last);
+  } catch { return []; }
 }
 
 export function closeFinding(home: string, id: string, why?: string): Finding | undefined {
-  const old = findings(home, true).find(item => item.id.startsWith(id));
+  const old = findings(home).find(item => item.id.startsWith(id));
   return old && settle(home, old.kind, old.subject, why ?? 'closed by hand');
 }
 
-/** Doctor results become findings: a FAIL opens or counts one, a PASS for the same check closes it. */
+/** Doctor results become findings: a FAIL opens or counts one. */
 export function fromDoctor(home: string, results: { name: string; status: string; message: string }[]) {
+  const failing = new Set<string>();
   for (const result of results) {
-    if (result.status === 'fail') note(home, 'doctor', result.name, result.message);
-    else if (result.status === 'pass') settle(home, 'doctor', result.name, 'the check passes');
+    if (result.status !== 'fail') continue;
+    failing.add(clip(result.name, 120));
+    note(home, 'doctor', result.name, result.message);
+  }
+  // Anything doctor no longer reports as failing is closed, including a check that is no longer run at all.
+  for (const item of findings(home)) {
+    if (item.kind === 'doctor' && !failing.has(item.subject)) settle(home, 'doctor', item.subject, 'doctor no longer reports it failing');
   }
 }

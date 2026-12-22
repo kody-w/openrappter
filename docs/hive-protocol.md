@@ -424,7 +424,8 @@ A builder that cannot show one of them opens the pull request and stops there.
    the pull request says what was run and what was not.
 5. **One member first.** After the merge the lowest member takes the build with
    `openrappter update`; the rest follow after it has run 30 minutes. A build
-   any member put back is not taken by the others, and becomes a finding.
+   any member put back is not taken by the others (each member tells the pack
+   which builds it put back), and becomes a finding on the member that put it back.
 
 Never without the owner's own word at that moment: anything paid, anything
 published outside the repository (a release, a tag, a package, a post), deleting

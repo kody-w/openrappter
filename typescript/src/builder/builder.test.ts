@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, repair, run, whatFailed,
+import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, realDeps, repair, run, signedIn, whatFailed,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -837,6 +837,38 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
     // A real failure must not hide behind a chance one: an error outside any test, or a line lost from a long log.
     expect(failedFiles(`${one}⎯ Unhandled Errors ⎯\nError: REAL\n Test Files  1 failed | 4 passed (5)\n     Errors  1 error`)).toEqual([]);
     expect(failedFiles(`${one} Test Files  2 failed | 3 passed (5)`)).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('how gh signs in', () => {
+  const gh = (keeps: boolean) => {
+    const bin = join(root, `gh-${keeps}`);
+    mkdirSync(bin);
+    // Like gh: a token in the environment goes before the sign-in it keeps.
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\nif [ "$1" = auth ]; then ${keeps ? 'echo kept; exit 0' : 'exit 1'}; fi\nif [ -n "$GITHUB_TOKEN$GH_TOKEN" ]; then echo READ; else echo ADMIN; fi\n`);
+    chmodSync(join(bin, 'gh'), 0o755);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  };
+
+  it('uses the sign-in gh keeps, not a token meant for Copilot', async () => {
+    gh(true);
+    vi.stubEnv('GITHUB_TOKEN', 'for copilot only');
+    expect(await realDeps().gh('repo', 'view')).toBe('ADMIN');
+    expect((await signedIn()).GITHUB_TOKEN).toBeUndefined();
+  });
+
+  it('uses the token where gh keeps no sign-in', async () => {
+    gh(false);
+    vi.stubEnv('GH_TOKEN', 'the only one');
+    expect(await realDeps().gh('repo', 'view')).toBe('READ');
+    expect((await signedIn()).GH_TOKEN).toBe('the only one');
+  });
+
+  it('says what gh answered when it may not push', async () => {
+    note(home, 'stall', 'gateway', 'It stalled');
+    const no = { ...deps(), gh: async () => { throw Object.assign(new Error('x'), { stderr: 'HTTP 401: Bad credentials' }); } };
+    expect(await build(home, no, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('Bad credentials') });
+    expect(await build(home, { ...deps(), gh: async () => 'READ' }, { asked: true })).toMatchObject({ status: 'refused', message: expect.stringContaining('it says READ') });
   });
 });
 

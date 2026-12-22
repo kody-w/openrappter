@@ -20,6 +20,7 @@ import { releaseLease, takeLease } from '../cli/lease.js';
 import { call } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
 import { create } from '../needs/index.js';
+import { databaseOpens } from '../storage/native.js';
 import { short, again, tried, storeState, updateSettings, updateState } from './state.js';
 export * from './state.js';
 
@@ -107,6 +108,8 @@ export interface Deps {
   say: (line: string) => void;
   /** Build the staged checkout. Rejects when the build fails. */
   build: (stageTs: string, install: boolean) => Promise<void>;
+  /** Whether the native database module installed for this typescript folder opens a database. */
+  database: (ts: string) => Promise<boolean>;
   running: () => Promise<boolean>;
   /** Stop the gateway so files it holds open can be moved (Windows). The restart that follows starts it again. */
   stop: () => Promise<void>;
@@ -230,12 +233,16 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   await cleanStage(root, stage);
   const lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
-    !existsSync(join(ts, 'node_modules'));
+    !existsSync(join(ts, 'node_modules')) ||
+    !await deps.database(ts); // Never borrow broken dependencies: a fresh install repairs them.
   try {
     await git(root, 'worktree', 'add', '--detach', stage, to);
     if (!lock) symlinkSync(join(ts, 'node_modules'), join(stage, 'typescript', 'node_modules'), 'junction');
     await deps.build(join(stage, 'typescript'), lock);
     if (!existsSync(join(stage, 'typescript', 'dist', 'index.js'))) throw new Error('the build produced no dist/index.js');
+    if (!await deps.database(join(stage, 'typescript'))) {
+      throw new Error('better-sqlite3 cannot open a database; try npm rebuild better-sqlite3 in the typescript folder');
+    }
   } catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
     const reason = `it does not build here (${detail})`;
@@ -484,6 +491,7 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       await npm(stageTs, 'run', 'build');
       await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
     },
+    database: databaseOpens,
     // One quick probe is not proof of absence: a machine that has just built is busy and may answer late. Treating a
     // live gateway as stopped would move its files and never restart or check it.
     async running() {

@@ -28,7 +28,9 @@ import { tmpdir } from 'os';
 import { HOME_DIR } from '../env.js';
 import { olderBody } from '../lan/holdings.js';
 import { packChecks } from '../lan/pack-health.js';
+import { databaseOpens } from '../storage/native.js';
 import { join } from 'path';
+import { fileURLToPath } from 'url';
 import { createConnection } from 'net';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail';
@@ -164,7 +166,15 @@ function checkApiKeys(): CheckResult {
   };
 }
 
-function checkDatabase(): CheckResult {
+export async function checkDatabase(install = fileURLToPath(new URL('../../', import.meta.url))): Promise<CheckResult> {
+  if (!await databaseOpens(install)) {
+    return {
+      name: 'SQLite Database',
+      status: 'fail',
+      message: 'The native module better-sqlite3 is missing or cannot open a database',
+      detail: `In ${install} run: npm rebuild better-sqlite3`,
+    };
+  }
   const dbPath = join(HOME_DIR, 'openrappter.db');
   try {
     if (existsSync(dbPath)) {
@@ -296,7 +306,7 @@ export async function runDoctorChecks(): Promise<CheckResult[]> {
     checkFfmpeg(),
     checkCopilot(),
     checkApiKeys(),
-    checkDatabase(),
+    await checkDatabase(),
     checkMemorySystem(),
     checkDiskSpace(),
     await checkGatewayPort(),

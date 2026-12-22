@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findings } from '../../findings/index.js';
+import { crashNote } from '../gateway.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 
@@ -56,4 +57,28 @@ function breakIt() { ${statement} }
     expect(code, stderr).toBe(1);
     expect(findings(home)).toMatchObject([{ kind: 'crash', subject: 'Thrown value' }]);
   }, 60_000);
+});
+
+describe('what a crash is called', () => {
+  const own = fileURLToPath(new URL('../../../', import.meta.url));
+  const failed = (message: unknown, ...frames: string[]) =>
+    Object.assign(new TypeError('x'), { message, stack: `TypeError: x\n${frames.map(f => `    at ${f}`).join('\n')}` });
+
+  it('names our own place, and drops only what others installed', () => {
+    const lan = crashNote(failed('a', `send (${own}node_modules/ws/lib/a.js:1:2)`, `node:events:5:1`, `reply (${own}dist/lan/server.js:10:5)`));
+    const slack = crashNote(failed('a', `post (${own}dist/channels/slack.js:7:1)`));
+    expect(lan.subject).toBe('TypeError at reply (lan/server.js)');
+    expect(slack.subject).toBe('TypeError at post (channels/slack.js)');
+  });
+
+  it('keeps nothing of a path with spaces, and no token', () => {
+    const { subject, detail } = crashNote(failed(`request to https://api.telegram.org/bot123456789:${'A'.repeat(35)}/send?token=abc failed for https://bob:pw@host.invalid/x`,
+      `run (/Us` + `ers/Ann Lee/My App/lan/server.js:1:2)`, `file:///opt/a b/lan/find.js:3:4`));
+    expect(subject).toBe('TypeError at run (lan/server.js)');
+    expect(detail).toBe('TypeError: request to https://api.telegram.org/bot…/send?… failed for https://…@host.invalid/x at run (lan/server.js:1:2) at lan/find.js:3:4');
+  });
+
+  it('survives a message that is not text', () => {
+    expect(crashNote(failed({ toString: () => 'odd' }, `x (${own}dist/a/b.js:1:1)`)).detail).toContain('TypeError: odd');
+  });
 });

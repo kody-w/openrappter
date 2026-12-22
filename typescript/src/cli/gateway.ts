@@ -158,18 +158,29 @@ export function recordCrashes() {
   const home = homeDir();
   process.on('uncaughtException', (error: unknown) => {
     try {
-      const { name, message, stack, code, cause } = (error instanceof Error ? error
-        : { name: 'Thrown value', message: inspect(error) }) as NodeJS.ErrnoException;
-      // Our own frames, each with only the last folder of its path.
-      const frames = (stack ?? '').split('\n').filter(line => /^\s+at /.test(line) && !/node:|node_modules/.test(line))
-        .map(line => line.trim().replace(/[^\s(]*[/\\]([^/\\\s(]+[/\\][^/\\\s(]+:\d+:\d+)/, '$1'));
-      const why = cause instanceof Error ? ` (cause: ${cause.message.slice(0, 100)})` : '';
-      // Named by place, not by message or line: a restart loop must count up one finding, not write a new one each time.
-      note(home, 'crash', [name, code, frames[0]?.replace(/:\d+:\d+/, '')].filter(Boolean).join(' '),
-        [`${name}: ${message.slice(0, 200)}${why}`, ...frames].join(' '));
       console.error('Gateway crashed:', error);
+      const { subject, detail } = crashNote(error);
+      note(home, 'crash', subject, detail);
     } finally { process.exit(1); }
   });
+}
+
+const own = fileURLToPath(new URL('../../', import.meta.url));
+/** Messages quote addresses and headers. What could be a token does not go into a file others are given to read. */
+const redact = (text: string) => text.replace(/\d{6,}:[\w-]{20,}/g, '…').replace(/\?[^\s)"']+/g, '?…').replace(/(:\/\/)[^\s/@]+@/g, '$1…@').replace(/[\w+=-]{24,}/g, '…');
+
+/** What a crash is called and what is written down about it. Named by place, not by message or line: a restart loop must
+ * count up one finding, not write a new one each time. */
+export function crashNote(error: unknown) {
+  const { name, message, stack, code, cause } = (error instanceof Error ? error
+    : { name: 'Thrown value', message: inspect(error) }) as NodeJS.ErrnoException;
+  // Our own frames, each with only the last folder of its path. An installed copy lies in a node_modules folder itself.
+  const frames = String(stack ?? '').split('\n').map(line => line.trim())
+    .filter(line => line.startsWith('at ') && !/node:/.test(line) && !line.split(own).pop()!.includes('node_modules'))
+    .map(line => line.replace(/(^at |\()(?:async )?(?:file:\/\/)?(?:\/|[A-Za-z]:[/\\]).*[/\\]([^/\\]+[/\\][^/\\]+:\d+:\d+)/, '$1$2'));
+  const why = cause instanceof Error ? ` (cause: ${redact(String(cause.message)).slice(0, 100)})` : '';
+  return { subject: [name, code, frames[0]?.replace(/:\d+:\d+/, '')].filter(Boolean).join(' '),
+    detail: [`${name}: ${redact(String(message)).slice(0, 200)}${why}`, ...frames].join(' ') };
 }
 
 // Address this run, never a possibly recycled PID from another worker.

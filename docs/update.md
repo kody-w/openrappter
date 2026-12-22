@@ -26,7 +26,8 @@ It does what a careful person does by hand, in this order, and stops at the firs
    previous build stays on disk as `typescript/dist.previous`.
 7. Restarts the gateway, if it was running.
 8. Watches the restarted gateway (90 seconds unless `--soak` says otherwise): it must report the new build, keep
-   answering on the pack port, and not stall.
+   answering on the pack port, and not freeze for five seconds or more (a minute, where the running build itself froze
+   within the last day: that machine is busy, not broken by the update).
 9. Asks every paired machine the same two things again. **Nothing that worked before may have stopped working.**
 10. If step 7, 8 or 9 fails it puts the previous build back, restarts, and raises a card saying what was undone and
     why. That build is not tried again on this machine until a newer one is out (or `--force`).
@@ -75,3 +76,12 @@ stands: the build it runs, whether a newer one is out, and any build it put back
 - A gateway run by systemd on Linux: the self-started update runs as its own transient unit (`systemd-run --user`)
   so that stopping the service does not stop the updater. Written from the documentation, not yet run on a machine.
 - Windows: see the pull request for the first real run.
+
+## Slow machines
+
+Starting and watching are timed apart. After the restart the new build has five
+minutes to answer on the pack port; a large home can take two. The watch (90
+seconds unless `--soak` says otherwise) begins when it first answers. Before
+moving anything the updater asks the gateway several times and looks at its
+port, so a machine that is busy from the build is not taken for one with no
+gateway.

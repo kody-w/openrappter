@@ -1,3 +1,4 @@
+import { note } from '../findings/index.js';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -143,6 +144,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (ms >= 1000) {
       stalls.push({ at: now, ms, section });
       console.warn(`LAN gateway stalled ${ms} ms; last started: ${section}.`);
+      // Five seconds without answering is what other members see as this one vanishing.
+      if (ms >= 5000) note(home, 'stall', section, `the gateway did not answer for ${ms} ms while in ${section}`);
     }
     stalls = stalls.filter(s => now - s.at < 3_600_000).slice(-200);
     const worst = stalls.reduce<typeof stalls[number] | undefined>((a, b) => !a || b.ms > a.ms ? b : a, undefined);
@@ -314,7 +317,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
 
   // Only a local CLI holding this private socket open can display a live code.
   const key = randomBytes(32).toString('hex');
+  const controls = new Set<Socket>();
   const control = controlServer(socket => {
+    controls.add(socket);
+    socket.once('close', () => controls.delete(socket));
     let first = '';
     socket.setEncoding('utf8').setTimeout(5000, () => socket.destroy());
     const onData = (chunk: string) => {
@@ -573,11 +579,16 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     loop.disable();
     stopScans?.();
     finish('Gateway stopped');
-    control.close();
+    // Windows keeps the pipe's name until the last connection to it is gone; a start right after a stop
+    // would find it in use. Let a waiting CLI read its last line, then end what is still open.
+    const released = new Promise<void>(done => control.close(() => done()));
+    const linger = setTimeout(() => { for (const socket of controls) socket.destroy(); }, 500);
     server.close();
     server.closeAllConnections();
     await joiningNow;
     await unpublish?.();
+    await released;
+    clearTimeout(linger);
   }
   try {
     server.listen(local.port, host);

@@ -1,3 +1,4 @@
+import { findings, note } from '../findings/index.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -5,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
+import { stallAllowance, check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
 
 describe('self-update', () => {
   let root: string;
@@ -131,6 +132,7 @@ describe('self-update', () => {
     const next = commit(origin, 'typescript/src.txt', 'three');
     asked = 0;
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: next });
+    expect(findings(home)).toEqual([]);
     expect(live()).toBe('three');
   });
 
@@ -211,6 +213,11 @@ describe('self-update', () => {
     expect(live()).toBe('one');
     rmSync(join(home, 'needs', `join-${'a'.repeat(43)}.json`));
     card(`owner-${'b'.repeat(64)}`, 'absorb');
+    // A copy of another member's never-expiring question waits in files; a relayed join does not get past.
+    card('3d42dc82-1f1d-4609-9650-f2c4f54014e4', 'relay:RAPPTER-2');
+    card('join-3d42dc82-1f1d-4609-9650-f2c4f54014e4', 'relay:RAPPTER-2');
+    expect((await update(home, d, { root: install })).message).toContain('Gateway card join-3d42dc82');
+    rmSync(join(home, 'needs', 'join-3d42dc82-1f1d-4609-9650-f2c4f54014e4.json'));
     expect(await update(home, d, { root: install })).toMatchObject({ status: 'updated' });
   });
 
@@ -261,6 +268,8 @@ describe('self-update', () => {
     expect(await update(home, d, { root: install })).toMatchObject({ status: 'build-failed' });
     expect(updateState(home).bad[to]).toBeDefined();
     expect(existsSync(join(install, '.update-stage'))).toBe(false);
+    // The failed build is on the work list, and the next build that is taken and checked closes it.
+    expect(findings(home)).toMatchObject([{ kind: 'update', subject: `build ${short(to)}`, count: 1 }]);
     expect(sh(install, 'worktree', 'list').split('\n')).toHaveLength(1);
     expect(existsSync(join(home, 'leases/install.json'))).toBe(false);
     const next = commit(origin, 'typescript/src.txt', 'three');
@@ -320,6 +329,25 @@ describe('self-update', () => {
     expect(live()).toBe('four');
     expect(await rollback(home, deps(), 'asked', install)).toMatchObject({ status: 'rolled-back' });
     expect(live()).toBe('three');
+  });
+
+  it('allows a longer freeze only where the running build itself froze lately', () => {
+    const now = Date.now(), hour = 3_600_000, day = 24 * hour;
+    const froze = (build: string, at: number) => note(home, 'stall', 'check-in', 'did not answer', at, build);
+    const allowed = () => stallAllowance(home, 'old', now);
+    expect(allowed()).toBe(5000);
+    froze('old', now - 5 * day);
+    expect(allowed()).toBe(5000);
+    froze('tried', now - hour); // The same finding, but a build that was put back: no more room for the next one.
+    expect(findings(home)).toMatchObject([{ count: 2, builds: { old: now - 5 * day, tried: now - hour } }]);
+    expect(allowed()).toBe(5000);
+    froze('old', now - hour);
+    expect(allowed()).toBe(60_000);
+    froze('tried', now); // Still the machine's own habit.
+    expect(allowed()).toBe(60_000);
+    expect(stallAllowance(home, undefined, now)).toBe(5000);
+    for (let n = 0; n < 12; n++) froze(`b${n}`, now + n);
+    expect(Object.keys(findings(home)[0].builds!)).toHaveLength(8);
   });
 
   it('names what stopped working, and only that', () => {

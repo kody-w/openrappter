@@ -140,8 +140,11 @@ const reposCard = (home: string, found: unknown) => `repos-${hash(JSON.stringify
  * so these cards, which never expire, must not hold a restart or an update until the owner answers. Every other
  * gateway card, a join above all, still does.
  */
-export const resumable = (card: { id: string; source?: string }) =>
-  card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id);
+export const resumable = (card: { id: string; source?: string; expires?: number | null }) =>
+  (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) ||
+  // A copy of another member's question that never expires: its ticket and its answer are files (cards.ts), and
+  // the member that asked is the one that acts. A relayed join has a join- id and a deadline, and still holds.
+  (card.source?.startsWith('relay:') === true && card.expires == null && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id));
 
 export async function decideOwners(home: string, names: Set<string>) {
   for (const owner of names) {
@@ -166,7 +169,8 @@ export async function decideOwners(home: string, names: Set<string>) {
 
 export async function discoverRepos(home: string, ask = true) {
   const pending = permissions(home).discovery;
-  if (!ask && !pending) return [];
+  // Check-ins only need to walk home and run Git once an answer needs revalidating.
+  if (!ask && (!pending || !await readAnswer(pending, home))) return [];
   const installed = new Set(directories(home));
   const found = readdirSync(homedir(), { withFileTypes: true }).filter(e => e.isDirectory()).flatMap(e => {
     const dir = join(homedir(), e.name);

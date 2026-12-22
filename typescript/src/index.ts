@@ -492,7 +492,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
-      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined,
+      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once,
     ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',

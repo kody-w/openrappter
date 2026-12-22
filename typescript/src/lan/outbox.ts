@@ -55,7 +55,7 @@ export function newTicket({ id, ttl }: Claim): Ticket {
   return { id, created, expires: created + ttl * 1000 };
 }
 
-/** `direct`: it was tried directly first, so the member may hold a whole answer to it. */
+/** `direct`: the member was reached before the connection broke, so it can be called back for a whole answer. */
 export function enqueue(home: string, peer: Peer, item: Ticket, task: string, direct?: true) {
   const dir = folder(home, peer);
   mkdirSync(dir, { recursive: true, mode: 0o700 });

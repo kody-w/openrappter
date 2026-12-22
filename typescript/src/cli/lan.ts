@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { saveConfig } from '../env.js';
-import { joinPack, pair, peerStatus, task, unreachable } from '../lan/client.js';
+import { joinPack, pair, peerStatus, task, unreachable, slow } from '../lan/client.js';
 import { address, bonjour, type Discovery } from '../lan/discovery.js';
 import { carrier, config, defaultPort, homeDir, identity, localPeer, peers, save, setCallsign, updatePeer } from '../lan/peers.js';
 import { acceptChannel, channels, watchChannels } from '../lan/channels.js';
@@ -66,6 +66,7 @@ export async function remoteTask(name: string, message: string, { wait = true, t
   noteDirect(local.home, peer, direct, message);
   console.error(`If this command stops first, read the answer with: openrappter lan outbox read ${direct.id}`);
   let answer: string | undefined;
+  let reached: true | undefined;
   try {
     answer = await task(local, peer, message, direct);
     complete(local.home, peer, { id: direct.id, answer });
@@ -76,11 +77,12 @@ export async function remoteTask(name: string, message: string, { wait = true, t
     }
     // The connection can break after the member took the task, and a check-in may have brought the answer already.
     answer = savedAnswer(local.home, direct.id);
+    if (slow(error)) reached = true;
   }
   if (answer !== undefined) return taskAnswer(answer);
   forgetDirect(local.home, peer, direct.id);
   const item = newTicket(direct);
-  enqueue(local.home, peer, item, message, true);
+  enqueue(local.home, peer, item, message, reached);
   console.error(`${peer.name} can't take incoming connections right now; the task is queued and will run ` +
     `when ${peer.name} checks in (it asks its owner first)`);
   return wait ? taskAnswer(await waitForResult(local.home, peer, item)) : item.id;

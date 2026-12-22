@@ -2056,6 +2056,16 @@ process.exit(${code});
     expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private task'));
   });
 
+  it('says at once that an answer is too large when the member was never reached directly', async () => {
+    run.mockResolvedValueOnce('x'.repeat(70_000));
+    const peer = await firewalled();
+    const waiting = remoteTask('B', 'big'); // Not marked as direct: calling back a member that only checks in would never end.
+    await vi.waitFor(() => expect(outbox(a.local.home, peer)).toHaveLength(1));
+    b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    await decide(1);
+    await expect(waiting).resolves.toBe(tooLarge);
+  });
+
   it('distinguishes a denial from an unanswered card and never runs either task', async () => {
     const peer = await firewalled();
     await remoteTask('B', 'deny', { wait: false });

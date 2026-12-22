@@ -41,6 +41,8 @@ const transfers = new Set(['peer.fetch', 'peer.holdings']);
 export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string,
   timeout = transfers.has(method) ? transferTimeout : 5000) {
   return new Promise<{ id: string; result: unknown }>((resolve, reject) => {
+    // Connected and identified, then silent: the member is there but slow, not gone.
+    const failed = (error: Error) => reject(remoteId && unreachable(error) ? Object.assign(error, { slow: true }) : error);
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,
       ...local.tls, rejectUnauthorized: false,
@@ -63,7 +65,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
         const cap = method.startsWith('peer.join') ? 2048 : method === 'peer.fetch' ? 7_500_000 : 4_000_000;
         if (body.length > cap) res.destroy(new Error('Peer reply too large'));
       });
-      res.on('error', reject);
+      res.on('error', failed);
       res.on('end', () => {
         try { resolve({ id: remoteId, result: JSON.parse(body) }); }
         catch { reject(new Error('Invalid peer reply')); }
@@ -75,8 +77,7 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       req.destroy(Object.assign(new Error('Peer connection timed out'), { code: 'ETIMEDOUT' }));
     }, 5000);
     req.once('close', () => clearTimeout(connect));
-    // Connected and identified, then silent: the member is there but slow, not gone.
-    req.on('error', error => reject(remoteId && unreachable(error) ? Object.assign(error, { slow: true }) : error));
+    req.on('error', failed);
     req.on('socket', socket => {
       if (!(socket instanceof TLSSocket)) return req.destroy(new Error('TLS required'));
       socket.once('secureConnect', () => {

@@ -44,6 +44,9 @@ export function storeState(home: string, next: State) {
 export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[] }
 export type Decision = { action: 'none' | 'ask' | 'update' } | { action: 'wait'; line: string };
 
+/** When a build that was put back is tried again, in words. */
+export const again = (b: { until?: number }) => b.until ? `after ${new Date(b.until).toTimeString().slice(0, 5)}` : 'when a newer build is out';
+
 /** Why this build is not taken here now, if it was tried and put back. */
 export const tried = (s: State, target: string, now = Date.now()) =>
   s.bad[target] && (s.bad[target].until ?? Infinity) > now ? s.bad[target] : undefined;
@@ -60,7 +63,7 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   if (mode === 'off') return { action: 'none' };
   const undoneHere = tried(s, target, now);
   if (undoneHere) {
-    return { action: 'wait', line: `Build ${build} was tried here and put back (${undoneHere.reason}); ${undoneHere.until ? 'it is tried again later' : 'waiting for a newer build'}` };
+    return { action: 'wait', line: `Build ${build} was tried here and put back (${undoneHere.reason}); ${undoneHere.until ? `it is tried again ${again(undoneHere)}` : 'waiting for a newer build'}` };
   }
   const undone = members.find(m => m.bad?.includes(build));
   if (undone) return { action: 'wait', line: `${undone.name} tried build ${build} and put it back; this machine stays as it is` };

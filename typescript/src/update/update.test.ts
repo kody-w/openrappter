@@ -356,6 +356,19 @@ describe('self-update', () => {
     s.bad[to].until = Date.now() - 1; storeState(home, s);
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to });
 
+    // Two lost, and only one still is: the other came back with the old build, so the build is to blame. The same when
+    // nobody could be asked afterwards, or the old build did not come back healthy.
+    const pair = [ok[0], { ...ok[0], id: 'b', name: 'B' }], none = pair.map(p => ({ ...p, out: false, in: null }));
+    for (const [n, over] of ([
+      { reach: async () => live().startsWith('try') ? none : updateState(home).applied ? pair : [none[0], pair[1]] },
+      { reach: async () => { if (updateState(home).bad[to]) throw new Error('no answer'); return live().startsWith('try') ? none : pair; } },
+      { reach: async () => live().startsWith('try') || updateState(home).bad[to] ? none : pair, watch: async (build: string) => build === short(to) ? undefined : 'it stopped answering' },
+    ] as Partial<Deps>[]).entries()) {
+      to = commit(origin, 'typescript/src.txt', `try ${n}`);
+      expect(await update(home, deps(over), { root: install }), String(n)).toMatchObject({ status: 'rolled-back' });
+      expect(updateState(home).bad[to].until, String(n)).toBeUndefined();
+    }
+
     // Back as soon as the old build is: that is the build.
     to = commit(origin, 'typescript/src.txt', 'four');
     let undone = false;
@@ -363,7 +376,7 @@ describe('self-update', () => {
     expect(await update(home, d, { root: install })).toMatchObject({ status: 'rolled-back' });
     expect(undone).toBe(true);
     expect(updateState(home).bad[to].until).toBeUndefined();
-  });
+  }, 60_000);
 
   it('allows a longer freeze only where the running build itself froze lately', () => {
     const now = Date.now(), hour = 3_600_000, day = 24 * hour;

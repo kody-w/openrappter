@@ -13,7 +13,7 @@ import { collapseEvidence } from './collapse.js';
 import { audit, digestHive, proposals } from './digest.js';
 import { checkpoint, log, restore } from './fold.js';
 import { dig, eligible, harvest, harvestList, job } from './harvest.js';
-import { freshHoldings, hash, holdings, quickHoldings, serveHoldings } from './holdings.js';
+import { freshHoldings, hash, holdingFacts, holdings, quickHoldings, serveHoldings } from './holdings.js';
 import { floor } from './inventory-cache.js';
 import { ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
 import { runIsolated, sandbox, scratch } from './judge-runner.js';
@@ -63,17 +63,20 @@ it('never scans inline while serving: a failed first scan means not ready, and i
   let scans = 0;
   const stop = serveHoldings(home, async () => {
     if (!scans++) { vi.setSystemTime(Date.now() + 120_000); throw new Error('spawnSync git ETIMEDOUT'); }
-    return { items: [], hidden: [], facts: { abilities: [], specialties: [] } as never, paths: [] };
+    return { items: [], hidden: [], facts: holdingFacts(home), paths: [] };
   })!;
   try {
     await vi.advanceTimersByTimeAsync(0);
     expect(quickHoldings(home)).toBeUndefined();
     expect(() => holdings(home)).toThrow('has not finished');
+    const { ran } = await tend({ gateway: true }); // The pass goes on without the steps that need the list.
+    expect(ran).toContain('pulse');
+    expect(ran).not.toContain('sense');
     await vi.advanceTimersByTimeAsync(floor); // Not five times the two minutes the failed one took.
     expect(scans).toBe(2);
     expect((await freshHoldings(home)).items).toEqual([]);
   } finally { stop(); }
-  expect(holdings(home).items).toEqual([]); // Outside a gateway it scans when asked, as before.
+  expect(holdings(home).items.length).toBeGreaterThan(0); // Outside a gateway it scans when asked, as before.
 });
 
 it('goes on after a rollback from a build that saved a resting step this one does not have', () => {

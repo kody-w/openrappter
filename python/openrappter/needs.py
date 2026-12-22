@@ -169,7 +169,9 @@ def read_answer(id: str) -> dict | None:
 
 
 def _is_answer(value: dict | None, id: str) -> bool:
-    return bool(value) and value.get("id") == id and "choice" in value
+    """The one line between an answer and a note, the same in TypeScript and the installer: some program may already
+    have acted on a numbered choice, so a file with one always closes the card."""
+    return bool(value) and value.get("id") == id and type(value.get("choice")) is int
 
 
 def _only_note(id: str) -> bool:

@@ -301,6 +301,10 @@ export async function readAnswer(id: string, home?: string): Promise<Answer | nu
 const isAnswer = (value: { v?: unknown; id?: unknown; choice?: unknown; answered?: unknown } | null, id: string) =>
   value?.v === 1 && value.id === id && Number.isInteger(value.choice) && Number.isFinite(value.answered);
 
+/** The one line between an answer and a note, the same in Python and the installer: some program may already have acted
+ * on a numbered choice, so a file with one always closes the card, also when this program would want more of it. */
+const numbered = (value: { id?: unknown; choice?: unknown } | null, id: string) => value?.id === id && Number.isInteger(value.choice);
+
 /**
  * Whole, but no answer: an assistant's or an older program's own words, without a numbered choice. It approves nothing, so
  * it must not close the card either: the owner would never be asked, and their own answer refused. A file that is not
@@ -308,7 +312,7 @@ const isAnswer = (value: { v?: unknown; id?: unknown; choice?: unknown; answered
  */
 async function onlyNote(id: string, home?: string) {
   const value = await read(await pathFor(id, true, home));
-  return value !== null && !isAnswer(value, id);
+  return value !== null && !numbered(value, id);
 }
 
 /** Put such a note aside, readable, so the owner's answer can take its place. */
@@ -320,7 +324,7 @@ async function shelveNote(id: string, home?: string) {
     throw error;
   }
   // Somebody's real answer came in between the look and the move: it goes back, and wins.
-  if (isAnswer(await read(aside), id)) {
+  if (numbered(await read(aside), id)) {
     await link(aside, path).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; });
     await rm(aside, { force: true });
   }

@@ -255,10 +255,11 @@ def test_archived_answer_still_counts(folder):
     assert needs.read_answer("fold-1")["by"] == "imessage"
 
 
-def test_words_that_are_no_answer_neither_close_nor_block_a_card(folder):
+@pytest.mark.parametrize("words", [{"label": "Update"}, {"choice": "Update"}, {"v": 1, "choice": True}])
+def test_words_that_are_no_answer_neither_close_nor_block_a_card(folder, words):
     card = needs.create("Update?", ["Update", "Later"])
     note = folder / f"{card['id']}.answer.json"
-    note.write_text(json.dumps({"id": card["id"], "label": "Update", "by": "copilot", "answered": 1}))
+    note.write_text(json.dumps({"id": card["id"], **words, "by": "copilot", "answered": 1}))
     assert [c["id"] for c in needs.list_open()] == [card["id"]]
     assert needs.read_answer(card["id"]) is None
     assert needs.answer(card["id"], 2, "owner")["choice"] == 2

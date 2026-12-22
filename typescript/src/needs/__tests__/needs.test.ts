@@ -179,11 +179,18 @@ describe('gateway approval RPCs', () => {
     }
   });
 
-  it("keeps a card open, and the owner's answer possible, beside words that are no answer", async () => {
+  it('never reopens a card with a numbered choice, which another program may have acted on', async () => {
+    const card = await create('Update?', ['Update', 'Later']);
+    await writeFile(join(dir, `${card.id}.answer.json`), JSON.stringify({ v: 1, id: card.id, choice: 1 }));
+    expect(await listOpen()).toEqual([]);
+    await expect(answer(card.id, 2, 'owner')).rejects.toThrow(/already answered/i);
+  });
+
+  it.each([{ label: 'Update' }, { choice: 'Update' }, { v: 1, choice: true }])("keeps a card open, and the owner's answer possible, beside words that are no answer: %j", async words => {
     const note = (id: string, value: object | string) => writeFile(join(dir, `${id}.answer.json`), typeof value === 'string' ? value : JSON.stringify(value));
     const card = await create('Update?', ['Update', 'Later']);
     // What an assistant writes that knows labels only.
-    await note(card.id, { id: card.id, label: 'Update', by: 'copilot', answered: 1 });
+    await note(card.id, { id: card.id, ...words, by: 'copilot', answered: 1 });
     expect((await listOpen()).map(c => c.id)).toEqual([card.id]);
     expect(await readAnswer(card.id)).toBeNull();
     expect(await answer(card.id, 2, 'owner')).toMatchObject({ choice: 2, by: 'owner' });

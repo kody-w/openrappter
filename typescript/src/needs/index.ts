@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { homeDir } from '../lan/peers.js';
+import { launch } from './launch.js';
 import { ask, cardClass, override, policy, type CardClass, type RelayFacts } from './stand-in.js';
 
 export class NeedError extends Error {}
@@ -189,7 +190,7 @@ async function notify(card: Card, home: string): Promise<void> {
     // A detached notifier can outlive the gateway. Keep its words, never infer consent from prose.
     const output = await open(join(dir, `${card.id}.reply.txt`), 'a', 0o600);
     try {
-      const child = spawn(command, [card.id], {
+      const child = spawn(...launch(command, [card.id]), {
         detached: true, stdio: ['ignore', output.fd, 'ignore'], env: { ...process.env, OPENRAPPTER_NEEDS_DIR: dir },
       });
       child.on('error', () => console.warn(`Notifier failed for ${card.id}`));

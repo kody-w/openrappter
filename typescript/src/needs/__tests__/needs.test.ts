@@ -23,6 +23,9 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+// Windows keeps no owner-only permission bits.
+const posixModes = process.platform !== 'win32';
+
 describe('approval cards', () => {
   it('writes private files, formats recommendations and lists oldest first despite malformed files', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -31,9 +34,9 @@ describe('approval cards', () => {
     expect(first.expires).toBe(first.created + 60);
     expect(first.opts[1]).toEqual({ label: 'No' });
     expect(formatCardText(first)).toBe('Proceed?\nBuild\n1. Allow once (recommended)\n2. No\nReply with a number.');
-    expect((await stat(dir)).mode & 0o777).toBe(0o700);
+    if (posixModes) expect((await stat(dir)).mode & 0o777).toBe(0o700);
     const path = join(dir, 'z-1.json');
-    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    if (posixModes) expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(first);
     vi.setSystemTime(Date.now() + 1000);
     const second = await create('Next?', ['OK'], { id: 'a' });
@@ -44,7 +47,7 @@ describe('approval cards', () => {
     expect(await listOpen()).toEqual([first, second]);
     const result = await answer(first.id, 1, 'cli');
     expect(result).toMatchObject({ v: 1, id: first.id, choice: 1, label: 'Allow once', action: 'allow', by: 'cli' });
-    expect((await stat(join(dir, 'z-1.answer.json'))).mode & 0o777).toBe(0o600);
+    if (posixModes) expect((await stat(join(dir, 'z-1.answer.json'))).mode & 0o777).toBe(0o600);
     expect(await wait(first.id, 0)).toEqual(result);
     expect(await listOpen()).toEqual([second]);
   });

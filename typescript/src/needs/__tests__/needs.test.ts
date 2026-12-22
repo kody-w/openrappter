@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -177,6 +177,27 @@ describe('gateway approval RPCs', () => {
     } finally {
       await server.stop();
     }
+  });
+
+  it("keeps a card open, and the owner's answer possible, beside words that are no answer", async () => {
+    const note = (id: string, value: object | string) => writeFile(join(dir, `${id}.answer.json`), typeof value === 'string' ? value : JSON.stringify(value));
+    const card = await create('Update?', ['Update', 'Later']);
+    // What an assistant writes that knows labels only.
+    await note(card.id, { id: card.id, label: 'Update', by: 'copilot', answered: 1 });
+    expect((await listOpen()).map(c => c.id)).toEqual([card.id]);
+    expect(await readAnswer(card.id)).toBeNull();
+    expect(await answer(card.id, 2, 'owner')).toMatchObject({ choice: 2, by: 'owner' });
+    expect(await readAnswer(card.id)).toMatchObject({ choice: 2 });
+    expect(await listOpen()).toEqual([]);
+    const kept = (await readdir(dir)).filter(name => name.startsWith(`${card.id}.note-`));
+    expect(kept).toHaveLength(1);
+    expect(await readFile(join(dir, kept[0]), 'utf8')).toContain('copilot');
+    await expect(answer(card.id, 1, 'late')).rejects.toThrow(/already answered/i);
+    // Not whole: somebody may be writing it right now.
+    const other = await create('Other?', ['Yes']);
+    await note(other.id, '{"v":1,"id"');
+    expect(await listOpen()).toEqual([]);
+    await expect(answer(other.id, 1, 'owner')).rejects.toThrow(/already answered/i);
   });
 
   it('broadcasts external open-set changes and stops polling on shutdown', async () => {

@@ -48,6 +48,9 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 
 - **Open:** the card exists, there is no answer file, and it has not expired.
 - **Atomic writes:** write `<file>.tmp`, then rename it into place. The answer file is created exclusively (`O_EXCL`, or link-then-unlink), so two channels answering at once cannot both win. The second one gets "already answered".
+- **Not an answer:** a whole file beside a card without `v`, the card's id or a numbered `choice` (an assistant's note, an
+  older program's label) approves nothing and closes nothing. The card stays open; when it is answered, that file is
+  kept as `<id>.note-….txt`. A file that is not whole counts as being written.
 - **Withdraw:** whoever opened a card may delete it, for example when its own timeout runs out. A withdrawn card is closed.
 - **Expire:** the issuer can move `expires` to now and set `closedReason` (for example `superseded`). This closes the card without recording a choice for the owner.
 - **Prune:** answered, withdrawn and expired cards older than 7 days may be deleted by any participant.

@@ -126,7 +126,8 @@ def list_open() -> list[dict]:
             continue
         card = get(path.stem)
         # A question raised again after its answer was archived is already answered.
-        if (card and not _expired(card) and not _path(path.stem, ".answer.json").exists()
+        if (card and not _expired(card)
+                and (not _path(path.stem, ".answer.json").exists() or _only_note(path.stem))
                 and not _archived_answer(path.stem)):
             cards.append(card)
     return sorted(cards, key=lambda card: card["created"])
@@ -144,6 +145,8 @@ def answer(id: str, choice: int, by: str) -> dict:
               "by": by, "answered": time.time()}
     if "action" in opt:
         result["action"] = opt["action"]
+    if _only_note(id):
+        _shelve_note(id)
     try:
         _write(path, json.dumps(result).encode(), exclusive=True)
     except FileExistsError as exc:
@@ -162,9 +165,36 @@ def answer(id: str, choice: int, by: str) -> dict:
 
 def read_answer(id: str) -> dict | None:
     result = _read(_path(id, ".answer.json"))
-    if result and result.get("id") == id and "choice" in result:
-        return result
-    return _archived_answer(id)
+    return result if _is_answer(result, id) else _archived_answer(id)
+
+
+def _is_answer(value: dict | None, id: str) -> bool:
+    return bool(value) and value.get("id") == id and "choice" in value
+
+
+def _only_note(id: str) -> bool:
+    """Whole, but no answer: an assistant's or an older program's own words, without a numbered choice. It approves
+    nothing, so it must not close the card either: the owner would never be asked, and their own answer refused.
+    A file that is not whole may still be on its way and is left alone."""
+    value = _read(_path(id, ".answer.json"))
+    return value is not None and not _is_answer(value, id)
+
+
+def _shelve_note(id: str) -> None:
+    """Put such a note aside, readable, so the owner's answer can take its place."""
+    path = _path(id, ".answer.json")
+    aside = path.with_name(f"{id}.note-{uuid.uuid4().hex[:8]}.txt")
+    try:
+        os.rename(path, aside)
+    except FileNotFoundError:
+        return
+    # Somebody's real answer came in between the look and the move: it goes back, and wins.
+    if _is_answer(_read(aside), id):
+        try:
+            os.link(aside, path)
+        except FileExistsError:
+            pass
+        aside.unlink(missing_ok=True)
 
 
 def _archived_answer(id: str) -> dict | None:

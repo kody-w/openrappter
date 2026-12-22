@@ -253,3 +253,23 @@ def test_archived_answer_still_counts(folder):
     assert needs.list_open() == []
     assert needs.answer("fold-1", 2, "imessage")["choice"] == 2
     assert needs.read_answer("fold-1")["by"] == "imessage"
+
+
+def test_words_that_are_no_answer_neither_close_nor_block_a_card(folder):
+    card = needs.create("Update?", ["Update", "Later"])
+    note = folder / f"{card['id']}.answer.json"
+    note.write_text(json.dumps({"id": card["id"], "label": "Update", "by": "copilot", "answered": 1}))
+    assert [c["id"] for c in needs.list_open()] == [card["id"]]
+    assert needs.read_answer(card["id"]) is None
+    assert needs.answer(card["id"], 2, "owner")["choice"] == 2
+    assert needs.read_answer(card["id"])["by"] == "owner"
+    assert needs.list_open() == []
+    kept, = folder.glob(f"{card['id']}.note-*.txt")
+    assert "copilot" in kept.read_text()
+    with pytest.raises(needs.NeedClosed):
+        needs.answer(card["id"], 1, "late")
+    other = needs.create("Other?", ["Yes"])
+    (folder / f"{other['id']}.answer.json").write_text('{"v":1,"id"')
+    assert needs.list_open() == []
+    with pytest.raises(needs.NeedClosed):
+        needs.answer(other["id"], 1, "owner")

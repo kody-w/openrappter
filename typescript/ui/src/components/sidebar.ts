@@ -5,7 +5,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 
-export type View = 'chat' | 'pack' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'zen' | 'accounts';
+export type View = 'chat' | 'pack' | 'channels' | 'sessions' | 'cron' | 'config' | 'logs' | 'agents' | 'skills' | 'devices' | 'presence' | 'debug' | 'showcase' | 'accounts';
 
 interface NavItem {
   id: View;
@@ -141,7 +141,6 @@ export class OpenRappterSidebar extends LitElement {
     { id: 'skills', label: 'Skills', icon: '🧩' },
     { id: 'cron', label: 'Cron Jobs', icon: '⏰' },
     { id: 'showcase', label: 'Showcase', icon: '🎪' },
-    { id: 'zen', label: 'Zen', icon: '🧘' },
     { id: 'accounts', label: 'Accounts', icon: '🔑' },
     { id: 'config', label: 'Config', icon: '⚙️' },
     { id: 'devices', label: 'Devices', icon: '💻' },

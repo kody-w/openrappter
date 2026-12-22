@@ -302,7 +302,7 @@ export class OpenRappterDebug extends LitElement {
   private async fetchModels() {
     this.modelsLoading = true;
     try {
-      const result = await gateway.call('models.list');
+      const result = await gateway.call('models.get');
       this.modelsJson = JSON.stringify(result, null, 2);
     } catch {
       this.modelsJson = '[]';

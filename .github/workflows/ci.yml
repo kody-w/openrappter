@@ -71,6 +71,9 @@ jobs:
       # vitest (esbuild) does not type-check — tsc is the only gate for type errors
       - run: npm run build
       - run: npm test
+      # The control panel: its types, its tests and its build. The same on every system, so once.
+      - if: runner.os == 'Linux'
+        run: npm ci --prefix ui && npm test --prefix ui && npm run build --prefix ui
 
   macos-menu-bar:
     needs: boundary

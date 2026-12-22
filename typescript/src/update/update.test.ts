@@ -42,6 +42,7 @@ describe('self-update', () => {
       },
       database: async () => 'opens' as const,
       rebuild: async () => {},
+      ourNode: () => false,
       running: async () => true,
       stop: async () => { d.stops++; },
       restart: async () => { d.restarts++; },
@@ -269,6 +270,18 @@ describe('self-update', () => {
     // A check that did not finish says nothing about the build.
     const busy = deps({ database: async ts => ts.includes('.update-stage') ? 'unknown' : 'opens' });
     expect((await update(home, busy, { root: install, force: true })).status).toBe('updated');
+  });
+
+  it('repairs a module made for a Node that was upgraded away, and says so when it is not known whose it is', async () => {
+    commit(origin, 'typescript/src.txt', 'two');
+    const database = async (ts: string) => existsSync(join(ts, 'node_modules/fresh.txt')) ? 'opens' as const : 'other-node' as const;
+    const unsure = deps({ database });
+    expect((await update(home, unsure, { root: install })).status).toBe('updated');
+    expect(existsSync(join(install, 'typescript/node_modules/fresh.txt'))).toBe(false);
+    expect(unsure.said.join('\n')).toContain('made for another version of Node');
+    commit(origin, 'typescript/src.txt', 'three');
+    expect((await update(home, deps({ database, ourNode: () => true }), { root: install })).status).toBe('updated');
+    expect(existsSync(join(install, 'typescript/node_modules/fresh.txt'))).toBe(true);
   });
 
   it('builds the module in the new copy too, where npm runs no install scripts and somebody had built it by hand', async () => {

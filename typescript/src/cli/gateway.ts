@@ -74,10 +74,11 @@ function unitContents(platform: NodeJS.Platform) {
 }
 
 /**
- * The Node the gateway runs with, when that is known and not this one's kind. The service file names one, and that is what a
- * restart uses; without a service it is the one the running gateway noted. Native modules fit one kind only.
+ * Which Node the gateway runs with, as native modules fit one kind only. The service file names one, and that is what a restart
+ * uses; without a service it is the one the running gateway noted. `ours`: of the same kind as this one, or gone, so that
+ * this one takes its place. `other`: another kind that is there. `unknown`: nobody said.
  */
-export function gatewaysOtherNode(home = homeDir()): string | undefined {
+export function gatewaysNode(home = homeDir()): { is: 'ours' | 'unknown' } | { is: 'other'; node: string } {
   try {
     const noted = () => z.object({ node: z.string() }).safeParse(JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8'))).data?.node;
     const file = process.platform === 'win32' ? undefined : unixFile(process.platform);
@@ -85,10 +86,11 @@ export function gatewaysOtherNode(home = homeDir()): string | undefined {
     const named = service.includes(home) ? /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]+)<\/string>/.exec(service)?.[1].replaceAll('&amp;', '&') ??
       /^ExecStart=[:@+!-]*(?:"([^"]+)"|(\S+))/m.exec(service)?.slice(1).find(Boolean) : undefined;
     const node = named ?? noted();
-    if (!node || !existsSync(node) || realpathSync(node) === realpathSync(process.execPath)) return undefined;
+    if (!node) return { is: 'unknown' };
+    if (!existsSync(node) || realpathSync(node) === realpathSync(process.execPath)) return { is: 'ours' };
     const kind = execFileSync(node, ['-p', 'process.versions.modules'], { encoding: 'utf8', timeout: 15_000, windowsHide: true }).trim();
-    return /^\d+$/.test(kind) && kind !== process.versions.modules ? node : undefined;
-  } catch { return undefined; }
+    return kind === process.versions.modules ? { is: 'ours' } : /^\d+$/.test(kind) ? { is: 'other', node } : { is: 'unknown' };
+  } catch { return { is: 'unknown' }; }
 }
 
 export function ownsGatewayService(home: string) {

@@ -27,6 +27,7 @@ It does what a careful person does by hand, in this order, and stops at the firs
    version, causes no reinstall: the gateway may run on that other Node.
    When the gateway is known to run with another version of Node than the command, the whole update is done with the
    gateway's: what it installs and starts has to fit that one.
+   A module left from a Node that was upgraded away is repaired like a missing one.
 5. Asks every paired machine two things and remembers the answers: does it answer us, and can it reach us
    (it calls back and says).
 6. Takes the gateway lease, fast-forwards the checkout to the commit it built, and swaps the built files in. The

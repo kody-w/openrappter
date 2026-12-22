@@ -301,9 +301,14 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
     try { return !!verify(i, payload); } catch { return false; }
   };
   // Unsaved work is told by the commit it came in as; two clones of one repository can send the same tips, and both count.
-  const workIn = (payload: unknown) => { const { work } = z.object({ work: z.string() }).safeParse(payload).data ?? {}; return !!work && j.refs.some(r => r.tip === work); };
+  // The same edit in a repository and its fork is one and the same commit: it is in only where it was put.
+  const workIn = (payload: unknown, into?: Item) => {
+    const { work } = z.object({ work: z.string() }).safeParse(payload).data ?? {};
+    const repo = (sha256: string) => j.items.find(i => i.sha256 === sha256)?.repo;
+    return !!work && j.refs.some(r => r.tip === work && (!into?.repo || !repo(r.sha256) || sameRepo(repo(r.sha256)!, into.repo)));
+  };
   const others = j.items.filter(i => !i.repo?.wip && !items.some(w => w.sha256 === i.sha256));
-  const fits = input.payloads.length === items.length && input.payloads.every((p, n) => is(items[n], p) && !workIn(p));
+  const fits = input.payloads.length === items.length && input.payloads.every((p, n) => is(items[n], p) && !workIn(p, items[n]));
   if (!fits && input.payloads.length && input.payloads.every(p => workIn(p) || others.some(i => is(i, p)))) throw new Error('Already taken in');
   try {
     await install(home, j, items, input.payloads, s.versions, local);

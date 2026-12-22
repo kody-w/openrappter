@@ -829,6 +829,60 @@ describe('LAN peers', () => {
     expect(kept.map(ref => git(mine, 'show', `${ref}:file`)).sort()).toEqual(['work one', 'work two']);
   }, 120_000);
 
+  it.each(['groesse', 'größe'])('takes the same unsaved edit into a repository and its fork, with a branch %s', async name => {
+    const home = a.local.home;
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const owners = ['pack', 'me'];
+    const base = join(root, 'base');
+    git(root, 'init', '-q', '-b', 'main', base);
+    put(base, 'file', 'base');
+    git(base, 'add', '.'); git(base, 'commit', '-qm', 'base');
+    const clone = (side: string, from: string) => owners.map(owner => {
+      const dir = join(root, `${side}-${owner}`);
+      git(root, 'clone', '-q', from, dir);
+      git(dir, 'remote', 'set-url', 'origin', `git@example.org:${owner}/demo.git`);
+      return dir;
+    });
+    const mine = clone('mine', base);
+    put(base, 'file', 'newer');
+    git(base, 'commit', '-qam', 'newer');
+    const theirs = clone('theirs', base);
+    for (const [n, dir] of theirs.entries()) { git(dir, 'branch', `${name}-${owners[n]}`); put(dir, 'file', 'the same edit'); }
+    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'off', owners } }));
+    put(b.local.home, 'config.json', JSON.stringify({ absorb: { owners } }));
+    for (const dir of mine) addRepo(home, dir);
+    for (const dir of theirs) addRepo(b.local.home, dir);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'fold', repos: mine, owners } }));
+    const batch = () => wanted(home, peer).map(i => fetchHolding(b.local.home, i));
+    const arrive = (payloads: unknown[]) => receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads });
+    const refs = (dir: string) => git(dir, 'for-each-ref', '--format=%(refname)', 'refs/absorbed').split('\n').filter(Boolean);
+    // First what is committed. One repository fills a batch; the same batch once more undoes nothing.
+    await exchange(a.local, peer, []);
+    const first = batch();
+    expect(first).toHaveLength(1);
+    await arrive(first);
+    const there = mine.map(refs);
+    expect(there.flat().some(ref => ref.includes(`/${name}-`))).toBe(true);
+    await expect(arrive(first)).rejects.toThrow('Already taken in');
+    expect(mine.map(refs)).toEqual(there);
+    expect(scanned(home, peer)?.status).toBe('approved');
+    await arrive(batch());
+    // Then the unsaved work: one commit, wanted in both.
+    const works = scanned(home, peer)!.remote.items.filter(i => i.repo?.wip);
+    expect(works).toHaveLength(2);
+    await exchange(a.local, peer, works.map(key));
+    await arrive(batch());
+    await arrive(batch());
+    for (const dir of mine) {
+      const [work] = refs(dir).filter(ref => /\/wip/.test(ref));
+      expect(git(dir, 'show', `${work}:file`)).toBe('the same edit');
+    }
+    expect(wanted(home, peer)).toEqual([]);
+  }, 120_000);
+
   it('leaves what is in alone when a batch arrives twice', async () => {
     const home = a.local.home;
     put(home, 'config.json', '{"absorb":{"auto":"off"}}');

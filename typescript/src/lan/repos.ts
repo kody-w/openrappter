@@ -352,11 +352,11 @@ export function dropRefs(home: string, refs: Ref[]) {
   }
 }
 
-/** Whether a transfer is of this repository item, by the tips it names. Nothing is unpacked. */
+/** Whether a transfer is of this repository item, by the tips it names (in UTF-8, as git writes them). Nothing is unpacked. */
 export function isBundleOf(repo: Repo, input: unknown) {
   const payload = z.object({ bundle: z.string(), work: oid.optional() }).safeParse(input);
   if (!payload.success || !!repo.wip !== !!payload.data.work) return false;
-  const head = Buffer.from(payload.data.bundle.slice(0, 400_000), 'base64').toString('latin1').split('\n\n')[0].split('\n').slice(1);
+  const head = Buffer.from(payload.data.bundle.slice(0, 400_000), 'base64').toString('utf8').split('\n\n')[0].split('\n').slice(1);
   const named = head.filter(row => /^[0-9a-f]{40,64} refs\//.test(row));
   const known = tips(repo, payload.data.work).map(t => `${t.tip} refs/heads/${t.name}`);
   return named.length > 0 && named.every(row => known.includes(row));

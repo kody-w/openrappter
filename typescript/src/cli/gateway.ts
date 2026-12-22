@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -198,11 +199,34 @@ export async function stopGateway() {
  * Restart for a changed build. A supervisor this home doesn't own (a system service with KeepAlive) brings the
  * gateway back by itself; starting a second copy beside it would fight over the port.
  */
+const portHeld = (port: number) => new Promise<boolean>(resolve => {
+  const socket = connect({ host: '127.0.0.1', port });
+  const done = (held: boolean) => { socket.destroy(); resolve(held); };
+  socket.setTimeout(1000, () => done(false)).once('connect', () => done(true)).once('error', () => done(false));
+});
+/** Is a gateway process for this install alive, whoever started it? It may be up but not listening yet. */
+async function supervised() {
+  if (process.platform === 'win32') return false;
+  try {
+    const out = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 5000 });
+    return out.split('\n').some(line => line.includes(' --daemon') && line.includes('dist/index.js') &&
+      Number(line.trim().split(/\s+/)[0]) !== process.pid);
+  } catch { return false; }
+}
+
 export async function restartGateway() {
   await stopGateway();
   if (!ownsGatewayService(homeDir())) {
-    const deadline = Date.now() + 12_000;
-    while (Date.now() < deadline && !await gatewayRunning()) await sleep(300);
+    // Give whatever kept the old one alive time to bring the new one up: a large home takes minutes, and a copy
+    // started beside it would fight over the port. Twelve seconds is enough to see that nothing is coming back
+    // only when nothing holds the port either.
+    const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
+    const quick = Date.now() + 12_000;
+    const patient = Date.now() + 180_000;
+    while (Date.now() < patient && !await gatewayRunning()) {
+      if (Date.now() > quick && !await portHeld(port) && !await supervised()) break;
+      await sleep(500);
+    }
   }
   await startGateway(true);
 }

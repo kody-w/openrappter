@@ -451,7 +451,8 @@ export function realDeps(home: string, say: (line: string) => void = console.log
         try {
           const running = await ask(tls, lan().port, 2500);
           if (running === build) matched = true;
-          else if (running && Date.now() - started > 20_000) return `it runs build ${running}, not ${build}`;
+          // The old copy can go on answering while it shuts down; that is not the new build failing.
+          else if (running && Date.now() - started > 150_000) return `it still runs build ${running}, not ${build}`;
         } catch { /* Not up yet. */ }
         if (!matched) await sleep(3000);
       }

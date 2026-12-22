@@ -6,15 +6,32 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to a pull request replaces its older run. Every commit on main keeps its own.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   boundary:
     name: Boundary check
     runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.changed.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - run: python3 scripts/boundary_check.py "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      # macOS runners are few. The menu bar app is built only when it, or this file, changed. If git cannot tell, build.
+      - id: changed
+        run: |
+          if git diff --quiet "$BASE...HEAD" -- macos .github/workflows/ci.yml; then
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+          fi
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
@@ -43,16 +60,18 @@ jobs:
 
   macos-menu-bar:
     needs: boundary
+    if: needs.boundary.outputs.macos == 'true'
     name: macOS Menu Bar App
     runs-on: macos-latest
+    # Builds in under a minute on a Mac. Without a limit one stuck build held a runner for almost three hours.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: macos
     steps:
       - uses: actions/checkout@v4
-      - uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: '6.0'
+      # The runner's own Swift: a separately installed toolchain cannot read the runner's newer macOS SDK.
+      - run: swift --version
       - run: swift build -c release --product OpenRappterBar
       - run: swift build --product RunTests && .build/debug/RunTests
 

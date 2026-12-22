@@ -33,7 +33,7 @@ const real: Deps = { platform: process.platform, folder: homedir(), now: Date.no
 
 const hour = 3600, day = 24 * hour;
 /** The system's own, and what OpenRappter looks after already. */
-const own = /^(com\.apple\.|com\.openrappter\.(daemon|pack|hatch)$|openrappter-)/;
+const own = /^(com\.apple\.|com\.openrappter\.(daemon|pack|hatch)$|openrappter[-.])/;
 
 const when = z.object({ Minute: z.number(), Hour: z.number(), Day: z.number(), Weekday: z.number(), Month: z.number() }).partial();
 const plist = z.object({
@@ -57,17 +57,19 @@ const elapsed = (text: string) => {
 const tooLong = (every: number) => Math.min(Math.max(every, hour), 6 * hour);
 const hours = (seconds: number) => seconds < 2 * hour ? `${Math.round(seconds / 60)} minutes` : `${Math.round(seconds / hour)} hours`;
 
-/** The last line of a log when it is a program's cry, such as `KeyError: 'x'` or a bare `StopIteration`. */
+/** The last line of a log when it is a program's cry, such as `KeyError: 'x'` or a bare `StopIteration`; '' for a log that
+ * ends well, undefined when there is nothing to read. */
 async function cry(file: string): Promise<string | undefined> {
   let handle;
   try {
-    if (!statSync(file).isFile()) return undefined; // Never a pipe: opening one can wait for ever.
+    const info = statSync(file);
+    if (!info.isFile() || !info.size) return undefined; // Never a pipe: opening one can wait for ever.
     handle = await open(file);
     const { size } = await handle.stat(), length = Math.min(size, 4096);
     const { buffer } = await handle.read(Buffer.alloc(length), 0, length, size - length);
     const last = buffer.toString('utf8').trimEnd().split('\n').at(-1)?.trim() ?? '';
     return /^[\w.]*(Error|Exception|StopIteration|KeyboardInterrupt)\b|^(panic|fatal|Segmentation fault)\b|: (command not found|No such file or directory|Permission denied|Operation not permitted)$/.test(last)
-      ? last.slice(0, 200) : undefined;
+      ? last.slice(0, 200) : '';
   } catch { return undefined; }
   finally { await handle?.close(); }
 }
@@ -84,8 +86,9 @@ async function launchd(d: Deps): Promise<Job[]> {
     let live: string;
     try { live = await d.run('/bin/launchctl', 'print', `gui/${uid}/${p.Label}`); } catch { continue; } // Not loaded: put away by somebody.
     const says = (key: string) => new RegExp(`^\\t${key} = (.+)$`, 'm').exec(live)?.[1];
-    const every = p.StartInterval ?? (p.StartCalendarInterval === undefined ? undefined : calendar(p.StartCalendarInterval));
-    const pid = says('pid'), code = says('last exit code') ?? '';
+    // Kept alive means always on, whatever else starts it.
+    const every = p.KeepAlive === true ? undefined : p.StartInterval ?? (p.StartCalendarInterval === undefined ? undefined : calendar(p.StartCalendarInterval));
+    const pid = says('pid'), code = says('last exit code') ?? '', killed = says('last terminating signal');
     const job: Job = { name: p.Label, kept: 'launchd', runs: (p.ProgramArguments ?? [p.Program ?? '']).join(' '), state: 'well',
       ...(every === undefined ? {} : { every }), ...(p.StandardErrorPath ?? p.StandardOutPath ? { log: p.StandardErrorPath ?? p.StandardOutPath } : {}) };
     if (pid && every !== undefined) {
@@ -93,8 +96,9 @@ async function launchd(d: Deps): Promise<Job[]> {
       if (age !== undefined && age > tooLong(every)) Object.assign(job, { state: 'stuck', why: `this run has lasted ${hours(age)}` });
     }
     // While it runs, the code is that of the run before.
-    if (job.state === 'well' && /^-?[1-9]\d*/.test(code) && !(pid && every === undefined)) {
-      Object.assign(job, { state: 'failing', why: `its last run ended with code ${/^-?\d+/.exec(code)![0]}` });
+    const bad = /^-?[1-9]\d*/.exec(code)?.[0];
+    if (job.state === 'well' && (bad || killed) && !(pid && every === undefined)) {
+      Object.assign(job, { state: 'failing', why: bad ? `its last run ended with code ${bad}` : `its last run was ended by a signal (${killed})` });
     }
     jobs.push(job);
   }
@@ -120,9 +124,9 @@ async function cron(d: Deps): Promise<Job[]> {
     const every = m[1].startsWith('@') ? named[m[1]] : cronEvery(m[1].split(/\s+/));
     // Cron keeps no record of how a run went. The log it writes to is all there is.
     const log = /(?<!\d)>>?\s*("[^"]+"|'[^']+'|[^\s&|;]+)/.exec(m[2])?.[1].replace(/^["']|["']$/g, '').replace(/^(~|\$HOME)(?=\/)/, d.folder);
-    const why = log && await cry(log);
+    const why = log ? await cry(log) : undefined;
     jobs.push({ name: m[2].replace(/\s*>>?.*$/, '').slice(-80), kept: 'cron', runs: m[2], ...(every === undefined ? {} : { every }),
-      ...(log ? { log } : {}), state: why ? 'failing' : log ? 'well' : 'unknown', ...(why ? { why: `its log ends with: ${why}` } : {}) });
+      ...(log ? { log } : {}), state: why ? 'failing' : why === '' ? 'well' : 'unknown', ...(why ? { why: `its log ends with: ${why}` } : {}) });
   }
   return jobs;
 }
@@ -141,10 +145,16 @@ async function systemd(d: Deps): Promise<Job[]> {
   });
 }
 
+/**
+ * A PC may belong to an employer. Only tasks that are plainly this person's own count: they run as this person, without admin
+ * rights, and this person made them or they start something from their own folder. Everything else, a doubtful one included,
+ * is left out and not even listed: what an employer requires is not this instance's to judge, let alone to take over.
+ */
 async function schtasks(d: Deps): Promise<Job[]> {
   const task = z.object({ name: z.string(), runs: z.string().nullish(), result: z.number().nullish(), running: z.boolean() });
   const text = await d.run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress -InputObject @(Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' -and $_.State -ne 'Disabled' } | " +
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $id = [Security.Principal.WindowsIdentity]::GetCurrent(); $me = @($id.Name, $env:USERNAME, $id.User.Value); ConvertTo-Json -Compress -InputObject @(Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' -and $_.State -ne 'Disabled' -and $_.Principal.RunLevel -ne 'Highest' -and $me -contains $_.Principal.UserId -and " +
+    "(($me -contains $_.Author) -or (@($_.Actions | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_.Execute + ' ' + $_.Arguments) }) -join ' ').ToLower().Contains($env:USERPROFILE.ToLower() + '\\')) } | " +
     "ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; $a = $_.Actions | Select-Object -First 1; @{ name = $_.TaskPath + $_.TaskName; runs = (@($a.Execute, $a.Arguments) -join ' ').Trim(); result = [long]$i.LastTaskResult; running = ($_.State -eq 'Running') } })");
   // Ready, running, not run yet, no more runs, ended by the person, already running: none of these is a fault.
   const fine = [0, 0x41300, 0x41301, 0x41302, 0x41303, 0x41304, 0x41306, 0x41325, 0x8004131f, 0x800710e0];

@@ -60,7 +60,7 @@ describe('peer tasks ask the person on this machine', () => {
     expect(cardSeconds({ id: 'a', ttl: 3600 })).toBe(directTimeout / 1000 - 300);
     expect(cardSeconds({ id: 'a', ttl: 400 })).toBe(400);
     expect(cardSeconds({ id: 'a', ttl: 60 })).toBe(300);
-    // Queued: no connection to hold, so the card waits until a minute before the task lapses.
+    // Queued: no connection to hold, so the card waits until there is just time left to run the task.
     expect(cardSeconds({ id: 'b', created: now, expires: now + 3_600_000 }, now)).toBe(3600 - directTimeout / 1000);
     expect(cardSeconds({ id: 'b', created: now, expires: now + 120_000 }, now)).toBe(300);
   });

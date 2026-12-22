@@ -7,7 +7,7 @@ import { readRegular, secret } from './holding-files.js';
 // it is not a holding, so no other member can list or fetch it.
 const keep = 10;
 const most = 4096;
-const keyLike = /(?:passw|passphrase|secret|token|api[_-]?key|credential|authorization|cookie)\w*["'\s]*[:=]/i;
+const keyLike = /passw|passphrase|passcode|\bpin\b|secret|token|api[_ -]?key|credential|authorization|cookie/i; // Also in a sentence.
 const place = (home: string, name: string) => join(home, 'life', `${name}.jsonl`);
 
 export function pastCalls(home: string, name: string): string[] {

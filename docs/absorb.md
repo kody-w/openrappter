@@ -273,8 +273,10 @@ and documentation can earn. Without a past, or when nothing breaks, the score is
   list or fetch it. Only what was asked is kept, never the answer; nothing over 4 KB, and nothing that looks like a key.
   Delete the file and it is forgotten.
 - "Breaks" means a fault of its own, such as calling something that is not there. A version that says it could not do it loses
-  nothing: the sandbox has no network and none of your files, and pretending must not beat saying so. Too slow is not counted.
-- So it finds a version that crashes. It cannot tell whether an answer was right, or whether it was made up.
+  nothing. Too slow is not counted.
+- An agent that reaches outside itself (files, the network, other programs, most modules) is not tried: the sandbox has none of
+  that, and a version that pretends must not beat one that stumbles there.
+- So it finds a version that crashes, among agents that work by themselves. It cannot tell whether an answer was right, or whether it was made up.
 
 ## Bring your own collapser
 

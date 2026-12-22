@@ -67,18 +67,22 @@ print(json.dumps(dict(name=a.name, metadata=a.metadata, tested=hook is not None)
 `;
 
 // One real past call, in a sandbox of its own. Exit 3 only when the version broke by its own fault. One that says it could not
-// do it is not held against: the sandbox withholds the network and files, and a version that pretends must not win by that.
+// do it is not held against. One that reaches outside itself is not tried at all: the sandbox withholds the network and files, so
+// it may trip there on what it was refused, and a version that pretends must not win by that.
 const broke = 3;
+const outside = {
+  js: /\b(?:import|require|fetch|process|globalThis|global|WebSocket|XMLHttpRequest|eval|Function)\b/,
+  py: /^\s*(?:from|import)\s+(?!(?:basic_agent|openrappter\.agents\.basic_agent|__future__|json|re|math|datetime|random|string|textwrap|collections|itertools|functools|statistics|typing)\b)|^\s*import\s.*,|\b(?:open|eval|exec|__import__)\s*\(/m,
+};
 const jsCall = `
 import { BasicAgent } from './BasicAgent.mjs';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-const withheld = e => !!e && (e.message === 'fetch failed' || !!e.syscall || e.code === 'ERR_ACCESS_DENIED' || !!e.errors?.some(withheld) || withheld(e.cause));
 const mod = await import(pathToFileURL(process.argv[2]));
 const Agent = mod.createAgent(BasicAgent);
 try { await new Agent().execute(JSON.parse(readFileSync(0, 'utf8'))); } catch (e) {
   const own = [TypeError, ReferenceError, RangeError, SyntaxError].some(kind => e instanceof kind);
-  process.exit(own && !withheld(e) ? ${broke} : 0);
+  process.exit(own ? ${broke} : 0);
 }
 process.exit(0);
 `;
@@ -92,14 +96,12 @@ sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 cls, = [c for c in vars(mod).values() if inspect.isclass(c) and c.__module__ == mod.__name__
         and issubclass(c, basic_agent.BasicAgent) and c.perform != basic_agent.BasicAgent.perform]
-def withheld(e):
-    return e is not None and (isinstance(e, (OSError, ImportError)) or withheld(e.__cause__ or e.__context__))
 try:
     result = cls().execute(**json.loads(sys.stdin.read()))
     if inspect.isawaitable(result): asyncio.run(result)
 except Exception as e:
     own = isinstance(e, (NameError, TypeError, AttributeError, SyntaxError, RecursionError))
-    sys.exit(${broke} if own and not withheld(e) else 0)
+    sys.exit(${broke} if own else 0)
 `;
 
 async function runtime(python: boolean) {
@@ -164,7 +166,7 @@ export async function judge(name: string, text?: string, life: string[] = []) {
         return (await runIsolated(dir, [...executable.stage(dir), script, file], c.copies, call)).code === broke;
       });
     } catch (e) {
-      // Slow or loud may be how it is, or the missing network. No sandbox at all stops the judging.
+      // Slow or loud may be how it is. No sandbox at all stops the judging.
       if (e instanceof Error && /^Unable to judge: (?:timeout|too much output)$/.test(e.message)) return false;
       throw e;
     }
@@ -202,7 +204,8 @@ export async function judge(name: string, text?: string, life: string[] = []) {
     }
     if (external) return external;
     let broken = false;
-    for (const call of life) if (await breaks(c, call)) { broken = true; break; }
+    const alone = !outside[python ? 'py' : 'js'].test(c.bytes.toString('utf8'));
+    if (alone) for (const call of life) if (await breaks(c, call)) { broken = true; break; }
     const props = Object.values(loaded.metadata.parameters.properties);
     const docs = props.filter(p => p.description?.trim()).length;
     const tested = loaded.tested || c.tests.size > 0;

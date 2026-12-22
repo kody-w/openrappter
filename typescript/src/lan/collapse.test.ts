@@ -301,6 +301,8 @@ it('keeps what a grown agent was really asked, and nothing that must not be kept
   lived(home, grown, { query: 'password=hunter2' });
   lived(home, grown, { body: '{"password":"hunter2"}' });
   lived(home, grown, { body: JSON.stringify({ inner: '{"db_passwd": "hunter2"}' }) });
+  lived(home, grown, { query: 'my wifi password is hunter2' });
+  lived(home, grown, { query: 'my PIN is hunter2' });
   lived(home, grown, { headers: { Authorization: 'Basic hunter2' } });
   lived(home, grown, { query: 'x'.repeat(5000) });
   const calls = pastCalls(home, name);
@@ -341,6 +343,8 @@ it('never lets a version that pretends beat one that says it could not', async (
     "throw new Error('No network')",
     "await fetch('http://127.0.0.1:9'); return 'ok'",
     "await fetch('https://weather.invalid/'); return 'ok'",
+    "const r = await fetch('http://127.0.0.1:9').catch(() => null); return (await r.json()).x",
+    "let c; try { c = JSON.parse((await import('node:fs')).readFileSync('/nowhere/x', 'utf8')) } catch {} return c.city",
     "(await import('node:fs')).readFileSync('/nowhere/at/all'); return 'ok'",
   ]) expect((await evaluate(name, doing(honest), past)).score, honest).toBe(pretends.score);
   expect((await evaluate(name, doing('return arguments[0].place.trim()'), past)).score).toBe(pretends.score! - 2);

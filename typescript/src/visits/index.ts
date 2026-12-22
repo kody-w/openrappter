@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 import { config, homeDir, peers, save, type Peer } from '../lan/peers.js';
 
@@ -94,16 +95,17 @@ export function finishVisit(id: string): Visit | null {
   return visit;
 }
 
-/** Seconds since the last keyboard or mouse input on this machine, or null where it can't be read. */
-export function idleSeconds(): number | null {
+/** Seconds since the last keyboard or mouse input on this machine, or null where it can't be read. The gateway asks every
+ * minute and a busy machine can take seconds to answer, so this must never block the event loop. */
+export async function idleSeconds(): Promise<number | null> {
   try {
     if (process.platform === 'darwin') {
-      const out = execFileSync('ioreg', ['-c', 'IOHIDSystem', '-d', '4'], { encoding: 'utf8', timeout: 5000 });
-      const match = out.match(/"HIDIdleTime"\s*=\s*(\d+)/);
+      const { stdout } = await promisify(execFile)('ioreg', ['-c', 'IOHIDSystem', '-d', '4'], { timeout: 5000 });
+      const match = stdout.match(/"HIDIdleTime"\s*=\s*(\d+)/);
       return match ? Number(match[1]) / 1e9 : null;
     }
     if (process.platform === 'linux' && existsSync('/usr/bin/xprintidle')) {
-      return Number(execFileSync('/usr/bin/xprintidle', { encoding: 'utf8', timeout: 5000 })) / 1000;
+      return Number((await promisify(execFile)('/usr/bin/xprintidle', { timeout: 5000 })).stdout) / 1000;
     }
   } catch {
     // Unknown presence is treated as away.

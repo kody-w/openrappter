@@ -891,10 +891,25 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(words).toContain('tried to break it by running it and found nothing');
   });
 
-  it('leaves a draft when it still breaks, and when nobody could try', async () => {
-    breaker(trial + `console.log('I could not.')`);
+  it('asks twice, then leaves a draft of what the reader approved, and does not send silence to the writer', async () => {
+    breaker(`fs.appendFileSync('${join(root, 'tries')}','x');console.log('I could not.')`);
+    writer(`fs.appendFileSync('${join(root, 'rounds')}','x');` + fixes + says());
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
-    expect(words).toContain('nobody has');
+    expect(words).toContain('so nobody has tried');
+    expect(words).toContain('no objection left. Then another session');
+    expect([readFileSync(join(root, 'tries'), 'utf8'), readFileSync(join(root, 'rounds'), 'utf8')]).toEqual(['xx', 'x']);
+  });
+
+  it('may leave anything behind: a repository, a hidden file, a program still running', async () => {
+    breaker(`const {execFileSync:x,spawn}=require('child_process');fs.mkdirSync('left/secret-out',{recursive:true});x('git',['init','-q','left']);fs.mkdirSync('secret-out');fs.writeFileSync('secret-out/a.test.ts','x');
+      const back=task.includes('+fixed for two');spawn(process.execPath,['-e',"setTimeout(()=>{try{require('fs').writeFileSync('late.test.ts','x')}catch{}},300)"],{detached:true,stdio:'ignore'}).unref();
+      console.log(JSON.stringify(back?{ok:true,problems:[]}:{ok:false,problems:['two at once']}))`);
+    writer(`const until=Date.now()+(task.includes('two at once')?900:0);while(Date.now()<until);fs.writeFileSync('seen',String(fs.existsSync('secret-out')||fs.existsSync('left')));const seen=fs.readFileSync('seen','utf8');fs.unlinkSync('seen');if(seen==='true')process.exit(1);
+      fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    const branch = git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build');
+    expect(git(bare, 'ls-tree', '-r', '--name-only', branch).split('\n').sort()).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
+    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('trials-'))).toEqual([]);
   });
 
   it('is the reader\'s assistant with the writer\'s tools, and none beside assistants somebody chose', () => {
@@ -1255,6 +1270,15 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(needsPerson(['typescript/src/builder/index.ts'])).toHaveLength(1); // It may mend itself, not let itself in.
     pr = { ...pr, headRefOid: 'f'.repeat(40) };
     expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'nothing' });
+  });
+
+  it('takes a number for the pull request with that number, not for a finding whose id begins with it', async () => {
+    const s = buildState(home);
+    const id = `7${'a'.repeat(11)}`;
+    s.attempts = { [id]: { ...s.attempts[f.id], pr: 99, head: 'e'.repeat(40) }, ...s.attempts };
+    storeState(home, s);
+    expect(await repair(home, deps(), { id: '7', asked: true, read: 'It fails with two at once.' })).toMatchObject({ status: 'opened', message: expect.stringContaining('#7') });
+    expect(await repair(home, deps(), { id: 'zz', asked: true, read: 'x' })).toMatchObject({ status: 'nothing' });
   });
 
   it('stops after two repairs, and says a person decides', async () => {

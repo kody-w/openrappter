@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -612,13 +612,18 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
  * Repair a pull request of its own whose checks failed on GitHub twice on one commit. The writer gets what failed, on top
  * of today's main; the same checks and the second reader follow. Only a change the reader has no objection to is pushed.
  */
+/** By its number, else by how its finding's id begins, when that is only one. A finding's id can begin with digits too. */
+const named = <T extends [string, Attempt]>(which: string, open: T[]) => {
+  const by = open.filter(([id]) => id.startsWith(which));
+  return open.find(([, a]) => String(a.pr) === which.replace(/^#/, '')) ?? (by.length === 1 ? by[0] : undefined);
+};
 /** `read`: what somebody who read and tried the pull request found, given by hand on this machine. */
 export async function repair(home: string, deps: Deps, opts: { id?: string; asked?: boolean; read?: string } = {}): Promise<Result> {
   const nothing: Result = { status: 'nothing', message: 'No pull request to repair.' };
   const refused = (why: string): Result => ({ status: 'refused', message: `Not repairing: ${why}.` });
   const set = buildSettings(home);
   const why = set.invalid ? 'the builder settings in config.json are not valid' : opts.asked ? undefined : mayStart(set, buildState(home), Date.now(), true);
-  const found = opts.id ? openPulls(buildState(home)).find(([id, a]) => (id.startsWith(opts.id!) || String(a.pr) === opts.id) && (opts.read || a.broken?.head === a.head)) : toRepair(buildState(home));
+  const found = opts.id ? named(opts.id, openPulls(buildState(home)).filter(([, a]) => opts.read || a.broken?.head === a.head)) : toRepair(buildState(home));
   if (!found) return nothing;
   if (why) return refused(why);
   const [id, a] = found;
@@ -645,7 +650,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       const failed = p.state === 'OPEN' && !opts.read ? failedChecks(a, p) : [];
       if (!opts.read && !failed.length) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} has no failed check to repair any more.` }; }
       const names = failed.map(c => c.name);
-      const problems: string[] = opts.read ? [outsideRead(tail(opts.read, 30_000))] : [];
+      const problems: string[] = opts.read ? [outsideRead(opts.read.length > 30_000 ? `${opts.read.slice(0, 30_000)}\n(The rest is left out.)` : opts.read)] : [];
       for (const c of failed) problems.push(failedThere(c.name, whatFailed(await deps.gh('run', 'view', '--job', c.job, '-R', repo, '--log-failed'))));
       await download(deps, repo, clean, branch);
       const base = (await git('rev-parse', 'HEAD')).trim();
@@ -692,9 +697,17 @@ interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void;
   mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[]; read?: boolean } }
 
+/** The breaker's copies. One it made unreadable stays until it can be removed, and is in nobody's way. */
+const clearTrials = (home: string) => {
+  for (const name of readdirSync(folder(home))) {
+    if (/^trials-[0-9a-f]{8}$/.test(name)) try { rmSync(join(folder(home), name), { recursive: true, force: true, maxRetries: 3 }); } catch { /* next time */ }
+  }
+};
+
 async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts, started, claim, holds, mend }: Job): Promise<Result> {
   const dir = join(folder(home), 'checkout');
   rmSync(dir, { recursive: true, force: true });
+  clearTrials(home);
   await exec('git', ['clone', '--quiet', '--no-local', clean, dir], { timeout: 10 * minute, env: quiet });
   await exec('git', ['-C', dir, 'remote', 'remove', 'origin'], { env: quiet });
   rmSync(join(dir, '.git', 'logs'), { recursive: true, force: true }); // It names the builder's own clone.
@@ -713,10 +726,10 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   }
   const based = Date.now();
   const until = based + set.minutes * minute;
-  const ask = async <T>(argv: string[], file: string, text: string, shape: z.ZodType<T>) => {
-    writeFileSync(join(dir, scratch, file), text);
+  const ask = async <T>(argv: string[], file: string, text: string, shape: z.ZodType<T>, where = dir) => {
+    writeFileSync(join(where, scratch, file), text);
     const prompt = `Read ${scratch}/${file} and do exactly what it says. End with the JSON object it asks for.`;
-    const { code, out } = await deps.run(argv.map(a => a.replace('{prompt}', prompt)), dir, Math.max(minute, until - Date.now()), true);
+    const { code, out } = await deps.run(argv.map(a => a.replace('{prompt}', prompt)), where, Math.max(minute, until - Date.now()), true);
     return { answer: code === 0 ? lastJson(out, shape) : undefined, out };
   };
   const ignored = async () => new Set((await git('ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z')).split('\0')
@@ -800,15 +813,16 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     if (problems.length) continue;
     if (!asked.breaker) break;
     deps.log('Another session tries to break it');
-    const tried = await ask(asked.breaker, 'break.md', breaking(f, said, diff, there), verdict);
-    // Its trials are thrown away: what was read and checked is what goes out.
-    await git('read-tree', '--reset', '-u', tree);
-    await git('clean', '-fdq', '-e', scratch);
-    if (await snapshot() !== tree) return { status: 'gave-up', message: 'The checkout could not be put back after the trials' };
-    before = new Set([...before, ...await ignored()]);
+    // In a copy of its own, so that nothing it does or leaves running can get into what was read and checked.
+    const trials = join(folder(home), `trials-${randomUUID().slice(0, 8)}`);
+    cpSync(dir, trials, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+    let tried = await ask(asked.breaker, 'break.md', breaking(f, said, diff, there), verdict, trials);
+    if (!tried.answer && !stopping && Date.now() < until) tried = await ask(asked.breaker, 'break.md', breaking(f, said, diff, there), verdict, trials);
+    clearTrials(home);
     kept.tried = asked.breaker[0].split('/').pop();
-    if (!tried.answer) problems = ['The session that was to try and break it gave no usable answer, so nobody has.'];
-    else problems = tried.answer.problems.length ? tried.answer.problems : tried.answer.ok ? [] : ['The session that tried to break it objected without saying why.'];
+    // Its silence is nothing the writer could mend: what the reader approved is kept, as a draft.
+    if (!tried.answer) { problems = ['It gave no usable answer, twice, so nobody has tried to break this.']; break; }
+    problems = tried.answer.problems.length ? tried.answer.problems : tried.answer.ok ? [] : ['It objected without saying why.'];
     if (!problems.length) break;
   }
   // Told to stop while the reader was reading: nothing half-read is published.
@@ -818,6 +832,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   const approved = !problems.length;
   const person = needsPerson(files, set);
   const objections = privateIn(home, problems.join('\n')) ? ['its words name something private, so they stay on the machine that built this'] : problems;
+  const list = objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n');
   const title = plain(said.title.replace(/\s+/g, ' '));
   const body = `## Why
 
@@ -833,7 +848,7 @@ ${plain(said.change)}
 
 1. **Answers** finding ${f.id}.
 2. **Checks** run where it was built: ${kept.ran.join(', ') || 'none, no local check covers these files'}. CI's private-text check and the Mac app build were not run there.
-3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved ? 'no objection left' : `still objects:\n${objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n')}`}${kept.tried ? ` Then another session (${kept.tried}) tried to break it by running it${approved ? ' and found nothing' : ''}.` : ''}
+3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved || kept.tried ? 'no objection left' : `still objects:\n${list}`}${kept.tried ? `. Then another session (${kept.tried}) tried to break it by running it${approved ? ' and found nothing' : `:\n${list}`}` : ''}
 4. **Not run on a live member.**${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}
 ${mend ? `\n${mend.read ? 'Repaired after an outside read found faults' : `Repaired after ${mend.names.join(' and ')} failed on GitHub`}. The words above are about the whole change as it is now.\n` : ''}

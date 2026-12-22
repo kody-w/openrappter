@@ -51,7 +51,8 @@ works without this change. At least the member must accept the initial connectio
 
 On a member with LAN enabled and its gateway running, check `openrappter pack`.
 Hatch peers not yet in the pack appear **at the fence** with their invitation
-state. With [updated Hatch sync](organs.md#hatch-pull) running on both ends:
+state (or a note that it cannot be read, when `better-sqlite3` is broken; `openrappter doctor`
+names the repair). With [updated Hatch sync](organs.md#hatch-pull) running on both ends:
 
 ```sh
 openrappter hatch invite-to-pack laptop.local

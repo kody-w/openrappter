@@ -19,7 +19,9 @@ It does what a careful person does by hand, in this order, and stops at the firs
 3. Checks that no worker holds the gateway or the install ([leases](side-by-side.md)) and that no open card needs the
    gateway alive.
 4. Builds the new commit **beside** the running copy (a staging checkout under `update/stage` in the home folder).
-   A build that fails changes nothing.
+   The new build must also open an in-memory database: `better-sqlite3` has a built part that can be missing while
+   everything else runs. If the running copy's own module is broken, the new build gets a fresh install of its
+   dependencies instead of sharing them. A build that fails changes nothing.
 5. Asks every paired machine two things and remembers the answers: does it answer us, and can it reach us
    (it calls back and says).
 6. Takes the gateway lease, fast-forwards the checkout to the commit it built, and swaps the built files in. The
@@ -69,7 +71,8 @@ Members take a build **one at a time**:
 So a bad build stops at the first machine, which undoes it by itself, and the rest of the pack never sees it.
 
 "Not now" is remembered for that build; the next build asks again. `openrappter doctor` shows where the machine
-stands: the build it runs, whether a newer one is out, and any build it put back.
+stands: the build it runs, whether a newer one is out, and any build it put back. It also fails when `better-sqlite3`
+cannot open a database, and names the repair (`npm rebuild better-sqlite3`).
 
 ## What it needs
 

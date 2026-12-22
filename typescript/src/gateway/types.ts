@@ -231,3 +231,6 @@ export interface HealthResponse {
     copilot?: boolean;
   };
 }
+
+/** The caller's mistake: answered as JSON-RPC "invalid params". */
+export class InvalidParams extends Error {}

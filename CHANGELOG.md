@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The control panel is there after an install or update.** Nothing built the web page, so its address answered "Not found". It is part of the normal build now and is swapped and put back together with the gateway. A machine that cannot build it still gets its gateway.
+- **Scheduled jobs from the web page and the menu bar app run.** Creating or removing one answered with success and changed a list nothing ran from. They go to the scheduler now, are saved, and show how each run went. A schedule it cannot keep is refused in words.
+- **Stop stops an answer.** The button called a function the gateway did not have. No more words arrive and none of it is kept; what a tool had begun runs to its end.
+- **Results of scheduled jobs go to Telegram only when you say where** (`CRON_TELEGRAM_CHAT_ID`). There was a chat number in the code.
 - **A busy main no longer keeps the pack on old builds.** Each member took only the newest build, so every merge during the 30 minutes in which the first one tried it started the wait again. A build a member has run for that time is now what the others take, also when a newer one is out. An answered update card installs the build it named, and `openrappter update --to <commit>` takes one by hand.
 - **Builder: a repaired pull request is not merged under its old words.** When GitHub had not taken the new title and text yet, taking in `main` could make the builder forget them. And a title that was cut at a space no longer looks like somebody else's.
 - **`openrappter need help` asks, instead of offering a command.** Two everyday words were taken for a mistyped command ("please help" for `lease help`).

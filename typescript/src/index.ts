@@ -63,6 +63,10 @@ async function getGhToken(): Promise<string | null> {
 // GATEWAY IN-PROCESS
 // ═══════════════════════════════════════════════════════════════════════════════
 
+/** The built control panel: beside the program (dist/ui), or where a developer built it. */
+const controlPanel = () => [path.join(__dirname, 'ui'), path.resolve(__dirname, '../ui/dist'), path.resolve(__dirname, '../dist/ui')]
+  .find(dir => fs.existsSync(path.join(dir, 'index.html'))) ?? path.join(__dirname, 'ui');
+
 async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string }): Promise<{ port: number; cleanup: () => Promise<void> }> {
   const { GatewayServer } = await import('./gateway/server.js');
   const { Assistant } = await import('./agents/Assistant.js');
@@ -535,13 +539,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   try {
     const { CronService } = await import('./cron/service.js');
     const cronService = new CronService();
-    const cronFile = path.join(HOME_DIR, 'cron.json');
-    try {
-      const cronData = JSON.parse(fs.readFileSync(cronFile, 'utf-8'));
-      await cronService.loadJobs(cronData);
-    } catch {
-      // No cron.json yet — that's fine
-    }
+    const jobs = await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json'));
     await cronService.start({
       execute: async (agentId: string, message: string) => {
         console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
@@ -573,20 +571,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         }
       },
     });
-    server.setCronService({
-      list: () => cronService.listJobs().map(j => ({
-        id: j.id, name: j.name, schedule: j.schedule, enabled: j.enabled,
-        command: j.message || '', agentId: j.agentId || '',
-        lastRun: j.lastRun || null, nextRun: j.nextRun || null,
-      })),
-      run: async (id: string) => { await cronService.executeJob(id, 'force'); },
-      enable: async (id: string) => { await cronService.updateJob(id, { enabled: true }); },
-      disable: async (id: string) => { await cronService.updateJob(id, { enabled: false }); },
-      getRunLogs: (jobId?: string) => cronService.getRunLogs(jobId),
-    });
+    server.setCronService(jobs);
     // Send cron job results to Telegram when connected
-    const CRON_TELEGRAM_CHAT_ID = process.env.CRON_TELEGRAM_CHAT_ID || '8055092758';
+    const CRON_TELEGRAM_CHAT_ID = process.env.CRON_TELEGRAM_CHAT_ID;
     cronService.onEvent(async (event) => {
+      if (!CRON_TELEGRAM_CHAT_ID) return; // Whose chat it is can only be said by the owner.
       if (event.type !== 'job:executed' && event.type !== 'job:error') return;
       const job = cronService.getJob(event.jobId);
       const jobName = job?.name || event.jobId;
@@ -877,9 +866,9 @@ program
     }
 
     if (options.web) {
-      const webRoot = path.resolve(__dirname, '../ui/dist');
+      const webRoot = controlPanel();
       if (!fs.existsSync(path.join(webRoot, 'index.html'))) {
-        console.error('Web UI not built. Run: cd ui && npm run build');
+        console.error('Web UI not built. Run: npm run build:page');
         process.exit(1);
       }
       const { port } = await startGatewayInProcess({ webRoot });
@@ -893,7 +882,7 @@ program
 
     if (options.daemon) {
       recordCrashes();
-      const webRoot = path.resolve(__dirname, '../ui/dist');
+      const webRoot = controlPanel();
       const hasWebUI = fs.existsSync(path.join(webRoot, 'index.html'));
       const { port } = await startGatewayInProcess(hasWebUI ? { webRoot } : undefined);
       watchGatewayStop(port);

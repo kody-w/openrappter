@@ -67,6 +67,9 @@ is not consent; run normal owner commands separately.
   on low memory or activity. A job interrupted by the idle check is retried from
   its existing work directory; the command must support restart.
 
+While idle, a machine whose owner turned the [builder](builder.md) on also fixes what it wrote down about itself, one
+pull request at a time.
+
 ## Tidying the shared checks
 
 The repository rests too. Every hour `.github/workflows/tidy-ci.yml` runs `scripts/ci_tidy.py`, which cancels CI runs

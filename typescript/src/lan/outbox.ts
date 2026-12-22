@@ -33,6 +33,17 @@ function read(path: string): unknown {
   }
 }
 
+/** How long a member keeps a task's approval card open. The owner is assumed to be away, so five minutes is the floor.
+ * A direct task (a claim) is answered on a held connection, so its card closes five minutes before that connection
+ * would, leaving time to do the work. A queued task (a ticket) has no connection to hold: its card waits until
+ * there is just time left to run it and hand the result back before the task lapses, as long as a direct task gets.
+ * Later than that the work would be done, the asker told it expired, and the task sent again. */
+export function cardSeconds(item?: Ticket | Claim, now = Date.now()) {
+  if (!item) return 300;
+  const left = 'ttl' in item ? Math.min(item.ttl, directTimeout / 1000 - 300) : (item.expires - now) / 1000 - directTimeout / 1000;
+  return Math.max(300, Math.floor(left));
+}
+
 export function newClaim(ttl?: number): Claim {
   return { id: randomUUID(), ttl: ttlSeconds.parse(ttl) };
 }

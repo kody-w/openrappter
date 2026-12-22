@@ -1,0 +1,100 @@
+# The builder: OpenRappter fixes itself
+
+A copy writes down what goes wrong with it ([findings](findings.md)). The builder takes one of those, has a coding
+assistant fix it, has a second one read the change, and opens a pull request. Once that is merged, every member takes
+the new build by itself ([updating](update.md)). That closes the loop.
+
+```
+openrappter builder on            # start builds while idle; a person merges
+openrappter builder on --merge    # also merge what the merge rule allows
+openrappter builder off
+openrappter builder               # what it did, what is next, what it waits for
+openrappter builder run [id]      # build one finding now
+openrappter builder run --local   # the same, but keep it here as <home>/build/result.patch
+openrappter builder follow        # look at its open pull requests now
+```
+
+Ctrl-C stops a build and frees what it held.
+
+**Off until the owner turns it on**, on one machine or several. It uses your coding assistant's plan, and it opens
+pull requests under your GitHub sign-in. It needs `claude` or `copilot`, and `gh` signed in with the right to push.
+It runs on macOS and Linux.
+
+## One build
+
+1. Takes the open finding seen most often and claims it: it creates the branch `build/<finding>` on GitHub, holding a
+   commit only this run can have made. A finding has the same id on every machine, so the branch is the lock and one
+   member builds it. The claim is freed when nothing comes of it, and runs out by itself if that member goes down.
+2. Makes a fresh clone of `main` in `<home>/build/checkout` for the assistants, and another the builder keeps to itself
+   and removes afterwards. Your own checkouts are never touched.
+3. The **writer** looks for the cause, fixes it and adds a test. If the code is not at fault it says so and stops.
+4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. The
+   pull request names the ones that ran. CI adds its private-text check and the other systems.
+5. The **reader** gets the fault and the diff and looks for reasons not to merge. It is a different assistant when two
+   are installed, always a session of its own, and it cannot edit.
+6. Failed checks and objections go back to the writer, three rounds at most.
+7. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
+   pack, home folder paths, common kinds of key. Binary files, links and files git ignores are refused, because nobody
+   could read them. It is a search for known shapes, not a proof: a machine name of three
+   letters or fewer is not looked for.
+8. Opens the pull request. If the reader still objects it is a draft that lists the objections. If the checks never
+   passed nothing is published.
+
+What the reader reads and what is pushed are the same git tree, taken once, and the checks ran with exactly those files in
+place. The builder makes every commit, push and GitHub call itself, from its own clone, so settings, hooks or filters
+left in the checkout play no part.
+
+## What it merges
+
+With `--merge` it merges its own pull request when all of this holds ([the merge rule](hive-protocol.md)):
+
+- every check on it finished and passed, the ones it names (`mergeChecks`: private text, TypeScript on Linux, macOS and
+  Windows, Python) really ran, and GitHub calls it clean; admin rights are never used
+- the checks ran on a `main` no more than three hours old; otherwise it takes `main` in and waits for them again
+- the second reader had no objection left, and the commit is exactly the one that was read
+- nobody commented on it or asked for changes
+- every file in it is in a place it may merge by itself
+
+That last list is short on purpose: logging, most terminal screens, the
+changelog and ordinary documentation (`mergeable` in `typescript/src/builder/state.ts`). Everything else waits for a
+person: approvals, sign-in, the pack, the gateway, the updater, agents, installers, dependencies, CI, test settings, saved
+data, `doctor` (it writes the findings, so it must not mark its own work), the merge rule, the builder itself, and anything new nobody listed. The merge rule asks for a real run on a member or for the
+owner's own word there, and the builder can show neither. Many real faults are in the pack and the gateway, so expect to
+merge those yourself. To give your word once for more places, name them:
+
+```json
+{ "builder": { "mergePaths": ["typescript/src/lan/", "typescript/src/cli/pack.ts"] } }
+```
+
+A pull request you close without merging is a no: that finding is not built again.
+
+## Limits
+
+```json
+{ "builder": { "mode": "pr", "perDay": 2, "maxOpen": 2, "minutes": 45 } }
+```
+
+Runs you start yourself don't count toward `perDay`. Settings that aren't valid turn the builder off, and
+`openrappter builder` says so. A fault is tried three times at most.
+
+`writer` and `reader` can name other programs, as a list of arguments with `{prompt}` where the prompt goes. `repo`
+names another repository (`owner/name`); by default it is the one this copy was installed from.
+
+## Know this first
+
+- The writer's tests run on your machine as you, as when you use a coding assistant yourself. Tokens and keys in the
+  environment are not passed on (an assistant keeps its own sign-in), and OpenRappter's home is a throwaway one. There
+  is no sandbox: a tool that cuts itself loose from the assistant before it ends can live on, and what is on disk, a stored `gh` sign-in included, is within reach of that code.
+- A finding's text can come from an error another machine caused. The assistants are told it is data, and the private
+  text check, the reader and the list above stand behind that.
+- A second assistant is not a person. It misses things.
+
+## Not built yet
+
+- A limit on tries across the pack: each member counts its own three.
+- A pull request whose CI fails is reported, not repaired.
+- Building from GitHub issues. Only findings are read.
+- Stopping a build that is running when you turn the builder off. A build it started
+  by itself finishes and keeps the result here as a patch, unpushed; one you started with `run` still pushes.
+- Rolling back a merged change by itself. The updater already puts back a build that makes a member worse, and that
+  becomes a finding.

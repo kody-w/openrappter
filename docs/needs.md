@@ -51,6 +51,7 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 - **Withdraw:** whoever opened a card may delete it, for example when its own timeout runs out. A withdrawn card is closed.
 - **Expire:** the issuer can move `expires` to now and set `closedReason` (for example `superseded`). This closes the card without recording a choice for the owner.
 - **Prune:** answered, withdrawn and expired cards older than 7 days may be deleted by any participant.
+- **Archive:** a participant that files an answered card early moves `<id>.json` and `<id>.answer.json` together into `archive/`. Readers still count that answer, and a question raised again under the same id is already answered. It must have the form of an answer in place: `v`, the card's id and a numbered `choice` that fits the card. A label or a note alone is not an answer. Nothing prunes `archive/`; to be asked again, remove both files there.
 
 ## Participants
 
@@ -67,6 +68,8 @@ Set `needs.notify` in `~/.openrappter/config.json` (or `OPENRAPPTER_NEEDS_NOTIFY
 once, detached, with the card id as its argument and `OPENRAPPTER_NEEDS_DIR` set, for example to text the card to
 your phone as a numbered question. A broken notifier never affects the card. The person's answer comes back through
 `openrappter needs answer <id> <number> --by <who>`; the notifier only carries the question and the person's own reply.
+On Windows a `.mjs`, `.cjs` or `.js` notifier is run by Node and a `.ps1` by PowerShell, within that machine's own script
+policy: where unsigned scripts are blocked, use a Node script. A `.cmd` or `.bat` file cannot be a notifier.
 Notifier stdout and nonnumeric replies passed to `needs answer` are kept as private
 `<id>.reply.txt` text, not treated as approval. Only a numbered answer selects an option.
 

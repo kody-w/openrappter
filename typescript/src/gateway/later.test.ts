@@ -26,7 +26,7 @@ it.each(['No GitHub token found.', 'Copilot API error: HTTP 401'])('saves a priv
   expect(await chatReply(assistant, question)).toBe(
     "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.",
   );
-  expect(statSync(path).mode & 0o777).toBe(0o600);
+  if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600); // Windows keeps no such bits.
   expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ ...question, id: expect.any(String), at: expect.any(String) });
 });
 

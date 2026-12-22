@@ -12,8 +12,12 @@ describe('needs notify hook', () => {
   it('runs the configured notifier with the card id and the cards folder', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'notify-'));
     const out = join(dir, 'got.txt');
-    const script = join(dir, 'notify.sh');
-    writeFileSync(script, `#!/bin/sh\necho "$1 $OPENRAPPTER_NEEDS_DIR" > "${out}"\n`);
+    // A Node script: macOS and Linux run it through its first line, Windows hands it to Node (launch.ts).
+    const script = join(dir, 'notify.mjs');
+    writeFileSync(script, `#!${process.execPath}
+import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(out)}, process.argv[2] + ' ' + process.env.OPENRAPPTER_NEEDS_DIR + '\\n');
+`);
     chmodSync(script, 0o755);
     process.env.OPENRAPPTER_NEEDS_DIR = join(dir, 'needs');
     process.env.OPENRAPPTER_NEEDS_NOTIFY = script;
@@ -23,8 +27,8 @@ describe('needs notify hook', () => {
 
   it('records notifier text verbatim without choosing an option', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'notify-'));
-    const script = join(dir, 'notify.sh');
-    writeFileSync(script, '#!/bin/sh\necho "Which machine?"\n', { mode: 0o700 });
+    const script = join(dir, 'notify.mjs');
+    writeFileSync(script, `#!${process.execPath}\nprocess.stdout.write('Which machine?\\n');\n`, { mode: 0o700 });
     process.env.OPENRAPPTER_NEEDS_DIR = dir;
     process.env.OPENRAPPTER_NEEDS_NOTIFY = script;
     const card = await create('Join?', ['Allow', 'Not now']);

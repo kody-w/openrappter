@@ -23,7 +23,54 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+// Windows keeps no owner-only permission bits.
+const posixModes = process.platform !== 'win32';
+
 describe('approval cards', () => {
+  it('still counts an answer that another participant filed under archive/, and does not ask again', async () => {
+    const { mkdir, rename } = await import('node:fs/promises');
+    const archive = join(dir, 'archive');
+    const file = async (id: string) => {
+      await mkdir(archive, { recursive: true });
+      await rename(join(dir, `${id}.json`), join(archive, `${id}.json`));
+      await rename(join(dir, `${id}.answer.json`), join(archive, `${id}.answer.json`)).catch(() => undefined);
+    };
+    const opts = [{ label: 'Yes, fold', action: 'fold' }, 'Use it there only', 'Never'];
+    const card = await create('Absorb material from someone?', opts, { id: 'owner-1' });
+    const reply = await answer(card.id, 3, 'owner');
+    await file(card.id);
+    expect(await readAnswer(card.id)).toEqual({ v: 1, id: card.id, choice: 3, label: 'Never', by: 'owner', answered: reply.answered });
+    expect(await wait(card.id, 0)).toMatchObject({ choice: 3 });
+    // The asker saw no card and raised it again before reading the answer: it is not open.
+    await create('Absorb material from someone?', opts, { id: card.id });
+    expect(await listOpen()).toEqual([]);
+
+    const labelled = await create('RAPPTER-1 holds 40 things', opts, { id: 'fold-1' });
+    await file(labelled.id);
+    const write = (value: object) => writeFile(join(archive, 'fold-1.answer.json'), JSON.stringify(value));
+    await write({ v: 1, id: 'fold-1', choice: 1, answered: 5, by: 'imessage' });
+    expect(await readAnswer('fold-1')).toEqual({ v: 1, id: 'fold-1', choice: 1, label: 'Yes, fold', action: 'fold', by: 'imessage', answered: 5 });
+
+    // Nothing is inferred from anything less exact.
+    for (const bad of [
+      // An assistant's label is not the owner's approval: a fold can install code.
+      { id: 'fold-1', label: 'Yes, fold', action: null, answered: 5, by: 'copilot', note: 'Checked' }, { v: undefined, id: 'fold-1', choice: 1, answered: 5 },
+      { id: 'fold-1', label: 'Yes', answered: 5 },
+      { id: 'fold-1', choice: 4, answered: 5 }, { id: 'fold-1', choice: 0, answered: 5 }, { id: 'fold-1', choice: '1', answered: 5 },
+      { id: 'fold-1', choice: 2, label: 'Never', answered: 5 }, { id: 'other', choice: 1, answered: 5 },
+      { id: 'fold-1', choice: 1 }, { id: 'fold-1', note: 'Looks fine, go ahead', answered: 5 },
+    ]) {
+      await write({ v: 1, ...bad });
+      expect(await readAnswer('fold-1')).toBeNull();
+    }
+    // An answer in place always wins over an archived one.
+    await create('RAPPTER-1 holds 40 things', opts, { id: 'fold-1' });
+    await write({ v: 1, id: 'fold-1', choice: 1, answered: 5 });
+    expect(await listOpen()).toEqual([]);
+    await answer('fold-1', 2, 'imessage');
+    expect(await readAnswer('fold-1')).toMatchObject({ choice: 2, by: 'imessage' });
+  });
+
   it('writes private files, formats recommendations and lists oldest first despite malformed files', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const first = await create('Proceed?', [{ label: 'Allow once', action: 'allow', rec: true }, 'No'],
@@ -31,9 +78,9 @@ describe('approval cards', () => {
     expect(first.expires).toBe(first.created + 60);
     expect(first.opts[1]).toEqual({ label: 'No' });
     expect(formatCardText(first)).toBe('Proceed?\nBuild\n1. Allow once (recommended)\n2. No\nReply with a number.');
-    expect((await stat(dir)).mode & 0o777).toBe(0o700);
+    if (posixModes) expect((await stat(dir)).mode & 0o777).toBe(0o700);
     const path = join(dir, 'z-1.json');
-    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    if (posixModes) expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(first);
     vi.setSystemTime(Date.now() + 1000);
     const second = await create('Next?', ['OK'], { id: 'a' });
@@ -44,7 +91,7 @@ describe('approval cards', () => {
     expect(await listOpen()).toEqual([first, second]);
     const result = await answer(first.id, 1, 'cli');
     expect(result).toMatchObject({ v: 1, id: first.id, choice: 1, label: 'Allow once', action: 'allow', by: 'cli' });
-    expect((await stat(join(dir, 'z-1.answer.json'))).mode & 0o777).toBe(0o600);
+    if (posixModes) expect((await stat(join(dir, 'z-1.answer.json'))).mode & 0o777).toBe(0o600);
     expect(await wait(first.id, 0)).toEqual(result);
     expect(await listOpen()).toEqual([second]);
   });

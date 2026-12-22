@@ -11,7 +11,7 @@ import { call } from './client.js';
 import { digestHive } from './digest.js';
 import { mentions } from './find.js';
 import { dig, harvest } from './harvest.js';
-import { holdingFacts, holdings, stat } from './holdings.js';
+import { holdingFacts, holdings, stat, inventoryReady } from './holdings.js';
 import { append, changes, exchangeDeltas, history } from './ledger.js';
 import { lastSeenAt, recentlySeen, retries } from './outbox.js';
 import { config, homeDir, identity, localPeer, peers, type LocalPeer } from './peers.js';
@@ -19,8 +19,9 @@ import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings
 import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { follow } from '../update/follow.js';
+import { tendBuilder } from '../builder/watch.js';
 
-export const rhythm = z.enum(['pulse', 'heal', 'update', 'sense', 'tidy', 'digest', 'harvest']);
+export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
 type Rhythm = z.infer<typeof rhythm>;
 const minute = 60_000;
 const cadence = { pulse: 5 * minute, sense: 60 * minute, digest: day, tidy: 7 * day };
@@ -91,7 +92,7 @@ async function pass(home: string, opts: Options) {
     ran.push(r);
     const prior = s.waiting[r] ?? [];
     s.waiting[r] = [...new Set(lines)].map(text => prior.find(w => w.text === text) ?? { text, since: now });
-    if (r !== 'heal' && r !== 'harvest' && r !== 'update' && due(r)) s.last[r] = now;
+    if (r !== 'heal' && r !== 'harvest' && r !== 'update' && r !== 'build' && due(r)) s.last[r] = now;
   }
   const port = load(join(home, 'gateway-run.json'), z.object({ port: z.int().min(1).max(65535) }))?.port;
   const health = opts.gateway ? { gateway: true, busy: busy() } : await gatewayHealth(port);
@@ -148,12 +149,23 @@ async function pass(home: string, opts: Options) {
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
     record('update', await follow(home, local).catch(() => ['Check the update step: openrappter update --check']));
   }
+  // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
+  if (wants('build', true) && !dry && ready() && v.disk) {
+    let lines: string[];
+    try { lines = tendBuilder(home); } catch { lines = ['Check the builder: openrappter builder']; }
+    // Kept out of the saved state while there is nothing to say: a build from before this step refuses a state that
+    // names it, and a member put back to one would stop resting.
+    if (lines.length) record('build', lines);
+    else delete s.waiting.build;
+  }
   if (wants('tidy', due('tidy') || !v.disk) && ready()) {
     result.swept = await tidy(home, now, dry);
     s.safe = v.safe = checkShelf(home);
     record('tidy', s.safe ? [] : ['Check shelf hashes']);
   }
-  if (wants('sense', due('sense')) && ready() && v.disk) {
+  // These read the inventory. Before a gateway's first scan is done they wait for a later pass.
+  const listed = () => ready() && inventoryReady(home);
+  if (wants('sense', due('sense')) && listed() && v.disk) {
     const items = holdings(home, 'homeostasis').items.filter(i => i.kind !== 'bench');
     const past = history(home).filter(d => d.kind !== 'loose');
     result.changes = changes(id, past, items.map(i => ({ ...i, copies: i.copies ?? 1 })), now);
@@ -168,7 +180,7 @@ async function pass(home: string, opts: Options) {
     }
   }
   update();
-  if (wants('digest', due('digest')) && ready() && v.disk && v.safe && v.paired && local) {
+  if (wants('digest', due('digest')) && listed() && v.disk && v.safe && v.paired && local) {
     const issues: string[] = [];
     if (!dry) {
       for (const { peer, inbound } of live) {
@@ -185,7 +197,7 @@ async function pass(home: string, opts: Options) {
     record('digest', issues);
   }
   update();
-  if (wants('harvest', true) && ready() && self.level === 'competent') {
+  if (wants('harvest', true) && listed() && self.level === 'competent') {
     let running = true;
     const check = !opts.gateway && setInterval(async () => {
       const h = await gatewayHealth(port);

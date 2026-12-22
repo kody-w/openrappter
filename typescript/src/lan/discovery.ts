@@ -38,8 +38,12 @@ function everywhere(failed: () => void): Bonjour[] {
 /** How often a member announces itself afresh. A socket that lost the network keeps running and hears nothing. */
 export const renewal = 10 * 60_000;
 
+/** A member that is only tried out (builder/trial.ts): it is there for this computer alone and announces itself to nobody. */
+export const alone = () => process.env.OPENRAPPTER_LAN_ALONE === '1';
+
 export const bonjour: Discovery = {
   advertise({ id, name, port }) {
+    if (alone()) return async () => undefined;
     let warned = false;
     const start = () => {
       const failed = () => { if (!warned) warn(); warned = true; };
@@ -65,6 +69,7 @@ export const bonjour: Discovery = {
     };
   },
   async find(ms) {
+    if (alone()) return [];
     const all = everywhere(warn);
     const browsers = all.map(mdns => mdns.find(service));
     try {

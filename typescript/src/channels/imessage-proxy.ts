@@ -44,7 +44,9 @@ export class IMessageProxyChannel extends BaseChannel {
   }
 
   async disconnect(): Promise<void> {
-    if (process.platform === 'darwin' && typeof process.getuid === 'function') {
+    // The service goes by one name on this machine, whatever home asks. A home that set none up has none to end: every
+    // gateway that stops comes by here, and one with a throwaway home ended the owner's.
+    if (this.getConfig().configured && process.platform === 'darwin' && typeof process.getuid === 'function') {
       await execFileAsync('/bin/launchctl', [
         'kill',
         'SIGTERM',

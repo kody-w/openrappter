@@ -340,6 +340,19 @@ describe('self-update', () => {
     expect(live()).toBe('three');
   });
 
+  it('knows only releases as builds on the stable channel', async () => {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { channel: 'stable' } }));
+    const one = commit(origin, 'typescript/src.txt', 'release one'); sh(origin, 'tag', 'v1.0.0');
+    const between = commit(origin, 'typescript/src.txt', 'between');
+    const two = commit(origin, 'typescript/src.txt', 'release two'); sh(origin, 'tag', '-am', 'two', 'v1.1.0');
+    commit(origin, 'typescript/src.txt', 'after');
+    expect(await check(home, install)).toMatchObject({ target: two, behind: 3, label: 'v1.1.0' });
+    expect(updateState(home).checked!.newer).toEqual([two, one]);
+    await expect(update(home, deps(), { root: install, to: between })).rejects.toThrow('There is no build');
+    expect(await update(home, deps(), { root: install, to: one })).toMatchObject({ status: 'updated', to: one });
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: two });
+  });
+
   it('takes a named build that a shallow checkout does not have yet', async () => {
     const to = commit(origin, 'typescript/src.txt', 'two');
     commit(origin, 'typescript/src.txt', 'three');
@@ -466,7 +479,7 @@ describe('self-update', () => {
     it('takes a proven build although main has moved on, and leaves a member its own trial', () => {
       const [mid, old] = ['b'.repeat(40), 'c'.repeat(40)];
       const s = () => ({ ...state(), checked: { at: base.now, target, behind: 3, ahead: 0, newer: [target, mid, old] } });
-      const pick = (members: Member[], st = s()) => choose(st, members, base.now, base.soakMs);
+      const pick = (members: Member[], st = s()) => choose(st, members, 'm', base.now, base.soakMs);
       const a = { id: 'a', name: 'A', follows: true, build, since: base.now - 60_000, proven: [short(mid), short(old)] };
       expect(pick([])).toBe(target);
       expect(pick([a])).toBe(mid); // The newest that is proven, not the newest.
@@ -488,6 +501,37 @@ describe('self-update', () => {
       const trying = { ...s(), applied: { from: old, to: mid, at: base.now - 60_000, lock: false } };
       expect(decide({ ...base, state: trying, members: [{ id: 'z', name: 'Z', follows: true }] })).toMatchObject({ action: 'wait', line: expect.stringContaining('This machine is trying') });
       expect(decide({ ...base, state: trying, members: [] })).toEqual({ action: 'update' }); // Nobody waits for it.
+    });
+
+    it.each([3, 4])('keeps all of %i members moving while main never rests', count => {
+      const minute = 60_000, sha = (n: number) => String(n).padStart(8, '0') + 'd'.repeat(32);
+      const pack = Array.from({ length: count }, (_, i) => ({ id: `m${i}`, at: 0, since: -1e9, applied: -1e9, proven: [] as string[], moved: [] as number[], seen: {} as Record<string, number> }));
+      let tip = 0;
+      for (let t = 0; t < 24 * 60; t++) {
+        if (t % 7 === 0) tip++;
+        const now = 1e12 + t * minute;
+        const view = pack.map(m => ({ id: m.id, name: m.id, follows: true, build: short(sha(m.at)), since: 1e12 + m.since * minute, proven: m.proven }));
+        for (const [i, m] of pack.entries()) {
+          if ((t + i) % 3) continue; // Resting passes come now and then, not all at once.
+          const newer = Array.from({ length: tip - m.at }, (_, n) => sha(tip - n));
+          if (!newer.length) continue;
+          m.seen[sha(tip)] ??= now;
+          const s = { ...state(), seen: m.seen, checked: { at: now, target: sha(tip), behind: newer.length, ahead: 0, newer },
+            applied: { from: sha(0), to: sha(m.at), at: 1e12 + m.applied * minute, lock: false } };
+          const others = view.filter(o => o.id !== m.id);
+          const target = choose(s, others, m.id, now, base.soakMs)!;
+          if (decide({ ...base, self: m.id, target, state: s, members: others, now }).action !== 'update') continue;
+          if (t - m.since >= 30) m.proven = [...m.proven, short(sha(m.at))].slice(-8);
+          Object.assign(m, { at: Number(target.slice(0, 8)), since: t, applied: t });
+          m.moved.push(t);
+          break; // One at a time in this minute; the next pass sees it.
+        }
+      }
+      for (const m of pack) {
+        expect(Math.max(...m.moved.slice(1).map((t, i) => t - m.moved[i]))).toBeLessThanOrEqual(120);
+        expect(tip - m.at).toBeLessThan(40);
+        expect(24 * 60 - m.moved.at(-1)!).toBeLessThanOrEqual(120);
+      }
     });
 
     it('never takes a build that was put back anywhere, and stops waiting for a member that never moves', () => {

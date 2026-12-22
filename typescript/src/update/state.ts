@@ -59,16 +59,38 @@ export const tried = (s: State, target: string, now = Date.now()) =>
 const has = (m: Member, build: string, now: number, soakMs: number) =>
   !!m.proven?.includes(build) || (m.build === build && m.since !== undefined && now - m.since >= soakMs);
 
+/** The builds this copy has yet to take, newest first. */
+const ahead = (s: State, target: string) => s.checked?.newer.includes(target) ? s.checked.newer : [target];
+
+/**
+ * The member this one waits for: one with a lower id that has yet to take `build`. A member that has taken nothing newer
+ * for a day never moves (its owner has not answered, it is switched off) and holds up nobody.
+ */
+function lower(s: State, members: Member[], self: string, target: string, now: number): Member | undefined {
+  const newer = ahead(s, target);
+  const all = newer.map(short), at = all.indexOf(short(target));
+  return members.find(m => {
+    if (!m.follows || m.id >= self || m.proven?.includes(short(target))) return false;
+    const on = all.indexOf(m.build ?? '');
+    if (on >= 0 && on <= at) return false; // It runs that build, or is past it.
+    const since = Math.min(...newer.slice(0, on < 0 ? undefined : on).map(sha => s.seen[sha] ?? now));
+    return now - since < 24 * 3_600_000;
+  });
+}
+
 /**
  * Which build to look at. Main moves on while a member still tries a build. Were only the newest ever taken, each merge
  * would start the trial again, and on a busy day the others would never get one. So a build that a member has proven
- * comes before a newer one that nobody has.
+ * comes before a newer one that nobody has. The newest of those that no lower member has yet to take and
+ * none is trying right now: otherwise the last of three would chase the second, which is always on to the next one.
  */
-export function choose(s: State, members: Member[], now: number, soakMs: number): string | undefined {
+export function choose(s: State, members: Member[], self: string, now: number, soakMs: number): string | undefined {
   const known = s.checked;
   if (!known) return undefined;
-  return known.newer.find(sha => members.some(m => has(m, short(sha), now, soakMs)) &&
-    !members.some(m => m.bad?.includes(short(sha))) && !tried(s, sha, now) && !s.declined.includes(sha)) ?? known.target;
+  const proven = known.newer.filter(sha => members.some(m => has(m, short(sha), now, soakMs)) &&
+    !members.some(m => m.bad?.includes(short(sha))) && !tried(s, sha, now) && !s.declined.includes(sha));
+  const trying = (sha: string) => members.some(m => m.build === short(sha) && m.since !== undefined && now - m.since < soakMs);
+  return proven.find(sha => !lower(s, members, self, sha, now) && !trying(sha)) ?? proven[0] ?? known.target;
 }
 
 /**
@@ -80,8 +102,7 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   now: number; soakMs: number }): Decision {
   const { mode, self, target, state: s, members, now, soakMs } = input;
   const build = short(target);
-  const all = (s.checked?.newer ?? []).map(short);
-  const past = all.slice(0, Math.max(0, all.indexOf(build)));
+  const all = ahead(s, target).map(short);
   const proven = members.some(m => has(m, build, now, soakMs));
   if (mode === 'off') return { action: 'none' };
   const undoneHere = tried(s, target, now);
@@ -96,10 +117,10 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
     return { action: 'wait', line: `This machine is trying build ${short(s.applied.to)}; build ${build} waits until it has run for ${minutes} minutes` };
   }
   // A trial of another build says nothing about one that is proven already.
-  const soaking = members.find(m => m.build && (m.build === build || (!proven && all.includes(m.build))) && m.since !== undefined && now - m.since < soakMs);
+  const soaking = members.find(m => m.build && (proven ? m.build === build : all.includes(m.build)) && m.since !== undefined && now - m.since < soakMs);
   if (soaking) return { action: 'wait', line: `${soaking.name} is trying build ${soaking.build}; waiting until it has run for ${minutes} minutes` };
-  const first = members.find(m => m.follows && m.id < self && m.build !== build && !m.proven?.includes(build) && !past.includes(m.build ?? ''));
-  if (first && now - (s.seen[target] ?? now) < 24 * 3_600_000) {
+  const first = lower(s, members, self, target, now);
+  if (first) {
     return { action: 'wait', line: `${first.name} takes build ${build} first; this machine follows ${minutes} minutes after it` };
   }
   if (s.declined.includes(target)) return { action: 'none' };

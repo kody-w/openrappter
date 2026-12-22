@@ -62,7 +62,7 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   const known = s.checked;
   if (!known) return [];
   if (known.behind && local) others ??= await deps.members(local);
-  const target = choose(s, others ?? [], now, soakMs) ?? known.target;
+  const target = choose(s, others ?? [], local?.id ?? '', now, soakMs) ?? known.target;
   // A question about a build this copy has, or has gone past, is nobody's to answer any more. Taken back, not closed:
   // should that build be on offer again, it is asked again.
   const current = known.behind ? `update-${short(target)}` : undefined;

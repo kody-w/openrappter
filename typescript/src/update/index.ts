@@ -65,13 +65,18 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
   const current = await git(root, 'rev-parse', 'HEAD');
   const deepen = await git(root, 'rev-parse', '--is-shallow-repository') === 'true' ? ['--unshallow'] : [];
   let label = 'main';
+  /** On `stable` only a release is a build, not each commit between two of them. */
+  let releases: Set<string> | undefined;
   if (channel === 'stable') {
-    const tags = (await git(root, 'ls-remote', '--tags', '--refs', 'origin', 'v*')).split('\n')
+    const refs = (await git(root, 'ls-remote', '--tags', 'origin', 'v*')).split('\n');
+    const tags = refs
       .map(line => /refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/.exec(line))
       .filter((m): m is RegExpExecArray => !!m)
       .sort((a, b) => Number(b[2]) - Number(a[2]) || Number(b[3]) - Number(a[3]) || Number(b[4]) - Number(a[4]));
     if (!tags.length) throw new Error('No release is published yet; use the main channel');
     label = tags[0][1];
+    // An annotated tag is listed twice: as itself, and with ^{} as the commit it stands for. Both do no harm here.
+    releases = new Set(refs.filter(line => /refs\/tags\/v\d+\.\d+\.\d+(\^\{\})?$/.test(line)).map(line => line.split('\t')[0]));
     await git(root, 'fetch', '--no-tags', ...deepen, 'origin', `refs/tags/${label}`);
   } else {
     await git(root, 'fetch', '--no-tags', ...deepen, 'origin', 'main');
@@ -81,13 +86,14 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
     ahead: Number(await git(root, 'rev-list', '--count', `${target}..${current}`)) });
   const now = await against(newest);
   const s = updateState(home);
-  s.checked = { at: Date.now(), ...now, newer: (await git(root, 'rev-list', '--first-parent', '--max-count=200', `${current}..${newest}`)).split('\n').filter(Boolean) };
+  s.checked = { at: Date.now(), ...now, newer: (await git(root, 'rev-list', ...(releases ? [] : ['--first-parent', '--max-count=200']), `${current}..${newest}`)).split('\n')
+    .filter(sha => sha && (!releases || releases.has(sha))) };
   if (now.behind) s.seen[newest] ??= Date.now();
   storeState(home, s);
   let { target, behind, ahead } = now;
   if (to !== undefined) {
     const named = /^[a-f0-9]{7,40}$/.test(to) ? await git(root, 'rev-parse', '--verify', '--quiet', `${to}^{commit}`).catch(() => '') : '';
-    if (!named || !await succeeds(root, 'merge-base', '--is-ancestor', named, newest)) throw new Error(`There is no build ${to.slice(0, 40)} on ${label}`);
+    if (!named || (releases && !releases.has(named)) || !await succeeds(root, 'merge-base', '--is-ancestor', named, newest)) throw new Error(`There is no build ${to.slice(0, 40)} on ${label}`);
     ({ target, behind, ahead } = await against(named));
     // This copy has that build already, or is past it. Only commits the channel does not have are its own.
     if (!behind) ahead = 0;

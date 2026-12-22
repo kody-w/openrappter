@@ -751,7 +751,13 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     writer(`fs.appendFileSync('${join(root, 'asked')}',task);fs.writeFileSync('src.js',fs.readFileSync('src.js','utf8')+' everywhere');fs.appendFileSync('src.test.ts','\\nmore');${says()}`);
   });
   /** Its checks fail, are asked for again, and fail again. */
-  const twice = async () => { await followPulls(home, deps()); return followPulls(home, deps()); };
+  const twice = async () => {
+    const s = buildState(home);
+    delete s.attempts[f.id].reran; // As for a commit it has not asked about yet.
+    storeState(home, s);
+    await followPulls(home, deps());
+    return followPulls(home, deps());
+  };
 
   it('asks for the checks again first, then gives the writer what failed, and pushes on top of the same branch', async () => {
     expect(await followPulls(home, deps())).toEqual(['#7 gateway: Windows failed; asked for once more']);

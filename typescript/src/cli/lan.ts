@@ -34,6 +34,20 @@ function enabled() {
   return lan;
 }
 
+function taskAnswer(answer: string) {
+  let result;
+  try {
+    result = JSON.parse(answer);
+  } catch (error) {
+    if (error instanceof SyntaxError) return answer; // Plain text is also a valid answer.
+    throw error;
+  }
+  if (result?.status === 'error' && result.approval === 'pending') {
+    throw new Error('The remote task is waiting for a second approval.');
+  }
+  return answer;
+}
+
 export async function remoteTask(name: string, message: string, { wait = true, ttl }: { wait?: boolean; ttl?: number } = {}) {
   const local = await localPeer(homeDir(), enabled());
   if (name.startsWith('best:')) {
@@ -51,19 +65,25 @@ export async function remoteTask(name: string, message: string, { wait = true, t
   const direct = newClaim(ttl);
   noteDirect(local.home, peer, direct, message);
   console.error(`If this command stops first, read the answer with: openrappter lan outbox read ${direct.id}`);
+  let answer: string | undefined;
   try {
-    const answer = await task(local, peer, message, direct);
+    answer = await task(local, peer, message, direct);
     complete(local.home, peer, { id: direct.id, answer });
-    return answer;
   } catch (error) {
-    forgetDirect(local.home, peer, direct.id);
-    if (!unreachable(error)) throw error;
+    if (!unreachable(error)) {
+      forgetDirect(local.home, peer, direct.id);
+      throw error;
+    }
+    // The connection can break after the member took the task, and a check-in may have brought the answer already.
+    answer = savedAnswer(local.home, direct.id);
   }
+  if (answer !== undefined) return taskAnswer(answer);
+  forgetDirect(local.home, peer, direct.id);
   const item = newTicket(direct);
-  enqueue(local.home, peer, item, message);
+  enqueue(local.home, peer, item, message, true);
   console.error(`${peer.name} can't take incoming connections right now; the task is queued and will run ` +
     `when ${peer.name} checks in (it asks its owner first)`);
-  return wait ? waitForResult(local.home, peer, item) : item.id;
+  return wait ? taskAnswer(await waitForResult(local.home, peer, item)) : item.id;
 }
 
 /** Lead the paired members in a formation from this machine. `only` narrows it to named members. */

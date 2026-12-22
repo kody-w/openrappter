@@ -5,6 +5,7 @@
  */
 
 import path from 'path';
+import { gitRisk } from './git-safety.js';
 
 export interface SafetyCheckResult {
   safe: boolean;
@@ -115,6 +116,8 @@ const INJECTION_PATTERNS: Array<{ pattern: RegExp; type: string }> = [
   // Command chaining (must come before pipe-chain to avoid || matching as pipe)
   { pattern: /\|\|/, type: 'or-chain' },
   { pattern: /&&/, type: 'and-chain' },
+  // A single & also starts a second command.
+  { pattern: /&/, type: 'background-chain' },
   { pattern: /;/, type: 'semicolon-chain' },
   // Pipe chains (single | only, after || is already handled)
   { pattern: /(?<!\|)\|(?!\|)/, type: 'pipe-chain' },
@@ -187,7 +190,8 @@ export class ExecSafety {
       }
     }
 
-    const dualUse = DUAL_USE_BINS.has(binary);
+    const risk = binary === 'git' ? gitRisk(cmd) : undefined;
+    const dualUse = DUAL_USE_BINS.has(binary) || !!risk;
 
     // Check if binary is in safe list
     if (!this.safeBins.has(binary)) {
@@ -216,7 +220,7 @@ export class ExecSafety {
     // On the safe list. Dual-use binaries stay `safe` for backward compatibility
     // but are flagged so an approval layer can gate them.
     const result: SafetyCheckResult = dualUse
-      ? { safe: true, binary, dualUse: true, requiresApproval: true }
+      ? { safe: true, binary, dualUse: true, requiresApproval: true, ...(risk && { reason: risk }) }
       : { safe: true, binary };
     this.recordAudit(cmd, binary, result, 'allowed');
     return result;

@@ -26,7 +26,7 @@ import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { registerLoginCommand } from '../cli/login.js';
-import { ApprovalSession, askFirst } from '../security/ask-first.js';
+import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, listVisits, thisMachine } from '../visits/index.js';
 import { watchPresence } from '../visits/presence.js';
@@ -34,10 +34,10 @@ import { call, freshToken, helloDetails, joinPack, joinWindow, pair, peerStatus,
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
-import { enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
+import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, serveHoldings, useVersion } from './holdings.js';
+import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
@@ -899,6 +899,10 @@ describe('LAN peers', () => {
     const item = s.remote.items.find(i => i.repo)!;
     expect(item.owner).toBe('pack');
     const payload = fetchHolding(b.local.home, item);
+    let answered = false;
+    setImmediate(() => { answered = true; });
+    expect(await release(b.local.home, peers(b.local.home)[0], item)).toHaveProperty('bundle');
+    expect(answered).toBe(true);
     for (const bundle of ['YWJj', Buffer.alloc(cap + 1).toString('base64')]) {
       expect(() => importBundle(home, here, item.repo!, 'B', { ...payload, bundle })).toThrow();
     }
@@ -2155,6 +2159,30 @@ process.exit(${code});
     expect(outbox(a.local.home, peer, true)).toEqual([]);
   });
 
+  it('keeps an answer a check-in brought when the connection breaks after that, and still fetches a large one whole', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const item = newClaim(3600);
+    noteDirect(a.local.home, peer, item, 'big');
+    // The acknowledgement was lost, so the member says "too large" again: the saved answer stays, and it is not asked again.
+    expect(directTask(a.local.home, peer, item.id)).toBe('big');
+    expect(complete(a.local.home, peer, { id: item.id, answer: 'whole' })).toBe(true);
+    expect(directTask(a.local.home, peer, item.id)).toBeUndefined();
+    const sender = peers(b.local.home)[0];
+    expect((await call(b.local, sender, 'peer.result', { id: item.id, answer: tooLarge }, sender.token_we_use)).result).toEqual({ ok: true });
+    expect(savedAnswer(a.local.home, item.id)).toBe('whole');
+    // Queued after a broken connection: offered at once, and still known to have been direct.
+    const again = newClaim(3600);
+    enqueue(a.local.home, peer, newTicket(again), 'big', true);
+    expect(outbox(a.local.home, peer, true).map(t => t.id)).toEqual([again.id]);
+    expect(directTask(a.local.home, peer, again.id)).toBe('big');
+    // One that was only ever queued keeps the plain limit.
+    const plain = newClaim(3600);
+    enqueue(a.local.home, peer, newTicket(plain), 'big');
+    outbox(a.local.home, peer, true);
+    expect(directTask(a.local.home, peer, plain.id)).toBeUndefined();
+  });
+
   it('does not re-run a delivered direct task or queue authentication failures', async () => {
     await pair(a.local, target(), await show());
     const [peer] = peers(a.local.home);
@@ -2313,7 +2341,8 @@ process.exit(${code});
           () => call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use),
           () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use),
         ]) worst.push((await timed(ask)).ms);
-        await new Promise(done => setTimeout(done, 10)); // A fast machine would otherwise spend the member's call budget.
+        // Keep the probes within the member request budget even on fast loopback connections.
+        await new Promise(done => setTimeout(done, 10));
       }
       expect(worst.length).toBeGreaterThan(3);
       expect(Math.max(...worst)).toBeLessThan(750);
@@ -2389,6 +2418,17 @@ process.exit(${code});
     display.end();
     await once(display, 'close');
     await expect(pair(a.local, target(), code)).rejects.toThrow('403');
+  });
+
+  it('rejects a remote task still waiting for a second approval after Allow', async () => {
+    connect(a, b);
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    run.mockResolvedValueOnce(blocked('pending'));
+    const result = remoteTask('B', 'create');
+    await decide(1);
+    await expect(result).rejects.toThrow(/waiting for a second approval/i);
   });
 
   it('waits for local consent, including nested tools, without borrowing full or session grants', async () => {

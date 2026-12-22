@@ -55,10 +55,11 @@ export function newTicket({ id, ttl }: Claim): Ticket {
   return { id, created, expires: created + ttl * 1000 };
 }
 
-export function enqueue(home: string, peer: Peer, item: Ticket, task: string) {
+/** `direct`: it was tried directly first, so the member may hold a whole answer to it. */
+export function enqueue(home: string, peer: Peer, item: Ticket, task: string, direct?: true) {
   const dir = folder(home, peer);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  save(join(dir, `${item.id}.queued`), JSON.stringify({ ...item, task: redactTokens(task, peers(home)) }));
+  save(join(dir, `${item.id}.queued`), JSON.stringify({ ...item, direct, task: redactTokens(task, peers(home)) }));
 }
 
 /** Note a direct task before it is sent. If the waiting command stops, a later check-in offers it again and the member
@@ -78,7 +79,7 @@ export function forgetDirect(home: string, peer: Peer, id: string) {
 export function directTask(home: string, peer: Peer, id: string) {
   const data = read(join(folder(home, peer), `${id}.sent`));
   if (!data) return undefined;
-  const item = receipt.extend(job.shape).parse(data);
+  const item = receipt.extend({ task: job.shape.task.optional() }).parse(data); // Saving the answer takes the task out.
   return item.direct && item.answer === undefined && item.expires > Date.now() ? item.task : undefined;
 }
 
@@ -144,7 +145,7 @@ export function outbox(home: string, peer: Peer, pull = false) {
     }
     if (item.answer !== undefined || (!pull && file.endsWith('.sent'))) continue;
     // The direct request must claim the task first, or its held connection would be refused.
-    if (item.direct && item.created + interval > Date.now()) continue;
+    if (item.direct && file.endsWith('.sent') && item.created + interval > Date.now()) continue;
     if (pull && file.endsWith('.queued') && !claimTask(home, peer, item.id)) continue;
     items.push(queued.parse(data));
     if (pull && items.length === batchSize) break;

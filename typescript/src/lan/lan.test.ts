@@ -2102,6 +2102,59 @@ process.exit(${code});
     expect((await call(b.local, sender, 'peer.pull', {}, sender.token_we_use)).result).toEqual([]);
   });
 
+  it.each([
+    ['with the longest TTL', 'Answer: keep me'],
+    ['when it is too large for a check-in', `Answer: keep me ${'x'.repeat(70_000)}`],
+  ])('keeps the reply to a direct task readable when the waiting command never gets it, %s', async (_, whole) => {
+    run.mockResolvedValueOnce(whole);
+    await pair(a.local, target(), await show());
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const [peer] = peers(a.local.home);
+    // Hold B's direct reply back: the sender runs nothing more, as if its command had been stopped.
+    const end = ServerResponse.prototype.end;
+    let release: (() => void) | undefined;
+    vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse, ...args: unknown[]) {
+      const send = () => Reflect.apply(end, this, args) as ServerResponse;
+      if (release || !String(args[0]).includes('Answer: keep me')) return send();
+      release = send;
+      return this;
+    });
+    const waiting = remoteTask('B', 'keep me', { ttl: 86_400 });
+    await decide(1);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const id = /outbox read (\S+)/.exec(said.mock.calls.flat().join('\n'))?.[1] ?? '';
+    const read = async () => {
+      const cli = new Command();
+      registerLanCommand(cli);
+      log.mockClear();
+      await cli.parseAsync(['lan', 'outbox', 'read', id], { from: 'user' });
+      return log.mock.calls.flat().join('\n');
+    };
+    expect(await read()).toBe('No answer yet.');
+    // Not offered at once: a check-in must not claim the task ahead of the direct request.
+    expect(outbox(a.local.home, peer, true)).toEqual([]);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + interval);
+    if (whole.length > 65_000) {
+      // B can't be called back just now: the answer stays pending instead of becoming an error.
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const there = visible.get(b.local.id)!;
+      visible.set(b.local.id, { ...there, port: 1 });
+      await b.checkIn();
+      expect(await read()).toBe('No answer yet.');
+      visible.set(b.local.id, there);
+    }
+    await b.checkIn();
+    expect(await read()).toBe(whole);
+    expect(run).toHaveBeenCalledTimes(1);
+    release!();
+    expect(await waiting).toBe(whole);
+    expect(outbox(a.local.home, peer, true)).toEqual([]);
+  });
+
   it('does not re-run a delivered direct task or queue authentication failures', async () => {
     await pair(a.local, target(), await show());
     const [peer] = peers(a.local.home);
@@ -2121,7 +2174,8 @@ process.exit(${code});
     vi.spyOn(bonjour, 'find').mockResolvedValue([]);
     updatePeer(b.local.home, a.local.id);
     await expect(remoteTask('B', 'bad auth', { wait: false })).rejects.toThrow('403');
-    expect(outbox(a.local.home, peer)).toEqual([]);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + interval);
+    expect(outbox(a.local.home, peer, true)).toEqual([]);
   });
 
   it('pairs once, stores reciprocal private tokens and revokes immediately', async () => {
@@ -2259,6 +2313,7 @@ process.exit(${code});
           () => call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use),
           () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use),
         ]) worst.push((await timed(ask)).ms);
+        await new Promise(done => setTimeout(done, 10)); // A fast machine would otherwise spend the member's call budget.
       }
       expect(worst.length).toBeGreaterThan(3);
       expect(Math.max(...worst)).toBeLessThan(750);

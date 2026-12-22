@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The reply to a remote task is kept when the waiting command ends.** A task delivered directly left no record on the sender, so stopping the command lost the answer. It is now noted before it is sent, the member hands its answer back at a later check-in, and `openrappter lan outbox read <id>` shows it. See `docs/lan.md`.
 - **A number you text answers the latest question, also when two went out together.** Two questions announced in the same moment could share one file time, and the number then answered the older one. It also made a test fail now and then on Linux.
 - **Time asleep is no longer reported as a gateway stall.** The clock runs on while a Mac sleeps, so doctor reported a laptop that had slept for fifteen minutes as stalled for fifteen minutes. The sleep macOS recorded is now taken off; a gateway that was starved or stopped while the machine was awake is still reported.
 - **One overloaded member no longer holds up the pack's updates.** A build was put back because another member, busy with something else, did not answer for a moment; every member then refused that build. The updater now asks for up to three minutes, and when the member stays silent on the previous build too, it does not count against the build.

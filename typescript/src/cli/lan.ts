@@ -12,7 +12,7 @@ import { carrierState, statePath, wideRoute } from '../lan/carrier-state.js';
 import { queueWide } from '../lan/carriers.js';
 import { readPairKey, socketPath } from '../lan/server.js';
 import { offerFirewall } from '../lan/firewall.js';
-import { drop, enqueue, job, newClaim, newTicket, outbox, waitForResult } from '../lan/outbox.js';
+import { complete, drop, enqueue, forgetDirect, job, newClaim, newTicket, noteDirect, outbox, savedAnswer, waitForResult } from '../lan/outbox.js';
 import { ability, bestMember } from '../lan/abilities.js';
 import { form, formation, formations, report } from '../lan/formation.js';
 
@@ -49,9 +49,14 @@ export async function remoteTask(name: string, message: string, { wait = true, t
   console.error(`Sent to ${peer.name}. The person at ${peer.name} must allow it on an approval card there (or on their ` +
     `phone, if that machine texts its cards).`);
   const direct = newClaim(ttl);
+  noteDirect(local.home, peer, direct, message);
+  console.error(`If this command stops first, read the answer with: openrappter lan outbox read ${direct.id}`);
   try {
-    return await task(local, peer, message, direct);
+    const answer = await task(local, peer, message, direct);
+    complete(local.home, peer, { id: direct.id, answer });
+    return answer;
   } catch (error) {
+    forgetDirect(local.home, peer, direct.id);
     if (!unreachable(error)) throw error;
   }
   const item = newTicket(direct);
@@ -297,7 +302,11 @@ export function registerLanCommand(program: Command) {
           console.log(`Dropped ${id}`);
           return;
         }
-        if (action) throw new Error('Use lan outbox [drop <id>]');
+        if (action === 'read' && id) {
+          console.log(savedAnswer(home, id) ?? 'No answer yet.');
+          return;
+        }
+        if (action) throw new Error('Use lan outbox [read|drop <id>]');
         const rows = peers(home).flatMap(peer => outbox(home, peer).map(item =>
           `${item.id}  ${peer.name}  expires ${new Date(item.expires).toISOString()}`));
         console.log(rows.join('\n') || 'No queued tasks.');

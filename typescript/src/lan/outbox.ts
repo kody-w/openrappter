@@ -16,7 +16,9 @@ export const directClaim = ticket.pick({ id: true }).extend({ ttl: ttlSeconds })
 export const queued = ticket.extend(job.shape);
 export const batch = queued.array().max(batchSize);
 export const result = z.object({ id: ticket.shape.id, answer: z.string() });
-const receipt = ticket.extend({ answer: z.string().optional(), retry: z.string().optional() });
+const receipt = ticket.extend({ answer: z.string().optional(), retry: z.string().optional(), direct: z.boolean().optional() });
+/** What a member posts instead of an answer that does not fit in a peer.result. */
+export const tooLarge = JSON.stringify({ status: 'error', message: 'Result too large for LAN delivery.' });
 export type Ticket = z.infer<typeof ticket>;
 export type Claim = z.infer<typeof directClaim>;
 
@@ -57,6 +59,27 @@ export function enqueue(home: string, peer: Peer, item: Ticket, task: string) {
   const dir = folder(home, peer);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   save(join(dir, `${item.id}.queued`), JSON.stringify({ ...item, task: redactTokens(task, peers(home)) }));
+}
+
+/** Note a direct task before it is sent. If the waiting command stops, a later check-in offers it again and the member
+ * hands back its saved answer. Kept no longer than the member keeps its claim, so an offer can't run the task twice. */
+export function noteDirect(home: string, peer: Peer, { id, ttl }: Claim, task: string) {
+  const dir = folder(home, peer);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const item = newTicket({ id, ttl: ttl + directTimeout / 1000 });
+  save(join(dir, `${id}.sent`), JSON.stringify({ ...item, direct: true, task: redactTokens(task, peers(home)) }));
+}
+
+export function forgetDirect(home: string, peer: Peer, id: string) {
+  rmSync(join(folder(home, peer), `${id}.sent`), { force: true });
+}
+
+/** The text of a direct task still waiting for its answer here. */
+export function directTask(home: string, peer: Peer, id: string) {
+  const data = read(join(folder(home, peer), `${id}.sent`));
+  if (!data) return undefined;
+  const item = receipt.extend(job.shape).parse(data);
+  return item.direct && item.answer === undefined && item.expires > Date.now() ? item.task : undefined;
 }
 
 export function lastPull(home: string, peer: Peer) {
@@ -120,6 +143,8 @@ export function outbox(home: string, peer: Peer, pull = false) {
       continue;
     }
     if (item.answer !== undefined || (!pull && file.endsWith('.sent'))) continue;
+    // The direct request must claim the task first, or its held connection would be refused.
+    if (item.direct && item.created + interval > Date.now()) continue;
     if (pull && file.endsWith('.queued') && !claimTask(home, peer, item.id)) continue;
     items.push(queued.parse(data));
     if (pull && items.length === batchSize) break;
@@ -147,6 +172,20 @@ export function complete(home: string, peer: Peer, { id, answer }: z.infer<typeo
     save(path, JSON.stringify({ ...item, answer: redactTokens(answer, peers(home)) }));
   }
   return true;
+}
+
+/** The answer to a task sent from here, or undefined while there is none. */
+export function savedAnswer(home: string, id: string) {
+  if (ticket.shape.id.safeParse(id).success) {
+    for (const peer of peers(home)) {
+      const base = join(folder(home, peer), id);
+      const data = read(`${base}.queued`) ?? read(`${base}.sent`);
+      if (!data) continue;
+      const item = receipt.parse(data);
+      if (item.expires > Date.now() && item.created >= Date.parse(peer.paired_at)) return item.answer;
+    }
+  }
+  throw new Error('No such task (it may have expired).');
 }
 
 export async function waitForResult(home: string, peer: Peer, item: Ticket) {
@@ -178,7 +217,9 @@ export async function receiveOnce(home: string, peer: Peer, input: Ticket | Clai
     // A direct reply can be lost as late as the request timeout. Keep its
     // claim through the entire possible fallback window, on our own clock.
     item.expires += directTimeout;
-  } else if (item.expires <= Date.now() || item.expires > Date.now() + maxSeconds * 1000) return;
+  } else if (item.expires <= Date.now()) return;
+  // A direct task's note outlives the longest TTL, so this limit is for new work, not for an answer already saved.
+  else if (item.expires > Date.now() + maxSeconds * 1000 && !existsSync(path)) return;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
     writeFileSync(path, JSON.stringify(item), { flag: 'wx', mode: 0o600 });

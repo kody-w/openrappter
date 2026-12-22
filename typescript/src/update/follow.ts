@@ -3,18 +3,15 @@
  * out, members take it one at a time (state.ts decide): in `ask` mode the owner gets one card per build, in `auto` the
  * machine updates itself while idle. The update runs in its own process because it restarts the gateway.
  */
-import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { call } from '../lan/client.js';
 import { peers, type LocalPeer } from '../lan/peers.js';
 import { create, get, readAnswer } from '../needs/index.js';
+import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
 import { decide, short, storeState, tried, updateSettings, updateState, type Member } from './state.js';
 
-const entry = fileURLToPath(new URL('../index.js', import.meta.url));
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
   bad: z.string().array().optional() });
 export const recheck = 6 * 3_600_000;
@@ -28,27 +25,8 @@ export async function members(local: LocalPeer): Promise<Member[]> {
   }));
 }
 
-/**
- * Start `openrappter update` so it outlives the gateway it restarts. A systemd service stops every process in its
- * group, a detached child included, so there the update runs as its own transient unit.
- */
-export function startUpdate(home: string) {
-  mkdirSync(join(home, 'logs'), { recursive: true, mode: 0o700 });
-  const log = openSync(join(home, 'logs', 'update.log'), 'a', 0o600);
-  const options = { detached: true, windowsHide: true, stdio: ['ignore', log, log] as ['ignore', number, number],
-    env: { ...process.env, OPENRAPPTER_HOME: home } };
-  try {
-    if (process.platform === 'linux' && process.env.INVOCATION_ID) {
-      const unit = spawnSync('systemd-run', ['--user', '--collect', '--quiet', `--unit=openrappter-update-${Date.now()}`,
-        `--setenv=OPENRAPPTER_HOME=${home}`, ...(process.env.OPENRAPPTER_PACK ? ['--setenv=OPENRAPPTER_PACK=1'] : []),
-        `--setenv=PATH=${process.env.PATH ?? ''}`, process.execPath, entry, 'update'], { stdio: ['ignore', log, log], timeout: 15_000 });
-      if (unit.status === 0) return process.pid;
-    }
-    const child = spawn(process.execPath, [entry, 'update'], options);
-    child.unref();
-    return child.pid;
-  } finally { closeSync(log); }
-}
+/** Start `openrappter update` in a process of its own: it restarts the gateway. */
+export const startUpdate = (home: string) => detach(home, 'update', ['update']);
 const start = startUpdate;
 
 export interface Follow { check: typeof check; members: typeof members; start: typeof start; now: () => number; installed: boolean }

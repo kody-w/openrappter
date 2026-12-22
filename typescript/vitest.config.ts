@@ -35,6 +35,8 @@ export default defineConfig({
       OPENRAPPTER_KEEP_BRAINSTEM: '0',
       HOME: testHome,
       USERPROFILE: testHome,
+      // Set too, or a home named by whoever runs the tests is the one they write to.
+      OPENRAPPTER_HOME: join(testHome, '.openrappter'),
     },
     coverage: {
       provider: 'v8',

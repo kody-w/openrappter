@@ -3,7 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { findings, note, type Finding } from '../findings/index.js';
+import { findingId, findings, note, type Finding } from '../findings/index.js';
+import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, build, checks, common, failedFiles, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
   storeState, type Deps } from './index.js';
@@ -56,7 +57,7 @@ beforeEach(() => {
   writer(fixes + says());
   reader(approves);
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
@@ -91,6 +92,30 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     note(home, 'stall', 'gateway', 'It stalled');
     writer(fixes + says(`,left:'x'.repeat(9000)`));
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+  });
+
+  it.each([['claude', 'copilot'], ['copilot', 'claude']])('uses the assistant that is signed in when %s is not', async (out, signedIn) => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!${process.execPath}\n${body}`, { mode: 0o700 });
+    tool(out, `console.log('Not logged in · Please run /login');process.exitCode=1`);
+    tool(signedIn, `const fs=require('fs');if(process.argv.join(' ').includes('task.md')){${fixes}${says()}}else{${approves}}`);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    configure({ writer: undefined, reader: undefined });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ tries: 1, approved: true });
+    expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain(`**Second reader** (${signedIn}`);
+    expect(git(bare, 'log', '-1', '--format=%B', `build/${f.id}`)).toContain(`Written by ${signedIn}, read by ${signedIn}.`);
+  });
+
+  it('builds a fault another member wrote down', async () => {
+    const id = findingId('stall', 'elsewhere');
+    mkdirSync(join(home, 'findings/pack'), { recursive: true });
+    save(join(home, 'peers.json'), JSON.stringify([]));
+    vi.spyOn(pack, 'packFindings').mockReturnValue([{ v: 1, id, kind: 'stall', subject: 'elsewhere', detail: 'It stalled', first: 1, last: 2, count: 3, from: ['Attic'] }]);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `build/${id}:src.js`)).toBe('fixed');
   });
 
   it('opens a draft that says so when the reader still objects', async () => {

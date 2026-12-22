@@ -27,14 +27,28 @@ comes back opens again. Closed findings are kept for 30 days.
 
 The [builder](builder.md) works through this list by itself once you turn it on.
 
+## The pack's list
+
+Often another member is the one that can fix a fault: it is idle, it has the
+assistants and the sign-in. So paired members hand each other what is open.
+
+```
+openrappter findings --pack       # here and on every paired member, with who saw it
+```
+
+A fault two members saw is one item with both counts. While a member's builder is
+on, it asks the others every half hour, works through the joint list, and tells
+them what its merged pull requests fixed; the member that wrote the fault down
+closes it, unless it saw it again since. What a member said is kept for a day.
+
 ## What stays private
 
-A finding names machines, paths and builds. It stays on the machine that wrote
-it. Nothing here posts to GitHub or anywhere else. Whoever picks an item up
-writes the public issue or pull request in their own words and leaves private
-names out.
+A finding names machines, paths and builds. It goes to paired members at most,
+and a member first takes its own name, user name and home folder out of the text;
+one that names them in its subject stays where it is. Nothing here posts to GitHub
+or anywhere else. Whoever picks an item up writes the public issue or pull request
+in their own words and leaves private names out.
 
 ## Not built yet
 
-Sharing the open list between paired members, so the lead can show one list for
-the pack, and a `test` kind fed by a failing test run.
+A `test` kind fed by a failing test run.

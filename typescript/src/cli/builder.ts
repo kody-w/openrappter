@@ -1,8 +1,8 @@
 import type { Command } from 'commander';
 import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps } from '../builder/index.js';
 import { saveConfig } from '../env.js';
-import { findings } from '../findings/index.js';
-import { config, homeDir } from '../lan/peers.js';
+import { gatherFindings, packFindings } from '../findings/pack.js';
+import { config, homeDir, localPeer } from '../lan/peers.js';
 
 async function setMode(home: string, mode: 'off' | 'pr' | 'merge') {
   const { data, path } = config(home);
@@ -33,14 +33,16 @@ export function registerBuilderCommand(program: Command): void {
     for (const [id, a] of Object.entries(s.attempts)) {
       console.log(`${id}  ${a.outcome.padEnd(8)}  ${a.pr ? `#${a.pr}  ` : ''}${a.subject}${a.waiting ? ` (${a.waiting})` : a.why ? ` (${a.why})` : ''}`);
     }
-    const item = next(findings(home), s);
-    console.log(item ? `Next: ${item.id} ${item.subject}` : 'Nothing to build.');
+    const item = next(packFindings(home), s);
+    console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
   });
   cmd.command('run [finding]').description('Build one finding now')
     .option('--local', 'Stop before pushing; leave the result in the builder\'s own checkout')
     .action(async (id: string | undefined, opts: { local?: boolean }) => {
+      const { lan } = config(homeDir());
+      if (lan.enabled) await gatherFindings(homeDir(), await localPeer(homeDir(), lan));
       const done = await build(homeDir(), realDeps(), { id, asked: true, local: opts.local });
       console.log(done.message);
       process.exitCode = { opened: 0, draft: 0, kept: 0, nothing: 0, 'not-code': 0, refused: 75, 'gave-up': 1 }[done.status];

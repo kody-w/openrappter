@@ -1,4 +1,5 @@
 import { note } from '../findings/index.js';
+import { findingsRequest, replyFindings } from '../findings/pack.js';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -466,6 +467,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (!input.success) return deny();
       if (input.data.offer) await scan(home, peer, input.data.offer);
       return reply(await freshHoldings(home, peer.id));
+    }
+    if (method === 'peer.findings') {
+      const input = findingsRequest.safeParse(params);
+      return input.success ? reply(replyFindings(home, peer, input.data)) : deny();
     }
     if (method === 'peer.fetch') {
       try { return reply(await release(home, peer, params)); }

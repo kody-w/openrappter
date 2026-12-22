@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Paired members share their work lists.** `openrappter findings --pack` shows what went wrong on every member, and a member whose builder is on works through all of it and tells the others what it fixed. A member takes its own names and folders out of the text first. See [docs/findings.md](docs/findings.md).
 - **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
 
 ### Fixed

@@ -57,8 +57,12 @@ const day = 86_400_000;
 const live = (a: Attempt) => a.outcome === 'opened' || a.outcome === 'draft';
 export const openPulls = (s: State) => Object.entries(s.attempts).filter(([, a]) => live(a));
 
+/** What pull requests from here fixed lately, to tell the members that wrote those faults down. */
+export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a]) => a.outcome === 'merged' && a.pr && Date.now() - a.at < 30 * day)
+  .map(([id, a]) => ({ id, pr: a.pr!, at: Math.round(a.at) })).slice(-50);
+
 /** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
-export function next(list: Finding[], s: State): Finding | undefined {
+export function next<T extends Finding>(list: T[], s: State): T | undefined {
   return list.filter(f => {
     const a = s.attempts[f.id];
     if (!a) return true;

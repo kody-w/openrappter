@@ -30,9 +30,10 @@ export function without(text: string, names: [string, string][]) {
   }
   return text.slice(0, 600);
 }
-function known(home: string) {
+export function known(home: string) {
   const names: [string, string][] = [[homedir(), '~'], [homedir().replace(/[^A-Za-z0-9]+/g, '-'), '~'], [hostname(), 'this machine'], [hostname().replace(/\..*$/, ''), 'this machine'],
-    [config(home).lan.name, 'this machine'], ...peers(home).flatMap((p): [string, string][] => [[p.name, 'another member'], [p.host, 'its address']])];
+    [config(home).lan.name, 'this machine'], ...peers(home).flatMap((p): [string, string][] => [[p.name, 'another member'], [p.host, 'its address']]),
+    ...(config(home).lan.carriers ?? []).map((c): [string, string] => [c.name, 'a carrier'])];
   try { names.push([userInfo().username, 'user']); } catch { /* No name to look for. */ }
   // A call sign (RAPPTER-1) says nothing about anyone, and tells the reader which member is meant.
   return names.filter(([name]) => name.length > 1 && !common.test(name) && !/^rappter-\d+$/i.test(name));
@@ -51,14 +52,16 @@ export function replyFindings(home: string, peer: Peer, request: z.infer<typeof 
 }
 
 const folder = (home: string) => join(home, 'findings', 'pack');
-const kept = z.object({ at: z.int(), items: shared.array() });
+/** One by one: a member on a newer build may know a kind of fault that this one does not. */
+const readable = (items: unknown) => z.unknown().array().max(most).parse(items).flatMap(item => shared.safeParse(item).data ?? []);
+const kept = z.object({ at: z.int(), items: z.unknown() });
 
 /** Ask every paired member. One that does not answer, or runs an older build, keeps what it said last for a day. */
 export async function gatherFindings(home: string, local: LocalPeer, fixed: Fixed = [], ask: typeof call = call) {
   await Promise.all(peers(home).map(async peer => {
     try {
       const { result } = await ask(local, peer, 'peer.findings', { fixed }, peer.token_we_use);
-      const items = shared.array().max(most).parse(result).filter(item => item.id === findingId(item.kind, item.subject));
+      const items = readable(result).filter(item => item.id === findingId(item.kind, item.subject));
       mkdirSync(folder(home), { recursive: true, mode: 0o700 });
       save(join(folder(home), `${peer.id}.json`), JSON.stringify({ at: Date.now(), items }));
     } catch { /* Next time. */ }
@@ -75,8 +78,8 @@ export function packFindings(home: string, now = Date.now()): PackFinding[] {
     for (const name of readdirSync(folder(home))) {
       const from = known.get(name.replace(/\.json$/, ''));
       if (!from) continue; // No longer paired.
-      let said;
-      try { said = kept.parse(JSON.parse(readFileSync(join(folder(home), name), 'utf8'))); } catch { continue; }
+      let said: { at: number; items: z.infer<typeof shared>[] };
+      try { const { at, items } = kept.parse(JSON.parse(readFileSync(join(folder(home), name), 'utf8'))); said = { at, items: readable(items) }; } catch { continue; }
       if (now - said.at > 86_400_000) continue;
       for (const item of said.items) {
         const same = all.get(item.id);

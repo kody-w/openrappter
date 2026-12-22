@@ -13,7 +13,7 @@ import { check, installRoot } from './index.js';
 import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type State } from './state.js';
 
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
-  bad: z.string().array().optional(), proven: z.string().array().optional() });
+  bad: z.string().array().optional(), passed: z.string().array().optional(), proven: z.string().array().optional(), after: z.boolean().optional() });
 export const recheck = 6 * 3_600_000;
 
 export async function members(local: LocalPeer): Promise<Member[]> {
@@ -36,7 +36,7 @@ const real: Follow = { check, members, start, now: Date.now, installed: /[\\/]di
 
 /** One pass. -> lines for Heal's waiting list (empty when there is nothing to say). */
 export async function follow(home: string, local: LocalPeer | undefined, deps: Follow = real, spare = true): Promise<string[]> {
-  const { mode, soakMinutes } = updateSettings(home);
+  const { mode, soakMinutes, onlyProven } = updateSettings(home);
   if (mode === 'off' || !deps.installed) return [];
   const now = deps.now();
   const soakMs = soakMinutes * 60_000;
@@ -93,7 +93,8 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
     }
   }
   const verdict = decide({ mode: answer?.choice === 1 ? 'auto' : mode, self: local?.id ?? '', target, state: s,
-    members: others ?? [], now, soakMs });
+    // A yes on a card is the owner's word for that very build.
+    members: others ?? [], now, soakMs, onlyProven: onlyProven && answer?.choice !== 1 });
   if (verdict.action === 'wait') return [verdict.line];
   if (verdict.action === 'none') return [];
   if (verdict.action === 'ask') {

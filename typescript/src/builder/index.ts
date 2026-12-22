@@ -12,7 +12,7 @@ import { delimiter, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
-import { closeFinding, findings, note, type Finding } from '../findings/index.js';
+import { closeFinding, findings, note, settle, type Finding } from '../findings/index.js';
 import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
@@ -29,7 +29,19 @@ const scratch = '.openrappter-build';
 const maxFiles = 40, maxLines = 2000, rounds = 3;
 
 export interface Ran { code: number | null; out: string }
-export interface Checked { ran: string[]; failed?: string }
+export interface Checked { ran: string[]; failed?: string;
+  /** Test files that passed only when run by themselves; empty when all passed together, absent when they did not run. */
+  alone?: string[] }
+/** A test that fails beside the others and passes alone is a fault of its own, whatever was being built. Not when the change
+ * touches it: then it may be the change. Once all pass together, each is let
+ * go: different ones fail each time, so one that passed while another failed proves nothing. */
+export function noteShaky(home: string, alone: string[], changed: string[]) {
+  const subject = (file: string) => `${file} fails beside the others and passes alone`;
+  for (const file of alone.filter(f => !changed.includes(`typescript/${f}`))) {
+    note(home, 'test', subject(file), 'Seen while building something else. The machine may be the cause when it is busy or a system permission hangs; a time limit in the test that a busy machine cannot keep is a fault of the test.');
+  }
+  if (!alone.length) for (const item of findings(home)) if (item.kind === 'test') settle(home, 'test', item.subject, 'passed with all the others');
+}
 export interface Deps {
   run(argv: string[], cwd: string, ms: number, assistant?: boolean): Promise<Ran>;
   gh(...args: string[]): Promise<string>;
@@ -124,6 +136,7 @@ export async function checks(dir: string, files: string[], ms: number): Promise<
   if (files.some(f => f.startsWith('python/'))) steps.push(['pytest', ['python3', '-m', 'pytest', 'tests', '-q'], join(dir, 'python'), 2]);
   if (files.some(f => /(^|\/)install|update-install/.test(f))) steps.push(['installer tests', ['bash', 'tests/test_install.sh'], dir, 1]);
   const ran: string[] = [];
+  let alone: string[] | undefined;
   for (const [name, argv, cwd, tries] of steps) {
     let last: Ran = { code: null, out: '' };
     for (let i = 0; i < tries && last.code !== 0; i++) last = await run(argv, cwd, Math.max(minute, until - Date.now()));
@@ -131,14 +144,15 @@ export async function checks(dir: string, files: string[], ms: number): Promise<
     // test this change broke fails there too. The first real change lost to this was a good one.
     const again = name === 'npm test' && last.code !== 0 ? failedFiles(last.out) : [];
     for (let i = 0; i < 2 && again.length && last.code !== 0; i++) last = await run(['npx', 'vitest', 'run', ...again], cwd, Math.max(minute, until - Date.now()));
+    if (last.code === 0 && name === 'npm test') alone = again;
     if (last.code === 0 && again.length) {
       ran.push(`${name} (${again.length} test file${again.length === 1 ? '' : 's'} passed only when run again alone: ${again.join(', ')})`);
       continue;
     }
-    if (last.code !== 0) return { ran, failed: `${name} failed:\n${tail(last.out)}` };
+    if (last.code !== 0) return { ran, failed: `${name} failed:\n${tail(last.out)}`, ...(alone ? { alone } : {}) };
     ran.push(name);
   }
-  return { ran };
+  return { ran, ...(alone ? { alone } : {}) };
 }
 
 let kept: { of: string; env: Promise<NodeJS.ProcessEnv> } | undefined;
@@ -972,6 +986,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     if (problems.length) continue;
     deps.log(`Checking ${files.length} file(s)`);
     const result = await deps.checks(dir, files, Math.max(minute, until - Date.now()));
+    if (result.alone) noteShaky(home, result.alone, files);
     before = new Set([...before, ...await ignored()]); // What the tests leave behind is not the writer's doing.
     if (result.failed) { problems = [result.failed]; continue; }
     if (await snapshot() !== tree) { problems = ['Files in the checkout changed while the checks ran. A test must clean up after itself.']; continue; }

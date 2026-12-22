@@ -78,3 +78,9 @@ it('joins one fault two members saw, and forgets what an unpaired or silent memb
   writeFileSync(join(home, 'findings/pack', `${cellar.id}.json`), '{');
   expect(packFindings(home)).toHaveLength(1);
 });
+
+it('leaves out a kind of finding it does not know, and keeps the rest', async () => {
+  const item = (kind: string) => ({ v: 1, id: findingId(kind, 'x'), kind, subject: 'x', detail: 'd', first: 1, last: 1, count: 1 });
+  await gatherFindings(home, local, [], (async () => ({ result: [item('from-the-future'), item('stall')] })) as never);
+  expect(packFindings(home).map(f => f.kind)).toEqual(['stall']);
+});

@@ -82,12 +82,24 @@ function privateAddresses(interfaces: ReturnType<typeof networkInterfaces>) {
     /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(n.address)).map(n => n!.address);
 }
 
+/** better-sqlite3, or null when its built part is missing: that shows only when a database is opened. */
+async function sqlite() {
+  try {
+    const { default: open } = await import('better-sqlite3');
+    open(':memory:').close();
+    return open;
+  } catch { return null; }
+}
+
 export async function atFence(root: string, known: Pick<Peer, 'id' | 'host'>[]) {
   const paired = join(root, 'paired.json');
   if (!existsSync(paired)) return [];
   const pins: Record<string, string> = JSON.parse(readFileSync(paired, 'utf8'));
+  if (!Object.keys(pins).some(name => host.test(name))) return [];
   const file = join(root, 'messages.sqlite3');
-  const db = existsSync(file) ? (await import('better-sqlite3')).default(file, { readonly: true }) : null;
+  const stored = existsSync(file);
+  const open = stored ? await sqlite() : null;
+  const db = open && open(file, { readonly: true });
   try {
     const current = !!db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='invites'").get();
     const fence = [];
@@ -99,7 +111,7 @@ export async function atFence(root: string, known: Pick<Peer, 'id' | 'host'>[]) 
       const latest = current && db?.prepare(`SELECT state, invites.expires, pending FROM invites
         JOIN messages USING(channel,role,id) WHERE channel=?
         ORDER BY created DESC LIMIT 1`).get(channel) as { state: string; expires: number; pending: number } | undefined;
-      let invite = 'not invited';
+      let invite = stored && !db ? 'invitation unreadable, run openrappter doctor' : 'not invited';
       if (latest) {
         if (['approved', 'declined', 'visit'].includes(latest.state)) invite = latest.state;
         else if (latest.expires <= Date.now() / 1000) invite = 'expired';

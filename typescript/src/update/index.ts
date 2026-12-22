@@ -285,7 +285,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
 
   const wasRunning = await deps.running();
   const before = wasRunning ? await deps.reach() : [];
-  if (!takeLease('gateway', who, 25 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
+  if (!takeLease('gateway', who, 40 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
     await cleanStage(root, stage);
     return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
   }

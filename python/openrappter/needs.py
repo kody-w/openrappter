@@ -124,7 +124,10 @@ def list_open() -> list[dict]:
     for path in needs_dir().glob("*.json"):
         if not _ID.fullmatch(path.stem) or not path.is_file():
             continue
-        card = get(path.stem)
+        try:
+            card = get(path.stem)
+        except OSError:
+            continue  # One file that cannot be read must not hide the other cards.
         # A question raised again after its answer was archived is already answered.
         if (card and not _expired(card)
                 and (not _path(path.stem, ".answer.json").exists() or _only_note(path.stem))
@@ -180,9 +183,9 @@ def _only_note(id: str) -> bool:
     nothing, so it must not close the card either: the owner would never be asked, and their own answer refused.
     A file that is not whole may still be on its way and is left alone."""
     try:
-        value = json.loads(_path(id, ".answer.json").read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return False
+        value = json.loads(_path(id, ".answer.json").read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return False  # Whatever cannot be read closes its own card only, not the list.
     return value is not None and not _is_answer(value, id)
 
 

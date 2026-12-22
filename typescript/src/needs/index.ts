@@ -228,7 +228,7 @@ export async function listUnanswered(home?: string): Promise<Card[]> {
   const ids = await files(home);
   for (const id of ids) {
     if (!validId(id) || ids.has(`${id}.answer`) && !await onlyNote(id, home)) continue;
-    const card = await get(id, home);
+    const card = await get(id, home).catch(() => null); // One file that cannot be read must not hide the other cards.
     // A question raised again after its answer was archived is already answered.
     if (card && !await archivedAnswer(id, home)) cards.push(card);
   }
@@ -311,7 +311,7 @@ const numbered = (value: { id?: unknown; choice?: unknown } | null, id: string) 
  * whole may still be on its way and is left alone.
  */
 async function onlyNote(id: string, home?: string) {
-  const value = await read(await pathFor(id, true, home));
+  const value = await read(await pathFor(id, true, home)).catch(() => null); // One that cannot be read closes its own card only, not the list.
   return value !== null && !numbered(value, id);
 }
 

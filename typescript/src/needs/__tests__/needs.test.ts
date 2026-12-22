@@ -179,6 +179,13 @@ describe('gateway approval RPCs', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('closes only its own card when an answer cannot be read', async () => {
+    const card = await create('Update?', ['Yes']);
+    const other = await create('Other?', ['Yes']);
+    await writeFile(join(dir, `${card.id}.answer.json`), '{}', { mode: 0 });
+    expect((await listOpen()).map(c => c.id)).toEqual([other.id]);
+  });
+
   it('takes a file that is not an object for a note', async () => {
     const card = await create('Update?', ['Update', 'Later']);
     await writeFile(join(dir, `${card.id}.answer.json`), '"Update, says copilot"');

@@ -885,7 +885,11 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
     let mut all = log_entries(ctx);
     let want = args.opt("id").map(String::from).or_else(|| args.cmd.get(1).cloned());
     let pos = match &want {
-        Some(id) => all.iter().position(|e| e["id"].as_str() == Some(id.as_str())),
+        Some(id) => {
+            // Older versions could give two changes one id: the newest that isn't undone is meant.
+            let is = |e: &Value| e["id"].as_str() == Some(id.as_str());
+            all.iter().rposition(|e| is(e) && e["undone"] != true).or_else(|| all.iter().position(is))
+        }
         None if args.flag("last") || want.is_none() => (0..all.len()).rev().find(|&n| {
             let e = &all[n];
             // Restarts and bundles changed nothing that can go back, so the last change is the one before them.
@@ -908,21 +912,28 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
         return Out::err(1, how);
     }
     let mut data = json!({"id": e["id"], "undone": true});
-    let (mut more, mut whole) = (String::new(), true);
+    let (mut more, mut whole, mut gone) = (String::new(), true, false);
+    if ["deck-use", "summon", "carry-restore"].contains(&action) {
+        // Undone out of order, an older copy would land on top of a newer change.
+        let mine = crate::cards::touched(&e);
+        let later = all[i + 1..].iter().rev().find(|l| l["undone"] != true && crate::cards::touched(l).iter().any(|p| mine.contains(p)));
+        if let Some(id) = later.and_then(|l| l["id"].as_str()) {
+            return Out::err(
+                1,
+                format!("A later change ({id}) touched the same files. Undo that one first: rar-keeper undo {id}. Nothing changed."),
+            );
+        }
+    }
     if ctx.dry_run {
         return Out::ok(format!("Would undo {}.", e["id"].as_str().unwrap_or("")), json!({"would_undo": e}));
     }
     match action {
         "file" => {
             let tree = PathBuf::from(e["tree"].as_str().unwrap_or(""));
-            if !tree.is_dir() {
-                all[i]["undone"] = json!(true);
-                let _ = log_rewrite(ctx, &all);
-                return Out::ok("The RAR that was filed in isn't here any more, so there was nothing to take out.", data);
-            }
+            let files: Vec<Value> = e["files"].as_array().cloned().unwrap_or_default();
+            gone = !tree.is_dir();
             let idx_path = tree.join("orphans/index.json");
             let mut idx = util::read_json(&idx_path).unwrap_or_else(|| json!({"orphans": []}));
-            let files: Vec<Value> = e["files"].as_array().cloned().unwrap_or_default();
             for f in &files {
                 if f["replaced"] != true {
                     let _ = std::fs::remove_file(tree.join(f["file"].as_str().unwrap_or("-")));
@@ -934,7 +945,9 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
                     list.retain(|o| o["file"] != f["file"]);
                 }
             }
-            let _ = util::write_atomic(&idx_path, (serde_json::to_string_pretty(&idx).unwrap_or_default() + "\n").as_bytes());
+            if !gone {
+                let _ = util::write_atomic(&idx_path, (serde_json::to_string_pretty(&idx).unwrap_or_default() + "\n").as_bytes());
+            }
             if let Some(py) = util::which("python3") {
                 if tree.join("build_registry.py").exists() {
                     let _ = util::run(
@@ -979,13 +992,6 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
             }
         }
         _ => {
-            // Undone out of order, an older copy would land on top of a newer change.
-            let mine = crate::cards::touched(&e);
-            let later = all[i + 1..].iter().rev().find(|l| l["undone"] != true && crate::cards::touched(l).iter().any(|p| mine.contains(p)));
-            if let Some(l) = later {
-                let id = l["id"].as_str().unwrap_or("");
-                return Out::err(1, format!("A later change ({id}) touched the same files. Undo that one first: rar-keeper undo {id}. Nothing changed."));
-            }
             let done = if action == "carry-restore" { crate::carry::undo(ctx, &e) } else { crate::cards::undo(ctx, &e) };
             let done = match done {
                 Ok(d) => d,
@@ -1016,6 +1022,7 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
     let _ = log_rewrite(ctx, &all);
     let said = match (action, whole) {
         (_, false) => "Partly undone. What was kept is back.",
+        ("file", _) if gone => "Undone. The RAR it was filed in isn't here, so the copy there stays; the agent can be filed again.",
         ("file", _) => "Undone. Your RAR is back the way it was.",
         _ => "Undone. Everything it changed is back the way it was.",
     };
@@ -1027,7 +1034,8 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
 pub fn record(ctx: &Ctx, action: &str, said: &str, extra: Value) -> String {
     let base = format!("{}-{}", &action[..1], util::stamp(util::now_secs()));
     let taken: Vec<String> = log_entries(ctx).iter().filter_map(|e| e["id"].as_str().map(String::from)).collect();
-    let id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|id| !taken.contains(id)).unwrap_or(base.clone());
+    let id =
+        (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|id| !taken.contains(id)).unwrap_or(base.clone());
     let mut e = json!({"id": id, "at": util::iso(util::now_secs()), "action": action, "said": said, "undone": false});
     if let (Some(o), Some(x)) = (e.as_object_mut(), extra.as_object()) {
         for (k, v) in x {
@@ -1045,11 +1053,18 @@ mod tests {
         let t = std::env::temp_dir().join(format!("rk-cards-{}", std::process::id()));
         let home = t.join("x/homes/0d95b0f2-0ff4-448a-9265-33ffb316f6f4");
         let kernel = t.join("k");
-        for (d, f) in [(&home, "soul.md"), (&home, "beta.card.html"), (&kernel, "brainstem.py"), (&kernel.join(".brainstem_data"), "alpha.card.html"), (&t.join("loose"), "stray.card.html")] {
+        for (d, f) in [
+            (&home, "soul.md"),
+            (&home, "beta.card.html"),
+            (&kernel, "brainstem.py"),
+            (&kernel.join(".brainstem_data"), "alpha.card.html"),
+            (&t.join("loose"), "stray.card.html"),
+        ] {
             std::fs::create_dir_all(d).unwrap();
             std::fs::write(d.join(f), b"x").unwrap();
         }
-        let mut got: Vec<String> = scan(&[t.clone()]).rar_cards.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        let mut got: Vec<String> =
+            scan(&[t.clone()]).rar_cards.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
         got.sort();
         let _ = std::fs::remove_dir_all(&t);
         assert_eq!(got, vec!["alpha.card.html", "beta.card.html"]);

@@ -477,15 +477,23 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     let loaded = h.as_ref().and_then(|h| h["agents"].as_array().cloned()).unwrap_or_default();
     let answer = brainstem::chat(ctx, "Reply with the single word: ready");
     let ok = h.is_some() && answer.is_ok();
+    let skipped =
+        if bad.is_empty() { String::new() } else { format!(" Left alone, because I couldn't read or replace them: {}.", bad.join(", ")) };
     let text = if ok {
         format!(
-            "Your AI is back: {}soul{}, {n_mem} memory files and {} agents, and it answers. (undo: rar-keeper undo {id})",
+            "Your AI is back: {}soul{}, {n_mem} memory files and {} agents, and it answers. (undo: rar-keeper undo {id}){skipped}",
             if rar_back > 0 { "your RAR, " } else { "" },
-            if soul { "" } else { " (none saved)" },
+            if soul {
+                ""
+            } else if b["soul"].is_null() {
+                " (none saved)"
+            } else {
+                " (left as it was)"
+            },
             names.len()
         )
     } else {
-        format!("I brought back {} agents and {n_mem} memory files, but your Brainstem isn't answering yet.", names.len())
+        format!("I brought back {} agents and {n_mem} memory files, but your Brainstem isn't answering yet.{skipped}", names.len())
     };
     Out {
         text,

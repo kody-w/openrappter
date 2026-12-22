@@ -572,6 +572,14 @@ fn undoing_a_restore_gives_up_the_rar_that_came_with_it() {
     assert_eq!(std::fs::read_to_string(home_rar(&b).join("README.md")).unwrap(), "my notes\n");
     let undone = b.dir.join(".rar-keeper/undone").join(format!("{}-rar", r["data"]["id"].as_str().unwrap()));
     assert!(undone.join(".git").exists(), "moved aside, not deleted");
+    // An agent filed in a RAR that is gone can be filed again.
+    let adopted = b.dir.join(".rar-keeper/adopted.json");
+    write(&adopted, "{\"shas\": {\"abc\": 1}}");
+    let log = b.dir.join(".rar-keeper/logs/filed.jsonl");
+    let gone = json!({"id": "f-gone", "at": "2026-01-01T00:00:00Z", "action": "file", "undone": false, "tree": b.dir.join("no-rar"), "files": [{"file": "x.py", "shas": ["abc"]}]});
+    write(&log, &(std::fs::read_to_string(&log).unwrap() + &format!("{gone}\n")));
+    assert_eq!(b.run(&["undo", "f-gone"]).0, 0);
+    assert!(!std::fs::read_to_string(&adopted).unwrap().contains("abc") && !b.dir.join("no-rar").exists());
     assert_eq!(ai_files(&b), before, "RarKeeper's own agent went in with the restore and comes out with it");
     let _ = fake_b.kill();
     let _ = fake_b.wait();
@@ -602,6 +610,7 @@ fn two_restores_in_one_second_keep_both_and_undo_newest_first() {
     assert_eq!(code, 1, "{no}");
     assert!(no.to_string().contains(&ids[1]), "it names what to undo first: {no}");
     assert!(ai_files(&h).iter().any(|(_, t)| t == "I am the second.\n"));
+    assert_eq!(h.run(&["undo", &ids[0], "--dry-run"]).0, 1, "a dry run doesn't promise what is refused");
     for id in [&ids[1], &ids[0]] {
         assert_eq!(h.run(&["undo", id]).0, 0);
     }
@@ -868,6 +877,27 @@ fn cards_summon_shed_reshell_decks_and_undo() {
     let copy = v["data"]["changed_since"][0]["kept"].as_str().unwrap_or_else(|| panic!("{v}"));
     assert_eq!(std::fs::read_to_string(copy).unwrap(), edited, "an agent edited since is kept");
     assert!(h.kernel().join("agents/weather_agent.py").exists(), "what was there before stays");
+
+    // A file in the way stops a deck or a summon before anything changes.
+    let agents = h.kernel().join("agents");
+    std::fs::rename(agents.join("weather_agent.py"), h.dir.join("weather.bak")).unwrap();
+    write(&agents.join("weather_agent.py/mine.txt"), "mine");
+    std::fs::write(&card, "my card").unwrap();
+    let log = h.dir.join(".rar-keeper/logs/filed.jsonl");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    for args in [vec!["deck", "use", "Genesis"], vec!["summon", seed_good]] {
+        let (code, v) = run(&args);
+        assert_eq!(code, 1, "{v}");
+    }
+    assert!(!storm.exists(), "no half-loaded deck");
+    assert_eq!(std::fs::read_to_string(&card).unwrap(), "my card");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), logged);
+    std::fs::remove_dir_all(agents.join("weather_agent.py")).unwrap();
+    // A card that was there comes back after a summon replaced it, and isn't called changed.
+    assert_eq!(run(&["summon", seed_good]).0, 0);
+    let (_, u) = run(&["undo", "--last"]);
+    assert_eq!(std::fs::read_to_string(&card).unwrap(), "my card");
+    assert_eq!(u["data"]["changed_since"], json!([]), "{u}");
 
     // Filing an agent with no card gives it one (minted by RAPP); the filed copy stays exactly as found.
     write(&h.dir.join("src/new/fresh_agent.py"), &GOOD_AGENT.replace("hello_agent", "fresh_agent"));

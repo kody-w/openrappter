@@ -221,7 +221,10 @@ pub fn deck_list(ctx: &Ctx) -> Out {
     let text = if kept.is_empty() {
         text
     } else {
-        let names: Vec<String> = kept.iter().filter_map(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().trim_end_matches(".card.html").to_string())).collect();
+        let names: Vec<String> = kept
+            .iter()
+            .filter_map(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().trim_end_matches(".card.html").to_string()))
+            .collect();
         format!("{text} Kept in your Brainstems: {} RAR card{} ({}).", kept.len(), if kept.len() == 1 { "" } else { "s" }, names.join(", "))
     };
     Out::ok(
@@ -231,12 +234,19 @@ pub fn deck_list(ctx: &Ctx) -> Out {
     )
 }
 
-/// Write bare agents into the Brainstem's agents folder, keeping whatever they replace so it can be undone.
-fn load_into_brainstem(ctx: &Ctx, items: &[(String, String)], keep: &Path) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// Can these agents be loaded? Asked before anything changes, so that a file in the way never stops a load half way.
+fn can_load(ctx: &Ctx, items: &[(String, String)]) -> Result<(), String> {
     let dir = brainstem::agents_dir(ctx);
     if !dir.is_dir() {
         return Err(format!("{} isn't there", ctx.show(&dir)));
     }
+    items.iter().try_for_each(|(stem, _)| util::read_if_there(&dir.join(format!("{stem}.py"))).map(|_| ()))
+}
+
+/// Write bare agents into the Brainstem's agents folder, keeping whatever they replace so it can be undone.
+fn load_into_brainstem(ctx: &Ctx, items: &[(String, String)], keep: &Path) -> Result<(Vec<Value>, Vec<Value>), String> {
+    can_load(ctx, items)?;
+    let dir = brainstem::agents_dir(ctx);
     let (mut written, mut kept) = (vec![], vec![]);
     for (stem, bare) in items {
         let to = dir.join(format!("{stem}.py"));
@@ -273,6 +283,9 @@ fn deck_use(ctx: &Ctx, deck: &str) -> Out {
             format!("Would load the {deck} deck ({} agents) into your Brainstem.", items.len()),
             json!({"deck": deck, "agents": items.iter().map(|(s, _)| s).collect::<Vec<_>>(), "skipped": skipped, "dry_run": true}),
         );
+    }
+    if let Err(e) = can_load(ctx, &items) {
+        return Out::err(1, format!("Couldn't load the deck: {e}. Nothing changed."));
     }
     // The deck in use before this one: its agents come out, unless the new deck has them too.
     let prev = util::read_json(&ctx.p("deck.json")).unwrap_or_else(|| json!({}));
@@ -370,6 +383,7 @@ pub fn undo(ctx: &Ctx, e: &Value) -> Result<Undone, String> {
     // What each file goes back to: its old bytes, or nothing when it is new.
     let mut back: BTreeMap<PathBuf, Option<Vec<u8>>> =
         list("written").iter().filter(|w| w["was_there"] != true).map(|w| (path(&w["path"]), None)).collect();
+    // An older RarKeeper noted a new card on its own.
     if let Some(card) = e["card_file"].as_str() {
         back.insert(PathBuf::from(card), None);
     }
@@ -384,11 +398,8 @@ pub fn undo(ctx: &Ctx, e: &Value) -> Result<Undone, String> {
         let old = std::fs::read(&from).map_err(|err| format!("the old copy {} can't be read ({err})", ctx.show(&from)))?;
         back.insert(path(&k["path"]), Some(old));
     }
-    let mut wrote: BTreeMap<PathBuf, String> =
+    let wrote: BTreeMap<PathBuf, String> =
         list("written").iter().map(|w| (path(&w["path"]), w["sha256"].as_str().unwrap_or("").to_string())).collect();
-    if let (Some(card), Some(sha)) = (e["card_file"].as_str(), e["card_sha256"].as_str()) {
-        wrote.insert(PathBuf::from(card), sha.to_string());
-    }
     let aside = util::free_path(ctx.p("undone").join(e["id"].as_str().unwrap_or("undo")));
     for (p, old) in &back {
         let Some(now) = util::read_if_there(p)? else { continue };
@@ -492,6 +503,10 @@ pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
         Ok(d) if ctx.config()["file_by"] != "pr" => d.join("cards").join(publisher).join(format!("{stem}.py.card")),
         _ => ctx.p("cards").join(publisher).join(format!("{stem}.py.card")),
     };
+    let items = [(stem.clone(), shed(&card_text))];
+    if let Err(e) = can_load(ctx, &items) {
+        return Out::err(1, format!("I found {name}, but couldn't load it: {e}. Nothing changed."));
+    }
     let keep = util::free_path(ctx.p("summoned").join(util::stamp(util::now_secs())));
     // A card that is there already is replaced only once its old copy is kept.
     let mut kept_card = vec![];
@@ -518,24 +533,23 @@ pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
         util::git(&d, &["add", &card_file.to_string_lossy()]);
         util::git(&d, &["commit", "-q", "-m", &format!("Summon {name} from {rid}")]);
     }
-    let (written, mut kept) = match load_into_brainstem(ctx, &[(stem.clone(), shed(&card_text))], &keep) {
+    let (mut written, mut kept) = match load_into_brainstem(ctx, &items, &keep) {
         Ok(x) => x,
         Err(e) => return Out::err(1, format!("Filed the card, but couldn't load it: {e}")),
     };
+    let loaded = json!(written);
+    if !kept_card.is_empty() || !card_existed {
+        written.push(json!({"path": card_file, "sha256": util::sha256(card_text.as_bytes())}));
+    }
     kept.extend(kept_card);
     let said = format!(
         "Summoned {} from {rid}: checked, filed as a card in your RAR, and loaded into your Brainstem. (undo: rar-keeper undo --last)",
         entry["display_name"].as_str().unwrap_or(&name)
     );
-    let id = orphans::record(
-        ctx,
-        "summon",
-        &said,
-        json!({"seed": seed, "name": name, "rar": rid, "card_file": if card_existed { Value::Null } else { json!(card_file) }, "card_sha256": util::sha256(card_text.as_bytes()), "written": written, "kept": kept}),
-    );
+    let id = orphans::record(ctx, "summon", &said, json!({"seed": seed, "name": name, "rar": rid, "written": written, "kept": kept}));
     Out::ok(
         said,
-        json!({"id": id, "seed": seed, "name": name, "rar": rid, "sha256": entry["_sha256"], "card": ctx.show(&card_file), "loaded": written}),
+        json!({"id": id, "seed": seed, "name": name, "rar": rid, "sha256": entry["_sha256"], "card": ctx.show(&card_file), "loaded": loaded}),
     )
 }
 

@@ -54,7 +54,7 @@ export async function acceptChannel(local: LocalPeer, input: unknown, pairedOnly
 export async function watchChannels(local: LocalPeer, cmd: string) {
   const dir = join(local.home, 'lan', 'channels');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const child = spawn(cmd, { shell: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(cmd, { shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = once(child, 'close');
   for await (const line of createInterface({ input: child.stdout })) {
     let input;

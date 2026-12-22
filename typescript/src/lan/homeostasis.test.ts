@@ -244,6 +244,16 @@ it('pins Dream to audit, never dream or prune, and never includes memory excerpt
   expect(readFileSync(join(home, 'memory.json'), 'utf8')).toBe(data);
 });
 
+it('reports a memory file it cannot read, and finishes the digest', async () => {
+  await tend({ gateway: true, rhythm: 'pulse' });
+  writeFileSync(join(home, 'memory.json'), '{"a": {"message": "priv');
+  const report = await digestHive(home, [vitals(home)!], now);
+  expect(report.symptoms).toContainEqual(expect.stringContaining('memory.json cannot be read'));
+  expect(report.audit).toEqual({});
+  expect(readFileSync(join(folder(home), 'digest.json'), 'utf8')).not.toContain('priv');
+  expect(readFileSync(join(home, 'memory.json'), 'utf8')).toBe('{"a": {"message": "priv');
+});
+
 it('only shelves restored checkpoints past the cutoff and respects a gateway lease', async () => {
   const old = checkpoint(home, undefined, []);
   restore(home, old.id);

@@ -717,7 +717,12 @@ class IMessageService:
                     "principal_id": sender,
                     "audience_id": conversation["audience_id"],
                     "utterance": " ".join(
-                        str(message.get("text") or "").casefold().split()
+                        (
+                            self._strip_mention(
+                                str(message.get("text") or ""), conversation
+                            )
+                            or ""
+                        ).casefold().split()
                     ),
                     "consumed": False,
                 }
@@ -843,7 +848,8 @@ class IMessageService:
 
     @staticmethod
     def _consent_action(text: str) -> str:
-        normalized = " ".join(text.casefold().split())
+        # iPhones type a curly apostrophe: "Don\u2019t share that" is a withdrawal too.
+        normalized = " ".join(text.casefold().replace("\u2019", "'").split())
         if re.search(
             r"\b(revoke|stop sharing|do not share|don't share|can not share|cannot share|"
             r"may not share|must not share|never share|keep that private)\b",

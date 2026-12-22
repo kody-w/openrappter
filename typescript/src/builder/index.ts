@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -205,10 +205,10 @@ export function privateIn(home: string, text: string): string | undefined {
   if (names.some(n => n && n.length > 3 && !generic.test(n) && !common.test(n) && whole(n))) return 'a name or address of this pack';
   // A short name is an ordinary word too often; next to one of these it is an address or a path.
   if (names.some(n => n && n.length > 1 && n.length <= 3 && !common.test(n) && new RegExp(`(@|[/\\\\])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])|(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@`, 'i').test(text))) return 'a name of this pack';
-  if (/((?<!\/tmp|\$\w{1,30}|[~})])\/(?:Users|home)\/(?!\.|[\w-]+\.(?:json|js|ts|txt|md|log)\b)|[A-Za-z]:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w|-Users-(?!(runner|user|you|me|name)(?!\w))\w+/i.test(text)) return 'a home folder path';
+  if (/(\/Users\/|\/home\/(?!\.|[\w-]+\.(?:json|js|ts|txt|md|log)\b)|[A-Za-z]:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w|-Users-(?!(runner|user|you|me|name)(?!\w))\w+/i.test(text)) return 'a home folder path';
   const address = privateAddress(text);
   if (address) return address;
-  if (/\b(gh[pousr]_|github_pat_|sk-(?=[\w-]*\d)[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]*:[^\s/@]+@(?!([\w-]+\.)*(example\.(com|org|net)|example|invalid|test)(?![\w.-]))|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b(glpat-|hf_|sk_live_|rk_live_|xapp-|ya29\.|GOCSPX-)[\w-]{16,}|(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![\w-])|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
+  if (/\b(gh[pousr]_|github_pat_|sk-(?=[\w-]*\d)[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]*:[^\s/@]+@(?!(([\w-]+\.)*example\.(com|org|net)|([\w-]+\.)+(example|invalid|test))(?![\w.-]))|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b(glpat-|hf_|sk_live_|rk_live_|xapp-|ya29\.|GOCSPX-)[\w-]{16,}|(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![\w-])|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
 }
 /** The same, with the first line it is in, for the assistant that has to take it out. It stays on this machine. */
 export function privateWhere(home: string, text: string): string | undefined {
@@ -340,6 +340,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   let clean = '';
   const git = (...args: string[]) => gitIn(clean)(...args);
   let claim: string | undefined;
+  let beat: NodeJS.Timeout | undefined;
   let started = false;
   stopping = false;
   process.on('SIGINT', halt).on('SIGTERM', halt).on('SIGHUP', halt);
@@ -358,6 +359,9 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       rmSync(at, { recursive: true, force: true });
     }
     clean = mkdtempSync(join(folder(home), `clean-${process.pid}-`));
+    // Its age says whether that process is still the one that made it, not another that got its number since.
+    beat = setInterval(() => { try { utimesSync(clean, new Date(), new Date()); } catch { /* Gone already. */ } }, minute);
+    beat.unref();
     let merged: string[] = [];
     if (!opts.local) {
       const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(() => '');
@@ -431,6 +435,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   } finally {
     // Free the branch for the next try, if it still holds this run's own commit.
     if (claim) await git('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `:refs/heads/${branch}`).catch(() => undefined);
+    clearInterval(beat);
     if (clean) rmSync(clean, { recursive: true, force: true });
     process.off('SIGINT', halt).off('SIGTERM', halt).off('SIGHUP', halt);
     stopping = false;

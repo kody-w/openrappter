@@ -651,11 +651,11 @@ describe('what may be published', () => {
 
   it.each([`at foo\\n${U}/alice/x`, `/System/Volumes/Data${U}/alice`, `/mnt/c${U}/alice`, `/var${H}/alice`, `-I${H}/alice`, 'D:\\Us' + 'ers\\alice',
     'postgres://bob:' + 'hunter22@test-db:5432/x', 'https://bob:' + 'hunter2!@test.acme.com/x', 'https://bob:' + 'pw!@example-corp.com', 'postgres://bob:' + 'hunter22@localhost:5432/db',
-    'redis://:' + 'hunter22@db', '192.168.' + '7.0/24', '192.168.' + '7.20/24', 'kitchen-box-2'])('not %s', text => {
+    'redis://:' + 'hunter22@db', 'postgres://admin:' + 'S3cretPass@test:5432/app', `\${root}${U}/alice/notes`, `file://\${host}${H}/alice/x`, '192.168.' + '7.0/24', '192.168.' + '7.20/24', 'kitchen-box-2'])('not %s', text => {
     expect(privateIn(home, text)).toBeTruthy();
   });
 
-  it.each([`/tmp${H}/state.json`, `$OUT${H}/.openrappter`, `~${H}/x`, "['10.0.0.0/8', '192.168.0.0/16']", 'https://user:private@example.org', '1+name@users.noreply.github.com',
+  it.each([`/tmp${H}/state.json`, `$OUT${H}/.openrappter`, "['10.0.0.0/8', '192.168.0.0/16']", 'https://user:private@example.org', '1+name@users.noreply.github.com',
     '+86400000000', 'sk-skeleton-loading-indicator', `sha512-${'kw/A'.repeat(20)}==`])('but %s, which is in ordinary code', text => {
     expect(privateIn(home, text)).toBeUndefined();
   });

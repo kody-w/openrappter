@@ -20,12 +20,8 @@ export function detach(home: string, name: string, args: string[], pass: string[
   const log = openSync(join(home, 'logs', `${name}.log`), 'a', 0o600);
   try {
     if (process.platform === 'linux' && process.env.INVOCATION_ID) {
-      // An older systemd does not take a setting by its name only. Outliving the gateway matters more than the sign-ins.
-      for (const names of pass.length ? [pass, []] : [[]]) {
-        const unit = spawnSync('systemd-run', unitArgs(home, name, args, names), { stdio: ['ignore', log, log], timeout: 15_000 });
-        if (unit.status === 0) return process.pid;
-        if (unit.error) break; // No systemd-run here: the plain child below.
-      }
+      const unit = spawnSync('systemd-run', unitArgs(home, name, args, pass), { stdio: ['ignore', log, log], timeout: 15_000 });
+      if (unit.status === 0) return process.pid;
     }
     const child = spawn(process.execPath, [entry, ...args], { detached: true, windowsHide: true, stdio: ['ignore', log, log],
       env: { ...process.env, OPENRAPPTER_HOME: home } });

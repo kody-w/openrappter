@@ -424,7 +424,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   // The checkout is the assistants' to edit. Everything the builder decides on, it reads through its own clone.
   const git = gitIn(clean, dir);
   mkdirSync(join(dir, scratch, 'home'), { recursive: true });
-  for (const at of [clean, dir]) writeFileSync(join(at, '.git', 'info', 'exclude'), `/${scratch}/\n`);
+  for (const at of [clean, dir]) writeFileSync(join(at, '.git', 'info', 'exclude'), `${scratch}/\n`);
   if (existsSync(join(dir, 'typescript', 'package-lock.json'))) {
     const { code, out } = await deps.run(['npm', 'ci', '--no-audit', '--no-fund'], join(dir, 'typescript'), 10 * minute);
     if (code !== 0) throw new Error(`npm ci failed: ${tail(out, 300)}`);

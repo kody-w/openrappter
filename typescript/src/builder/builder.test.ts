@@ -265,6 +265,17 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     });
   });
 
+  it('does not take what a step writes in its own throwaway home for part of the change', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    const checks = async (dir: string) => { // Each step runs in a folder of its own, with its home below that.
+      mkdirSync(join(dir, 'typescript/.openrappter-build/home'), { recursive: true });
+      writeFileSync(join(dir, 'typescript/.openrappter-build/home/state.json'), '{}');
+      return { ran: ['npm test'] };
+    };
+    expect(await build(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'ls-tree', '-r', '--name-only', `build/${f.id}`)).not.toContain('openrappter-build');
+  });
+
   it('does not blame the writer for ignored files the checks left', async () => {
     note(home, 'stall', 'gateway', 'It stalled');
     let n = 0;

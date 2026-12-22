@@ -1,7 +1,7 @@
 import type { Command } from 'commander';
 import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps } from '../builder/index.js';
 import { saveConfig } from '../env.js';
-import { gatherFindings, packFindings } from '../findings/pack.js';
+import { gatherFindings, workList } from '../findings/pack.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
 
 async function setMode(home: string, mode: 'off' | 'pr' | 'merge', faults?: 'here' | 'pack') {
@@ -23,7 +23,7 @@ export function registerBuilderCommand(program: Command): void {
         return console.error('The builder runs on macOS and Linux. Turn it on on a paired member there; it covers this machine\'s kind of fault too.');
       }
       await setMode(homeDir(), opts.merge ? 'merge' : 'pr', opts.pack ? 'pack' : 'here');
-      console.log(`${words[opts.merge ? 'merge' : 'pr']} ${opts.pack ? 'It works on faults of the whole pack.' : 'It works on faults seen here.'}`);
+      console.log(`${words[opts.merge ? 'merge' : 'pr']} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}`);
     });
   cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
   cmd.command('status', { isDefault: true }).action(() => {
@@ -34,7 +34,7 @@ export function registerBuilderCommand(program: Command): void {
     for (const [id, a] of Object.entries(s.attempts)) {
       console.log(`${id}  ${a.outcome.padEnd(8)}  ${a.pr ? `#${a.pr}  ` : ''}${a.subject}${a.waiting ? ` (${a.waiting})` : a.why ? ` (${a.why})` : ''}`);
     }
-    const item = next(packFindings(home).filter(f => set.faults === 'pack' || f.from.includes('here')), s);
+    const item = next(workList(home, set.faults), s);
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);

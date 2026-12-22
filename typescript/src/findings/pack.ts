@@ -25,12 +25,13 @@ export const common = /^(node|dev|developer|ubuntu|debian|fedora|docker|vagrant|
 export function without(text: string, names: [string, string][]) {
   for (const [name, put] of names) {
     const plain = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    text = text.replace(new RegExp(`(?<![\\w-])${plain}(?![\\w-])`, 'gi'), put);
+    // A folder written as one word (-Users-somebody-app) goes on after a hyphen; a name does not.
+    text = text.replace(new RegExp(`(?<![\\w-])${plain}(?!${name.startsWith('-') ? '\\w' : '[\\w-]'})`, 'gi'), put);
   }
   return text.slice(0, 600);
 }
 function known(home: string) {
-  const names: [string, string][] = [[homedir(), '~'], [hostname(), 'this machine'], [hostname().replace(/\..*$/, ''), 'this machine'],
+  const names: [string, string][] = [[homedir(), '~'], [homedir().replace(/[^A-Za-z0-9]+/g, '-'), '~'], [hostname(), 'this machine'], [hostname().replace(/\..*$/, ''), 'this machine'],
     [config(home).lan.name, 'this machine'], ...peers(home).flatMap((p): [string, string][] => [[p.name, 'another member'], [p.host, 'its address']])];
   try { names.push([userInfo().username, 'user']); } catch { /* No name to look for. */ }
   // A call sign (RAPPTER-1) says nothing about anyone, and tells the reader which member is meant.
@@ -86,3 +87,7 @@ export function packFindings(home: string, now = Date.now()): PackFinding[] {
   }
   return [...all.values()].sort((a, b) => b.last - a.last);
 }
+
+/** What a builder may choose from. `here`: this member's own list, with its own counts and times, whatever others say. */
+export const workList = (home: string, faults: 'here' | 'pack', now = Date.now()): PackFinding[] =>
+  faults === 'pack' ? packFindings(home, now) : findings(home).map(item => ({ ...item, from: ['here'] }));

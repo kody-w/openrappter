@@ -13,7 +13,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { closeFinding, type Finding } from '../findings/index.js';
-import { common, packFindings } from '../findings/pack.js';
+import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
 import { buildSettings, buildState, folder, holdsMerge, mayStart, needsPerson, next, openPulls, pull, storeState,
@@ -347,7 +347,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   const why = set.invalid ? 'the builder settings in config.json are not valid' : opts.asked ? undefined : mayStart(set, buildState(home));
   if (why) return refused(why);
   // A person who names a fault may name any; by itself it keeps to what the owner allowed.
-  const list = packFindings(home).filter(item => opts.id || set.faults === 'pack' || item.from.includes('here'));
+  const list = workList(home, opts.id ? 'pack' : set.faults);
   const f = opts.id ? list.find(item => item.id.startsWith(opts.id!)) : next(list, buildState(home));
   if (!f) return { status: 'nothing', message: opts.id ? 'No open finding with that id.' : 'No open finding to build.' };
   if (openPulls(buildState(home)).some(([id]) => id === f.id)) return { status: 'nothing', message: `#${buildState(home).attempts[f.id].pr} is already open for ${f.id}.` };
@@ -434,7 +434,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       }
       claim = mine;
     }
-    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0 });
+    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, foreign: !f.from.includes('here') });
     const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: claim ?? '', holds: sha => { claim = sha; }, started: () => {
       started = true;
       const s = buildState(home);
@@ -474,7 +474,7 @@ function remember(home: string, f: Finding, change: Partial<Attempt> & Pick<Atte
   storeState(home, s);
 }
 
-interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[] }; repo: string; f: Finding;
+interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[] }; repo: string; f: PackFinding;
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void }
 
 async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts, started, claim, holds }: Job): Promise<Result> {
@@ -593,7 +593,7 @@ ${plain(said.change)}
 1. **Answers** finding ${f.id}.
 2. **Checks** run where it was built: ${kept.ran.join(', ') || 'none, no local check covers these files'}. CI's private-text check and the Mac app build were not run there.
 3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved ? 'no objection left' : `still objects:\n${objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n')}`}
-4. **Not run on a live member.**${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
+4. **Not run on a live member.**${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}
 Built by \`openrappter builder\` (docs/builder.md).
 `;
@@ -609,7 +609,7 @@ Built by \`openrappter builder\` (docs/builder.md).
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped by hand' }; }
   // Noted before asking for the pull request: should this copy go down now, it knows its own by the commit.
-  remember(home, f, { outcome: 'building', head, approved, files, based });
+  remember(home, f, { outcome: 'building', head, approved, files, based, foreign: !f.from.includes('here') });
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.

@@ -36,6 +36,8 @@ const attempt = z.object({
   approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
+  /** Only another member saw the fault: its words started this, so a person merges it. */
+  foreign: z.boolean().optional(),
   /** When GitHub merged it, which can be long before it is noticed here. */
   mergedAt: z.number().optional(),
 });
@@ -110,6 +112,7 @@ export const pull = z.object({
 /** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
 export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {
   if (set.mode !== 'merge') return 'merging is left to a person';
+  if (a.foreign) return 'another member asked for it, so a person merges it';
   if (p.isDraft || !a.approved) return 'the second reader still has objections';
   if (p.headRefOid !== a.head) return 'it changed after the second reader read it';
   if (p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';

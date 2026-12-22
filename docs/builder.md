@@ -26,8 +26,8 @@ It runs on macOS and Linux.
 By itself it works on faults seen on its own machine. With `--pack` it also takes what paired members say is wrong with
 them ([findings](findings.md)). Know what that agrees to: a task from another member normally waits for your card, and
 this one does not. The text a member sends becomes the job of an assistant that edits code and runs tests here. The
-member is yours and paired, the assistant is told the text is data, and nothing is published but a pull request; still,
-a member that was taken over could give it work.
+member is yours and paired, and the assistant is told the text is data; still, a member that was taken over could give it
+work. So what comes of a fault only another member saw is a pull request a person merges, also with `--merge`.
 
 ## One build
 

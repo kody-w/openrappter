@@ -109,23 +109,25 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(git(bare, 'log', '-1', '--format=%B', `build/${f.id}`)).toContain(`Written by ${signedIn}, read by ${signedIn}.`);
   });
 
-  it('builds a fault another member wrote down', async () => {
+  it('builds a fault another member wrote down only when the owner allows it, and never merges that by itself', async () => {
     const id = findingId('stall', 'elsewhere');
-    mkdirSync(join(home, 'findings/pack'), { recursive: true });
-    save(join(home, 'peers.json'), JSON.stringify([]));
-    vi.spyOn(pack, 'packFindings').mockReturnValue([{ v: 1, id, kind: 'stall', subject: 'elsewhere', detail: 'It stalled', first: 1, last: 2, count: 3, from: ['Attic'] }]);
-    // Not by itself, until the owner allows the pack's faults; a person may name one.
+    const said = { v: 1 as const, id, kind: 'stall' as const, subject: 'elsewhere', detail: 'It stalled', first: 1, last: Date.now(), count: 3, from: ['Attic'] };
+    vi.spyOn(pack, 'workList').mockImplementation((h, faults) => faults === 'pack' ? [said] : findings(h).map(f => ({ ...f, from: ['here'] })));
     configure({ mode: 'pr' });
     expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
     const start = vi.fn();
     tendBuilder(home, start, Date.now(), true);
     expect(start).not.toHaveBeenCalled();
-    configure({ mode: 'pr', faults: 'pack' });
+    configure({ mode: 'merge', faults: 'pack' });
     tendBuilder(home, start, Date.now(), true);
     expect(start).toHaveBeenCalledTimes(1);
-    configure({});
-    expect(await build(home, deps(), { asked: true, id })).toMatchObject({ status: 'opened' });
+    expect(await build(home, deps())).toMatchObject({ status: 'opened' });
     expect(git(bare, 'show', `build/${id}:src.js`)).toBe('fixed');
+    const a = buildState(home).attempts[id];
+    expect(a.foreign).toBe(true);
+    expect(holdsMerge(buildSettings(home), a, {} as never)).toBe('another member asked for it, so a person merges it');
+    configure({});
+    expect(await build(home, deps(), { asked: true, id: 'ffff' })).toMatchObject({ status: 'nothing' });
   });
 
   it('opens a draft that says so when the reader still objects', async () => {

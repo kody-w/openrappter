@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as store from '../lan/peers.js';
 import { findingId, findings, note, settle } from './index.js';
-import { findingsRequest, gatherFindings, packFindings, replyFindings, without } from './pack.js';
+import { findingsRequest, gatherFindings, packFindings, replyFindings, without, workList } from './pack.js';
 
 let home: string;
 const attic = { id: 'a'.repeat(43), name: 'Attic', host: '192.0.2.1', port: 1, token_we_use: 't' } as store.Peer;
@@ -32,6 +32,7 @@ it('gives what is open, without this member\'s own names, and keeps back a subje
 it('takes names out in any case and any length, other members\' too, and never past the limit', () => {
   const names: [string, string][] = [['/Us' + 'ers/kim', '~'], ['Kitchen-Box.local', 'this machine'], ['Kitchen-Box', 'this machine'], ['kim', 'user']];
   expect(without('login failed for KIM on kitchen-box, in /Us' + 'ers/kim/x', names)).toBe('login failed for user on this machine, in ~/x');
+  expect(without('in ~/.x/projects/-Us' + 'ers-kim-app/y', [['-Us' + 'ers-kim', '~'], ...names])).toBe('in ~/.x/projects/~-app/y');
   expect(without('kimono and kitchen-boxes', names)).toBe('kimono and kitchen-boxes');
   expect(without('kim '.repeat(300), names)).toHaveLength(600);
   note(home, 'note', 'long', `${hostname()} `.repeat(200)); // One long one does not stop the others.
@@ -63,6 +64,9 @@ it('joins one fault two members saw, and forgets what an unpaired or silent memb
   await gatherFindings(home, local, fixed, ask as never);
   expect(asked).toEqual([['peer.findings', { fixed }], ['peer.findings', { fixed }]]);
   expect(packFindings(home).map(i => [i.subject, i.count, i.last, i.from])).toEqual([['check-in', 5, 9000, ['here', 'Attic']], ['fold', 100, 2000, ['Attic']]]);
+  // By itself a builder sees its own counts and times, whatever others say of the same fault.
+  expect(workList(home, 'here').map(i => [i.subject, i.count, i.last, i.from])).toEqual([['check-in', 1, 3000, ['here']]]);
+  expect(workList(home, 'pack')).toHaveLength(2);
   expect(findings(home)).toHaveLength(1); // Another member's faults are not written into this one's own list.
   ask.mockRejectedValue(new Error('gone'));
   await gatherFindings(home, local, [], ask as never);

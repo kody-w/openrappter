@@ -94,7 +94,9 @@ cannot open a database, and names the repair (`npm rebuild better-sqlite3`).
 ## Slow machines
 
 Starting and watching are timed apart. After the restart the new build has five
-minutes to answer on the pack port; a large home can take two. The watch (90
+minutes to answer on the pack port; a large home can take two. A gateway process
+left behind from before the restart is not taken for the new one: when no other
+comes up, the updater starts the gateway itself after seconds. The watch (90
 seconds unless `--soak` says otherwise) begins when it first answers. Before
 moving anything the updater asks the gateway several times and looks at its
 port, so a machine that is busy from the build is not taken for one with no

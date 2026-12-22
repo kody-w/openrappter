@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An update no longer waits five minutes for a gateway that was left behind.** An old gateway process that was alive but not listening was taken for the new one coming up, so the machine was out of reach for five minutes at each update. Only a process that was not there before the stop counts now.
 - **The control panel is there after an install or update.** Nothing built the web page, so its address answered "Not found". It is part of the normal build now and is swapped and put back together with the gateway. A machine that cannot build it still gets its gateway.
 - **Scheduled jobs from the web page and the menu bar app run.** Creating or removing one answered with success and changed a list nothing ran from. They go to the scheduler now, are saved, and show how each run went. A schedule it cannot keep is refused in words.
 - **Stop stops an answer.** The button called a function the gateway did not have. No more words arrive, no further tool is called, and the answer is remembered nowhere, also not for later. What a tool had begun runs to its end.

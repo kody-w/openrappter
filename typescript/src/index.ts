@@ -485,6 +485,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
+    if (req.history) assistant.recall(conversationKey, req.history);
     const content = await chatReply(
       assistant,
       {
@@ -492,7 +493,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
       stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined,
-    );
+    ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
       content,

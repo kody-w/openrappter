@@ -128,6 +128,18 @@ describe('Assistant (direct Copilot API)', () => {
     expect(systemMsg!.content).toContain('Execute shell commands');
   });
 
+  it('takes over an earlier conversation once, and not over one it has in mind', async () => {
+    mockChatResponses = [{ content: 'ok' }];
+    const assistant = new Assistant(makeAgents());
+    assistant.recall('a', [{ role: 'user', content: 'my cat is Tom' }, { role: 'assistant', content: 'Noted.' }]);
+    await assistant.getResponse('and my dog?', undefined, undefined, 'a');
+    expect((capturedMessages as { content: string }[]).slice(1).map(m => m.content)).toEqual(['my cat is Tom', 'Noted.', 'and my dog?']);
+    expect((capturedMessages as { role: string; content: string }[])[0].content.length).toBeGreaterThan(20);
+    assistant.recall('a', [{ role: 'user', content: 'something else' }]);
+    await assistant.getResponse('bye', undefined, undefined, 'a');
+    expect(JSON.stringify(capturedMessages)).not.toContain('something else');
+  });
+
   it('includes memory context in system prompt when provided', async () => {
     const assistant = new Assistant(makeAgents());
     await assistant.getResponse('hi', undefined, 'User prefers dark mode.');

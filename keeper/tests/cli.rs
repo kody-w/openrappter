@@ -495,6 +495,102 @@ fn carry_from_the_rar_alone_brings_back_the_same_ai() {
     assert_eq!(after["data"]["answer"], before["data"]["answer"], "the same AI answers the same way");
 }
 
+/// The files of a Brainstem that make up the AI, as they are now.
+fn ai_files(h: &Home) -> Vec<(String, String)> {
+    let k = h.kernel();
+    let mut out = vec![("soul.md".to_string(), std::fs::read_to_string(k.join("soul.md")).unwrap())];
+    for d in ["agents", ".brainstem_data/memory"] {
+        for e in std::fs::read_dir(k.join(d)).unwrap().flatten().filter(|e| e.path().is_file()) {
+            out.push((format!("{d}/{}", e.file_name().to_string_lossy()), std::fs::read_to_string(e.path()).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn undoing_a_restore_puts_soul_memory_and_agents_back_and_loses_nothing() {
+    let (a, mut fake_a) = ready("undo-a", "I am the visitor.");
+    write(&a.kernel().join(".brainstem_data/memory/facts.json"), "{\"likes\": \"coffee\"}\n");
+    write(&a.kernel().join(".brainstem_data/memory/trip.json"), "{\"to\": \"the woods\"}\n");
+    write(&a.kernel().join("agents/charizard_agent.py"), &GOOD_AGENT.replace("hello_agent", "charizard_agent"));
+    let bundle = a.dir.join("visitor.json");
+    assert_eq!(a.run(&["carry", "export", "--to", &bundle.to_string_lossy()]).0, 0);
+    let _ = fake_a.kill();
+
+    let (b, mut fake_b) = ready("undo-b", "I live here.");
+    let before = ai_files(&b);
+    let cfg = b.dir.join(".rar-keeper/config.json");
+    let cfg_before = std::fs::read_to_string(&cfg).unwrap();
+    let (code, r, _) = b.run(&["carry", "restore", &bundle.to_string_lossy()]);
+    assert_eq!(code, 0, "{r}");
+    assert_ne!(ai_files(&b), before);
+    // It lived on: one memory grew after the restore.
+    let trip = b.kernel().join(".brainstem_data/memory/trip.json");
+    write(&trip, "{\"to\": \"the woods\", \"saw\": \"a deer\"}\n");
+    // Without the old copy nothing is touched, and it says so.
+    let kept = PathBuf::from(r["data"]["kept"][0]["kept"].as_str().unwrap());
+    let hidden = kept.with_extension("hidden");
+    std::fs::rename(&kept, &hidden).unwrap();
+    let during = ai_files(&b);
+    let (code, no, _) = b.run(&["undo", "--last"]);
+    assert_eq!(code, 1, "{no}");
+    assert_eq!(ai_files(&b), during, "a failed undo changes nothing");
+    std::fs::rename(&hidden, &kept).unwrap();
+
+    let (code, u, _) = b.run(&["undo", "--last"]);
+    assert_eq!(code, 0, "{u}");
+    assert_eq!(ai_files(&b), before, "soul, memory and agents are what they were");
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), cfg_before);
+    let grown = u["data"]["changed_since"].as_array().unwrap();
+    assert_eq!(grown.len(), 1, "{u}");
+    assert!(std::fs::read_to_string(grown[0]["kept"].as_str().unwrap()).unwrap().contains("a deer"), "what grew since is kept");
+    let _ = fake_b.kill();
+}
+
+#[test]
+fn undoing_a_restore_gives_up_the_rar_that_came_with_it() {
+    let (a, mut fake_a) = ready("undo-rar-a", "I am the visitor.");
+    let bundle = a.dir.join("visitor.json");
+    assert_eq!(a.run(&["carry", "export", "--to", &bundle.to_string_lossy()]).0, 0);
+    let _ = fake_a.kill();
+    // A Brainstem with no RAR of its own yet.
+    let b = Home::new("undo-rar-b");
+    b.install_brainstem("I live here.");
+    b.configure(json!({}));
+    let mut fake_b = b.spawn_fake();
+    let (code, r, _) = b.run(&["carry", "restore", &bundle.to_string_lossy()]);
+    assert_eq!(code, 0, "{r}");
+    assert!(r["data"]["rar_files"].as_u64().unwrap() > 0 && home_rar(&b).is_dir());
+    let (code, u, _) = b.run(&["undo", "--last"]);
+    assert_eq!(code, 0, "{u}");
+    let cfg: Value = serde_json::from_str(&std::fs::read_to_string(b.dir.join(".rar-keeper/config.json")).unwrap()).unwrap();
+    assert!(cfg["home_rar"].is_null() && !home_rar(&b).exists(), "{cfg}");
+    let undone = std::fs::read_dir(b.dir.join(".rar-keeper/undone")).unwrap().flatten().next().unwrap().path();
+    assert!(undone.join("home-rar/.git").exists(), "moved aside, not deleted");
+    let _ = fake_b.kill();
+    let _ = fake_b.wait();
+}
+
+#[test]
+fn undo_never_claims_what_it_did_not_do() {
+    let (h, mut fake) = ready("undo-honest", "I am the honest test.");
+    let log = h.dir.join(".rar-keeper/logs/filed.jsonl");
+    let old = std::fs::read_to_string(&log).unwrap_or_default();
+    let line = |id: &str, action: &str| {
+        format!("{{\"id\":\"{id}\",\"at\":\"2026-01-01T00:00:00Z\",\"action\":\"{action}\",\"said\":\"\",\"undone\":false}}\n")
+    };
+    write(&log, &format!("{old}{}{}", line("u-1", "update"), line("r-1", "restart")));
+    for (args, says) in [(["undo", "r-1"], "Nothing changed"), (["undo", "--last"], "brainstem rollback")] {
+        let (code, v, _) = h.run(&args);
+        assert_eq!(code, 1, "{v}");
+        assert!(v.to_string().contains(says), "{v}");
+    }
+    let (_, l, _) = h.run(&["log"]);
+    assert!(l["data"]["entries"].as_array().unwrap().iter().take(2).all(|e| e["undone"] == false), "{l}");
+    let _ = fake.kill();
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     for e in std::fs::read_dir(from).unwrap().flatten() {
         let p = e.path();
@@ -706,9 +802,13 @@ fn cards_summon_shed_reshell_decks_and_undo() {
     assert_eq!(code, 0, "{v}");
     let storm = h.kernel().join("agents/storm_agent.py");
     assert!(storm.is_file() && !std::fs::read_to_string(&storm).unwrap().contains("__card__"));
-    let (code, _) = run(&["undo", "--last"]);
+    let edited = std::fs::read_to_string(&storm).unwrap() + "# my own edit\n";
+    write(&storm, &edited);
+    let (code, v) = run(&["undo", "--last"]);
     assert_eq!(code, 0);
     assert!(!storm.exists(), "a deck switch is undoable");
+    let copy = v["data"]["changed_since"][0]["kept"].as_str().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), edited, "an agent edited since is kept");
     assert!(h.kernel().join("agents/weather_agent.py").exists(), "what was there before stays");
 
     // Filing an agent with no card gives it one (minted by RAPP); the filed copy stays exactly as found.

@@ -15,6 +15,9 @@ All notable changes, newest first. Versions follow semver; a contract change (`c
   never a retracted tag, never a downgrade.
 - Contract: `contracts/brainstem-api.v1.md` now states the Brainstem's own userspace (from its RELEASING.md).
 ### Fixed
+- `undo` of a `carry restore` puts soul, memory, agents and cards back (it used to say so and change nothing), and moves
+  a RAR that came with the bundle aside. One undo now serves `deck use`, `summon` and `carry restore`; a file that changed
+  since is copied to `undone/` first and listed in `changed_since`. What can't be undone says so (exit 1).
 - A Brainstem answering `/health` with `status: "unauthenticated"` (running, no GitHub token yet) counts as healthy and
   not signed in (exit 3), instead of not answering.
 - `deck use`, `summon`, the wrapper and carry use the Brainstem's own `AGENTS_PATH` (kernel `.env`, that line only).

@@ -339,21 +339,43 @@ fn deck_items(cards: &[(PathBuf, String, Option<String>)]) -> (Vec<(String, Stri
     (items, skipped)
 }
 
-/// Undo a `deck-use` or `summon`: take out what was written (if unchanged since) and put back what it replaced.
-pub fn undo(ctx: &Ctx, e: &Value) {
-    for w in e["written"].as_array().into_iter().flatten() {
-        if w["was_there"] == true {
+/// The one undo for whatever was put into a home, code and memory alike (`deck-use`, `summon`, `carry-restore`): take
+/// out what was written and put back what it replaced. A file that changed since (a memory grows, an agent is edited)
+/// is copied aside first. Nothing is touched until every old copy is read and every changed file is safe.
+/// -> the copies of files that had changed.
+pub fn undo(ctx: &Ctx, e: &Value) -> Result<Vec<Value>, String> {
+    let list = |key: &str| e[key].as_array().cloned().unwrap_or_default();
+    let path = |v: &Value| PathBuf::from(v.as_str().unwrap_or(""));
+    // What each file goes back to: its old bytes, or nothing when it is new.
+    let mut back: BTreeMap<PathBuf, Option<Vec<u8>>> =
+        list("written").iter().filter(|w| w["was_there"] != true).map(|w| (path(&w["path"]), None)).collect();
+    for k in list("kept").iter().chain(list("removed").iter()) {
+        let from = path(&k["kept"]);
+        let old = std::fs::read(&from).map_err(|err| format!("the old copy {} can't be read ({err})", ctx.show(&from)))?;
+        back.insert(path(&k["path"]), Some(old));
+    }
+    let wrote: BTreeMap<PathBuf, String> =
+        list("written").iter().map(|w| (path(&w["path"]), w["sha256"].as_str().unwrap_or("").to_string())).collect();
+    let aside = ctx.p("undone").join(format!("{}-{}", e["id"].as_str().unwrap_or("undo"), util::now_secs()));
+    let mut changed = vec![];
+    for (p, old) in &back {
+        let now = match std::fs::read(p) {
+            Ok(now) => now,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(format!("{} can't be read ({err})", ctx.show(p))),
+        };
+        if wrote.get(p) == Some(&util::sha256(&now)) || old.as_ref() == Some(&now) {
             continue;
         }
-        let p = PathBuf::from(w["path"].as_str().unwrap_or(""));
-        if util::sha256_file(&p).as_deref() == w["sha256"].as_str() {
-            let _ = std::fs::remove_file(&p);
-        }
+        let copy = aside.join(under(&ctx.home, p));
+        util::write_atomic(&copy, &now)?;
+        changed.push(json!({"path": p, "kept": copy}));
     }
-    for k in e["kept"].as_array().into_iter().flatten().chain(e["removed"].as_array().into_iter().flatten()) {
-        let (to, from) = (PathBuf::from(k["path"].as_str().unwrap_or("")), PathBuf::from(k["kept"].as_str().unwrap_or("")));
-        if let Ok(b) = std::fs::read(&from) {
-            let _ = util::write_atomic(&to, &b);
+    for (p, old) in &back {
+        match old {
+            Some(old) => util::write_atomic(p, old)?,
+            None if p.exists() => std::fs::remove_file(p).map_err(|err| format!("{}: {err}", ctx.show(p)))?,
+            None => {}
         }
     }
     if let Some(card) = e["card_file"].as_str() {
@@ -366,6 +388,13 @@ pub fn undo(ctx: &Ctx, e: &Value) {
             let _ = std::fs::remove_file(ctx.p("deck.json"));
         }
     }
+    Ok(changed)
+}
+
+/// Where a kept copy of `p` goes inside a folder of copies: its path from the home folder, or its whole path without
+/// the root. Never absolute, because joining an absolute path would name `p` itself.
+pub fn under(home: &Path, p: &Path) -> PathBuf {
+    p.strip_prefix(home).unwrap_or(p).components().filter(|c| matches!(c, std::path::Component::Normal(_))).collect()
 }
 
 /// `summon <seed | seven words>`: find the card in the RARs you follow, check its sha256, file it in your RAR as a
@@ -480,6 +509,12 @@ mod tests {
         assert_eq!(shed(bare), bare, "a bare agent is unchanged");
         let middle = "a = 1\n__card__ = {'x': 1}\nb = 2\n";
         assert_eq!(shed(middle), "a = 1\n\nb = 2\n");
+    }
+    #[test]
+    fn a_kept_copy_never_lands_on_the_file_itself() {
+        let home = Path::new("/h");
+        assert_eq!(under(home, Path::new("/h/a/soul.md")), PathBuf::from("a/soul.md"));
+        assert_eq!(under(home, Path::new("/srv/agents/x_agent.py")), PathBuf::from("srv/agents/x_agent.py"));
     }
     #[test]
     fn card_file_names() {

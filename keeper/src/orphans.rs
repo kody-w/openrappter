@@ -877,13 +877,20 @@ pub fn cmd_log(ctx: &Ctx, args: &Args) -> Out {
     Out::ok(lines.join("\n"), json!({"entries": recent}))
 }
 
+/// What `undo` can put back. Anything else in the log says so instead of claiming it did.
+pub const UNDOABLE: [&str; 6] = ["file", "move-aside", "connect", "deck-use", "summon", "carry-restore"];
+
 /// Undo one logged change: remove the files it filed (and their index entries), or put back what it moved aside.
 pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
     let mut all = log_entries(ctx);
     let want = args.opt("id").map(String::from).or_else(|| args.cmd.get(1).cloned());
     let pos = match &want {
         Some(id) => all.iter().position(|e| e["id"].as_str() == Some(id.as_str())),
-        None if args.flag("last") || want.is_none() => all.iter().rposition(|e| e["undone"] != true),
+        None if args.flag("last") || want.is_none() => all.iter().rposition(|e| {
+            // Restarts and bundles changed nothing that can go back, so the last change is the one before them.
+            let a = e["action"].as_str().unwrap_or("");
+            e["undone"] != true && (a == "update" || UNDOABLE.contains(&a))
+        }),
         None => None,
     };
     let Some(i) = pos else { return Out::err(2, "There's nothing to undo with that id. rar-keeper log shows the list.") };
@@ -891,10 +898,20 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
         return Out::ok("That one is already undone.", json!({"id": all[i]["id"], "undone": true}));
     }
     let e = all[i].clone();
+    let action = e["action"].as_str().unwrap_or("");
+    if !UNDOABLE.contains(&action) {
+        let how = match action {
+            "update" => "That was a Brainstem update: rar-keeper brainstem rollback goes back to the version before. To undo something else, give its id from rar-keeper log.",
+            _ => "There's nothing to put back for that one. Nothing changed.",
+        };
+        return Out::err(1, how);
+    }
+    let mut data = json!({"id": e["id"], "undone": true});
+    let mut more = String::new();
     if ctx.dry_run {
         return Out::ok(format!("Would undo {}.", e["id"].as_str().unwrap_or("")), json!({"would_undo": e}));
     }
-    match e["action"].as_str().unwrap_or("") {
+    match action {
         "file" => {
             let tree = PathBuf::from(e["tree"].as_str().unwrap_or(""));
             let idx_path = tree.join("orphans/index.json");
@@ -955,15 +972,36 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
                 return o;
             }
         }
-        "deck-use" | "summon" => crate::cards::undo(ctx, &e),
-        _ => {}
+        _ => {
+            let (changed, rar) = match if action == "carry-restore" {
+                crate::carry::undo(ctx, &e)
+            } else {
+                crate::cards::undo(ctx, &e).map(|c| (c, None))
+            } {
+                Ok(x) => x,
+                Err(err) => return Out::err(1, format!("I couldn't undo that: {err}. It's still in the log, so you can try again.")),
+            };
+            if !changed.is_empty() {
+                more.push_str(&format!(
+                    " {} changed since, so I kept a copy in {}.",
+                    if changed.len() == 1 { "One file had".into() } else { format!("{} files had", changed.len()) },
+                    ctx.show(&ctx.p("undone"))
+                ));
+            }
+            if let Some(r) = &rar {
+                more.push_str(&format!(" The RAR that came with it is in {}.", ctx.show(r)));
+            }
+            if action == "carry-restore" && !e["written"].is_array() {
+                more.push_str(
+                    " It was brought back by an older RarKeeper, which didn't note the files it added, so those are still there.",
+                );
+            }
+            data["changed_since"] = json!(changed);
+        }
     }
     all[i]["undone"] = json!(true);
     let _ = log_rewrite(ctx, &all);
-    Out::ok(
-        format!("Undone. {} is back the way it was.", if e["action"] == "file" { "Your RAR" } else { "Everything" }),
-        json!({"id": e["id"], "undone": true}),
-    )
+    Out::ok(format!("Undone. {} is back the way it was.{more}", if action == "file" { "Your RAR" } else { "Everything it changed" }), data)
 }
 
 /// Record a change made by something other than filing (moving a broken agent aside, connecting an AI), so it has

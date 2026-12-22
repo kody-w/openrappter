@@ -641,17 +641,15 @@ registerChannel(<span class="str">'my-channel'</span>, MyChannel);</pre>
 
       <h3>ClawHub Integration</h3>
       <p>ClawHub is the skills registry. It is accessed via <code>npx clawhub@latest</code> — no global install required. The <code>ClawHubClient</code> in OpenRappter wraps these commands and exposes them as a programmatic API.</p>
+      <p>The commands are part of the Python version:</p>
       <pre><span class="cm"># Search for skills</span>
-openrappter skills search <span class="str">"github pull requests"</span>
+python3 -m openrappter.cli clawhub search <span class="str">"github pull requests"</span>
 
-<span class="cm"># Install a skill by name</span>
-openrappter skills install gh-pr-reviewer
+<span class="cm"># Install a skill</span>
+python3 -m openrappter.cli clawhub install gh-pr-reviewer
 
 <span class="cm"># List installed skills</span>
-openrappter skills list
-
-<span class="cm"># Remove a skill</span>
-openrappter skills remove gh-pr-reviewer</pre>
+python3 -m openrappter.cli clawhub list</pre>
 
       <h3>SKILL.md Format</h3>
       <p>A skill is defined by a <code>SKILL.md</code> file with a structured frontmatter block followed by documentation:</p>
@@ -694,7 +692,7 @@ grouped by file with line-level comments.</span></pre>
 });</pre>
 
       <h3>Lock File</h3>
-      <p>Installed skills are tracked in a lock file at <code>~/.openrappter/skills/.clawhub/lock.json</code>. The lock file records the installed version, install date, and a content hash. Running <code>openrappter skills verify</code> checks all installed skills against their hashes and reports any that have been modified locally.</p>
+      <p>Installed skills are tracked in a lock file at <code>~/.openrappter/skills/.clawhub/lock.json</code>. The lock file records the installed version, install date, and a content hash.</p>
 
       <h3>Writing a Skill</h3>
       <p>To publish a skill to ClawHub, create a directory with a <code>SKILL.md</code> file and optional scripts, then run:</p>
@@ -913,14 +911,10 @@ console.<span class="fn">log</span>(config.gateway.port);        <span class="cm
           <tr><td><code>openrappter status</code></td><td>Show runtime, provider, and memory status</td></tr>
           <tr><td><code>openrappter gateway start</code></td><td>Start the WebSocket gateway</td></tr>
           <tr><td><code>openrappter gateway stop</code></td><td>Stop a running gateway instance</td></tr>
-          <tr><td><code>openrappter skills search &lt;query&gt;</code></td><td>Search ClawHub for skills</td></tr>
-          <tr><td><code>openrappter skills install &lt;name&gt;</code></td><td>Install a skill from ClawHub</td></tr>
-          <tr><td><code>openrappter skills list</code></td><td>List installed skills</td></tr>
-          <tr><td><code>openrappter skills remove &lt;name&gt;</code></td><td>Uninstall a skill</td></tr>
-          <tr><td><code>openrappter skills verify</code></td><td>Verify integrity of installed skills</td></tr>
-          <tr><td><code>openrappter memory recall &lt;query&gt;</code></td><td>Search memory from the CLI</td></tr>
-          <tr><td><code>openrappter memory clear</code></td><td>Delete all memory entries</td></tr>
-          <tr><td><code>openrappter config validate</code></td><td>Validate the current config file</td></tr>
+          <tr><td><code>openrappter doctor</code></td><td>Check the installation, the gateway and the pack</td></tr>
+          <tr><td><code>openrappter update</code></td><td>Update to the newest build</td></tr>
+          <tr><td><code>openrappter --task "&lt;text&gt;"</code></td><td>Say one thing and print the answer</td></tr>
+          <tr><td><code>openrappter --help</code></td><td>List every command</td></tr>
         </tbody>
       </table>
 

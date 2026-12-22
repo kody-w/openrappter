@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findings, note, type Finding } from '../findings/index.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
+import { addedLines, assistants, build, common, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -597,6 +597,7 @@ describe('deciding', () => {
     save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'jo' } }));
     expect(privateIn(home, 'ssh jo@box')).toBeTruthy();
     expect(privateIn(home, 'jo said so; join; /job')).toBeUndefined();
+    expect(['node', 'dev', 'ubuntu', 'jsmith', 'maria'].filter(name => !common.test(name))).toEqual(['jsmith', 'maria']); // Else no change with "node:fs" could go out.
     writeFileSync(join(home, 'peers.json'), '{');
     expect(privateIn(home, 'anything')).toContain('peers.json is unreadable');
   });

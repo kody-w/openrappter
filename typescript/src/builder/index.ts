@@ -177,11 +177,13 @@ function privateAddress(text: string): string | undefined {
 }
 
 const generic = /^(rappter-\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|runner|root|user|admin|openrappter)$/i;
+/** Account names that say nothing about anyone, and are words in code. */
+export const common = /^(node|dev|developer|ubuntu|debian|fedora|docker|vagrant|ec2-user|pi|git|app|web|code|test|build|home|local|default|guest|mac|me|main|runner|root|user|admin)$/i;
 /** What must not leave this machine: its own names, its peers' names, addresses and tokens, home folders, keys. */
 export function privateIn(home: string, text: string): string | undefined {
   const names = [hostname(), hostname().replace(/\..*$/, ''), homedir(), home,
     ...Object.values(networkInterfaces()).flatMap(all => (all ?? []).filter(a => !a.internal).map(a => a.address))];
-  try { names.push(userInfo().username); } catch { /* No name to look for. */ }
+  try { const { username } = userInfo(); if (!common.test(username)) names.push(username); } catch { /* No name to look for. */ }
   try { names.push(config(home).lan.name); } catch { return 'something that could not be checked: config.json is unreadable'; }
   try { names.push(...peers(home).flatMap(p => [p.name, p.host, p.id, p.token_we_use, p.token_for_them_to_use])); }
   catch { return 'something that could not be checked: peers.json is unreadable'; }

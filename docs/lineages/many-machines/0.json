@@ -1,15 +1,16 @@
 {
  "spec": "rapp/1",
  "kind": "body.lineage",
- "stream_id": "rappid:@kody-w/openrappter-many-machines:eba05af0e8a7412f7e3bcb5eb65b06bbb9e690d62d7a17bca190f3c496b336bf",
+ "stream_id": "rappid:@kody-w/openrappter-many-machines:edf5f6dd46cfdc270cea7de72dabae56db4cffd6b85d40dcbbcec1372282cd4b",
  "seq": 0,
- "utc": "2026-12-22T19:05:56.000Z",
+ "utc": "2026-12-22T19:07:05.000Z",
  "payload": {
   "schema": "openrappter-lineage/1",
   "lineage": "many-machines",
   "ancestor": "f1b45cb6bfbfce15f47e9e1a5edfab31d9d54163",
+  "began": "20996cc16d90a6b146fc24d801067f37d876f7d4",
   "tip": "262ea354529af60091865da807dd83f4caab384f",
-  "commits": 619,
+  "commits": 131,
   "code": [
    {
     "path": "docs/install.ps1",
@@ -18,7 +19,7 @@
     "grew": false,
     "says": "Requires -Version 5.1",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Windows installs from main; LAN toggles live; firewall help (#619)"
    },
    {
     "path": "docs/install.sh",
@@ -27,7 +28,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Installer: --dry-run changes nothing; a fresh Mac without Homebrew or Node.js now installs (#612)"
    },
    {
     "path": "install.ps1",
@@ -36,7 +37,7 @@
     "grew": false,
     "says": "Requires -Version 5.1",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Windows installs from main; LAN toggles live; firewall help (#619)"
    },
    {
     "path": "install.sh",
@@ -45,7 +46,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "v2: phases 2-3 + ship scaffolding: voice, type-for-me, read-my-screen, needs cards, Claude Code hook, signed app bundle, login service, release workflow, landing page, README, Product Hunt kit"
+    "why": "Installer: --dry-run changes nothing; a fresh Mac without Homebrew or Node.js now installs (#612)"
    },
    {
     "path": "keeper/cards/rapp_cards_shim.py",
@@ -469,7 +470,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Core/DependencyContainer.swift",
@@ -491,7 +492,7 @@
      "sendChat",
      "listMethods"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Core/DinoStatusIcon.swift",
@@ -506,7 +507,7 @@
      "setRestingMood",
      "stop"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "The menu bar 🦖 shows its real state: needs you (open approval cards), hungry (no AI connected or sign-in failing), speaking, busy and thinking, picked by one pure priority function (#596)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Core/KeychainHelper.swift",
@@ -515,7 +516,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Models/ChannelModels.swift",
@@ -527,7 +528,7 @@
      "Channel",
      "ChannelMessage"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Models/GatewayStatus.swift",
@@ -545,7 +546,7 @@
      "ServerInfo",
      "PingResponse"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Services/GatewayConnection.swift",
@@ -567,7 +568,7 @@
      "sendRequest",
      "scheduleReconnect"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Services/GitHubAuthService.swift",
@@ -582,7 +583,7 @@
      "cancelLogin",
      "logout"
     ],
-    "why": "fix: keep bar startup noninteractive"
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Services/LaunchAgentManager.swift",
@@ -598,7 +599,7 @@
      "unload",
      "setEnabled"
     ],
-    "why": "feat: harden macOS iMessage channel"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Services/NetworkDiscovery.swift",
@@ -613,7 +614,7 @@
      "startDiscovery",
      "stopDiscovery"
     ],
-    "why": "fix: eliminate Swift concurrency warnings"
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Services/ProcessManager.swift",
@@ -634,7 +635,7 @@
      "simulateExternallyDetectedGateway",
      "adoptForTesting"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Services/RpcClient.swift",
@@ -656,7 +657,7 @@
      "deleteSession",
      "resetSession"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/AccountViewModel.swift",
@@ -669,7 +670,7 @@
      "configure",
      "restartGatewayAfterAuth"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/AppViewModel.swift",
@@ -691,7 +692,7 @@
      "fetchStatus",
      "answerNeed"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/ApprovalViewModel.swift",
@@ -708,7 +709,7 @@
      "deny",
      "handleApprovalEvent"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/ChannelsViewModel.swift",
@@ -725,7 +726,7 @@
      "disableChannel",
      "testChannel"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/ChatViewModel.swift",
@@ -747,7 +748,7 @@
      "newSession",
      "addSystemMessage"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/CronViewModel.swift",
@@ -766,7 +767,7 @@
      "runJobNow",
      "loadLogs"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/SessionsViewModel.swift",
@@ -783,7 +784,7 @@
      "deleteSession",
      "resetSession"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/SettingsViewModel.swift",
@@ -799,7 +800,7 @@
      "loadConfig",
      "saveConfig"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/ViewModels/SkillsViewModel.swift",
@@ -815,7 +816,7 @@
      "installSkill",
      "toggleSkill"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Views/Chat/ChatContainerView.swift",
@@ -827,7 +828,7 @@
      "ChatContainerView",
      "SidebarSessionRow"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Views/Chat/ChatWindowManager.swift",
@@ -844,7 +845,7 @@
      "hidePanel",
      "openFullWindow"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBar/Views/Settings/ChannelsSettingsView.swift",
@@ -856,7 +857,7 @@
      "ChannelsSettingsView",
      "ChannelRow"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Sources/OpenRappterBarApp/AppDelegate.swift",
@@ -870,7 +871,7 @@
      "applicationShouldTerminate",
      "application"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/AppConstantsTests.swift",
@@ -881,7 +882,7 @@
     "offers": [
      "runAppConstantsTests"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/AppViewModelTests.swift",
@@ -892,7 +893,7 @@
     "offers": [
      "runAppViewModelTests"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/DinoStatusIconTests.swift",
@@ -916,7 +917,7 @@
      "append",
      "runGatewayConnectionTests"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/Mocks/MockWebSocket.swift",
@@ -938,7 +939,7 @@
      "make",
      "MockRpcClient"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/ProcessManagerTests.swift",
@@ -950,7 +951,7 @@
      "spawnTrapFixture",
      "runProcessManagerTests"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/RpcClientContractTests.swift",
@@ -961,7 +962,7 @@
     "offers": [
      "runRpcClientContractTests"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/TestHarness.swift",
@@ -983,7 +984,7 @@
      "test",
      "AssertionError"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/TestHarnessTests.swift",
@@ -994,7 +995,7 @@
     "offers": [
      "runTestHarnessTests"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/Tests/OpenRappterBarTests/main.swift",
@@ -1003,7 +1004,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/scripts/build-mac-app.sh",
@@ -1012,7 +1013,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "macos/scripts/codesign-mac-app.sh",
@@ -1021,7 +1022,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "build: sign and notarize OpenRappter Bar releases"
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
    },
    {
     "path": "macos/scripts/create-dmg.sh",
@@ -1030,7 +1031,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
    },
    {
     "path": "organs/hatch/hatch_agent.py",
@@ -1088,7 +1089,7 @@
     "offers": [
      "home_dir"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Release 3.9.1: restored local baseline"
    },
    {
     "path": "python/openrappter/agents/absorb_agent.py",
@@ -1112,7 +1113,7 @@
      "ComputerUseAgent",
      "perform"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
    },
    {
     "path": "python/openrappter/agents/learn_new_agent.py",
@@ -1124,7 +1125,7 @@
      "LearnNewAgent",
      "perform"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
    },
    {
     "path": "python/openrappter/agents/manage_memory_agent.py",
@@ -1139,7 +1140,7 @@
      "retrieve_recent",
      "delete_memory"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Together: consent, memories kept safe, Windows consoles, builder checks, two pack tests (#739)"
    },
    {
     "path": "python/openrappter/agents/shell_agent.py",
@@ -1154,7 +1155,7 @@
      "get_exec_safety",
      "perform"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
    },
    {
     "path": "python/openrappter/agents/tidy_agent.py",
@@ -1188,7 +1189,7 @@
      "read_borrowed_brainstem_token",
      "refresh_github_token"
     ],
-    "why": "fix: support modern Copilot CLI OAuth tokens"
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "python/openrappter/cli.py",
@@ -1210,7 +1211,7 @@
      "Assistant",
      "get_system_prompt"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Add approval cards: one question, answered from any channel (#592)"
    },
    {
     "path": "python/openrappter/imessage/cli.py",
@@ -1221,7 +1222,7 @@
     "offers": [
      "main"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Carriers: a wide road between paired members when no direct call works (#659)"
    },
    {
     "path": "python/openrappter/imessage/service.py",
@@ -1240,7 +1241,7 @@
      "status",
      "process_message"
     ],
-    "why": "fix: fence stale iMessage backlog on startup"
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "python/openrappter/imessage/state.py",
@@ -1262,7 +1263,7 @@
      "transport_event_id",
      "named_group_audiences"
     ],
-    "why": "fix: fence stale iMessage backlog on startup"
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "python/openrappter/needs.py",
@@ -1320,7 +1321,7 @@
      "is_safe_bin",
      "issue_approval_token"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
    },
    {
     "path": "python/openrappter/security/git_places.py",
@@ -1388,7 +1389,7 @@
      "check_diff",
      "main"
     ],
-    "why": "Pack engine plug point: open default + local process engine (pack-engine/1), generic boundary check in CI"
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "scripts/ci_tidy.py",
@@ -1413,7 +1414,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Workbenches and leases: workers side by side (#656)"
    },
    {
     "path": "typescript/scripts/auth-egg.mjs",
@@ -1422,7 +1423,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
    },
    {
     "path": "typescript/scripts/build-page.mjs",
@@ -1443,7 +1444,7 @@
      "loadUserAgent",
      "AgentRegistry"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
    },
    {
     "path": "typescript/src/agents/Assistant.ts",
@@ -1456,7 +1457,7 @@
      "AssistantResponse",
      "Assistant"
     ],
-    "why": "feat: harden macOS iMessage channel"
+    "why": "Unknown programs must be approved before using the gateway, and with no AI connected OpenRappter says so plainly and answers later (#597)"
    },
    {
     "path": "typescript/src/agents/ComputerUseAgent.ts",
@@ -1467,7 +1468,7 @@
     "offers": [
      "ComputerUseAgent"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
    },
    {
     "path": "typescript/src/agents/DailyTipAgent.ts",
@@ -1478,7 +1479,7 @@
     "offers": [
      "DailyTipAgent"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
    },
    {
     "path": "typescript/src/agents/DreamAgent.ts",
@@ -1489,7 +1490,7 @@
     "offers": [
      "DreamAgent"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/agents/GitAgent.ts",
@@ -1501,7 +1502,7 @@
      "ExecFn",
      "GitAgent"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Together: consent, memories kept safe, Windows consoles, builder checks, two pack tests (#739)"
    },
    {
     "path": "typescript/src/agents/LearnNewAgent.ts",
@@ -1513,7 +1514,7 @@
      "LearnNewAgent",
      "createAgent"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
    },
    {
     "path": "typescript/src/agents/MemoryAgent.ts",
@@ -1524,7 +1525,7 @@
     "offers": [
      "MemoryAgent"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/agents/MessageAgent.ts",
@@ -1535,7 +1536,7 @@
     "offers": [
      "MessageAgent"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
    },
    {
     "path": "typescript/src/agents/ShellAgent.ts",
@@ -1546,7 +1547,7 @@
     "offers": [
      "ShellAgent"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
    },
    {
     "path": "typescript/src/agents/UpdateAgent.ts",
@@ -1557,7 +1558,7 @@
     "offers": [
      "UpdateAgent"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Absorb divergent repos: every checkout is a holding, folded beside under refs/absorbed (#647)"
    },
    {
     "path": "typescript/src/agents/workspace.ts",
@@ -1579,7 +1580,7 @@
      "writeOnboardingState",
      "isOnboardingCompleted"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/auth/profiles.ts",
@@ -1591,7 +1592,7 @@
      "AuthProfile",
      "AuthProfileStore"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Remote-first: sign in from the phone, pairing code to the phone, Windows gateway autostart without admin (#623)"
    },
    {
     "path": "typescript/src/builder/index.ts",
@@ -1659,7 +1660,7 @@
     "offers": [
      "IMessageProxyChannel"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/channels/imessage.ts",
@@ -1672,7 +1673,7 @@
      "IMessageChannel",
      "createIMessageChannel"
     ],
-    "why": "feat: harden macOS iMessage channel"
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/chat.ts",
@@ -1687,7 +1688,7 @@
      "matchAndExecuteAgent",
      "displayResult"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
    },
    {
     "path": "typescript/src/cli/absorb.ts",
@@ -1714,7 +1715,7 @@
      "BarOptions",
      "launchBar"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
    },
    {
     "path": "typescript/src/cli/bench.ts",
@@ -1747,7 +1748,7 @@
     "offers": [
      "registerChannelsCommand"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/cli/config.ts",
@@ -1761,7 +1762,7 @@
      "redactSecrets",
      "registerConfigCommand"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/cli/cron.ts",
@@ -1772,7 +1773,7 @@
     "offers": [
      "registerCronCommand"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/cli/doctor.ts",
@@ -1787,7 +1788,7 @@
      "runDoctorChecks",
      "registerDoctorCommand"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/cli/findings.ts",
@@ -1820,7 +1821,7 @@
      "startGateway",
      "registerGatewayCommand"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Unknown programs must be approved before using the gateway, and with no AI connected OpenRappter says so plainly and answers later (#597)"
    },
    {
     "path": "typescript/src/cli/hatch.ts",
@@ -1844,7 +1845,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
    },
    {
     "path": "typescript/src/cli/keeper.ts",
@@ -1902,7 +1903,7 @@
      "remoteLogin",
      "registerLoginCommand"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Remote-first: sign in from the phone, pairing code to the phone, Windows gateway autostart without admin (#623)"
    },
    {
     "path": "typescript/src/cli/needs.ts",
@@ -1935,7 +1936,7 @@
     "offers": [
      "RpcClient"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/cli/send.ts",
@@ -1946,7 +1947,7 @@
     "offers": [
      "registerSendCommand"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/cli/sessions.ts",
@@ -1957,7 +1958,7 @@
     "offers": [
      "registerSessionsCommand"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/cli/table.ts",
@@ -1982,7 +1983,7 @@
     "offers": [
      "registerUpdateCommand"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "openrappter update: build beside, swap, check the pack both ways, undo by itself; the pack converges one member at a time (#677)"
    },
    {
     "path": "typescript/src/cli/visit.ts",
@@ -2011,7 +2012,7 @@
      "saveConfig",
      "mergeConfigs"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/config/schema.ts",
@@ -2032,7 +2033,7 @@
      "validateConfig",
      "getConfigJsonSchema"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
    },
    {
     "path": "typescript/src/config/sections/experimental.ts",
@@ -2045,7 +2046,7 @@
      "ExperimentalConfig",
      "experimentalFeatureDescriptions"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
    },
    {
     "path": "typescript/src/config/types.ts",
@@ -2067,7 +2068,7 @@
      "OpenRappterConfig",
      "ConfigWatcherOptions"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
    },
    {
     "path": "typescript/src/config/watcher.ts",
@@ -2078,7 +2079,7 @@
     "offers": [
      "ConfigWatcher"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Windows installs from main; LAN toggles live; firewall help (#619)"
    },
    {
     "path": "typescript/src/copilot-check.ts",
@@ -2097,7 +2098,7 @@
      "autoAuthIfNeeded",
      "validateTelegramToken"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Borrow the global brainstem's Copilot sign-in instead of failing (#594)"
    },
    {
     "path": "typescript/src/cron/service.ts",
@@ -2110,7 +2111,7 @@
      "validateCronExpression",
      "CronService"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Cron: a saved job with no or a broken schedule is skipped, never crashes the gateway (#615)"
    },
    {
     "path": "typescript/src/env.ts",
@@ -2129,7 +2130,7 @@
      "loadConfig",
      "saveConfig"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Remote-first: sign in from the phone, pairing code to the phone, Windows gateway autostart without admin (#623)"
    },
    {
     "path": "typescript/src/findings/index.ts",
@@ -2224,7 +2225,7 @@
      "ChatMethodsDeps",
      "registerChatMethods"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Fix three things dogfooding found in the gateway (#600)"
    },
    {
     "path": "typescript/src/gateway/methods/experimental-methods.ts",
@@ -2235,7 +2236,7 @@
     "offers": [
      "registerExperimentalMethods"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/gateway/methods/index.ts",
@@ -2246,7 +2247,7 @@
     "offers": [
      "registerAllMethods"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Add approval cards: one question, answered from any channel (#592)"
    },
    {
     "path": "typescript/src/gateway/methods/needs-methods.ts",
@@ -2282,7 +2283,7 @@
      "GatewayServer",
      "createGatewayServer"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
    },
    {
     "path": "typescript/src/gateway/settings-view.ts",
@@ -2306,7 +2307,7 @@
      "isValidSoulId",
      "SoulStore"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/gateway/types.ts",
@@ -2328,7 +2329,7 @@
      "StreamingResponse",
      "ToolOutput"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
    },
    {
     "path": "typescript/src/hooks/loader.ts",
@@ -2339,7 +2340,7 @@
     "offers": [
      "HookLoader"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/index.ts",
@@ -2348,7 +2349,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
    },
    {
     "path": "typescript/src/infra/backup.ts",
@@ -2364,7 +2365,7 @@
      "listBackups",
      "deleteBackup"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/infra/brainstem-keepalive.ts",
@@ -2395,7 +2396,7 @@
      "promoteToStable",
      "enablePromote"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/infra/diagnostic.ts",
@@ -2407,7 +2408,7 @@
      "DiagnosticCheck",
      "runDiagnostics"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/infra/gateway-lock.ts",
@@ -2420,7 +2421,7 @@
      "releaseLock",
      "isGatewayRunning"
     ],
-    "why": "feat: harden macOS iMessage channel"
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/infra/hatch-service.ts",
@@ -3230,7 +3231,7 @@
      "pollForAccessToken",
      "deviceCodeLogin"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Remote-first: sign in from the phone, pairing code to the phone, Windows gateway autostart without admin (#623)"
    },
    {
     "path": "typescript/src/providers/copilot-token.ts",
@@ -3247,7 +3248,7 @@
      "deriveCopilotApiBaseUrl",
      "resolveCopilotApiToken"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
    },
    {
     "path": "typescript/src/providers/copilot.ts",
@@ -3261,7 +3262,7 @@
      "CopilotProvider",
      "createCopilotProvider"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Borrow the global brainstem's Copilot sign-in instead of failing (#594)"
    },
    {
     "path": "typescript/src/providers/messages.ts",
@@ -3283,7 +3284,7 @@
      "nextSmallerRequestBudget",
      "isRequestTooLargeError"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Request-size guard: compact history and tool results to a byte budget, retry smaller when Copilot says too large (#609)"
    },
    {
     "path": "typescript/src/providers/types.ts",
@@ -3302,7 +3303,7 @@
      "LLMProvider",
      "ProviderConfig"
     ],
-    "why": "feat: harden macOS iMessage channel"
+    "why": "Request-size guard: compact history and tool results to a byte budget, retry smaller when Copilot says too large (#609)"
    },
    {
     "path": "typescript/src/security/ask-first.ts",
@@ -3329,7 +3330,7 @@
      "AuditFinding",
      "SecurityAuditor"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/security/dm-pairing.ts",
@@ -3343,7 +3344,7 @@
      "expired",
      "DMPairingManager"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
    },
    {
     "path": "typescript/src/security/exec-safety.ts",
@@ -3362,7 +3363,7 @@
      "ExecSafety",
      "createExecSafety"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
    },
    {
     "path": "typescript/src/security/git-places.ts",
@@ -3430,7 +3431,7 @@
      "SkillsRegistry",
      "createSkillsRegistry"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
    },
    {
     "path": "typescript/src/storage/native.ts",
@@ -3455,7 +3456,7 @@
      "TuiBarOptions",
      "startTuiBar"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
    },
    {
     "path": "typescript/src/tui/index.ts",
@@ -3467,7 +3468,7 @@
      "TuiOptions",
      "startTUI"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Second body: install beside a living install without touching it (#649)"
    },
    {
     "path": "typescript/src/update/detach.ts",
@@ -3551,7 +3552,7 @@
      "buildOf",
      "BUILD"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Doctor checks the pack, and members say which build they run (#667)"
    },
    {
     "path": "typescript/src/visits/index.ts",
@@ -3607,7 +3608,7 @@
     "offers": [
      "OpenRappterAgents"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
    },
    {
     "path": "typescript/ui/src/components/app.ts",
@@ -3618,7 +3619,7 @@
     "offers": [
      "OpenRappterApp"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
    },
    {
     "path": "typescript/ui/src/components/chat.ts",
@@ -3629,7 +3630,7 @@
     "offers": [
      "OpenRappterChat"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Make streamed replies visible, and never repeat or replace half a reply (#608)"
    },
    {
     "path": "typescript/ui/src/components/config.ts",
@@ -3640,7 +3641,7 @@
     "offers": [
      "OpenRappterConfig"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
    },
    {
     "path": "typescript/ui/src/components/cron.ts",
@@ -3651,7 +3652,7 @@
     "offers": [
      "OpenRappterCron"
     ],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "The control panel works: it is there, jobs run, Stop stops (#753)"
    },
    {
     "path": "typescript/ui/src/components/debug.ts",
@@ -3662,7 +3663,7 @@
     "offers": [
      "OpenRappterDebug"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
    },
    {
     "path": "typescript/ui/src/components/pack.ts",
@@ -3685,7 +3686,7 @@
      "View",
      "OpenRappterSidebar"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
    },
    {
     "path": "typescript/ui/src/components/skills.ts",
@@ -3696,7 +3697,7 @@
     "offers": [
      "OpenRappterSkills"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
    },
    {
     "path": "typescript/ui/src/main.ts",
@@ -3705,7 +3706,7 @@
     "grew": false,
     "says": "OpenRappter UI Entry Point",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
    },
    {
     "path": "typescript/ui/src/services/config.ts",
@@ -3717,7 +3718,7 @@
      "ConfigView",
      "loadConfig"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
    },
    {
     "path": "typescript/ui/src/types.ts",
@@ -3739,7 +3740,7 @@
      "ToolOutput",
      "ToolCallResult"
     ],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
    },
    {
     "path": "typescript/ui/vite.config.ts",
@@ -3748,7 +3749,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "feat: evolve OpenRappter 1.10.0"
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
    },
    {
     "path": "typescript/vitest.config.ts",
@@ -3757,7 +3758,7 @@
     "grew": false,
     "says": "",
     "offers": [],
-    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+    "why": "Borrow the global brainstem's Copilot sign-in instead of failing (#594)"
    },
    {
     "path": "typescript/vitest.setup.ts",
@@ -4140,9 +4141,9 @@
    "typescript/ui/src/__tests__/parity.test.ts"
   ]
  },
- "payload_hash": "8751e4c066b38779d1c448269d44909e0b6efe409453b6420266ff2e864c5d0c",
+ "payload_hash": "52e0db1770a893a5a79a1471db4ec4538f3b0b6d768c3d5e38c68dd5fdade79f",
  "prev": null,
  "prev_wave": null,
  "sig": null,
- "frame_hash": "05c27da5126447352749364d3623484cf633a4fdfdf52ace75771886abdb02fd"
+ "frame_hash": "a0cb54eefe78f2aa8329976c69543a970775494b2b7b5dad7721912ef446716f"
 }

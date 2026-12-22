@@ -1,14 +1,14 @@
 {
  "spec": "rapp/1",
  "kind": "body.catch",
- "stream_id": "rappid:@kody-w/openrappter-genus:7d71bdab980d3d800667f1ffabe0d0b8fe9d7647d9d536cf758311f9233a329c",
+ "stream_id": "rappid:@kody-w/openrappter-genus:dbb6bc6e6f14ecf77b5131730b1026d37026911d184fdfd14deca72255c563db",
  "seq": 0,
- "utc": "2026-12-22T19:05:56.000Z",
+ "utc": "2026-12-22T19:07:05.000Z",
  "payload": {
   "schema": "openrappter-catch/1",
   "from": {
-   "many-machines": "05c27da5126447352749364d3623484cf633a4fdfdf52ace75771886abdb02fd",
-   "many-minds": "cf6ce0a263b9779155b8d92e33438f593e3de9be5c395f1958d357ada11d9a46"
+   "many-machines": "a0cb54eefe78f2aa8329976c69543a970775494b2b7b5dad7721912ef446716f",
+   "many-minds": "f083a574e2f38e5cc6cd765da0db31ea99034dffa14989d7e4868b4feabee19b"
   },
   "ruling": "Two instances of the same genus lived out their lives in parallel, by design. This is not drift. What both grew, and the best of each, goes back into the genus. Both go on living.",
   "shared": [
@@ -230,9 +230,9 @@
    "a floor with no model"
   ]
  },
- "payload_hash": "3adfd0ccf694e47473db9453136e1d49aabe73cc8716c30848a47d8af76eca74",
+ "payload_hash": "00b074425bc6603cfebf2a786948687d43f0c4c5bb4c146d824465b7f66b93c9",
  "prev": null,
  "prev_wave": null,
  "sig": null,
- "frame_hash": "f0fc211f0a684d13814a544eb5c26a57b7337e8d66c4bdc2c33ab4c8998732d8"
+ "frame_hash": "5acc36016ce17cabdd0b3d469d8074c895f95ee49140e6ec1ab5644d63a26bc2"
 }

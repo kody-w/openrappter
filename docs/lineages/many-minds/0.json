@@ -1,13 +1,14 @@
 {
  "spec": "rapp/1",
  "kind": "body.lineage",
- "stream_id": "rappid:@kody-w/openrappter-many-minds:216e1d5827852051207af6456e55735bd06ba78c4b17c7002f153d97e362c8d6",
+ "stream_id": "rappid:@kody-w/openrappter-many-minds:be6c77a3c4841882f79c24bf85bb47ea299e955dce9951409fa7d860c5d72b89",
  "seq": 0,
- "utc": "2026-12-22T19:05:55.000Z",
+ "utc": "2026-12-22T19:07:04.000Z",
  "payload": {
   "schema": "openrappter-lineage/1",
   "lineage": "many-minds",
   "ancestor": "f1b45cb6bfbfce15f47e9e1a5edfab31d9d54163",
+  "began": "f1b45cb6bfbfce15f47e9e1a5edfab31d9d54163",
   "tip": "6dde5bacdeaed78cad15d1cb52fd639fa69d85f1",
   "commits": 487,
   "code": [
@@ -3730,9 +3731,9 @@
    "tests/worker_room_tag_test.py"
   ]
  },
- "payload_hash": "1e8e5f8ff81aeb16cace80ddcbc0bd2d4beda6834210a15a531d9e9207bdbf28",
+ "payload_hash": "69519a4cc373f0740afa341afde3cebd42e5b79e751782f34f40e601aa0689f7",
  "prev": null,
  "prev_wave": null,
  "sig": null,
- "frame_hash": "cf6ce0a263b9779155b8d92e33438f593e3de9be5c395f1958d357ada11d9a46"
+ "frame_hash": "f083a574e2f38e5cc6cd765da0db31ea99034dffa14989d7e4868b4feabee19b"
 }

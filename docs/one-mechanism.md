@@ -28,7 +28,7 @@ OpenRappter has grown twice from the same bones, the commit `f1b45cb6` of July 1
 - **The many-minds lineage** grew inward: many minds on one computer, a creature on the screen, Synapse. 487 commits, kept
   on `archive/public-main-pre-reset-20261214`.
 - **The many-machines lineage** is main since December 14: many computers, each with its own instance, that find, help and
-  heal each other. 130 commits so far.
+  heal each other. 131 commits when its first frame was written.
 
 Neither is a mistake of the other. Read together, they say what the genus needs:
 
@@ -62,8 +62,24 @@ should go back into the genus first.
 **How far to trust this.** The same owner directed both, and main grew its versions one to two weeks after the other lineage
 did. So growing twice proves the need. It does not prove that either form is best, and each row needs its own check.
 
-**Keep both alive.** Joining the genus must not end a lineage. Neither is merged over the other, and each goes on growing
-where it lives.
+### Caught back
+
+Each lineage is one static [RAPP/1](https://github.com/kody-w/rapp-1) frame on a stream of its own, small enough to read both
+at once. What goes back is a frame too, on the genus's stream, bound by hash to the two it was made from:
+
+- [`lineages/many-minds`](lineages/many-minds/0.json) and [`lineages/many-machines`](lineages/many-machines/0.json): what each
+  one grew, what each part says it is for, and why it was added
+- [`lineages/genus`](lineages/genus/0.json): what both grew, what is caught from one, what stays, and where both answers are kept
+
+**The best of both.** Many-machines can change itself: it notices a fault, fixes it, merges it and updates every member. But it
+can only tell that nothing broke. Many-minds can tell whether a change made it **better**: it asks a changed copy the
+person's own past questions beside an unchanged copy, and keeps the change only where it wins. But it cannot make the change.
+Together they are an organism that builds itself and knows whether it improved. That is caught first.
+
+**Nothing goes away.** A lineage can try anything, because any frame of it can be resumed: `git fetch origin <tip>`, with the
+`tip` the frame names. Tried on December 22, 2026 in an empty folder: all 281 files of many-minds matched, its judge's tests
+passed and Synapse built. Two limits. A frame that names bytes is only as lasting as the place that keeps them, so those must
+stay reachable. And resuming brings back code and kept memory, not what was done in the world or never framed.
 
 ## Code is memory
 
@@ -78,7 +94,7 @@ Two differences are real and stay:
 
 ## Keeper and Synapse
 
-[Keeper](../keeper/README.md) files agents in a RAR, loads decks and looks after the Brainstem. Synapse is the many-minds lineage's host: it
+[Keeper](../keeper/README.md) files agents in a RAR, loads decks and looks after the Brainstem. Synapse is the host of many-minds: it
 answers for many Brainstem homes at one address (`src/synapse*.rs` and `synapse/worker.py` on that lineage's branch).
 
 | | Keeper | Synapse | Same job? |
@@ -132,7 +148,7 @@ there. Main takes it in when two callers on one machine need keeping apart, by c
 | Moving to another machine | Keeper `carry`; brainfreeze; eggs | an egg as the format, `carry` as the hand | brainfreeze carries conversations and `carry` does not. Neither keeps the rappid |
 | Uniting two histories | this repository's ledger; the hive profile in RAPP | both, for now | the ledger lists what is where and needs nobody's signature. The hive profile decides what is accepted and does. They already share the rule that nothing wins by arriving last |
 
-## Order
+## Order for these jobs
 
 1. **One keeper of the Brainstem.** Small, and it removes a real race.
 2. **The home as one written format**, with one history for code and memory. Everything else rests on it.

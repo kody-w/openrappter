@@ -265,17 +265,16 @@ This is evidence of loadability, **not** proof that code is safe to run.
 
 ### Your life is the test
 
-The default judge used to tell only that nothing broke. For an agent grown here (a file in `agents/`, not a built-in one)
-OpenRappter now remembers the last ten different calls that worked, and tries every version on them, each in the same sandbox.
-That adds up to 2 points, by the share it handled: more than tests and documentation together. An agent without a past scores
-as before.
+For an agent grown here (a file in `agents/`, not a built-in one) OpenRappter remembers the last ten different calls that
+worked, and tries every version on them, each in the same sandbox. A version that breaks on one loses 2 points: more than tests
+and documentation can earn. Without a past, or when nothing breaks, the score is as before. A `--judge` of your own decides alone.
 
 - Kept in `life/<agent file>.jsonl` in the OpenRappter home, readable by you only. It is not a holding, so no other machine can
   list or fetch it. Only what was asked is kept, never the answer; nothing over 4 KB, and nothing that looks like a key.
   Delete the file and it is forgotten.
-- "Handled" means it answered in five seconds, without an error. It does not mean the answer was right.
-- The sandbox has no network and none of your files. An agent that needs either fails there in every version alike, so its past
-  decides nothing.
+- "Breaks" means a fault of its own, such as calling something that is not there. A version that says it could not do it loses
+  nothing: the sandbox has no network and none of your files, and pretending must not beat saying so. Too slow is not counted.
+- So it finds a version that crashes. It cannot tell whether an answer was right, or whether it was made up.
 
 ## Bring your own collapser
 

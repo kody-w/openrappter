@@ -7,6 +7,7 @@ import { readRegular, secret } from './holding-files.js';
 // it is not a holding, so no other member can list or fetch it.
 const keep = 10;
 const most = 4096;
+const keyLike = /(?:passw|passphrase|secret|token|api[_-]?key|credential|authorization|cookie)\w*["'\s]*[:=]/i;
 const place = (home: string, name: string) => join(home, 'life', `${name}.jsonl`);
 
 export function pastCalls(home: string, name: string): string[] {
@@ -23,7 +24,8 @@ export function lived(home: string, agent: BasicAgent, args: Record<string, unkn
   const name = basename(file);
   try {
     const line = JSON.stringify(args);
-    if (Buffer.byteLength(line) > most || secret.test(line)) return;
+    const plain = line.replace(/\\+/g, ''); // JSON inside a text has its quotes escaped.
+    if (Buffer.byteLength(line) > most || [line, plain].some(l => secret.test(l) || keyLike.test(l))) return;
     const kept = place(home, name);
     const lines = [...pastCalls(home, name).filter(l => l !== line), line].slice(-keep);
     mkdirSync(dirname(kept), { recursive: true, mode: 0o700 });

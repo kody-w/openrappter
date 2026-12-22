@@ -299,6 +299,9 @@ it('keeps what a grown agent was really asked, and nothing that must not be kept
   for (let n = 0; n < 14; n++) lived(home, grown, { query: `Q${n}` });
   lived(home, grown, { query: 'Q9' });
   lived(home, grown, { query: 'password=hunter2' });
+  lived(home, grown, { body: '{"password":"hunter2"}' });
+  lived(home, grown, { body: JSON.stringify({ inner: '{"db_passwd": "hunter2"}' }) });
+  lived(home, grown, { headers: { Authorization: 'Basic hunter2' } });
   lived(home, grown, { query: 'x'.repeat(5000) });
   const calls = pastCalls(home, name);
   expect(calls).toHaveLength(10);
@@ -308,8 +311,15 @@ it('keeps what a grown agent was really asked, and nothing that must not be kept
   expect(listDigest(holdings(home).items)).toBe(listDigest(holdings(mkdtempSync(join(home, 'empty-'))).items));
 });
 
-it('prefers the version that still handles real past uses over the better documented one', async () => {
-  const breaks = source('A place, by its name').replace("return '{}'", "if (arguments[0].query === 'Oslo') throw Error('no'); if (arguments[0].query === 'Rome') return '{\"status\":\"error\"}'; if (arguments[0].query === 'Bonn') while (true); return '{}'");
+const evaluate = async (file: string, text: string | Buffer, life: string[]) => {
+  const tool = await judge(file, undefined, life);
+  return { digest: tool.digest, ...await tool.evaluate({ name: file, bytes: Buffer.from(text), copies: 1, tests: new Map() }) };
+};
+const past = ['Oslo', 'Bonn'].map(query => JSON.stringify({ query }));
+const doing = (body: string) => source('').toString().replace("perform() { return '{}'", `async perform() { ${body}`);
+
+it('prefers a version that does not break on real past uses over a better documented one', async () => {
+  const breaks = source('A place, by its name').toString().replace("return '{}'", "if (arguments[0].query === 'Oslo') missing(); return '{}'");
   const works = source('');
   put(breaks, true);
   put(works);
@@ -318,24 +328,43 @@ it('prefers the version that still handles real past uses over the better docume
   expect(active()).toBe(name);
   const agent = {} as BasicAgent;
   grew(agent, name);
-  for (const query of ['Oslo', 'Rome', 'Bonn', 'Paris']) lived(home, agent, { query });
+  for (const query of ['Oslo', 'Paris']) lived(home, agent, { query });
   await collapse(home, name);
   expect(active()).toBe(join(side(works), name));
-  expect(versions(home, name).join('\n')).toMatch(/handled 1 of 4 past uses[\s\S]*handled 4 of 4|handled 4 of 4 past uses[\s\S]*handled 1 of 4/);
+  expect(versions(home, name).join('\n')).toContain('Broke on a past use');
+}, 30_000);
+
+it('never lets a version that pretends beat one that says it could not', async () => {
+  const pretends = await evaluate(name, doing("return 'Sunny'"), past);
+  for (const honest of [
+    `return '{"status":"error"}'`,
+    "throw new Error('No network')",
+    "await fetch('http://127.0.0.1:9'); return 'ok'",
+    "await fetch('https://weather.invalid/'); return 'ok'",
+    "(await import('node:fs')).readFileSync('/nowhere/at/all'); return 'ok'",
+  ]) expect((await evaluate(name, doing(honest), past)).score, honest).toBe(pretends.score);
+  expect((await evaluate(name, doing('return arguments[0].place.trim()'), past)).score).toBe(pretends.score! - 2);
+}, 30_000);
+
+it('gives the same verdict when one more use is remembered, so an answer to its card stands', async () => {
+  for (const text of [doing("return 'Sunny'"), doing('missing()')]) {
+    expect(await evaluate(name, text, past)).toEqual(await evaluate(name, text, past.slice(1)));
+  }
+  expect(await evaluate(name, doing("return 'Sunny'"), past)).toEqual(await evaluate(name, doing("return 'Sunny'"), []));
 }, 30_000);
 
 it.skipIf(process.platform === 'win32')('tries Python agents on their past uses too', async () => {
   // This fixture is ours, and the stand-in sandbox for tests runs Node only.
   if (unavailable) vi.spyOn(sandbox, 'launch').mockImplementation((_dir, argv) => argv);
-  const py = (body: string) => Buffer.from(`from basic_agent import BasicAgent
+  const score = async (body: string) => (await evaluate('rain_agent.py', `from basic_agent import BasicAgent
 class Rain(BasicAgent):
     def __init__(self):
         super().__init__('Rain', {'name': 'Rain', 'description': 'Forecast', 'parameters': {'type': 'object', 'properties': {}}})
     def perform(self, **kwargs):
         ${body}
-`);
-  const { evaluate } = await judge('rain_agent.py', undefined, ['{"query":"Oslo"}']);
-  const run = (body: string) => evaluate({ name: 'rain_agent.py', bytes: py(body), copies: 1, tests: new Map() });
-  expect((await run("return '{}'")).notes).toContain('handled 1 of 1');
-  expect((await run("return '{\"status\": \"error\"}'")).notes).toContain('handled 0 of 1');
+`, past.slice(1))).score!;
+  const pretends = await score("return 'Sunny'");
+  expect(await score("return '{\"status\": \"error\"}'")).toBe(pretends);
+  expect(await score("import urllib.request; urllib.request.urlopen('http://127.0.0.1:9')")).toBe(pretends);
+  expect(await score('return missing')).toBe(pretends - 2);
 }, 30_000);

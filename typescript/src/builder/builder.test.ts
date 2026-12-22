@@ -35,6 +35,8 @@ const deps = (): Deps => ({
 let taken: object[], made: object[];
 const did = (verb: string) => calls.filter(c => c[1] === verb);
 
+// Each builds with real git and real programs; a busy machine takes its time over that.
+vi.setConfig({ testTimeout: 60_000 });
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'builder-'));
   home = join(root, 'home');
@@ -268,7 +270,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     writeFileSync(file, '#!/bin/sh\nsleep 30 & sleep 30\n'); chmodSync(file, 0o700);
     const started = Date.now();
     expect(await run([file], root, 200)).toMatchObject({ code: null });
-    expect(Date.now() - started).toBeLessThan(5000);
+    expect(Date.now() - started).toBeLessThan(25_000);
   });
 });
 

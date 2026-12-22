@@ -227,7 +227,8 @@ export async function listUnanswered(home?: string): Promise<Card[]> {
   for (const id of ids) {
     if (!validId(id) || ids.has(`${id}.answer`)) continue;
     const card = await get(id, home);
-    if (card) cards.push(card);
+    // A question raised again after its answer was archived is already answered.
+    if (card && !await archivedAnswer(id, home)) cards.push(card);
   }
   return cards.sort((a, b) => a.created - b.created);
 }
@@ -292,7 +293,33 @@ export async function answer(id: string, choice: number, by: string, home?: stri
 export async function readAnswer(id: string, home?: string): Promise<Answer | null> {
   const result = await read(await pathFor(id, true, home));
   return result?.v === 1 && result.id === id && Number.isInteger(result.choice) &&
-    Number.isFinite(result.answered) ? result : null;
+    Number.isFinite(result.answered) ? result : archivedAnswer(id, home);
+}
+
+/**
+ * Some participants file an answered card and its answer under `archive/` straight away. The decision still counts:
+ * without this the asker never sees it and raises the same question again. The answer must name the card, and its
+ * choice (or, if it carries only a label, the one option with exactly that label) must fit the archived card.
+ */
+async function archivedAnswer(id: string, home?: string): Promise<Answer | null> {
+  const dir = join(await needsDir(home), 'archive');
+  const reply = await read(join(dir, `${id}.answer.json`));
+  if (reply?.id !== id || !Number.isFinite(reply.answered)) return null;
+  const card = await read(join(dir, `${id}.json`));
+  if (card?.id !== id || !validOptions(card.opts)) return null;
+  const opts: Option[] = card.opts;
+  let choice: unknown = reply.choice;
+  if (choice == null && typeof reply.label === 'string') {
+    const matches = opts.flatMap((opt, i) => opt.label === reply.label ? [i + 1] : []);
+    if (matches.length === 1) choice = matches[0];
+  }
+  if (typeof choice !== 'number' || !Number.isInteger(choice) || choice < 1 || choice > opts.length) return null;
+  const { label, action } = opts[choice - 1];
+  if (reply.label !== undefined && reply.label !== label) return null;
+  const result: Answer = { v: 1, id, choice, label, by: typeof reply.by === 'string' ? reply.by : 'archive', answered: reply.answered };
+  if (reply.standIn === true) result.standIn = true;
+  if (action !== undefined) result.action = action;
+  return result;
 }
 
 export async function wait(id: string, timeout: number, poll = 0.25): Promise<Answer | null> {

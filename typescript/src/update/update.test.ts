@@ -522,6 +522,15 @@ describe('self-update', () => {
       const proven = seam({ members: async () => [{ ...first, build: short(to), since: Date.now() - 3_600_000 }] });
       expect(await follow(home, local, proven)).toEqual([`Updating to build ${short(to)}`]);
       expect(proven.started).toBe(1);
+      // Short of memory it waits by itself, and still goes ahead when the owner said yes.
+      const state = updateState(home); delete state.running; storeState(home, state);
+      expect(await follow(home, local, proven, false)).toEqual([`Build ${short(to)} is out; it is taken when this machine has memory to spare`]);
+      expect(proven.started).toBe(1);
+      writeFileSync(join(home, 'config.json'), '{}');
+      expect(await follow(home, local, proven, false)).toEqual([`Waiting for your answer: update to build ${short(to)}`]);
+      await answer(`update-${short(to)}`, 1, 'owner', home);
+      expect(await follow(home, local, proven, false)).toEqual([`Updating to build ${short(to)}`]);
+      expect(proven.started).toBe(2);
     });
   });
 });

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { freemem, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DreamAgent } from '../agents/DreamAgent.js';
@@ -15,7 +15,7 @@ import { checkpoint, log, restore } from './fold.js';
 import { dig, eligible, harvest, harvestList, job } from './harvest.js';
 import { freshHoldings, hash, holdingFacts, holdings, quickHoldings, serveHoldings } from './holdings.js';
 import { floor } from './inventory-cache.js';
-import { ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
+import { availableMemory, ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
 import { runIsolated, sandbox, scratch } from './judge-runner.js';
 import { append, changes, history, merge } from './ledger.js';
 import { resting } from './pack.js';
@@ -57,6 +57,18 @@ it('runs due gateway rhythms only while idle and stops with the gateway', async 
   expect(vitals(home)?.time).toBe(time);
 });
 
+it('keeps up the light steps when memory is short, and leaves out the heavy ones', async () => {
+  configure({ minFreeGB: 1e9 });
+  vi.useFakeTimers();
+  const stop = watchHomeostasis(home);
+  await vi.advanceTimersByTimeAsync(60_000);
+  stop();
+  expect(vitals(home)?.reason).toBe('short of memory');
+  const { last, waiting } = JSON.parse(readFileSync(join(folder(home), 'state.json'), 'utf8'));
+  expect(Object.keys(last)).toEqual(['pulse']);
+  for (const heavy of ['tidy', 'sense', 'digest', 'harvest', 'build']) expect(waiting).not.toHaveProperty(heavy);
+});
+
 it('saves nothing an older build cannot read while the builder is off', async () => {
   mkdirSync(folder(home), { recursive: true });
   writeFileSync(join(folder(home), 'state.json'), JSON.stringify({ waiting: { build: [] } }));
@@ -85,6 +97,16 @@ it('never scans inline while serving: a failed first scan means not ready, and i
     expect((await freshHoldings(home)).items).toEqual([]);
   } finally { stop(); }
   expect(holdings(home).items.length).toBeGreaterThan(0); // Outside a gateway it scans when asked, as before.
+});
+
+it('counts cached files as available on a Mac, not what programs use, and falls back to free without an answer', () => {
+  const quarter = Math.floor(totalmem() / 4 / 16384);
+  expect(availableMemory('darwin', () => `16384\n${quarter}\n${quarter}\n${quarter}\n`)).toBeGreaterThanOrEqual(3 * quarter * 16384);
+  for (const odd of [() => '', () => '16384\n1\n1', () => `16384\n${9 * quarter}\n1\n1`, () => 'unknown oid', () => { throw new Error('no sysctl'); }]) {
+    expect(availableMemory('darwin', odd)).toBeLessThan(totalmem());
+  }
+  if (process.platform === 'darwin') expect(availableMemory()).toBeGreaterThan(freemem() * 0.5);
+  expect(availableMemory('linux', () => `16384\n${quarter}\n${quarter}\n${quarter}`)).toBeLessThan(totalmem());
 });
 
 it('goes on after a rollback from a build that saved a resting step this one does not have', () => {

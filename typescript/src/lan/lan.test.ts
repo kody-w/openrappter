@@ -727,9 +727,15 @@ describe('LAN peers', () => {
     // Another process holds it, then ends without letting go.
     const lock = join(home, 'absorb', `${peer.id}.folding`);
     const other = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
-    writeFileSync(lock, String(other.pid));
     put(b.local.home, 'agents/late_agent.py', "print('late')");
     await exchange(a.local, peer);
+    writeFileSync(lock, String(other.pid));
+    // A check-in meanwhile leaves the approval it reads alone, also when the member holds something new.
+    const approved = scanned(home, peer);
+    expect(approved?.status).toBe('approved');
+    put(b.local.home, 'agents/later_agent.py', "print('later')");
+    await exchange(a.local, peer);
+    expect(scanned(home, peer)).toEqual(approved);
     let done = false;
     const waiting = fold(a.local, peer).then(() => { done = true; });
     await new Promise(resolve => setTimeout(resolve, 700));
@@ -737,6 +743,9 @@ describe('LAN peers', () => {
     other.kill('SIGKILL');
     await waiting;
     expect(existsSync(join(home, 'agents/late_agent.py'))).toBe(true);
+    await exchange(a.local, peer);
+    await fold(a.local, peer);
+    expect(existsSync(join(home, 'agents/later_agent.py'))).toBe(true);
   });
 
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {

@@ -131,6 +131,8 @@ function classify(local: Item[], peer: Peer, remote: Inventory) {
 
 async function compare(home: string, peer: Peer, remote: Inventory, only?: string[]) {
   const prior = scanned(home, peer);
+  // A fold is reading this approval. The next check-in looks again; someone who asks by name waits for no one here.
+  if (!only && prior && folding(home, peer)) return prior;
   const auto = mode(home);
   if (isTending(home)) {
     const { missing, versions, details } = classify(holdings(home).items, peer, remote);
@@ -278,12 +280,14 @@ function held(lock: string) {
     return true;
   } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
 }
+const lockOf = (home: string, peer: Peer) => join(home, 'absorb', `${peer.id}.folding`);
+const folding = (home: string, peer: Peer) => turns.has(lockOf(home, peer)) || stat(lockOf(home, peer)) !== undefined && held(lockOf(home, peer));
 /**
  * One worker takes in one member's material at a time: the gateway's check-in, a delivery, and someone at the keyboard
  * may start together. Two at once took each other's batches for their own, and the one that failed undid the other's.
  */
 async function inTurn<T>(home: string, peer: Peer, work: () => Promise<T>, patience = 10 * 60_000): Promise<T> {
-  const lock = join(home, 'absorb', `${peer.id}.folding`);
+  const lock = lockOf(home, peer);
   const mine = Promise.resolve(turns.get(lock)).catch(() => undefined).then(async () => {
     mkdirSync(join(home, 'absorb'), { recursive: true, mode: 0o700 });
     for (const until = Date.now() + patience; ;) {

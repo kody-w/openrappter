@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { isAway, noteAway, tried, stallAllowance, check, choose, watchMembers, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
+import { isAway, noteAway, tried, stallAllowance, check, choose, watchMembers, decide, regressions, rollback, short, update, updateSettings, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
 
 // Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
 // and a test cut off midway leaves its folder in use for the cleanup.
@@ -738,6 +738,40 @@ describe('self-update', () => {
       s.time += 7 * 3_600_000;
       expect(await follow(home, local, s)).toEqual([`Waiting for your answer: update to build ${short(second)}`]);
       expect(await open()).toContain(`update-${short(second)}`);
+    });
+
+    it('takes each proven build by itself after one "Always", until the owner sets it back', async () => {
+      const first = commit(origin, 'typescript/src.txt', 'two');
+      put(home, 'config.json', JSON.stringify({ callsign: 'M', update: { soakMinutes: 20 } }));
+      const kept = () => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+      const s = seam();
+      await follow(home, local, s);
+      const [card] = await listOpen(home);
+      expect(card.opts.map(o => o.label)).toEqual(['Update', 'Not now', 'Always, by itself']);
+      await answer(card.id, 3, 'owner', home);
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(first)}`]);
+      expect(kept()).toEqual({ callsign: 'M', update: { soakMinutes: 20, mode: 'auto' } });
+
+      // Set back by hand before the update went through: the old tap does not switch it on again.
+      put(home, 'config.json', JSON.stringify({ ...kept(), update: { mode: 'ask' } }));
+      await follow(home, local, s);
+      expect(kept().update).toEqual({ mode: 'ask' });
+
+      put(home, 'config.json', JSON.stringify({ ...kept(), update: { mode: 'auto' } }));
+      expect(await update(home, deps(), { root: install, to: first })).toMatchObject({ status: 'updated' });
+      const next = commit(origin, 'typescript/src.txt', 'three');
+      s.time = Date.now() + 7 * 3_600_000;
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(next)}`]);
+      expect(await listOpen(home)).toEqual([]);
+    });
+
+    it('does not let somebody who stands in say "Always"', async () => {
+      const to = commit(origin, 'typescript/src.txt', 'two');
+      const s = seam();
+      await follow(home, local, s);
+      await answer(`update-${short(to)}`, 3, 'stand-in', home, true);
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]); // This build, no more.
+      expect(updateSettings(home).mode).toBe('ask');
     });
 
     it('takes the build the owner said yes to, although another one was proven since', async () => {

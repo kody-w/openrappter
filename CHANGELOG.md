@@ -16,6 +16,7 @@ New changes are written in [changes/](changes/README.md), one file each, and mov
 - **Paired members share their work lists.** `openrappter findings --pack` shows what went wrong on every member, and a member whose builder is on tells the others what it fixed. With `builder on --pack` it also works on their faults; a person merges those. A member takes its own names and folders out of the text first. See [docs/findings.md](docs/findings.md).
 - **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
 - **Auto-approve mode.** `openrappter needs auto on [--for 2h] [--tasks]` is a time-boxed switch per machine. It answers fold, collapse, restart, tidy and update cards (tasks from paired machines only with `--tasks`) and leaves single steps such as a shell command, large items, paid, publish, delete, remote creation, memory, invitations, unknown joins and everything else to the owner. See docs/stand-in.md.
+- **"Always, by itself" on the update card.** One tap, also on the phone, and that machine takes every build another one has tried from then on. Before, somebody had to edit `config.json` on each machine.
 
 ### Fixed
 

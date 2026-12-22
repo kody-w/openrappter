@@ -6,8 +6,8 @@
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { call } from '../lan/client.js';
-import { peers, type LocalPeer } from '../lan/peers.js';
-import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
+import { config, peers, save, type LocalPeer } from '../lan/peers.js';
+import { create, get, listOpen, readAnswer, withdraw, type Answer } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
 import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type State } from './state.js';
@@ -30,13 +30,23 @@ export async function members(local: LocalPeer): Promise<Member[]> {
 export const startUpdate = (home: string, to: string) => detach(home, 'update', ['update', '--to', to]);
 const start = startUpdate;
 
+/** On the card: 1 this build, 2 not this one, 3 this one and each proven one after it. */
+const always = 3;
+const yes = (answer: Answer | null) => answer?.choice === 1 || answer?.choice === always;
+/** The owner can be anywhere: a tap on the card does what editing `update.mode` on this machine would. */
+function takeBuildsAlone(home: string) {
+  const { path, data } = config(home);
+  save(path, JSON.stringify({ ...data, update: { ...(data.update as object | undefined), mode: 'auto' } }, null, 2));
+}
+
 export interface Follow { check: typeof check; members: typeof members; start: typeof start; now: () => number; installed: boolean }
 // A copy run from source (a workbench, a test) is not an installation and never updates itself.
 const real: Follow = { check, members, start, now: Date.now, installed: /[\\/]dist[\\/]update[\\/]$/.test(fileURLToPath(new URL('./', import.meta.url))) };
 
 /** One pass. -> lines for Heal's waiting list (empty when there is nothing to say). */
 export async function follow(home: string, local: LocalPeer | undefined, deps: Follow = real, spare = true): Promise<string[]> {
-  const { mode, soakMinutes } = updateSettings(home);
+  const { soakMinutes } = updateSettings(home);
+  let { mode } = updateSettings(home);
   if (mode === 'off' || !deps.installed) return [];
   const now = deps.now();
   const soakMs = soakMinutes * 60_000;
@@ -71,7 +81,13 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   for (const sha of known.newer) {
     const said = await readAnswer(`update-${short(sha)}`, home);
     if (!said) continue;
-    if (said.choice === 1 && !s.declined.includes(sha) && !tried(s, sha, now) && !others?.some(m => m.bad?.includes(short(sha)))) target = sha;
+    // Only the owner's own word changes what this machine does from now on, never that of somebody who stands in.
+    if (said.choice === always && !said.standIn && !s.always.includes(sha)) {
+      if (mode === 'ask') takeBuildsAlone(home);
+      mode = updateSettings(home).mode;
+      note(state => { state.always.push(sha); });
+    }
+    if (yes(said) && !s.declined.includes(sha) && !tried(s, sha, now) && !others?.some(m => m.bad?.includes(short(sha)))) target = sha;
     break; // The latest word counts.
   }
   // A question about a build this copy has, or has gone past, is nobody's to answer any more. Taken back, not closed:
@@ -87,12 +103,12 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   const card = `update-${build}`;
   const answer = await readAnswer(card, home);
   if (answer && !s.declined.includes(target) && !tried(s, target, now)) {
-    if (answer.choice !== 1) {
+    if (!yes(answer)) {
       note(state => { state.declined.push(target); });
       return [];
     }
   }
-  const verdict = decide({ mode: answer?.choice === 1 ? 'auto' : mode, self: local?.id ?? '', target, state: s,
+  const verdict = decide({ mode: yes(answer) ? 'auto' : mode, self: local?.id ?? '', target, state: s,
     members: others ?? [], now, soakMs });
   if (verdict.action === 'wait') return [verdict.line];
   if (verdict.action === 'none') return [];
@@ -100,17 +116,18 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
     if (!await get(card, home)) {
       const proven = (others ?? []).filter(m => m.build === build && m.since !== undefined)
         .map(m => `${m.name} has run it for ${Math.max(1, Math.round((now - m.since!) / 3_600_000))} hour(s).`);
-      await create(`Update ${local?.name ?? 'this machine'} to build ${build}?`, ['Update', 'Not now'], {
+      await create(`Update ${local?.name ?? 'this machine'} to build ${build}?`, ['Update', 'Not now', 'Always, by itself'], {
         id: card, class: 'update', source: 'update', gateway: false,
         ctx: [target === known.target ? `${known.behind} commit(s) newer than what runs here.`
           : `Newer than what runs here, and tried by another machine. Build ${short(known.target)} is out too, but not tried yet.`, ...proven,
-          'It builds beside the running copy, restarts the gateway, checks the pack still connects both ways, and puts the old build back by itself if anything is worse.'].join(' '),
+          'It builds beside the running copy, restarts the gateway, checks the pack still connects both ways, and puts the old build back by itself if anything is worse.',
+          'Always: from now on this machine takes each build that another one has tried, without asking.'].join(' '),
       }, home);
     }
     return [`Waiting for your answer: update to build ${build}`];
   }
   // Building takes memory. By itself it waits for some; when the owner said yes, it goes ahead.
-  if (!spare && answer?.choice !== 1) return [`Build ${build} is out; it is taken when this machine has memory to spare`];
+  if (!spare && !yes(answer)) return [`Build ${build} is out; it is taken when this machine has memory to spare`];
   const pid = deps.start(home, target);
   if (pid) {
     note(state => { state.running = { pid, at: now, to: target }; });

@@ -167,12 +167,13 @@ const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default
 /** Ways to reach a person or a machine at home. Examples have their own: 192.0.2.x, name@example.com, +1 555. */
 function privateAddress(text: string): string | undefined {
   if (/\bf[cd][0-9a-f]{2}:[0-9a-f:]*:[0-9a-f:]*|\bfe80::?[0-9a-f]|\b[\w-]+\.ts\.net\b|\b\w+(-\w+)+\.local(?![\w.-])/i.test(text)) return 'an address on a private network (use host.example)';
-  if (/(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?![\d.]*\d)/.test(text)) return 'an address on a private network (use 192.0.2.x)';
+  if (/(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?!\d)/.test(text)) return 'an address on a private network (use 192.0.2.x)';
   for (const [mail] of text.matchAll(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi)) {
     if (!/@([\w-]+\.)*example\.(com|org|net)$|\.(invalid|test|example|localhost)$|^git@|^noreply@/i.test(mail)) return 'an email address (use name@example.com)';
   }
-  for (const [phone] of text.matchAll(/(?<![\w.+])(?:\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,6}|\(\d{3}\)\s?\d{3}-\d{4}|(?<!-)(?:1[ .-])?[2-9]\d{2}([ .-])[2-9]\d{2}\1\d{4})(?![\d-])/g)) {
-    if (!/^(555|\d{3}555)/.test(phone.replace(/\D/g, '').slice(-10))) return 'a phone number (use +1 555 010 0000)';
+  for (const [phone] of text.matchAll(/(?<![\w.+])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,7}|\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|(?<!-)(?:1[ .-])?[2-9]\d{2}([ .-])[2-9]\d{2}\1\d{4})(?![\d-])/g)) {
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length > 8 && !/^(555|\d{3}555)/.test(digits.slice(-10))) return 'a phone number (use +1 555 010 0000)';
   }
 }
 

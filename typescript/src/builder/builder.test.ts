@@ -609,13 +609,13 @@ describe('deciding', () => {
     expect(privateIn(home, 'RAPPTER-1 waits; see /Users/runner/work')).toBeUndefined();
     const [ip, mail, at] = [(...n: number[]) => n.join('.'), 'jo.smith' + '@' + 'mail.co', (n: number) => 'x'.repeat(n)];
     for (const text of [userInfo().username.length > 3 && !/^(runner|root|user|admin)$/.test(userInfo().username) ? `by ${userInfo().username}` : mail,
-      ip(192, 168, 7, 20), `http://${ip(10, 1, 2, 3)}:80`, ip(100, 77, 1, 2), ip(172, 20, 0, 9), mail, '+1 (404) ' + '867-5309', '+1404' + '8675309', '(404) ' + '867-5309', '404-' + '867-5309', '1-404-' + '867-5309', '404.' + '867.5309', '404 ' + '867 5309', 'https://api.telegram.org/bot123456789:' + at(35) + '/getMe', 'projects/-Us' + 'ers-somebody/x.jsonl', '+1 404 867 ' + '5551', '+44 7911 ' + '123456', 'glpat-' + at(20), 'hf_' + at(30), 'xapp-' + at(20), 'x '.repeat(3000),
+      ip(192, 168, 7, 20), `http://${ip(10, 1, 2, 3)}:80`, ip(100, 77, 1, 2), ip(172, 20, 0, 9), mail, '+1 (404) ' + '867-5309', '+1404' + '8675309', '(404) ' + '867-5309', '404-' + '867-5309', '1-404-' + '867-5309', '404.' + '867.5309', '404 ' + '867 5309', 'https://api.telegram.org/bot123456789:' + at(35) + '/getMe', 'projects/-Us' + 'ers-somebody/x.jsonl', '+1 404 867 ' + '5551', '+44 7911 ' + '123456', '+33 6 12 ' + '34 56 78', '+45 12 ' + '34 56 78', '(404) ' + '867 5309', '(404) ' + '867.5309', `tcp4 ${ip(192, 168, 7, 20)}.51234`, 'glpat-' + at(20), 'hf_' + at(30), 'xapp-' + at(20), 'x '.repeat(3000),
       'fd7a:115c:' + 'a1e0::1', 'fe80::' + '1c2d', 'box.tail1234.' + 'ts.net', 'ssh my-mac' + '.local',
       'log at -Us' + 'ers-somebody-Library', 'npm_' + at(36), '123456789:' + at(35), 'Authorization: Bearer ' + at(24), 'aws_secret_access_key = ' + at(40)]) {
       expect(privateIn(home, text), text).toBeTruthy();
     }
     for (const text of ['192.0.2.4', '127.0.0.1:18790', '8.8.8.8', 'v10.1.2', 't@example.com', 'builder@openrappter.invalid', 'git@github.com:o/r', '+1 555 010 0000', 'a + 1234567890 b',
-      'react@18.3.1', '1766362800000', 'Bearer token', 'the secret of it', 'a'.repeat(40), 'uses: actions/checkout@v4', 'a.local, b.local', 'settings.local.json', '~/.local/bin', '555-123-4567', '2026-12-21', 'std::fd::x', 'projects/-Users-me/x', '100 200 3000', '1.24.567.8901', '-Users-runner-work', 'fc: 1']) {
+      'react@18.3.1', '1766362800000', 'Bearer token', 'the secret of it', 'a'.repeat(40), 'uses: actions/checkout@v4', 'a.local, b.local', 'settings.local.json', '~/.local/bin', '555-123-4567', '2026-12-21', 'std::fd::x', 'projects/-Users-me/x', '100 200 3000', '+1 -1', '@@ +12,34 @@', '+100 lines', 'x +1000 -2000', '1.24.567.8901', '-Users-runner-work', 'fc: 1']) {
       expect(privateIn(home, text), text).toBeUndefined();
     }
     save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'jo' } }));

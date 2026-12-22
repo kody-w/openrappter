@@ -227,8 +227,8 @@ export async function listUnanswered(home?: string): Promise<Card[]> {
   const cards: Card[] = [];
   const ids = await files(home);
   for (const id of ids) {
-    if (!validId(id) || ids.has(`${id}.answer`)) continue;
-    const card = await get(id, home);
+    if (!validId(id) || ids.has(`${id}.answer`) && !await onlyNote(id, home)) continue;
+    const card = await get(id, home).catch(() => null); // One file that cannot be read must not hide the other cards.
     // A question raised again after its answer was archived is already answered.
     if (card && !await archivedAnswer(id, home)) cards.push(card);
   }
@@ -264,7 +264,7 @@ export async function reportLapse(card: Card, home?: string) {
 export async function answer(id: string, choice: number, by: string, home?: string, standIn = false): Promise<Answer> {
   const card = await get(id, home);
   const path = await pathFor(id, true, home);
-  if (card?.gateway && id.startsWith('join-') && expired(card) && !await exists(path)) {
+  if (card?.gateway && id.startsWith('join-') && expired(card) && (!await exists(path) || await onlyNote(id, home))) {
     await reportLapse(card, home);
   }
   if (!card || expired(card)) throw new NeedClosed(`Card closed or already answered: ${id}`);
@@ -276,6 +276,7 @@ export async function answer(id: string, choice: number, by: string, home?: stri
   const result: Answer = { v: 1, id, choice, label, by, answered: now() };
   if (standIn) result.standIn = true;
   if (action !== undefined) result.action = action;
+  if (await onlyNote(id, home)) await shelveNote(id, home);
   try {
     await publish(path, result, true);
   } catch (error) {
@@ -294,8 +295,39 @@ export async function answer(id: string, choice: number, by: string, home?: stri
 
 export async function readAnswer(id: string, home?: string): Promise<Answer | null> {
   const result = await read(await pathFor(id, true, home));
-  return result?.v === 1 && result.id === id && Number.isInteger(result.choice) &&
-    Number.isFinite(result.answered) ? result : archivedAnswer(id, home);
+  return isAnswer(result, id) ? result : archivedAnswer(id, home);
+}
+
+const isAnswer = (value: { v?: unknown; id?: unknown; choice?: unknown; answered?: unknown } | null, id: string) =>
+  value?.v === 1 && value.id === id && Number.isInteger(value.choice) && Number.isFinite(value.answered);
+
+/** The one line between an answer and a note, the same in Python and the installer: some program may already have acted
+ * on a numbered choice, so a file with one always closes the card, also when this program would want more of it. */
+const numbered = (value: { id?: unknown; choice?: unknown } | null, id: string) => value?.id === id && Number.isInteger(value.choice);
+
+/**
+ * Whole, but no answer: an assistant's or an older program's own words, without a numbered choice. It approves nothing, so
+ * it must not close the card either: the owner would never be asked, and their own answer refused. A file that is not
+ * whole may still be on its way and is left alone.
+ */
+async function onlyNote(id: string, home?: string) {
+  const value = await read(await pathFor(id, true, home)).catch(() => null); // One that cannot be read closes its own card only, not the list.
+  return value !== null && !numbered(value, id);
+}
+
+/** Put such a note aside, readable, so the owner's answer can take its place. */
+async function shelveNote(id: string, home?: string) {
+  const path = await pathFor(id, true, home);
+  const aside = join(await needsDir(home), `${id}.note-${randomUUID().slice(0, 8)}.txt`);
+  try { await rename(path, aside); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  // Somebody's real answer came in between the look and the move: it goes back, and wins.
+  if (numbered(await read(aside), id)) {
+    await link(aside, path).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; });
+    await rm(aside, { force: true });
+  }
 }
 
 /**
@@ -353,7 +385,7 @@ export async function prune(maxAgeDays = 7): Promise<number> {
     const card = await get(id);
     if (!card || card.created >= cutoff) continue;
     const answered = ids.has(`${id}.answer`);
-    if (!answered && !expired(card)) continue;
+    if ((!answered || await onlyNote(id)) && !expired(card)) continue;
     await rm(await pathFor(id), { force: true });
     await rm(join(await needsDir(), `${id}.reply.txt`), { force: true });
     await rm(join(await needsDir(), `${id}.stand-in.asked`), { force: true });

@@ -102,7 +102,12 @@ assert_eq "$code" 75 "gateway card refuses update without a lease"
 assert_eq "$result" "Gateway card join-test open since 2023-11-14T22:13:20.000Z" "one-line open card reason"
 INSTALL_DIR="$card_home" OPT_FORCE=true update_install --check-leases
 assert_file_exists "$card_home/needs/join-test.json" "override preserves the card"
-touch "$card_home/needs/join-test.answer.json"
+printf '%s\n' '{"id":"join-test","label":"Allow","by":"copilot"}' > "$card_home/needs/join-test.answer.json"
+code=0; (INSTALL_DIR="$card_home" update_install --check-leases) >/dev/null 2>&1 || code=$?
+assert_eq "$code" 75 "a note beside a gateway card is not an answer"
+printf '%s\n' '{"v":1,"id":"join-test","choice":1}' > "$card_home/needs/join-test.answer.json"
+INSTALL_DIR="$card_home" update_install --check-leases
+: > "$card_home/needs/join-test.answer.json"
 INSTALL_DIR="$card_home" update_install --check-leases
 
 # Check the docs copy matches the root copy

@@ -18,8 +18,9 @@ const bundle = existsSync(packaged) ? packaged : fileURLToPath(new URL('../../..
 const previous = new Set([
   '77f413996db72227d6b96cf4b81c0094411cddaacdb4d175d8bd8a1fa48ecdec',
   '8e78533f8dcf2f12b5ac984002a899ad3d1741b37d0653a3a15a5fda368f749c',
+  '6368fef6fc8040c6708c3dcd75814b9216ebc60192b2d7a21ba58276bca40fe4',
 ]);
-const digest = '6368fef6fc8040c6708c3dcd75814b9216ebc60192b2d7a21ba58276bca40fe4';
+const digest = '1d382efa9362041d2bc528417d1503e24a3ccaa7fb993596273c18f34b004fda';
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 const home = () => process.env.OPENRAPPTER_HOME || join(homedir(), '.openrappter');

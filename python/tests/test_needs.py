@@ -253,3 +253,52 @@ def test_archived_answer_still_counts(folder):
     assert needs.list_open() == []
     assert needs.answer("fold-1", 2, "imessage")["choice"] == 2
     assert needs.read_answer("fold-1")["by"] == "imessage"
+
+
+@pytest.mark.parametrize("choice", [1, 1.0])
+def test_a_numbered_choice_always_closes_a_card(folder, choice):
+    card = needs.create("Update?", ["Update", "Later"])
+    (folder / f"{card['id']}.answer.json").write_text(json.dumps({"v": 1, "id": card["id"], "choice": choice}))
+    assert needs.list_open() == []
+    # As it was written: who acts on an approval asks for a whole number, and 1.0 is none.
+    assert type(needs.read_answer(card["id"])["choice"]) is type(choice)
+    with pytest.raises(needs.NeedClosed):
+        needs.answer(card["id"], 2, "owner")
+
+
+@pytest.mark.parametrize("broken", ["folder", "locked", "[" * 100000])
+def test_an_answer_that_cannot_be_read_closes_only_its_own_card(folder, broken):
+    card, other = needs.create("Update?", ["Yes"]), needs.create("Other?", ["Yes"])
+    path = folder / f"{card['id']}.answer.json"
+    path.mkdir() if broken == "folder" else path.write_text(broken)
+    if broken == "locked":
+        path.chmod(0)
+    assert [c["id"] for c in needs.list_open()] == [other["id"]]
+
+
+def test_a_note_need_not_be_an_object(folder):
+    card = needs.create("Update?", ["Update", "Later"])
+    (folder / f"{card['id']}.answer.json").write_text('"Update, says copilot"')
+    assert [c["id"] for c in needs.list_open()] == [card["id"]]
+    assert needs.answer(card["id"], 2, "owner")["choice"] == 2
+
+
+@pytest.mark.parametrize("words", [{"label": "Update"}, {"choice": "Update"}, {"v": 1, "choice": True}])
+def test_words_that_are_no_answer_neither_close_nor_block_a_card(folder, words):
+    card = needs.create("Update?", ["Update", "Later"])
+    note = folder / f"{card['id']}.answer.json"
+    note.write_text(json.dumps({"id": card["id"], **words, "by": "copilot", "answered": 1}))
+    assert [c["id"] for c in needs.list_open()] == [card["id"]]
+    assert needs.read_answer(card["id"]) is None
+    assert needs.answer(card["id"], 2, "owner")["choice"] == 2
+    assert needs.read_answer(card["id"])["by"] == "owner"
+    assert needs.list_open() == []
+    kept, = folder.glob(f"{card['id']}.note-*.txt")
+    assert "copilot" in kept.read_text()
+    with pytest.raises(needs.NeedClosed):
+        needs.answer(card["id"], 1, "late")
+    other = needs.create("Other?", ["Yes"])
+    (folder / f"{other['id']}.answer.json").write_text('{"v":1,"id"')
+    assert needs.list_open() == []
+    with pytest.raises(needs.NeedClosed):
+        needs.answer(other["id"], 1, "owner")

@@ -578,7 +578,10 @@ const now = learn.getLoadedAgents();
       }
 
       const result = await agent.execute(params);
-      const resultStr = result == null ? 'Agent completed successfully' : String(result);
+      const learn = this.agents.get('LearnNew');
+      const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
+      const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
+        (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
       this.agentLogs.push(`Performed ${agentName} → ${truncate(resultStr, 200)}`);
       return toolResult(resultStr, 'success');
     } catch (err) {

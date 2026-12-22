@@ -86,6 +86,22 @@ const oneLine = (text: string) => text.replace(/[\s\u2028\u2029]+/g, ' ').trim()
 interface Trial { query: string; expect: string }
 interface Draft { code: string; trial?: Trial; why?: string; description?: string }
 const mark = '<<openrappter-trial>>';
+/** What it was learned for, and the trial it passed, stay with it: the last line of its own file. */
+interface Learned { description: string; trial?: Trial }
+const learnedAs = '// learned: ';
+// U+2028 and U+2029 end a line in a program, and so would end the comment.
+const lineFor = (learned: Learned) => `\n${learnedAs}${JSON.stringify(learned).replace(/[\u2028\u2029]/g, ' ')}\n`;
+function learnedFrom(code: string): Learned | undefined {
+  const line = code.trimEnd().split('\n').at(-1)!;
+  if (!line.startsWith(learnedAs)) return undefined;
+  try {
+    const { description, trial } = JSON.parse(line.slice(learnedAs.length)) as { description?: unknown; trial?: Partial<Trial> };
+    if (typeof description !== 'string' || !description) return undefined;
+    return { description, ...(typeof trial?.query === 'string' && typeof trial.expect === 'string' && trial.expect ? { trial: { query: trial.query, expect: trial.expect } } : {}) };
+  } catch { return undefined; }
+}
+/** How long an ability is taken to work before it is asked its trial again, when somebody uses it. */
+const lookAfter = 3 * 24 * 3600_000;
 
 export class LearnNewAgent extends BasicAgent {
   private agentsDir: string;
@@ -96,6 +112,8 @@ export class LearnNewAgent extends BasicAgent {
   private readonly drafts = new Map<string, Draft>();
   /** The last version under a name that did not pass its trial, and what it said. */
   private readonly failed = new Map<string, { description: string; times: number; code: string; writer: string; person: string }>();
+  /** When each was last looked at while this runs; the time of its file says when it was last right. */
+  private readonly lookedAt = new Map<string, number>();
   private model?: string;
   private taken: (name: string) => boolean = () => false;
   /** Files deleted while running, each with its turn (grownAgents). */
@@ -134,8 +152,8 @@ export class LearnNewAgent extends BasicAgent {
           },
           action: {
             type: 'string',
-            description: 'Action to perform.',
-            enum: ['create', 'list', 'delete'],
+            description: 'Action to perform. "mend" writes an ability that was learned (name) anew because it gives wrong answers; description then says what is wrong.',
+            enum: ['create', 'mend', 'list', 'delete'],
           },
           query: {
             type: 'string',
@@ -177,6 +195,7 @@ export class LearnNewAgent extends BasicAgent {
       if (policy === 'deny') return blocked('declined');
       return action === 'delete'
         ? await this.deleteAgent(name || description, policy)
+        : action === 'mend' ? await this.mend(name, description, policy)
         : await this.createAgent(description, name, policy);
     } catch (error) {
       return JSON.stringify({ status: 'error', message: (error as Error).message });
@@ -185,7 +204,36 @@ export class LearnNewAgent extends BasicAgent {
 
   // ── Create ───────────────────────────────────────────────────────
 
-  private async createAgent(description: string, name: string, policy: ApprovalPolicy): Promise<string> {
+  /** Write one that was learned anew. The one that is there stays until the new one was approved and has passed. */
+  private async mend(name: string, wrong: string, policy: ApprovalPolicy): Promise<string> {
+    const agent = this.loadedAgents.get(name), file = path.join(this.agentsDir, `${this.toSnakeCase(this.sanitizeName(name))}_agent.js`);
+    const code = await fs.readFile(file, 'utf8').catch(() => undefined);
+    const description = code === undefined ? undefined : learnedFrom(code)?.description ?? agent?.metadata.description;
+    if (!description) return JSON.stringify({ status: 'error', message: `There is no ability called ${name} that was learned here.` });
+    return this.createAgent(description, name, policy, oneLine(wrong).slice(0, 500) || 'it gives wrong answers');
+  }
+
+  /**
+   * Whether one that was learned still answers its trial: programs around it change, and so do the days. Looked at when somebody
+   * uses it, at most every few days, behind the same wall as the first time. What is wrong, or nothing.
+   */
+  async noLongerRight(agent: BasicAgent): Promise<string | undefined> {
+    const file = grownAgents.get(agent)?.file;
+    if (!file) return undefined;
+    try {
+      const last = Math.max((await fs.stat(file)).mtimeMs, this.lookedAt.get(file) ?? 0);
+      if (Date.now() - last < lookAfter) return undefined;
+      const trial = learnedFrom(await fs.readFile(file, 'utf8'))?.trial;
+      if (!trial) return undefined;
+      this.lookedAt.set(file, Date.now());
+      const wrong = await this.tryOut(file, trial);
+      if (wrong && wrong !== 'untried') return wrong.person;
+      await fs.utimes(file, new Date(), new Date());
+    } catch { /* What cannot be looked at is used as it is. */ }
+    return undefined;
+  }
+
+  private async createAgent(description: string, name: string, policy: ApprovalPolicy, wrong?: string): Promise<string> {
     if (!description) {
       return JSON.stringify({
         status: 'error',
@@ -206,7 +254,7 @@ export class LearnNewAgent extends BasicAgent {
     const filePath = path.join(this.agentsDir, fileName);
 
     // Check if agent already exists
-    try {
+    if (!wrong) try {
       await fs.access(filePath);
       return JSON.stringify({
         status: 'error',
@@ -218,7 +266,7 @@ export class LearnNewAgent extends BasicAgent {
 
     if (this.taken(name)) return JSON.stringify({ status: 'error', message: `There is an ability called ${name} already, and it came with OpenRappter. Choose another name.` });
     // Do not regenerate a different LLM implementation on retry.
-    const draft = JSON.stringify([name, description]);
+    const draft = JSON.stringify([name, description, wrong]);
     let made = this.drafts.get(draft);
     if (!made) {
       // The trial comes first and from the description alone: whoever writes the code does not see it, so that the code
@@ -230,7 +278,7 @@ export class LearnNewAgent extends BasicAgent {
         made = { code: failed.code, description: failed.description, why: `It did not pass its trial ${failed.times} times, and the trial can be what is wrong. ${failed.person} Approved, this version is kept as it is` };
       } else {
         const about = this.provider ? await this.writeTrial(description) : undefined;
-        let code = await this.generateAgentCode(description, name, className, failed?.writer);
+        let code = await this.generateAgentCode(description, name, className, [wrong, failed?.writer].filter(Boolean).join(' ') || undefined);
         // It has to reach something outside, and the code reaches nothing: then it can only say that it did it.
         if (about?.outside && !leaves(code)) code = await this.generateAgentCode(description, name, className, pretends);
         if (about?.outside && !leaves(code)) {
@@ -243,10 +291,10 @@ export class LearnNewAgent extends BasicAgent {
     }
     const agentCode = made.code;
     const packages = this.detectMissingImports(agentCode);
-    const decision = await askFirst('create', `OpenRappter wants to create and load ${name}.`,
+    const decision = await askFirst(wrong ? 'mend' : 'create', wrong ? `OpenRappter wants to write ${name} anew and load it.` : `OpenRappter wants to create and load ${name}.`,
       // What the code was written for: that is what is approved, also when it is asked for in other words now.
-      `${(made.description ?? description).replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
-      { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made), again: () => this.execute({ action: 'create', description, name }) });
+      `${(made.description ?? description).replace(/\s+/g, ' ')}${wrong ? `\nWhat is wrong: ${wrong}\nThe one there now stays until the new one is in` : ''}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
+      { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made), again: () => this.execute(wrong ? { action: 'mend', description: wrong, name } : { action: 'create', description, name }) });
     this.drafts.delete(draft);
     if (decision === 'pending') this.drafts.set(draft, made);
     if (this.drafts.size > 10) this.drafts.delete(this.drafts.keys().next().value!);
@@ -255,10 +303,12 @@ export class LearnNewAgent extends BasicAgent {
       return blocked(decision, undefined, !!waitsForCard.getStore());
     }
 
-    // Write agent file
+    // Write agent file. One that is written anew waits beside the old one, under a name that nothing loads at a start.
+    const newPath = wrong ? path.join(this.agentsDir, `.${fileName}.new.mjs`) : filePath;
     try {
       await fs.mkdir(this.agentsDir, { recursive: true });
-      await fs.writeFile(filePath, agentCode, { flag: 'wx' });
+      if (wrong) await fs.rm(newPath, { force: true });
+      await fs.writeFile(newPath, agentCode, { flag: 'wx' });
     } catch (e) {
       return JSON.stringify({
         status: 'error',
@@ -267,18 +317,31 @@ export class LearnNewAgent extends BasicAgent {
     }
 
     // Hot-load the agent
-    const hotLoadResult = await this.hotLoadAgent(filePath, packages, name, made.trial);
+    const hotLoadResult = await this.hotLoadAgent(newPath, packages, name, made.trial);
     const before = this.failed.get(name), failedBefore = before && sameWish(before.description, description) ? before : undefined;
     if (hotLoadResult.failed) this.failed.set(name, { description, times: (failedBefore?.times ?? 0) + 1, code: agentCode, ...hotLoadResult.failed }); else if (hotLoadResult.success || made.why) this.failed.delete(name);
     if (!hotLoadResult.success && this.provider) {
       // Left there it would stop the next try with "already exists", and load at no start.
-      await fs.rm(filePath, { force: true });
+      await fs.rm(newPath, { force: true });
       return JSON.stringify({ status: 'error', message: `The new agent ${hotLoadResult.failed ? 'did not pass its trial' : 'does not load'} and was taken away again: ${hotLoadResult.error}`, ...(hotLoadResult.hint ? { hint: hotLoadResult.hint } : {}) });
+    }
+
+    if (wrong) {
+      await fs.copyFile(filePath, `${filePath}.before`); // Kept, one version back.
+      await fs.rename(newPath, filePath);
+      const grown = this.loadedAgents.get(name);
+      if (grown) grew(grown, filePath);
+    }
+    if (this.provider && hotLoadResult.success) {
+      // A trial that the person overruled, or that could not be run, is not asked again.
+      const trial = made.why || hotLoadResult.untried ? undefined : made.trial;
+      await fs.appendFile(filePath, lineFor({ description: made.description ?? description, ...(trial ? { trial } : {}) })).catch(() => {});
+      this.lookedAt.delete(filePath);
     }
 
     const result: Record<string, unknown> = {
       status: 'success',
-      message: `Created and loaded agent '${name}'${hotLoadResult.untried ? `. ${untried}` : ''}`,
+      message: `${wrong ? `Wrote agent '${name}' anew and loaded it` : `Created and loaded agent '${name}'`}${hotLoadResult.untried ? `. ${untried}` : ''}`,
       agent_name: name,
       file_path: filePath,
       hot_loaded: hotLoadResult.success,
@@ -377,7 +440,7 @@ export class LearnNewAgent extends BasicAgent {
 
 ${JSON.stringify(description)}
 
-Write one trial for it, without knowing the code. "query" is what a person would say to it, with every value it needs. "expect" is a short text in the words the program answers with (not in a file it writes) that any right answer contains and a wrong or empty one does not: a result you work out yourself, not a word of the query and not "success".
+Write one trial for it, without knowing the code. "query" is what a person would say to it, with every value it needs. "expect" is a short text in the words the program answers with (not in a file it writes) that any right answer contains and a wrong or empty one does not: a result you work out yourself, not a word of the query and not "success". It must be just as right in a year: nothing that depends on today's date or on news.
 The trial must do nothing for real: nothing sent, bought, published, deleted, or changed outside the current folder, and nothing that needs an account, a device or the network. If it writes a file, let it be in the current folder. If no such trial is possible, answer {"query": null}.
 
 "outside" says what has to be reached to do this for real, in a few words: a service on the internet, a device, another program. It is null when a program can do it by itself with what it is given and with files.

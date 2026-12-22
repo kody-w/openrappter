@@ -10,8 +10,9 @@
  */
 
 import { waitsForCard } from '../security/ask-first.js';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { Assistant } from './Assistant.js';
@@ -360,6 +361,85 @@ describe('Assistant (direct Copilot API)', () => {
           expect(result.message).toContain('does not load');
           expect((await card('Takes a text and returns it in Braille'))[0]).toMatch(/in Braille\n[\s\S]*Tried first with/);
         } finally { vi.unstubAllEnvs(); }
+      });
+
+      describe('some days later', () => {
+        const sum = "query.match(/\\d+/g).reduce((sum, n) => sum + Number(n), 0)";
+        const file = () => join(home, 'agents', 'sum_agent.js');
+        const later = (days: number) => { const then = new Date(Date.now() - days * 24 * 3600_000); utimesSync(file(), then, then); };
+        /** Learns it, then breaks what is there, as a change around it would. */
+        const learnt = async (...codes: string[]) => {
+          const { shared, say, call } = grow();
+          const { provider, asked } = model([adds(sum), ...codes]);
+          shared.useProvider(provider);
+          expect(await learn(shared)).toMatchObject({ status: 'success' });
+          const use = async () => (await say(call('Sum', { query: 'add 2 and 3' }), { content: 'ok' })).agentLogs.join();
+          return { shared, asked, use, mend: async (wrong = 'it says 41') => { shared.useProvider(provider); return JSON.parse(await shared.execute({ action: 'mend', name: 'Sum', description: wrong })); } };
+        };
+        const spoil = () => writeFileSync(file(), readFileSync(file(), 'utf8').replace(sum, '41'));
+
+        it('keeps the trial in its own file, and is still a program', async () => {
+          await learnt();
+          expect(readFileSync(file(), 'utf8').trimEnd().split('\n').at(-1)).toBe('// learned: {"description":"add numbers","trial":{"query":"add 19 and 23","expect":"42"}}');
+          expect((await import(pathToFileURL(file()).href)).createAgent).toBeTypeOf('function');
+        });
+
+        it('is asked its trial again when it is used, not before three days and not twice in a row', async () => {
+          const { use } = await learnt();
+          spoil();
+          expect(await use()).not.toContain('no longer');
+          later(4);
+          expect(await use()).toContain('Sum was learned here, and no longer answers its trial');
+          expect(await use()).not.toContain('no longer'); // Said once, not with every use.
+        });
+
+        it('that is still right is left alone for the next days', async () => {
+          const { use } = await learnt();
+          later(4);
+          expect(await use()).not.toContain('no longer');
+          expect(Date.now() - statSync(file()).mtimeMs).toBeLessThan(60_000);
+        });
+
+        it('is written anew, and the old one stays until the new one has passed', async () => {
+          const { mend, asked, shared } = await learnt(adds('43'), adds(sum));
+          spoil();
+          const old = readFileSync(file(), 'utf8');
+          expect((await mend()).message).toContain('did not pass its trial');
+          expect(readFileSync(file(), 'utf8')).toBe(old);
+          expect(shared.getLoadedAgents().has('Sum')).toBe(true);
+          expect(await mend()).toMatchObject({ status: 'success', message: "Wrote agent 'Sum' anew and loaded it" });
+          expect(asked.at(-1)).toContain('it says 41');
+          expect(readFileSync(file(), 'utf8')).toContain(sum);
+          expect(readFileSync(`${file()}.before`, 'utf8')).toBe(old);
+          expect(readdirSync(join(home, 'agents')).sort()).toEqual(['sum_agent.js', 'sum_agent.js.before']);
+          expect(JSON.parse(await shared.getLoadedAgents().get('Sum')!.execute({ query: 'add 2 and 3' }))).toMatchObject({ answer: 5 });
+          expect((await learn(shared)).message).toContain('already exists');
+        });
+
+        it('asks with a card that says what is wrong, and a yes to "create" for the session is none for this', async () => {
+          vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs-mend'));
+          try {
+            const shared = new LearnNewAgent(join(home, 'agents'));
+            shared.useProvider(model([adds(sum)]).provider);
+            await learn(shared);
+            await answer((await listOpen())[0].id, 3, 'cli');
+            expect(await learn(shared)).toMatchObject({ status: 'success' });
+            const old = readFileSync(file(), 'utf8');
+            const mend = async () => JSON.parse(await shared.execute({ action: 'mend', name: 'Sum', description: 'it says\n41' }));
+            expect(await mend()).toMatchObject({ approval: 'pending' });
+            const [card] = await listOpen();
+            expect(card.title).toBe('OpenRappter wants to write Sum anew and load it.');
+            expect(card.ctx).toMatch(/^add numbers\nWhat is wrong: it says 41\nThe one there now stays/);
+            await answer(card.id, 2, 'cli');
+            expect(await mend()).toMatchObject({ approval: 'declined' });
+            expect(readFileSync(file(), 'utf8')).toBe(old);
+          } finally { vi.unstubAllEnvs(); }
+        });
+
+        it('mends only what was learned here', async () => {
+          const { shared } = await learnt();
+          for (const name of ['Shell', '', 'Fax']) expect(JSON.parse(await shared.execute({ action: 'mend', name, description: 'x' })).message).toMatch(/no ability called/);
+        });
       });
 
       it('says that it goes on by itself only where it does', async () => {

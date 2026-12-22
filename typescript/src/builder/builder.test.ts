@@ -1467,6 +1467,32 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       expect(readFileSync(join(root, 'asked'), 'utf8')).toContain('CONFLICT (modify/delete)');
     });
 
+    it('may leave a file as main has it', async () => {
+      main('helper.js', 'used');
+      writer(`fs.rmSync('helper.js');fs.appendFileSync('src.test.ts','\\nmore');` + says());
+      expect(await repair(home, deps(), { id: '7', asked: true, read: 'Without the helper.' })).toMatchObject({ status: 'opened' });
+      main('helper.js', 'used, and needed now');
+      const was = tip();
+      pr = failing(was, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+      await followPulls(home, deps());
+      writer(says());
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+      expect(tip()).not.toBe(was);
+      expect(git(bare, 'show', `${tip()}:helper.js`)).toBe('used, and needed now');
+    });
+
+    it('does not take marks that were left for an answer', async () => {
+      writer(`fs.writeFileSync('src.js','mine again');fs.appendFileSync('src.test.ts','\\nmore');` + says());
+      expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'opened' });
+      main('src.js', 'theirs again');
+      const was = tip();
+      pr = failing(was, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+      await followPulls(home, deps());
+      writer(says());
+      expect((await repair(home, deps(), { asked: true })).message).toContain('conflict marks are still in src.js');
+      expect(tip()).toBe(was);
+    });
+
     it('finds marks wherever they are, and names that git made up', async () => {
       writer(`fs.writeFileSync('m\u00fcde.js',['<'.repeat(7)+' a','x','='.repeat(7),'>'.repeat(7)+' b'].join('\\n'));fs.appendFileSync('src.test.ts','\\nmore');` + says());
       expect((await repair(home, deps(), { id: '7', asked: true, read: 'x' })).message).toContain('conflict marks are still in m\u00fcde.js');

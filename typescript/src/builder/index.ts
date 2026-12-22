@@ -357,7 +357,7 @@ Where both changed the same lines, they lie in the checkout with git's marks. Be
 today, between ======= and >>>>>>> what this pull request wanted. Read both sides in full first. Settle each so that main
 keeps everything it does now, every line of a test above all, and the change still does what it is for. What main deleted
 or moved stays so; bring over there what the change needs. Leave no mark, and no file whose name git made up.
-If main has made the change needless, say {"fixed": false} and why.`;
+What lies there without a mark may be right as it is. If main has made the change needless, say {"fixed": false} and why.`;
 /**
  * Main and the pull request as one tree, as GitHub would merge them. The files they do not agree on lie in it with git's marks,
  * and git says of what kind each is.
@@ -1006,7 +1006,8 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     const leak = privateWhere(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
     const hidden = [...await ignored()].filter(x => !before.has(x));
     problems = [
-      (!files.length || tree === mend?.tree) && 'You said it is fixed, but no file changed.',
+      // Where one side deleted a file and the other changed it, git leaves the changed one, without a mark: that can be right.
+      (!files.length || tree === mend?.tree && !mend.conflict) && 'You said it is fixed, but no file changed.',
       files.length > maxFiles && `The change touches ${files.length} files; at most ${maxFiles}.`,
       lines > maxLines && `The change is ${lines} lines; at most ${maxLines}.`,
       stat.some(([plus]) => plus === '-') && 'The change has a binary file. Nobody can read it, so it cannot be published.',

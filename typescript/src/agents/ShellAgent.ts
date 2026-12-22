@@ -177,9 +177,11 @@ export class ShellAgent extends BasicAgent {
       // An approved command runs as it was approved. A git command nobody was asked about runs from the words that were
       // checked, without a shell that could make others of them.
       const asked = !safety.safe || safety.requiresApproval || place;
-      const { stdout, stderr } = git && !asked
-        ? await execFileAsync('git', shellWords(command)!.slice(1), { ...options, env: gitEnv(command) })
-        : await execAsync(command, options);
+      const running = git && !asked
+        ? execFileAsync('git', shellWords(command)!.slice(1), { ...options, env: gitEnv(command) })
+        : execAsync(command, options);
+      if (git) running.child.stdin?.end(); // Some git commands read a list from there and would wait for it.
+      const { stdout, stderr } = await running;
 
       const output = stdout || stderr;
       return JSON.stringify({

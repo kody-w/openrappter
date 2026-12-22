@@ -161,6 +161,7 @@ describe('git is no way round', () => {
       expect(git('-C', at, 'diff', '--cached', '--name-only').trim()).toBe('a.txt');
       expect(await run('git commit -m x')).toMatchObject({ status: 'success' });
       writeFileSync(join(at, 'a.txt'), 'changed');
+      expect(await run('git cat-file --batch-check')).toMatchObject({ status: 'success' }); // Reads a list: there is none.
       for (const command of ['git fetch . *', 'git diff *', 'git log *', 'git diff [-]*', 'git ls-remote . *', 'git pull . *', 'git show ?-output=*']) await run(command);
       for (const file of ['STARTED', 'WRITTEN']) expect(existsSync(join(at, file)), file).toBe(false);
       for (const command of ['GIT_SSH_COMMAND=id git fetch', 'A=b git status', '/usr/bin/git status', "g'i't -c alias.x=!id x"]) expect(await run(command), command).toMatchObject({ status: 'error' });

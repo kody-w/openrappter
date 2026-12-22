@@ -203,6 +203,7 @@ class ShellAgent(BasicAgent):
             result = subprocess.run(
                 shell_words(command) if unasked else command,
                 shell=not unasked,
+                stdin=subprocess.DEVNULL if git else None,  # Some git commands read a list from there and would wait.
                 capture_output=True,
                 text=True,
                 timeout=30,

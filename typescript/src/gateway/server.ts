@@ -29,7 +29,6 @@ import type {
 import { InvalidParams, RPC_ERROR, GatewayEvents } from './types.js';
 import type { CronJobs } from './cron-jobs.js';
 import { settingsStay, settingsView } from './settings-view.js';
-import { registerZenMethods } from './methods/zen-methods.js';
 import { registerShowcaseMethods } from './methods/showcase-methods.js';
 import { packStatus } from '../lan/pack.js';
 import { packFind } from '../lan/find.js';
@@ -1127,7 +1126,6 @@ export class GatewayServer {
     // Config methods
     this.registerMethod('config.get', async () => settingsView(this.dataDir), { requiresAuth: true });
     this.registerMethod('config.set', async () => settingsStay(), { requiresAuth: true });
-    registerZenMethods(this);
 
     // Showcase methods
     registerShowcaseMethods(this);

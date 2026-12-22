@@ -179,8 +179,6 @@ export class OpenRappterApp extends LitElement {
         return html`<openrappter-debug></openrappter-debug>`;
       case 'showcase':
         return html`<openrappter-showcase></openrappter-showcase>`;
-      case 'zen':
-        return html`<openrappter-zen></openrappter-zen>`;
       case 'accounts':
         return html`<openrappter-accounts></openrappter-accounts>`;
       default:
@@ -227,7 +225,6 @@ export class OpenRappterApp extends LitElement {
       presence: 'System Health',
       debug: 'Debug',
       showcase: 'Showcase',
-      zen: 'Zen',
       accounts: 'GitHub Accounts',
     };
     return titles[this.currentView];

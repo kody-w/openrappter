@@ -25,7 +25,10 @@ function shown(value: unknown, name: string): unknown {
 
 /** The settings this copy runs with, for a window that shows them: what is set, and what is known to be no secret. */
 export function settingsView(home?: string) {
-  const { data, path } = config(home);
+  let read: ReturnType<typeof config>;
+  // Node puts the text around a mistake into its message, and with it whatever stands there.
+  try { read = config(home); } catch { throw new Error('config.json cannot be read: it is not valid JSON, or a field in it is not what it should be. openrappter doctor says more on the machine itself.'); }
+  const { data, path } = read;
   return { raw: JSON.stringify(shown(data, ''), null, 2), format: 'json' as const, path };
 }
 

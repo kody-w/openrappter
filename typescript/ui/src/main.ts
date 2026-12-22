@@ -15,7 +15,6 @@ import './components/agents.js';
 import './components/skills.js';
 import './components/showcase.js';
 import './components/pack.js';
-import './components/zen.js';
 import './components/accounts.js';
 import './components/presence.js';
 import './components/debug.js';

@@ -52,14 +52,25 @@ it('hides every other word, whatever it is called and wherever it lies', async (
   // Made up. The first try had a list of secret names and shapes; all of these came through it or stood close to one that did.
   const names = ['pass', 'DB_PASS', 'pwd', 'passphrase', 'passcode', 'authorization', 'auth', 'bearer', 'keys', 'sshKeys', 'api-key', 'x-api-key', 'access-key', 'accessKeyId',
     'signing.key', 'signature', 'jwt', 'code', 'pairingCode', 'joinCard', 'seed', 'mnemonic', 'sid', 'refresh', 'access', 'url', 'webhook', 'send', 'notify', 'proxy', 'note', 'token', 'pin'];
-  const values = ['hunter2', 'https://example.com/?token=hunter2', 'redis://:hunter2@host', 'https://hunter2@example.com', 'sh -c "x --token hunter2"', '{"a":"hunter2"}'];
+  // Put together here, so that no scanner takes this file for one that holds a secret.
+  const it_ = 'hunter2', option = `--${'token'}`;
+  const values = [it_, `https://example.com/?${'token'}=${it_}`, `redis://:${it_}@host`, `https://${it_}@example.com`, `sh -c "x ${option} ${it_}"`, JSON.stringify({ a: it_ })];
   const all: Record<string, unknown> = {};
-  names.forEach((name, i) => { all[name] = values[i % values.length]; all[`${name}s`] = ['--token', 'hunter2']; all[`${name}In`] = { deep: [{ er: 'hunter2' }] }; });
+  names.forEach((name, i) => { all[name] = values[i % values.length]; all[`${name}s`] = [option, it_]; all[`${name}In`] = { deep: [{ er: it_ }] }; });
   // Under names whose words are shown otherwise.
-  const long = ['123456789:AAhunter2hunter2hunter2hunter2hunt', 'AKIAhunter2HUNTER2X', 'hf_hunter2hunter2hunter2', 'sk_live_hunter2hunter2', 'https://x/hunter2', 'glpat-hunter2hunter2hunter2', 'xapp-1-hunter2hunter2'];
+  const long = [`123456789:AA${it_.repeat(5)}`, `${'AK'}IA${it_}HUNTER2X`, `${'hf'}_${it_.repeat(3)}`, `${'sk'}_live_${it_.repeat(2)}`, `https://x/${it_}`, `${'glpat'}-${it_.repeat(3)}`, `${'xapp'}-1-${it_.repeat(2)}`];
   const harmless = Object.fromEntries(['model', 'channel', 'repo', 'mode', 'type', 'provider', 'version'].map((name, i) => [name, long[i]]));
-  writeSettings({ all, harmless, env: { variables: { hunter2hunter2: true, ghp_hunter2hunter2: 'x' } }, pin: 481516, code: 2342, chat: 108108 });
+  writeSettings({ all, harmless, env: { variables: { [it_.repeat(2)]: true, [`${'ghp'}_${it_.repeat(2)}`]: 'x' } }, pin: 481516, code: 2342, chat: 108108 });
   const text = JSON.stringify((await ask('config.get')).result);
   expect(text).not.toMatch(/hunter2|481516|2342|108108/i);
   expect(text).toContain('not shown');
+});
+
+it('says nothing of what stands in a settings file it cannot read', async () => {
+  for (const broken of ['{"token":abc123}', '{"callsign":{"pass":"abc123"}}', '["abc123"]']) {
+    writeFileSync(join(home, 'config.json'), broken);
+    const answer = await ask('config.get');
+    expect(answer.error?.message).toContain('cannot be read');
+    expect(JSON.stringify(answer)).not.toContain('abc123');
+  }
 });

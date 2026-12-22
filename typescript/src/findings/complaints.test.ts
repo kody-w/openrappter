@@ -1,0 +1,70 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { logger } from '../logging/logger.js';
+import { complaints, hearComplaints, saidBy } from './complaints.js';
+import { findings } from './index.js';
+
+let home: string, at: number, hear: ReturnType<typeof complaints>;
+const minute = 60_000, hour = 60 * minute;
+beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'complaints-')); at = 1e12; hear = complaints(home, () => at); });
+afterEach(() => { vi.restoreAllMocks(); rmSync(home, { recursive: true, force: true }); });
+const said = (text: string, times: number, every = 30 * minute, place?: string) => { for (let i = 0; i < times; i++) { hear(text, place); at += every; } };
+
+it('writes down what comes back for an hour, once a day, and not what is said once or in one burst', () => {
+  said('Visit not confirmed', 1);
+  said('Port is taken', 50, 1000);
+  expect(findings(home)).toEqual([]);
+  said('Carrier task failed', 100, minute, 'lan/carriers');
+  expect(findings(home)).toMatchObject([{ kind: 'complaint', subject: 'lan/carriers: Carrier task failed', count: 1 }]);
+  said('Carrier task failed', 30, hour, 'lan/carriers');
+  expect(findings(home)).toMatchObject([{ count: 2 }]);
+});
+
+it('starts anew after a day of quiet', () => {
+  said('Scan failed', 2, 40 * minute); at += 25 * hour; said('Scan failed', 1);
+  expect(findings(home)).toEqual([]);
+});
+
+it('counts one fault as one, whatever it names, and gives no name, path, address or token away', () => {
+  const token = 'ghp_' + 'a1B2'.repeat(9);
+  const words = (n: number) => `\x1b[33mFold from "Kim's Mac ${n}" failed at ${homedir()}/work/secret-${n}/x.json via https://kim:pw@host.example/p?key=${n} (${['kim', 'host.example'].join('@')}) id 4f3e${n} ${token}\x1b[0m\nsecond line`;
+  for (let n = 0; n < 4; n++) { hear(words(n), 'lan/absorb'); at += 30 * minute; }
+  const [item, ...more] = findings(home);
+  expect(more).toEqual([]);
+  for (const no of ['Kim', 'kim', 'secret', 'host.example', homedir(), token, '4f3e']) expect(item.subject).not.toContain(no);
+  expect(item.subject).toMatch(/^lan\/absorb: Fold from … failed at …/);
+  for (const no of [homedir(), token, 'kim:pw', 'key=3']) expect(item.detail).not.toContain(no);
+});
+
+it('forgets the longest silent first and never grows without end', () => {
+  said('The one that stays', 2, 40 * minute);
+  for (let i = 0; i < 150; i++) hear(`word${'abcdefghij'[i % 10].repeat(3)}${'klmnopqrst'[Math.floor(i / 10) % 10].repeat(3)}${'uv'[Math.floor(i / 100)].repeat(3)} broke`);
+  hear('The one that stays');
+  expect(findings(home).map(f => f.subject)).toEqual(['The one that stays']);
+});
+
+it('knows which file of ours said it, on every system', () => {
+  expect(saidBy('Error\n    at listen (file:///opt/x/dist/findings/complaints.js:60:9)\n    at warn (file:///opt/x/dist/lan/absorb.js:9:1)', 'file:///opt/x/dist/')).toBe('lan/absorb');
+  expect(saidBy('Error\n    at x (/opt/x/dist/logging/logger.js:1:1)\n    at y (node:internal/x:1:1)', 'file:///opt/x/dist/')).toBeUndefined();
+});
+
+it('listens to the console and the log, which still say what they said', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+  const clock = vi.spyOn(Date, 'now');
+  hearComplaints(home);
+  const nasty = { get broken() { throw new Error('no'); } };
+  for (let i = 0; i < 3; i++) {
+    clock.mockReturnValue(1e12 + i * 40 * minute);
+    console.warn('Pairing data is odd:', new Error('bad shape'));
+    console.error('Could not save', nasty);
+    logger.child('channel').warn('transport failed', { code: 'denied' });
+    logger.info('all is well');
+  }
+  expect(warn).toHaveBeenCalledTimes(3); expect(error).toHaveBeenCalledTimes(3);
+  const all = findings(home).map(f => f.subject);
+  expect(all).toHaveLength(3);
+  for (const one of [/Could not save/, /^channel: transport failed/, /Pairing data is odd: bad shape/]) expect(all).toContainEqual(expect.stringMatching(one));
+});

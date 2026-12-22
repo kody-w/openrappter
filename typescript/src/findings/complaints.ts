@@ -1,0 +1,72 @@
+/**
+ * What the gateway complains about, heard. It says plenty on its console, and in the background nobody reads that: one copy
+ * said 395 times that a channel could not open its database, and it never became anybody's work. A complaint that comes
+ * back over more than an hour becomes a finding, counted once a day. One that is said once and passes is life.
+ */
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { inspect, stripVTControlCharacters } from 'node:util';
+import { logger, type LogEntry } from '../logging/logger.js';
+import { note } from './index.js';
+
+const hour = 3_600_000, day = 24 * hour;
+/** Messages quote addresses and headers. What could be a token does not go into a file others are given to read. */
+export const redact = (text: string) => text.replace(/\d{6,}:[\w-]{20,}/g, '…').replace(/\?[^\s)"']+/g, '?…').replace(/(:\/\/)[^\s/@]+@/g, '$1…@').replace(/[\w+=-]{24,}/g, '…');
+/** The part of a complaint that stays the same: no names, paths, addresses, numbers or quoted words. The subject goes to
+ * paired members and is what the finding is counted by. */
+const same = (text: string) => redact(text).replace(/"[^"]*"|`[^`]*`|“[^”]*”|(?<!\w)'[^']*'(?!\w)/g, '…').replace(/\b\w+:\/\/\S+/g, '…').replace(/[\w.+-]+@[\w.-]+/g, '…')
+  .replace(/(?:[A-Za-z]:)?(?:[/\\][^\s:,;)]+)+/g, '…').replace(/[\w-]*\d[\w.:-]*/g, '#').replace(/[^\x20-\x7e…]/g, '').replace(/\s+/g, ' ').trim();
+
+const here = new URL('../', import.meta.url).href;
+/** The file of ours that said it, such as `lan/absorb`. */
+export function saidBy(stack = '', own = here) {
+  for (const root of [own, fileURLToPath(own)]) {
+    for (const line of stack.split('\n')) {
+      const at = line.indexOf(root);
+      const file = at < 0 ? '' : line.slice(at + root.length).replace(/\\/g, '/').replace(/\.[cm]?[jt]s\b.*$/, '');
+      if (file && !/^(findings\/complaints|logging\/)/.test(file)) return file;
+    }
+  }
+  return undefined;
+}
+
+export function complaints(home: string, now: () => number = Date.now) {
+  const heard = new Map<string, { first: number; last: number; count: number; noted?: number }>();
+  return (text: string, place?: string) => {
+    const told = same(stripVTControlCharacters(text).split('\n')[0]).slice(0, 90);
+    if (!/[a-z]{3}/i.test(told)) return;
+    const subject = `${place ? `${place}: ` : ''}${told}`, at = now();
+    const old = heard.get(subject);
+    // Quiet for a day is over: what comes then starts anew.
+    const c = old && at - old.last < day ? old : { first: at, last: at, count: 0 };
+    c.count++; c.last = at;
+    heard.delete(subject); heard.set(subject, c); // The one heard last is the one kept longest.
+    if (heard.size > 200) heard.delete(heard.keys().next().value!);
+    if (c.count < 3 || at - c.first < hour || (c.noted !== undefined && at - c.noted < day)) return;
+    c.noted = at;
+    note(home, 'complaint', subject, `The gateway said this ${c.count} times in ${Math.max(1, Math.round((at - c.first) / hour))} hour(s)${place ? `, from ${place}` : ''}: ` +
+      redact(stripVTControlCharacters(text)).replaceAll(homedir(), '~').replace(/\s+/g, ' ').slice(0, 300), at);
+  };
+}
+
+/** Listen to this process from now on. What it says still goes where it went. */
+export function hearComplaints(home: string) {
+  const hear = complaints(home);
+  let inside = false; // Whatever goes wrong while listening is not listened to.
+  const listen = (text: () => string, place?: string) => {
+    if (inside) return;
+    inside = true;
+    try { hear(text(), place ?? saidBy(new Error().stack)); } catch { /* Listening must never break what is listened to. */ }
+    finally { inside = false; }
+  };
+  for (const level of ['warn', 'error'] as const) {
+    const say = console[level];
+    console[level] = (...args: unknown[]) => {
+      say.apply(console, args);
+      listen(() => args.map(a => typeof a === 'string' ? a : a instanceof Error ? a.message : inspect(a, { depth: 2, breakLength: Infinity })).join(' '));
+    };
+  }
+  logger.addTransport({ write(entry: LogEntry) {
+    if (['warn', 'error', 'fatal'].includes(entry.level)) listen(() => [entry.message, entry.data ? inspect(entry.data, { depth: 2, breakLength: Infinity }) : '', entry.error?.message ?? ''].join(' ').trim(), entry.component);
+  } });
+}

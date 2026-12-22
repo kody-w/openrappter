@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, testsRun, whatFailed,
+import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, testsRun, whatFailed,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -819,7 +819,7 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
   it('runs only the failed files again, and says so', async () => {
     const dir = machine('exit 0');
     expect(await checks(dir, ['typescript/src/x.ts'], 60_000)).toEqual({ ran: ['npm run lint', 'npm run build',
-      'npm test (2 test files passed only when run again alone: src/a.test.ts, src/b/c.test.ts)'] });
+      'npm test (2 test files passed only when run again alone: src/a.test.ts, src/b/c.test.ts)'], alone: ['src/a.test.ts', 'src/b/c.test.ts'] });
     expect(called()).toEqual(['npm run lint', 'npm run build', 'npm test', 'npx vitest run src/a.test.ts src/b/c.test.ts']);
   });
 
@@ -1499,3 +1499,14 @@ it('finds in a log what failed', () => {
   expect(text('', ' FAIL  src/b.test.ts', 'x'.repeat(50_000))).toHaveLength(6000);
 });
 
+
+it('writes down a test that fails beside the others, and lets it go when all pass', () => {
+  const open = () => findings(home).map(f => [f.kind, f.subject, f.count]);
+  noteShaky(home, ['src/lan/a.test.ts', 'src/b.test.ts'], ['typescript/src/b.test.ts']); // The change touches b: that may be the change.
+  expect(open()).toEqual([['test', 'src/lan/a.test.ts fails beside the others and passes alone', 1]]);
+  expect(next(findings(home), buildState(home))).toBeUndefined(); // Once is chance.
+  noteShaky(home, ['src/lan/a.test.ts'], []);
+  expect(next(findings(home), buildState(home))).toMatchObject({ kind: 'test', count: 2 });
+  noteShaky(home, [], []);
+  expect(open()).toEqual([]);
+});

@@ -64,7 +64,7 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
     const build = short(kept.checked.target);
     const tried = triedHere(kept, kept.checked.target);
     checks.push(tried ? { name: 'Update', status: 'warn', message: `build ${build} was tried and put back: ${tried.reason}`,
-      detail: `It is tried again ${again(tried)}, or now: openrappter update --force` }
+      detail: `It is tried again ${again(tried)}, or now: openrappter update${tried.own ? '' : ' --force'}` }
       : kept.checked.behind && !kept.checked.ahead ? { name: 'Update', status: 'warn',
         message: `build ${build} is out (${kept.checked.behind} commit(s) newer, ${channel})`,
         detail: mode === 'off' ? 'Run: openrappter update' : `This machine ${mode === 'auto' ? 'updates by itself' : 'asks you'} once the pack has proven it. Now: openrappter update` }

@@ -6,6 +6,7 @@ import { addMiss, misses } from './misses.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
+import { answer, listOpen } from '../needs/index.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, testsRun, whatFailed,
   storeState, type Deps } from './index.js';
@@ -529,7 +530,8 @@ describe('merging its own', () => {
     const f = note(home, 'stall', 'gateway', 'It stalled')!;
     open(f); pr = green;
     configure({ mode: 'pr' });
-    expect(await followPulls(home, deps())).toEqual(['#7 gateway: merging is left to a person']);
+    expect(await followPulls(home, deps())).toEqual(['#7 gateway: waiting for your answer on a card']);
+    expect(did('merge')).toEqual([]);
     configure({ mode: 'merge' });
     expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged']);
     expect(did('merge')).toEqual([['pr', 'merge', '7', '-R', 'someone/rappter', '--squash', '--match-head-commit', head]]);
@@ -545,18 +547,81 @@ describe('merging its own', () => {
 
   it.each([
     [{ isDraft: true }, 'still has objections'], [{ headRefOid: 'b'.repeat(40) }, 'changed after'],
-    [{ files: [{ path: 'typescript/src/needs/index.ts' }] }, 'a person merges'], [{ files: [] }, 'file list'],
+    [{ files: [{ path: 'typescript/src/needs/index.ts' }] }, 'waiting for your answer'], [{ files: [] }, 'file list'],
     [{ statusCheckRollup: [{ name: 'CI', conclusion: 'FAILURE' }] }, 'CI did not pass'],
     [{ statusCheckRollup: [...green.statusCheckRollup, { name: 'Mac app', status: 'QUEUED', conclusion: '' }] }, 'Mac app has not finished'],
     [{ statusCheckRollup: [...green.statusCheckRollup, { context: 'Scan', state: 'PENDING' }] }, 'Scan has not finished'],
     [{ statusCheckRollup: [] }, 'no check has run'], [{ statusCheckRollup: [{ name: 'Mac', conclusion: 'SKIPPED' }] }, 'no check has run'],
-    [{ mergeStateStatus: 'BLOCKED' }, 'blocked'], [{ comments: [{}] }, 'someone wrote'], [{ reviews: [{ state: 'CHANGES_REQUESTED' }] }, 'someone wrote'],
+    [{ mergeStateStatus: 'BLOCKED' }, 'blocked'], [{ comments: [{}] }, 'waiting for your answer'], [{ reviews: [{ state: 'CHANGES_REQUESTED' }] }, 'someone wrote'],
   ])('does not merge with %j', async (change, why) => {
     open(note(home, 'stall', 'gateway', 'It stalled')!);
     configure({ mode: 'merge' });
     pr = { ...green, ...change };
     expect((await followPulls(home, deps()))[0]).toContain(why);
     expect(did('merge')).toEqual([]);
+  });
+
+  describe('when only a person may merge it', () => {
+    const cards = async () => (await listOpen(home)).filter(c => c.source === 'builder');
+    const inPack = { ...green, files: [{ path: 'typescript/src/lan/server.ts' }] };
+    let f: Finding;
+    beforeEach(() => { f = note(home, 'stall', 'gateway', 'It stalled')!; open(f); configure({ mode: 'pr' }); pr = inPack; });
+
+    it('asks the owner once, and a yes merges exactly what they were asked about', async () => {
+      expect((await followPulls(home, deps()))[0]).toContain('waiting for your answer');
+      await followPulls(home, deps());
+      const [card, ...rest] = await cards();
+      expect(rest).toEqual([]);
+      expect(card).toMatchObject({ class: 'other', title: expect.stringContaining('#7') });
+      expect(card.ctx).toContain('/pull/7');
+      expect(card.ctx).toContain('typescript/src/lan/server.ts');
+      expect(did('merge')).toEqual([]);
+      await answer(card.id, 1, 'owner', home);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged']);
+      expect(did('merge')).toEqual([['pr', 'merge', '7', '-R', 'someone/rappter', '--squash', '--match-head-commit', head]]);
+    });
+
+    it('asks again when something new is said about it, and takes the old question back', async () => {
+      await followPulls(home, deps());
+      const [first] = await cards();
+      pr = { ...inPack, comments: [{}] };
+      await followPulls(home, deps());
+      const now = await cards();
+      expect(now).toHaveLength(1);
+      expect(now[0].id).not.toBe(first.id);
+      expect(now[0].ctx).toContain('1 comment(s) on it: read them first');
+      // A yes given before the comment came is no yes to what it says.
+      pr = inPack; open(f); await followPulls(home, deps());
+      await answer((await cards())[0].id, 1, 'owner', home);
+      pr = { ...inPack, comments: [{}, {}] };
+      expect((await followPulls(home, deps()))[0]).toContain('waiting for your answer');
+      expect(did('merge')).toEqual([]);
+    });
+
+    it('does not ask while anything but the word is missing, or with the builder off', async () => {
+      for (const change of [{ isDraft: true }, { headRefOid: 'b'.repeat(40) }, { mergeStateStatus: 'DIRTY' }, { reviews: [{ state: 'CHANGES_REQUESTED' }] },
+        { statusCheckRollup: [{ name: 'CI', conclusion: 'FAILURE' }] }, { statusCheckRollup: [{ name: 'CI', status: 'QUEUED', conclusion: '' }] }]) {
+        open(f); pr = { ...inPack, ...change };
+        await followPulls(home, deps());
+        expect(await cards(), JSON.stringify(change)).toEqual([]);
+      }
+      open(f); pr = inPack; configure({ mode: 'off' });
+      await followPulls(home, deps());
+      expect(await cards()).toEqual([]);
+    });
+
+    it('leaves it on "Not now", closes it on "No", and takes no yes from somebody who stands in', async () => {
+      await followPulls(home, deps());
+      await answer((await cards())[0].id, 1, 'stand-in', home, true);
+      expect((await followPulls(home, deps()))[0]).toContain('you said not now');
+      expect(await cards()).toEqual([]); // And does not ask about the same thing again.
+      expect(did('merge')).toEqual([]);
+      pr = { ...inPack, comments: [{}] };
+      await followPulls(home, deps());
+      await answer((await cards())[0].id, 3, 'owner', home);
+      await followPulls(home, deps());
+      expect(did('close')).toEqual([['pr', 'close', '7', '-R', 'someone/rappter']]);
+    });
   });
 
   it('needs every named check to have run and passed, not only nothing to have failed', async () => {

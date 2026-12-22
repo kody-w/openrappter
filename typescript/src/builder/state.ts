@@ -50,6 +50,8 @@ const attempt = z.object({
   fault: finding.extend({ from: z.string().array() }).optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */
   foreign: z.boolean().optional(),
+  /** What the owner said on a card about merging it, and for which state of it (`mergeKey`). */
+  word: z.object({ key: z.string(), said: z.enum(['merge', 'later', 'close']) }).optional(),
   /** When GitHub merged it, which can be long before it is noticed here. */
   mergedAt: z.number().optional(),
 });
@@ -138,17 +140,18 @@ export const maxRefusals = 3;
 /** The pull request to repair next, if any. */
 export const toRepair = (s: State) => openPulls(s).find(([, a]) => a.broken && a.broken.head === a.head && (a.repairs ?? 0) < maxRepairs);
 
-/** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
-export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {
-  if (set.mode !== 'merge') return 'merging is left to a person';
-  if (a.foreign) return 'another member asked for it, so a person merges it';
+/** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. With `word`
+ * the owner decides on a card: then only what no yes can settle counts, and the card says if somebody wrote on it. */
+export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>, word = false): string | undefined {
+  if (set.mode === 'off' || !word && set.mode !== 'merge') return 'merging is left to a person';
+  if (a.foreign && !word) return 'another member asked for it, so a person merges it';
   if (p.isDraft || !a.approved) return 'the second reader still has objections';
   if (p.headRefOid !== a.head) return 'it changed after the second reader read it';
-  if (p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';
+  if (!word && p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';
   if (!p.files.length || p.files.length >= 100 || !a.files.length) return 'its file list cannot be checked';
   // GitHub shows only the new name of a renamed file; the list made while building has both.
   const person = needsPerson([...a.files, ...p.files.map(f => f.path)], set);
-  if (person.length) return `a person merges changes to ${person[0]}`;
+  if (person.length && !word) return `a person merges changes to ${person[0]}`;
   const name = (c: (typeof p.statusCheckRollup)[number]) => c.name ?? c.context ?? 'a check';
   const result = (c: (typeof p.statusCheckRollup)[number]) => c.conclusion || c.state || '';
   const failed = p.statusCheckRollup.find(c => /^(FAILURE|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE|STALE)$/.test(result(c)));

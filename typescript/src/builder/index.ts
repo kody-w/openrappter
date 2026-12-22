@@ -13,6 +13,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { closeFinding, findings, note, type Finding } from '../findings/index.js';
+import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
@@ -1098,6 +1099,32 @@ async function onlyTookInMain(deps: Deps, repo: string, read: string, now: strin
 }
 
 /** Look after the pull requests this machine opened: note what became of them, and merge what the rule allows. */
+/** One card for one state of a pull request: a new commit, or something new said about it, is a new question. */
+export const mergeKey = (pr: number, head: string, comments: number) => `merge-${pr}-${head.slice(0, 12)}-${comments}`;
+/** The owner's yes or no to merging it; undefined until they answer. Nobody who stands in can say yes: the class is `other`. */
+async function ownersWord(home: string, repo: string, a: Attempt, p: z.infer<typeof pull>): Promise<NonNullable<Attempt['word']>['said'] | undefined> {
+  const id = mergeKey(a.pr!, a.head!, p.comments.length);
+  if (a.word?.key === id) return a.word.said;
+  const said = await readAnswer(id, home);
+  if (said) {
+    a.word = { key: id, said: said.standIn ? 'later' : said.choice === 1 ? 'merge' : said.choice === 3 ? 'close' : 'later' };
+    return a.word.said;
+  }
+  if (await get(id, home)) return undefined;
+  const files = p.files.map(f => f.path), more = files.length - 5;
+  await create(`Merge the fix #${a.pr}: ${p.title.slice(0, 120)}?`, ['Merge it', 'Not now', 'No, close it'], { id, class: 'other', source: 'builder', gateway: false,
+    ctx: [`The builder made it for: ${a.subject}. Every check passed and a second AI that read it has no objection. No machine has run it for real yet.`,
+      ...p.comments.length ? [`${p.comments.length} comment(s) on it: read them first.`] : [],
+      `It changes ${files.slice(0, 5).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
+      'After a yes one machine tries the build before the others take it, and puts it back by itself if anything is worse.',
+      `https://github.com/${repo}/pull/${a.pr}`].join(' ') }, home);
+  return undefined;
+}
+/** Questions about a state of it that is past are nobody's to answer any more. */
+async function dropCards(home: string, pr: number, current?: string) {
+  for (const card of await listOpen(home)) if (card.source === 'builder' && card.id.startsWith(`merge-${pr}-`) && card.id !== current) await withdraw(card.id, home);
+}
+
 export async function followPulls(home: string, deps: Deps): Promise<string[]> {
   const set = buildSettings(home);
   const mine = openPulls(buildState(home)).filter(([, a]) => a.pr);
@@ -1111,10 +1138,13 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
     const look = () => lookAt(deps, repo!, a.pr!);
     try {
       let p = await look();
+      const before = a.head;
       // First of all: with main taken in it is still its own, also for the words that are not said yet.
       if (p.state === 'OPEN' && a.refreshing && p.headRefOid !== a.head &&
         await onlyTookInMain(deps, repo!, a.head!, p.headRefOid) && a.patch === await patchOf(deps, repo!, a.pr!)) {
         Object.assign(a, { head: p.headRefOid, based: a.asked ?? 0, asked: undefined, refreshing: undefined, patch: undefined });
+        // The same change on a newer main: the owner's yes was for just this.
+        if (a.word?.said === 'merge' && a.word.key === mergeKey(a.pr!, before!, p.comments.length)) a.word.key = mergeKey(a.pr!, a.head!, p.comments.length);
       }
       let mute = '';
       if (a.unsaid) {
@@ -1125,7 +1155,15 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
       if (p.state === 'OPEN') {
         // Behind main is the one thing GitHub can object to that taking main in settles.
         const isBehind = p.mergeStateStatus === 'BEHIND';
-        let wait = holdsMerge(set, a, isBehind ? { ...p, mergeStateStatus: 'CLEAN' } : p);
+        let close = false;
+        const seen = isBehind ? { ...p, mergeStateStatus: 'CLEAN' } : p;
+        let wait = holdsMerge(set, a, seen);
+        // Nothing is missing but a person's word: ask for it, wherever the owner is.
+        if (wait && !mute && !holdsMerge(set, a, seen, true)) {
+          const said = await ownersWord(home, repo!, a, p);
+          wait = said === undefined ? 'waiting for your answer on a card' : said === 'merge' ? undefined : said === 'later' ? 'you said not now' : 'you said close it';
+          close = said === 'close';
+        }
         // Green on the main of days ago says nothing about today's. Take main in first; the checks then run again.
         if (!wait && !mute && (isBehind || Date.now() - a.based > fresh)) {
           const behind = await deps.gh('api', `repos/${repo}/compare/main...${a.head}`, '-q', '.behind_by');
@@ -1163,7 +1201,10 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
         // Not merged under the words of the change before.
         if (mute && !failed.length) wait = mute;
-        if (wait) a.waiting = wait;
+        if (close) {
+          await deps.gh('pr', 'close', String(a.pr), '-R', repo!); // Not deleted: the branch stays, and it can be opened again.
+          p = await look();
+        } else if (wait) a.waiting = wait;
         else {
           // The exact commit that was read, or nothing. Never with admin rights.
           await deps.gh('pr', 'merge', String(a.pr), '-R', repo!, '--squash', '--match-head-commit', a.head!);
@@ -1174,6 +1215,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), mergedAt: Date.parse(p.mergedAt ?? '') || undefined, waiting: undefined });
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
+      await dropCards(home, a.pr, p.state === 'OPEN' ? mergeKey(a.pr, a.head!, p.comments.length) : undefined);
       lines.push(`#${a.pr} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}`);
     } catch (error) { lines.push(`#${a.pr}: could not look (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`); }
     const s = buildState(home);

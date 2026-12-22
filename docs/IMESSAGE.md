@@ -39,6 +39,7 @@ conversation-specific projection:
   dinner with family with this group");
 - to share or forget a fact that says "not", or that names someone else's thing
   ("Ann's pin"), say those words too;
+- a withdrawal that names another group is not taken for this one; say this group too;
 - a withdrawal ("actually, do not share the launch code anymore") counts anywhere
   in the message, but must still name the fact;
 - missing, malformed, ambiguous, or negated consent fails closed;

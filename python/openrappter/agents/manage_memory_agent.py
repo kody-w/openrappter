@@ -58,6 +58,10 @@ _NEGATIONS = frozenset(
     "no not never none nobody nothing neither nor without cannot false untrue".split()
 )
 _OTHER_OWNERS = frozenset("your his her their".split())
+# These end like a possessive and are none.
+_NOT_OWNERS = frozenset(
+    "user's owner's it's that's there's here's what's who's he's she's let's".split()
+)
 # Words that may lead to who is told: "dinner with family" is a fact or an audience.
 _AUDIENCE_LEADS = frozenset("with to among in on for".split())
 
@@ -91,8 +95,8 @@ def _names_fact(name: list[str], fact: list[str], action: str) -> bool:
         )
         of_another = any(
             word in _OTHER_OWNERS
-            or (word.endswith("'s") and word not in ("user's", "owner's"))
-            for word in before
+            or (word.endswith(("'s", "s'")) and word not in _NOT_OWNERS)
+            for word in before + fact[end:]
         )
         if not negated and not of_another:
             return True
@@ -619,6 +623,15 @@ class ManageMemoryAgent(BasicAgent):
             # is said as well, that is no permission for it.
             if action == "share" and not here_said and (
                 _AUDIENCE_LEADS & set(name) or (how["tell"] and not how["about"])
+            ):
+                return []
+            # "Do not share dinner with family" said here may mean the family. Taking it for
+            # this audience would report a withdrawal and leave the one that was meant.
+            if action == "revoke" and not here_said and any(
+                target != audience_id
+                and f" {' '.join(_words(alias))} " in f" {said} "
+                for alias, target in context.get("known_group_audiences", {}).items()
+                if _words(alias)
             ):
                 return []
             if set(name) - _NOT_A_NAME:

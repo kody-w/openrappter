@@ -700,6 +700,10 @@ def _ask(tmp_path, action, utterance, facts):
         ("share", "you may share bo is ill", ["it is not true that bo is ill"]),
         ("share", "you may share bo is ill", ["bo is ill no longer"]),
         ("share", "you may share my pin", ["ann's pin is 42"]),
+        ("share", "you may share my pin", ["the pin for ann\u2019s card is 42"]),
+        ("forget", "forget my pin", ["the pin for her card is 42"]),
+        # Said here, but maybe about the family: not a withdrawal for this group.
+        ("revoke", "do not share dinner with family", ["dinner with family is friday"]),
         ("forget", "forget bo is ill", ["bo is not ill"]),
         # A withdrawal must name the fact too, wherever it stands.
         ("revoke", "actually, do not share the launch date", ["the launch code is amber"]),
@@ -723,6 +727,12 @@ def test_consent_for_one_memory_is_not_taken_for_another(tmp_path, action, utter
         ("forget", "forget that launch detail.", ["this launch detail is private"]),
         ("share", "you may share bo is not ill", ["bo is not ill"]),
         ("share", "you may share my pin", ["the user's pin is 42"]),
+        ("share", "you may share my pin", ["the pin is 42, it's new"]),
+        (
+            "revoke",
+            "do not share dinner with family with this group",
+            ["dinner with family is friday"],
+        ),
         # This audience is said, so the other words are the fact.
         (
             "share",

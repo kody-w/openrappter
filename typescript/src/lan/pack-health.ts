@@ -49,7 +49,7 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
     const health = JSON.parse(readFileSync(join(home, 'lan', 'health.json'), 'utf8')) as {
       at: number; worst?: { ms: number; section: string }; scan?: { at?: number; ms: number; failed?: string; ready: boolean } };
     if (up && Date.now() - health.at < 60_000) {
-      const scan = health.scan ? health.scan.failed ? `inventory scan failed (${health.scan.failed}); scanning inline`
+      const scan = health.scan ? health.scan.failed ? `inventory scan failed (${health.scan.failed}); trying again`
         : health.scan.ready ? `inventory scan ${health.scan.ms} ms in the background` : 'first inventory scan running'
         : 'inventory scanned inline';
       checks.push(health.worst

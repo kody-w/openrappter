@@ -15,7 +15,8 @@ export type Settings = z.infer<typeof settings>;
 export const updateSettings = (home: string) => settings.parse(config(home).data.update ?? {});
 
 const state = z.object({
-  bad: z.record(z.string(), z.object({ reason: z.string(), at: z.number() })).default({}),
+  /** Builds tried and put back. With `until`, it may have been a slow member and not the build: tried again after that. */
+  bad: z.record(z.string(), z.object({ reason: z.string(), at: z.number(), until: z.number().optional() })).default({}),
   seen: z.record(z.string(), z.number()).default({}),
   declined: z.string().array().default([]),
   applied: z.object({ from: sha, to: sha, at: z.number(), lock: z.boolean().default(false) }).optional(),
@@ -43,6 +44,10 @@ export function storeState(home: string, next: State) {
 export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[] }
 export type Decision = { action: 'none' | 'ask' | 'update' } | { action: 'wait'; line: string };
 
+/** Why this build is not taken here now, if it was tried and put back. */
+export const tried = (s: State, target: string, now = Date.now()) =>
+  s.bad[target] && (s.bad[target].until ?? Infinity) > now ? s.bad[target] : undefined;
+
 /**
  * Whether this member should take a build now. The lowest id goes first; each next member waits until every member
  * before it has run the build for the soak time, nobody moves while another member is still soaking, and nobody takes
@@ -53,8 +58,9 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   const { mode, self, target, state: s, members, now, soakMs } = input;
   const build = short(target);
   if (mode === 'off') return { action: 'none' };
-  if (s.bad[target]) {
-    return { action: 'wait', line: `Build ${build} was tried here and put back (${s.bad[target].reason}); waiting for a newer build` };
+  const undoneHere = tried(s, target, now);
+  if (undoneHere) {
+    return { action: 'wait', line: `Build ${build} was tried here and put back (${undoneHere.reason}); ${undoneHere.until ? 'it is tried again later' : 'waiting for a newer build'}` };
   }
   const undone = members.find(m => m.bad?.includes(build));
   if (undone) return { action: 'wait', line: `${undone.name} tried build ${build} and put it back; this machine stays as it is` };

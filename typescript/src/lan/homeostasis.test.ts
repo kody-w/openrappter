@@ -13,7 +13,8 @@ import { collapseEvidence } from './collapse.js';
 import { audit, digestHive, proposals } from './digest.js';
 import { checkpoint, log, restore } from './fold.js';
 import { dig, eligible, harvest, harvestList, job } from './harvest.js';
-import { hash, holdings } from './holdings.js';
+import { freshHoldings, hash, holdings, quickHoldings, serveHoldings } from './holdings.js';
+import { floor } from './inventory-cache.js';
 import { ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
 import { runIsolated, sandbox, scratch } from './judge-runner.js';
 import { append, changes, history, merge } from './ledger.js';
@@ -54,6 +55,25 @@ it('runs due gateway rhythms only while idle and stops with the gateway', async 
   stop();
   await vi.advanceTimersByTimeAsync(day);
   expect(vitals(home)?.time).toBe(time);
+});
+
+it('never scans inline while serving: a failed first scan means not ready, and is tried again soon', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let scans = 0;
+  const stop = serveHoldings(home, async () => {
+    if (!scans++) { vi.setSystemTime(Date.now() + 120_000); throw new Error('spawnSync git ETIMEDOUT'); }
+    return { items: [], hidden: [], facts: { abilities: [], specialties: [] } as never, paths: [] };
+  })!;
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(quickHoldings(home)).toBeUndefined();
+    expect(() => holdings(home)).toThrow('has not finished');
+    await vi.advanceTimersByTimeAsync(floor); // Not five times the two minutes the failed one took.
+    expect(scans).toBe(2);
+    expect((await freshHoldings(home)).items).toEqual([]);
+  } finally { stop(); }
+  expect(holdings(home).items).toEqual([]); // Outside a gateway it scans when asked, as before.
 });
 
 it('goes on after a rollback from a build that saved a resting step this one does not have', () => {

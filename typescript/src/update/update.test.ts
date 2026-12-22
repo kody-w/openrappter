@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { stallAllowance, check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
+import { tried, stallAllowance, check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
 
 describe('self-update', () => {
   let root: string;
@@ -26,9 +26,9 @@ describe('self-update', () => {
     return sh(dir, 'rev-parse', 'HEAD');
   }
   // The "build" writes what the source says, so a test can read which commit the live dist came from.
-  function deps(over: Partial<Deps> = {}): Deps & { said: string[]; restarts: number; stops: number; notices: string[] } {
+  function deps(over: Partial<Deps> = {}): Deps & { said: string[]; restarts: number; stops: number; pauses: number; notices: string[] } {
     const d = {
-      said: [] as string[], restarts: 0, stops: 0, notices: [] as string[],
+      said: [] as string[], restarts: 0, stops: 0, pauses: 0, notices: [] as string[],
       say: (line: string) => { d.said.push(line); },
       build: async (ts: string, install: boolean) => {
         if (install) put(ts, 'node_modules/fresh.txt', 'fresh');
@@ -39,6 +39,7 @@ describe('self-update', () => {
       running: async () => true,
       stop: async () => { d.stops++; },
       restart: async () => { d.restarts++; },
+      pause: async () => { d.pauses++; },
       reach: async (): Promise<Reach[]> => [],
       watch: async () => undefined,
       notify: async (title: string) => { d.notices.push(title); },
@@ -329,6 +330,39 @@ describe('self-update', () => {
     expect(live()).toBe('four');
     expect(await rollback(home, deps(), 'asked', install)).toMatchObject({ status: 'rolled-back' });
     expect(live()).toBe('three');
+  });
+
+  it('waits for a busy member, and does not blame the build for one that stays silent on the old build too', async () => {
+    const ok = [{ id: 'a', name: 'A', out: true, in: true }], gone = [{ ...ok[0], out: false, in: null }];
+    let to = commit(origin, 'typescript/src.txt', 'two');
+    let answers: (typeof ok | typeof gone)[] = [ok, gone, gone, ok];
+    const reach = async () => answers.length > 1 ? answers.shift()! : answers[0];
+    let d = deps({ reach });
+    expect(await update(home, d, { root: install })).toMatchObject({ status: 'updated', to });
+    expect(d.pauses).toBe(2);
+
+    // Silent throughout, also once the old build is back: not the build.
+    to = commit(origin, 'typescript/src.txt', 'three');
+    answers = [ok, gone];
+    d = deps({ reach });
+    const done = await update(home, d, { root: install });
+    expect(done).toMatchObject({ status: 'rolled-back', to });
+    expect(done.message).toContain('it was not this build');
+    expect(live()).toBe('two');
+    const s = updateState(home);
+    expect(tried(s, to)).toMatchObject({ until: expect.any(Number) });
+    expect(tried(s, to, Date.now() + 3 * 3_600_000)).toBeUndefined();
+    expect((await update(home, deps(), { root: install })).status).not.toBe('updated');
+    s.bad[to].until = Date.now() - 1; storeState(home, s);
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to });
+
+    // Back as soon as the old build is: that is the build.
+    to = commit(origin, 'typescript/src.txt', 'four');
+    let undone = false;
+    d = deps({ reach: async () => live() === 'four' ? (undone = true, gone) : ok });
+    expect(await update(home, d, { root: install })).toMatchObject({ status: 'rolled-back' });
+    expect(undone).toBe(true);
+    expect(updateState(home).bad[to].until).toBeUndefined();
   });
 
   it('allows a longer freeze only where the running build itself froze lately', () => {

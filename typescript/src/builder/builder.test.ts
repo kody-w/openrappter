@@ -910,6 +910,14 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(existsSync(`${home}-trials`)).toBe(false);
   });
 
+  it('keeps an address it names out of the pull request', async () => {
+    const address = ['jane.roe', 'somecorp.com'].join('@');
+    breaker(`fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:true,tried:['commit by ${address}: kept'],problems:[]}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(words).toContain('found nothing');
+    expect(words).not.toMatch(/jane|somecorp/);
+  });
+
   it('is not believed for a file that holds no test', async () => {
     breaker(`fs.writeFileSync('trial.test.ts','// nothing');console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
     expect(await build(home, { ...deps(), trials: async () => false }, { asked: true })).toMatchObject({ status: 'draft' });

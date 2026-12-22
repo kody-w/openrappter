@@ -984,8 +984,10 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   const person = needsPerson(files, set);
   const objections = privateIn(home, problems.join('\n')) ? ['its words name something private, so they stay on the machine that built this'] : problems;
   const list = objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n');
-  const trialWords = (kept.states ?? []).slice(0, 12).map(line => `   - ${plain(line).replace(/\s*\n\s*/g, ' ')}`).join('\n');
-  const states = privateIn(home, trialWords) ? '   - (its words name something private)' : trialWords;
+  // Looked at as it was written: plain() changes an address so that the search no longer knows it.
+  const trialWords = (kept.states ?? []).slice(0, 12);
+  const states = privateIn(home, trialWords.join('\n')) ? '   - (its words name something private, so they stay on the machine that built this)'
+    : trialWords.map(line => `   - ${plain(line).replace(/\s*\n\s*/g, ' ')}`).join('\n');
   const title = plain(said.title.replace(/\s+/g, ' '));
   const body = `## Why
 

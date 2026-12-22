@@ -21,6 +21,25 @@ in [the owner's canon](canon.md): there "bones" are an organism's public skeleto
 | **Homeostasis** | Limits on speed, cost and number of open changes. Growth without them is a tumour. | [resting steps](homeostasis.md), `perDay`, `maxOpen` |
 | **Membrane** | What the person decides. Nothing inside may open it further; the person can, for stated kinds of question, until they close it again. | [approval cards](needs.md), and [stand-ins](stand-in.md) the owner turned on |
 
+## What it must still do
+
+The owner's stories judge every change. They are in the canon (RAPP's `HERO_USECASE.md`) and in the grail frame.
+
+- **Charizard in the woods.** Two friends, no internet, a device each. The agent passes from one to the other and runs there.
+  So: **sneakernet first.** Design for a file handed over with no network, then add the network.
+- **The Dream Catcher.** Lives that parted can still come together.
+- **Mom's Mixtape.** Someone who is not technical can do it alone.
+- **The Pizza Place.** Leave room for a life tied to a place.
+
+If the owner uses a name you don't know, look in the frame, then the canon. If the frame didn't hold it, say so, and change
+what makes the frame, with a check, so that the next one does.
+
+## One card to start from
+
+`docs/lineages/genus/2.json` is the grail: one frame with all it takes to go on. `cards/build.py` encloses it in one RAR card
+with the whole organism beside it (`cards/body.py`). `rebuild` brings that to life on a blank device with no network, and
+`hand` passes the card to a device nearby. The card itself is about 12 MB and is not kept in git.
+
 ## What self-building means
 
 > It's all just RAPP frames being dream caught back as individual instances of these same genus living out their lives all by

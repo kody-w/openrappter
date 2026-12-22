@@ -3,7 +3,7 @@
 
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py write <name> <commit> [<commit it began at>]
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py catch <decisions.json>
-  RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py meaning <meaning.json>
+  RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py add <kind> <payload.json>
   RAPP1=<checkout of kody-w/rapp-1> scripts/lineage.py verify
 
 A frame lists every part the lineage grew since the two parted: where it is, what it says it is for, what it offers and
@@ -145,8 +145,8 @@ if __name__ == "__main__":
         write(*sys.argv[2:])
     elif sys.argv[1:2] == ["catch"] and len(sys.argv) == 3:
         catch(sys.argv[2])
-    elif sys.argv[1:2] == ["meaning"] and len(sys.argv) == 3:
-        add("genus", "body.meaning", json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")))
+    elif sys.argv[1:2] == ["add"] and len(sys.argv) == 4:
+        add("genus", sys.argv[2], json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")))
     elif sys.argv[1:] == ["verify"]:
         verify()
     else:

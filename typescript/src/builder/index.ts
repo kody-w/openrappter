@@ -346,7 +346,8 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   const set = buildSettings(home);
   const why = set.invalid ? 'the builder settings in config.json are not valid' : opts.asked ? undefined : mayStart(set, buildState(home));
   if (why) return refused(why);
-  const list = packFindings(home);
+  // A person who names a fault may name any; by itself it keeps to what the owner allowed.
+  const list = packFindings(home).filter(item => opts.id || set.faults === 'pack' || item.from.includes('here'));
   const f = opts.id ? list.find(item => item.id.startsWith(opts.id!)) : next(list, buildState(home));
   if (!f) return { status: 'nothing', message: opts.id ? 'No open finding with that id.' : 'No open finding to build.' };
   if (openPulls(buildState(home)).some(([id]) => id === f.id)) return { status: 'nothing', message: `#${buildState(home).attempts[f.id].pr} is already open for ${f.id}.` };

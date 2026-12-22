@@ -57,12 +57,12 @@ it('joins one fault two members saw, and forgets what an unpaired or silent memb
     asked.push([method, params]);
     if (peer.id === cellar.id) throw new Error('403'); // An older build does not know the question.
     // An id that does not belong to its subject could claim another fault's branch.
-    return { id: peer.id, result: [said('check-in', 4, 9000), said('fold', 1, 2000), { ...said('forged', 1, 1), id: findingId('stall', 'fold') }] };
+    return { id: peer.id, result: [said('check-in', 4, 9000), said('fold', 9_000_000, 2000), { ...said('forged', 1, 1), id: findingId('stall', 'fold') }] };
   });
   const fixed = [{ id: 'b'.repeat(12), pr: 3, at: 5 }];
   await gatherFindings(home, local, fixed, ask as never);
   expect(asked).toEqual([['peer.findings', { fixed }], ['peer.findings', { fixed }]]);
-  expect(packFindings(home).map(i => [i.subject, i.count, i.last, i.from])).toEqual([['check-in', 5, 9000, ['here', 'Attic']], ['fold', 1, 2000, ['Attic']]]);
+  expect(packFindings(home).map(i => [i.subject, i.count, i.last, i.from])).toEqual([['check-in', 5, 9000, ['here', 'Attic']], ['fold', 100, 2000, ['Attic']]]);
   expect(findings(home)).toHaveLength(1); // Another member's faults are not written into this one's own list.
   ask.mockRejectedValue(new Error('gone'));
   await gatherFindings(home, local, [], ask as never);

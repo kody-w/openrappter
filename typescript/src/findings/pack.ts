@@ -64,6 +64,7 @@ export async function gatherFindings(home: string, local: LocalPeer, fixed: Fixe
   }));
 }
 
+/** The count is the other member's word, and the builder takes the highest first: more than a hundred says no more. */
 export type PackFinding = Finding & { from: string[] };
 /** What is open here and on paired members, one item per fault, with who saw it (`here` for this member). */
 export function packFindings(home: string, now = Date.now()): PackFinding[] {
@@ -78,8 +79,8 @@ export function packFindings(home: string, now = Date.now()): PackFinding[] {
       if (now - said.at > 86_400_000) continue;
       for (const item of said.items) {
         const same = all.get(item.id);
-        all.set(item.id, same ? { ...same, count: same.count + item.count, first: Math.min(same.first, item.first),
-          last: Math.max(same.last, item.last), from: [...same.from, from] } : { ...item, from: [from] });
+        all.set(item.id, same ? { ...same, count: same.count + Math.min(item.count, 100), first: Math.min(same.first, item.first),
+          last: Math.max(same.last, item.last), from: [...same.from, from] } : { ...item, count: Math.min(item.count, 100), from: [from] });
       }
     }
   }

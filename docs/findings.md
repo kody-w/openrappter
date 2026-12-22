@@ -38,9 +38,10 @@ openrappter findings --pack       # here and on every paired member, with who sa
 ```
 
 A fault two members saw is one item with both counts. While a member's builder is
-on, it asks the others every half hour, works through the joint list, and tells
-them what its merged pull requests fixed; the member that wrote the fault down
-closes it, unless it saw it again since. What a member said is kept for a day.
+on, it asks the others every half hour and tells them what its merged pull
+requests fixed; the member that wrote the fault down closes it, unless it saw it
+again since. The builder works on the others' faults only when it was turned on
+with `--pack`. What a member said is kept for a day.
 
 ## What stays private
 

@@ -114,7 +114,17 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     mkdirSync(join(home, 'findings/pack'), { recursive: true });
     save(join(home, 'peers.json'), JSON.stringify([]));
     vi.spyOn(pack, 'packFindings').mockReturnValue([{ v: 1, id, kind: 'stall', subject: 'elsewhere', detail: 'It stalled', first: 1, last: 2, count: 3, from: ['Attic'] }]);
-    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    // Not by itself, until the owner allows the pack's faults; a person may name one.
+    configure({ mode: 'pr' });
+    expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
+    const start = vi.fn();
+    tendBuilder(home, start, Date.now(), true);
+    expect(start).not.toHaveBeenCalled();
+    configure({ mode: 'pr', faults: 'pack' });
+    tendBuilder(home, start, Date.now(), true);
+    expect(start).toHaveBeenCalledTimes(1);
+    configure({});
+    expect(await build(home, deps(), { asked: true, id })).toMatchObject({ status: 'opened' });
     expect(git(bare, 'show', `build/${id}:src.js`)).toBe('fixed');
   });
 

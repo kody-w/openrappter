@@ -13,6 +13,9 @@ export const settings = z.object({
   writer: argv.optional(), reader: argv.optional(),
   perDay: z.int().min(1).max(24).default(2), maxOpen: z.int().min(1).max(20).default(2),
   minutes: z.int().min(5).max(240).default(45),
+  /** Whose faults it works on by itself: those seen here, or also what paired members say is wrong with them. The second
+   * lets another member start work here without a card, so it is the owner's to turn on. */
+  faults: z.enum(['here', 'pack']).default('here'),
   /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
   mergePaths: z.string().min(2).array().default([]),
   /** Checks that must have run and passed before it merges by itself. One that is missing or skipped is not a pass. */

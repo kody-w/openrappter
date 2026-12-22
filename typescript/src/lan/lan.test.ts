@@ -40,7 +40,7 @@ import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from 
 import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
-import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
+import { addRepo, cap, discoverRepos, importBundle, isBundleOf, permissions } from './repos.js';
 import { holds } from './pack-types.js';
 import { append, changes, exchangeDeltas, history, merge } from './ledger.js';
 import { tend } from './homeostasis.js';
@@ -796,6 +796,28 @@ describe('LAN peers', () => {
     expect(log(home).filter(j => j.restored)).toEqual([]);
   });
 
+  it('leaves what is in alone when a batch arrives twice', async () => {
+    const home = a.local.home;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    const names = Array.from({ length: 12 }, (_, n) => `m${n}_agent.py`); // Two batches.
+    for (const name of names) put(b.local.home, `agents/${name}`, `print('${name}')`);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    await exchange(a.local, peer);
+    const batch = () => wanted(home, peer).map(i => fetchHolding(b.local.home, i));
+    const first = batch();
+    const id = scanned(home, peer)!.checkpoint!;
+    await receive(home, peer, { id, payloads: first });
+    const installed = readdirSync(join(home, 'agents')).sort();
+    expect(installed).toHaveLength(first.length);
+    await expect(receive(home, peer, { id, payloads: first })).rejects.toThrow('Already taken in');
+    expect(readdirSync(join(home, 'agents')).sort()).toEqual(installed);
+    expect(scanned(home, peer)?.status).toBe('approved');
+    await receive(home, peer, { id, payloads: batch() });
+    expect(readdirSync(join(home, 'agents')).sort()).toEqual([...names].sort());
+  });
+
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {
     const home = a.local.home;
     vi.stubEnv('OPENRAPPTER_HOME', home);
@@ -993,6 +1015,9 @@ describe('LAN peers', () => {
     setImmediate(() => { answered = true; });
     expect(await release(b.local.home, peers(b.local.home)[0], item)).toHaveProperty('bundle');
     expect(answered).toBe(true);
+    expect(isBundleOf(item.repo!, payload)).toBe(true);
+    expect(isBundleOf({ ...item.repo!, branches: item.repo!.branches.map(b => ({ ...b, tip: 'f'.repeat(40) })) }, payload)).toBe(false);
+    expect(isBundleOf(item.repo!, { bundle: 'YWJj' })).toBe(false);
     for (const bundle of ['YWJj', Buffer.alloc(cap + 1).toString('base64')]) {
       expect(() => importBundle(home, here, item.repo!, 'B', { ...payload, bundle })).toThrow();
     }

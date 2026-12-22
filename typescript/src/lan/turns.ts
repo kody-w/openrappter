@@ -65,7 +65,13 @@ export async function inTurn<T>(lock: string, kind: Kind, busy: string, work: ()
       try { writeFileSync(lock, mine, { flag: 'wx', mode: 0o600 }); break; }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST' && !busyFile(error)) throw error; }
       const other = look(lock);
-      if (!other) continue;
+      if (!other) {
+        // Let go this instant, or a folder that cannot be written, which Windows reports like a file in use.
+        if (waited >= patience) throw new Error(busy);
+        await sleep(20);
+        waited += 20;
+        continue;
+      }
       const now = `${other.text} ${other.touched}`;
       unchanged = now === seen ? unchanged + 200 : 0;
       seen = now;

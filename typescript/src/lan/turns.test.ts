@@ -57,3 +57,19 @@ it('does not take away the next owner\'s lock at the end of its own turn', async
   await inTurn(lock, 'fold', '', async () => { writeFileSync(lock, 'someone else'); });
   expect(readFileSync(lock, 'utf8')).toBe('someone else');
 });
+
+it('gives up on a folder it cannot write instead of spinning', async () => {
+  vi.useFakeTimers();
+  const { default: fs } = await import('node:fs');
+  // As on Windows: refused like a file in use, and no lock there.
+  if (process.platform !== 'win32') vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  const refuse = vi.spyOn(fs, 'writeFileSync').mockImplementation(() => { throw Object.assign(new Error('refused'), { code: 'EPERM' }); });
+  const { syncBuiltinESMExports } = await import('node:module');
+  syncBuiltinESMExports();
+  try {
+    const waiting = expect(inTurn(lock, 'fold', 'no turn', async () => 1, 1000)).rejects.toThrow('no turn');
+    await vi.advanceTimersByTimeAsync(1100);
+    await waiting;
+    expect(refuse.mock.calls.length).toBeLessThan(60);
+  } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); }
+});

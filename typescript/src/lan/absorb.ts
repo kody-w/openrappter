@@ -5,11 +5,11 @@ import { z } from 'zod';
 import { create, get, readAnswer, withdraw } from '../needs/index.js';
 import { call, unreachable } from './client.js';
 import { checkpoint, install, log, restore } from './fold.js';
-import { canFold, freshHoldings, holdings, inventory, key, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, type Inventory, type Item } from './holdings.js';
+import { canFold, freshHoldings, holdings, inventory, key, listDigest, materialOwner, memoryCard, memoryRequest, reference, release, route, stat, verify, type Inventory, type Item } from './holdings.js';
 import { openBenches, type Bench } from './benches.js';
 import { brainAgents } from './holding-files.js';
 import { holds } from './pack-types.js';
-import { cap, comparison, decideOwners, discoverRepos, permissions, sameRepo } from './repos.js';
+import { cap, comparison, decideOwners, discoverRepos, isBundleOf, permissions, sameRepo } from './repos.js';
 import { config, peers, save, type LocalPeer, type Peer } from './peers.js';
 import { isTending, store } from './rest-store.js';
 import { folding, inTurn, type Kind } from './turns.js';
@@ -294,6 +294,14 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
   const items = wanted(home, peer, local);
   const j = log(home).find(j => j.id === input.id && !j.restored);
   if (!items.length || !j || j.peer !== peer.id || j.paired !== peer.paired_at) throw new Error('No approved fold');
+  // Two pulls can have been given the same batch when gathering it took longer than a check-in. The one that comes second
+  // is of this fold, only not of what it still wants: leave what is already in alone.
+  const is = (i: Item, payload: unknown) => {
+    if (i.repo) return isBundleOf(i.repo, payload);
+    try { return !!verify(i, payload); } catch { return false; }
+  };
+  const others = j.items.filter(i => !items.some(w => w.sha256 === i.sha256));
+  if (input.payloads.length && input.payloads.every(p => others.some(i => is(i, p)))) throw new Error('Already taken in');
   try {
     await install(home, j, items, input.payloads, s.versions, local);
     const added = j.items.filter(i => items.some(r => r.sha256 === i.sha256));

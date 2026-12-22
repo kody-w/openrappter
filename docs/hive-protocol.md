@@ -411,6 +411,8 @@ Not proven:
 
 A change may be merged into `main` by whoever is driving when all of these hold.
 A builder that cannot show one of them opens the pull request and stops there.
+What changed is written in a file of its own in [changes/](../changes/README.md), not in the changelog: there every
+merge put all other open pull requests in conflict.
 
 1. **It answers a finding or a stated ask.** Name it in the pull request
    (`openrappter findings show <id>`, or the owner's words). No drive-by rewrites.

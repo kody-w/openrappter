@@ -52,7 +52,8 @@ with the whole organism beside it (`cards/body.py`). `rebuild` brings that to li
 3. **Read together.** The frames of several instances are loaded side by side.
 4. **Catch.** What several grew by themselves shows a real need. The best of each goes back into the genus, as a frame bound
    to the ones it came from. Where they disagree, both answers are kept.
-5. **Prove.** A caught trait enters `main` as an ordinary change, under the merge rule.
+5. **Prove.** A caught trait enters `main` as an ordinary change, under the merge rule. One that decides who may approve,
+   or lets AI act on more by itself, is not ordinary: it waits for the owner by name, as everywhere else.
 6. **Go on.** Every instance keeps living and may take the new trait. None is merged over, and none is "the drifted one".
 
 **Nothing goes away, so trying is cheap.** Any frame can be resumed. A dead end costs one instance some time, never the genus.

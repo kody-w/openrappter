@@ -24,6 +24,12 @@ jobs:
       - run: python3 scripts/boundary_check.py "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      # The lineage frames are generated. They must still be whole and still match git, or they mislead whoever reads them.
+      - run: |
+          git init -q "$RUNNER_TEMP/rapp-1"
+          git -C "$RUNNER_TEMP/rapp-1" fetch -q --depth 1 https://github.com/kody-w/rapp-1 fac789fb7722fab11938579459a56bd05864245f
+          git -C "$RUNNER_TEMP/rapp-1" checkout -q FETCH_HEAD
+          RAPP1="$RUNNER_TEMP/rapp-1" python3 scripts/lineage.py verify
       # macOS runners are few. The menu bar app is built only when it, or this file, changed. If git cannot tell, build.
       - id: changed
         run: |

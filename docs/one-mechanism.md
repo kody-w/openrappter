@@ -75,6 +75,8 @@ at once. What goes back is a frame too, on the genus's stream, bound by hash to 
 can only tell that nothing broke. Many-minds can tell whether a change made it **better**: it asks a changed copy the
 person's own past questions beside an unchanged copy, and keeps the change only where it wins. But it cannot make the change.
 Together they are an organism that builds itself and knows whether it improved. That is caught first.
+The idea is what is caught, not the code. Many-minds' judge calls itself a paid layer in its own source, so nobody carries that
+code over without the owner's word.
 
 **Nothing goes away.** A lineage can try anything, because any frame of it can be resumed: `git fetch origin <tip>`, with the
 `tip` the frame names. Tried on December 22, 2026 in an empty folder: all 281 files of many-minds matched, its judge's tests

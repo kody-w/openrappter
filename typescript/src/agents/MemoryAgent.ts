@@ -13,6 +13,7 @@ import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata, MemoryEcho } from './types.js';
+import { memoryTurn, readMemories, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
   id?: string;
@@ -73,7 +74,11 @@ export class MemoryAgent extends BasicAgent {
     this.memoryFile = path.join(this.memoryDir, 'memory.json');
   }
 
-  async perform(kwargs: Record<string, unknown>): Promise<string> {
+  perform(kwargs: Record<string, unknown>): Promise<string> {
+    return memoryTurn(this.memoryFile, () => this.act(kwargs));
+  }
+
+  private async act(kwargs: Record<string, unknown>): Promise<string> {
     let action = kwargs.action as string | undefined;
     const message = kwargs.message as string | undefined;
     const query = kwargs.query as string | undefined;
@@ -130,19 +135,12 @@ export class MemoryAgent extends BasicAgent {
     }
   }
 
-  private async loadMemory(): Promise<Record<string, MemoryEntry>> {
-    try {
-      await fs.mkdir(this.memoryDir, { recursive: true });
-      const data = await fs.readFile(this.memoryFile, 'utf-8');
-      return JSON.parse(data);
-    } catch {
-      return {};
-    }
+  private loadMemory(): Promise<Record<string, MemoryEntry>> {
+    return readMemories<MemoryEntry>(this.memoryFile);
   }
 
-  private async saveMemory(memory: Record<string, MemoryEntry>): Promise<void> {
-    await fs.mkdir(this.memoryDir, { recursive: true });
-    await fs.writeFile(this.memoryFile, JSON.stringify(memory, null, 2));
+  private saveMemory(memory: Record<string, MemoryEntry>): Promise<void> {
+    return writeMemories(this.memoryFile, memory);
   }
 
   private async remember(message: string, theme: string, importance?: number, tags?: string[]): Promise<string> {
@@ -175,7 +173,10 @@ export class MemoryAgent extends BasicAgent {
     }
 
     const id = randomUUID().replace(/-/g, '').slice(0, 12);
-    const key = `mem_${Date.now()}`;
+    // Two in the same millisecond must not share a key: the second would replace the first.
+    let at = Date.now();
+    while (memory[`mem_${at}`]) at++;
+    const key = `mem_${at}`;
     const now = new Date();
 
     memory[key] = {

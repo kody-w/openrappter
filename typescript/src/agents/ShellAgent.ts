@@ -173,7 +173,7 @@ export class ShellAgent extends BasicAgent {
     }
 
     try {
-      const options = { timeout: 30000, cwd: process.cwd() };
+      const options = { timeout: 30000, cwd: process.cwd(), windowsHide: true };
       // An approved command runs as it was approved. A git command nobody was asked about runs from the words that were
       // checked, without a shell that could make others of them.
       const asked = !safety.safe || safety.requiresApproval || place;

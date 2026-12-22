@@ -183,7 +183,7 @@ export async function digest() {
       (label ? `\n${short(label)}` : '');
   }));
   if (!claim(file, `Stand-in ${today}\n${lines.join('\n')}\n`)) return 'Digest already requested today';
-  await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, env: {
+  await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, windowsHide: true, env: {
     ...process.env, OPENRAPPTER_DIGEST: file, OPENRAPPTER_NEEDS_DIR: dir,
   } });
   return 'Stand-in digest sent';

@@ -8,11 +8,11 @@
  */
 
 import { randomUUID } from 'crypto';
-import fs from 'fs/promises';
 import path from 'path';
 import { HOME_DIR } from '../env.js';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
+import { memoryTurn, readMemories, writeMemories } from '../memory/memory-file.js';
 
 interface MemoryEntry {
   id?: string;
@@ -83,20 +83,19 @@ export class DreamAgent extends BasicAgent {
     this.memoryFile = path.join(this.memoryDir, 'memory.json');
   }
 
-  private async loadMemory(): Promise<Record<string, MemoryEntry>> {
-    try {
-      const data = await fs.readFile(this.memoryFile, 'utf-8');
-      return JSON.parse(data);
-    } catch {
-      return {};
-    }
+  private loadMemory(): Promise<Record<string, MemoryEntry>> {
+    return readMemories<MemoryEntry>(this.memoryFile);
   }
 
-  private async saveMemory(memory: Record<string, MemoryEntry>): Promise<void> {
-    await fs.writeFile(this.memoryFile, JSON.stringify(memory, null, 2));
+  private saveMemory(memory: Record<string, MemoryEntry>): Promise<void> {
+    return writeMemories(this.memoryFile, memory);
   }
 
-  async perform(kwargs: Record<string, unknown>): Promise<string> {
+  perform(kwargs: Record<string, unknown>): Promise<string> {
+    return memoryTurn(this.memoryFile, () => this.act(kwargs));
+  }
+
+  private async act(kwargs: Record<string, unknown>): Promise<string> {
     let action = (kwargs.action as string) || 'dream';
     const threshold = (kwargs.similarity_threshold as number) ?? 0.75;
     const staleDays = (kwargs.stale_days as number) ?? 30;

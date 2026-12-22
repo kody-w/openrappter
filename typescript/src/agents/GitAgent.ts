@@ -77,6 +77,7 @@ export class GitAgent extends BasicAgent {
         cwd: cwd ?? this.cwd,
         encoding: 'utf-8',
         timeout: 30000,
+        windowsHide: true,
       });
       return { stdout: stdout.trim(), stderr: '' };
     } catch (error) {

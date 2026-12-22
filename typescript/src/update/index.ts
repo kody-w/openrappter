@@ -43,7 +43,7 @@ export const installRoot = () => realpathSync(fileURLToPath(new URL('../../../',
 const updater = fileURLToPath(new URL('../../bin/update-install.cjs', import.meta.url));
 
 async function git(root: string, ...args: string[]) {
-  const { stdout } = await exec('git', ['--no-optional-locks', '-C', root, ...args], {
+  const { stdout } = await exec('git', ['--no-optional-locks', '-C', root, ...args], { windowsHide: true,
     maxBuffer: 64 * 1024 ** 2, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   });
   return stdout.trim();
@@ -194,7 +194,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   const env = { ...process.env, OPENRAPPTER_HOME: home };
   const refusal = (error: unknown) => ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() ||
     (error instanceof Error ? error.message : 'refused');
-  try { await exec(process.execPath, [updater, root, '--check-leases', ...flags], { env }); }
+  try { await exec(process.execPath, [updater, root, '--check-leases', ...flags], { env, windowsHide: true }); }
   catch (error) { return { status: 'refused', from, to, message: refusal(error) }; }
   // One updater at a time on this machine, whoever started it (you, the agent, the idle step).
   if (!takeLease('install', who, 90, `updating to ${short(to)}`, opts.force)) {
@@ -236,7 +236,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   try {
     // Leases and cards again, then keep any local work and fast-forward to exactly the commit that was built.
     let moved: string;
-    try { moved = (await exec(process.execPath, [updater, root, '--to', to, ...flags], { env })).stdout; }
+    try { moved = (await exec(process.execPath, [updater, root, '--to', to, ...flags], { env, windowsHide: true })).stdout; }
     catch (error) { return { status: 'refused', from, to, message: refusal(error) }; }
     if (await git(root, 'rev-parse', 'HEAD') !== to) {
       return { status: 'kept-local', from, to, message:
@@ -354,7 +354,7 @@ export async function rollbackNow(home: string, deps: Deps, opts: { force?: bool
   const who = `update-${process.pid}`;
   try {
     await exec(process.execPath, [updater, root, '--check-leases', '--holder', who, ...(opts.force ? ['--force'] : [])],
-      { env: { ...process.env, OPENRAPPTER_HOME: home } });
+      { env: { ...process.env, OPENRAPPTER_HOME: home }, windowsHide: true });
   } catch (error) {
     return { status: 'refused', message: ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() || 'refused' };
   }
@@ -411,7 +411,7 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
 
 // --- what the real machine does -------------------------------------------------------------------------------------
 
-const npm = (cwd: string, ...args: string[]) => exec(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, {
+const npm = (cwd: string, ...args: string[]) => exec(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, { windowsHide: true,
   cwd, maxBuffer: 64 * 1024 ** 2, timeout: 15 * 60_000, shell: process.platform === 'win32',
   env: { ...process.env, SHARP_IGNORE_GLOBAL_LIBVIPS: '1' },
 });
@@ -460,7 +460,7 @@ export function realDeps(home: string, say: (line: string) => void = console.log
     async build(stageTs, install) {
       if (install) await npm(stageTs, 'ci', '--no-fund', '--no-audit');
       await npm(stageTs, 'run', 'build');
-      await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000 });
+      await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
     },
     // One quick probe is not proof of absence: a machine that has just built is busy and may answer late. Treating a
     // live gateway as stopped would move its files and never restart or check it.

@@ -75,7 +75,7 @@ export async function gitPlace(command: string, cwd = process.cwd()): Promise<st
   let settings = '';
   try {
     settings = (await promisify(execFile)('git', ['-C', dir, 'config', '--null', '--get-regexp', '^(core\\.hookspath|remote\\..*\\.(url|pushurl)|url\\..*)$'],
-      { env: gitEnv(), timeout: 10_000 })).stdout;
+      { env: gitEnv(), timeout: 10_000, windowsHide: true })).stdout;
   } catch (error) { if ((error as { code?: unknown }).code !== 1) return existsSync(dir) ? 'this repository\'s settings cannot be read' : undefined; }
   const rows = settings.split('\0').filter(Boolean).map(row => [row.slice(0, row.indexOf('\n')), row.slice(row.indexOf('\n') + 1)]);
   for (const [key, value] of rows) {

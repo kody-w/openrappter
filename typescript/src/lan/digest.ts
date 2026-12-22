@@ -35,8 +35,10 @@ function specialty(members: Pulse[], item: { kind: string; name: string }) {
   return members.some(m => m.specialties.some(s => [item.name, `${item.kind}:${item.name}`].includes(s)));
 }
 
+/** Counts only. Undefined when the memory file cannot be read: that is a symptom to report, not a reason to stop. */
 export async function audit(home: string) {
   const answer = await new DreamAgent(home).perform({ action: 'audit', dry_run: true });
+  if (JSON.parse(answer).status === 'error') return undefined;
   return z.object({ dream_log: z.object({
     total: z.number().optional(), total_before: z.number().optional(),
     duplicates_found: z.number().optional(), stale_pruned: z.number().optional(),
@@ -82,8 +84,10 @@ export async function digestHive(home: string, members: Pulse[], now: number) {
     file.members.push(i.member);
     loose.set(i.sha256, file);
   }
+  const audited = await audit(home);
+  if (!audited) symptoms.add('memory.json cannot be read; nothing new is remembered until it is mended or restored');
   const report = {
-    tick: rows.length, date: today, proposals: suggested, symptoms: [...symptoms], audit: await audit(home),
+    tick: rows.length, date: today, proposals: suggested, symptoms: [...symptoms], audit: audited ?? {},
     jobs: [...jobs, ...(prior?.date === today ? prior.jobs : [])], finished: finished[0]?.finished ?? 0,
     members: members.map(m => `${m.name}: ${m.level}, ${m.reason}`),
     loose: [...loose.values()],
@@ -92,7 +96,7 @@ export async function digestHive(home: string, members: Pulse[], now: number) {
   const command = notice && deltas.length && notifyCommand(home);
   if (command && load(join(folder(home), 'notice.json'), z.int()) !== today) {
     store(home, 'notice.json', today);
-    await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, env: {
+    await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, windowsHide: true, env: {
       ...process.env, OPENRAPPTER_DIGEST: join(folder(home), 'digest.json'),
     } });
   }

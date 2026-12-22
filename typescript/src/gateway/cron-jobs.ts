@@ -79,9 +79,9 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
           const { name, schedule, message, enabled, agentId } = jobFrom(item);
           if (typeof item.id !== 'string' || !schedule || !message) throw new Error('incomplete');
           const dates = Object.fromEntries(['lastRun', 'updatedAt'].flatMap(key => typeof item[key] === 'string' ? [[key, item[key]]] : []));
-          // A schedule as an object is from a version whose page said a job was made and showed none. Whoever made it has
-          // likely made it again, so it is shown and waits to be turned on.
-          const old = typeof item.schedule !== 'string';
+          // As the pages and the menu bar app saved a job that then never ran, or ran without its words. Whoever made it gave
+          // up on it or made it again, so it is shown and waits to be turned on. Every job is saved with a message now.
+          const old = typeof item.schedule !== 'string' || !item.message || !!item.payload || /^(default|main)$/.test(item.agentId ?? '');
           jobs.push({ ...dates, id: item.id, name: name ?? item.id, schedule, message, enabled: !old && (enabled ?? true), agentId: agentId ?? 'Assistant',
             createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString() });
         } catch (error) {
@@ -124,7 +124,11 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
       if (gone) save();
       return gone;
     },
-    async run(id) { await service.executeJob(id, 'force'); if (!unreadable) save(); },
+    async run(id) {
+      // Without this it would say it ran, and nothing would have.
+      if (!service.getStatus().running) throw new Error('OpenRappter is still starting. Try again in a moment.');
+      await service.executeJob(id, 'force'); if (!unreadable) save();
+    },
     // With the menu bar app's names (id, jobId, startedAt, completedAt, result) and the web page's.
     runs: id => service.getRunLogs(id).map(({ startedAt, completedAt, status, result, error, ...log }) => ({
       ...log, startedAt, completedAt, result,

@@ -491,7 +491,6 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
     if (req.history) assistant.recall(conversationKey, req.history);
-    if (req.signal instanceof AbortSignal) req.signal.addEventListener('abort', assistant.mark(conversationKey), { once: true });
     const content = await chatReply(
       assistant,
       {

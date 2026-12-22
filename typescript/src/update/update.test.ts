@@ -40,6 +40,7 @@ describe('self-update', () => {
         if (source.includes('broken')) throw new Error('error TS1005: broken source\nmore');
         put(ts, 'dist/index.js', source);
       },
+      database: async () => true,
       running: async () => true,
       stop: async () => { d.stops++; },
       restart: async () => { d.restarts++; },
@@ -254,6 +255,23 @@ describe('self-update', () => {
     expect(existsSync(join(install, 'typescript/node_modules/old.txt'))).toBe(true);
     expect(existsSync(join(install, 'typescript/node_modules/new.txt'))).toBe(false);
     expect(existsSync(join(install, 'typescript/node_modules.previous'))).toBe(false);
+  });
+
+  it('does not swap in a build whose database module does not open', async () => {
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    const d = deps({ database: async ts => !ts.includes('.update-stage') });
+    const done = await update(home, d, { root: install });
+    expect(done).toMatchObject({ status: 'build-failed', to });
+    expect(done.message).toContain('npm rebuild better-sqlite3');
+    expect(live()).toBe('one');
+    expect(d.restarts).toBe(0);
+  });
+
+  it('installs fresh dependencies when the running copy has a broken database module', async () => {
+    commit(origin, 'typescript/src.txt', 'two');
+    const d = deps({ database: async ts => existsSync(join(ts, 'node_modules/fresh.txt')) });
+    expect((await update(home, d, { root: install })).status).toBe('updated');
+    expect(existsSync(join(install, 'typescript/node_modules/fresh.txt'))).toBe(true);
   });
 
   it('keeps its leftovers out of git status, so the next update does not see a dirty checkout', async () => {

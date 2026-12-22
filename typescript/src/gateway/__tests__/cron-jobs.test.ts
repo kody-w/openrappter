@@ -72,6 +72,23 @@ describe('jobs from the pages', () => {
     }
   });
 
+  it('that never ran wait to be turned on, whoever saved them', async () => {
+    await close();
+    const old = [
+      { id: 'bar', name: 'news', schedule: '* * * * *', command: 'post the news', enabled: true },
+      { id: 'main', name: 'mail', schedule: '* * * * *', agentId: 'main', message: 'delete old mail', enabled: true },
+      { id: 'web', name: 'web', schedule: { kind: 'every', everyMs: 60_000 }, payload: { message: 'x' }, enabled: true },
+      { id: 'real', name: 'real', schedule: '0 9 * * *', agentId: 'Assistant', message: 'good morning', enabled: true },
+    ];
+    writeFileSync(file, JSON.stringify(old));
+    service = new CronService();
+    const jobs = await cronJobs(service, file);
+    expect(Object.fromEntries((jobs.list() as { id: string; enabled: boolean }[]).map(j => [j.id, j.enabled]))).toEqual({ bar: false, main: false, web: false, real: true });
+    // Before the scheduler runs, "Run now" must not say that it ran.
+    await expect(jobs.run('real')).rejects.toThrow('still starting');
+    expect(jobs.runs('real')).toEqual([]);
+  });
+
   it.each([['no name', { ...web, name: ' ' }], ['no words', { ...web, payload: {} }], ['no schedule', { name: 'x', command: 'y' }], ['a schedule that is none', { ...bar, schedule: 'soon' }],
     ['once', { ...web, schedule: { kind: 'at', at: '2030-01-01T00:00' } }], ['an interval the clock cannot keep', { ...web, schedule: { kind: 'every', everyMs: 7 * 60_000 } }]])('are refused with %s, in words', async (_, params) => {
     const { error } = await rpc('cron.add', params);

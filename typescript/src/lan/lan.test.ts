@@ -2294,6 +2294,21 @@ process.exit(${code});
     expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'offline', lastSeen: now });
   });
 
+  it('tells a paired member what is open here, closes what it fixed, and tells nobody else', async () => {
+    const { note, findings } = await import('../findings/index.js');
+    const { gatherFindings, packFindings } = await import('../findings/pack.js');
+    const item = note(b.local.home, 'stall', 'check-in', 'It stalled', 1000)!;
+    await expect(call(a.local, target(), 'peer.findings', {})).rejects.toThrow('403');
+    await pair(a.local, target(), await show());
+    await gatherFindings(a.local.home, a.local);
+    expect(packFindings(a.local.home)).toMatchObject([{ id: item.id, count: 1, from: ['B'] }]);
+    await gatherFindings(a.local.home, a.local, [{ id: item.id, pr: 12, at: 2000 }]);
+    expect(packFindings(a.local.home)).toEqual([]);
+    expect(findings(b.local.home, true)[0].closed?.why).toMatch(/^fixed in #12, says /);
+    const [peer] = peers(a.local.home);
+    await expect(call(a.local, peer, 'peer.findings', { fixed: 'all' }, peer.token_we_use)).rejects.toThrow('403');
+  });
+
   it('gives a transfer longer to answer than an ordinary call, and still gives up on it', async () => {
     const limit = vi.spyOn(AbortSignal, 'timeout');
     for (const [method, ms] of [['peer.fetch', 20_000], ['peer.holdings', 20_000], ['peer.pull', 5000], ['peer.hello', 5000]] as const) {

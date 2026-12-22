@@ -2,8 +2,8 @@
  * Findings: what this copy noticed going wrong with itself, kept as a work list.
  *
  * A failed doctor check, a build that was put back, a gateway that stalled: each becomes one file under
- * <home>/findings, counted when it happens again and closed when a later build no longer shows it. The list stays
- * on the machine (it names private paths and machines); whoever picks an item up writes any public text themselves.
+ * <home>/findings, counted when it happens again and closed when a later build no longer shows it. The list goes to
+ * paired members at most (pack.ts), never further; whoever picks an item up writes any public text themselves.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { BUILD } from '../version.js';
 
 export const kinds = ['doctor', 'update', 'stall', 'crash', 'test', 'note'] as const;
 const text = z.string().min(1).max(600);
-const finding = z.object({
+export const finding = z.object({
   v: z.literal(1),
   id: z.string().regex(/^[0-9a-f]{12}$/),
   kind: z.enum(kinds),

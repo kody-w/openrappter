@@ -104,8 +104,15 @@ describe('LAN peers', () => {
     root = mkdtempSync(join(tmpdir(), 'lan-'));
     vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(root, 'needs'));
     vi.stubEnv('OPENRAPPTER_STAND_IN', 'off'); // These cover the owner's own answers.
+    // A member also checks in by itself: every 30 seconds, and once as it starts. These tests drive check-ins by hand. On
+    // a slow machine one of its own can land in the middle, add a request or replace what is about to be folded. So here
+    // the timer never comes round, and a test begins when both have finished starting.
+    const every = globalThis.setInterval;
+    vi.spyOn(globalThis, 'setInterval').mockImplementation(((work: () => void, ms?: number, ...rest: []) =>
+      every(work, ms === interval ? 2 ** 31 - 1 : ms, ...rest)) as typeof setInterval);
     a = (await startLan(join(root, 'a'), settings, run, fake, host))!;
     b = (await startLan(join(root, 'b'), { ...settings, name: 'B' }, run, fake, host))!;
+    await Promise.all([a.checkIn(), b.checkIn()]);
   });
   afterEach(async () => {
     display?.destroy();
@@ -115,22 +122,6 @@ describe('LAN peers', () => {
     vi.clearAllMocks();
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
-
-  /**
-   * Each member also checks in on its own 30-second timer. A test that drives them by hand can run longer than that on a
-   * slow machine, and a check-in in the middle of it adds requests or replaces what it is about to fold. This starts a
-   * member with that timer on a clock nobody advances.
-   */
-  async function quiet(home: string, name = settings.name) {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    try { return (await startLan(home, { ...settings, name }, run, fake, host))!; }
-    finally { vi.useRealTimers(); }
-  }
-  async function byHand() {
-    await Promise.all([a.stop(), b.stop()]);
-    a = await quiet(a.local.home);
-    b = await quiet(b.local.home, 'B');
-  }
 
   async function show(server = b) {
     display = createConnection(socketPath(server.local.home));
@@ -870,7 +861,6 @@ describe('LAN peers', () => {
   });
 
   it('scans clones, folds verified branches and explicit work beside, then restores only those refs', async () => {
-    await byHand();
     const home = a.local.home;
     const left = join(root, 'left');
     const right = join(root, 'right');
@@ -947,7 +937,7 @@ describe('LAN peers', () => {
     const third = join(root, 'third');
     git(root, 'clone', '-q', left, third);
     git(third, 'remote', 'set-url', 'origin', 'ssh://git@example.org/pack/demo');
-    const c = await quiet(join(root, 'c'), 'C');
+    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
     try {
       put(c.local.home, 'config.json', '{"absorb":{"auto":"fold","owners":["pack"]}}');
       addRepo(c.local.home, third);
@@ -1246,7 +1236,7 @@ describe('LAN peers', () => {
     await answer(card.id, 1, 'imessage');
     await expect(waiting).rejects.toThrow('expired');
     expect(peers(b.local.home)).toEqual([]);
-    expect((await listOpen()).map(c => c.id)).toEqual([`lapsed-${card.id}`]);
+    await vi.waitFor(async () => expect((await listOpen()).map(c => c.id)).toEqual([`lapsed-${card.id}`]));
   });
 
   it('reports an answer past the deadline once, without granting approval', async () => {
@@ -1941,7 +1931,6 @@ process.exit(${code});
 
   it('checks in both ways for thirty minutes with an open card and a multi-batch fold', async () => {
     vi.stubEnv('HOME', root);
-    await byHand(); // It counts the requests of every check-in.
     await relayHomes();
     const home = a.local.home;
     for (let i = 0; i < 32; i++) put(b.local.home, `agents/item${i}.py`, `print(${i})`);
@@ -1979,7 +1968,7 @@ process.exit(${code});
     expect(readdirSync(join(home, 'agents'))).toHaveLength(32);
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Keep open' }]);
     expect(warnings).not.toHaveBeenCalled();
-  }, 60_000);
+  }, 240_000); // Sixty real check-ins each way: 47 s on a quiet Windows machine, over 60 s on a busy one.
 
   it('mirrors once over pinned LAN: deadline kept, labels only on the mirror, the original action on the answer', async () => {
     const { relay, log } = await relayHomes();

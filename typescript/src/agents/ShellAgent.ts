@@ -15,7 +15,8 @@ import os from 'os';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
-import { isProtectedFile } from '../security/protected-files.js';
+import { gitEnv, gitPlace } from '../security/git-places.js';
+import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
 
 const execAsync = promisify(exec);
 
@@ -141,8 +142,11 @@ export class ShellAgent extends BasicAgent {
     const normalized = this.execSafety.normalizeCommand(command);
     const safety = this.execSafety.checkCommand(normalized);
 
-    if (!safety.safe || safety.requiresApproval) {
-      const reason = safety.reason ?? `Dual-use binary '${safety.binary}' requires explicit approval`;
+    const git = safety.binary === 'git';
+    const place = git && safety.safe && !safety.requiresApproval ? await gitPlace(command) : undefined;
+
+    if (!safety.safe || safety.requiresApproval || place) {
+      const reason = place ?? safety.reason ?? `Dual-use binary '${safety.binary}' requires explicit approval`;
       if (approvalId) {
         const consumed = this.execSafety.consumeApprovalToken(approvalId, normalized);
         if (!consumed.ok) {
@@ -170,6 +174,7 @@ export class ShellAgent extends BasicAgent {
       const { stdout, stderr } = await execAsync(command, {
         timeout: 30000,
         cwd: process.cwd(),
+        ...(git && { env: gitEnv(command) }),
       });
 
       const output = stdout || stderr;
@@ -238,7 +243,8 @@ export class ShellAgent extends BasicAgent {
       const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
       if (await isProtectedFile(resolvedPath)) {
         return JSON.stringify({ status: 'error', blocked: true,
-          message: `Not written: ${resolvedPath} belongs to OpenRappter itself (approvals, settings, sign-ins, code). Only its owner changes that; use the workspace folder.` });
+          message: inGitFolder(resolvedPath) ? `Not written: ${resolvedPath} is in a repository's own .git folder, where git keeps what it starts. Use git commands.`
+            : `Not written: ${resolvedPath} belongs to OpenRappter itself (approvals, settings, sign-ins, code). Only its owner changes that; use the workspace folder.` });
       }
       await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
       await fs.writeFile(resolvedPath, content);

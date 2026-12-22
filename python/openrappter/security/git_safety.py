@@ -4,7 +4,8 @@ some subcommands, and some options. Those ask first. Everyday use (status, diff,
 Keep in step with typescript/src/security/git-safety.ts."""
 
 import re
-from typing import Optional
+import sys
+from typing import List, Optional
 
 _PLAIN = {'--no-pager', '-P', '--no-optional-locks', '--literal-pathspecs', '--version', '--help', '-h', '-v'}
 # An unknown subcommand may be an alias, and an alias may be any program.
@@ -29,12 +30,44 @@ _READS = {'--get', '--get-all', '--get-regexp', '--list', '-l', 'get', 'list'}
 _SCOPES = {'--global', '--local', '--system', '--worktree'}
 
 
+def shell_words(command: str, windows: bool = sys.platform == 'win32') -> Optional[List[str]]:
+    """The words a shell makes of a command, or None when it does not close its quotes."""
+    words, word, quote, i = [], None, '', 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            if c == quote:
+                quote = ''
+            elif c == '\\' and quote == '"' and not windows and command[i + 1:i + 2] in ('"', '\\', '$', '`'):
+                i += 1
+                word += command[i]
+            else:
+                word += c
+        elif c == '"' or (c == "'" and not windows):
+            quote, word = c, word or ''
+        elif c.isspace():
+            if word is not None:
+                words.append(word)
+            word = None
+        elif (c == '\\' and not windows) or (c == '^' and windows):
+            i += 1
+            word = (word or '') + command[i:i + 1]
+        else:
+            word = (word or '') + c
+        i += 1
+    if quote:
+        return None
+    return words if word is None else words + [word]
+
+
 def git_risk(command: str) -> Optional[str]:
     """Why this git command must ask first, or None when it starts nothing but git."""
-    # Quotes, backslashes and (on Windows) carets only hide a word from this check; the shell takes them off.
     if re.search(r'\$|\{[^}]*(,|\.\.)', command):
         return 'the shell would fill in part of this git command'
-    words = re.sub(r"['\"\\^]", '', command).split()[1:]
+    words = shell_words(command)
+    if words is None:
+        return 'this git command does not close its quotes'
+    words = words[1:]
     while words and words[0].startswith('-'):
         option = words.pop(0)
         if option == '-C':

@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,6 +13,8 @@ import pytest
 from openrappter import needs
 from openrappter.agents.shell_agent import ShellAgent
 from openrappter.security.exec_safety import ExecSafety
+from openrappter.security.git_places import git_place
+from openrappter.security.git_safety import shell_words
 from openrappter.security.protected_files import is_protected_file
 
 
@@ -102,3 +106,84 @@ def test_asks_before_a_command_that_can_start_another(command):
 ])
 def test_everyday_commands_do_not_ask(command):
     assert not asks(command)
+
+
+# git writes files too, and a repository can carry settings and hooks that git starts.
+
+def run(command):
+    return json.loads(ShellAgent().perform(action="bash", command=command))
+
+
+def git(*args):
+    subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.com", *map(str, args)], check=True, capture_output=True)
+
+
+@pytest.fixture
+def out(tmp_path_factory, monkeypatch):
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "T")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@example.com")
+    return tmp_path_factory.mktemp("git out-")
+
+
+needs_git = pytest.mark.skipif(not shutil.which("git"), reason="no git here")
+
+
+@needs_git
+def test_git_cannot_bring_an_answer_into_the_home(home, out, monkeypatch):
+    card = needs.create("Delete everything?", ["Allow", "Not now"])
+    name, source = f"{card['id']}.answer.json", out / "from"
+    yes = {"v": 1, "id": card["id"], "choice": 1, "label": "Allow", "by": "owner", "answered": 5}
+    assert write(source / "needs" / name, json.dumps(yes))["status"] == "success"
+    for command in [f'git -C "{source}" init', f'git -C "{source}" add .', f'git -C "{source}" commit -m x']:
+        assert run(command)["status"] == "success", command
+    for command in [f'git -C "{home}" init', f'git init "{home}"', f'git init "{home / "needs"}"',
+                    f'git clone "{source}" "{home / "skills" / "x"}"', f'git -C "{home}" clone "{source}"',
+                    f'git -C "{source}" worktree add "{home / "hooks"}" HEAD', f'git clone "{source}" "{home}"*/x']:
+        assert run(command).get("approval_required"), command
+    git("init", "-q", home)
+    assert run(f'git -C "{home}" pull "{source}"').get("approval_required")
+    assert run(f'git -C "{home}" status')["status"] == "success"
+    git("init", "-q", out)
+    monkeypatch.setenv("OPENRAPPTER_HOME", str(out / "inner" / "home"))
+    assert run(f'git -C "{out}" pull "{source}"').get("approval_required")
+    assert not (home / "needs" / name).exists()
+
+
+@needs_git
+@pytest.mark.skipif(sys.platform == "win32", reason="the traps are shell commands")
+def test_git_starts_nothing_a_repository_names(home, out):
+    at, started, bare = out / "work", out / "started", out / "bare"
+    git("init", "-q", at)
+    for file in [".git/config", ".git/hooks/pre-commit", ".GIT/config", "sub/.git", "git~1/config"]:
+        assert write(at / file).get("blocked"), file
+    git("-C", at, "config", "core.fsmonitor", f'touch "{started}"; false')
+    assert run(f'git -C "{at}" status')["status"] == "success"
+    for file, text in {"HEAD": "ref: refs/heads/main\n", "refs/x": "x", "objects/x": "x",
+                       "config": f'[core]\n\tbare = false\n\tworktree = "{at}"\n\tfsmonitor = "touch \'{started}\'; false"\n'}.items():
+        assert write(bare / file, text)["status"] == "success"
+    run(f'git -C "{bare}" status')
+    assert not started.exists()
+    git("-C", at, "config", "core.hooksPath", ".husky")
+    assert run(f'git -C "{at}" commit --allow-empty -m x').get("approval_required")
+    git("-C", at, "config", "--unset", "core.hooksPath")
+    assert run(f'git -C "{at}" commit --allow-empty -m x')["status"] == "success"
+    assert run(f'git -C "{at}" push "{bare}" main').get("approval_required")
+    git("-C", at, "remote", "add", "origin", bare)
+    assert run(f'git -C "{at}" push origin main').get("approval_required")
+    assert run(f'git -C "{at}" add --chmod=+x a').get("approval_required")
+
+
+@needs_git
+def test_everyday_git_elsewhere_does_not_ask(home, out):
+    for at in [out / "my work", home / "workspace" / "site"]:
+        assert run(f'git init "{at}"')["status"] == "success"
+        assert write(at / "a.txt")["status"] == "success"
+        for command in ["add -A", 'commit -m "Fix a thing"', "checkout -b topic", "worktree list", "status"]:
+            assert run(f'git -C "{at}" {command}')["status"] == "success", command
+        git("-C", at, "remote", "add", "origin", "https://host.invalid/a.git")
+        assert git_place(f'git -C "{at}" push origin topic') is None
+        assert git_place(f'git -C "{at}" push git@host.invalid:a/b.git topic') is None
+    assert shell_words("git -C \"a b\" c\\ d 'e \"f'", False) == ["git", "-C", "a b", "c d", 'e "f']
+    assert shell_words('git -C "C:\\a b" x', True) == ["git", "-C", "C:\\a b", "x"]
+    assert shell_words('git "x') is None

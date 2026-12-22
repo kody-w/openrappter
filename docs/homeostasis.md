@@ -9,6 +9,9 @@ openrappter pack dig --json
 openrappter pack harvest
 ```
 
+Free memory means what a program started now can have. On a Mac that includes what macOS keeps filled but gives away at
+once; the plain "free" figure there is nearly always small.
+
 The TypeScript gateway checks every minute while idle. `tend` runs what is due **here**.
 `--rhythm` requests one rhythm, not a waiver of its prerequisites. A dry run can probe
 paired machines but does not exchange changes, run commands, notify or modify files.

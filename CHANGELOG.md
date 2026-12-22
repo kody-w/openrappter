@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Mac does its resting work also when little memory is untouched.** macOS keeps memory filled with things it can drop at once and calls only the rest free, so a Mac with nothing to do looked short of memory: no tidying, no daily digest, no builder. What can be given away counts now.
 - **The Mac app no longer installs the gateway at the lowest priority.** It was marked as a background process, so on a busy Mac it froze for seconds to minutes and other members took it for gone. A gateway installed before keeps the old setting until the app installs it again.
 - **A gateway that finds its port taken ends instead of staying behind.** It looked alive to the system that keeps it running, so nothing took over when the other one stopped. An update also gives a supervised gateway five minutes to come back before starting one itself.
 - **A question about an update goes away when it no longer matters.** "Update to build X?" stayed open after the machine had that build or a newer one. It is now closed, without an answer in your name.

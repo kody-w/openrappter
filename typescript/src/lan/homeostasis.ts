@@ -1,6 +1,5 @@
 import { statfsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { freemem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { gatewayHealth } from '../cli/lan.js';
@@ -10,6 +9,7 @@ import { busy } from './activity.js';
 import { call } from './client.js';
 import { digestHive } from './digest.js';
 import { mentions } from './find.js';
+import { available } from './memory.js';
 import { dig, harvest } from './harvest.js';
 import { holdingFacts, holdings, stat, inventoryReady } from './holdings.js';
 import { append, changes, exchangeDeltas, history } from './ledger.js';
@@ -72,7 +72,7 @@ async function probe(local: LocalPeer, cached: Pulse[]) {
 
 export function resources(home: string) {
   const fs = statfsSync(stat(home) ? home : dirname(home));
-  const memoryGB = freemem() / 1024 ** 3;
+  const memoryGB = available() / 1024 ** 3;
   const diskGB = fs.bavail * fs.bsize / 1024 ** 3;
   const { minFreeGB, minDiskGB } = settings(home);
   const idle = idleSeconds();

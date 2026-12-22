@@ -77,15 +77,14 @@ describe('matchAndExecuteAgent', () => {
     expect(parsed.message).toContain('Task was not completed');
   });
 
-  it('should retain approval details when contextualizing a returned error', async () => {
-    agents.set('Shell', createMockAgent('Shell', 'shell agent', JSON.stringify({
-      status: 'error', message: 'Approval required', approval: 'pending', requestId: 'request-1',
-    })));
+  it('should leave a tool that waits for approval as it said it, and keep the other details of one that was refused', async () => {
+    const waiting = JSON.stringify({ status: 'error', message: 'Waiting for your OK on the card I just showed you.', approval: 'pending', requestId: 'request-1' });
+    agents.set('Shell', createMockAgent('Shell', 'shell agent', waiting));
+    expect(await matchAndExecuteAgent('run bash command', agents)).toBe(waiting);
 
-    const result = await matchAndExecuteAgent('run bash command', agents);
-    expect(JSON.parse(result!)).toMatchObject({
-      status: 'error', agent: 'Shell', approval: 'pending', requestId: 'request-1',
-      message: expect.stringContaining('Approval required'),
+    agents.set('Shell', createMockAgent('Shell', 'shell agent', JSON.stringify({ status: 'error', message: 'Declined', approval: 'denied', requestId: 'request-2' })));
+    expect(JSON.parse((await matchAndExecuteAgent('run bash command', agents))!)).toMatchObject({
+      status: 'error', agent: 'Shell', approval: 'denied', requestId: 'request-2', message: expect.stringContaining('Declined'),
     });
   });
 

@@ -209,7 +209,9 @@ export async function matchAndExecuteAgent(
           if (error instanceof SyntaxError) return result;
           throw error;
         }
-        if (data !== null && typeof data === 'object' && 'status' in data && data.status === 'error') {
+        // Waiting for the owner's OK is no failure: its words tell the person here what to do next.
+        const waits = data !== null && typeof data === 'object' && 'approval' in data && data.approval === 'pending';
+        if (!waits && data !== null && typeof data === 'object' && 'status' in data && data.status === 'error') {
           const detail = 'message' in data && typeof data.message === 'string' ? data.message : result;
           return JSON.stringify({
             ...data,

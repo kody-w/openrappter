@@ -78,6 +78,7 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
         try { return JSON.parse(await waitsForCard.run(waiting => { next.push(waiting); }, first.again)) as { status?: string; message?: string; agent_name?: string }; }
         catch (error) { return { status: 'error', message: error instanceof Error ? error.message : String(error) }; }
       };
+      const isThere = (it: { agent_name?: string }) => `Done: ${it.agent_name ?? 'it'} is there now. Ask me and I use it.`;
       const result = await act();
       let told = 0;
       const tell = async (said: string) => {
@@ -88,13 +89,14 @@ export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessag
           news.set(place(question), [...news.get(place(question)) ?? [], said].slice(-5));
         } catch (error) { console.error(`What came of card ${id} could not be sent:`, error); }
       };
-      if (result.status === 'success') await tell(`Done: ${result.agent_name ?? 'it'} is there now. Ask me and I use it.`);
+      if (result.status === 'success') await tell(isThere(result));
       else if (!/already exists/.test(result.message ?? '')) {
         const again = /did not pass its trial/.test(result.message ?? '');
         await tell((result.message ?? 'That did not work.').replace(again ? / Ask again and it is written anew.*$/ : /$^/, ''));
         // Not right yet: the next version is written at once, and a card of its own asks for it.
         if (again && asked().length) {
-          await act();
+          const second = await act(); // With "Allow for this session" it needs no card.
+          if (second.status === 'success') await tell(isThere(second));
           for (const waiting of next) for (const { question } of asked()) wait({ ...waiting, question });
           if (next.length) await tell('I wrote it anew. There is a new card for it.');
         }

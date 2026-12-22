@@ -32,7 +32,7 @@ const attempt = z.object({
   subject: z.string(), why: z.string().default(''), pr: z.int().optional(), head: z.string().optional(),
   approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
-  based: z.number().default(0), refreshing: z.boolean().optional(),
+  based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
 });
 export type Attempt = z.infer<typeof attempt>;
 const state = z.object({
@@ -80,10 +80,10 @@ export function mayStart(set: Settings, s: State, now = Date.now()): string | un
 // asks for a real run on a member, or for the owner's own word, and a builder can show neither.
 // Saved data (memory, storage) is not here: putting a build back does not undo what it did to files. Neither is what
 // writes the findings (doctor): a change there could make a fault disappear by not looking. Nor any command that reads a
-// token, sends one, deletes something or starts a program (models, sessions, table, the terminal bar).
+// token, sends one, deletes something or starts a program (models, sessions, table, media, the terminal's bar and slash commands).
 const mergeable = [
   /^CHANGELOG\.md$/, /^docs\/(IMESSAGE|absorb|carriers|findings|hatch|homeostasis|lan|needs|organs|pack|side-by-side|update)\.md$/,
-  /^typescript\/src\/(logging|media)\/[\w./-]+\.ts$/, /^typescript\/src\/tui\/(?!gateway-client|interactive|bar|index)[\w-]+(\.test)?\.ts$/,
+  /^typescript\/src\/logging\/[\w./-]+\.ts$/, /^typescript\/src\/tui\/(?!gateway-client|interactive|slash-commands|bar|index)[\w-]+(\.test)?\.ts$/,
 ];
 export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> = { mergePaths: [] }) => files.filter(f =>
   f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));

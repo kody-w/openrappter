@@ -5,7 +5,7 @@
  * GitHub call is made here, from a second clone they are not given, after the checks and after looking for private text.
  */
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -34,9 +34,15 @@ export interface Deps {
   log(line: string): void;
 }
 
-// Watches one program from outside: when this process ends, however it ends, the program's whole group ends too.
-const watchdog = `const [group,ms]=process.argv.slice(1).map(Number);const end=()=>{try{process.kill(-group,'SIGKILL')}catch{}process.exit()};
-process.stdin.resume().on('end',end).on('error',end);setTimeout(end,ms+10000)`;
+// Watches one program from outside. When its time is up, when it is told to (its input closes), or when this process
+// ends in any way (its input closes then too), it ends the program with everything that program started: a tool can put
+// itself in a group of its own, so descendants are found by parent first and ended with the group.
+const watchdog = `const {execFileSync}=require('child_process');const [root,ms]=process.argv.slice(1).map(Number);
+const end=()=>{const all=[];try{const kids={};for(const row of execFileSync('/bin/ps',['-axo','pid=,ppid='],{encoding:'utf8',timeout:5000}).split('\\n')){
+const [pid,up]=row.trim().split(/\\s+/).map(Number);if(pid)(kids[up]??=[]).push(pid)}
+const walk=pid=>{for(const kid of kids[pid]??[]){all.push(kid);walk(kid)}};walk(root)}catch{}
+try{process.kill(-root,'SIGKILL')}catch{}for(const pid of all)try{process.kill(pid,'SIGKILL')}catch{}process.exit()};
+process.stdin.resume().on('end',end).on('error',end);setTimeout(end,ms)`;
 const running = new Set<() => void>();
 let stopping = false;
 /** Stop what is running and start nothing more, so a build that is told to end frees its claim and cleans up. */
@@ -63,16 +69,23 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     child.stdout.setEncoding('utf8').on('data', add);
     child.stderr.setEncoding('utf8').on('data', add);
     let late = false;
+    const alone = () => { try { if (group) process.kill(-child.pid!, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* Already gone. */ } };
+    let fallback: NodeJS.Timeout | undefined;
     const kill = () => {
+      if (late) return;
       late = true;
-      try { if (group) process.kill(-child.pid!, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* Already gone. */ }
+      if (!dog?.pid) return alone();
+      dog.stdin.end();
+      fallback = setTimeout(() => { alone(); child.stdout.destroy(); child.stderr.destroy(); }, 10_000); // Should the watchdog itself be gone.
     };
-    const timer = setTimeout(kill, ms);
-    running.add(kill);
-    const dog = group && child.pid ? spawn(process.execPath, ['-e', watchdog, String(child.pid), String(ms)], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: {} }) : undefined;
+    const dog = group && child.pid ? spawn(process.execPath, ['-e', watchdog, String(child.pid), String(ms + 30_000)], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: {} }) : undefined;
     dog?.on('error', () => undefined);
     dog?.stdin.on('error', () => undefined);
-    const end = () => { clearTimeout(timer); running.delete(kill); dog?.kill('SIGKILL'); };
+    const timer = setTimeout(kill, ms);
+    running.add(kill);
+    const end = () => { clearTimeout(timer); clearTimeout(fallback); running.delete(kill); if (!late) dog?.kill('SIGKILL'); };
+    // A program it left running can hold the output open long after it ended. Do not wait for that one.
+    child.on('exit', () => { fallback ??= setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 5000); });
     child.on('error', error => { end(); done({ code: null, out: error.message }); });
     child.on('close', code => { end(); done({ code: late ? null : code, out: late ? `${out}\n${stopping ? 'Stopped' : `Stopped after ${Math.round(ms / minute)} minutes`}` : out }); });
   });
@@ -153,12 +166,13 @@ const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default
 
 /** Ways to reach a person or a machine at home. Examples have their own: 192.0.2.x, name@example.com, +1 555. */
 function privateAddress(text: string): string | undefined {
+  if (/\bf[cd][0-9a-f]{2}:[0-9a-f:]*:[0-9a-f:]*|\bfe80::?[0-9a-f]|\b[\w-]+\.ts\.net\b|\b\w+(-\w+)+\.local(?![\w.-])/i.test(text)) return 'an address on a private network (use host.example)';
   if (/(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?![\d.]*\d)/.test(text)) return 'an address on a private network (use 192.0.2.x)';
   for (const [mail] of text.matchAll(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi)) {
     if (!/@([\w-]+\.)*example\.(com|org|net)$|\.(invalid|test|example|localhost)$|^git@|^noreply@/i.test(mail)) return 'an email address (use name@example.com)';
   }
-  for (const [phone] of text.matchAll(/(?<![\w.+])(?:\+\d{1,3}[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\(\d{3}\)\s?\d{3}-\d{4})(?!\d)/g)) {
-    if (!phone.includes('555')) return 'a phone number (use +1 555 010 0000)';
+  for (const [phone] of text.matchAll(/(?<![\w.+])(?:\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,6}|\(\d{3}\)\s?\d{3}-\d{4}|(?<!-)\d{3}-\d{3}-\d{4})(?![\d-])/g)) {
+    if (!/^(555|\d{3}555)/.test(phone.replace(/\D/g, '').slice(-10))) return 'a phone number (use +1 555 010 0000)';
   }
 }
 
@@ -171,13 +185,17 @@ export function privateIn(home: string, text: string): string | undefined {
   try { names.push(config(home).lan.name); } catch { return 'something that could not be checked: config.json is unreadable'; }
   try { names.push(...peers(home).flatMap(p => [p.name, p.host, p.id, p.token_we_use, p.token_for_them_to_use])); }
   catch { return 'something that could not be checked: peers.json is unreadable'; }
+  // Nobody reads a line like that, and looking through it takes minutes.
+  if (text.split('\n').some(row => row.length > 5000)) return 'a line of more than 5000 characters, too long to check';
   // As whole words: a machine called "main" must not make every change unpublishable because of "maintain".
   const whole = (n: string) => new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text);
   if (names.some(n => n && n.length > 3 && !generic.test(n) && whole(n))) return 'a name or address of this pack';
+  // A short name is an ordinary word too often; next to one of these it is an address or a path.
+  if (names.some(n => n && n.length > 1 && n.length <= 3 && new RegExp(`(@|[/\\\\])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])|(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@`, 'i').test(text))) return 'a name of this pack';
   if (/(\/Users\/|\/home\/|C:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w|-Users-(?!(runner|user|you|me|name)-)\w+-/i.test(text)) return 'a home folder path';
   const address = privateAddress(text);
   if (address) return address;
-  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b\d{8,10}:[A-Za-z0-9_-]{35}\b|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
+  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b(glpat-|hf_|sk_live_|rk_live_|xapp-|ya29\.|GOCSPX-)[\w-]{16,}|\b\d{8,10}:[A-Za-z0-9_-]{35}\b|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
 }
 /** Added lines, found by counting through each hunk: a line that itself starts with "++" is still a line. */
 export function addedLines(diff: string): string[] {
@@ -195,7 +213,7 @@ export function addedLines(diff: string): string[] {
 }
 /** Words from an assistant, made safe to publish: no @mention notifies anyone and no "fixes #1" closes an issue. */
 export const plain = (text: string) => text.replace(/@(?=[\w`-])/g, '@\u200b').replace(/#(?=\d)/g, '#\u200b')
-  .replace(/\[(skip ci|ci skip|no ci|skip actions|actions skip)\]/gi, '($1)').replace(/\bskip-checks(?=\s*:)/gi, 'skip checks')
+  .replace(/\[\s*(skip\s+ci|ci\s+skip|no\s+ci|skip\s+actions|actions\s+skip)\s*\]/gi, '($1)').replace(/\bskip-checks(?=\s*:)/gi, 'skip checks')
   .replace(/\bGH-(?=\d)/gi, 'GH-\u200b').replace(/\/(issues|pull)\/(?=\d)/gi, '/$1/\u200b').replace(/<(?=[!/a-z])/gi, '&lt;');
 
 const task = (f: Finding, problems: string[]) => `# A fault to fix in OpenRappter
@@ -316,9 +334,9 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(() => '');
       if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo}`);
       // Another builder may use its own branch names; the finding's id is what they share.
-      const other = z.object({ number: z.int(), headRefName: z.string().default('') }).array()
-        .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--limit', '500', '--json', 'number,headRefName')))
-        .find(p => p.headRefName !== branch && p.headRefName.includes(f.id));
+      const other = z.object({ number: z.int(), headRefName: z.string().default(''), isCrossRepository: z.boolean().default(false) }).array()
+        .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--limit', '500', '--json', 'number,headRefName,isCrossRepository')))
+        .find(p => !p.isCrossRepository && p.headRefName !== branch && p.headRefName.includes(f.id));
       if (other) {
         remember(home, f, { outcome: 'stopped', why: `#${other.number} already covers it` });
         return { status: 'nothing', message: `#${other.number} already covers ${f.id} (open, another builder).` };
@@ -468,12 +486,14 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     kept = { tree, files, ran: result.ran };
     if (!problems.length) break;
   }
+  // Told to stop while the reader was reading: nothing half-read is published.
+  if (stopping) return { status: 'gave-up', message: 'Stopped before it was published.' };
   if (!said || !kept) return { status: 'gave-up', message: `Not good enough after ${rounds} rounds: ${tail(problems.join('; '), 400)}` };
 
   const approved = !problems.length;
   const person = needsPerson(files, set);
   const objections = privateIn(home, problems.join('\n')) ? ['its words name something private, so they stay on the machine that built this'] : problems;
-  const title = plain(said.title).replace(/\s+/g, ' ');
+  const title = plain(said.title.replace(/\s+/g, ' '));
   const body = `## Why
 
 A copy of OpenRappter wrote this fault down about itself (finding ${f.id}, kind \`${f.kind}\`, seen ${f.count} time${f.count === 1 ? '' : 's'}).
@@ -502,6 +522,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     return { status: 'kept', message: `Built "${title}" as ${branch} in ${dir}${approved ? '' : `; the reader objects: ${problems.join('; ')}`}. Not pushed.` };
   }
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
+  if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped before it was published.' }; }
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.
@@ -516,9 +537,18 @@ Built by \`openrappter builder\` (docs/builder.md).
 }
 
 const fresh = 3 * 60 * minute;
+/**
+ * What the pull request changes, without where in the file it stands. A conflict settled by hand on GitHub looks like
+ * its own merge of main, but then this differs, and nobody but a person merges it.
+ */
+async function patchOf(deps: Deps, repo: string, pr: number) {
+  const diff = await deps.gh('pr', 'diff', String(pr), '-R', repo);
+  if (!diff.includes('diff --git')) throw new Error('GitHub did not show what the pull request changes');
+  return createHash('sha256').update(diff.split('\n').filter(row => !row.startsWith('index ')).map(row => row.replace(/^@@ .*? @@.*/, '@@')).join('\n')).digest('hex');
+}
 /** Whether the new head is the one that was read with main merged in by GitHub, and nothing else. */
 async function onlyTookInMain(deps: Deps, repo: string, read: string, now: string) {
-  const [by, first, main, more] = (await deps.gh('api', `repos/${repo}/commits/${now}`, '-q', '[.committer.login, .parents[].sha] | join(" ")')).split(' ');
+  const [by, first, main, more] = (await deps.gh('api', `repos/${repo}/commits/${now}`, '-q', '[if .commit.verification.verified then .committer.login else "unsigned" end, .parents[].sha] | join(" ")')).split(' ');
   return by === 'web-flow' && first === read && !!main && !more &&
     await deps.gh('api', `repos/${repo}/compare/main...${main}`, '-q', '.ahead_by') === '0';
 }
@@ -530,12 +560,14 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
   const repo = mine.length ? await sourceRepo(set) : undefined;
   const lines: string[] = [];
   for (const [id, a] of repo ? mine : []) {
+    if (stopping) break;
     const look = async () => pull.parse(JSON.parse(await deps.gh('pr', 'view', String(a.pr), '-R', repo!, '--json',
       'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments')));
     try {
       let p = await look();
-      if (p.state === 'OPEN' && a.refreshing && p.headRefOid !== a.head && await onlyTookInMain(deps, repo!, a.head!, p.headRefOid)) {
-        Object.assign(a, { head: p.headRefOid, based: Date.now(), refreshing: undefined });
+      if (p.state === 'OPEN' && a.refreshing && p.headRefOid !== a.head &&
+        await onlyTookInMain(deps, repo!, a.head!, p.headRefOid) && a.patch === await patchOf(deps, repo!, a.pr!)) {
+        Object.assign(a, { head: p.headRefOid, based: a.asked ?? 0, asked: undefined, refreshing: undefined, patch: undefined });
       }
       if (p.state === 'OPEN') {
         let wait = holdsMerge(set, a, p);
@@ -544,8 +576,9 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
           const behind = await deps.gh('api', `repos/${repo}/compare/main...${a.head}`, '-q', '.behind_by');
           if (!/^\d+$/.test(behind)) throw new Error('GitHub did not say how far behind main it is');
           if (behind !== '0') {
+            a.patch = await patchOf(deps, repo!, a.pr!);
             await deps.gh('api', '-X', 'PUT', `repos/${repo}/pulls/${a.pr}/update-branch`, '-f', `expected_head_sha=${a.head}`);
-            a.refreshing = true;
+            Object.assign(a, { refreshing: true, asked: Date.now() });
             wait = 'taking in main; its checks run again';
           }
         }

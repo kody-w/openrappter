@@ -57,11 +57,16 @@ _NOT_A_NAME = _IGNORED_WORDS | frozenset(
 _NEGATIONS = frozenset(
     "no not never none nobody nothing neither nor without cannot false untrue".split()
 )
-_OTHER_OWNERS = frozenset("your his her their".split())
+_OTHER_OWNERS = frozenset("your yours his her hers their theirs".split())
+# "The pin for Ann", "a photo of Bob": whose it is can stand after the thing as well.
+_OWNER_LEADS = frozenset("for of from belong belongs belonged belonging owned".split())
+_OWN = frozenset("my mine our ours".split())
 # These end like a possessive and are none.
 _NOT_OWNERS = frozenset(
     "user's owner's it's that's there's here's what's who's he's she's let's".split()
 )
+# Said around a withdrawal, never part of what is named: "the code, please do not share it".
+_ASIDES = frozenset("please actually sorry ok okay well hey oh so and but".split())
 # Words that may lead to who is told: "dinner with family" is a fact or an audience.
 _AUDIENCE_LEADS = frozenset("with to among in on for".split())
 
@@ -69,19 +74,24 @@ _AUDIENCE_LEADS = frozenset("with to among in on for".split())
 def _words(text: object) -> list[str]:
     """Words as said, without the punctuation around them, whatever their length."""
     plain = str(text or "").casefold().replace("\u2019", "'")
-    stripped = (
-        word.lstrip("\"'([{\u201c\u2018").rstrip("\"')]}.,;:!?\u201d\u2026")
-        for word in plain.split()
-    )
-    return [word for word in stripped if word]
+    words = []
+    for said in plain.split():
+        word = said.rstrip("\"')]}.,;:!?\u201d\u2026")
+        # "James' pin": here the mark says whose it is. After an opening quote it only closes that.
+        if word.endswith("s") and said[len(word):].startswith("'") and not said.startswith(("'", "\u2018")):
+            word += "'"
+        word = word.lstrip("\"'([{\u201c\u2018")
+        if word:
+            words.append(word)
+    return words
 
 
 def _telling_words(text: object) -> list[str]:
     return [word for word in _words(text) if word not in _IGNORED_WORDS]
 
 
-def _names_fact(name: list[str], fact: list[str], action: str) -> bool:
-    """Whether the words said are in the fact, side by side and in the same order."""
+def _names_fact(name: list[str], fact: list[str], action: str, own: bool = False) -> bool:
+    """Whether the words said are in the fact, side by side and in the same order. `own`: "my" was said."""
     for start in range(len(fact) - len(name) + 1):
         end = start + len(name)
         if fact[start:end] != name:
@@ -98,6 +108,9 @@ def _names_fact(name: list[str], fact: list[str], action: str) -> bool:
             or (word.endswith(("'s", "s'")) and word not in _NOT_OWNERS)
             for word in before + fact[end:]
         )
+        if own and not of_another:
+            # Whose it then is may be put in any words ("for me, Ann and Bob"), so none is trusted.
+            of_another = any(word in _OWNER_LEADS for word in before + fact[end:])
         if not negated and not of_another:
             return True
     return False
@@ -582,8 +595,8 @@ class ManageMemoryAgent(BasicAgent):
         action: str,
         utterance: object,
         audience_id: str,
-    ) -> list[str]:
-        """The words of a consent that name a memory; empty when none do."""
+    ) -> tuple[list[str], bool]:
+        """The words of a consent that name a memory, empty when none do, and whether they say "my"."""
         # A withdrawal may stand among other remarks; permission is read as a whole.
         clauses = [str(utterance or "")]
         if action == "revoke":
@@ -594,7 +607,7 @@ class ManageMemoryAgent(BasicAgent):
             if opening is not None:
                 break
         else:
-            return []
+            return [], False
         candidates = [clause[opening.end():]]
         if action == "revoke":
             # "The launch code, do not share it": the name came first.
@@ -612,11 +625,23 @@ class ManageMemoryAgent(BasicAgent):
             r"here|now|please|again|anymore|any more|any longer)$"
         )
         how = opening.groupdict()
-        for said in candidates:
-            here_said = bool(how.get("here"))
+        here_after_opening = False
+        for place, said in enumerate(candidates):
+            here_said = bool(how.get("here")) or here_after_opening
+            said = said.strip()
+            if place > 0:
+                around = said.split()
+                while around and around[-1] in _ASIDES:
+                    around.pop()
+                while around and around[0] in _ASIDES:
+                    around.pop(0)
+                said = " ".join(around)
             while (found := ending.search(said)) is not None:
                 here_said = here_said or bool(found["here"])
                 said = said[:found.start()]
+            if place == 0:
+                # "The family dinner, do not share it with this group": said once, meant for the whole.
+                here_after_opening = here_said
             name = _telling_words(said.strip())
             # "Share dinner with family" and "tell family dinner is Friday" may permit
             # telling the family, even when a fact has those words. Unless this audience
@@ -624,7 +649,7 @@ class ManageMemoryAgent(BasicAgent):
             if action == "share" and not here_said and (
                 _AUDIENCE_LEADS & set(name) or (how["tell"] and not how["about"])
             ):
-                return []
+                return [], False
             # "Do not share dinner with family" said here may mean the family. Taking it for
             # this audience would report a withdrawal and leave the one that was meant.
             if action == "revoke" and not here_said and any(
@@ -633,10 +658,10 @@ class ManageMemoryAgent(BasicAgent):
                 for alias, target in context.get("known_group_audiences", {}).items()
                 if _words(alias)
             ):
-                return []
+                return [], False
             if set(name) - _NOT_A_NAME:
-                return name
-        return []
+                return name, bool(_OWN & set(_words(said)))
+        return [], False
 
     def _consume_consent(
         self,
@@ -661,11 +686,11 @@ class ManageMemoryAgent(BasicAgent):
         # The words the speaker used to name the memory must be in it as they were said,
         # and fit no other memory of theirs, even when they are the whole of this one.
         # A wrong yes discloses; a wrong no asks again.
-        name = self._consented_name(
+        name, own = self._consented_name(
             context, action, capability.get("utterance"), audience_id
         )
         fact = _telling_words(memory.get("message"))
-        if not name or not _names_fact(name, fact, action):
+        if not name or not _names_fact(name, fact, action, own):
             return False
         for other in memories.values():
             if (

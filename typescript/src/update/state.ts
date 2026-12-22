@@ -10,7 +10,10 @@ export const settings = z.object({
   mode: z.enum(['off', 'ask', 'auto']).default('ask'),
   channel: z.enum(['main', 'stable']).default('main'),
   soakMinutes: z.number().positive().max(24 * 60).default(30),
-}).catch({ mode: 'ask', channel: 'main', soakMinutes: 30 });
+  /** Free memory a machine needs to take a build by itself. The other resting steps ask for more (`homeostasis.minFreeGB`):
+   * a laptop in daily use seldom has that, and one that never updates falls behind for good. */
+  minFreeGB: z.number().positive().default(1),
+}).catch({ mode: 'ask', channel: 'main', soakMinutes: 30, minFreeGB: 1 });
 export type Settings = z.infer<typeof settings>;
 export const updateSettings = (home: string) => settings.parse(config(home).data.update ?? {});
 
@@ -43,6 +46,27 @@ export function storeState(home: string, next: State) {
   next.declined = next.declined.slice(-16);
   next.proven = [...new Set(next.proven)].slice(-16);
   save(join(folder(home), 'state.json'), JSON.stringify(next, null, 2));
+}
+
+// --- members that said they go silent ---------------------------------------------------------------------------------
+
+/** How long a member's word that it goes silent holds: a large home takes minutes to come up. This machine sets the
+ * limit and not the one that goes. */
+const AWAY_LIMIT = 5 * 60_000;
+const notices = z.record(z.string(), z.number());
+function awayNotices(home: string): Record<string, number> {
+  try { return notices.parse(JSON.parse(readFileSync(join(folder(home), 'away.json'), 'utf8'))); } catch { return {}; }
+}
+/** Whether this member said, not too long ago, that it restarts for an update of its own. */
+export function isAway(home: string, id: string, now = Date.now()) {
+  const at = awayNotices(home)[id];
+  return at !== undefined && now >= at && now - at < AWAY_LIMIT;
+}
+/** Written by the gateway, read by the updater, which runs in a process of its own. */
+export function noteAway(home: string, id: string, now = Date.now()) {
+  mkdirSync(folder(home), { recursive: true, mode: 0o700 });
+  const current = Object.entries(awayNotices(home)).filter(([, at]) => now - at < AWAY_LIMIT);
+  save(join(folder(home), 'away.json'), JSON.stringify({ ...Object.fromEntries(current), [id]: now }));
 }
 
 // --- the pack converges, one member at a time -------------------------------------------------------------------------

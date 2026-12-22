@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
+
 ### Fixed
 
 - **A busy machine can take a build again.** The updater put a good build back for one freeze of five seconds, on a machine whose old build had frozen dozens of times that day. Where the running build itself froze within the last day, only a freeze of a minute counts against the new one; freezes of a build that was put back do not loosen anything.

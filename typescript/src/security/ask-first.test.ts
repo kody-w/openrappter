@@ -102,7 +102,7 @@ it('shows the install plan and only writes and installs the approved draft', asy
   expect(JSON.parse(await agent.perform(create)).message).toBe(waiting);
   const [card] = await listOpen();
   expect(card.title).toContain('Notes');
-  expect(card.ctx).toBe('Sort notes\nPackages to install: one, @org/two');
+  expect(card.ctx).toBe('Sort notes\nIts code reaches: everything, through the packages below\nPackages to install: one, @org/two');
   await answer(card.id, 2, 'cli');
   expect(JSON.parse(await agent.perform(create)).approval).toBe('declined');
   await agent.perform(create);

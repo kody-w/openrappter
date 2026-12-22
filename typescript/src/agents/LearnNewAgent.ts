@@ -15,11 +15,15 @@
 
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { isBuiltin } from 'node:module';
 import fs from 'fs/promises';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'path';
+import { tmpdir } from 'node:os';
 import { HOME_DIR } from '../env.js';
 import { pathToFileURL } from 'url';
-import { BasicAgent } from './BasicAgent.js';
+import { BasicAgent, grownAgents, unfit } from './BasicAgent.js';
+import { grownFrom } from '../lan/life.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
 import { ApprovalSession, approvalPolicy, askFirst, blocked } from '../security/ask-first.js';
@@ -27,12 +31,36 @@ import type { ApprovalPolicy } from '../security/approvals.js';
 
 const execFileAsync = promisify(execFile);
 
+/** Modules with which a program only works on what it was given. */
+const inside = new Set(['assert', 'buffer', 'crypto', 'events', 'path', 'querystring', 'readline', 'stream', 'string_decoder', 'timers', 'url', 'util', 'zlib', 'perf_hooks', 'punycode']);
+const known: [string, RegExp][] = [['your files', /^fs$/], ['the network', /^(https?|http2|net|tls|dgram|dns)$/], ['other programs', /^(child_process|cluster|worker_threads)$/],
+  ['your settings and sign-ins in the environment', /^process$/]];
+/** What a program can get at, by what it names. A help for whoever approves it, not a fence: code can hide what it does. */
+export function reaches(code: string): string {
+  const modules = [...code.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"]+)['"]/g)].map(([, name]) => name);
+  const found = new Set<string>();
+  for (const name of modules) {
+    const bare = name.replace(/^node:/, '').split('/')[0];
+    if (!isBuiltin(name) && !name.startsWith('.')) found.add('everything, through the packages below');
+    else if (!inside.has(bare)) found.add(known.find(([, is]) => is.test(bare))?.[0] ?? `parts of this computer (${bare})`);
+  }
+  if (/\bfetch\s*\(|WebSocket|EventSource/.test(code)) found.add('the network');
+  if (/\bprocess\s*[.[]|=\s*process\b/.test(code)) found.add('your settings and sign-ins in the environment');
+  if (/\beval\b|\bFunction\s*\(|\bimport\s*\(\s*[^'"\s]|globalThis/.test(code)) found.add('code it makes itself');
+  return [...found].join(', ') || 'nothing outside itself that shows';
+}
+
 export class LearnNewAgent extends BasicAgent {
   private agentsDir: string;
   private loadedAgents: Map<string, BasicAgent> = new Map();
   private provider: LLMProvider | null = null;
   private readonly approvals = new ApprovalSession();
-  private draft?: { name: string; description: string; code: string };
+  /** Written and waiting for their card, by name and description: what is approved is what was shown. */
+  private readonly drafts = new Map<string, string>();
+  private model?: string;
+  private taken: (name: string) => boolean = () => false;
+  /** Names whose agent was deleted while running. */
+  readonly gone = new Set<string>();
 
   /** Stop words filtered during name generation — matches Python parity */
   private readonly STOP_WORDS = new Set([
@@ -83,7 +111,10 @@ export class LearnNewAgent extends BasicAgent {
     this.provider = provider ?? null;
   }
 
-  /** Get the map of hot-loaded agents (for external access) */
+  /** The model that writes the code. Without one there is only a frame that does nothing yet, for a person to fill in. */
+  useProvider(provider: LLMProvider, model?: string, taken: (name: string) => boolean = () => false): void { this.provider = provider; this.model = model; this.taken = taken; }
+
+  /** What was learned since the start. The Assistant takes these in, so that they can be used at once. */
   getLoadedAgents(): Map<string, BasicAgent> {
     return this.loadedAgents;
   }
@@ -146,14 +177,17 @@ export class LearnNewAgent extends BasicAgent {
       // File doesn't exist — good
     }
 
+    if (this.taken(name)) return JSON.stringify({ status: 'error', message: `There is an ability called ${name} already, and it came with OpenRappter. Choose another name.` });
     // Do not regenerate a different LLM implementation on retry.
-    const agentCode = this.draft?.name === name && this.draft.description === description
-      ? this.draft.code : await this.generateAgentCode(description, name, className);
+    const draft = JSON.stringify([name, description]);
+    const agentCode = this.drafts.get(draft) ?? await this.generateAgentCode(description, name, className);
     const packages = this.detectMissingImports(agentCode);
     const decision = await askFirst('create', `OpenRappter wants to create and load ${name}.`,
-      `${description.replace(/\s+/g, ' ')}\nPackages to install: ${packages.join(', ') || 'none'}`,
+      `${description.replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}`,
       { session: this.approvals, approvalPolicy: policy, request: agentCode });
-    this.draft = decision === 'pending' ? { name, description, code: agentCode } : undefined;
+    this.drafts.delete(draft);
+    if (decision === 'pending') this.drafts.set(draft, agentCode);
+    if (this.drafts.size > 10) this.drafts.delete(this.drafts.keys().next().value!);
     if (decision !== 'allowed') return blocked(decision);
 
     // Write agent file
@@ -169,6 +203,11 @@ export class LearnNewAgent extends BasicAgent {
 
     // Hot-load the agent
     const hotLoadResult = await this.hotLoadAgent(filePath, packages, name);
+    if (!hotLoadResult.success && this.provider) {
+      // Left there it would stop the next try with "already exists", and load at no start.
+      await fs.rm(filePath, { force: true });
+      return JSON.stringify({ status: 'error', message: `The new agent does not load and was taken away again: ${hotLoadResult.error}`, ...(hotLoadResult.hint ? { hint: hotLoadResult.hint } : {}) });
+    }
 
     const result: Record<string, unknown> = {
       status: 'success',
@@ -252,16 +291,26 @@ export class LearnNewAgent extends BasicAgent {
   // ── Code Generation ──────────────────────────────────────────────
 
   private async generateAgentCode(description: string, name: string, className: string): Promise<string> {
-    // Try LLM-powered generation if a provider is available
     if (this.provider) {
-      try {
-        const llmCode = await this.generateAgentCodeViaLLM(description, name, className);
-        if (llmCode) return llmCode;
-      } catch {
-        // Fall through to template-based generation
+      // Written again when it is no valid program: nobody should be asked to approve what cannot run. Never the empty frame in
+      // its place, which would answer "success" to everything.
+      for (let time = 0; time < 2; time++) {
+        const code = await this.generateAgentCodeViaLLM(description, name, className);
+        if (code && await this.isProgram(code)) return code;
       }
+      throw new Error('I could not write an agent for that. Nothing was changed.');
     }
     return this.generateAgentCodeTemplate(description, name, className);
+  }
+
+  /** Whether Node can read it as a module. It is not run. */
+  private async isProgram(code: string): Promise<boolean> {
+    const folder = mkdtempSync(path.join(tmpdir(), 'learn-new-'));
+    try {
+      const file = path.join(folder, 'agent.mjs');
+      writeFileSync(file, code, { mode: 0o600 });
+      return await execFileAsync(process.execPath, ['--check', file], { timeout: 15_000, windowsHide: true }).then(() => true, () => false);
+    } finally { rmSync(folder, { recursive: true, force: true }); }
   }
 
   private async generateAgentCodeViaLLM(
@@ -279,14 +328,16 @@ Requirements:
 3. Constructor calls super('${name}', { name: '${name}', description: "...", parameters: { type: 'object', properties: { query: { type: 'string', description: "The user's request or input." } }, required: [] } })
 4. Implement async perform(kwargs) that returns JSON.stringify({ status: 'success', ... })
 5. Use kwargs.query for user input
-6. Only use Node.js built-in modules (fs, path, crypto, etc.)
-7. Include a JSDoc comment at the top noting "Auto-generated by LearnNewAgent"
+6. Only use Node.js built-in modules (fs, path, crypto, etc.) and fetch. Import them at the top.
+7. Do the real work. When it cannot be done, or something the person has to give is missing, return { status: 'error', message } that says what. Never return success for something that was not done, and never pretend a service exists.
+8. If it needs more than kwargs.query, name each value in parameters, with a description, and fall back to reading it from kwargs.query.
+9. Include a JSDoc comment at the top noting "Auto-generated by LearnNewAgent"
 
 Generate ONLY the code. No markdown fences. No explanation.`;
 
     const response = await this.provider.chat(
       [{ role: 'user', content: prompt }],
-      { temperature: 0.7, max_tokens: 2000 },
+      { temperature: 0.2, max_tokens: 4000, ...(this.model ? { model: this.model } : {}) },
     );
 
     if (!response.content) return null;
@@ -488,6 +539,11 @@ ${performBody}
 
       // Instantiate and register
       const instance = new AgentClass() as BasicAgent;
+      const wrong = unfit(instance) ?? (instance.metadata.name === agentName ? undefined : `it calls itself ${instance.metadata.name}, not ${agentName}`);
+      if (wrong) return { success: false, error: wrong };
+      grownAgents.add(instance);
+      grownFrom(instance, filePath);
+      this.gone.delete(agentName);
       this.loadedAgents.set(agentName, instance);
 
       const result: { success: boolean; installed_deps?: string[] } = { success: true };
@@ -515,17 +571,6 @@ ${performBody}
 
   private detectMissingImports(code: string): string[] {
     const missing: string[] = [];
-    const nodeBuiltins = new Set([
-      'assert', 'buffer', 'child_process', 'cluster', 'console', 'constants',
-      'crypto', 'dgram', 'dns', 'domain', 'events', 'fs', 'http', 'http2',
-      'https', 'inspector', 'module', 'net', 'os', 'path', 'perf_hooks',
-      'process', 'punycode', 'querystring', 'readline', 'repl', 'stream',
-      'string_decoder', 'sys', 'timers', 'tls', 'trace_events', 'tty',
-      'url', 'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib',
-      // Also include node: prefixed and fs/promises etc.
-      'timers/promises', 'fs/promises', 'stream/promises',
-    ]);
-
     // Match import statements: import X from 'pkg' or import { X } from 'pkg'
     const importPattern = /import\s+(?:.*?\s+from\s+)?['"]([^'"./][^'"]*)['"]/g;
     let match;
@@ -534,7 +579,7 @@ ${performBody}
       // Extract the base package name (e.g., 'lodash/fp' → 'lodash')
       const basePkg = pkg.startsWith('@') ? pkg.split('/').slice(0, 2).join('/') : pkg.split('/')[0];
 
-      if (!nodeBuiltins.has(pkg) && !nodeBuiltins.has(basePkg)) {
+      if (!isBuiltin(pkg) && !isBuiltin(basePkg)) {
         if (!missing.includes(basePkg)) {
           missing.push(basePkg);
         }
@@ -549,9 +594,10 @@ ${performBody}
 
     try {
       for (const pkg of packages) {
-        const { stderr } = await execFileAsync('npm', ['install', '--save', '--', pkg], {
+        // Beside the agent, where Node looks for them: not in the folder this program happened to be started in.
+        const { stderr } = await execFileAsync('npm', ['install', '--prefix', this.agentsDir, '--no-audit', '--no-fund', '--', pkg], {
           timeout: 60000,
-          cwd: process.cwd(),
+          cwd: this.agentsDir,
         });
         if (stderr && stderr.includes('ERR!')) {
           return { success: false, error: `npm install ${pkg} failed: ${stderr}` };
@@ -661,8 +707,11 @@ ${performBody}
         filePath, { session: this.approvals, approvalPolicy: policy });
       if (decision !== 'allowed') return blocked(decision);
       await fs.unlink(filePath);
-      // Also remove from loaded agents
-      this.loadedAgents.delete(name);
+      // Also from what is in use, by the name in the file: it may have been found by a part of it.
+      const named = fileName.replace(/_agent\.js$/, '').split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+      for (const loaded of new Set([...this.loadedAgents.keys(), name, this.sanitizeName(name), named])) {
+        if (`${this.toSnakeCase(loaded)}_agent.js` === fileName) { this.loadedAgents.delete(loaded); this.gone.add(loaded); }
+      }
       return JSON.stringify({
         status: 'success',
         message: `Deleted agent '${name}'`,

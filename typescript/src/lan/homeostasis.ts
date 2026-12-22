@@ -20,7 +20,9 @@ import { config, homeDir, identity, localPeer, peers, type LocalPeer } from './p
 import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings, store, vitals, type Pulse } from './rest-store.js';
 import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
+import { deviceNeeds } from '../device/index.js';
 import { follow } from '../update/follow.js';
+import { updateSettings } from '../update/state.js';
 import { askPack, tendBuilder } from '../builder/watch.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
@@ -166,7 +168,7 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local, undefined, v.memory).catch(() => ['Check the update step: openrappter update --check']));
+    record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: openrappter update --check']));
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {
@@ -193,8 +195,8 @@ async function pass(home: string, opts: Options) {
     result.changes = changes(id, past, items.map(i => ({ ...i, copies: i.copies ?? 1 })), now);
     if (!dry) append(home, result.changes);
     const names = new Set([lan.name, ...live.map(m => m.peer.name)].map(n => n.toLowerCase()));
-    record('sense', mentions(home, items).filter(m => !names.has(m.name.toLowerCase()))
-      .map(m => `${m.name}: known, no route`));
+    record('sense', [...mentions(home, items).filter(m => !names.has(m.name.toLowerCase())).map(m => `${m.name}: known, no route`),
+      ...dry ? [] : await deviceNeeds().catch(() => [])]);
     v.listed = true;
     if (result.changes.length) {
       s.pending = true;

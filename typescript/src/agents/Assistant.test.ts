@@ -9,10 +9,17 @@
  * - Graceful shutdown
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { Assistant } from './Assistant.js';
 import { BasicAgent } from './BasicAgent.js';
+import { LearnNewAgent, reaches } from './LearnNewAgent.js';
+import { WishAgent } from './WishAgent.js';
+import { loadUserAgent } from './AgentRegistry.js';
 import type { AgentMetadata } from './types.js';
+import type { LLMProvider } from '../providers/types.js';
 
 // ── Mock the CopilotProvider ─────────────────────────────────────────────────
 
@@ -159,6 +166,136 @@ describe('Assistant (direct Copilot API)', () => {
     const assistant = new Assistant(new Map([['Slow', agent as never]]));
     await expect(assistant.getResponse('go', undefined, undefined, 't', halt.signal)).rejects.toThrow();
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  describe('noticing what it cannot do', () => {
+    let home: string;
+    const wishes = () => { try { return JSON.parse(readFileSync(join(home, 'wishes.json'), 'utf8')) as { ability: string; asked: number[] }[]; } catch { return []; } };
+    const wishCall = { content: null, tool_calls: [{ id: 'w', type: 'function', function: { name: 'Wish', arguments: '{"ability":"send a fax"}' } }] };
+    const learn = { name: 'LearnNew', metadata: { name: 'LearnNew', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }, execute: vi.fn() };
+    const make = () => new Assistant(new Map<string, BasicAgent>([['Wish', new WishAgent(home)], ['LearnNew', learn as never]]));
+    beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'notice-')); vi.stubEnv('OPENRAPPTER_HOME', home); });
+    afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
+
+    it('remembers it, and offers to learn it the second time, on screen and aloud', async () => {
+      mockChatResponses = [{ content: "I can't send a fax.|||VOICE|||No fax here." }, wishCall, { content: "I can’t fax.|||VOICE|||Still no fax." }, wishCall];
+      const assistant = make();
+      expect((await assistant.getResponse('fax this', undefined, undefined, 'a')).content).toBe("I can't send a fax.|||VOICE|||No fax here.");
+      expect(wishes()).toMatchObject([{ ability: 'send a fax' }]);
+      const [text, voice] = (await assistant.getResponse('fax it again', undefined, undefined, 'b')).content.split('|||VOICE|||');
+      expect(text).toContain('asked for before (send a fax)');
+      expect(text).toContain('card to approve');
+      expect(voice).toContain('learn it');
+      expect(learn.execute).not.toHaveBeenCalled();
+    });
+
+    it('learns it with its own model, after a card, and can use it at once, also in another conversation', async () => {
+      const code = `import fs from 'node:fs/promises';\nexport function createAgent(BasicAgent) {\n  class FaxAgent extends BasicAgent {\n    constructor() { super('Fax', { name: 'Fax', description: 'Faxes', parameters: { type: 'object', properties: {}, required: [] } }); }\n    async perform() { return JSON.stringify({ status: 'success', sent: typeof fs.readFile }); }\n  }\n  return FaxAgent;\n}`;
+      const call = (name: string, args: object) => ({ content: null, tool_calls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+      const agents = join(home, 'agents');
+      const learned = new LearnNewAgent(agents, undefined, 'full');
+      mockChatResponses = [call('LearnNew', { description: 'send a fax', name: 'Fax' }), { content: 'not a program {' }, { content: code }, call('Fax', { to: 'Oslo' }), { content: 'Sent.' }, { content: 'Hello.' }];
+      const assistant = new Assistant(new Map<string, BasicAgent>([['LearnNew', learned]]));
+      expect((await assistant.getResponse('learn it', undefined, undefined, 'a')).agentLogs.join('\n')).toContain('"sent":"function"');
+      expect(readdirSync(agents)).toEqual(['fax_agent.js']);
+      expect(readdirSync(join(home, 'life'))).toEqual(['fax_agent.js.jsonl']); // Its life starts now, not after a restart.
+      expect(readFileSync(join(home, 'life', 'fax_agent.js.jsonl'), 'utf8')).toBe('{"to":"Oslo"}\n');
+      await assistant.getResponse('hi', undefined, undefined, 'b');
+      expect(JSON.stringify(capturedOptions)).toContain('"Fax"');
+    });
+
+    it('says on the card what new code can get at, and asks for none that is no program', async () => {
+      expect(reaches("import fs from 'fs/promises'; await fetch('x'); process.env.TOKEN")).toBe('your files, the network, your settings and sign-ins in the environment');
+      expect(reaches("import { exec } from 'node:child_process'; eval(x)")).toBe('other programs, code it makes itself');
+      expect(reaches("import { env } from 'node:process'")).toContain('sign-ins');
+      expect(reaches("const { env } = process")).toContain('sign-ins');
+      expect(reaches('// process the text')).toContain('nothing');
+      for (const name of ['node:sqlite', 'node:module', 'cluster', 'worker_threads', 'dns', 'axios']) expect(reaches(`import x from '${name}'`)).not.toContain('nothing');
+      expect(reaches("import path from 'node:path'; import { createHash } from 'crypto'; return 1")).toContain('nothing');
+      const agents = join(home, 'agents'), learn = new LearnNewAgent(agents, undefined, 'full');
+      mockChatResponses = [{ content: 'export function createAgent( { FaxAgent' }];
+      learn.useProvider((new Assistant(new Map()) as unknown as { provider: LLMProvider }).provider);
+      expect(JSON.parse(await learn.execute({ description: 'send a fax', name: 'Fax' }))).toMatchObject({ status: 'error', message: expect.stringContaining('could not write') });
+      expect(existsSync(agents)).toBe(false);
+    });
+
+    const program = (name: string, inner: string, says = 'one') => `export function createAgent(BasicAgent) { return class ${name}Agent extends BasicAgent { constructor() { super('${name}', ${inner}); } async perform() { return JSON.stringify({ status: 'success', says: '${says}' }); } }; }`;
+    const about = (name: string) => `{ name: '${name}', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }`;
+    const grow = (extra: [string, unknown][] = []) => {
+      const learn = new LearnNewAgent(join(home, 'agents'), undefined, 'full');
+      const assistant = new Assistant(new Map<string, BasicAgent>([['LearnNew', learn], ...extra] as [string, BasicAgent][]));
+      const say = async (...answers: unknown[]) => { mockChatResponses = answers as typeof mockChatResponses; chatCallCount = 0; return assistant.getResponse('go', undefined, undefined, Math.random().toString()); };
+      const call = (name: string, args: object) => ({ content: null, tool_calls: [{ id: 'c', type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+      return { say, call, assistant, shared: learn };
+    };
+
+    it('takes away an agent that would stop every answer', async () => {
+      const { say, call } = grow();
+      for (const inner of ['undefined', about('My Fax!'), about('Shell'), "{ name: 'Fax', description: '', parameters: { type: 'object' } }", "{ name: 'Fax', description: 'd', parameters: { type: 'string' } }"]) {
+        const { agentLogs } = await say(call('LearnNew', { description: 'send a fax', name: 'Fax' }), { content: program('Fax', inner) }, { content: 'ok' });
+        expect(agentLogs.join()).toContain('taken away again');
+        expect(readdirSync(join(home, 'agents'))).toEqual([]);
+        expect((await say({ content: 'Still here.' })).content).toBe('Still here.');
+      }
+    });
+
+    it('forgets what was deleted, runs what was learned anew, and leaves alone what it came with', async () => {
+      const shell = { name: 'Shell', metadata: { name: 'Shell', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }, execute: vi.fn(async () => 'real') };
+      const { say, call, assistant, shared } = grow([['Shell', shell]]);
+      const learnFax = (says: string) => say(call('LearnNew', { description: `fax ${says}`, name: 'Fax' }), { content: program('Fax', about('Fax'), says) }, call('Fax', {}), { content: 'ok' });
+      expect((await learnFax('one')).agentLogs.join()).toContain('"says":"one"');
+      expect((await say(call('LearnNew', { action: 'delete', name: 'Fax' }), call('Fax', {}), { content: 'ok' })).agentLogs.join()).toContain('Unknown agent: Fax');
+      const loaded = () => (shared.getLoadedAgents().get('Fax'));
+      expect(loaded()).toBeUndefined();
+      expect((await learnFax('two')).agentLogs.join()).toContain('"status":"success","says"');
+      // Vitest gives the first module again for the same path, Node does not: so it is the agent in use that is looked at.
+      expect((assistant as unknown as { agents: Map<string, BasicAgent> }).agents.get('Fax')).toBe(loaded());
+      expect((await say(call('LearnNew', { description: 'x', name: 'Shell' }), call('Shell', {}), { content: 'ok' })).agentLogs.join()).toMatch(/already.*real/s);
+    });
+
+    it('knows after a restart what it had learned before, and lets that be deleted and learned anew', async () => {
+      const agents = join(home, 'agents');
+      mkdirSync(agents);
+      writeFileSync(join(agents, 'morse_sound_agent.js'), program('MorseSound', "{ name: 'MorseSound', description: 'd' }"));
+      const { say, call, assistant, shared } = grow([['MorseSound', await loadUserAgent(join(agents, 'morse_sound_agent.js'))]]);
+      expect((await say(call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain('"says":"one"');
+      expect((await say(call('LearnNew', { action: 'delete', name: 'morse' }), call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain('Unknown agent: MorseSound');
+      expect((await say(call('LearnNew', { description: 'morse', name: 'MorseSound' }), { content: program('MorseSound', about('MorseSound')) }, { content: 'ok' })).agentLogs.join()).toContain('Created and loaded');
+      await say({ content: 'hi' });
+      expect((assistant as unknown as { agents: Map<string, BasicAgent> }).agents.get('MorseSound')).toBe(shared.getLoadedAgents().get('MorseSound'));
+    });
+
+    it('does not wait for a question that hangs, and asks none for a job or for words that only look like it', async () => {
+      const assistant = make();
+      mockChatResponses = [{ content: 'A tomato is not a vegetable. In French you don’t have a neuter. He said "you can\'t".' }];
+      await assistant.getResponse('x', undefined, undefined, 'a');
+      expect(chatCallCount).toBe(1);
+      mockChatResponses = [{ content: "I can't send a fax." }, wishCall];
+      chatCallCount = 0;
+      await assistant.getResponse('x', undefined, undefined, 'cron_Assistant_1');
+      expect(chatCallCount).toBe(1);
+      expect(wishes()).toEqual([]);
+      const provider = (assistant as unknown as { provider: { chat: (...args: unknown[]) => Promise<unknown> } }).provider;
+      let asked = 0;
+      provider.chat = () => asked++ ? new Promise(() => {}) : Promise.resolve({ content: "I can't send a fax.", tool_calls: null });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const answer = assistant.getResponse('x', undefined, undefined, 'b');
+        await vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(1000); expect(asked).toBe(2); }, { interval: 1 }).catch(() => {});
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect((await answer).content).toBe("I can't send a fax.");
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('asks nothing after an ordinary answer, and never costs one', async () => {
+      mockChatResponses = [{ content: 'Paris.' }];
+      const assistant = make();
+      await assistant.getResponse('capital of France?', undefined, undefined, 'a');
+      expect(chatCallCount).toBe(1);
+      mockChatResponses = [{ content: 'x' }, { content: 'I cannot open that file: it is locked.' }, { content: 'no' }];
+      expect((await assistant.getResponse('open it', undefined, undefined, 'b')).content).toBe('I cannot open that file: it is locked.');
+      expect(wishes()).toEqual([]);
+    });
   });
 
   it('takes over an earlier conversation once, and not over one it has in mind', async () => {

@@ -55,6 +55,7 @@ is not consent; run normal owner commands separately.
   [Find](pack.md)'s provenance and visit mentions to report “known, no route”.
   Digest needs live pairing, including recent pull-only check-ins. The daily report
   notes members observed below Belonging for a day and abilities with only one holder.
+  Sense also counts, once an hour, the jobs on [this device](device.md) that fail or hang.
 * **Competence.** Daily Digest exchanges changes, reports versions for on-demand
   [merit comparison](absorb.md#collapse-on-merit) and calls `DreamAgent` only with
   `action: "audit", dry_run: true`. Only counts enter `digest.json`. No memory,

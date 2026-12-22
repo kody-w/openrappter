@@ -633,3 +633,18 @@ export abstract class BasicAgent {
     };
   }
 }
+
+/** Agents this copy grew, as against those it came with. Only these may be replaced or taken out while it runs. */
+export const grownAgents = new WeakSet<BasicAgent>();
+
+/** Why an agent cannot be offered to a model, or nothing. One that is offered and is not right stops every answer. */
+export function unfit(agent: BasicAgent): string | undefined {
+  const about = agent?.metadata as Partial<AgentMetadata> | undefined;
+  if (!about || typeof about !== 'object') return 'it does not say what it is (metadata)';
+  if (typeof about.name !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(about.name)) return 'its name is not one word of letters and digits';
+  if (typeof about.description !== 'string' || !about.description.trim()) return 'it does not say what it does (description)';
+  // None at all, or an empty one, means that it takes nothing.
+  const { parameters } = about as { parameters?: { type?: unknown } | null };
+  if (parameters != null && (typeof parameters !== 'object' || Object.keys(parameters).length && parameters.type !== 'object')) return 'its parameters are not an object schema';
+  return typeof agent.perform === 'function' ? undefined : 'it has no perform';
+}

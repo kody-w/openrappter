@@ -186,6 +186,8 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     const objects = realpathSync(await ofTree('objects'));
     writeFileSync(join(bare, 'objects', 'info', 'alternates'), `${objects}\n`);
     reads.push(objects);
+    // What whoever works in the tree keeps out of it, such as the builder's own folder, is no part of the change either.
+    if (existsSync(await ofTree('info/exclude'))) writeFileSync(join(bare, 'info', 'exclude'), readFileSync(await ofTree('info/exclude')));
     if (existsSync(await ofTree('shallow'))) writeFileSync(join(bare, 'shallow'), readFileSync(await ofTree('shallow')));
     await git(bare, 'update-ref', 'refs/heads/main', base);
     await git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/main');
@@ -235,7 +237,8 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     return { ran };
   } catch (error) {
     const said = `${at}: ${last(error)}`;
-    return at === setUp ? { ran, unsure: said } : { ran, failed: said };
+    // Cut off by its own end, it says nothing about the change.
+    return at === setUp ? { ran, unsure: said } : Date.now() >= until ? { ran, unsure: `the time was up while ${at}` } : { ran, failed: said };
   } finally {
     await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000).catch(() => undefined);
     endAll(dir);

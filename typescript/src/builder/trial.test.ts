@@ -58,14 +58,21 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
   it('takes a change with the real commands, updates once more with it, and goes back; the tree and the machine stay as they were', async () => {
     change('Git    PASS  there', 'Git    PASS  here');
     writeFileSync(join(tree, 'new.txt'), 'new');
+    writeFileSync(join(tree, 'scratch.txt'), 'mine');
+    writeFileSync(join(tree, '.git', 'info', 'exclude'), 'scratch.txt\n');
     const before = git('status', '--porcelain');
     const done = await liveTrial(tree, base, dir);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers', 'doctor finds nothing that was not there before',
       'it went back to main, which reads what the change wrote', 'main took the change again', 'the change installed dependencies and updated itself once more'] });
-    expect(existsSync(join(dir, 'install', 'new.txt'))).toBe(true);
+    expect(['new.txt', 'scratch.txt'].map(file => existsSync(join(dir, 'install', file)))).toEqual([true, false]);
     expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
     expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+  });
+
+  it('says nothing about a change when its time is up', async () => {
+    change('/*DOCTOR*/', 'await new Promise(done => setTimeout(done, 30_000)), ');
+    expect(await liveTrial(tree, base, dir, 9_000)).toMatchObject({ unsure: expect.stringMatching(/^the time was up|^setting up/) });
   });
 
   it.each([

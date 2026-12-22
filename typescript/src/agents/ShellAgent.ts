@@ -15,6 +15,7 @@ import os from 'os';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
+import { isProtectedFile } from '../security/protected-files.js';
 
 const execAsync = promisify(exec);
 
@@ -235,6 +236,10 @@ export class ShellAgent extends BasicAgent {
 
     try {
       const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
+      if (await isProtectedFile(resolvedPath)) {
+        return JSON.stringify({ status: 'error', blocked: true,
+          message: `Not written: ${resolvedPath} holds approvals, settings or sign-ins of OpenRappter. Only its owner changes those.` });
+      }
       await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
       await fs.writeFile(resolvedPath, content);
 

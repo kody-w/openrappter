@@ -21,6 +21,7 @@ import subprocess
 from pathlib import Path
 
 from openrappter.agents.basic_agent import BasicAgent
+from openrappter.security.protected_files import is_protected_file
 
 try:
     from openrappter.security.exec_safety import ExecSafety
@@ -259,6 +260,13 @@ class ShellAgent(BasicAgent):
         
         try:
             p = Path(path).expanduser()
+            if is_protected_file(p):
+                return json.dumps({
+                    "status": "error",
+                    "blocked": True,
+                    "message": f"Not written: {p} holds approvals, settings or sign-ins of OpenRappter. "
+                               "Only its owner changes those."
+                })
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content)
             

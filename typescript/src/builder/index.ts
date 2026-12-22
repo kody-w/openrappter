@@ -135,10 +135,28 @@ export async function checks(dir: string, files: string[], ms: number): Promise<
   return { ran };
 }
 
+let kept: { of: string; env: Promise<NodeJS.ProcessEnv> } | undefined;
+/**
+ * The environment gh and git sign in with. OpenRappter's own settings often hold a GITHUB_TOKEN that is for Copilot and may
+ * not push, and gh takes such a token over the sign-in it keeps itself. So the person's own sign-in comes first, and a
+ * token from the environment only where gh keeps none.
+ */
+export function signedIn(): Promise<NodeJS.ProcessEnv> {
+  const { GH_TOKEN, GITHUB_TOKEN, PATH } = process.env;
+  if (!GH_TOKEN && !GITHUB_TOKEN) return Promise.resolve(process.env);
+  const of = JSON.stringify([GH_TOKEN, GITHUB_TOKEN, PATH]);
+  if (kept?.of !== of) {
+    const own: NodeJS.ProcessEnv = { ...process.env, GH_PROMPT_DISABLED: '1' };
+    delete own.GH_TOKEN; delete own.GITHUB_TOKEN;
+    kept = { of, env: exec('gh', ['auth', 'token', '--hostname', 'github.com'], { timeout: minute, env: own }).then(() => own, () => process.env) };
+  }
+  return kept.env;
+}
+
 export const realDeps = (log: Deps['log'] = console.log): Deps => ({
   run, checks, log, remote: repo => `https://github.com/${repo}.git`,
   gh: async (...args) => (await exec('gh', args, { timeout: 2 * minute, maxBuffer: 32 * 1024 ** 2,
-    env: { ...process.env, GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
+    env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
 });
 
 function installed(name: string) {
@@ -345,12 +363,13 @@ function sourceRepo(set: Settings) {
     /github\.com[/:]([\w.-]+\/[\w.-]+?)(\.git)?$/.exec(stdout.trim())?.[1], () => undefined);
 }
 
-const quiet = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
+const still = { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
+const quiet = { ...process.env, ...still };
 const signIn = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
 /** Git for the builder's own clone: none of the settings, hooks, filters or attributes of the checkout the assistants had. */
 const gitIn = (clean: string, tree?: string) => async (...args: string[]) => {
   const { stdout } = await exec('git', ['-c', 'core.hooksPath=/dev/null', ...signIn, ...args],
-    { cwd: tree ?? clean, maxBuffer: 64 * 1024 ** 2, timeout: 10 * minute, env: { ...quiet, GIT_DIR: join(clean, '.git'), GIT_WORK_TREE: tree ?? clean } });
+    { cwd: tree ?? clean, maxBuffer: 64 * 1024 ** 2, timeout: 10 * minute, env: { ...await signedIn(), ...still, GIT_DIR: join(clean, '.git'), GIT_WORK_TREE: tree ?? clean } });
   return stdout;
 };
 
@@ -458,8 +477,9 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   try {
     let merged: string[] = [];
     if (!opts.local) {
-      const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(() => '');
-      if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo}`);
+      const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission')
+        .catch(error => `no answer: ${tail(String((error as { stderr?: string }).stderr || (error instanceof Error ? error.message : error)), 160)}`);
+      if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo} (it says ${right || 'nothing'})`);
       // Another builder may use its own branch names; the finding's id is what they share.
       const other = z.object({ number: z.int(), headRefName: z.string().default(''), isCrossRepository: z.boolean().default(false) }).array()
         .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--limit', '500', '--json', 'number,headRefName,isCrossRepository')))
@@ -486,7 +506,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
         return { status: 'nothing', message: `${f.id} was tried three times.` };
       }
     }
-    await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: quiet });
+    await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: { ...await signedIn(), ...still } });
     const base = (await git('rev-parse', 'HEAD')).trim();
     if (!opts.local) {
       // Finding ids are the same on every member, so the branch is the lock between them. The claim is a commit nobody
@@ -570,7 +590,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       const names = failed.map(c => c.name);
       const problems: string[] = [];
       for (const c of failed) problems.push(failedThere(c.name, whatFailed(await deps.gh('run', 'view', '--job', c.job, '-R', repo, '--log-failed'))));
-      await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: quiet });
+      await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: { ...await signedIn(), ...still } });
       const base = (await git('rev-parse', 'HEAD')).trim();
       const there = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`).then(out => out.trim(), () => '');
       if (there !== a.head) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} changed meanwhile; it is left alone.` }; }

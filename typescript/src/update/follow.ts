@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { call } from '../lan/client.js';
 import { peers, type LocalPeer } from '../lan/peers.js';
-import { create, get, readAnswer } from '../needs/index.js';
+import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
 import { decide, short, storeState, tried, updateSettings, updateState, type Member } from './state.js';
@@ -50,7 +50,14 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
     s = updateState(home);
   }
   const known = s.checked;
-  if (!known || !known.behind) return [];
+  if (!known) return [];
+  // A question about a build this copy has, or has gone past, is nobody's to answer any more. Taken back, not closed:
+  // should that build be on offer again, it is asked again.
+  const current = known.behind ? `update-${short(known.target)}` : undefined;
+  for (const old of await listOpen(home)) {
+    if (/^update-[0-9a-f]{8}$/.test(old.id) && old.source === 'update' && old.id !== current) await withdraw(old.id, home);
+  }
+  if (!known.behind) return [];
   if (known.ahead) return [`Build ${short(known.target)} is out; this copy has its own commits and stays as it is`];
   const target = known.target;
   const build = short(target);

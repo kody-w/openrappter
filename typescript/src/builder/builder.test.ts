@@ -1421,12 +1421,69 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     writer(`fs.appendFileSync('${join(root, 'asked')}',task+fs.readFileSync('src.js','utf8'));fs.writeFileSync('src.js','main says otherwise, and fixed');${says()}`);
     expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
     const asked = readFileSync(join(root, 'asked'), 'utf8');
-    expect(asked).toContain('both sides changed the same place in: src.js');
+    expect(asked).toContain('both sides changed: src.js');
     expect(asked).toMatch(/<<<<<<< [\s\S]*main says otherwise[\s\S]*=======[\s\S]*fixed[\s\S]*>>>>>>> /);
     expect(git(bare, 'show', `${tip()}:src.js`)).toBe('main says otherwise, and fixed');
     expect(git(bare, 'merge-base', 'main', tip())).toBe(git(bare, 'rev-parse', 'main')); // Main is in it now.
     expect(words).toContain('Settled with main');
     expect(mine()).toMatchObject({ repairs: 1, head: tip() });
+  });
+
+  describe('while it settles a conflict', () => {
+    const lines = (word: string, n: number) => Array.from({ length: n }, (_, i) => `expect(${word}${i}).toBe(${i});`).join('\n');
+    /** The pull request and main both change `file`; the writer leaves `result` there. */
+    const both = async (file: string, ours: string, theirs: string | undefined, result: string | undefined) => {
+      writer(`fs.writeFileSync('${file}',${JSON.stringify(ours)});fs.appendFileSync('src.test.ts','\\nmore');` + says());
+      expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'opened' });
+      const seed = join(root, 'seed');
+      if (theirs === undefined) { rmSync(join(seed, file)); git(seed, 'add', '-A'); git(seed, 'commit', '-qm', 'gone'); git(seed, 'push', '-q', bare, 'main'); } else main(file, theirs);
+      const was = tip();
+      pr = failing(was, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+      await followPulls(home, deps());
+      writer(`fs.appendFileSync('${join(root, 'asked')}',task);${result === undefined ? `fs.rmSync('${file}',{force:true});fs.appendFileSync('src.js',' and moved');` : `fs.writeFileSync('${file}',${JSON.stringify(result)});`}` + says());
+      const done = await repair(home, deps(), { asked: true });
+      return { done, kept: tip() === was };
+    };
+    const old = 'line\n'.repeat(30);
+
+    it('keeps every test that main has, however many of its own it adds', async () => {
+      const mine_ = old + lines('mine', 40), theirs = old + lines('theirs', 30);
+      const { done, kept } = await both('long.test.ts', mine_, theirs, mine_);
+      expect(done.message).toContain('Lines of a test that main has are gone from long.test.ts');
+      expect(kept).toBe(true);
+    });
+
+    it('may write one line from both, and shows the reader what is not there as it was', async () => {
+      reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+      const { done } = await both('long.test.ts', `import { a, mine } from 'x';\n${old}`, `import { a, theirs } from 'x';\n${old}`, `import { a, mine, theirs } from 'x';\n${old}`);
+      expect(done.status).toBe('opened');
+      expect(readFileSync(join(root, 'read'), 'utf8')).toContain("long.test.ts: import { a, theirs } from 'x';");
+    });
+
+    it('does not bring back what main has deleted, and is told that it was', async () => {
+      const { done, kept } = await both('old.test.ts', 'old, and mine', undefined, 'old, and mine again');
+      expect(done.message).toContain('Main has deleted or moved old.test.ts, and it is back');
+      expect(kept).toBe(true);
+      expect(readFileSync(join(root, 'asked'), 'utf8')).toContain('CONFLICT (modify/delete)');
+    });
+
+    it('finds marks wherever they are, and names that git made up', async () => {
+      writer(`fs.writeFileSync('m\u00fcde.js',['<'.repeat(7)+' a','x','='.repeat(7),'>'.repeat(7)+' b'].join('\\n'));fs.appendFileSync('src.test.ts','\\nmore');` + says());
+      expect((await repair(home, deps(), { id: '7', asked: true, read: 'x' })).message).toContain('conflict marks are still in m\u00fcde.js');
+      writer(`fs.writeFileSync('thing~bd21ca5e',"x");fs.writeFileSync('notes.md','Title\\n'+'='.repeat(7));fs.appendFileSync('src.test.ts','\\nmore');` + says());
+      const { message } = await repair(home, deps(), { id: '7', asked: true, read: 'x' });
+      expect(message).toContain('a name git made up');
+      expect(message).not.toContain('conflict marks');
+    });
+  });
+
+  it('needs no writer when git finds nothing to settle', async () => {
+    pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+    await followPulls(home, deps());
+    writer(`fs.writeFileSync('${join(root, 'asked-for-nothing')}','x');` + says());
+    expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    expect(existsSync(join(root, 'asked-for-nothing'))).toBe(false);
+    expect(mine().repairs ?? 0).toBe(0);
   });
 
   it('settles no conflict of one that somebody holds or wrote on, and stops after two', async () => {
@@ -1452,6 +1509,8 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     pr = failing(tip());
     writer(`fs.writeFileSync('long.test.ts','line');fs.writeFileSync('src.js','fixed so');` + says());
     expect((await repair(home, deps(), { id: '7', asked: true, read: 'Less.' })).message).toContain('takes lines out of a test');
+    writer(`fs.writeFileSync('old.test.ts','other');fs.writeFileSync('long.test.ts',Array.from({length:40},(_,i)=>'new '+i).join('\\n'));` + says());
+    expect((await repair(home, deps(), { id: '7', asked: true, read: 'Less.' })).status).toBe('gave-up');
   });
 
   it('leaves it alone once a person has a hand in it, while a check still runs, or when no machine took it', async () => {

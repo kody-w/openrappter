@@ -127,7 +127,7 @@ export const pull = z.object({
 const untouched = (a: Attempt, p: z.infer<typeof pull>) => p.headRefOid === a.head && !p.comments.length && !p.reviews.length &&
   !(p.isDraft && a.outcome !== 'draft' && !a.unsaid?.draft); // A person made it a draft, to hold it.
 /** It conflicts with main. GitHub runs no checks then, so nothing ever fails and it would wait for good, in the way of the next. */
-export const conflicts = (a: Attempt, p: z.infer<typeof pull>) => p.state === 'OPEN' && p.mergeStateStatus === 'DIRTY' && !!a.approved && untouched(a, p);
+export const conflicts = (a: Attempt, p: z.infer<typeof pull>) => p.state === 'OPEN' && p.mergeStateStatus === 'DIRTY' && untouched(a, p);
 export function failedChecks(a: Attempt, p: z.infer<typeof pull>) {
   if (!untouched(a, p)) return [];
   if (p.statusCheckRollup.some(c => !(c.conclusion || (c.state && c.state !== 'PENDING' && c.state !== 'EXPECTED')))) return [];

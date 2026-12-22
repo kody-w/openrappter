@@ -468,17 +468,6 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     }
   });
 
-  // Auto-connect Telegram if token is set
-  const telegramToken = process.env.TELEGRAM_BOT_TOKEN;
-  if (telegramToken) {
-    try {
-      await telegram.connect();
-      log(`${EMOJI} Telegram connected & polling (t.me/rappterbot)`);
-    } catch (err) {
-      console.error(`${EMOJI} Telegram connect failed:`, err);
-    }
-  }
-
   server.setChannelRegistry(channelRegistry);
 
   // Expose agents to UI
@@ -523,6 +512,19 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   });
 
   await server.start();
+
+  // Auto-connect Telegram if token is set, and only with the port held: a second copy that cannot serve must not
+  // answer messages beside the first, and a poll it left running would keep it alive.
+  const telegramToken = process.env.TELEGRAM_BOT_TOKEN;
+  if (telegramToken) {
+    try {
+      await telegram.connect();
+      log(`${EMOJI} Telegram connected & polling (t.me/rappterbot)`);
+    } catch (err) {
+      console.error(`${EMOJI} Telegram connect failed:`, err);
+    }
+  }
+
   void drain();
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();

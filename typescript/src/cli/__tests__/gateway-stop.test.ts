@@ -57,7 +57,7 @@ it('ends when its port is taken, so a supervisor can try again', async () => {
   try {
     const child = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/index.ts', '--daemon'], {
       stdio: ['ignore', 'ignore', 'pipe'],
-      env: { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: port, OPENRAPPTER_PACK: '1' },
+      env: { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: port, OPENRAPPTER_PACK: '1', TELEGRAM_BOT_TOKEN: '1:none' },
     });
     let said = '';
     child.stderr.on('data', data => { said += data; });
@@ -65,6 +65,7 @@ it('ends when its port is taken, so a supervisor can try again', async () => {
     const code = await new Promise(done => child.once('close', done));
     clearTimeout(timer);
     expect(said).toContain('EADDRINUSE');
+    expect(said).not.toContain('Telegram'); // It never reached for the messages the running gateway answers.
     expect(code).toBe(1);
   } finally {
     await new Promise(done => holder.close(done));

@@ -48,12 +48,14 @@ left in the checkout play no part.
 
 With `--merge` it merges its own pull request when all of this holds ([the merge rule](hive-protocol.md)):
 
-- every check on it finished and passed, and GitHub calls it clean; admin rights are never used
+- every check on it finished and passed, the ones it names (`mergeChecks`: private text, TypeScript on Linux, macOS and
+  Windows, Python) really ran, and GitHub calls it clean; admin rights are never used
+- the checks ran on a `main` no more than three hours old; otherwise it takes `main` in and waits for them again
 - the second reader had no objection left, and the commit is exactly the one that was read
 - nobody commented on it or asked for changes
 - every file in it is in a place it may merge by itself
 
-That last list is short on purpose: logging, media, most terminal screens, a few plain commands, the
+That last list is short on purpose: logging, most terminal screens, the
 changelog and ordinary documentation (`mergeable` in `typescript/src/builder/state.ts`). Everything else waits for a
 person: approvals, sign-in, the pack, the gateway, the updater, agents, installers, dependencies, CI, test settings, saved
 data, `doctor` (it writes the findings, so it must not mark its own work), the merge rule, the builder itself, and anything new nobody listed. The merge rule asks for a real run on a member or for the
@@ -82,13 +84,14 @@ names another repository (`owner/name`); by default it is the one this copy was 
 
 - The writer's tests run on your machine as you, as when you use a coding assistant yourself. Tokens and keys in the
   environment are not passed on (an assistant keeps its own sign-in), and OpenRappter's home is a throwaway one. There
-  is no sandbox: what is on disk, a stored `gh` sign-in included, is within reach of that code.
+  is no sandbox: a tool that cuts itself loose from the assistant before it ends can live on, and what is on disk, a stored `gh` sign-in included, is within reach of that code.
 - A finding's text can come from an error another machine caused. The assistants are told it is data, and the private
   text check, the reader and the list above stand behind that.
 - A second assistant is not a person. It misses things.
 
 ## Not built yet
 
+- A limit on tries across the pack: each member counts its own three.
 - A pull request whose CI fails is reported, not repaired.
 - Building from GitHub issues. Only findings are read.
 - Stopping a build that is running when you turn the builder off. A build it started

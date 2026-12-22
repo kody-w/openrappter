@@ -56,6 +56,14 @@ it('runs due gateway rhythms only while idle and stops with the gateway', async 
   expect(vitals(home)?.time).toBe(time);
 });
 
+it('saves nothing an older build cannot read while the builder is off', async () => {
+  mkdirSync(folder(home), { recursive: true });
+  writeFileSync(join(folder(home), 'state.json'), JSON.stringify({ waiting: { build: [] } }));
+  vi.spyOn(visits, 'idleSeconds').mockReturnValue(600);
+  await tend({ gateway: true });
+  expect(readFileSync(join(folder(home), 'state.json'), 'utf8')).not.toContain('"build"');
+});
+
 it('goes on after a rollback from a build that saved a resting step this one does not have', () => {
   mkdirSync(folder(home), { recursive: true });
   writeFileSync(join(folder(home), 'state.json'), JSON.stringify({ last: { pulse: 5, future: 7 },

@@ -153,7 +153,10 @@ async function pass(home: string, opts: Options) {
   if (wants('build', true) && !dry && ready() && v.disk) {
     let lines: string[];
     try { lines = tendBuilder(home); } catch { lines = ['Check the builder: openrappter builder']; }
-    record('build', lines);
+    // Kept out of the saved state while there is nothing to say: a build from before this step refuses a state that
+    // names it, and a member put back to one would stop resting.
+    if (lines.length) record('build', lines);
+    else delete s.waiting.build;
   }
   if (wants('tidy', due('tidy') || !v.disk) && ready()) {
     result.swept = await tidy(home, now, dry);

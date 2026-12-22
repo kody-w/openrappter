@@ -15,6 +15,9 @@ export const settings = z.object({
   minutes: z.int().min(5).max(240).default(45),
   /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
   mergePaths: z.string().min(2).array().default([]),
+  /** Checks that must have run and passed before it merges by itself. One that is missing or skipped is not a pass. */
+  mergeChecks: z.string().min(1).array().min(1).default(['Boundary check', 'TypeScript (Node 22)', 'TypeScript (Node 22, macos-latest)',
+    'TypeScript (Node 22, windows-latest)', 'Python (3.10)', 'Python (3.12)']),
 });
 export type Settings = z.infer<typeof settings> & { invalid?: boolean };
 /** Settings that cannot be read mean off. A typo must not stop the resting pass, or turn anything on. */
@@ -28,6 +31,8 @@ const attempt = z.object({
   outcome: z.enum(['building', 'opened', 'draft', 'not-code', 'gave-up', 'stopped', 'merged', 'closed']),
   subject: z.string(), why: z.string().default(''), pr: z.int().optional(), head: z.string().optional(),
   approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
+  /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
+  based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
 });
 export type Attempt = z.infer<typeof attempt>;
 const state = z.object({
@@ -74,11 +79,11 @@ export function mayStart(set: Settings, s: State, now = Date.now()): string | un
 // What it may merge by itself. A list of what is allowed, so a file nobody thought of waits for a person: the merge rule
 // asks for a real run on a member, or for the owner's own word, and a builder can show neither.
 // Saved data (memory, storage) is not here: putting a build back does not undo what it did to files. Neither is what
-// writes the findings (doctor): a change there could make a fault disappear by not looking.
+// writes the findings (doctor): a change there could make a fault disappear by not looking. Nor any command that reads a
+// token, sends one, deletes something or starts a program (models, sessions, table, media, the terminal's bar and slash commands).
 const mergeable = [
   /^CHANGELOG\.md$/, /^docs\/(IMESSAGE|absorb|carriers|findings|hatch|homeostasis|lan|needs|organs|pack|side-by-side|update)\.md$/,
-  /^typescript\/src\/(logging|media)\/[\w./-]+\.ts$/, /^typescript\/src\/tui\/(?!gateway-client|interactive)[\w-]+(\.test)?\.ts$/,
-  /^typescript\/src\/cli\/(models|sessions|table)(\.test)?\.ts$/,
+  /^typescript\/src\/logging\/[\w./-]+\.ts$/, /^typescript\/src\/tui\/(?!gateway-client|interactive|slash-commands|bar|index)[\w-]+(\.test)?\.ts$/,
 ];
 export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> = { mergePaths: [] }) => files.filter(f =>
   f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));
@@ -107,5 +112,7 @@ export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): 
   const pending = p.statusCheckRollup.find(c => !/^(SUCCESS|SKIPPED|NEUTRAL)$/.test(result(c)));
   if (pending) return `${name(pending)} has not finished`;
   if (!p.statusCheckRollup.some(c => result(c) === 'SUCCESS')) return 'no check has run';
+  const missing = set.mergeChecks.find(want => !p.statusCheckRollup.some(c => name(c) === want && result(c) === 'SUCCESS'));
+  if (missing) return `${missing} has not run on it`;
   if (p.mergeStateStatus !== 'CLEAN') return `GitHub says it cannot merge yet (${p.mergeStateStatus.toLowerCase()})`;
 }

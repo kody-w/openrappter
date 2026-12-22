@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -113,7 +113,8 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     ['there is a link', `${fixes}if(!fs.existsSync('hosts'))fs.symlinkSync('/etc/hosts','hosts');${says()}`, () => {}, 'a link'],
     ['a test is deleted', `${fixes}fs.rmSync('old.test.ts',{force:true});${says()}`, () => {}, 'deletes a test'],
     ['a test is emptied', `fs.writeFileSync('src.js','fixed');fs.writeFileSync('old.test.ts','');${says()}`, () => {}, 'no test'],
-    ['most of a test goes', `${fixes}fs.writeFileSync('long.test.ts','x');${says()}`, () => {}, 'many lines out of a test'],
+    ['most of a test goes', `${fixes}fs.writeFileSync('long.test.ts','x');${says()}`, () => {}, 'lines out of a test'],
+    ['a short test is emptied beside a new one', `${fixes}fs.writeFileSync('old.test.ts','');${says()}`, () => {}, 'lines out of a test'],
     ['git ignores part of it', `${fixes}fs.mkdirSync('secret-out',{recursive:true});fs.writeFileSync('secret-out/a.js','x');${says()}`, () => {}, 'Git ignores secret-out/'],
     ['the writer fails', `${fixes}${says()};process.exitCode=1`, () => {}, 'no usable answer'],
     ['there is no answer', `${fixes}console.log('All good!')`, () => {}, 'no usable answer'],
@@ -133,7 +134,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     writer(`console.log('{"fixed":false,"reason":"npm is not installed here"}')`);
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'not-code', message: 'No code change: npm is not installed here' });
     const g = note(home, 'stall', 'gateway', 'It stalled')!;
-    taken = [{ number: 2, state: 'OPEN', mergedAt: null, isCrossRepository: true }, { number: 3, state: 'CLOSED', mergedAt: null, isCrossRepository: false }];
+    taken = [{ number: 2, state: 'OPEN', mergedAt: null, isCrossRepository: true, headRefOid: 'x' }, { number: 3, state: 'CLOSED', mergedAt: null, isCrossRepository: false, headRefOid: 'x' }];
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
     expect(buildState(home).attempts[g.id].outcome).toBe('closed');
     expect(did('list').at(-1)).toContain(`build/${g.id}`);
@@ -148,7 +149,8 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(await build(home, deps(), { asked: true, local: true })).toMatchObject({ status: 'kept' });
     expect(calls).toEqual([]);
     const kept = findings(home)[0].id;
-    expect(git(join(home, 'build/checkout'), 'show', `build/${kept}:src.js`)).toBe('fixed');
+    expect(readFileSync(join(home, 'build/result.patch'), 'utf8')).toMatch(new RegExp(`finding ${kept}[^]*\\+fixed`));
+    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('clean-'))).toEqual([]);
     expect(git(join(home, 'build/checkout'), 'remote')).toBe('');
     expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
     expect((await run([process.execPath, '-p', 'process.env.COPILOT_GITHUB_TOKEN'], root, 5000)).out.trim()).toBe('undefined');
@@ -192,9 +194,11 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
       const theirs = claimed(`claim ${f.id} until ${Date.now() + 60_000}`);
       expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: `Another member is building ${f.id}.` });
       expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'stopped', tries: 0 });
-      taken = [{ number: 2, state: 'MERGED', mergedAt: '2020-01-01T00:00:00Z', isCrossRepository: false }];
+      taken = [{ number: 2, state: 'MERGED', mergedAt: '2020-01-01T00:00:00Z', isCrossRepository: false, headRefOid: 'x' }];
       expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'nothing' });
       expect(tip()).toBe(theirs);
+      claimed(`claim ${f.id} until ${Date.now() + 400 * 86_400_000}`); // Longer than any build: not believed.
+      expect(await build(home, deps(), { id: f.id, asked: true, local: true })).toMatchObject({ status: 'kept' });
       claimed(`claim ${f.id} until ${Date.now() - 1}`);
       expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
     });
@@ -204,8 +208,12 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
       expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
       claimed('Fix the stall', '2020-01-01T00:00:00Z');
       expect(await build(home, deps(), { id: f.id, asked: true, local: true })).toMatchObject({ status: 'kept' });
-      claimed('Fix the stall');
-      taken = [{ number: 2, state: 'MERGED', mergedAt: '2020-01-01T00:00:00Z', isCrossRepository: false }];
+      const left = claimed('Fix the stall again');
+      const merged = (headRefOid: string) => [{ number: 2, state: 'MERGED', mergedAt: '2020-01-01T00:00:00Z', isCrossRepository: false, headRefOid }];
+      taken = merged('x'); // Someone else's fresh work on a fault that came back, not what the merged one left.
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(left);
+      taken = merged(left);
       expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
     });
 
@@ -243,8 +251,16 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
       expect(await build(home, lost, { id: f.id, asked: true })).toMatchObject({ status: 'gave-up' });
       expect(tip()).not.toBe('');
       git(bare, 'update-ref', '-d', `refs/heads/${branch}`);
-      made = [{ number: 9 }];
-      expect(await build(home, failing, { id: f.id, asked: true })).toMatchObject({ status: 'opened', message: 'Opened #9 in someone/rappter.' });
+      made = [{ number: 8, headRefOid: 'a stranger' }];
+      expect(await build(home, failing, { id: f.id, asked: true })).toMatchObject({ status: 'gave-up' });
+      const slow = { ...failing, gh: async (...args: string[]) => {
+        if (args.includes('open')) made = [{ number: 9, headRefOid: tip() }];
+        return failing.gh(...args);
+      } };
+      const s = buildState(home);
+      s.attempts[f.id].tries = 0;
+      storeState(home, s);
+      expect(await build(home, slow, { id: f.id, asked: true })).toMatchObject({ status: 'opened', message: 'Opened #9 in someone/rappter.' });
       expect(tip()).toBe(buildState(home).attempts[f.id].head);
     });
   });
@@ -263,6 +279,21 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
     expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'nothing', message: `#7 is already open for ${f.id}.` });
     expect(buildState(home).attempts[f.id].outcome).toBe('opened');
+  });
+
+  it('cleans up when it is stopped by hand, and does not count that as a try', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    writer(`fs.writeFileSync('${join(root, 'up')}','');setInterval(()=>{},1000)`);
+    const building = build(home, deps(), { asked: true });
+    await vi.waitFor(() => expect(existsSync(join(root, 'up'))).toBe(true), { timeout: 30_000 });
+    process.emit('SIGINT');
+    expect(await building).toMatchObject({ status: 'gave-up', message: expect.stringContaining('stopped by hand') });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'stopped', tries: 0 });
+    expect(git(bare, 'branch', '--list', 'build/*')).toBe('');
+    expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
+    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('clean-'))).toEqual([]);
+    writer(fixes + says());
+    expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
   });
 
   it('stops a program and its children when the time is up', async () => {
@@ -290,6 +321,7 @@ describe('merging its own', () => {
     expect(did('merge')).toEqual([['pr', 'merge', '7', '-R', 'someone/rappter', '--squash', '--match-head-commit', head]]);
     expect(findings(home)).toEqual([]);
     expect(findings(home, true)[0].closed?.why).toBe('fixed in #7');
+    expect(buildState(home).attempts[f.id].tries).toBe(0);
   });
 
   it.each([
@@ -375,8 +407,6 @@ describe('deciding', () => {
     expect(next(findings(home), s)?.id).toBe(two.id);
     s.attempts[two.id].tries = 3;
     expect(next(findings(home), s)?.id).toBe(one.id);
-    s.attempts[two.id].outcome = 'merged'; // Fixed on the third try, and back.
-    expect(next(findings(home), s)?.id).toBe(two.id);
   });
 
   it('picks a different reader when two assistants are here, and reads the last fitting answer', () => {
@@ -403,7 +433,11 @@ describe('deciding', () => {
     expect(privateIn(home, 'ghp_' + 'a'.repeat(30))).toBeTruthy();
     expect(privateIn(home, 'see /Us' + 'ers/me-laptop/x')).toBeTruthy();
     expect(privateIn(home, 'postgres://' + 'bob:hunter22@db')).toBeTruthy();
-    expect(privateIn(home, 'kitchen-boxes')).toBeUndefined();
+    expect(privateIn(home, 'kitchen-box-2 and test_kitchen-box_stall')).toBeTruthy();
+    save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'main' } }));
+    expect(privateIn(home, 'maintain the domain')).toBeUndefined();
+    expect(privateIn(home, 'on main it stalls')).toBeTruthy();
+    save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Kitchen-Box' } }));
     expect(privateIn(home, 'AKIA' + 'A'.repeat(16))).toBeTruthy();
     expect(privateIn(home, 'RAPPTER-1 waits; see /Users/runner/work')).toBeUndefined();
     writeFileSync(join(home, 'peers.json'), '{');

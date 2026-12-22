@@ -6,8 +6,8 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, hostname, tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -34,6 +34,11 @@ export interface Deps {
   log(line: string): void;
 }
 
+// Ctrl-C, or a service being stopped: end the program that is running, start no other, and let the build clean up.
+let stopping = false;
+let current: (() => void) | undefined;
+const halt = () => { stopping = true; current?.(); };
+
 /** Run a program without a shell, in its own process group, and stop the whole group when the time is up. */
 export function run(argv: string[], cwd: string, ms: number, assistant = false): Promise<Ran> {
   // Secrets in the environment stay here; an assistant gets only the names it signs itself in with.
@@ -43,6 +48,7 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     if (assistant && own.test(name)) continue;
     if (/TOKEN|SECRET|PASSW|CREDENTIAL|API_?KEY|_KEY$|^(GH|GITHUB|GIT)_|^SSH_AUTH|^CLAUDECODE$|^CLAUDE_CODE_|^OPENRAPPTER_(?!HOME$)/i.test(name)) delete env[name];
   }
+  if (stopping) return Promise.resolve({ code: null, out: 'Stopped by hand' });
   return new Promise(done => {
     const group = process.platform !== 'win32';
     const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: group, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -51,12 +57,14 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     child.stdout.setEncoding('utf8').on('data', add);
     child.stderr.setEncoding('utf8').on('data', add);
     let late = false;
-    const timer = setTimeout(() => {
+    const kill = () => {
       late = true;
       try { if (group) process.kill(-child.pid!, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* Already gone. */ }
-    }, ms);
-    child.on('error', error => { clearTimeout(timer); done({ code: null, out: error.message }); });
-    child.on('close', code => { clearTimeout(timer); done({ code: late ? null : code, out: late ? `${out}\nStopped after ${Math.round(ms / minute)} minutes` : out }); });
+    };
+    const timer = setTimeout(kill, ms);
+    current = kill;
+    child.on('error', error => { clearTimeout(timer); current = undefined; done({ code: null, out: error.message }); });
+    child.on('close', code => { clearTimeout(timer); current = undefined; done({ code: late ? null : code, out: late ? `${out}\nStopped${stopping ? ' by hand' : ` after ${Math.round(ms / minute)} minutes`}` : out }); });
   });
 }
 
@@ -101,9 +109,9 @@ const known = {
     reader: ['claude', '-p', '{prompt}', '--safe-mode', '--no-session-persistence', '--tools', 'Read,Grep,Glob'],
   },
   copilot: {
-    writer: ['copilot', '-p', '{prompt}', '--no-ask-user', '--allow-tool', 'write', '--allow-tool', 'shell(npx vitest:*)', '--allow-tool', 'shell(npx tsc:*)',
+    writer: ['copilot', '-p', '{prompt}', '--no-ask-user', '--disallow-temp-dir', '--allow-tool', 'write', '--allow-tool', 'shell(npx vitest:*)', '--allow-tool', 'shell(npx tsc:*)',
       '--deny-tool', 'shell(git push)', '--deny-tool', 'shell(gh:*)'],
-    reader: ['copilot', '-p', '{prompt}', '--no-ask-user', '--no-custom-instructions', '--deny-tool', 'write', '--deny-tool', 'shell'],
+    reader: ['copilot', '-p', '{prompt}', '--no-ask-user', '--disallow-temp-dir', '--no-custom-instructions', '--deny-tool', 'write', '--deny-tool', 'shell'],
   },
 };
 /** The assistants to use. The reader is a different one when two are installed, and always a session of its own. */
@@ -140,8 +148,11 @@ export function privateIn(home: string, text: string): string | undefined {
   try { names.push(config(home).lan.name); } catch { return 'something that could not be checked: config.json is unreadable'; }
   try { names.push(...peers(home).flatMap(p => [p.name, p.host, p.id, p.token_we_use, p.token_for_them_to_use])); }
   catch { return 'something that could not be checked: peers.json is unreadable'; }
-  // As whole words: a machine called "main" must not make every change unpublishable because of "maintain".
-  const whole = (n: string) => new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text);
+  // A short name counts as a whole word only: a machine called "main" must not make "maintain" unpublishable. A longer
+  // or hyphenated one counts anywhere: "Kitchen-Box" is also in "kitchen-box-2" and "test_kitchen-box".
+  const low = text.toLowerCase();
+  const whole = (n: string) => n.length > 7 || n.includes('-') ? low.includes(n.toLowerCase()) :
+    new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text);
   if (names.some(n => n && n.length > 3 && !generic.test(n) && whole(n))) return 'a name or address of this pack';
   if (/(\/Users\/|\/home\/|C:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w/i.test(text)) return 'a home folder path';
   if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY/.test(text)) return 'something that looks like a key';
@@ -235,13 +246,14 @@ const commit = async (clean: string, tree: string, base: string, message: string
 
 /**
  * Whether the finding's branch on GitHub is in use. A claim says until when it holds, so a member that went down in the
- * middle does not block the fault for good. Finished work with no pull request yet gets a few hours. What is left of a
- * merged pull request is free.
+ * middle does not block the fault for good; one that claims longer than any build takes is not believed. Finished work
+ * with no pull request yet gets a few hours. Only the exact commit a merged pull request left behind is free at once.
  */
-async function inUse(git: ReturnType<typeof gitIn>, ref: string, merged: boolean) {
-  const [at, subject] = (await git('log', '-1', '--format=%ct%n%s', ref)).split('\n');
-  const until = /^claim [0-9a-f]{12} until (\d+)$/.exec(subject)?.[1];
-  return until ? Number(until) > Date.now() : !merged && Date.now() - Number(at) * 1000 < 6 * 60 * minute;
+async function inUse(git: ReturnType<typeof gitIn>, tip: string, merged: string[]) {
+  const [at, subject] = (await git('log', '-1', '--format=%ct%n%s', tip)).split('\n');
+  const until = Number(/^claim [0-9a-f]{12} until (\d+)$/.exec(subject)?.[1]);
+  if (until) return until > Date.now() && until < Date.now() + 6 * 60 * minute;
+  return !merged.includes(tip) && Date.now() - Number(at) * 1000 < 6 * 60 * minute;
 }
 
 /** Build one finding. `asked` is a person running it by hand: the daily limits are for unasked runs. */
@@ -263,31 +275,36 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   // Cloning, installing and a last late round come on top of the time the assistants get.
   if (!takeLease('builder', who, set.minutes + 60, `finding ${f.id}`)) return refused('another build is running');
   const branch = `build/${f.id}`;
-  // Its own clone sits outside the checkout's folder, under a name the assistants are not told, and goes when it is done.
-  const clean = mkdtempSync(join(tmpdir(), 'openrappter-builder-'));
-  const git = gitIn(clean);
+  let clean = '';
+  const git = (...args: string[]) => gitIn(clean)(...args);
   let claim: string | undefined;
   let started = false;
+  stopping = false;
+  process.on('SIGINT', halt).on('SIGTERM', halt);
   const stop = (outcome: Attempt['outcome'], message: string): Result => {
     remember(home, f, { outcome, why: message });
     return { status: 'gave-up', message };
   };
   try {
-    let merged = false;
+    // Its own clone sits beside the checkout, under a name the assistants are not told, and goes when it is done. One
+    // that a killed build left goes now: this run holds the lease.
+    mkdirSync(folder(home), { recursive: true, mode: 0o700 });
+    for (const old of readdirSync(folder(home))) if (old.startsWith('clean-')) rmSync(join(folder(home), old), { recursive: true, force: true });
+    clean = mkdtempSync(join(folder(home), 'clean-'));
+    let merged: string[] = [];
     if (!opts.local) {
       const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(() => '');
       if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo}`);
-      const pulls = z.object({ number: z.int(), state: z.string(), mergedAt: z.string().nullable(), isCrossRepository: z.boolean() }).array()
-        .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'all', '--head', branch, '--json', 'number,state,mergedAt,isCrossRepository')))
+      const pulls = z.object({ number: z.int(), state: z.string(), mergedAt: z.string().nullable(), isCrossRepository: z.boolean(), headRefOid: z.string() }).array()
+        .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'all', '--head', branch, '--json', 'number,state,mergedAt,isCrossRepository,headRefOid')))
         .filter(p => !p.isCrossRepository);
       const taken = pulls.find(p => p.state !== 'MERGED' || Date.parse(p.mergedAt ?? '') > f.last);
       if (taken) {
         remember(home, f, { outcome: taken.state === 'OPEN' ? 'stopped' : taken.state === 'MERGED' ? 'merged' : 'closed', why: `#${taken.number} already covers it` });
         return { status: 'nothing', message: `#${taken.number} already covers ${f.id} (${taken.state.toLowerCase()}).` };
       }
-      merged = pulls.length > 0;
+      merged = pulls.map(p => p.headRefOid);
     }
-    mkdirSync(folder(home), { recursive: true, mode: 0o700 });
     await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: quiet });
     const base = (await git('rev-parse', 'HEAD')).trim();
     if (!opts.local) {
@@ -302,7 +319,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       const mine = await commit(clean, `${base}^{tree}`, base, `claim ${f.id} until ${Date.now() + (set.minutes + 60) * minute}\n\n${randomUUID()}`);
       try { await git('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${there}`, deps.remote(repo), `${mine}:refs/heads/${branch}`); }
       catch (error) {
-        if (/stale info|\[rejected\]|\[remote rejected\]/.test(String((error as { stderr?: string }).stderr))) return busy();
+        if (/stale info|\[rejected\]/.test(String((error as { stderr?: string }).stderr))) return busy();
         throw error;
       }
       claim = mine;
@@ -315,15 +332,18 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       s.attempts[f.id].tries++;
       storeState(home, s);
     } });
+    if (stopping && done.status === 'gave-up') throw new Error('stopped by hand');
     if (done.status !== 'opened' && done.status !== 'draft') remember(home, f, { outcome: done.status === 'not-code' ? 'not-code' : 'gave-up', why: done.status === 'kept' ? 'kept local, not opened' : done.message });
     return done;
   } catch (error) {
     // Before the writer started it was the network, GitHub or npm: that does not count as a try.
-    return stop(started ? 'gave-up' : 'stopped', `Could not finish: ${tail(error instanceof Error ? error.message : String(error), 500)}`);
+    if (stopping && started) { const s = buildState(home); s.attempts[f.id].tries--; storeState(home, s); }
+    return stop(started && !stopping ? 'gave-up' : 'stopped', `Could not finish: ${tail(error instanceof Error ? error.message : String(error), 500)}`);
   } finally {
     // Free the branch for the next try, if it still holds this run's own commit.
     if (claim) await git('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `:refs/heads/${branch}`).catch(() => undefined);
-    rmSync(clean, { recursive: true, force: true });
+    if (clean) rmSync(clean, { recursive: true, force: true });
+    process.off('SIGINT', halt).off('SIGTERM', halt);
     releaseLease('builder', who);
   }
 }
@@ -332,7 +352,7 @@ function remember(home: string, f: Finding, change: Partial<Attempt> & Pick<Atte
   const s = buildState(home);
   const old = s.attempts[f.id];
   s.attempts[f.id] = { ...(old ?? { approved: false, files: [] }), subject: f.subject, why: '', ...change,
-    at: Date.now(), tries: change.outcome === 'building' && old?.outcome === 'merged' ? 0 : old?.tries ?? 0 };
+    at: Date.now(), tries: change.outcome === 'merged' ? 0 : old?.tries ?? 0 };
   storeState(home, s);
 }
 
@@ -344,6 +364,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   rmSync(dir, { recursive: true, force: true });
   await exec('git', ['clone', '--quiet', '--no-local', clean, dir], { timeout: 10 * minute, env: quiet });
   await exec('git', ['-C', dir, 'remote', 'remove', 'origin'], { env: quiet });
+  rmSync(join(dir, '.git', 'logs'), { recursive: true, force: true }); // It names the builder's own clone.
   // The checkout is the assistants' to edit. Everything the builder decides on, it reads through its own clone.
   const git = gitIn(clean, dir);
   mkdirSync(join(dir, scratch, 'home'), { recursive: true });
@@ -389,8 +410,8 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     const diff = await git('diff-tree', '-r', '-p', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', ...range);
     const stat = (await git('diff-tree', '-r', '--numstat', '--no-renames', '-z', ...range)).split('\0').filter(Boolean).map(row => row.split('\t'));
     const lines = stat.reduce((n, [plus, minus]) => n + (Number(plus) || 0) + (Number(minus) || 0), 0);
-    const size = new Map(stat.map(([plus, minus, path]) => [path, Number(plus) - Number(minus)]));
-    const tests = changed.filter(c => c.kind !== 'D' && isTest(c.path)).map(c => size.get(c.path) ?? 0);
+    const tests = stat.filter(([, , path]) => isTest(path) && !changed.some(c => c.kind === 'D' && c.path === path))
+      .map(([plus, minus]) => ({ plus: Number(plus), net: Number(plus) - Number(minus) }));
     const leak = privateIn(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
     const hidden = [...await ignored()].filter(x => !before.has(x));
     problems = [
@@ -401,8 +422,8 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       changed.some(c => c.kind !== 'D' && !/^100(644|755)$/.test(c.mode)) && 'The change has a link or a nested repository. Use plain files.',
       changed.some(c => c.kind === 'D' && isTest(c.path)) && 'The change deletes a test. Put it back.',
       hidden.length && `Git ignores ${hidden.slice(0, 5).join(', ')} (see .gitignore), so it would be missing from the change. Use another place.`,
-      files.length && files.some(x => !x.endsWith('.md')) && !tests.some(n => n > 0) && 'There is no test for the fix.',
-      tests.some(n => n < -10) && 'The change takes many lines out of a test. Keep what it checked.',
+      files.length && files.some(x => !x.endsWith('.md')) && !tests.some(t => t.net > 0) && 'There is no test for the fix.',
+      tests.some(t => t.net < -10 || !t.plus && t.net < 0) && 'The change takes lines out of a test. Keep what it checked.',
       leak && `The change or your answer contains ${leak}. Use made-up names.`,
     ].filter((p): p is string => !!p);
     if (problems.length) continue;
@@ -448,9 +469,10 @@ Built by \`openrappter builder\` (docs/builder.md).
   const local = opts.local || (!opts.asked && buildSettings(home).mode === 'off'); // Switched off while it was working.
   if (local) {
     writeFileSync(join(folder(home), 'result.md'), `# ${title}\n\n${body}`);
-    await gitIn(clean)('push', '--quiet', dir, `+${head}:refs/heads/${branch}`);
-    return { status: 'kept', message: `Built "${title}" as ${branch} in ${dir}${approved ? '' : `; the reader objects: ${problems.join('; ')}`}. Not pushed.` };
+    writeFileSync(join(folder(home), 'result.patch'), await gitIn(clean)('format-patch', '--stdout', '-1', head));
+    return { status: 'kept', message: `Built "${title}"${approved ? '' : `; the reader objects: ${problems.join('; ')}`}. Not pushed: ${join(folder(home), 'result.patch')}` };
   }
+  if (stopping) return { status: 'gave-up', message: 'Stopped by hand' };
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
@@ -458,8 +480,9 @@ Built by \`openrappter builder\` (docs/builder.md).
   let url = '', refusal: unknown;
   try { url = await deps.gh('pr', 'create', '-R', repo, '--base', 'main', '--head', branch, '--title', title, '--body-file', file, ...(approved ? [] : ['--draft'])); }
   catch (error) { refusal = error; } // It may have been made all the same.
-  const pr = Number(/\/pull\/(\d+)/.exec(url)?.[1]) || z.object({ number: z.int() }).array()
-    .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'open', '--head', branch, '--json', 'number')))[0]?.number;
+  const pr = Number(/\/pull\/(\d+)/.exec(url)?.[1]) || z.object({ number: z.int(), headRefOid: z.string() }).array()
+    .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'open', '--head', branch, '--json', 'number,headRefOid')))
+    .find(p => p.headRefOid === head)?.number;
   if (!pr) { holds(head); throw refusal ?? new Error('GitHub did not say which pull request it made'); }
   remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files });
   return { status: approved ? 'opened' : 'draft', message: `Opened #${pr} in ${repo}${approved ? '' : ' as a draft: the second reader still objects'}.` };
@@ -486,7 +509,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
       }
       if (p.state === 'MERGED') {
-        Object.assign(a, { outcome: 'merged', at: Date.now(), waiting: undefined });
+        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), waiting: undefined });
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
       lines.push(`#${a.pr} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}`);

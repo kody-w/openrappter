@@ -10,9 +10,11 @@ openrappter builder on --merge    # also merge what the merge rule allows
 openrappter builder off
 openrappter builder               # what it did, what is next, what it waits for
 openrappter builder run [id]      # build one finding now
-openrappter builder run --local   # the same, but stop before pushing
+openrappter builder run --local   # the same, but keep it here as <home>/build/result.patch
 openrappter builder follow        # look at its open pull requests now
 ```
+
+Ctrl-C stops a build and frees what it held.
 
 **Off until the owner turns it on**, on one machine or several. It uses your coding assistant's plan, and it opens
 pull requests under your GitHub sign-in. It needs `claude` or `copilot`, and `gh` signed in with the right to push.
@@ -27,13 +29,14 @@ It runs on macOS and Linux.
    and removes afterwards. Your own checkouts are never touched.
 3. The **writer** looks for the cause, fixes it and adds a test. If the code is not at fault it says so and stops.
 4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. The
-   pull request names the ones that ran. CI adds its private-text check and the Mac app.
+   pull request names the ones that ran. CI adds its private-text check and the other systems.
 5. The **reader** gets the fault and the diff and looks for reasons not to merge. It is a different assistant when two
    are installed, always a session of its own, and it cannot edit.
 6. Failed checks and objections go back to the writer, three rounds at most.
 7. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
    pack, home folder paths, common kinds of key. Binary files, links and files git ignores are refused, because nobody
-   could read them. It is a search for known shapes, not a proof.
+   could read them. It is a search for known shapes, not a proof: a machine name of three
+   letters or fewer is not looked for.
 8. Opens the pull request. If the reader still objects it is a draft that lists the objections. If the checks never
    passed nothing is published.
 
@@ -89,6 +92,6 @@ names another repository (`owner/name`); by default it is the one this copy was 
 - A pull request whose CI fails is reported, not repaired.
 - Building from GitHub issues. Only findings are read.
 - Stopping a build that is running when you turn the builder off. A build it started
-  by itself finishes and keeps the result here unpushed; one you started with `run` still pushes.
+  by itself finishes and keeps the result here as a patch, unpushed; one you started with `run` still pushes.
 - Rolling back a merged change by itself. The updater already puts back a build that makes a member worse, and that
   becomes a finding.

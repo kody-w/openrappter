@@ -57,7 +57,7 @@ export function next(list: Finding[], s: State): Finding | undefined {
   return list.filter(f => {
     const a = s.attempts[f.id];
     if (!a) return true;
-    if (live(a) || a.outcome === 'closed' || a.tries >= 3 && a.outcome !== 'merged') return false; // Closed unmerged is a person's no.
+    if (live(a) || a.outcome === 'closed' || a.tries >= 3) return false; // Closed unmerged is a person's no.
     // The machine went down mid-build, or the network, GitHub or npm failed before the writer started.
     if (a.outcome === 'building' || a.outcome === 'stopped') return Date.now() - a.at > day / 4;
     return f.last > a.at + day; // After a merge this member needs time to take the build.

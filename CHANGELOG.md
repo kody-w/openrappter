@@ -11,7 +11,6 @@ New changes are written in [changes/](changes/README.md), one file each, and mov
 
 ### Added
 
-- **You decide which machine tries new builds.** The first was always the one with the lowest id, a random number: on one pack an employer's PC. A machine with `update.onlyProven` takes only what another one has run safely, and nobody waits for it to go first.
 - **An instance looks at the machine it lives on.** `openrappter device` finds the jobs that run there by themselves and says which of them fail or hang. A resting gateway looks once an hour and says how many need a hand. Names stay on the machine. On its first Mac it found 72 jobs, 6 of them in trouble. The first step of taking in what a device already has ([docs/device.md](docs/device.md)).
 - **How software that builds itself is grown.** `docs/growth.md`: the pattern OpenRappter is built by, for any project that AI builds: what starts a change, what attacks it, how it spreads and goes back, and what stays with the person.
 - **The builder repairs its own pull request when its checks fail on GitHub.** It asks for the check again first; when it fails twice on one commit, the writer gets what failed, on top of today's main, and the same checks and second reader follow. Two repairs at most, and none once a person has a hand in it. See `docs/builder.md`.

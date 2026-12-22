@@ -1,0 +1,64 @@
+import type { Command } from 'commander';
+import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps, stopBuilding } from '../builder/index.js';
+import { saveConfig } from '../env.js';
+import { findings } from '../findings/index.js';
+import { config, homeDir } from '../lan/peers.js';
+
+async function setMode(home: string, mode: 'off' | 'pr' | 'merge') {
+  const { data, path } = config(home);
+  const old = typeof data.builder === 'object' ? data.builder : {};
+  await saveConfig({ ...data, builder: { ...old, mode } }, path);
+}
+const words = { off: 'Builder off.', pr: 'Builder on: it opens pull requests; a person merges them.',
+  merge: 'Builder on: it opens pull requests and merges the ones the merge rule allows.' };
+
+/** Told to end, a build stops its assistants, frees its claim and removes its clone before it goes. */
+function endWell() {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => { console.log('Stopping the build.'); stopBuilding(); });
+}
+
+export function registerBuilderCommand(program: Command): void {
+  const cmd = program.command('builder').description('Fix what this copy noticed going wrong with itself: one finding, one pull request');
+  cmd.command('on').description('Build by itself while the machine is idle (uses your coding assistant\'s plan)')
+    .option('--merge', 'Also merge its own pull requests when every line of the merge rule holds')
+    .action(async (opts: { merge?: boolean }) => {
+      if (process.platform === 'win32') {
+        process.exitCode = 75;
+        return console.error('The builder runs on macOS and Linux. Turn it on on a paired member there; it covers this machine\'s kind of fault too.');
+      }
+      await setMode(homeDir(), opts.merge ? 'merge' : 'pr');
+      console.log(words[opts.merge ? 'merge' : 'pr']);
+    });
+  cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
+  cmd.command('status', { isDefault: true }).action(() => {
+    const home = homeDir();
+    const set = buildSettings(home);
+    const s = buildState(home);
+    console.log(set.invalid ? 'Builder off: its settings in config.json are not valid.' : words[set.mode]);
+    for (const [id, a] of Object.entries(s.attempts)) {
+      console.log(`${id}  ${a.outcome.padEnd(8)}  ${a.pr ? `#${a.pr}  ` : ''}${a.subject}${a.waiting ? ` (${a.waiting})` : a.why ? ` (${a.why})` : ''}`);
+    }
+    const item = next(findings(home), s);
+    console.log(item ? `Next: ${item.id} ${item.subject}` : 'Nothing to build.');
+    const wait = set.mode === 'off' ? undefined : mayStart(set, s);
+    if (wait) console.log(`Waiting: ${wait}.`);
+  });
+  cmd.command('run [finding]').description('Build one finding now')
+    .option('--local', 'Stop before pushing; leave the result in the builder\'s own checkout')
+    .action(async (id: string | undefined, opts: { local?: boolean }) => {
+      endWell();
+      const done = await build(homeDir(), realDeps(), { id, asked: true, local: opts.local });
+      console.log(done.message);
+      process.exitCode = { opened: 0, draft: 0, kept: 0, nothing: 0, 'not-code': 0, refused: 75, 'gave-up': 1 }[done.status];
+    });
+  cmd.command('follow').description('Look at the pull requests this machine opened, and merge what the rule allows')
+    .action(async () => console.log((await followPulls(homeDir(), realDeps())).join('\n') || 'None open.'));
+  cmd.command('tick', { hidden: true }).action(async () => {
+    const home = homeDir();
+    endWell();
+    const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
+    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) deps.log(text);
+    const done = await build(home, deps);
+    deps.log(done.message);
+  });
+}

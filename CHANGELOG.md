@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A restarted member can be found on the network again.** A gateway that started while the copy it replaced was still answering heard its own name, took it for a stranger's and never announced itself, so new machines could not find it to join until another restart. It now always announces itself, and does so afresh every ten minutes in case the network went away. Another program holding the discovery port no longer ends the gateway.
+- **A number you text answers the latest question, also when two went out together.** Two questions announced in the same moment could share one file time, and the number then answered the older one. It also made a test fail now and then on Linux.
 - **Time asleep is no longer reported as a gateway stall.** The clock runs on while a Mac sleeps, so doctor reported a laptop that had slept for fifteen minutes as stalled for fifteen minutes. The sleep macOS recorded is now taken off; a gateway that was starved or stopped while the machine was awake is still reported.
 - **One overloaded member no longer holds up the pack's updates.** A build was put back because another member, busy with something else, did not answer for a moment; every member then refused that build. The updater now asks for up to three minutes, and when the member stays silent on the previous build too, it does not count against the build.
 - **A gateway never scans its inventory on its own thread.** When the first scan after a start failed, the next request ran one there and the member went silent for minutes. It now says it is not ready and tries again soon, and one slow `git` answer no longer loses the whole scan.
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The builder: OpenRappter fixes itself.** `openrappter builder on` takes one finding at a time while the machine is idle, has a coding assistant fix it in a checkout of its own, runs the checks, has a second assistant read the change, and opens a pull request. `--merge` also merges the ones the merge rule allows, in a short list of places; everything else waits for a person. Off until the owner turns it on ([docs](docs/builder.md)).
 - **Findings: a work list that fills itself.** A failed doctor check, a build that would not compile or was put back, and a gateway stall of five seconds or more are each written to `<home>/findings/`, counted when they repeat and closed when they stop (`openrappter findings`). The list stays on the machine. With it comes a written merge rule for any builder ([docs/hive-protocol.md](docs/hive-protocol.md)).
 - `openrappter update` now updates: it builds the new commit beside the running copy, checks leases and cards, swaps,
   restarts, checks the pack still connects in both directions, and puts the previous build back by itself if anything

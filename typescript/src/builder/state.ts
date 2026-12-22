@@ -38,8 +38,8 @@ const attempt = z.object({
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
   /** Its checks failed on GitHub: the commit, and the runs and jobs that were asked for again, the commit to repair, and how often it was. */
   reran: z.object({ head: z.string(), runs: z.string().array(), jobs: z.string().array() }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
-  /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. */
-  unsaid: z.string().optional(),
+  /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `over` is a hash of the words it replaces. */
+  unsaid: z.object({ title: z.string(), over: z.string() }).optional(),
   /** What it was built from. */
   fault: finding.extend({ from: z.string().array() }).optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */
@@ -109,7 +109,7 @@ export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> =
   f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));
 
 export const pull = z.object({
-  number: z.int(), state: z.string(), isDraft: z.boolean(), headRefOid: z.string(), mergeStateStatus: z.string(),
+  number: z.int(), title: z.string().default(''), body: z.string().default(''), state: z.string(), isDraft: z.boolean(), headRefOid: z.string(), mergeStateStatus: z.string(),
   files: z.object({ path: z.string() }).array(),
   reviews: z.object({ state: z.string() }).array(), comments: z.unknown().array(), mergedAt: z.string().nullish(),
   statusCheckRollup: z.object({ name: z.string().nullish(), context: z.string().nullish(), status: z.string().nullish(),

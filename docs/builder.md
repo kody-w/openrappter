@@ -61,7 +61,8 @@ A build runs its checks on one machine; GitHub runs them on three systems. When 
 
 1. It asks GitHub for the same check on the same commit again. Checks do fail by chance.
 2. When it fails again, the writer gets that part of the log, and the change as it stands together with today's `main`.
-   The same checks and the second reader follow.
+   The same checks and the second reader follow. A repair may not take a test out of the pull request, and the reader is
+   shown what the repair changed.
 3. Only a repair the reader has no objection to is pushed, on top of the same branch. The pull request's text is written
    anew; nothing is added as a comment.
 

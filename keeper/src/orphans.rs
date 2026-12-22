@@ -886,10 +886,11 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
     let want = args.opt("id").map(String::from).or_else(|| args.cmd.get(1).cloned());
     let pos = match &want {
         Some(id) => all.iter().position(|e| e["id"].as_str() == Some(id.as_str())),
-        None if args.flag("last") || want.is_none() => all.iter().rposition(|e| {
+        None if args.flag("last") || want.is_none() => (0..all.len()).rev().find(|&n| {
+            let e = &all[n];
             // Restarts and bundles changed nothing that can go back, so the last change is the one before them.
             let a = e["action"].as_str().unwrap_or("");
-            e["undone"] != true && (a == "update" || UNDOABLE.contains(&a))
+            e["undone"] != true && (UNDOABLE.contains(&a) || a == "update" && !all[n + 1..].iter().any(|l| l["action"] == "rollback"))
         }),
         None => None,
     };
@@ -907,13 +908,18 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
         return Out::err(1, how);
     }
     let mut data = json!({"id": e["id"], "undone": true});
-    let mut more = String::new();
+    let (mut more, mut whole) = (String::new(), true);
     if ctx.dry_run {
         return Out::ok(format!("Would undo {}.", e["id"].as_str().unwrap_or("")), json!({"would_undo": e}));
     }
     match action {
         "file" => {
             let tree = PathBuf::from(e["tree"].as_str().unwrap_or(""));
+            if !tree.is_dir() {
+                all[i]["undone"] = json!(true);
+                let _ = log_rewrite(ctx, &all);
+                return Out::ok("The RAR that was filed in isn't here any more, so there was nothing to take out.", data);
+            }
             let idx_path = tree.join("orphans/index.json");
             let mut idx = util::read_json(&idx_path).unwrap_or_else(|| json!({"orphans": []}));
             let files: Vec<Value> = e["files"].as_array().cloned().unwrap_or_default();
@@ -973,41 +979,55 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
             }
         }
         _ => {
-            let (changed, rar) = match if action == "carry-restore" {
-                crate::carry::undo(ctx, &e)
-            } else {
-                crate::cards::undo(ctx, &e).map(|c| (c, None))
-            } {
-                Ok(x) => x,
-                Err(err) => return Out::err(1, format!("I couldn't undo that: {err}. It's still in the log, so you can try again.")),
-            };
-            if !changed.is_empty() {
-                more.push_str(&format!(
-                    " {} changed since, so I kept a copy in {}.",
-                    if changed.len() == 1 { "One file had".into() } else { format!("{} files had", changed.len()) },
-                    ctx.show(&ctx.p("undone"))
-                ));
+            // Undone out of order, an older copy would land on top of a newer change.
+            let mine = crate::cards::touched(&e);
+            let later = all[i + 1..].iter().rev().find(|l| l["undone"] != true && crate::cards::touched(l).iter().any(|p| mine.contains(p)));
+            if let Some(l) = later {
+                let id = l["id"].as_str().unwrap_or("");
+                return Out::err(1, format!("A later change ({id}) touched the same files. Undo that one first: rar-keeper undo {id}. Nothing changed."));
             }
-            if let Some(r) = &rar {
+            let done = if action == "carry-restore" { crate::carry::undo(ctx, &e) } else { crate::cards::undo(ctx, &e) };
+            let done = match done {
+                Ok(d) => d,
+                Err(err) => return Out::err(1, format!("I couldn't finish that: {err}. It's still in the log, so you can try again.")),
+            };
+            if !done.changed.is_empty() {
+                let n = done.changed.len();
+                let files = if n == 1 { "One file had".into() } else { format!("{n} files had") };
+                more.push_str(&format!(" {files} changed since, so I kept a copy in {}.", ctx.show(&ctx.p("undone"))));
+            }
+            if let Some(r) = &done.rar {
                 more.push_str(&format!(" The RAR that came with it is in {}.", ctx.show(r)));
             }
-            if action == "carry-restore" && !e["written"].is_array() {
-                more.push_str(
-                    " It was brought back by an older RarKeeper, which didn't note the files it added, so those are still there.",
-                );
+            if !done.lost.is_empty() {
+                whole = false;
+                let names: Vec<String> = done.lost.iter().map(|p| ctx.show(p)).collect();
+                more.push_str(&format!(" An older RarKeeper kept no copy of {}, so that stays as it is.", names.join(", ")));
             }
-            data["changed_since"] = json!(changed);
+            if action == "carry-restore" && !e["written"].is_array() {
+                whole = false;
+                more.push_str(" An older RarKeeper didn't note which files it added, so those are still there.");
+            }
+            data["changed_since"] = json!(done.changed);
+            data["partly"] = json!(!whole);
         }
     }
     all[i]["undone"] = json!(true);
     let _ = log_rewrite(ctx, &all);
-    Out::ok(format!("Undone. {} is back the way it was.{more}", if action == "file" { "Your RAR" } else { "Everything it changed" }), data)
+    let said = match (action, whole) {
+        (_, false) => "Partly undone. What was kept is back.",
+        ("file", _) => "Undone. Your RAR is back the way it was.",
+        _ => "Undone. Everything it changed is back the way it was.",
+    };
+    Out::ok(format!("{said}{more}"), data)
 }
 
 /// Record a change made by something other than filing (moving a broken agent aside, connecting an AI), so it has
 /// an id in `log` and an undo.
 pub fn record(ctx: &Ctx, action: &str, said: &str, extra: Value) -> String {
-    let id = format!("{}-{}", &action[..1], util::stamp(util::now_secs()));
+    let base = format!("{}-{}", &action[..1], util::stamp(util::now_secs()));
+    let taken: Vec<String> = log_entries(ctx).iter().filter_map(|e| e["id"].as_str().map(String::from)).collect();
+    let id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|id| !taken.contains(id)).unwrap_or(base.clone());
     let mut e = json!({"id": id, "at": util::iso(util::now_secs()), "action": action, "said": said, "undone": false});
     if let (Some(o), Some(x)) = (e.as_object_mut(), extra.as_object()) {
         for (k, v) in x {

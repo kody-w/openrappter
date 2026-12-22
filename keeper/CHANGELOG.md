@@ -17,7 +17,9 @@ All notable changes, newest first. Versions follow semver; a contract change (`c
 ### Fixed
 - `undo` of a `carry restore` puts soul, memory, agents and cards back (it used to say so and change nothing), and moves
   a RAR that came with the bundle aside. One undo now serves `deck use`, `summon` and `carry restore`; a file that changed
-  since is copied to `undone/` first and listed in `changed_since`. What can't be undone says so (exit 1).
+  since is copied to `undone/` first and listed in `changed_since`. A file that can't be read, or a RAR folder
+  nobody points to, is left alone. An older change waits for the newer one on the same files. What can't be undone says so
+  (exit 1), and what an older version didn't note makes it `partly`.
 - A Brainstem answering `/health` with `status: "unauthenticated"` (running, no GitHub token yet) counts as healthy and
   not signed in (exit 3), instead of not answering.
 - `deck use`, `summon`, the wrapper and carry use the Brainstem's own `AGENTS_PATH` (kernel `.env`, that line only).

@@ -240,7 +240,7 @@ fn load_into_brainstem(ctx: &Ctx, items: &[(String, String)], keep: &Path) -> Re
     let (mut written, mut kept) = (vec![], vec![]);
     for (stem, bare) in items {
         let to = dir.join(format!("{stem}.py"));
-        if let Ok(old) = std::fs::read(&to) {
+        if let Some(old) = util::read_if_there(&to)? {
             if old == bare.as_bytes() {
                 written.push(json!({"path": to, "sha256": util::sha256(bare.as_bytes()), "was_there": true}));
                 continue;
@@ -276,7 +276,7 @@ fn deck_use(ctx: &Ctx, deck: &str) -> Out {
     }
     // The deck in use before this one: its agents come out, unless the new deck has them too.
     let prev = util::read_json(&ctx.p("deck.json")).unwrap_or_else(|| json!({}));
-    let keep = ctx.p("decks").join(util::stamp(util::now_secs()));
+    let keep = util::free_path(ctx.p("decks").join(util::stamp(util::now_secs())));
     let mut removed = vec![];
     for w in prev["written"].as_array().into_iter().flatten() {
         let p = PathBuf::from(w["path"].as_str().unwrap_or(""));
@@ -339,37 +339,65 @@ fn deck_items(cards: &[(PathBuf, String, Option<String>)]) -> (Vec<(String, Stri
     (items, skipped)
 }
 
+/// What an undo did besides putting things back.
+#[derive(Default)]
+pub struct Undone {
+    /// Files that had changed since: where each was, and where its copy is.
+    pub changed: Vec<Value>,
+    /// Files an older RarKeeper replaced without keeping the old copy, so they stay as they are.
+    pub lost: Vec<PathBuf>,
+    /// A RAR folder that was moved aside.
+    pub rar: Option<PathBuf>,
+}
+
+/// Every file a logged change wrote, replaced or took out.
+pub fn touched(e: &Value) -> Vec<PathBuf> {
+    ["written", "kept", "removed"]
+        .iter()
+        .flat_map(|k| e[*k].as_array().into_iter().flatten())
+        .filter_map(|v| v["path"].as_str())
+        .chain(e["card_file"].as_str())
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// The one undo for whatever was put into a home, code and memory alike (`deck-use`, `summon`, `carry-restore`): take
 /// out what was written and put back what it replaced. A file that changed since (a memory grows, an agent is edited)
 /// is copied aside first. Nothing is touched until every old copy is read and every changed file is safe.
-/// -> the copies of files that had changed.
-pub fn undo(ctx: &Ctx, e: &Value) -> Result<Vec<Value>, String> {
+pub fn undo(ctx: &Ctx, e: &Value) -> Result<Undone, String> {
     let list = |key: &str| e[key].as_array().cloned().unwrap_or_default();
     let path = |v: &Value| PathBuf::from(v.as_str().unwrap_or(""));
     // What each file goes back to: its old bytes, or nothing when it is new.
     let mut back: BTreeMap<PathBuf, Option<Vec<u8>>> =
         list("written").iter().filter(|w| w["was_there"] != true).map(|w| (path(&w["path"]), None)).collect();
+    if let Some(card) = e["card_file"].as_str() {
+        back.insert(PathBuf::from(card), None);
+    }
+    let mut done = Undone::default();
     for k in list("kept").iter().chain(list("removed").iter()) {
         let from = path(&k["kept"]);
+        if from == path(&k["path"]) {
+            back.remove(&from);
+            done.lost.push(from);
+            continue;
+        }
         let old = std::fs::read(&from).map_err(|err| format!("the old copy {} can't be read ({err})", ctx.show(&from)))?;
         back.insert(path(&k["path"]), Some(old));
     }
-    let wrote: BTreeMap<PathBuf, String> =
+    let mut wrote: BTreeMap<PathBuf, String> =
         list("written").iter().map(|w| (path(&w["path"]), w["sha256"].as_str().unwrap_or("").to_string())).collect();
-    let aside = ctx.p("undone").join(format!("{}-{}", e["id"].as_str().unwrap_or("undo"), util::now_secs()));
-    let mut changed = vec![];
+    if let (Some(card), Some(sha)) = (e["card_file"].as_str(), e["card_sha256"].as_str()) {
+        wrote.insert(PathBuf::from(card), sha.to_string());
+    }
+    let aside = util::free_path(ctx.p("undone").join(e["id"].as_str().unwrap_or("undo")));
     for (p, old) in &back {
-        let now = match std::fs::read(p) {
-            Ok(now) => now,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(format!("{} can't be read ({err})", ctx.show(p))),
-        };
+        let Some(now) = util::read_if_there(p)? else { continue };
         if wrote.get(p) == Some(&util::sha256(&now)) || old.as_ref() == Some(&now) {
             continue;
         }
         let copy = aside.join(under(&ctx.home, p));
         util::write_atomic(&copy, &now)?;
-        changed.push(json!({"path": p, "kept": copy}));
+        done.changed.push(json!({"path": p, "kept": copy}));
     }
     for (p, old) in &back {
         match old {
@@ -378,9 +406,6 @@ pub fn undo(ctx: &Ctx, e: &Value) -> Result<Vec<Value>, String> {
             None => {}
         }
     }
-    if let Some(card) = e["card_file"].as_str() {
-        let _ = std::fs::remove_file(card);
-    }
     if e["action"] == "deck-use" {
         if e["previous"].is_object() && !e["previous"].as_object().map(|o| o.is_empty()).unwrap_or(true) {
             let _ = ctx.write_json(&ctx.p("deck.json"), &e["previous"]);
@@ -388,7 +413,7 @@ pub fn undo(ctx: &Ctx, e: &Value) -> Result<Vec<Value>, String> {
             let _ = std::fs::remove_file(ctx.p("deck.json"));
         }
     }
-    Ok(changed)
+    Ok(done)
 }
 
 /// Where a kept copy of `p` goes inside a folder of copies: its path from the home folder, or its whole path without
@@ -467,7 +492,23 @@ pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
         Ok(d) if ctx.config()["file_by"] != "pr" => d.join("cards").join(publisher).join(format!("{stem}.py.card")),
         _ => ctx.p("cards").join(publisher).join(format!("{stem}.py.card")),
     };
-    let card_existed = card_file.exists();
+    let keep = util::free_path(ctx.p("summoned").join(util::stamp(util::now_secs())));
+    // A card that is there already is replaced only once its old copy is kept.
+    let mut kept_card = vec![];
+    let card_existed = match util::read_if_there(&card_file) {
+        Ok(None) => false,
+        Ok(Some(old)) => {
+            if old != card_text.as_bytes() {
+                let copy = keep.join("card").join(card_file.file_name().unwrap_or_default());
+                if let Err(e) = util::write_atomic(&copy, &old) {
+                    return Out::err(1, e);
+                }
+                kept_card.push(json!({"path": card_file, "kept": copy}));
+            }
+            true
+        }
+        Err(e) => return Out::err(1, e),
+    };
     if let Err(e) = util::write_atomic(&card_file, card_text.as_bytes()) {
         return Out::err(1, e);
     }
@@ -477,11 +518,11 @@ pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
         util::git(&d, &["add", &card_file.to_string_lossy()]);
         util::git(&d, &["commit", "-q", "-m", &format!("Summon {name} from {rid}")]);
     }
-    let keep = ctx.p("summoned").join(util::stamp(util::now_secs()));
-    let (written, kept) = match load_into_brainstem(ctx, &[(stem.clone(), shed(&card_text))], &keep) {
+    let (written, mut kept) = match load_into_brainstem(ctx, &[(stem.clone(), shed(&card_text))], &keep) {
         Ok(x) => x,
         Err(e) => return Out::err(1, format!("Filed the card, but couldn't load it: {e}")),
     };
+    kept.extend(kept_card);
     let said = format!(
         "Summoned {} from {rid}: checked, filed as a card in your RAR, and loaded into your Brainstem. (undo: rar-keeper undo --last)",
         entry["display_name"].as_str().unwrap_or(&name)
@@ -490,7 +531,7 @@ pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
         ctx,
         "summon",
         &said,
-        json!({"seed": seed, "name": name, "rar": rid, "card_file": if card_existed { Value::Null } else { json!(card_file) }, "written": written, "kept": kept}),
+        json!({"seed": seed, "name": name, "rar": rid, "card_file": if card_existed { Value::Null } else { json!(card_file) }, "card_sha256": util::sha256(card_text.as_bytes()), "written": written, "kept": kept}),
     );
     Out::ok(
         said,

@@ -10,7 +10,10 @@ export const settings = z.object({
   mode: z.enum(['off', 'ask', 'auto']).default('ask'),
   channel: z.enum(['main', 'stable']).default('main'),
   soakMinutes: z.number().positive().max(24 * 60).default(30),
-}).catch({ mode: 'ask', channel: 'main', soakMinutes: 30 });
+  /** Free memory a machine needs to take a build by itself. The other resting steps ask for more (`homeostasis.minFreeGB`):
+   * a laptop in daily use seldom has that, and one that never updates falls behind for good. */
+  minFreeGB: z.number().positive().default(1),
+}).catch({ mode: 'ask', channel: 'main', soakMinutes: 30, minFreeGB: 1 });
 export type Settings = z.infer<typeof settings>;
 export const updateSettings = (home: string) => settings.parse(config(home).data.update ?? {});
 

@@ -5,10 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+New changes are written in [changes/](changes/README.md), one file each, and moved here at a release.
+
 ## [Unreleased]
 
 ### Added
 
+- **An instance looks at the machine it lives on.** `openrappter device` finds the jobs that run there by themselves and says which of them fail or hang. A resting gateway looks once an hour and says how many need a hand. Names stay on the machine. On its first Mac it found 72 jobs, 6 of them in trouble. The first step of taking in what a device already has ([docs/device.md](docs/device.md)).
 - **How software that builds itself is grown.** `docs/growth.md`: the pattern OpenRappter is built by, for any project that AI builds: what starts a change, what attacks it, how it spreads and goes back, and what stays with the person.
 - **The builder repairs its own pull request when its checks fail on GitHub.** It asks for the check again first; when it fails twice on one commit, the writer gets what failed, on top of today's main, and the same checks and second reader follow. Two repairs at most, and none once a person has a hand in it. See `docs/builder.md`.
 - **Paired members share their work lists.** `openrappter findings --pack` shows what went wrong on every member, and a member whose builder is on tells the others what it fixed. With `builder on --pack` it also works on their faults; a person merges those. A member takes its own names and folders out of the text first. See [docs/findings.md](docs/findings.md).
@@ -63,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On Windows two programs saving a memory at once no longer lose one.** The Python memory agent locked its file on macOS and Linux only. On every system it also no longer takes a damaged file for an empty one, which erased the rest at the next save.
 - **The assistant no longer forgets everything because of one bad moment.** A memory file that could not be read, for example because another program was halfway through writing it, counted as empty, and the next thing remembered was saved over all the rest. Several memories saved at once also replaced each other. Saves are now whole, take turns, and stop with an error when the file cannot be read.
 - **`openrappter findings show <id>` opens what a paired member noticed.** `findings --pack` listed it, and `show` then said "No such finding". Closing one that belongs to another member now says where to close it.
+- **A machine that is short of memory still updates by itself.** With `update.mode: auto` it waited for 4 GB free, as every resting step does. A laptop in daily use seldom has that, so it never took a build. Updates have a limit of their own now, `update.minFreeGB`, 1 GB by default.
 
 ### Added
 

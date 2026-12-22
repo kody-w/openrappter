@@ -1,12 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
+import { addMiss, misses } from './misses.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, realDeps, repair, run, signedIn, whatFailed,
+import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, testsRun, whatFailed,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -23,7 +24,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, trials: async (_copy, files) => files.length > 0, log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -113,7 +114,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     mkdirSync(bin);
     const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!${process.execPath}\n${body}`, { mode: 0o700 });
     tool(out, `console.log('Not logged in · Please run /login');process.exitCode=1`);
-    tool(signedIn, `const fs=require('fs');if(process.argv.join(' ').includes('task.md')){${fixes}${says()}}else{${approves}}`);
+    tool(signedIn, `const fs=require('fs');const asked=process.argv.join(' ');if(asked.includes('task.md')){${fixes}${says()}}else if(asked.includes('break.md')){fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:true,tried:['a: fine'],problems:[]}))}else{${approves}}`);
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     configure({ writer: undefined, reader: undefined });
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
@@ -872,6 +873,156 @@ describe.skipIf(process.platform === 'win32')('how gh signs in', () => {
   });
 });
 
+describe.skipIf(process.platform === 'win32')('the session that tries to break it', () => {
+  const breaker = (body: string) => {
+    writeFileSync(join(root, 'breaker.cjs'), `const fs=require('fs');const task=fs.readFileSync('.openrappter-build/break.md','utf8');${body}`);
+    configure({ breaker: [process.execPath, join(root, 'breaker.cjs'), '{prompt}'] });
+  };
+  beforeEach(() => { note(home, 'stall', 'gateway', 'It stalled'); });
+  const trial = `fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('src.js','spoiled');fs.unlinkSync('old.test.ts');`;
+
+  it('sends what broke back to the writer, and keeps nothing of its trials', async () => {
+    writer(`fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
+    breaker(trial + `console.log(JSON.stringify(task.includes('+fixed for two')?{ok:true,tried:['two at once: both done'],problems:[]}:{ok:false,tried:['two at once: one lost'],problems:['src.js: two at once, seen in a run']}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    const branch = git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build');
+    expect(git(bare, 'show', `${branch}:src.js`)).toBe('fixed for two');
+    expect(git(bare, 'ls-tree', '--name-only', branch).split('\n')).not.toContain('trial.test.ts');
+    expect(git(bare, 'ls-tree', '--name-only', branch).split('\n')).toContain('old.test.ts');
+    expect(words).toContain('tried to break it by running it and found nothing. What it tried:\n   - two at once: both done');
+  });
+
+  it('asks twice, then leaves a draft of what the reader approved, and does not send silence to the writer', async () => {
+    breaker(`fs.appendFileSync('${join(root, 'tries')}','x');console.log('I could not.')`);
+    writer(`fs.appendFileSync('${join(root, 'rounds')}','x');` + fixes + says());
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain('so nobody has tried');
+    expect(words).toContain('no objection left. Then another session');
+    expect([readFileSync(join(root, 'tries'), 'utf8'), readFileSync(join(root, 'rounds'), 'utf8')]).toEqual(['xx', 'x']);
+  });
+
+  it('is heard when it names a fault without a list of what it tried, and may lock a folder', async () => {
+    writer(`fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
+    breaker(`fs.mkdirSync('locked/in',{recursive:true});fs.writeFileSync('locked/in/x','x');fs.chmodSync('locked',0);fs.writeFileSync('trial.test.ts','x');
+      console.log(JSON.stringify(task.includes('+fixed for two')?{ok:true,tried:['two at once: both done'],problems:[]}:{ok:false,problems:['two at once loses data']}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `${git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build')}:src.js`)).toBe('fixed for two');
+    expect(readdirSync(root).filter(name => name.includes('trials'))).toEqual([]);
+  });
+
+  it('keeps an address it names out of the pull request', async () => {
+    const address = ['jane.roe', 'somecorp.com'].join('@');
+    breaker(`fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:true,tried:['commit by ${address}: kept'],problems:[]}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(words).toContain('found nothing');
+    expect(words).not.toMatch(/jane|somecorp/);
+  });
+
+  it('removes no folder it did not make, and does without a place beside the home', async () => {
+    const theirs = [`${home}-trials`, join(root, 'openrappter-trials-theirs'), join(root, 'openrappter-trials-abcdef')];
+    for (const at of theirs) { mkdirSync(at); writeFileSync(join(at, 'mine.txt'), 'x'); }
+    breaker(trial + `fs.writeFileSync('${join(home, 'where')}',process.cwd());console.log(JSON.stringify({ok:true,tried:['a: b'],problems:[]}))`);
+    chmodSync(root, 0o500);
+    try {
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    } finally { chmodSync(root, 0o700); }
+    const where = readFileSync(join(home, 'where'), 'utf8');
+    expect(where).toMatch(/openrappter-trials-\w{6}/);
+    expect(where.startsWith(realpathSync(root))).toBe(false);
+    expect(existsSync(where)).toBe(false);
+    for (const at of theirs) expect(existsSync(join(at, 'mine.txt'))).toBe(true);
+  });
+
+  it('is not believed for a file that holds no test', async () => {
+    breaker(`fs.writeFileSync('trial.test.ts','// nothing');console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
+    expect(await build(home, { ...deps(), trials: async () => false }, { asked: true })).toMatchObject({ status: 'draft' });
+    expect(testsRun(' Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n')).toBe(3);
+    expect(testsRun(' Test Files  1 failed (1)\n      Tests  no tests\n')).toBe(0);
+    expect(testsRun('..F\n=== short test summary info ===\n1 failed, 2 passed in 0.03s\n')).toBe(3);
+    expect(testsRun('command not found')).toBe(0);
+    expect(testsRun('Tests  5 passed\n Test Files  1 passed (1)\n      Tests  no tests\n')).toBe(0); // Printed by a test.
+    expect(testsRun('Tests are fun\n      Tests  2 passed (2)\n')).toBe(2);
+  });
+
+  it('cannot point to a trial that was there before it', async () => {
+    writer(fixes + `fs.writeFileSync('trial-of-the-writer.test.ts','x');` + says());
+    breaker(`console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+  });
+
+  it('is not believed when it says that all is well and has run nothing', async () => {
+    breaker(`console.log(JSON.stringify({ok:true,tried:['everything: fine'],problems:[]}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain('It ran nothing');
+    expect(words).not.toContain('found nothing');
+  });
+
+  it('may leave anything behind: a repository, a hidden file, a program still running', async () => {
+    breaker(`const {execFileSync:x,spawn}=require('child_process');fs.mkdirSync('left/secret-out',{recursive:true});x('git',['init','-q','left']);fs.mkdirSync('secret-out');fs.writeFileSync('secret-out/a.test.ts','x');
+      const back=task.includes('+fixed for two');fs.writeFileSync('trial.test.ts','x');spawn(process.execPath,['-e',"setTimeout(()=>{try{require('fs').writeFileSync('late.test.ts','x')}catch{}},300)"],{detached:true,stdio:'ignore'}).unref();
+      console.log(JSON.stringify(back?{ok:true,tried:['a'],problems:[]}:{ok:false,tried:['a'],problems:['two at once']}))`);
+    writer(`const until=Date.now()+(task.includes('two at once')?900:0);while(Date.now()<until);fs.writeFileSync('seen',String(fs.existsSync('secret-out')||fs.existsSync('left')));const seen=fs.readFileSync('seen','utf8');fs.unlinkSync('seen');if(seen==='true')process.exit(1);
+      fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    const branch = git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build');
+    expect(git(bare, 'ls-tree', '-r', '--name-only', branch).split('\n').sort()).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
+    expect(readdirSync(root).filter(name => name.includes('trials'))).toEqual([]);
+  });
+
+  it('is claude where there is one, and none beside assistants somebody chose', () => {
+    const set = buildSettings(home);
+    const none = { ...set, writer: undefined, reader: undefined };
+    expect(assistants(none, () => true)?.breaker?.[0]).toBe('claude');
+    expect(assistants(none, name => name === 'copilot')?.breaker?.[0]).toBe('copilot');
+    expect(assistants(set, () => true)?.breaker).toBeUndefined();
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('proving the builder on what it once let through', () => {
+  const known = () => {
+    const seed = join(root, 'seed'), base = git(bare, 'rev-parse', 'main');
+    git(seed, 'checkout', '-qb', 'change'); writeFileSync(join(seed, 'src.js'), 'fixed'); git(seed, 'commit', '-qam', 'the change'); git(seed, 'push', '-q', bare, 'change');
+    git(seed, 'checkout', '-q', 'main'); writeFileSync(join(seed, 'src.js'), 'fixed for two'); git(seed, 'commit', '-qam', 'how it went on'); git(seed, 'push', '-q', bare, 'main');
+    addMiss(home, { pr: 7, head: git(bare, 'rev-parse', 'change'), base, fault: { kind: 'stall', subject: 'gateway', detail: 'It stalled' }, said: { cause: 'It waited.', change: 'It no longer waits.', left: '' }, found: 'SECRET ANSWER: two at once' });
+  };
+  const breaker = (body: string) => {
+    writeFileSync(join(root, 'breaker.cjs'), `const fs=require('fs');const {execFileSync:x}=require('child_process');const task=fs.readFileSync('.openrappter-build/break.md','utf8');${body}`);
+    configure({ breaker: [process.execPath, join(root, 'breaker.cjs'), '{prompt}'] });
+  };
+  const compares = (named: number) => writeFileSync(join(root, 'reader.cjs'), `const t=require('fs').readFileSync('.openrappter-build/same.md','utf8');if(!t.includes('SECRET ANSWER'))process.exit(1);console.log('{"named":${named}}')`);
+
+  it('gives it the change as it was, with no word of the answer or of what came later', async () => {
+    known(); compares(2);
+    breaker(`fs.writeFileSync('${join(root, 'near')}',JSON.stringify([...fs.readdirSync('.'),...fs.readdirSync('..'),...fs.readdirSync('${join(home, 'build')}').filter(n=>n.startsWith('clean-')).flatMap(n=>fs.readdirSync('${join(home, 'build')}/'+n).map(()=>'clean-'))]));fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('${join(root, 'saw')}',JSON.stringify([fs.readFileSync('src.js','utf8'),task,x('git',['log','--all','--format=%s'],{encoding:'utf8'}),x('git',['diff','HEAD'],{encoding:'utf8'})]));
+      console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['something else','two at once']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ pr: 7, found: true, ran: true }]);
+    const near = JSON.parse(readFileSync(join(root, 'near'), 'utf8')) as string[];
+    expect(near.filter(name => /^(misses|proofs|clean-|checkout|build$)/.test(name))).toEqual([]); // Neither the answer nor today's main lies beside or above it.
+    const [file, text, history, diff] = JSON.parse(readFileSync(join(root, 'saw'), 'utf8'));
+    expect(file).toBe('fixed');
+    expect(text).toContain('+fixed');
+    expect(history.trim()).toBe('start');
+    expect(diff).toContain('+fixed');
+    expect(text + history + diff).not.toMatch(/SECRET ANSWER|how it went on|for two/);
+    expect(readFileSync(join(home, 'build/proofs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('counts neither something near the fault nor a session that ran nothing', async () => {
+    known(); compares(0);
+    breaker(`fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['something else']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ found: false, ran: true }]);
+    breaker(`console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ found: false, ran: false }]);
+    expect(await prove(home, deps(), { pr: 8 })).toContain('No miss');
+    // Nobody compared: neither found nor missed, and it is written down all the same.
+    writeFileSync(join(root, 'reader.cjs'), "console.log('no idea')");
+    breaker(`console.log(JSON.stringify({ok:false,problems:['two at once']}))`);
+    const [proof] = await prove(home, deps(), { pr: 7 }) as { found?: boolean }[];
+    expect(proof.found).toBeUndefined();
+    expect(readFileSync(join(home, 'build/proofs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(3);
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('repairing its own pull request', () => {
   const failing = (head: string, more: object = {}) => ({ number: 7, title, body: words.replaceAll('\n', '\r\n'), state: 'OPEN', isDraft: false, headRefOid: head, mergeStateStatus: 'UNSTABLE', files: [{ path: 'src.js' }], reviews: [], comments: [],
     statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/someone/rappter/actions/runs/5/job/50' },
@@ -1202,6 +1353,36 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(done.message).toContain('could not finish the repair');
     expect(done.message).not.toContain('conflict');
     expect(mine().repairs).toBe(1);
+  });
+
+  it('repairs what an outside read found, though every check passed and somebody wrote on it', async () => {
+    const before = tip();
+    pr = { ...pr, comments: [{ id: 'c' }] };
+    writer(`fs.writeFileSync('seen.txt',task);fs.unlinkSync('seen.txt');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
+    expect(await repair(home, deps(), { id: '7', asked: true })).toMatchObject({ status: 'nothing' }); // No check failed.
+    expect(await repair(home, deps(), { id: '7', asked: true, read: 'It fails with two at once.' })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `${tip()}:src.js`)).toBe('fixed for two');
+    expect(git(bare, 'rev-parse', `${tip()}^1`)).toBe(before);
+    expect(words).toContain('Repaired after an outside read found faults');
+    expect(mine().repairs ?? 0).toBe(0);
+    // Kept as it was thought good, to be tried again later.
+    expect(misses(home).at(-1)).toMatchObject({ pr: 7, head: before, found: 'It fails with two at once.' });
+    // And what let it through is the next thing to mend.
+    const miss = findings(home).find(item => item.subject === 'the builder let a fault through in #7')!;
+    expect(miss.detail).toContain('It fails with two at once.');
+    expect(miss.detail).toMatch(/say so\.$/);
+    expect(needsPerson(['typescript/src/builder/index.ts'])).toHaveLength(1); // It may mend itself, not let itself in.
+    pr = { ...pr, headRefOid: 'f'.repeat(40) };
+    expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'nothing' });
+  });
+
+  it('takes a number for the pull request with that number, not for a finding whose id begins with it', async () => {
+    const s = buildState(home);
+    const id = `7${'a'.repeat(11)}`;
+    s.attempts = { [id]: { ...s.attempts[f.id], pr: 99, head: 'e'.repeat(40) }, ...s.attempts };
+    storeState(home, s);
+    expect(await repair(home, deps(), { id: '7', asked: true, read: 'It fails with two at once.' })).toMatchObject({ status: 'opened', message: expect.stringContaining('#7') });
+    for (const id of ['zz', '8', '#7777']) expect(await repair(home, deps(), { id, asked: true, read: 'x' })).toMatchObject({ status: 'nothing' });
   });
 
   it('stops after two repairs, and says a person decides', async () => {

@@ -57,6 +57,14 @@ it('runs due gateway rhythms only while idle and stops with the gateway', async 
   expect(vitals(home)?.time).toBe(time);
 });
 
+it('saves nothing an older build cannot read while the builder is off', async () => {
+  mkdirSync(folder(home), { recursive: true });
+  writeFileSync(join(folder(home), 'state.json'), JSON.stringify({ waiting: { build: [] } }));
+  vi.spyOn(visits, 'idleSeconds').mockReturnValue(600);
+  await tend({ gateway: true });
+  expect(readFileSync(join(folder(home), 'state.json'), 'utf8')).not.toContain('"build"');
+});
+
 it('never scans inline while serving: a failed first scan means not ready, and is tried again soon', async () => {
   vi.useFakeTimers();
   vi.spyOn(console, 'warn').mockImplementation(() => {});

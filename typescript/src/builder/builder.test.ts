@@ -1,19 +1,19 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findings, note, type Finding } from '../findings/index.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, build, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
-  storeState, type Deps } from './index.js';
+  stopBuilding, storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
 
 let root: string, home: string, bare: string, calls: string[][];
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-C', cwd, ...args], { encoding: 'utf8' }).trim();
 const configure = (builder: object) => save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Kitchen-Box' }, builder: { repo: 'someone/rappter',
-  writer: [process.execPath, join(root, 'writer.cjs'), '{prompt}'], reader: [process.execPath, join(root, 'reader.cjs'), '{prompt}'], ...builder } }));
+  writer: [process.execPath, join(root, 'writer.cjs'), '{prompt}'], reader: [process.execPath, join(root, 'reader.cjs'), '{prompt}'], mergeChecks: ['CI'], ...builder } }));
 const writer = (body: string) => writeFileSync(join(root, 'writer.cjs'), `const fs=require('fs');const task=fs.readFileSync('.openrappter-build/task.md','utf8');${body}`);
 const reader = (body: string) => writeFileSync(join(root, 'reader.cjs'), `const fs=require('fs');const task=fs.readFileSync('.openrappter-build/review.md','utf8');${body}`);
 const fixes = `fs.writeFileSync('src.js','fixed');fs.writeFileSync('src.test.ts','test');`;
@@ -56,7 +56,7 @@ beforeEach(() => {
   writer(fixes + says());
   reader(approves);
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { stopBuilding(false); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
 
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
@@ -265,6 +265,49 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(buildState(home).attempts[f.id].outcome).toBe('opened');
   });
 
+  it('leaves a fault to another builder that has a pull request open for it, whatever its branch is called', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    const gh = deps().gh;
+    const seen = { ...deps(), gh: async (...args: string[]) => args.includes('number,headRefName') ? JSON.stringify([{ number: 5, headRefName: `climb/fix-${f.id}-1` }]) : gh(...args) };
+    expect(await build(home, seen, { asked: true })).toMatchObject({ status: 'nothing', message: `#5 already covers ${f.id} (open, another builder).` });
+    expect(git(bare, 'branch', '--list', 'build/*')).toBe('');
+  });
+
+  it('looks after a pull request it opened just before it went down, and leaves merging it to a person', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    storeState(home, { runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'building', subject: 'gateway', why: '', approved: false, files: [], based: 0 } } });
+    taken = [{ number: 8, state: 'OPEN', mergedAt: null, isCrossRepository: false }];
+    expect(await build(home, deps(), { asked: true, id: f.id })).toMatchObject({ status: 'nothing' });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'draft', pr: 8, approved: false });
+  });
+
+  it('frees its claim and its clone when it is told to stop', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    const at = join(root, 'writing');
+    writer(`fs.writeFileSync(${JSON.stringify(at)},'x');setTimeout(()=>{},60000)`);
+    const building = build(home, deps(), { asked: true });
+    await vi.waitFor(() => expect(existsSync(at)).toBe(true), { timeout: 30_000 });
+    expect(git(bare, 'branch', '--list', 'build/*')).toContain(f.id);
+    stopBuilding();
+    expect(await building).toMatchObject({ status: 'gave-up' });
+    expect(git(bare, 'branch', '--list', 'build/*')).toBe('');
+    expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
+  });
+
+  it('takes the program down with it when it is killed outright', async () => {
+    // A real second process runs run(), is killed with no chance to clean up, and must not leave the program behind.
+    const pids = join(root, 'pids');
+    const file = join(root, 'long.sh');
+    writeFileSync(file, `#!/bin/sh\necho $$ > ${pids}\nsleep 60\n`); chmodSync(file, 0o700);
+    const parent = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--input-type=module', '-e',
+      `const {run}=await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});await run([${JSON.stringify(file)}],${JSON.stringify(root)},60000)`], { stdio: 'ignore' });
+    await vi.waitFor(() => expect(readFileSync(pids, 'utf8').trim()).not.toBe(''), { timeout: 40_000 });
+    const pid = Number(readFileSync(pids, 'utf8'));
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    parent.kill('SIGKILL');
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 15_000 });
+  });
+
   it('stops a program and its children when the time is up', async () => {
     const file = join(root, 'slow.sh');
     writeFileSync(file, '#!/bin/sh\nsleep 30 & sleep 30\n'); chmodSync(file, 0o700);
@@ -278,7 +321,7 @@ describe('merging its own', () => {
   const head = 'a'.repeat(40);
   const green = { number: 7, state: 'OPEN', isDraft: false, headRefOid: head, mergeStateStatus: 'CLEAN',
     files: [{ path: 'typescript/src/tui/a.ts' }], reviews: [{ state: 'APPROVED' }], comments: [], statusCheckRollup: [{ name: 'CI', status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'Mac', conclusion: 'SKIPPED' }] };
-  const open = (f: Finding) => storeState(home, { runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'opened', subject: f.subject, why: '', pr: 7, head, approved: true, files: ['typescript/src/tui/a.ts'] } } });
+  const open = (f: Finding) => storeState(home, { runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'opened', subject: f.subject, why: '', pr: 7, head, approved: true, files: ['typescript/src/tui/a.ts'], based: Date.now() } } });
 
   it('merges exactly the commit that was read, closes the finding, and only when switched on', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled')!;
@@ -308,6 +351,51 @@ describe('merging its own', () => {
     expect(did('merge')).toEqual([]);
   });
 
+  it('needs every named check to have run and passed, not only nothing to have failed', async () => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    configure({ mode: 'merge', mergeChecks: ['CI', 'Boundary check'] });
+    expect((await followPulls(home, deps()))[0]).toContain('Boundary check has not run');
+    configure({ mode: 'merge', mergeChecks: ['CI', 'Mac'] });
+    expect((await followPulls(home, deps()))[0]).toContain('Mac has not run');
+    expect(did('merge')).toEqual([]);
+    save(join(home, 'config.json'), '{}');
+    expect(buildSettings(home).mergeChecks).toContain('TypeScript (Node 22, windows-latest)');
+  });
+
+  it('takes main in when its checks are old, and merges only what was read plus main', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    const now = 'b'.repeat(40), main = 'c'.repeat(40);
+    configure({ mode: 'merge' });
+    let commit = `web-flow ${head} ${main}`, behind = '4';
+    const base = deps().gh;
+    const api = { ...deps(), gh: async (...args: string[]) => {
+      if (args[0] !== 'api') return base(...args);
+      calls.push(args);
+      if (args.includes('PUT')) return '';
+      return args[1].includes('/commits/') ? commit : args[1].endsWith(`...${main}`) ? '0' : behind;
+    } };
+    const old = () => { open(f); const s = buildState(home); s.attempts[f.id].based = Date.now() - 86_400_000; storeState(home, s); pr = green; };
+    old();
+    expect((await followPulls(home, api))[0]).toContain('taking in main');
+    expect(calls.find(c => c.includes('PUT'))).toEqual(['api', '-X', 'PUT', 'repos/someone/rappter/pulls/7/update-branch', '-f', `expected_head_sha=${head}`]);
+    expect(did('merge')).toEqual([]);
+    // Someone else's commit on top is not what was read.
+    pr = { ...green, headRefOid: now };
+    for (commit of [`someone ${head} ${main}`, `web-flow ${head}`, `web-flow ${main} ${head}`, `web-flow ${head} ${main} ${main}`]) {
+      expect((await followPulls(home, api))[0]).toContain('changed after');
+    }
+    commit = `web-flow ${head} ${main}`;
+    expect((await followPulls(home, api))[0]).toContain('merged');
+    expect(did('merge')[0]).toContain(now);
+    // Old but main has not moved: nothing to take in. An answer that cannot be read is not a yes.
+    calls = []; old(); behind = '';
+    expect((await followPulls(home, api))[0]).toContain('could not look');
+    expect(did('merge')).toEqual([]);
+    behind = '0';
+    expect((await followPulls(home, api))[0]).toContain('merged');
+  });
+
   it('never merges an unapproved one, and takes a closed one as a no', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled')!;
     open(f);
@@ -322,12 +410,12 @@ describe('merging its own', () => {
   it('merges only listed places by itself, and looks at the old name of a renamed file', () => {
     const person = ['.github/workflows/ci.yml', '.claude/settings.json', '.husky/pre-commit', 'docs/hive-protocol.md', 'docs/builder.md', 'docs/stand-in.md', 'CLAUDE.md', 'install.sh',
       'Dockerfile', 'keeper/keeper.py', 'typescript/package.json', 'typescript/vitest.config.ts', 'typescript/src/builder/state.ts', 'typescript/src/needs/stand-in.ts',
-      'typescript/src/lan/gate.ts', 'typescript/src/agents/ShellAgent.ts', 'typescript/src/providers/copilot-auth.ts', 'typescript/src/storage/migrations.ts', 'typescript/src/cli/doctor.ts', 'typescript/src/tui/gateway-client.ts', 'typescript/src/tui/interactive.ts', 'typescript/src/cli/builder.ts', 'typescript/src/index.ts',
+      'typescript/src/lan/gate.ts', 'typescript/src/agents/ShellAgent.ts', 'typescript/src/providers/copilot-auth.ts', 'typescript/src/storage/migrations.ts', 'typescript/src/cli/doctor.ts', 'typescript/src/cli/models.ts', 'typescript/src/cli/sessions.ts', 'typescript/src/cli/table.ts', 'typescript/src/tui/bar.ts', 'typescript/src/tui/index.ts', 'typescript/src/tui/gateway-client.ts', 'typescript/src/tui/interactive.ts', 'typescript/src/cli/builder.ts', 'typescript/src/index.ts',
       'python/openrappter/needs.py', 'python/tests/conftest.py', 'a file nobody thought of', 'typescript/src/tui/../needs/index.ts'];
     expect(needsPerson(person)).toEqual(person);
-    expect(needsPerson(['typescript/src/tui/a.ts', 'typescript/src/cli/table.ts', 'docs/needs.md', 'CHANGELOG.md'])).toEqual([]);
+    expect(needsPerson(['typescript/src/tui/a.ts', 'typescript/src/logging/index.ts', 'docs/needs.md', 'CHANGELOG.md'])).toEqual([]);
     expect(needsPerson(['typescript/src/lan/wake.ts', 'typescript/src/lanes.ts'], { mergePaths: ['typescript/src/lan/'] })).toEqual(['typescript/src/lanes.ts']);
-    const moved = { at: 1, tries: 1, outcome: 'opened' as const, subject: 'x', why: '', pr: 7, head, approved: true, files: ['typescript/src/lan/gate.ts', 'typescript/src/tui/a.ts'] };
+    const moved = { at: 1, tries: 1, outcome: 'opened' as const, subject: 'x', why: '', pr: 7, head, approved: true, files: ['typescript/src/lan/gate.ts', 'typescript/src/tui/a.ts'], based: 0 };
     expect(holdsMerge({ ...buildSettings(home), mode: 'merge' }, moved, green as never)).toBe('a person merges changes to typescript/src/lan/gate.ts');
   });
 });
@@ -369,7 +457,7 @@ describe('deciding', () => {
     note(home, 'stall', 'b', 'x'); const two = note(home, 'stall', 'b', 'x')!;
     const s = buildState(home);
     expect(next(findings(home), s)?.id).toBe(two.id);
-    s.attempts[two.id] = { at: Date.now(), tries: 1, outcome: 'gave-up', subject: 'b', why: '', approved: false, files: [] };
+    s.attempts[two.id] = { at: Date.now(), tries: 1, outcome: 'gave-up', subject: 'b', why: '', approved: false, files: [], based: 0 };
     expect(next(findings(home), s)?.id).toBe(one.id);
     s.attempts[two.id].at = Date.now() - 2 * 86_400_000;
     expect(next(findings(home), s)?.id).toBe(two.id);
@@ -393,6 +481,7 @@ describe('deciding', () => {
   it('finds every added line, and publishes no mention or closing word', () => {
     expect(addedLines('diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n a\n-b\n+++ c\n+d\n@@ -9 +10 @@\n-x\n+y\n\\ No newline at end of file')).toEqual(['++ c', 'd', 'y']);
     expect(plain('Fixes #12, GH-12, https://github.com/o/r/issues/12, thanks @someone <!-- x')).not.toMatch(/#\d|GH-\d|issues\/\d|@\w|<!/);
+    for (const skip of ['[skip ci]', '[CI Skip]', '[no ci]', '[skip actions]', 'skip-checks: true']) expect(plain(`Fix ${skip}`)).not.toMatch(/\[(skip|ci|no|actions) \w+\]|skip-checks:/i);
     const long = lastJson(JSON.stringify({ t: 'x'.repeat(9000) }), z.object({ t: z.string() }));
     expect(long?.t).toHaveLength(9000);
   });
@@ -406,6 +495,16 @@ describe('deciding', () => {
     expect(privateIn(home, 'kitchen-boxes')).toBeUndefined();
     expect(privateIn(home, 'AKIA' + 'A'.repeat(16))).toBeTruthy();
     expect(privateIn(home, 'RAPPTER-1 waits; see /Users/runner/work')).toBeUndefined();
+    const [ip, mail, at] = [(...n: number[]) => n.join('.'), 'jo.smith' + '@' + 'mail.co', (n: number) => 'x'.repeat(n)];
+    for (const text of [userInfo().username.length > 3 && !/^(runner|root|user|admin)$/.test(userInfo().username) ? `by ${userInfo().username}` : mail,
+      ip(192, 168, 7, 20), `http://${ip(10, 1, 2, 3)}:80`, ip(100, 77, 1, 2), ip(172, 20, 0, 9), mail, '+1 (404) ' + '867-5309', '+1404' + '8675309', '(404) ' + '867-5309',
+      'log at -Us' + 'ers-somebody-Library', 'npm_' + at(36), '123456789:' + at(35), 'Authorization: Bearer ' + at(24), 'aws_secret_access_key = ' + at(40)]) {
+      expect(privateIn(home, text), text).toBeTruthy();
+    }
+    for (const text of ['192.0.2.4', '127.0.0.1:18790', '8.8.8.8', 'v10.1.2', 't@example.com', 'builder@openrappter.invalid', 'git@github.com:o/r', '+1 555 010 0000', 'a + 1234567890 b',
+      'react@18.3.1', '1766362800000', 'Bearer token', 'the secret of it', 'a'.repeat(40), 'uses: actions/checkout@v4']) {
+      expect(privateIn(home, text), text).toBeUndefined();
+    }
     writeFileSync(join(home, 'peers.json'), '{');
     expect(privateIn(home, 'anything')).toContain('peers.json is unreadable');
   });

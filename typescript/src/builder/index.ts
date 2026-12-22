@@ -6,8 +6,8 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, hostname, tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -34,6 +34,17 @@ export interface Deps {
   log(line: string): void;
 }
 
+// Watches one program from outside: when this process ends, however it ends, the program's whole group ends too.
+const watchdog = `const [group,ms]=process.argv.slice(1).map(Number);const end=()=>{try{process.kill(-group,'SIGKILL')}catch{}process.exit()};
+process.stdin.resume().on('end',end).on('error',end);setTimeout(end,ms+10000)`;
+const running = new Set<() => void>();
+let stopping = false;
+/** Stop what is running and start nothing more, so a build that is told to end frees its claim and cleans up. */
+export function stopBuilding(stop = true) {
+  stopping = stop;
+  if (stop) for (const kill of running) kill();
+}
+
 /** Run a program without a shell, in its own process group, and stop the whole group when the time is up. */
 export function run(argv: string[], cwd: string, ms: number, assistant = false): Promise<Ran> {
   // Secrets in the environment stay here; an assistant gets only the names it signs itself in with.
@@ -43,6 +54,7 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     if (assistant && own.test(name)) continue;
     if (/TOKEN|SECRET|PASSW|CREDENTIAL|API_?KEY|_KEY$|^(GH|GITHUB|GIT)_|^SSH_AUTH|^CLAUDECODE$|^CLAUDE_CODE_|^OPENRAPPTER_(?!HOME$)/i.test(name)) delete env[name];
   }
+  if (stopping) return Promise.resolve({ code: null, out: 'Stopped' });
   return new Promise(done => {
     const group = process.platform !== 'win32';
     const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: group, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -51,12 +63,18 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     child.stdout.setEncoding('utf8').on('data', add);
     child.stderr.setEncoding('utf8').on('data', add);
     let late = false;
-    const timer = setTimeout(() => {
+    const kill = () => {
       late = true;
       try { if (group) process.kill(-child.pid!, 'SIGKILL'); else child.kill('SIGKILL'); } catch { /* Already gone. */ }
-    }, ms);
-    child.on('error', error => { clearTimeout(timer); done({ code: null, out: error.message }); });
-    child.on('close', code => { clearTimeout(timer); done({ code: late ? null : code, out: late ? `${out}\nStopped after ${Math.round(ms / minute)} minutes` : out }); });
+    };
+    const timer = setTimeout(kill, ms);
+    running.add(kill);
+    const dog = group && child.pid ? spawn(process.execPath, ['-e', watchdog, String(child.pid), String(ms)], { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: {} }) : undefined;
+    dog?.on('error', () => undefined);
+    dog?.stdin.on('error', () => undefined);
+    const end = () => { clearTimeout(timer); running.delete(kill); dog?.kill('SIGKILL'); };
+    child.on('error', error => { end(); done({ code: null, out: error.message }); });
+    child.on('close', code => { end(); done({ code: late ? null : code, out: late ? `${out}\n${stopping ? 'Stopped' : `Stopped after ${Math.round(ms / minute)} minutes`}` : out }); });
   });
 }
 
@@ -133,18 +151,33 @@ const report = z.union([
 ]);
 const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default([]) });
 
+/** Ways to reach a person or a machine at home. Examples have their own: 192.0.2.x, name@example.com, +1 555. */
+function privateAddress(text: string): string | undefined {
+  if (/(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?![\d.]*\d)/.test(text)) return 'an address on a private network (use 192.0.2.x)';
+  for (const [mail] of text.matchAll(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi)) {
+    if (!/@([\w-]+\.)*example\.(com|org|net)$|\.(invalid|test|example|localhost)$|^git@|^noreply@/i.test(mail)) return 'an email address (use name@example.com)';
+  }
+  for (const [phone] of text.matchAll(/(?<![\w.+])(?:\+\d{1,3}[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\(\d{3}\)\s?\d{3}-\d{4})(?!\d)/g)) {
+    if (!phone.includes('555')) return 'a phone number (use +1 555 010 0000)';
+  }
+}
+
 const generic = /^(rappter-\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|runner|root|user|admin|openrappter)$/i;
 /** What must not leave this machine: its own names, its peers' names, addresses and tokens, home folders, keys. */
 export function privateIn(home: string, text: string): string | undefined {
-  const names = [hostname(), hostname().replace(/\..*$/, ''), homedir(), home];
+  const names = [hostname(), hostname().replace(/\..*$/, ''), homedir(), home,
+    ...Object.values(networkInterfaces()).flatMap(all => (all ?? []).filter(a => !a.internal).map(a => a.address))];
+  try { names.push(userInfo().username); } catch { /* No name to look for. */ }
   try { names.push(config(home).lan.name); } catch { return 'something that could not be checked: config.json is unreadable'; }
   try { names.push(...peers(home).flatMap(p => [p.name, p.host, p.id, p.token_we_use, p.token_for_them_to_use])); }
   catch { return 'something that could not be checked: peers.json is unreadable'; }
   // As whole words: a machine called "main" must not make every change unpublishable because of "maintain".
   const whole = (n: string) => new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text);
   if (names.some(n => n && n.length > 3 && !generic.test(n) && whole(n))) return 'a name or address of this pack';
-  if (/(\/Users\/|\/home\/|C:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w/i.test(text)) return 'a home folder path';
-  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY/.test(text)) return 'something that looks like a key';
+  if (/(\/Users\/|\/home\/|C:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w|-Users-(?!(runner|user|you|me|name)-)\w+-/i.test(text)) return 'a home folder path';
+  const address = privateAddress(text);
+  if (address) return address;
+  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b\d{8,10}:[A-Za-z0-9_-]{35}\b|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
 }
 /** Added lines, found by counting through each hunk: a line that itself starts with "++" is still a line. */
 export function addedLines(diff: string): string[] {
@@ -162,6 +195,7 @@ export function addedLines(diff: string): string[] {
 }
 /** Words from an assistant, made safe to publish: no @mention notifies anyone and no "fixes #1" closes an issue. */
 export const plain = (text: string) => text.replace(/@(?=[\w`-])/g, '@\u200b').replace(/#(?=\d)/g, '#\u200b')
+  .replace(/\[(skip ci|ci skip|no ci|skip actions|actions skip)\]/gi, '($1)').replace(/\bskip-checks(?=\s*:)/gi, 'skip checks')
   .replace(/\bGH-(?=\d)/gi, 'GH-\u200b').replace(/\/(issues|pull)\/(?=\d)/gi, '/$1/\u200b').replace(/<(?=[!/a-z])/gi, '&lt;');
 
 const task = (f: Finding, problems: string[]) => `# A fault to fix in OpenRappter
@@ -263,6 +297,10 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   // Cloning, installing and a last late round come on top of the time the assistants get.
   if (!takeLease('builder', who, set.minutes + 60, `finding ${f.id}`)) return refused('another build is running');
   const branch = `build/${f.id}`;
+  // A build that was killed outright could not take its own clone away. None takes a day.
+  for (const old of readdirSync(tmpdir()).filter(n => n.startsWith('openrappter-builder-')).map(n => join(tmpdir(), n))) {
+    try { if (Date.now() - statSync(old).mtimeMs > 24 * 60 * minute) rmSync(old, { recursive: true, force: true }); } catch { /* Another user's, or gone. */ }
+  }
   // Its own clone sits outside the checkout's folder, under a name the assistants are not told, and goes when it is done.
   const clean = mkdtempSync(join(tmpdir(), 'openrappter-builder-'));
   const git = gitIn(clean);
@@ -277,12 +315,23 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
     if (!opts.local) {
       const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(() => '');
       if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo}`);
+      // Another builder may use its own branch names; the finding's id is what they share.
+      const other = z.object({ number: z.int(), headRefName: z.string().default('') }).array()
+        .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--limit', '500', '--json', 'number,headRefName')))
+        .find(p => p.headRefName !== branch && p.headRefName.includes(f.id));
+      if (other) {
+        remember(home, f, { outcome: 'stopped', why: `#${other.number} already covers it` });
+        return { status: 'nothing', message: `#${other.number} already covers ${f.id} (open, another builder).` };
+      }
       const pulls = z.object({ number: z.int(), state: z.string(), mergedAt: z.string().nullable(), isCrossRepository: z.boolean() }).array()
         .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'all', '--head', branch, '--json', 'number,state,mergedAt,isCrossRepository')))
         .filter(p => !p.isCrossRepository);
       const taken = pulls.find(p => p.state !== 'MERGED' || Date.parse(p.mergedAt ?? '') > f.last);
       if (taken) {
-        remember(home, f, { outcome: taken.state === 'OPEN' ? 'stopped' : taken.state === 'MERGED' ? 'merged' : 'closed', why: `#${taken.number} already covers it` });
+        // Opened by this copy, which then went down before noting it: look after it again. A person merges it.
+        const own = buildState(home).attempts[f.id];
+        if (taken.state === 'OPEN' && own?.tries && ['building', 'gave-up'].includes(own.outcome)) remember(home, f, { outcome: 'draft', pr: taken.number, approved: false });
+        else remember(home, f, { outcome: taken.state === 'OPEN' ? 'stopped' : taken.state === 'MERGED' ? 'merged' : 'closed', why: `#${taken.number} already covers it` });
         return { status: 'nothing', message: `#${taken.number} already covers ${f.id} (${taken.state.toLowerCase()}).` };
       }
       merged = pulls.length > 0;
@@ -352,7 +401,8 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     const { code, out } = await deps.run(['npm', 'ci', '--no-audit', '--no-fund'], join(dir, 'typescript'), 10 * minute);
     if (code !== 0) throw new Error(`npm ci failed: ${tail(out, 300)}`);
   }
-  const until = Date.now() + set.minutes * minute;
+  const based = Date.now();
+  const until = based + set.minutes * minute;
   const ask = async <T>(argv: string[], file: string, text: string, shape: z.ZodType<T>) => {
     writeFileSync(join(dir, scratch, file), text);
     const prompt = `Read ${scratch}/${file} and do exactly what it says. End with the JSON object it asks for.`;
@@ -461,8 +511,16 @@ Built by \`openrappter builder\` (docs/builder.md).
   const pr = Number(/\/pull\/(\d+)/.exec(url)?.[1]) || z.object({ number: z.int() }).array()
     .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'open', '--head', branch, '--json', 'number')))[0]?.number;
   if (!pr) { holds(head); throw refusal ?? new Error('GitHub did not say which pull request it made'); }
-  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files });
+  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files, based });
   return { status: approved ? 'opened' : 'draft', message: `Opened #${pr} in ${repo}${approved ? '' : ' as a draft: the second reader still objects'}.` };
+}
+
+const fresh = 3 * 60 * minute;
+/** Whether the new head is the one that was read with main merged in by GitHub, and nothing else. */
+async function onlyTookInMain(deps: Deps, repo: string, read: string, now: string) {
+  const [by, first, main, more] = (await deps.gh('api', `repos/${repo}/commits/${now}`, '-q', '[.committer.login, .parents[].sha] | join(" ")')).split(' ');
+  return by === 'web-flow' && first === read && !!main && !more &&
+    await deps.gh('api', `repos/${repo}/compare/main...${main}`, '-q', '.ahead_by') === '0';
 }
 
 /** Look after the pull requests this machine opened: note what became of them, and merge what the rule allows. */
@@ -476,8 +534,21 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
       'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments')));
     try {
       let p = await look();
+      if (p.state === 'OPEN' && a.refreshing && p.headRefOid !== a.head && await onlyTookInMain(deps, repo!, a.head!, p.headRefOid)) {
+        Object.assign(a, { head: p.headRefOid, based: Date.now(), refreshing: undefined });
+      }
       if (p.state === 'OPEN') {
-        const wait = holdsMerge(set, a, p);
+        let wait = holdsMerge(set, a, p);
+        // Green on the main of days ago says nothing about today's. Take main in first; the checks then run again.
+        if (!wait && Date.now() - a.based > fresh) {
+          const behind = await deps.gh('api', `repos/${repo}/compare/main...${a.head}`, '-q', '.behind_by');
+          if (!/^\d+$/.test(behind)) throw new Error('GitHub did not say how far behind main it is');
+          if (behind !== '0') {
+            await deps.gh('api', '-X', 'PUT', `repos/${repo}/pulls/${a.pr}/update-branch`, '-f', `expected_head_sha=${a.head}`);
+            a.refreshing = true;
+            wait = 'taking in main; its checks run again';
+          }
+        }
         if (wait) a.waiting = wait;
         else {
           // The exact commit that was read, or nothing. Never with admin rights.

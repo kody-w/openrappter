@@ -4,6 +4,7 @@
  * both directions. If any of that fails, put the previous build back and say why. Nothing here resets local work:
  * a copy with its own commits or conflicting edits is left alone and reported.
  */
+import { findings, note, settle } from '../findings/index.js';
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
@@ -27,6 +28,14 @@ const folder = (home: string) => join(home, 'update');
 function journal(home: string, entry: Record<string, unknown>) {
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   appendFileSync(join(folder(home), 'journal.jsonl'), JSON.stringify({ at: Date.now(), ...entry }) + '\n', { mode: 0o600 });
+  // A build that could not be taken is work for whoever builds next; one that was taken closes what came before.
+  const to = typeof entry.to === 'string' ? short(entry.to) : undefined;
+  if (!to) return;
+  if (['build-failed', 'not-moved', 'rolled-back', 'rollback-failed'].includes(String(entry.event))) {
+    note(home, 'update', `build ${to}`, `${entry.event}: ${entry.reason ?? 'no reason recorded'}${entry.stuck ? ` (${entry.stuck})` : ''}`);
+  } else if (entry.event === 'verified') {
+    for (const item of findings(home)) if (item.kind === 'update') settle(home, 'update', item.subject, `build ${to} was taken and checked`);
+  }
 }
 
 /** The checkout this code runs from: typescript/dist/update (or src/update) sits three folders below it. */

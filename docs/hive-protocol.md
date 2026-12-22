@@ -406,3 +406,29 @@ Not proven:
 - The second-body install done by the product.
 - Any link completed through a rendezvous service.
 - A member rejoining by itself after a restart on every system.
+
+## The merge rule (for any builder, human or AI)
+
+A change may be merged into `main` by whoever is driving when all of these hold.
+A builder that cannot show one of them opens the pull request and stops there.
+
+1. **It answers a finding or a stated ask.** Name it in the pull request
+   (`openrappter findings show <id>`, or the owner's words). No drive-by rewrites.
+2. **The checks are green** on every system CI runs. A check that failed for a
+   reason outside the change is run again, never skipped or overridden with
+   admin rights.
+3. **Someone who did not write it read it.** Another session or a person. The
+   writer fixes what the reader confirms and says what was left and why.
+4. **It ran for real where it matters.** A change to the pack, the gateway or the
+   updater is run on one member (or a throwaway home) before it is called done;
+   the pull request says what was run and what was not.
+5. **One member first.** After the merge the lowest member takes the build with
+   `openrappter update`; the rest follow after it has run 30 minutes. A build
+   any member put back is not taken by the others (each member tells the pack
+   which builds it put back), and becomes a finding on the member that put it back.
+
+Never without the owner's own word at that moment: anything paid, anything
+published outside the repository (a release, a tag, a package, a post), deleting
+anything, creating repositories, answering the owner's cards, or changing who may
+approve. A builder does not merge its own pull request unless rule 3 was met by
+someone else.

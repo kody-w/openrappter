@@ -1,3 +1,4 @@
+import { findings } from '../findings/index.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -131,6 +132,7 @@ describe('self-update', () => {
     const next = commit(origin, 'typescript/src.txt', 'three');
     asked = 0;
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: next });
+    expect(findings(home)).toEqual([]);
     expect(live()).toBe('three');
   });
 
@@ -266,6 +268,8 @@ describe('self-update', () => {
     expect(await update(home, d, { root: install })).toMatchObject({ status: 'build-failed' });
     expect(updateState(home).bad[to]).toBeDefined();
     expect(existsSync(join(install, '.update-stage'))).toBe(false);
+    // The failed build is on the work list, and the next build that is taken and checked closes it.
+    expect(findings(home)).toMatchObject([{ kind: 'update', subject: `build ${short(to)}`, count: 1 }]);
     expect(sh(install, 'worktree', 'list').split('\n')).toHaveLength(1);
     expect(existsSync(join(home, 'leases/install.json'))).toBe(false);
     const next = commit(origin, 'typescript/src.txt', 'three');

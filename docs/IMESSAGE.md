@@ -32,8 +32,12 @@ conversation-specific projection:
   language;
 - consent is one-shot, fact-specific, audience-specific, and revocable;
 - the words that name the fact must be in that fact, together and in the same
-  order, and fit no other fact of the same speaker; short names and numbers count,
-  and when in doubt the consent is refused;
+  order, and fit no other fact of the same speaker; when in doubt the consent is
+  refused;
+- to share or forget, name all that the fact is about: "my password" fits "the
+  password is 42", not "the password Ann uses is 42". Names with no word longer than
+  three letters ("my pin") count only when the whole fact is said;
+- a fact is shared whole: "the address" also shares what else was remembered with it;
 - permission that may name another audience ("you may share dinner with family") is
   refused even when a fact has those words; name this group as well ("you may share
   dinner with family with this group");

@@ -58,12 +58,16 @@ _NEGATIONS = frozenset(
     "no not never none nobody nothing neither nor without cannot false untrue".split()
 )
 _OTHER_OWNERS = frozenset("your yours his her hers their theirs".split())
-# "The pin for Ann", "a photo of Bob": whose it is can stand after the thing as well.
+# All that may stand before the thing a fact is about: "the user's pin", "I have a pin".
+# Not "the owner's": in what a friend had remembered, that is somebody else.
+_SPEAKER_FIRST = frozenset("user user's i have has".split())
+# After the thing a fact is about comes what is said of it.
+_STATES = frozenset("is are was were : =".split())
+# What is said of it may be whose it is: "the laptop is owned by Ann", "the password is for Ann".
 _OWNER_LEADS = frozenset("for of from belong belongs belonged belonging owned".split())
-_OWN = frozenset("my mine our ours".split())
 # These end like a possessive and are none.
 _NOT_OWNERS = frozenset(
-    "user's owner's it's that's there's here's what's who's he's she's let's".split()
+    "user's it's that's there's here's what's who's he's she's let's".split()
 )
 # Said around a withdrawal, never part of what is named: "the code, please do not share it".
 _ASIDES = frozenset("please actually sorry ok okay well hey oh so and but".split())
@@ -90,8 +94,32 @@ def _telling_words(text: object) -> list[str]:
     return [word for word in _words(text) if word not in _IGNORED_WORDS]
 
 
-def _names_fact(name: list[str], fact: list[str], action: str, own: bool = False) -> bool:
-    """Whether the words said are in the fact, side by side and in the same order. `own`: "my" was said."""
+def _whole_subject(message: object, start: int, end: int) -> bool:
+    """Whether the words from start to end are all that a fact is about, or the whole fact.
+
+    Whose a thing is can be put in any words ("the pin Ann uses", "Bob told me salary cuts
+    are coming"), so none are looked for: whatever stands around the name was not said.
+    """
+    if not set(_telling_words(message)[:start]) <= _SPEAKER_FIRST:
+        return False
+    told = 0
+    raw = str(message or "").split()
+    for place, said in enumerate(raw):
+        told += len(_telling_words(said))
+        if told == end:
+            if said.endswith((":", "=")) or place + 1 == len(raw):
+                return True
+            following = raw[place + 1]
+            return (_words(following) or [following])[0] in _STATES
+    return False
+
+
+def _names_fact(name: list[str], message: object, action: str) -> bool:
+    """Whether the words said are in the fact, side by side and in the same order."""
+    fact = _telling_words(message)
+    if action != "revoke" and name != fact and not any(len(word) > 3 for word in name):
+        # Short names fit too much. They name a fact only when all of it is said.
+        return False
     for start in range(len(fact) - len(name) + 1):
         end = start + len(name)
         if fact[start:end] != name:
@@ -99,19 +127,15 @@ def _names_fact(name: list[str], fact: list[str], action: str, own: bool = False
         # A refused withdrawal leaves the fact shared, so it needs no more than this.
         if action == "revoke":
             return True
-        before = fact[:start]
-        negated = any(
-            word in _NEGATIONS or word.endswith("n't") for word in before + fact[end:]
-        )
+        around = fact[:start] + fact[end:]
+        negated = any(word in _NEGATIONS or word.endswith("n't") for word in around)
         of_another = any(
             word in _OTHER_OWNERS
+            or word in _OWNER_LEADS
             or (word.endswith(("'s", "s'")) and word not in _NOT_OWNERS)
-            for word in before + fact[end:]
+            for word in around
         )
-        if own and not of_another:
-            # Whose it then is may be put in any words ("for me, Ann and Bob"), so none is trusted.
-            of_another = any(word in _OWNER_LEADS for word in before + fact[end:])
-        if not negated and not of_another:
+        if not negated and not of_another and _whole_subject(message, start, end):
             return True
     return False
 
@@ -595,8 +619,8 @@ class ManageMemoryAgent(BasicAgent):
         action: str,
         utterance: object,
         audience_id: str,
-    ) -> tuple[list[str], bool]:
-        """The words of a consent that name a memory, empty when none do, and whether they say "my"."""
+    ) -> list[str]:
+        """The words of a consent that name a memory; empty when none do."""
         # A withdrawal may stand among other remarks; permission is read as a whole.
         clauses = [str(utterance or "")]
         if action == "revoke":
@@ -607,7 +631,7 @@ class ManageMemoryAgent(BasicAgent):
             if opening is not None:
                 break
         else:
-            return [], False
+            return []
         candidates = [clause[opening.end():]]
         if action == "revoke":
             # "The launch code, do not share it": the name came first.
@@ -620,10 +644,21 @@ class ManageMemoryAgent(BasicAgent):
             for alias, target in context.get("known_group_audiences", {}).items()
             if target == audience_id and _words(alias)
         ]
-        ending = re.compile(
-            rf"(?:^| )(?:(?P<here>with (?:{'|'.join(here)})|in this (?:group|chat))|"
-            r"here|now|please|again|anymore|any more|any longer)$"
+        # "Do not share it with this group or family" is a withdrawal here, whoever else is meant.
+        others = [
+            re.escape(" ".join(_words(alias)))
+            for alias in context.get("known_group_audiences", {}) if _words(alias)
+        ]
+        first = rf"(?:(?:{'|'.join(others)}) (?:and|or) (?:with )?)*" if others else ""
+        more = "(?: (?:and|or|nor) .+)?"
+        if action != "revoke":
+            first = more = ""
+        plain = "here|now|please|again|anymore|any more|any longer"
+        # Forgetting has no audience: there "with friends" says which fact is meant.
+        told = "(?P<here>(?!))" if action == "forget" else (
+            rf"(?P<here>with {first}(?:{'|'.join(here)}){more}|in this (?:group|chat){more})"
         )
+        ending = re.compile(rf"(?:^| )(?:{told}|{plain})$")
         how = opening.groupdict()
         here_after_opening = False
         for place, said in enumerate(candidates):
@@ -649,7 +684,7 @@ class ManageMemoryAgent(BasicAgent):
             if action == "share" and not here_said and (
                 _AUDIENCE_LEADS & set(name) or (how["tell"] and not how["about"])
             ):
-                return [], False
+                return []
             # "Do not share dinner with family" said here may mean the family. Taking it for
             # this audience would report a withdrawal and leave the one that was meant.
             if action == "revoke" and not here_said and any(
@@ -658,10 +693,10 @@ class ManageMemoryAgent(BasicAgent):
                 for alias, target in context.get("known_group_audiences", {}).items()
                 if _words(alias)
             ):
-                return [], False
+                return []
             if set(name) - _NOT_A_NAME:
-                return name, bool(_OWN & set(_words(said)))
-        return [], False
+                return name
+        return []
 
     def _consume_consent(
         self,
@@ -686,11 +721,11 @@ class ManageMemoryAgent(BasicAgent):
         # The words the speaker used to name the memory must be in it as they were said,
         # and fit no other memory of theirs, even when they are the whole of this one.
         # A wrong yes discloses; a wrong no asks again.
-        name, own = self._consented_name(
+        name = self._consented_name(
             context, action, capability.get("utterance"), audience_id
         )
         fact = _telling_words(memory.get("message"))
-        if not name or not _names_fact(name, fact, action, own):
+        if not name or not _names_fact(name, memory.get("message"), action):
             return False
         for other in memories.values():
             if (
@@ -701,7 +736,7 @@ class ManageMemoryAgent(BasicAgent):
             other_fact = _telling_words(other.get("message"))
             # In order here too: "ann owes bob" does not fit "bob owes ann". Matched as for
             # a withdrawal, so that a negated or another's fact still makes it unclear.
-            if other_fact != fact and _names_fact(name, other_fact, "revoke"):
+            if other_fact != fact and _names_fact(name, other.get("message"), "revoke"):
                 return False
         try:
             capability["consumed"] = True

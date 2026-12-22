@@ -8,9 +8,10 @@ on:
     # A draft that is marked ready is checked again, then on a Mac too.
     types: [opened, synchronize, reopened, ready_for_review]
 
-# A newer push to a pull request replaces its older run. Every commit on main keeps its own.
+# A newer push to a pull request replaces its older run. Every commit on main keeps its own. Marking a draft ready leaves
+# the draft's run alone: cancelled checks would stay on that commit and read as failed.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: true
 
 jobs:

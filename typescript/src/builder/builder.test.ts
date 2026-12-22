@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { addMiss, misses } from './misses.js';
@@ -907,7 +907,7 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
       console.log(JSON.stringify(task.includes('+fixed for two')?{ok:true,tried:['two at once: both done'],problems:[]}:{ok:false,problems:['two at once loses data']}))`);
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
     expect(git(bare, 'show', `${git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build')}:src.js`)).toBe('fixed for two');
-    expect(existsSync(`${home}-trials`)).toBe(false);
+    expect(readdirSync(root).filter(name => name.includes('trials'))).toEqual([]);
   });
 
   it('keeps an address it names out of the pull request', async () => {
@@ -918,6 +918,21 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(words).not.toMatch(/jane|somecorp/);
   });
 
+  it('removes no folder it did not make, and does without a place beside the home', async () => {
+    const theirs = [`${home}-trials`, join(root, 'openrappter-trials-theirs'), join(root, 'openrappter-trials-abcdef')];
+    for (const at of theirs) { mkdirSync(at); writeFileSync(join(at, 'mine.txt'), 'x'); }
+    breaker(trial + `fs.writeFileSync('${join(home, 'where')}',process.cwd());console.log(JSON.stringify({ok:true,tried:['a: b'],problems:[]}))`);
+    chmodSync(root, 0o500);
+    try {
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    } finally { chmodSync(root, 0o700); }
+    const where = readFileSync(join(home, 'where'), 'utf8');
+    expect(where).toMatch(/openrappter-trials-\w{6}/);
+    expect(where.startsWith(realpathSync(root))).toBe(false);
+    expect(existsSync(where)).toBe(false);
+    for (const at of theirs) expect(existsSync(join(at, 'mine.txt'))).toBe(true);
+  });
+
   it('is not believed for a file that holds no test', async () => {
     breaker(`fs.writeFileSync('trial.test.ts','// nothing');console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
     expect(await build(home, { ...deps(), trials: async () => false }, { asked: true })).toMatchObject({ status: 'draft' });
@@ -925,6 +940,8 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(testsRun(' Test Files  1 failed (1)\n      Tests  no tests\n')).toBe(0);
     expect(testsRun('..F\n=== short test summary info ===\n1 failed, 2 passed in 0.03s\n')).toBe(3);
     expect(testsRun('command not found')).toBe(0);
+    expect(testsRun('Tests  5 passed\n Test Files  1 passed (1)\n      Tests  no tests\n')).toBe(0); // Printed by a test.
+    expect(testsRun('Tests are fun\n      Tests  2 passed (2)\n')).toBe(2);
   });
 
   it('cannot point to a trial that was there before it', async () => {
@@ -949,7 +966,7 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
     const branch = git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build');
     expect(git(bare, 'ls-tree', '-r', '--name-only', branch).split('\n').sort()).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
-    expect(existsSync(`${home}-trials`)).toBe(false);
+    expect(readdirSync(root).filter(name => name.includes('trials'))).toEqual([]);
   });
 
   it('is claude where there is one, and none beside assistants somebody chose', () => {
@@ -976,7 +993,7 @@ describe.skipIf(process.platform === 'win32')('proving the builder on what it on
 
   it('gives it the change as it was, with no word of the answer or of what came later', async () => {
     known(); compares(2);
-    breaker(`fs.writeFileSync('${join(root, 'near')}',JSON.stringify([...fs.readdirSync('.'),...fs.readdirSync('..'),...fs.readdirSync('${join(home, 'build')}').filter(n=>n.startsWith('clean-'))]));fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('${join(root, 'saw')}',JSON.stringify([fs.readFileSync('src.js','utf8'),task,x('git',['log','--all','--format=%s'],{encoding:'utf8'}),x('git',['diff','HEAD'],{encoding:'utf8'})]));
+    breaker(`fs.writeFileSync('${join(root, 'near')}',JSON.stringify([...fs.readdirSync('.'),...fs.readdirSync('..'),...fs.readdirSync('${join(home, 'build')}').filter(n=>n.startsWith('clean-')).flatMap(n=>fs.readdirSync('${join(home, 'build')}/'+n).map(()=>'clean-'))]));fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('${join(root, 'saw')}',JSON.stringify([fs.readFileSync('src.js','utf8'),task,x('git',['log','--all','--format=%s'],{encoding:'utf8'}),x('git',['diff','HEAD'],{encoding:'utf8'})]));
       console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['something else','two at once']}))`);
     expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ pr: 7, found: true, ran: true }]);
     const near = JSON.parse(readFileSync(join(root, 'near'), 'utf8')) as string[];

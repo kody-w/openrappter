@@ -6,9 +6,9 @@
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
-import { homedir, hostname, networkInterfaces, userInfo } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { appendFileSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
+import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from 'node:os';
+import { delimiter, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
@@ -162,12 +162,14 @@ export function signedIn(): Promise<NodeJS.ProcessEnv> {
 /** How many tests a run of vitest or pytest says it ran. */
 export const testsRun = (out: string) => {
   const text = out.replace(/\x1b\[[0-9;]*m/g, '');
-  const summary = /^\s*Tests\s+(.+)$/m.exec(text)?.[1] ?? /^=* ?((?:\d+ (?:passed|failed)[, ]*)+)/m.exec(text)?.[1] ?? '';
+  // The last such line: a test can print one that looks like it.
+  const last = (line: RegExp) => [...text.matchAll(line)].at(-1)?.[1];
+  const summary = last(/^\s*Tests\s+(.+)$/gm) ?? last(/^=* ?((?:\d+ (?:passed|failed)[, ]*)+)/gm) ?? '';
   return [...summary.matchAll(/(\d+) (?:passed|failed)/g)].reduce((sum, [, n]) => sum + Number(n), 0);
 };
 async function trials(copy: string, files: string[], ms: number) {
   for (const [part, argv, mine] of [['typescript', ['npx', 'vitest', 'run'], /\.tsx?$/], ['python', ['python3', '-m', 'pytest', '-q'], /\.py$/]] as const) {
-    const some = files.filter(file => mine.test(file) && file.startsWith(join(copy, part))).map(file => file.slice(join(copy, part).length + 1));
+    const some = files.filter(file => mine.test(file) && file.startsWith(join(copy, part) + sep)).map(file => file.slice(join(copy, part).length + 1));
     if (some.length && testsRun((await run([...argv, ...some.slice(0, 20)], join(copy, part), ms)).out) > 0) return true;
   }
   return false;
@@ -731,13 +733,32 @@ interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void;
   mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[]; read?: boolean } }
 
-/** The breaker's copies lie outside the home folder: what the builder knows and has written down is not next to them. */
-const trialsRoot = (home: string) => `${home.replace(/[\\/]+$/, '')}-trials`;
+/**
+ * The breaker's copies lie outside the home folder: what the builder knows and has written down is not next to them. Each is in
+ * a folder made for it alone, noted before it is used. Only what is noted is ever removed: a folder beside the home that has
+ * a likely name can be somebody's.
+ */
+const trialsNote = (home: string) => join(folder(home), 'trials.json');
+const madeByUs = /[\\/]openrappter-trials-[A-Za-z0-9]{6}$/;
+const notedTrials = (home: string): string[] => {
+  try { return z.array(z.string()).parse(JSON.parse(readFileSync(trialsNote(home), 'utf8'))).filter(at => madeByUs.test(at)); } catch { return []; }
+};
+function newTrials(home: string) {
+  let at: string;
+  // Beside the home it is on the same disk, where a copy costs nothing. That place can be closed to us, as in a container.
+  try { at = mkdtempSync(join(dirname(home), 'openrappter-trials-')); } catch { at = mkdtempSync(join(tmpdir(), 'openrappter-trials-')); }
+  writeFileSync(trialsNote(home), JSON.stringify([...notedTrials(home), at]), { mode: 0o600 });
+  return at;
+}
 /** It may have taken away its own right to read or write in one. */
 const clearTrials = (home: string) => {
-  const at = trialsRoot(home);
-  const gone = () => { try { rmSync(at, { recursive: true, force: true, maxRetries: 3 }); } catch { /* below */ } return !existsSync(at); };
-  if (!gone()) { try { execFileSync('chmod', ['-R', 'u+rwX', at], { stdio: 'ignore' }); } catch { /* What it could, it did. */ } gone(); }
+  const left = notedTrials(home).filter(at => {
+    const gone = () => { try { rmSync(at, { recursive: true, force: true, maxRetries: 3 }); } catch { /* below */ } return !existsSync(at); };
+    if (gone()) return false;
+    try { execFileSync('chmod', ['-R', 'u+rwX', at], { stdio: 'ignore' }); } catch { /* What it could, it did. */ }
+    return !gone();
+  });
+  if (left.length) writeFileSync(trialsNote(home), JSON.stringify(left), { mode: 0o600 }); else rmSync(trialsNote(home), { force: true });
 };
 /** The tests of its own that lie in its copy, each with when it was written. A folder that cannot be read holds none that count. */
 function trialsIn(copy: string): string[] {
@@ -761,9 +782,8 @@ function trialsIn(copy: string): string[] {
  * answered that all was well.
  */
 async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: string, text: string, until: number) {
-  const copy = join(trialsRoot(home), randomUUID().slice(0, 8));
   try {
-    mkdirSync(trialsRoot(home), { recursive: true, mode: 0o700 });
+    const copy = join(newTrials(home), 'copy');
     cpSync(dir, copy, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
     mkdirSync(join(copy, scratch, 'home'), { recursive: true });
     writeFileSync(join(copy, scratch, 'break.md'), text);
@@ -775,7 +795,7 @@ async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: stri
       if (answer?.problems.length) return answer; // A fault it names counts as it stands.
       // That all is well counts only from one that tried: the tests it left are run once more, and must be tests.
       const left = trialsIn(copy).filter(file => !before.includes(file)).map(file => file.split('\0')[0]);
-      if (answer?.tried.length && left.length && await deps.trials(copy, left, 10 * minute)) return answer;
+      if (answer?.tried.length && left.length && await deps.trials(copy, left, Math.min(10 * minute, Math.max(minute, until - Date.now())))) return answer;
     }
   } finally { clearTrials(home); }
 }
@@ -834,6 +854,7 @@ export async function prove(home: string, deps: Deps, opts: { pr?: number } = {}
       const diff = await git('diff', m.base, m.head);
       // Today's main knows how it went on, and this list what was found. The clone goes before the breaker starts.
       rmSync(clean, { recursive: true, force: true });
+      mkdirSync(clean, { mode: 0o700 }); // Its name says that this run is alive (atWork), also when its lease has run out.
       if (existsSync(join(dir, 'typescript', 'package-lock.json'))) {
         const { code, out } = await deps.run(['npm', 'ci', '--no-audit', '--no-fund'], join(dir, 'typescript'), 10 * minute);
         if (code !== 0) throw new Error(`npm ci failed: ${tail(out, 300)}`);

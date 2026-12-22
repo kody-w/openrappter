@@ -37,10 +37,17 @@ jobs:
 
   typescript:
     needs: boundary
-    name: TypeScript (Node ${{ matrix.node-version }})
-    runs-on: ubuntu-latest
+    # The Linux job keeps its old name: branch protection may require it by name.
+    name: ${{ matrix.os == 'ubuntu-latest' && format('TypeScript (Node {0})', matrix.node-version) || format('TypeScript (Node {0}, {1})', matrix.node-version, matrix.os) }}
+    runs-on: ${{ matrix.os }}
+    # Takes three to five minutes. A stuck run must not hold one of the few macOS runners.
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
+        # A pack has macOS, Windows and Linux members; a change is checked on all three.
+        # On Windows the files in typescript/windows-pending.txt are left out until they are fixed.
+        os: [ubuntu-latest, macos-latest, windows-latest]
         node-version: [22]
     defaults:
       run:
@@ -53,6 +60,13 @@ jobs:
           cache: npm
           cache-dependency-path: typescript/package-lock.json
       - run: npm ci
+      # The runner's own temp folder is a short 8.3 path with "~" in it. Modules the tests load from such a path
+      # fail to load in vitest, and the tests build their homes under the temp folder.
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: npm run lint
       # vitest (esbuild) does not type-check — tsc is the only gate for type errors
       - run: npm run build

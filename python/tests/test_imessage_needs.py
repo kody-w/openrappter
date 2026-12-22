@@ -40,6 +40,21 @@ def test_owner_answers_last_open_announcement_once(service, monkeypatch):
     service.chat_runner.assert_not_called()
 
 
+def test_a_number_answers_the_later_of_two_announced_in_the_same_moment(service, monkeypatch):
+    # list_open sorts by age; try both orders, or the first card of a tie would win by luck.
+    first = needs.create("First", ["Yes", "No"])
+    second = needs.create("Second", ["Yes", "No"])
+    service._announce_needs()
+    service._announced = {first["id"]: 1_000, second["id"]: 1_000}
+    in_order = needs.list_open
+    monkeypatch.setattr(needs, "list_open", lambda: in_order()[::-1])
+    assert max(needs.list_open(), key=service._announcement_order)["id"] == second["id"]
+    monkeypatch.setattr(needs, "list_open", in_order)
+    assert service.process_message(owner_message(text="1")) == "replied"
+    assert needs.read_answer(second["id"])["choice"] == 1
+    assert needs.read_answer(first["id"]) is None
+
+
 def test_group_number_does_not_answer(service):
     card = needs.create("Question", ["Yes", "No"])
     assert service.process_message(group_message(text="@rappter 2")) == "replied"

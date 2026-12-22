@@ -19,9 +19,14 @@ It does what a careful person does by hand, in this order, and stops at the firs
 3. Checks that no worker holds the gateway or the install ([leases](side-by-side.md)) and that no open card needs the
    gateway alive.
 4. Builds the new commit **beside** the running copy (a staging checkout under `update/stage` in the home folder).
-   The new build must also open an in-memory database: `better-sqlite3` has a built part that can be missing while
-   everything else runs. If the running copy's own module is broken, the new build gets a fresh install of its
-   dependencies instead of sharing them. A build that fails changes nothing.
+   A build that fails changes nothing. `better-sqlite3` has a built part that can be missing while everything else
+   runs, so the updater also opens an in-memory database. If the running copy cannot, the new build gets a fresh
+   install of its dependencies; if that does not help, the update says so, builds again with the ones it had and
+   goes on. A build is refused when the running copy opens a database and the new build's own install does not. A
+   module that is there but does not load in the Node running the command, or is kept in a folder for another Node
+   version, causes no reinstall: the gateway may run on that other Node.
+   When the gateway is known to run with another version of Node than the command, the whole update is done with the
+   gateway's: what it installs and starts has to fit that one.
 5. Asks every paired machine two things and remembers the answers: does it answer us, and can it reach us
    (it calls back and says).
 6. Takes the gateway lease, fast-forwards the checkout to the commit it built, and swaps the built files in. The
@@ -76,7 +81,8 @@ So a bad build stops at the first machine, which undoes it by itself, and the re
 
 "Not now" is remembered for that build; the next build asks again. `openrappter doctor` shows where the machine
 stands: the build it runs, whether a newer one is out, and any build it put back. It also fails when `better-sqlite3`
-cannot open a database, and names the repair (`npm rebuild better-sqlite3`).
+cannot open a database, and names the repair (`npm rebuild better-sqlite3 --ignore-scripts=false`: without
+the flag, npm's `ignore-scripts` setting makes a rebuild print success and build nothing).
 
 ## What it needs
 

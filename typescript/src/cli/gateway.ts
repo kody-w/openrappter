@@ -3,13 +3,14 @@ import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, readdirSync, mkdirSync, readFileSync, rmSync, statSync, watchFile, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, watchFile, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
+import { z } from 'zod';
 import { note } from '../findings/index.js';
 import { addVisit } from '../visits/index.js';
 import { serviceFile } from '../infra/hatch-service.js';
@@ -70,6 +71,24 @@ function serviceEnv(platform: NodeJS.Platform) {
 function unitContents(platform: NodeJS.Platform) {
   return serviceFile(platform, [process.execPath, entry, '--daemon'], '', label(), 'OpenRappter Gateway',
     serviceEnv(platform), join(homeDir(), 'gateway.log'));
+}
+
+/**
+ * The Node the gateway runs with, when that is known and not this one's kind. The service file names one, and that is what a
+ * restart uses; without a service it is the one the running gateway noted. Native modules fit one kind only.
+ */
+export function gatewaysOtherNode(home = homeDir()): string | undefined {
+  try {
+    const noted = () => z.object({ node: z.string() }).safeParse(JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8'))).data?.node;
+    const file = process.platform === 'win32' ? undefined : unixFile(process.platform);
+    const service = file && existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const named = service.includes(home) ? /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]+)<\/string>/.exec(service)?.[1].replaceAll('&amp;', '&') ??
+      /^ExecStart=[:@+!-]*(?:"([^"]+)"|(\S+))/m.exec(service)?.slice(1).find(Boolean) : undefined;
+    const node = named ?? noted();
+    if (!node || !existsSync(node) || realpathSync(node) === realpathSync(process.execPath)) return undefined;
+    const kind = execFileSync(node, ['-p', 'process.versions.modules'], { encoding: 'utf8', timeout: 15_000, windowsHide: true }).trim();
+    return /^\d+$/.test(kind) && kind !== process.versions.modules ? node : undefined;
+  } catch { return undefined; }
 }
 
 export function ownsGatewayService(home: string) {
@@ -192,7 +211,7 @@ export function watchGatewayStop(port: number) {
   const file = join(home, 'gateway-run.json');
   const id = randomUUID();
   const request = join(home, `stop-${id}.json`);
-  const run = JSON.stringify({ id, port, ...(BUILD ? { build: BUILD } : {}) });
+  const run = JSON.stringify({ id, port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
   save(file, run);
   watchFile(request, { interval: 200, persistent: false }, current => {
     if (current.isFile()) process.emit('SIGINT');

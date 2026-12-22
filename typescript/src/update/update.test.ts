@@ -72,7 +72,7 @@ describe('self-update', () => {
   });
   afterEach(() => {
     vi.unstubAllEnvs();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('reports where the copy stands without touching it', async () => {

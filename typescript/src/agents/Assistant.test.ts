@@ -424,6 +424,16 @@ describe('Assistant (direct Copilot API)', () => {
           expect(readFileSync(list(), 'utf8')).toBe('{}');
         });
 
+        it('leaves no past calls behind when it is deleted while it is looked at', async () => {
+          const { shared, use } = await learnt();
+          later(4);
+          const look = shared.noLongerRight.bind(shared);
+          vi.spyOn(shared, 'noLongerRight').mockImplementationOnce(async agent => { await shared.execute({ action: 'delete', name: 'Sum' }); return look(agent); });
+          await use();
+          expect(existsSync(file())).toBe(false);
+          expect(existsSync(join(home, 'life', 'sum_agent.js.jsonl'))).toBe(false);
+        });
+
         it('sets a list that is damaged aside', async () => {
           const { shared } = await learnt();
           writeFileSync(list(), '{"sum_agent.js": {"na');

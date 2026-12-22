@@ -28,6 +28,8 @@ import type {
 } from './types.js';
 import { InvalidParams, RPC_ERROR, GatewayEvents } from './types.js';
 import type { CronJobs } from './cron-jobs.js';
+import { settingsStay, settingsView } from './settings-view.js';
+import { registerZenMethods } from './methods/zen-methods.js';
 import { registerShowcaseMethods } from './methods/showcase-methods.js';
 import { packStatus } from '../lan/pack.js';
 import { packFind } from '../lan/find.js';
@@ -168,10 +170,6 @@ export class GatewayServer {
     return path.join(this.dataDir, 'sessions.json');
   }
 
-  private get configPath(): string {
-    return path.join(this.dataDir, 'config.yaml');
-  }
-
   private loadSessions() {
     try {
       if (fs.existsSync(this.sessionsPath)) {
@@ -197,19 +195,6 @@ export class GatewayServer {
       fs.rmSync(tmp, { force: true });
       throw error;
     }
-  }
-
-  private loadConfig(): string {
-    try {
-      if (fs.existsSync(this.configPath)) {
-        return fs.readFileSync(this.configPath, 'utf-8');
-      }
-    } catch { /* ignore */ }
-    return '';
-  }
-
-  private saveConfig(content: string) {
-    fs.writeFileSync(this.configPath, content, 'utf-8');
   }
 
   private get cronStorePath(): string {
@@ -1140,13 +1125,9 @@ export class GatewayServer {
     });
 
     // Config methods
-    this.registerMethod('config.get', async () => {
-      return { content: this.loadConfig() };
-    });
-    this.registerMethod('config.set', async (params: { content: string }) => {
-      this.saveConfig(params.content);
-      return { saved: true };
-    }, { requiresAuth: true });
+    this.registerMethod('config.get', async () => settingsView(this.dataDir), { requiresAuth: true });
+    this.registerMethod('config.set', async () => settingsStay(), { requiresAuth: true });
+    registerZenMethods(this);
 
     // Showcase methods
     registerShowcaseMethods(this);

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The control panel's settings page shows your settings.** It was always empty, and saving wrote a file nothing reads, or failed. It now shows what this copy runs with, secrets hidden. It does not change them: they say who may approve. Buttons that called functions the gateway never had are gone (the file editor and skill switches), and the live stream page is answered. A test asks for everything the page calls, and the page's own 27 broken tests run in CI.
 - **The control panel is there after an install or update.** Nothing built the web page, so its address answered "Not found". It is part of the normal build now and is swapped and put back together with the gateway. A machine that cannot build it still gets its gateway.
 - **Scheduled jobs from the web page and the menu bar app run.** Creating or removing one answered with success and changed a list nothing ran from. They go to the scheduler now, are saved, and show how each run went. A schedule it cannot keep is refused in words.
 - **Stop stops an answer.** The button called a function the gateway did not have. No more words arrive, no further tool is called, and the answer is remembered nowhere, also not for later. What a tool had begun runs to its end.

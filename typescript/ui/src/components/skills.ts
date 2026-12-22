@@ -147,37 +147,6 @@ export class OpenRappterSkills extends LitElement {
       color: var(--text-secondary);
     }
 
-    .toggle-switch {
-      width: 44px;
-      height: 24px;
-      background: var(--bg-tertiary);
-      border-radius: 12px;
-      position: relative;
-      cursor: pointer;
-      transition: background 0.2s ease;
-      flex-shrink: 0;
-    }
-
-    .toggle-switch.enabled {
-      background: var(--accent);
-    }
-
-    .toggle-switch::after {
-      content: '';
-      position: absolute;
-      width: 20px;
-      height: 20px;
-      background: white;
-      border-radius: 50%;
-      top: 2px;
-      left: 2px;
-      transition: transform 0.2s ease;
-    }
-
-    .toggle-switch.enabled::after {
-      transform: translateX(20px);
-    }
-
     .empty-state {
       text-align: center;
       padding: 3rem;
@@ -221,17 +190,6 @@ export class OpenRappterSkills extends LitElement {
     );
   }
 
-  private async toggleSkill(skill: SkillInfo) {
-    try {
-      await gateway.call('skills.toggle', { id: skill.id, enabled: !skill.enabled });
-      this.skills = this.skills.map((s) =>
-        s.id === skill.id ? { ...s, enabled: !s.enabled } : s,
-      );
-    } catch (e) {
-      console.error('Failed to toggle skill:', e);
-    }
-  }
-
   render() {
     if (this.loading) return html`<div class="empty-state">Loading skills…</div>`;
 
@@ -269,11 +227,7 @@ export class OpenRappterSkills extends LitElement {
                         <div class="skill-name">${s.name}</div>
                         ${s.version ? html`<span class="skill-version">v${s.version}</span>` : nothing}
                       </div>
-                      <div
-                        class="toggle-switch ${s.enabled ? 'enabled' : ''}"
-                        @click=${() => this.toggleSkill(s)}
-                        title=${s.enabled ? 'Disable' : 'Enable'}
-                      ></div>
+                      <span class="skill-source">${s.enabled ? 'Ready' : 'Needs setup'}</span>
                     </div>
                     ${s.description ? html`<div class="skill-desc">${s.description}</div>` : nothing}
                     <div class="skill-footer">

@@ -109,6 +109,10 @@ export interface AgentRequest {
   userId?: string;
   attachments?: Attachment[];
   options?: AgentOptions;
+  /** What was said before, for a conversation the assistant does not have in mind (any more). */
+  history?: { role: 'system' | 'user' | 'assistant'; content: string }[];
+  /** One question on its own: forget it once it is answered. */
+  once?: boolean;
 }
 
 export interface Attachment {

@@ -1,8 +1,20 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { delimiter, dirname } from 'node:path';
 import type { Command } from 'commander';
 import { check, realDeps, rollbackNow, short, tried as triedHere, update, updateSettings, updateState } from '../update/index.js';
 import { homeDir } from '../lan/peers.js';
+import { gatewaysOtherNode } from './gateway.js';
 
 const outcomes = { updated: 0, current: 0, 'kept-local': 0, refused: 75, bad: 1, 'build-failed': 1, 'rolled-back': 1, 'no-checkout': 1 };
+
+/** The same command under the Node the gateway runs with: what it installs and starts must fit that one. */
+async function underTheGatewaysNode(node: string) {
+  const child = spawn(node, process.argv.slice(1), { stdio: 'inherit', windowsHide: true,
+    env: { ...process.env, OPENRAPPTER_UPDATE_NODE: node, PATH: `${dirname(node)}${delimiter}${process.env.PATH ?? ''}` } });
+  const [code] = await once(child, 'exit') as [number | null];
+  process.exitCode = code ?? 1;
+}
 
 export function registerUpdateCommand(program: Command): void {
   program
@@ -15,6 +27,11 @@ export function registerUpdateCommand(program: Command): void {
     .option('--soak <seconds>', 'How long to watch the restarted gateway before asking the pack', '90')
     .action(async (opts: { to?: string; check?: boolean; rollback?: boolean; force?: boolean; soak: string }) => {
       const home = homeDir();
+      const node = opts.check || process.env.OPENRAPPTER_UPDATE_NODE ? undefined : gatewaysOtherNode(home);
+      if (node) {
+        console.log(`The gateway runs with another Node (${node}). Updating with that one.`);
+        return underTheGatewaysNode(node);
+      }
       const deps = realDeps(home);
       if (opts.rollback) {
         const done = await rollbackNow(home, deps, { force: opts.force });

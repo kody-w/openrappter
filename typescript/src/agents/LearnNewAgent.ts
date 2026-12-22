@@ -17,7 +17,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { isBuiltin } from 'node:module';
 import fs from 'fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'path';
 import { tmpdir } from 'node:os';
@@ -200,11 +200,16 @@ export class LearnNewAgent extends BasicAgent {
   private list(): Record<string, Learned> {
     try { const list: unknown = JSON.parse(readFileSync(this.listFile, 'utf8')); return list && typeof list === 'object' && !Array.isArray(list) ? list as Record<string, Learned> : {}; } catch { return {}; }
   }
-  /** In one go, so that two at once cannot lose each other's. */
+  /** In one go, so that two at once in this process cannot lose each other's. */
   private put(file: string, learned?: Learned) {
     const { [file]: _, ...list } = this.list();
-    writeFileSync(`${this.listFile}.tmp`, JSON.stringify(learned ? { ...list, [file]: learned } : list, null, 1), { mode: 0o600 });
-    renameSync(`${this.listFile}.tmp`, this.listFile);
+    // One that cannot be read is set aside, not written over: what it knew can still be looked up.
+    try { JSON.parse(readFileSync(this.listFile, 'utf8')); } catch (e) { if (e instanceof SyntaxError) renameSync(this.listFile, `${this.listFile}.broken`); }
+    const next = `${this.listFile}.${randomUUID()}`;
+    try {
+      writeFileSync(next, JSON.stringify(learned ? { ...list, [file]: learned } : list, null, 1), { mode: 0o600, flag: 'wx' });
+      renameSync(next, this.listFile);
+    } finally { rmSync(next, { force: true }); }
   }
   /** What is known of one, when it was learned here and is still that very code. */
   private known(file: string): Learned | undefined {
@@ -230,7 +235,8 @@ export class LearnNewAgent extends BasicAgent {
     if (!file || !learned?.trial || Date.now() - learned.right < lookAfter) return undefined;
     const wrong = await this.tryOut(file, learned.trial, 5_000);
     if (wrong && wrong !== 'untried' && !wrong.late) return wrong.writer; // Said each time, until it is right again. Not what was expected: whoever mends it could write that down.
-    try { this.put(path.basename(file), { ...learned, right: Date.now() }); } catch { /* Looked at again next time. */ }
+    // Meanwhile it can have been written anew or deleted.
+    try { if (this.known(file)?.code === learned.code) this.put(path.basename(file), { ...learned, right: Date.now() }); } catch { /* Looked at again next time. */ }
     return undefined;
   }
 

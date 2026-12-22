@@ -410,6 +410,24 @@ describe('Assistant (direct Copilot API)', () => {
           expect(Date.now() - known().right).toBeLessThan(60_000);
         });
 
+        it('that is deleted while it is looked at stays out of the list', async () => {
+          const { shared } = await learnt();
+          later(4);
+          const looking = shared.noLongerRight(shared.getLoadedAgents().get('Sum')!);
+          await shared.execute({ action: 'delete', name: 'Sum' });
+          await looking;
+          expect(readFileSync(list(), 'utf8')).toBe('{}');
+        });
+
+        it('sets a list that is damaged aside', async () => {
+          const { shared } = await learnt();
+          writeFileSync(list(), '{"sum_agent.js": {"na');
+          await shared.execute({ action: 'delete', name: 'Sum' });
+          await learn(shared);
+          expect(readFileSync(`${list()}.broken`, 'utf8')).toBe('{"sum_agent.js": {"na');
+          expect(known()).toMatchObject({ name: 'Sum' });
+        });
+
         it('looks after nothing that was changed since, or came from elsewhere with a trial of its own', async () => {
           const { use, mend } = await learnt();
           spoil(); later(4);

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The builder repairs its own pull request when its checks fail on GitHub.** It asks for the check again first; when it fails twice on one commit, the writer gets what failed, on top of today's main, and the same checks and second reader follow. Two repairs at most, and none once a person has a hand in it. See `docs/builder.md`.
 - **Paired members share their work lists.** `openrappter findings --pack` shows what went wrong on every member, and a member whose builder is on tells the others what it fixed. With `builder on --pack` it also works on their faults; a person merges those. A member takes its own names and folders out of the text first. See [docs/findings.md](docs/findings.md).
 - **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
+- **Auto-approve mode.** `openrappter needs auto on [--for 2h] [--tasks]` is a time-boxed switch per machine. It answers fold, collapse, restart, tidy and update cards (tasks from paired machines only with `--tasks`) and leaves single steps such as a shell command, large items, paid, publish, delete, remote creation, memory, invitations, unknown joins and everything else to the owner. See docs/stand-in.md.
 
 ### Fixed
 

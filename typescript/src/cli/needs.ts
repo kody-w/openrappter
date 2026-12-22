@@ -6,7 +6,7 @@ import { address, bonjour } from '../lan/discovery.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
 import { paired } from './lan.js';
 import { saveConfig } from '../env.js';
-import { digest, history, switchStandIn, undo } from '../needs/stand-in.js';
+import { digest, history, switchAuto, switchStandIn, undo } from '../needs/stand-in.js';
 
 async function relay(requested?: string) {
   const home = homeDir();
@@ -42,6 +42,10 @@ export function registerNeedsCommand(program: Command): void {
   });
   standIn.command('digest').action(async () => console.log(await digest()));
   standIn.command('undo <card>').action(async (id: string) => console.log(await undo(id)));
+  const auto = needs.command('auto').description('Auto-approve reversible cards for a limited time');
+  auto.command('on').option('--for <time>', 'How long, 1m to 24h', '2h').option('--tasks', 'Also approve tasks from paired machines')
+    .action(async (opts: { for: string; tasks?: boolean }) => console.log(await switchAuto('on', opts)));
+  for (const action of ['off', 'status'] as const) auto.command(action).action(async () => console.log(await switchAuto(action)));
   needs.command('relay [peer]').description('Show the approval relay, choose a paired peer, or turn it off').action(relay);
   needs.command('list').description('Open approval cards').action(async () => {
     const open = await listOpen();

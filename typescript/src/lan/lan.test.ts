@@ -2171,6 +2171,19 @@ process.exit(${code});
     expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'offline', lastSeen: now });
   });
 
+  it('has let go of its local connections when a stop ends, so it can start again at once', async () => {
+    const idle = createConnection(socketPath(b.local.home)).resume();
+    idle.on('error', () => {});
+    await once(idle, 'connect');
+    await new Promise(done => setTimeout(done, 100)); // Until the member has taken the connection too.
+    const closed = once(idle, 'close').then(() => true);
+    await b.stop();
+    // On Windows an open connection keeps the pipe's name in use.
+    expect(await Promise.race([closed, new Promise(done => setTimeout(done, 300, false))])).toBe(true);
+    b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    expect(await call(a.local, target(), 'peer.joinInfo', {})).toBeTruthy();
+  });
+
   it('answers hello, pull and joinInfo at once while a slow inventory scan runs, and says when a member is slow', async () => {
     await pair(a.local, target(), await show());
     const home = b.local.home;
@@ -2181,7 +2194,7 @@ process.exit(${code});
     let most = 0;
     const stop = serveHoldings(home, async dir => {
       most = Math.max(most, ++running);
-      await new Promise(done => setTimeout(done, 700)); // Stands in for git across many checkouts.
+      await new Promise(done => setTimeout(done, 1500)); // Stands in for git across many checkouts.
       scans++;
       running--;
       return collect(dir);
@@ -2194,7 +2207,8 @@ process.exit(${code});
       };
       // Before the first scan ends: an answer at once, holdings unknown, never a wait.
       const early = await timed(() => helloDetails(a.local, peer, undefined));
-      expect(early.ms).toBeLessThan(250);
+      // Half a scan: a request that waited for one would take nearly all of it, and a busy test machine still fits.
+      expect(early.ms).toBeLessThan(750);
       expect(early.value.digest).toBeUndefined();
       expect(quickHoldings(home, a.local.id)).toBeUndefined();
       expect(scanStatus(home)).toMatchObject({ ready: false });
@@ -2216,7 +2230,7 @@ process.exit(${code});
         ]) worst.push((await timed(ask)).ms);
       }
       expect(worst.length).toBeGreaterThan(3);
-      expect(Math.max(...worst)).toBeLessThan(250);
+      expect(Math.max(...worst)).toBeLessThan(750);
       const next = (await freshHoldings(home, a.local.id)).digest;
       expect(next).not.toBe(first);
       expect((await helloDetails(a.local, peer, undefined)).digest).toBe(next);
@@ -2240,7 +2254,7 @@ process.exit(${code});
     late.mockRestore();
     hold.mockRestore();
     expect(ServerResponse.prototype.end).toBe(real);
-  });
+  }, 20_000);
 
   it('reports pinned throttling as busy once per minute, without claiming a pull or blocking another pairing', async () => {
     const home = a.local.home;

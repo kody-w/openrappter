@@ -313,7 +313,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
 
   // Only a local CLI holding this private socket open can display a live code.
   const key = randomBytes(32).toString('hex');
+  const controls = new Set<Socket>();
   const control = controlServer(socket => {
+    controls.add(socket);
+    socket.once('close', () => controls.delete(socket));
     let first = '';
     socket.setEncoding('utf8').setTimeout(5000, () => socket.destroy());
     const onData = (chunk: string) => {
@@ -567,11 +570,16 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     loop.disable();
     stopScans?.();
     finish('Gateway stopped');
-    control.close();
+    // Windows keeps the pipe's name until the last connection to it is gone; a start right after a stop
+    // would find it in use. Let a waiting CLI read its last line, then end what is still open.
+    const released = new Promise<void>(done => control.close(() => done()));
+    const linger = setTimeout(() => { for (const socket of controls) socket.destroy(); }, 500);
     server.close();
     server.closeAllConnections();
     await joiningNow;
     await unpublish?.();
+    await released;
+    clearTimeout(linger);
   }
   try {
     server.listen(local.port, host);

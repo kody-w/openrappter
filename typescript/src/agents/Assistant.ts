@@ -129,12 +129,13 @@ export class Assistant {
     onDelta?: (text: string) => void,
     memoryContext?: string,
     conversationKey?: string,
+    signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey));
+    return duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal));
   }
 
   private async respond(
-    message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string,
+    message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string, signal?: AbortSignal,
   ): Promise<AssistantResponse> {
     this.agentLogs = [];
 
@@ -163,6 +164,7 @@ export class Assistant {
 
     // Get or create conversation history
     const key = conversationKey ?? 'default';
+    signal?.throwIfAborted();
     let history = this.conversations.get(key);
     if (!history) {
       history = [{ role: 'system', content: systemContent }];
@@ -182,6 +184,7 @@ export class Assistant {
 
     while (rounds < maxRounds) {
       rounds++;
+      signal?.throwIfAborted(); // Stopped: no further call to the model, and so to no further tool.
 
       let response;
       try {
@@ -221,8 +224,7 @@ export class Assistant {
 
       // Trim history if it gets too long (keep system + last 40 messages)
       if (history.length > 42) {
-        history = truncateHistory(history, 40);
-        this.conversations.set(key, history);
+        history = this.keep(key, history, truncateHistory(history, 40));
       }
 
       if (onDelta) onDelta(content);
@@ -250,16 +252,17 @@ export class Assistant {
     message: string,
     onDelta: (text: string) => void,
     conversationKey?: string,
+    signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return duringTask(() => this.streamResponse(message, onDelta, conversationKey));
+    return duringTask(() => this.streamResponse(message, onDelta, conversationKey, signal));
   }
 
   private async streamResponse(
-    message: string, onDelta: (text: string) => void, conversationKey?: string,
+    message: string, onDelta: (text: string) => void, conversationKey?: string, signal?: AbortSignal,
   ): Promise<AssistantResponse> {
     // Fall back to non-streaming if provider doesn't support chatStream
     if (!this.hasStreamSupport()) {
-      return this.getResponse(message, onDelta, undefined, conversationKey);
+      return this.getResponse(message, onDelta, undefined, conversationKey, signal);
     }
 
     this.agentLogs = [];
@@ -279,6 +282,7 @@ export class Assistant {
     const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext);
 
     const key = conversationKey ?? 'default';
+    signal?.throwIfAborted();
     let history = this.conversations.get(key);
     if (!history) {
       history = [{ role: 'system', content: systemContent }];
@@ -294,6 +298,7 @@ export class Assistant {
 
     while (rounds < maxRounds) {
       rounds++;
+      signal?.throwIfAborted(); // Stopped: no further call to the model, and so to no further tool.
       history = this.compactHistory(history, key);
 
       let fullContent = '';
@@ -374,8 +379,7 @@ export class Assistant {
       history.push({ role: 'assistant', content: fullContent });
 
       if (history.length > 42) {
-        history = truncateHistory(history, 40);
-        this.conversations.set(key, history);
+        history = this.keep(key, history, truncateHistory(history, 40));
       }
 
       return {
@@ -402,6 +406,19 @@ export class Assistant {
     if (history.length && !this.conversations.has(key)) this.conversations.set(key, [{ role: 'system', content: '' }, ...history]);
   }
 
+  /** Notes where a conversation stands. The function it returns goes back there: an answer still being written then goes
+   * on in a list nobody reads. */
+  mark(key: string): () => void {
+    const before = this.conversations.has(key) ? [...this.conversations.get(key)!] : undefined;
+    return () => { if (before) this.conversations.set(key, before); else this.conversations.delete(key); };
+  }
+
+  /** A shorter list in the place of `old`, unless the conversation has gone back or on without it. */
+  private keep(key: string, old: Message[], next: Message[]): Message[] {
+    if (this.conversations.get(key) === old) this.conversations.set(key, next);
+    return next;
+  }
+
   /** Clear a single conversation's history */
   clearConversation(key: string): void {
     this.conversations.delete(key);
@@ -421,7 +438,7 @@ export class Assistant {
       throw new Error(`Assistant request cannot be compacted safely below ${budget} bytes`);
     }
     if (result.originalBytes <= budget) return history;
-    this.conversations.set(key, result.messages);
+    this.keep(key, history, result.messages);
     this.agentLogs.push(
       `Compacted request history: dropped ${result.droppedMessages} messages, truncated ${result.truncatedFields} fields`,
     );

@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,6 +53,25 @@ describe('jobs from the pages', () => {
     expect((await rpc('cron.logs', { jobId: bad.id })).result.runs).toMatchObject([{ status: 'error', error: 'no luck' }]);
   });
 
+  it('stay as they were left while they ran', async () => {
+    let finish!: () => void;
+    await close();
+    service = new CronService();
+    const jobs = await cronJobs(service, file);
+    await service.start({ execute: () => new Promise<string>(resolve => { finish = () => resolve('done'); }) });
+    server = new GatewayServer({ port: 0 }); server.setCronService(jobs); await server.start();
+    for (const change of ['cron.remove', 'cron.pause'] as const) {
+      const { result: job } = await rpc('cron.add', web);
+      await rpc('cron.run', { jobId: job.id });
+      await rpc(change, { jobId: job.id });
+      finish();
+      await vi.waitFor(async () => expect((await rpc('cron.runs', { jobId: job.id })).result.runs[0]).toMatchObject({ status: 'success', jobId: job.id, result: 'done', startedAt: expect.any(String) }));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const kept = JSON.parse(readFileSync(file, 'utf8')) as { id: string; enabled: boolean }[];
+      expect(kept.filter(j => j.id === job.id)).toMatchObject(change === 'cron.remove' ? [] : [{ enabled: false, lastRun: expect.any(String) }]);
+    }
+  });
+
   it.each([['no name', { ...web, name: ' ' }], ['no words', { ...web, payload: {} }], ['no schedule', { name: 'x', command: 'y' }], ['a schedule that is none', { ...bar, schedule: 'soon' }],
     ['once', { ...web, schedule: { kind: 'at', at: '2030-01-01T00:00' } }], ['an interval the clock cannot keep', { ...web, schedule: { kind: 'every', everyMs: 7 * 60_000 } }]])('are refused with %s, in words', async (_, params) => {
     const { error } = await rpc('cron.add', params);
@@ -72,7 +92,7 @@ describe('jobs from the pages', () => {
     expect(readFileSync(file, 'utf8')).toBe('[{"id":"half"');
     const once = { id: 'once', name: 'Once', schedule: { kind: 'at', at: '2030' }, payload: { text: 'x' } };
     await close(); writeFileSync(file, JSON.stringify([once, { id: 'old', name: 'Old', schedule: { kind: 'cron', expr: '0 1 * * *' }, payload: { text: 'tidy' }, enabled: true }])); await open();
-    expect((await rpc('cron.list')).result).toMatchObject([{ id: 'old', command: 'tidy', schedule: '0 1 * * *' }]);
+    expect((await rpc('cron.list')).result).toMatchObject([{ id: 'old', command: 'tidy', schedule: '0 1 * * *', enabled: false }]); // Shown, and waits: its page once showed no job.
     await rpc('cron.add', web);
     expect(JSON.parse(readFileSync(file, 'utf8')).map((j: { id: string }) => j.id)).toEqual(['old', expect.any(String), 'once']);
   });
@@ -103,4 +123,23 @@ it('stops an answer: nothing more of it arrives, and none of it is kept', async 
   expect(states.at(-1)).toBe('aborted');
   expect((await rpc('chat.messages', { sessionKey: 's' })).result.map((m: { role: string }) => m.role)).toEqual(['user']);
   expect((await rpc('chat.abort', { runId: result.runId })).result).toMatchObject({ aborted: false });
+});
+
+it('outlives an address that is none, shows its page to no other site, and nothing beside its folder', async () => {
+  const web = join(home, 'ui');
+  mkdirSync(web); writeFileSync(join(web, 'index.html'), 'panel'); mkdirSync(join(home, 'ui-private')); writeFileSync(join(home, 'ui-private', 'x'), 'secret');
+  await server.stop();
+  server = new GatewayServer({ port: 0, webRoot: web });
+  await server.start();
+  const { port } = server.getStatus();
+  // fetch would tidy these up first, as a browser does not.
+  const raw = (path: string) => new Promise<string>((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`));
+    let text = ''; socket.on('data', chunk => { text += chunk; }).on('end', () => resolve(text)).on('error', reject);
+  });
+  for (const odd of ['/%', '/%E0%A4%A', '//%']) expect(await raw(odd)).toMatch(/^HTTP\/1.1 400/);
+  expect(await raw('/..%2fui-private%2fx')).not.toContain('secret');
+  const page = await raw('/');
+  expect(page).toContain('panel');
+  expect(page).toMatch(/frame-ancestors 'self'/);
 });

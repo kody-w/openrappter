@@ -12,7 +12,8 @@ const must = process.argv.includes('--must');
 const ts = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ui = join(ts, 'ui'), out = join(ts, 'dist', 'ui'), mark = '.source';
 const win = process.platform === 'win32';
-const run = (cmd, args, cwd) => execFileSync(win ? `${cmd}.cmd` : cmd, args, { cwd, stdio: 'pipe', encoding: 'utf8', timeout: 5 * 60_000, shell: win, windowsHide: true });
+// Windows starts .cmd files only through its shell, which splits at spaces.
+const run = (cmd, args, cwd) => execFileSync(win ? `${cmd}.cmd` : cmd, win ? args.map(arg => /\s/.test(arg) ? `"${arg}"` : arg) : args, { cwd, stdio: 'pipe', encoding: 'utf8', timeout: 5 * 60_000, shell: win, windowsHide: true });
 const source = () => {
   try { return execFileSync('git', ['-C', ts, 'rev-parse', 'HEAD:./ui'], { encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim(); } catch { return ''; }
 };

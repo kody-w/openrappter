@@ -79,7 +79,10 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
           const { name, schedule, message, enabled, agentId } = jobFrom(item);
           if (typeof item.id !== 'string' || !schedule || !message) throw new Error('incomplete');
           const dates = Object.fromEntries(['lastRun', 'updatedAt'].flatMap(key => typeof item[key] === 'string' ? [[key, item[key]]] : []));
-          jobs.push({ ...dates, id: item.id, name: name ?? item.id, schedule, message, enabled: enabled ?? true, agentId: agentId ?? 'Assistant',
+          // A schedule as an object is from a version whose page said a job was made and showed none. Whoever made it has
+          // likely made it again, so it is shown and waits to be turned on.
+          const old = typeof item.schedule !== 'string';
+          jobs.push({ ...dates, id: item.id, name: name ?? item.id, schedule, message, enabled: !old && (enabled ?? true), agentId: agentId ?? 'Assistant',
             createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString() });
         } catch (error) {
           aside.push(item);
@@ -122,7 +125,9 @@ export async function cronJobs(service: CronService, file: string): Promise<Cron
       return gone;
     },
     async run(id) { await service.executeJob(id, 'force'); if (!unreadable) save(); },
-    runs: id => service.getRunLogs(id).map(({ startedAt, completedAt, status, result, error }) => ({
+    // With the menu bar app's names (id, jobId, startedAt, completedAt, result) and the web page's.
+    runs: id => service.getRunLogs(id).map(({ startedAt, completedAt, status, result, error, ...log }) => ({
+      ...log, startedAt, completedAt, result,
       ts: Date.parse(startedAt), status, summary: result?.slice(0, 500), error,
       durationMs: completedAt ? Date.parse(completedAt) - Date.parse(startedAt) : undefined,
     })).sort((a, b) => b.ts - a.ts),

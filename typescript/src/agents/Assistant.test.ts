@@ -128,6 +128,28 @@ describe('Assistant (direct Copilot API)', () => {
     expect(systemMsg!.content).toContain('Execute shell commands');
   });
 
+  it('does not remember an answer that was stopped, whenever that was, and goes on without it', async () => {
+    mockChatResponses = [{ content: 'first' }, { content: 'STOPPED' }, { content: 'third' }];
+    const assistant = new Assistant(makeAgents());
+    const said = () => (capturedMessages as { content: string }[]).slice(1).map(m => m.content);
+    await assistant.getResponse('one', undefined, undefined, 's');
+    // At once: the model is not even asked.
+    const early = new AbortController();
+    early.signal.addEventListener('abort', assistant.mark('s'));
+    const never = assistant.getResponse('never', undefined, undefined, 's', early.signal);
+    early.abort();
+    await expect(never).rejects.toThrow();
+    // While the model writes.
+    const late = new AbortController();
+    late.signal.addEventListener('abort', assistant.mark('s'));
+    const running = assistant.getResponse('two', undefined, undefined, 's', late.signal);
+    await vi.waitFor(() => expect(said()).toContain('two'));
+    late.abort();
+    await running.catch(() => undefined);
+    await assistant.getResponse('three', undefined, undefined, 's');
+    expect(said()).toEqual(['one', 'first', 'three']);
+  });
+
   it('takes over an earlier conversation once, and not over one it has in mind', async () => {
     mockChatResponses = [{ content: 'ok' }];
     const assistant = new Assistant(makeAgents());

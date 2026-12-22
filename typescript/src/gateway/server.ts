@@ -287,7 +287,14 @@ export class GatewayServer {
 
     const host = this.config.bind === 'loopback' ? '127.0.0.1' : '0.0.0.0';
 
-    this.httpServer = createServer((req, res) => this.handleHttpRequest(req, res));
+    this.httpServer = createServer((req, res) => {
+      // One odd request must not end the gateway for everybody: an error nobody catches here does.
+      try { this.handleHttpRequest(req, res); } catch (error) {
+        console.error('Gateway request failed:', error);
+        if (!res.headersSent) res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Bad request' }));
+      }
+    });
 
     this.wss = new WebSocketServer({
       server: this.httpServer,
@@ -568,12 +575,20 @@ export class GatewayServer {
 
   private serveStaticFile(req: IncomingMessage, res: ServerResponse): void {
     const webRoot = this.config.webRoot!;
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-    const filePath = decodeURIComponent(url.pathname);
+    let filePath: string;
+    // A page elsewhere can ask for any address here, also one that is none ("/%").
+    try { filePath = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname); } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Bad request' }));
+      return;
+    }
+    // The control panel acts for the owner, so no other site may show it in a frame and borrow a click.
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
 
     // Guard against path traversal
     const resolved = path.resolve(webRoot, '.' + filePath);
-    if (!resolved.startsWith(path.resolve(webRoot))) {
+    if (resolved !== path.resolve(webRoot) && !resolved.startsWith(path.resolve(webRoot) + path.sep)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Forbidden' }));
       return;
@@ -1193,8 +1208,10 @@ export class GatewayServer {
     let finished = false;
     let stopped = false;
     let timer: NodeJS.Timeout | undefined;
+    const halt = new AbortController();
     this.answering.set(runId, { sessionKey, stop: () => {
       stopped = finished = true;
+      halt.abort();
       clearTimeout(timer);
       pending = '';
       this.answering.delete(runId);
@@ -1230,7 +1247,7 @@ export class GatewayServer {
     };
     try {
       const result = await this.agentHandler(
-        { message, sessionId: sessionKey },
+        { message, sessionId: sessionKey, signal: halt.signal },
         stream === false ? undefined : onStream,
       );
 

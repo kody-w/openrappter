@@ -491,13 +491,14 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
     if (req.history) assistant.recall(conversationKey, req.history);
+    if (req.signal instanceof AbortSignal) req.signal.addEventListener('abort', assistant.mark(conversationKey), { once: true });
     const content = await chatReply(
       assistant,
       {
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
-      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once,
+      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal,
     ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
@@ -516,6 +517,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     log(`${EMOJI} Copilot token updated from profile store`);
     void drain();
   });
+
+  // Before anybody can ask: a job made while the rest starts must not go to a list nothing runs from.
+  const { CronService } = await import('./cron/service.js');
+  const cronService = new CronService();
+  server.setCronService(await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json')));
 
   await server.start();
 
@@ -537,9 +543,6 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   // ── Cron Service — load jobs and start scheduler ──
   try {
-    const { CronService } = await import('./cron/service.js');
-    const cronService = new CronService();
-    const jobs = await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json'));
     await cronService.start({
       execute: async (agentId: string, message: string) => {
         console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
@@ -571,7 +574,6 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         }
       },
     });
-    server.setCronService(jobs);
     // Send cron job results to Telegram when connected
     const CRON_TELEGRAM_CHAT_ID = process.env.CRON_TELEGRAM_CHAT_ID;
     cronService.onEvent(async (event) => {

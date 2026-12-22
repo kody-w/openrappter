@@ -305,6 +305,18 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 8, approved: true, head: own, files: ['src.js', 'src.test.ts'] });
   });
 
+  it('removes the clone a killed build left, and looks for a pull request it may have opened on its last try', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    mkdirSync(join(home, 'build/clean-old/.git'), { recursive: true });
+    const s = buildState(home);
+    s.attempts[f.id] = { at: Date.now() - 7 * 3_600_000, tries: 3, outcome: 'building', subject: 'gateway', why: '', approved: true, files: ['src.js'], based: 0, head: 'a'.repeat(40) };
+    storeState(home, s);
+    taken = [{ number: 8, state: 'OPEN', mergedAt: null, isCrossRepository: false, headRefOid: 'a'.repeat(40) }];
+    expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 8 });
+    expect(existsSync(join(home, 'build/clean-old'))).toBe(false);
+  });
+
   it('ends what a program left running in its group', async () => {
     const pids = join(root, 'pids');
     expect(await run(['/bin/sh', '-c', `sleep 49 & echo $! > ${pids}; echo done`], root, 60_000)).toMatchObject({ code: 0, out: 'done\n' });
@@ -473,6 +485,12 @@ describe('merging its own', () => {
     const t = buildState(home); t.attempts[f.id].asked = Date.now() - 12 * 3_600_000; storeState(home, t);
     pr = { ...green, headRefOid: now };
     expect((await followPulls(home, api))[0]).toContain('taking in main');
+    expect(did('merge')).toEqual([]);
+    // Fresh, but GitHub wants main in first.
+    calls = []; open(f); pr = { ...green, mergeStateStatus: 'BEHIND' }; behind = '1';
+    expect((await followPulls(home, api))[0]).toContain('taking in main');
+    behind = '0'; open(f);
+    expect((await followPulls(home, api))[0]).toContain('behind main');
     expect(did('merge')).toEqual([]);
     // Old but main has not moved: nothing to take in. An answer that cannot be read is not a yes.
     calls = []; old(); behind = '';

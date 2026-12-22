@@ -585,9 +585,11 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         Object.assign(a, { head: p.headRefOid, based: a.asked ?? 0, asked: undefined, refreshing: undefined, patch: undefined });
       }
       if (p.state === 'OPEN') {
-        let wait = holdsMerge(set, a, p);
+        // Behind main is the one thing GitHub can object to that taking main in settles.
+        const isBehind = p.mergeStateStatus === 'BEHIND';
+        let wait = holdsMerge(set, a, isBehind ? { ...p, mergeStateStatus: 'CLEAN' } : p);
         // Green on the main of days ago says nothing about today's. Take main in first; the checks then run again.
-        if (!wait && Date.now() - a.based > fresh) {
+        if (!wait && (isBehind || Date.now() - a.based > fresh)) {
           const behind = await deps.gh('api', `repos/${repo}/compare/main...${a.head}`, '-q', '.behind_by');
           if (!/^\d+$/.test(behind)) throw new Error('GitHub did not say how far behind main it is');
           if (behind !== '0') {
@@ -595,7 +597,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
             await deps.gh('api', '-X', 'PUT', `repos/${repo}/pulls/${a.pr}/update-branch`, '-f', `expected_head_sha=${a.head}`);
             Object.assign(a, { refreshing: true, asked: Date.now() });
             wait = 'taking in main; its checks run again';
-          }
+          } else if (isBehind) wait = 'GitHub says it is behind main';
         }
         if (wait) a.waiting = wait;
         else {

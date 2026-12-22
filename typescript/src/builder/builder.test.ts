@@ -990,17 +990,31 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     return quiet;
   };
 
-  it('does not take main in, or merge, while its new words are not on GitHub, and still says them after somebody else did', async () => {
+  it('is not merged under the old words when GitHub took the new ones late and main came in between', async () => {
     const quiet = await muted();
     configure({ mode: 'merge', mergePaths: ['src.js', 'src.test.ts'] });
-    const s = buildState(home);
-    s.attempts[f.id].based = 1; // Long ago.
+    const s = buildState(home), own = tip(), withMain = 'c'.repeat(40), main = 'd'.repeat(40);
+    s.attempts[f.id].based = 1; // Long ago, so main is to be taken in first.
     storeState(home, s);
-    pr = { ...failing(tip()), statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }], mergeStateStatus: 'BEHIND' };
-    await followPulls(home, quiet);
-    expect(calls.some(c => c.some(part => part.includes('update-branch')))).toBe(false);
-    expect(did('merge')).toEqual([]);
-    expect(mine().unsaid).toBeDefined();
+    const green = (sha: string) => ({ ...failing(sha), statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }], mergeStateStatus: 'CLEAN' });
+    pr = green(own);
+    const api = (from: Deps): Deps => ({ ...from, gh: async (...args) => {
+      calls.push(args);
+      if (args[1] === 'diff') return 'diff --git a/a b/a\n+fixed';
+      if (args.includes('PUT')) { pr = green(withMain); return ''; }
+      if (args[0] === 'api') return args[1].includes('/commits/') ? `web-flow ${own} ${main}` : args[1].endsWith(main) ? '0' : '1';
+      if (args[1] === 'merge') { pr = { ...(pr as object), state: 'MERGED' }; return ''; }
+      return from.gh(...args);
+    } });
+    expect((await followPulls(home, api(quiet)))[0]).toContain('did not take its new text');
+    expect(calls.some(c => c.includes('PUT'))).toBe(false);
+    words = '';
+    for (let look = 0; look < 3; look++) await followPulls(home, api(deps()));
+    expect(calls.some(c => c.includes('PUT'))).toBe(true);
+    expect(words).toContain('Repaired after Windows failed on GitHub');
+    const order = calls.map(c => c[1]).filter(verb => verb === 'edit' || verb === 'merge');
+    expect(order.indexOf('edit')).toBeLessThan(order.indexOf('merge'));
+    expect(mine()).toMatchObject({ outcome: 'merged' });
   });
 
   it('gives a title that is the same after GitHub trimmed it', async () => {

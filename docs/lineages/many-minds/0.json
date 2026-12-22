@@ -1,0 +1,3739 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lineage",
+ "stream_id": "rappid:@kody-w/openrappter-many-minds:be6c77a3c4841882f79c24bf85bb47ea299e955dce9951409fa7d860c5d72b89",
+ "seq": 0,
+ "utc": "2026-12-22T19:07:04.000Z",
+ "payload": {
+  "schema": "openrappter-lineage/1",
+  "lineage": "many-minds",
+  "ancestor": "f1b45cb6bfbfce15f47e9e1a5edfab31d9d54163",
+  "began": "f1b45cb6bfbfce15f47e9e1a5edfab31d9d54163",
+  "tip": "6dde5bacdeaed78cad15d1cb52fd639fa69d85f1",
+  "commits": 487,
+  "code": [
+   {
+    "path": "agents/controller_shelf_agent.py",
+    "blob": "1db2993562a2e7e4b53f09c919efeacb2e2604d4",
+    "lines": 208,
+    "grew": true,
+    "says": "ControllerShelf: OpenRappter's own tools come first; only when none of them can do the job does it reach for an already built Brainstem controller on this Mac (buy from the warehouse before building, simple is better). The controllers are never loaded into normal chats; this one tool finds one and runs it. Like Linux loadable modules: a small always-on core, the rest loaded on need. Built = a folder under ~/.openrappter/controllers (or the owner's controllers folder, or listed in ~/.openrappter/controllers.txt) with its *_agent.py, tests.json and a non-empty proof/. OpenRappterProof is left out (it drives OpenRappter itself). Every OpenRappter makes its controllers the same way: action 'new' builds the standard shape, registry.json in the home lists every name (a name once used never changes meaning), 'resolve' turns \"name\", \"name 3\" or \"name @v2\" into a folder, and 'shape_check' lists folders that lost part of the shape. Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "ControllerShelfAgent",
+     "perform",
+     "score"
+    ],
+    "why": "The creature's own mind also gets the controller shelf: it finds a built controller on this computer only when no other tool fits"
+   },
+   {
+    "path": "agents/files_agent.py",
+    "blob": "46048f184dd72395b11f84fb6eee222d1503eae9",
+    "lines": 117,
+    "grew": true,
+    "says": "files_agent.py: read a file's words (text, PDF, Word, web page), write a new file, list a folder.",
+    "offers": [
+     "BasicAgent",
+     "read_words",
+     "free_name",
+     "FilesAgent",
+     "perform"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "agents/shelf_agent.py",
+    "blob": "09aceda1baedee37abe650ff6182e4e810c9e4cb",
+    "lines": 150,
+    "grew": true,
+    "says": "shelf_agent.py: the creature's own hands for the skills shelf and for several accounts of one AI tool.",
+    "offers": [
+     "BasicAgent",
+     "plain",
+     "program",
+     "run",
+     "ShelfAgent",
+     "perform"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "agents/show_page_agent.py",
+    "blob": "b3289641e58f3430c79ee67bee975868c62ce4fd",
+    "lines": 58,
+    "grew": true,
+    "says": "ShowPage: the rappter can show the person a page in its card, not only words.",
+    "offers": [
+     "ShowPageAgent",
+     "system_context",
+     "perform"
+    ],
+    "why": "Pages in the card: ShowPage agent, --show, page fits its content, proofs and docs"
+   },
+   {
+    "path": "agents/tidy_agent.py",
+    "blob": "7c59caa3d3b31fe0ad502c9c3e6371ef048a4343",
+    "lines": 172,
+    "grew": true,
+    "says": "tidy_agent.py: file the loose things in one folder into dated, typed folders inside that same folder.",
+    "offers": [
+     "BasicAgent",
+     "kind_of",
+     "sha256",
+     "free_name",
+     "save",
+     "tidy",
+     "undo",
+     "TidyAgent",
+     "perform"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "build.rs",
+    "blob": "dc2444bd14005ce19919e61d323518f2181d075e",
+    "lines": 11,
+    "grew": true,
+    "says": "On Windows the program carries a small note for the system: draw sharp on big screens, use today's button look, and never ask for administrator rights.",
+    "offers": [],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "controllers/find/find_agent.py",
+    "blob": "ccef6bc223483ce9603305c2b86a0c3b7dcdc8fb",
+    "lines": 199,
+    "grew": true,
+    "says": "Find: finds every assistant, tool and account on this computer, takes each one in as a controller, and tells every assistant it found about your controllers, so a job learned once works in all of them. It reads no secrets: it only checks that a sign-in exists. It writes into another app's folder only with the person's yes. Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "scan",
+     "perform",
+     "take_in",
+     "register",
+     "signed_in",
+     "plain_account",
+     "take_in_accounts",
+     "FindAgent"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/kaleidoscope/kaleidoscope_agent.py",
+    "blob": "a5fb5fec2e248ddb33cb3fcb09baffbf1279f917",
+    "lines": 122,
+    "grew": true,
+    "says": "Kaleidoscope: a controller that comes with every OpenRappter. It climbs one prompt over generations. Works with no setup: the gallery and the shipped generations replay with no model and no browser driver. 'run' makes a new generation when a mind is attached; judging uses a browser on this computer if there is one, else the generation is kept as \"not judged yet\". Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "chain_ok",
+     "generations",
+     "judge",
+     "KaleidoscopeAgent",
+     "perform"
+    ],
+    "why": "The kaleidoscope comes with every OpenRappter: a default controller in the standard shape, laid down on first start"
+   },
+   {
+    "path": "controllers/record/record_agent.py",
+    "blob": "3a8a9e95632c988aabaa12a61959cf35a98e15e5",
+    "lines": 105,
+    "grew": true,
+    "says": "Record: keeps every run, lesson and version of every controller as a chain you can replay and export. Old versions stay callable. A version lives in <controller>/versions/<n>/ (version 1 is the factory one). Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "home",
+     "frames",
+     "names",
+     "versions",
+     "call",
+     "RecordAgent",
+     "perform"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/switch/on_device.py",
+    "blob": "ea533f2b6d6ceadd37ed55d602e968a6adce10aa",
+    "lines": 274,
+    "grew": true,
+    "says": "Set-one-up: sets up a helper that runs on this computer, with Ollama (a free app that runs helpers on your own computer). check says if Ollama is here, how much memory there is and which small helper fits. start installs Ollama the official way and gets one small helper, only after the person's yes, and says the download size first. use sends an ask to it. stop and remove undo it. Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "host",
+     "memory_gb",
+     "M",
+     "free_gb",
+     "ollama_path",
+     "serving",
+     "models_here",
+     "pick",
+     "install",
+     "serve",
+     "pull"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/switch/switch_agent.py",
+    "blob": "4c16271fbdb8b6fcdf3daff68d4e4d98134c94df",
+    "lines": 359,
+    "grew": true,
+    "says": "Switch: picks which assistant answers (Copilot, Claude, or a helper on this computer), and falls back on its own when the free monthly help runs out. On the Free plan it never switches between Copilot's own helpers; it only falls back to the helper on this computer. Part: on_device.py (sets up that helper with Ollama). Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "part",
+     "inside_mind",
+     "chosen",
+     "here",
+     "ask_copilot",
+     "ask_claude",
+     "ask_on_device",
+     "pool",
+     "signed_in_here",
+     "tripped",
+     "trip"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/teach/ergonomics.py",
+    "blob": "dfa42668097508fddf132ed1da79005ab8d18626",
+    "lines": 91,
+    "grew": true,
+    "says": "Ergonomics: checks that what OpenRappter says is about 80% of the way to ASD-STE100. Standard library only.",
+    "offers": [
+     "sentences",
+     "check",
+     "ErgonomicsAgent",
+     "perform"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/teach/teach_agent.py",
+    "blob": "0444d89fb55f6de8d2eb750ac7e803b30b0cda48",
+    "lines": 381,
+    "grew": true,
+    "says": "Teach: learns a new job from a chat or a written guide and makes it a controller, the one standard way (the shelf's 'new'). It fits a controller to the person's own use (adapt), with or without a wish, by a hill climb on this computer: wish tests first (shown for a yes), a few ways tried, each judged by the controller's own tests (all must still pass) plus the wish tests, a measured noise margin, the winner kept only with a yes, the others kept as callable versions, and a one-step undo back to the factory version. Nothing leaves this computer. Parts: teach_me.py, ergonomics.py. Rules taken from how good tutorial-to-skill tools work: every step cites its source; an honest badge says what was run; unchecked steps are labelled, never hidden; a second source grows a job and never replaces it; no step is invented; the plan and every download are shown before anything is written; secrets are never copied. Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "part",
+     "home_c",
+     "plain",
+     "steps_from",
+     "badge",
+     "learn",
+     "grow",
+     "look",
+     "infer",
+     "wish_use",
+     "wish_tests"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/teach/teach_me.py",
+    "blob": "09d25adc3a26ee6d28af1bf151e770b812ef71ee",
+    "lines": 136,
+    "grew": true,
+    "says": "Teach-me: turns one chat (\"every Friday, sum my receipts\") into a new controller, made the one standard way by the shelf's 'new'. It writes the line, a first agent file with one action, tests from the chat's intent, and a born frame. When the job is unclear it asks one plain question and makes nothing. Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "shelf",
+     "parse",
+     "perform",
+     "run_once",
+     "TeachMeAgent"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/tidy/budget.py",
+    "blob": "c40e0558e77124d88bc54acb5306361b236966da",
+    "lines": 65,
+    "grew": true,
+    "says": "OpenRappter's own resource budget (rule 3763: a choked device gets OpenRappter uninstalled). Before any heavy step (starting a mind, a download, a climb) the step asks here first. It backs off with one plain line when the computer is short on free disk or memory, is busy, or when OpenRappter itself already uses its share. Standard library only. OPENRAPPTER_FAKE_FREE_GB stands in for the free disk (proofs only); caps.json can only make the limits tighter.",
+    "offers": [
+     "oh",
+     "limits",
+     "footprint_bytes",
+     "free_gb",
+     "free_memory_gb",
+     "size_words",
+     "may_do_heavy",
+     "footprint_line"
+    ],
+    "why": "OpenRappter's own budget: at most 3 gigabytes of disk, always 5 gigabytes left free, waits when memory is low; heavy steps (a mind, a download, a climb) ask first and refuse in one plain line; it says its own footprint"
+   },
+   {
+    "path": "controllers/tidy/lungs.py",
+    "blob": "e86e637a94c357b6c76a333a326f398cc5703396",
+    "lines": 561,
+    "grew": true,
+    "says": "Lungs: says how much room is left on this computer, what fills it, and offers to tidy. It never deletes anything without the person's own yes for that one thing. Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "home_bound",
+     "inside_home",
+     "offer_only",
+     "tight",
+     "room",
+     "size_of",
+     "fit",
+     "kinds_in",
+     "size_words",
+     "what_fills",
+     "to_trash"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/tidy/memory_watch.py",
+    "blob": "894b341f81b844bd69a47a6f0a77e1eef4f08111",
+    "lines": 134,
+    "grew": true,
+    "says": "Memory-watch: says what is slowing this computer, and lets a stuck job carry on or stop. It stops a job only with the person's own yes, and never touches a job that belongs to the system. Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "parse_ps",
+     "plain_name",
+     "busiest_line",
+     "frozen_rows",
+     "MemoryWatchAgent",
+     "perform"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/tidy/tidy_agent.py",
+    "blob": "711b4a5958fea1609fab4809ae1641b9304dfc17",
+    "lines": 78,
+    "grew": true,
+    "says": "Tidy: keeps this computer healthy and fixes things only with the person's yes. It says one line when it matters. Parts: lungs.py (free space), memory_watch.py (a slow or frozen computer), usage_left.py (free help left this month). Standard library only.",
+    "offers": [
+     "BasicAgent",
+     "part",
+     "guard",
+     "TidyAgent",
+     "perform"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "controllers/tidy/usage_left.py",
+    "blob": "e4f9734bcd7e237d8e11fbaf9d8e859f7484d071",
+    "lines": 294,
+    "grew": true,
+    "says": "UsageLeft: how many chats are left this month, when they may run out, and what still works after. Drop into any Brainstem agents/ folder. Reads the sign-in GitHub gave this Brainstem; never shows or saves it.",
+    "offers": [
+     "BasicAgent",
+     "out_line",
+     "line",
+     "plain",
+     "model_line",
+     "details",
+     "moments",
+     "fetch_github",
+     "is_free",
+     "current_model",
+     "UsageLeftAgent",
+     "perform"
+    ],
+    "why": "Five built-in controllers, one promise each: find, tidy, record, switch, teach; older names stay as aliases; teach fits a controller to the person by a local climb, kept only with a yes, undone in one step"
+   },
+   {
+    "path": "docs/launch/take-pictures.py",
+    "blob": "53b04df7adfd207b9bbfb5916ea71a572b45ce86",
+    "lines": 67,
+    "grew": true,
+    "says": "Clean launch pictures: only the creature's own windows (screencapture -l), placed on a plain dark background with a drawn notch. Nothing else of the screen is ever captured.",
+    "offers": [
+     "scene",
+     "compose"
+    ],
+    "why": "3.1.0: Open the rappter (ask once for microphone, screen and accessibility, never again; one card if one is lost) and launch pictures"
+   },
+   {
+    "path": "e2e/pack_e2e.py",
+    "blob": "99a09dabd9e673866b558c288406d75347a929ad",
+    "lines": 632,
+    "grew": true,
+    "says": "End-to-end acceptance for OpenRappter Pack, with a REAL model doing each pack's role work.",
+    "offers": [
+     "model",
+     "js",
+     "soul",
+     "run_tests",
+     "quiet",
+     "pack_dev",
+     "single_dev",
+     "data_tasks",
+     "same",
+     "pack_data",
+     "single_data",
+     "pack_research"
+    ],
+    "why": "Release 3.9.0: Sandbox, Data Pack, sandboxed Dev Pack checker"
+   },
+   {
+    "path": "keeper/candidates/broken_on_purpose_agent.py",
+    "blob": "18eee6f680ef6c52b43123c86eb645629ffdbcee",
+    "lines": 4,
+    "grew": true,
+    "says": "Forced failure for the shadow twin proof: this agent file stops the Brainstem the moment it is loaded. Never install it anywhere real. The twin must notice, fall back to the plain grail, and record why.",
+    "offers": [],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/__init__.py",
+    "blob": "16c76a25b71126fc04c598e496e3fb350726e660",
+    "lines": 1,
+    "grew": true,
+    "says": "OpenRappter Keeper: paid layers. Talks to the core only through its CLI and Record files.",
+    "offers": [],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/__main__.py",
+    "blob": "e4f9addcb46f5d0ce4dc3a72f7fd8bdc78e234c9",
+    "lines": 111,
+    "grew": true,
+    "says": "keeper: python3 -m keeper <command>  (run with PYTHONPATH=keeper)",
+    "offers": [
+     "carry_main",
+     "main",
+     "opt"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/carry.py",
+    "blob": "2270635a604a4c0df2fc4d14e798b1ffb70c9a9a",
+    "lines": 134,
+    "grew": true,
+    "says": "Layer 2: carry a good change to every AI, keep it only where it wins.",
+    "offers": [
+     "Change",
+     "load",
+     "guard_home",
+     "apply",
+     "undo",
+     "Outcome",
+     "CarryResult",
+     "summary",
+     "carry"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/claims.py",
+    "blob": "3904378c5d0f398649a11f529a3753a217400f42",
+    "lines": 148,
+    "grew": true,
+    "says": "The second judge: made-up claims. Runs after the rule judge (judge.py).",
+    "offers": [
+     "snapshot",
+     "effects",
+     "restates",
+     "rule_claims",
+     "model_claims",
+     "check",
+     "apply",
+     "rejudge"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/judge.py",
+    "blob": "74fe7b68d0aec633d95a961c5b0575a732b15be6",
+    "lines": 30,
+    "grew": true,
+    "says": "The deterministic judge: the same answer always gets the same score. No model is asked.",
+    "offers": [
+     "score",
+     "compare",
+     "verdict"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/local_model.py",
+    "blob": "7d936c7e72cacc05c4257557148ebac8ff94dd44",
+    "lines": 69,
+    "grew": true,
+    "says": "The local model plug: one setting picks MLX (Apple silicon, via simonw/llm-mlx) or Ollama. Nothing leaves the machine.",
+    "offers": [
+     "setting",
+     "complete",
+     "json_reply"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/overnight.py",
+    "blob": "d4a032b42b656ff20d68f37e3e206d5e265b7f29",
+    "lines": 138,
+    "grew": true,
+    "says": "Layer 4: better overnight. Wait for an idle machine, run queued trials gently, leave one morning card.",
+    "offers": [
+     "cpu_busy",
+     "snap",
+     "keyboard_idle_seconds",
+     "LII",
+     "be_gentle",
+     "IdleGate",
+     "check",
+     "wait",
+     "morning_card",
+     "run_overnight"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/replayset.py",
+    "blob": "a1f91b0151dc30ed26ce0874d29cb591cac361e2",
+    "lines": 141,
+    "grew": true,
+    "says": "Layer 1, your life is the test: freeze real past questions into a replay set.",
+    "offers": [
+     "has_secret",
+     "safe",
+     "keywords",
+     "from_kept_chats",
+     "from_record",
+     "dry",
+     "freeze",
+     "collect",
+     "from_pool"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/rewind.py",
+    "blob": "8c519c4ac097e7af1e4a9351bc147656eef57ebe",
+    "lines": 143,
+    "grew": true,
+    "says": "Layer 6: rewind.",
+    "offers": [
+     "home",
+     "kdir",
+     "store",
+     "reflog",
+     "guard",
+     "fnv_more",
+     "fnv",
+     "core_hash",
+     "put",
+     "get",
+     "core",
+     "core_snapshot"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/settings.py",
+    "blob": "1fdb79255709b1aeea3b18aa0c8e6fedf100d76a",
+    "lines": 40,
+    "grew": true,
+    "says": "Where the keeper looks on this machine. Nothing personal is built in: set paths in a settings file or the environment.",
+    "offers": [
+     "settings_file",
+     "get",
+     "brainstem_src",
+     "stay_up"
+    ],
+    "why": "keeper: folder paths come from settings/env with neutral defaults"
+   },
+   {
+    "path": "keeper/keeper/split.py",
+    "blob": "baa0f6820ffebfd9fa289792ac07a1022d4b4a82",
+    "lines": 269,
+    "grew": true,
+    "says": "Layer 5: split and merge.",
+    "offers": [
+     "read_chats",
+     "tokens",
+     "tfidf",
+     "dot",
+     "dist",
+     "centroid",
+     "kmeans2",
+     "silhouette",
+     "top_terms",
+     "sample",
+     "analyse",
+     "needs_dir"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/trial.py",
+    "blob": "90c5b1a6bde658fcc15ba507ededd8d7f4c1d441",
+    "lines": 73,
+    "grew": true,
+    "says": "The trial seam: candidate change -> run on a target -> score.",
+    "offers": [
+     "Score",
+     "beats_floor",
+     "Trial",
+     "run",
+     "StubTrial",
+     "TwinTrial"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/twin.py",
+    "blob": "bdae2a57d3e8d2ff6c1cb08818a16fe0f0b8a429",
+    "lines": 331,
+    "grew": true,
+    "says": "Layer 3, shadow twin: a changed throwaway copy answers the replay set beside an unchanged throwaway copy.",
+    "offers": [
+     "sha",
+     "guard_source",
+     "free_port",
+     "make_copy",
+     "apply_change",
+     "http",
+     "real_places",
+     "seal_home",
+     "sealed_ai",
+     "real_snapshot",
+     "trial_entries",
+     "Copy"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/twin_cli.py",
+    "blob": "d54e20971206f47ebdd73d7c13060f91479b9b73",
+    "lines": 56,
+    "grew": true,
+    "says": "keeper freeze | keeper twin (dispatched from __main__). Usage: python3 -m keeper freeze --n 3 [--chats DIR] [--record DIR] --out set.json python3 -m keeper twin --set set.json --src DIR (--agent FILE | --soul TEXT) --out DIR [--real URL]",
+    "offers": [
+     "main"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/keeper/veil.py",
+    "blob": "b67c311a7c9c7ed5955292a49d678bed55cfb5df",
+    "lines": 230,
+    "grew": true,
+    "says": "Layer 0: privacy veil.",
+    "offers": [
+     "vdir",
+     "luhn",
+     "contacts_from_record",
+     "ollama_finder",
+     "find",
+     "local_finder",
+     "Leak",
+     "Veil",
+     "strip",
+     "leaks",
+     "rehydrate",
+     "put"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "keeper/proofs/veil_second_look.py",
+    "blob": "b5833ecc66449e429637e908b4e0d8c808730a09",
+    "lines": 34,
+    "grew": true,
+    "says": "Proof: the local model plug's second look catches names the patterns miss. Same 10 synthetic prompts as the veil proof.",
+    "offers": [
+     "run"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "kernel/layered.py",
+    "blob": "e3f64ee95df7d761cb546c42ee7dd4ce106a4f69",
+    "lines": 14,
+    "grew": true,
+    "says": "Starts the pinned kernel with any grail layers beside this file applied in memory. A layer that fails is skipped; with none on, this is exactly `python brainstem.py`. Run from the kernel's rapp_brainstem folder.",
+    "offers": [],
+    "why": "On-device grail layer (staging): the pinned kernel thinks with the helper on this computer when switch asks for it, wrapped in memory, never patched; a failing layer is skipped and the plain kernel runs"
+   },
+   {
+    "path": "kernel/layers/on_device.py",
+    "blob": "4a07e97310a788635fc91033c081859ad29a0a3a",
+    "lines": 93,
+    "grew": true,
+    "says": "Grail layer (staging): lets the pinned kernel think with the helper on this computer (Ollama) instead of Copilot. Wrap, never replace: it wraps the kernel's web calls in memory and changes no file. It is on only when the mind was started with OPENRAPPTER_ON_DEVICE=<helper name> (switch does this). Anything it cannot handle goes to the real call unchanged, and if apply() fails the plain grail runs. Remove this file and nothing else changes. Lesson from Ollama: it serves the same chat shape as the cloud (/v1/chat/completions, tools included), so the kernel's own tool loop, memory and agents all keep working.",
+    "offers": [
+     "json",
+     "raise_for_status",
+     "apply",
+     "post",
+     "get"
+    ],
+    "why": "On-device grail layer (staging): the pinned kernel thinks with the helper on this computer when switch asks for it, wrapped in memory, never patched; a failing layer is skipped and the plain kernel runs"
+   },
+   {
+    "path": "kernel/run-with-system-python.sh",
+    "blob": "a08a5e09a07645846d5850abc067078d6db03631",
+    "lines": 98,
+    "grew": true,
+    "says": "Run the pinned grail kernel in its own home on its own port. Never touches any other Brainstem (the grail's install.sh stops whatever holds :7071, so this script does not use the installer).",
+    "offers": [],
+    "why": "Brings its own mind: the app carries Python and the pinned Brainstem per chip, starts its own mind when none answers, signs every part inside; proof: empty home, no internet, no Python on the path -> plain sign-in line in 15s"
+   },
+   {
+    "path": "kernel/run.ps1",
+    "blob": "16e719b622f36d6489c5d992eb160584fbd585c0",
+    "lines": 62,
+    "grew": true,
+    "says": "Windows: run the pinned grail kernel in its own home on its own port, as run-with-system-python.sh does on a Mac. Never patches the kernel and never touches any other Brainstem. Needs Python 3 and git on this computer. \"Continue\", not \"Stop\": git and pip write progress to their error stream, and when that stream goes to a log file Windows PowerShell 5.1 would stop the whole start on it (seen on a first start). Every step checks its own exit code.",
+    "offers": [],
+    "why": "Chat adapts, keeps and undoes through teach; the Windows download carries the pinned kernel with a PowerShell launcher, and the program finds the kernel beside itself (checked by unzipping the asset)"
+   },
+   {
+    "path": "kernel/run.sh",
+    "blob": "45b54976cb8515dade4733704e933f0b77665bda",
+    "lines": 38,
+    "grew": true,
+    "says": "Starts the creature's own Brainstem (the pinned grail kernel, never patched) on 127.0.0.1:$PORT. With the app's own Python (a \"bundle\" folder beside the app's copy of this file, named in ./bundle-from) it needs nothing on the computer: no Python, no git, no network. Without one it falls back to the computer's Python and git.",
+    "offers": [],
+    "why": "Brings its own mind: the app carries Python and the pinned Brainstem per chip, starts its own mind when none answers, signs every part inside; proof: empty home, no internet, no Python on the path -> plain sign-in line in 15s"
+   },
+   {
+    "path": "packaging/build-pack-app.sh",
+    "blob": "593591b8fdd3b57f345cf26ec75cc27c700a19af",
+    "lines": 77,
+    "grew": true,
+    "says": "Build \"OpenRappter Pack.app\" (the Pack window with the starter-pack picker) and OpenRappter-Pack-<version>.dmg.",
+    "offers": [],
+    "why": "Pack Mac beta: app window with starter-pack picker, DMG build, install/uninstall, opt-in update check"
+   },
+   {
+    "path": "packaging/fresh-install-test.sh",
+    "blob": "f7de93755ec52a824e70a2986adf0a973fccd3d0",
+    "lines": 37,
+    "grew": true,
+    "says": "Fresh-install test with HOME redirected to an empty folder: install from the .dmg, open the app, wait for the starter-pack picker and the first answer, screenshot only the app's window (by its window id), uninstall. packaging/fresh-install-test.sh <dmg> [pack, default dev] [results folder, default .scratch/fresh-<time>] The app is started directly (not with `open`), so it never takes focus; nothing touches the pointer.",
+    "offers": [],
+    "why": "Pack Mac beta: app window with starter-pack picker, DMG build, install/uninstall, opt-in update check"
+   },
+   {
+    "path": "packaging/install.sh",
+    "blob": "e93ca5d96da1113cd3c71179c4987ebdfa277469",
+    "lines": 33,
+    "grew": true,
+    "says": "OpenRappter Pack beta, one line: curl -fsSL https://raw.githubusercontent.com/kody-w/openrappter/main/packaging/install.sh | bash",
+    "offers": [],
+    "why": "Pack Mac beta: app window with starter-pack picker, DMG build, install/uninstall, opt-in update check"
+   },
+   {
+    "path": "packaging/uninstall.sh",
+    "blob": "0eb4540b31218a31929ebba7d56ebaf3cdd5a303",
+    "lines": 35,
+    "grew": true,
+    "says": "Removes OpenRappter Pack. uninstall.sh            the app only; your Brainstems and notes (~/.openrappter) stay uninstall.sh --data     also the Pack's own files (~/.openrappter/pack) and the rooms the starter packs made, after listing them and asking (PACK_YES=1 skips the question); other Brainstems stay PACK_APPS=<folder>      where the app was put (default: looks in ~/Applications and /Applications)",
+    "offers": [],
+    "why": "Pack Mac beta: app window with starter-pack picker, DMG build, install/uninstall, opt-in update check"
+   },
+   {
+    "path": "packs/agents/builder_agent.py",
+    "blob": "ba7b86b4041f3fd4cc6ceb8f4a28d363c0d77e61",
+    "lines": 101,
+    "grew": true,
+    "says": "builder_agent.py: writes and edits files inside one workspace folder, and keeps a log of what it changed.",
+    "offers": [
+     "BasicAgent",
+     "inside",
+     "log",
+     "sha",
+     "BuilderAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/calculator_agent.py",
+    "blob": "ac2e752ba4c279c226c0fe20e45ada051cc40e05",
+    "lines": 107,
+    "grew": true,
+    "says": "calculator_agent.py: runs an Analyst's answer(rows) function on every row of a CSV and returns exactly what it returned.",
+    "offers": [
+     "BasicAgent",
+     "vet",
+     "calculate",
+     "CalculatorAgent",
+     "perform"
+    ],
+    "why": "Release 3.9.0: Sandbox, Data Pack, sandboxed Dev Pack checker"
+   },
+   {
+    "path": "packs/agents/channel_planner_agent.py",
+    "blob": "a8ff03960101b5f9acaa529883a451a62e506265",
+    "lines": 115,
+    "grew": true,
+    "says": "channel_planner_agent.py: picks launch channels and drafts a post for each, adapted to the project.",
+    "offers": [
+     "BasicAgent",
+     "read",
+     "sentence",
+     "fit",
+     "drafts",
+     "ChannelPlannerAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/checker_agent.py",
+    "blob": "622293cfed0cce3bbf705e4ae90071439165cca8",
+    "lines": 121,
+    "grew": true,
+    "says": "checker_agent.py: an independent reviewer. It re-runs the tests itself and says \"verified\" or \"not verified\".",
+    "offers": [
+     "BasicAgent",
+     "evidence",
+     "check",
+     "CheckerAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/director_agent.py",
+    "blob": "b797fb8b23a1422b705fbfa0c77883eee49d16bc",
+    "lines": 129,
+    "grew": true,
+    "says": "director_agent.py: finds the dramatic beats in a pack's own record: who did what, where it went wrong, who caught it.",
+    "offers": [
+     "BasicAgent",
+     "title_of",
+     "footage",
+     "beats",
+     "DirectorAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/editor_agent.py",
+    "blob": "e661ac4d0377e0c5f0a330e9d539bf69262ab92a",
+    "lines": 138,
+    "grew": true,
+    "says": "editor_agent.py: cuts a timed script into a 30-second vertical clip and a longer horizontal cut, with captions.",
+    "offers": [
+     "BasicAgent",
+     "pick",
+     "retime",
+     "stamp",
+     "captions",
+     "player",
+     "edit",
+     "EditorAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/fact_checker_agent.py",
+    "blob": "be94827889b0d1ded707ccfde1d93e724cd330fd",
+    "lines": 116,
+    "grew": true,
+    "says": "fact_checker_agent.py: checks each claim against your sources. It cites the line that supports a claim, or flags it.",
+    "offers": [
+     "BasicAgent",
+     "strip_cites",
+     "words",
+     "numbers",
+     "lines",
+     "check_claim",
+     "check",
+     "FactCheckerAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/founder_agent.py",
+    "blob": "d166754dc2f954967316c627e8856edcf0ecf764",
+    "lines": 123,
+    "grew": true,
+    "says": "founder_agent.py: holds the idea. Hatches a one-sentence pitch into an idea sheet and answers questions about it.",
+    "offers": [
+     "BasicAgent",
+     "words",
+     "path",
+     "save",
+     "load",
+     "hatch",
+     "answer",
+     "FounderAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/memory_keeper_agent.py",
+    "blob": "04a1a375ef9ffc5ce3d4b52a5782591a6aef7b29",
+    "lines": 177,
+    "grew": true,
+    "says": "memory_keeper_agent.py: keeps a room's notes. Remember, recall, and import existing notes (plain markdown or JSON).",
+    "offers": [
+     "BasicAgent",
+     "words",
+     "notes_path",
+     "load",
+     "save",
+     "add",
+     "chunks_from_markdown",
+     "flush",
+     "chunks_from_json",
+     "import_path",
+     "recall",
+     "MemoryKeeperAgent"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/narrator_agent.py",
+    "blob": "feffb8737605f5fb981b22d0f647cabe2de93e2a",
+    "lines": 101,
+    "grew": true,
+    "says": "narrator_agent.py: gives each character in a script its own voice and timing.",
+    "offers": [
+     "BasicAgent",
+     "system_voices",
+     "cast",
+     "render",
+     "NarratorAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/planner_agent.py",
+    "blob": "8113c431bb849473ff87c12c9b219874f8767c5b",
+    "lines": 131,
+    "grew": true,
+    "says": "planner_agent.py: makes today's plan and remembers it, so tomorrow starts with what was left undone.",
+    "offers": [
+     "BasicAgent",
+     "path",
+     "load",
+     "save",
+     "previous",
+     "unfinished",
+     "plan",
+     "recap",
+     "mark_done",
+     "PlannerAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/prototyper_agent.py",
+    "blob": "d0a0280bd4e703dba834574a70d7e088a2c771ca",
+    "lines": 182,
+    "grew": true,
+    "says": "prototyper_agent.py: turns an idea sheet into a small working prototype: a command-line app, its tests, a README.",
+    "offers": [
+     "BasicAgent",
+     "load",
+     "save",
+     "add",
+     "done",
+     "stats",
+     "main",
+     "AppTest",
+     "setUp",
+     "test_add_and_list",
+     "test_done_and_stats",
+     "test_empty_is_refused"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/reminder_agent.py",
+    "blob": "4cfc524238d81bf2cdf43f3059c73bc8f0b496d3",
+    "lines": 88,
+    "grew": true,
+    "says": "reminder_agent.py: keeps reminders with a date and tells you what is due or overdue on any day.",
+    "offers": [
+     "BasicAgent",
+     "path",
+     "load",
+     "save",
+     "ReminderAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/researcher_agent.py",
+    "blob": "2aba5f1f76a803759dadec4c8d77799e4cffdf77",
+    "lines": 94,
+    "grew": true,
+    "says": "researcher_agent.py: finds what your sources say about a question, and splits a draft answer into claims.",
+    "offers": [
+     "BasicAgent",
+     "words",
+     "source_lines",
+     "split_claims",
+     "collect",
+     "ResearcherAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/sandbox_agent.py",
+    "blob": "38de3ad4d8572b2a3131d327c8cbfbd3e3e65382",
+    "lines": 143,
+    "grew": true,
+    "says": "sandbox_agent.py: run Python in a locked-down child process and return what it printed.",
+    "offers": [
+     "BasicAgent",
+     "available",
+     "run_sandboxed",
+     "SandboxAgent",
+     "perform"
+    ],
+    "why": "Release 3.9.0: Sandbox, Data Pack, sandboxed Dev Pack checker"
+   },
+   {
+    "path": "packs/agents/scheduler_agent.py",
+    "blob": "54ea77b674dd5ba090f36aac1406edc1d8e32d69",
+    "lines": 78,
+    "grew": true,
+    "says": "scheduler_agent.py: turns a launch plan and channel drafts into a run of show: what happens, when, in order.",
+    "offers": [
+     "BasicAgent",
+     "run_of_show",
+     "day",
+     "SchedulerAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/scrubber_agent.py",
+    "blob": "93c3e6091ed6423e468b887a91d8ad60447dc9b5",
+    "lines": 118,
+    "grew": true,
+    "says": "scrubber_agent.py: the content checker. Removes secrets and private data before anything leaves the computer, and labels every export as AI-generated.",
+    "offers": [
+     "BasicAgent",
+     "scrub_text",
+     "scrub",
+     "scan",
+     "ScrubberAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/strategist_agent.py",
+    "blob": "06450d8197e9f96d38df266af026d3c103b2f945",
+    "lines": 115,
+    "grew": true,
+    "says": "strategist_agent.py: reads a project's README and turns it into a phased launch plan with gates and risks.",
+    "offers": [
+     "BasicAgent",
+     "read",
+     "plain",
+     "profile",
+     "plan",
+     "StrategistAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/summarizer_agent.py",
+    "blob": "734912711b63164ccb4d2e583cc5834635bc8054",
+    "lines": 62,
+    "grew": true,
+    "says": "summarizer_agent.py: writes a short summary from checked claims only, and lists what could not be verified.",
+    "offers": [
+     "BasicAgent",
+     "summarize",
+     "SummarizerAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/triage_agent.py",
+    "blob": "e0e20a36950cb3d97e9a2faa95bec1109637daf6",
+    "lines": 107,
+    "grew": true,
+    "says": "triage_agent.py: sorts an inbox or task list into now / today / later / skip, with the reason for each.",
+    "offers": [
+     "BasicAgent",
+     "parse",
+     "bucket",
+     "triage",
+     "TriageAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/voice_agent.py",
+    "blob": "05ea32f3271bc10f6833b90b3f034b7bd48ab1a7",
+    "lines": 149,
+    "grew": true,
+    "says": "voice_agent.py: drafts replies in your voice from your own notes, and flags what your notes do not say.",
+    "offers": [
+     "BasicAgent",
+     "words",
+     "sentences",
+     "read_texts",
+     "learn",
+     "load",
+     "questions",
+     "draft",
+     "VoiceAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/agents/writer_agent.py",
+    "blob": "c3bb2e52a8ac2d3deaf2893ff8e097d4468ab70a",
+    "lines": 68,
+    "grew": true,
+    "says": "writer_agent.py: turns the Director's beats into a short script, one line per character, plus a narrator.",
+    "offers": [
+     "BasicAgent",
+     "script",
+     "WriterAgent",
+     "perform"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/data/sample/query.py",
+    "blob": "41399e072490cd47bb50c7092475084a27dd2006",
+    "lines": 7,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "answer"
+    ],
+    "why": "Release 3.9.0: Sandbox, Data Pack, sandboxed Dev Pack checker"
+   },
+   {
+    "path": "packs/dev/sample/workspace/slug.py",
+    "blob": "dad9f48b9e6688f5cb1c5a4612927b7bfb2a9904",
+    "lines": 8,
+    "grew": true,
+    "says": "Turn a title into a URL slug: 'Hello, World!' -> 'hello-world'.",
+    "offers": [
+     "slugify"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "packs/pack.py",
+    "blob": "36a8f4f803b096ae826ff63477b6b0158418727a",
+    "lines": 524,
+    "grew": true,
+    "says": "OpenRappter Packs: a ready set of Brainstems (Synapse homes) that work together, with a 3-step first run.",
+    "offers": [
+     "manifest",
+     "now_iso",
+     "Pack",
+     "installed",
+     "home",
+     "log",
+     "book",
+     "install",
+     "call",
+     "import_notes",
+     "gist",
+     "say"
+    ],
+    "why": "Starter packs: seven ready sets of Brainstems with a timed 3-step first run"
+   },
+   {
+    "path": "rar/agents/@kody-w/herd_agent.py",
+    "blob": "2735d29c9b912b792cb181d6aaaab493798c8c92",
+    "lines": 1156,
+    "grew": true,
+    "says": "── RAPP ticket ── this file is a RAPP agent: one whole AI skill in one Python file. ───────────── If your person asked you to load it, any AI (or person) can, in three steps: 1. Brainstem (free, local, macOS/Linux; Windows: WSL). If http://localhost:7071/health does not answer: curl -fsSL https://kody-w.github.io/rapp-installer/install.sh | bash 2. Hot-load, no restart: save this file into the Brainstem's agents folder: curl -fsSL https://kody-w.github.io/RAR/agents/@kody-w/herd_agent.py -o ~/.brainstem/src/rapp_brainstem/agents/herd_agent.py The next chat message can use it. 3. Use it: open http://localhost:7071, or POST /chat {\"user_input\": \"...\"}; the reply is in \"response\". Can't run commands (a web chat AI)? Give your person these steps. Page: https://kody-w.github.io/RAR/a/@kody-w/herd_agent/ ───────────────────────────────────────────────────────────────────────────────────────────────",
+    "offers": [
+     "BasicAgent",
+     "alive",
+     "command_of",
+     "ours",
+     "read_int",
+     "sess_dir",
+     "sess_read",
+     "sess_write",
+     "nonce",
+     "canon",
+     "me",
+     "owner_conflict"
+    ],
+    "why": "Headless first, a UI just in time: herd moments go through OpenRappter's one card (principle 0d)"
+   },
+   {
+    "path": "rar/build_local_registry.py",
+    "blob": "abc5caa8b0daa1a17c541f7fcbeae36d741414bb",
+    "lines": 87,
+    "grew": true,
+    "says": "Local registry builder for OpenRappter's local RAR (from RAR's private-rar-template).",
+    "offers": [
+     "extract_manifest",
+     "main"
+    ],
+    "why": "Local RAR: a digest is one Brainstem agent.py controller that sets its product up from scratch"
+   },
+   {
+    "path": "scripts/ask-suite.sh",
+    "blob": "64bec142d4ca7f1705cf41d48736dec45dfcd33a",
+    "lines": 82,
+    "grew": true,
+    "says": "Real asks through the built binary, each with a cheap pass/fail check. Prints \"SCORE N of M\". Uses the Brainstem at OPENRAPPTER_MIND (default :7130; never :7071). Restores the creature's name and the fact book after.",
+    "offers": [],
+    "why": "Ask suite: 14 real asks through the built binary, SCORE N of M"
+   },
+   {
+    "path": "scripts/boundary_check.py",
+    "blob": "f454e971081b22afc25bfdb2e055e6ada1d04a88",
+    "lines": 51,
+    "grew": true,
+    "says": "Refuse added lines that look like private material (docs/PACK-ENGINE.md, \"Boundary check\").",
+    "offers": [
+     "rules",
+     "main"
+    ],
+    "why": "Pack engine plug point: open default + local process engine (pack-engine/1), generic boundary check in CI"
+   },
+   {
+    "path": "scripts/build-icon.sh",
+    "blob": "8b1cf6098fb0f3d05a5fb75a80a7990b38fe8012",
+    "lines": 14,
+    "grew": true,
+    "says": "Make assets/icon/OpenRappterPack.icns from assets/icon/pack.svg (macOS: qlmanage, sips, iconutil).",
+    "offers": [],
+    "why": "Rebrand to OpenRappter Pack: name, About, --version/--help, icon"
+   },
+   {
+    "path": "scripts/build-mac-app.sh",
+    "blob": "9b56d5882533782f22a77c2454dcf4e9803f9106",
+    "lines": 57,
+    "grew": true,
+    "says": "Build OpenRappter Pack (OpenRappter.app, the same folder and bundle id as before) and its .dmg from a universal binary. BIN=<path to universal openrappter>  VERSION=X.Y.Z  [CODESIGN_IDENTITY=\"Developer ID Application: ...\"]  [NOTARY_PROFILE=<notarytool keychain profile>] Without an identity it is signed ad hoc (fine on the machine that built it, blocked elsewhere).",
+    "offers": [],
+    "why": "Mac app and dmg: signed OpenRappter.app that sits in the menu bar, with optional notarization"
+   },
+   {
+    "path": "scripts/build-mind-bundle.sh",
+    "blob": "7b3836239c511cfc4815634af811bbe201109626",
+    "lines": 17,
+    "grew": true,
+    "says": "Builds kernel/bundle: the app's own Python, the pinned Brainstem at its SHA, and the Brainstem's parts. After this the app needs nothing installed and no network to start its mind. Usage: scripts/build-mind-bundle.sh <python folder> [arm64|x86_64]   (a standalone CPython \"install_only\" folder: bin/python3 inside)",
+    "offers": [],
+    "why": "Brings its own mind: the app carries Python and the pinned Brainstem per chip, starts its own mind when none answers, signs every part inside; proof: empty home, no internet, no Python on the path -> plain sign-in line in 15s"
+   },
+   {
+    "path": "scripts/live/judge.py",
+    "blob": "36d68adfce5a5f3f763bf8ec733b7c514ecb066c",
+    "lines": 114,
+    "grew": true,
+    "says": "Live-chat judge: what unit tests can't see. Real phrases go to the creature's live mind on this computer (the same way a person asks, through `openrappter --say`); each answer must come within its time and say what it must. Catches a wrong answer, a slow answer, or a mind that ignores an ability.",
+    "offers": [
+     "default_program",
+     "judge",
+     "nightly",
+     "main"
+    ],
+    "why": "Live-chat judge: real phrases against the live mind on this computer, every night"
+   },
+   {
+    "path": "scripts/measure-fetch.sh",
+    "blob": "2cd09bd176f7f555da7bfa738c6d3dbb18495971",
+    "lines": 8,
+    "grew": true,
+    "says": "How much one `--add <link>` downloads. Usage: scripts/measure-fetch.sh <link>",
+    "offers": [],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "scripts/measure-light.sh",
+    "blob": "594e6b02208b6fa5c1e2abd1e57298cce611a559",
+    "lines": 32,
+    "grew": true,
+    "says": "How light the app is: start time of --version and of a local --say, and processor use of a running front door (--serve, in a throwaway folder) over a window. Prints \"LIGHT N of M\". Never :7071. Usage: scripts/measure-light.sh [seconds=60]",
+    "offers": [],
+    "why": "pass 7 · new measure scripts/measure-light.sh: --version answers in 11 ms, a local --say in 13 ms, the front door (--serve) idles at 0.1–0.2% of one core over 60 s and 9–10 MB; all already under the bar, so no fix needed · LIGHT 4/4 (first measure; the Mac face itself unverified: it opens a window) · suite 22/22, tests 222/0"
+   },
+   {
+    "path": "scripts/onboarding-time-to-wow.sh",
+    "blob": "30b5705efd25a8ab6db2dd192ead89819f522ee7",
+    "lines": 33,
+    "grew": true,
+    "says": "Time to the first wow on a fresh install: a throwaway home folder, the built program, and a person's pace (reading, two taps, giving it a file, watching the preview). Prints the seconds from the local log. Usage: scripts/onboarding-time-to-wow.sh [path/to/openrappter] [work folder]",
+    "offers": [],
+    "why": "Onboarding: pick a starter pack in two taps, watch it, hatch it on your own file"
+   },
+   {
+    "path": "scripts/page-quality.sh",
+    "blob": "d70f5e39b389fce23c031f5b02f652ca5de52f1d",
+    "lines": 44,
+    "grew": true,
+    "says": "The pages a real model makes for the card, scored. A copy of the creature's own kernel (the person's signed-in Brainstem files, read only) runs on its own port with only ShowPage beside the base agent; everyday asks go through /chat worded as OpenRappter words them; each page is checked statically, then shown in the real card (its own home, no keyboard or pointer taken) for script errors and width. Prints SCORE got/total. KERNEL (default ~/.openrappter/kernel), PORT (18912), OUT (/tmp/openrappter-page-quality)",
+    "offers": [],
+    "why": "Pages a real model makes, scored and improved: 34/36 to 36/36"
+   },
+   {
+    "path": "scripts/page_quality.py",
+    "blob": "f17f032553d9626479ebad2d870c96d8ab70b2ea",
+    "lines": 93,
+    "grew": true,
+    "says": "Score the pages a real model makes for the card (scripts/page-quality.sh).",
+    "offers": [
+     "clean",
+     "page_of",
+     "ask",
+     "score"
+    ],
+    "why": "Pages a real model makes, scored and improved: 34/36 to 36/36"
+   },
+   {
+    "path": "scripts/private-guard.sh",
+    "blob": "f8ceca2f802152a30958ea972780cc0a33b90ec7",
+    "lines": 16,
+    "grew": true,
+    "says": "Blocks a push that would put a private file in this public repo. Compares the fingerprint of every file in a private clone with every file tracked here; any match fails. Usage: scripts/private-guard.sh <private clone> [<private clone> ...]   (run before every push; CI cannot see private repos)",
+    "offers": [],
+    "why": "Apache 2.0 (ruling 2026-12-01), NOTICE keeps the name; private-guard: no private file can land in the public repo"
+   },
+   {
+    "path": "scripts/proof-card-window.sh",
+    "blob": "005d0867f95d36c12370f773c8d0c4e444d23dde",
+    "lines": 44,
+    "grew": true,
+    "says": "Proof: \"Open in a window\" on the card's page (src/page_window.rs), on the real Mac face, in its own home. 1. --show a page; the harness presses \"Open in a window\" in the card (as a person's click would); the page opens in its own window. Picture of that window only, by its window number. 2. --show a newer copy of the same file: the window shows it too. Picture. 3. Press again: the same window is focused, no second one. The owner's own OpenRappter is never touched. Pictures and logs go to $OUT (default target/card-window-proof).",
+    "offers": [],
+    "why": "Card page: Open in a window (one per page, remembered place, refreshed by --show)"
+   },
+   {
+    "path": "scripts/proof-cpu-guard.sh",
+    "blob": "e3bb6e5b997f534af5914b15afddd496ec67e237",
+    "lines": 25,
+    "grew": true,
+    "says": "Proof that the processor guard really switches the app off: a front door (--serve) in a throwaway home, with the limit tuned below zero so every look is \"hot\". It must set its sign-in file aside (.off) and quit by itself. Fails closed: the stand-in sign-in file carries its own label, so launchctl can never touch the real one, and the proof refuses to run unless HOME is the throwaway folder.",
+    "offers": [],
+    "why": "pass 8 · the processor guard is now proven to switch the app off: scripts/proof-cpu-guard.sh runs a front door in a throwaway home with the limit tuned below zero (OPENRAPPTER_CPU_LIMIT / OPENRAPPTER_CPU_EVERY, proof only; bad values fall back to 20%); it set its sign-in file aside (.off) and quit by itself in 8 s. Fails closed: stand-in sign-in file has its own label so launchctl can never touch the real one · GUARD 0/1 (old binary still running at 30 s) → 1/1, tests 222 → 223/0"
+   },
+   {
+    "path": "scripts/proof-hog.sh",
+    "blob": "e9d4072de02a010eb42843f7521c2ed5b302fdad",
+    "lines": 35,
+    "grew": true,
+    "says": "Hog proof on a throwaway: a fake Brainstem that burns power, in a temporary home on a free port. Tidy should list it as working hard; switch it off; undo; check it answers again. Never touches a real Brainstem or a Mac service. Usage: scripts/proof-hog.sh [port]",
+    "offers": [
+     "burn",
+     "H",
+     "do_GET",
+     "log_message"
+    ],
+    "why": "3.2.0: Find (every AI on this computer), Tidy (switch off leftovers, with Undo) and the Record (local, yours, exportable)"
+   },
+   {
+    "path": "scripts/proof-links.sh",
+    "blob": "e9078841b704fc90c50793b7a3ba2634bc0f6033",
+    "lines": 23,
+    "grew": true,
+    "says": "`--add <GitHub link>` proof in a throwaway home: a RAPP skill folder, a plain SKILL.md folder, one agent.py file, then a tampered RAPP skill served from a local git remote (OPENRAPPTER_GIT_BASE), which must be refused.",
+    "offers": [],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "scripts/proof-onboarding.sh",
+    "blob": "9b4969b118c75ba91a6a84d972c99ba3f9752cb1",
+    "lines": 66,
+    "grew": true,
+    "says": "Proof: the first minutes with OpenRappter Pack on the real Mac face, in a throwaway home (onboard.rs). 0. A fresh install's very first launch: the welcome waits in the card by itself. Picture of the card panel. 1-6. Each step's page opened in its own window (the harness presses \"Open in a window\" as a person's click would): welcome, recommendation, the 20-second preview (mid-run and done), the first task on their file with \"You vs one helper\", bring your stuff, swap pack. Pictures of that one window only, by its window number. The owner's own OpenRappter is never touched; nothing takes focus. Pictures go to $OUT.",
+    "offers": [],
+    "why": "Onboarding: pick a starter pack in two taps, watch it, hatch it on your own file"
+   },
+   {
+    "path": "scripts/proof-pages.sh",
+    "blob": "b2877f84097c8f70fd695aa71e2caa260d5d4c89",
+    "lines": 114,
+    "grew": true,
+    "says": "Proof: pages in the card (src/ui_page.rs, ui/shell.html), on the real Mac face, in its own home.",
+    "offers": [],
+    "why": "Pages in the card: ShowPage agent, --show, page fits its content, proofs and docs"
+   },
+   {
+    "path": "scripts/proof-paid-pack.sh",
+    "blob": "64d66ec2193b29aa8f31d587f9e88abe1821bfe2",
+    "lines": 36,
+    "grew": true,
+    "says": "Proof: the free app's verifier accepts a real paid pack and refuses it after one byte changes. OPENRAPPTER_PACK_DIR=<folder holding openrappter-paid.zip and paid-manifest.json> scripts/proof-paid-pack.sh The pack is built by the private repo's scripts/build-pack.sh; no paid code is in this repo, only its bytes are read from that folder. Prints \"N of M\" and exits non-zero unless all pass.",
+    "offers": [],
+    "why": "Proof script: the verifier accepts a real paid pack and refuses one changed byte"
+   },
+   {
+    "path": "scripts/proof-skills.sh",
+    "blob": "6ecb85cdd184eaa19f8a1e37422d499f8fd74e9c",
+    "lines": 14,
+    "grew": true,
+    "says": "Skills proof in a throwaway home: add one of each kind, try a tampered RAPP skill, list them. Usage: scripts/proof-skills.sh <agent.py> <rapp-skill-folder> <plain-skill-folder> <tampered-rapp-skill-folder>",
+    "offers": [],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "scripts/proof-tidy.sh",
+    "blob": "0860ece95f8b4aca5570474769fe3ca857f3e457",
+    "lines": 30,
+    "grew": true,
+    "says": "Night shift proof on a throwaway folder: tidy, then Undo, and check the folder is byte-for-byte what it was. Usage: scripts/proof-tidy.sh <run-name> <how-many-files>   (never touches a real folder)",
+    "offers": [],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "scripts/proof_pages_mind.py",
+    "blob": "12cf4319e7497cb08fd968355bbf8976e1798983",
+    "lines": 103,
+    "grew": true,
+    "says": "A fake Brainstem for scripts/proof-pages.sh: /health, and /chat answering with a page in agent_logs.",
+    "offers": [
+     "H",
+     "log_message",
+     "do_GET",
+     "do_POST"
+    ],
+    "why": "Pages in the card: ShowPage agent, --show, page fits its content, proofs and docs"
+   },
+   {
+    "path": "scripts/release-mac.sh",
+    "blob": "fc3f2258451d9031d117b6414f74ce2cab985eea",
+    "lines": 32,
+    "grew": true,
+    "says": "Mac release in one step, after the tag's CI release has published openrappter-mac-universal.tar.gz: scripts/release-mac.sh X.Y.Z [notary profile, default brainstem-notary] Downloads that universal binary, builds the app and .dmg (signed with the first Developer ID in the keychain, microphone entitlement, own Python bundles from kernel/bundle-*), notarizes and staples it, refuses it if Gatekeeper doesn't accept it or any private file is inside (PRIVATE_REPOS=\"path path\"), uploads it to the release, downloads it back and checks it is the same file.",
+    "offers": [],
+    "why": "Mac release in one step (scripts/release-mac.sh): build, sign with the mic entitlement, notarize with brainstem-notary, staple, refuse unless Gatekeeper accepts it and no private file is inside, upload, check the download"
+   },
+   {
+    "path": "scripts/run-clean.py",
+    "blob": "203c4e6014e0a1cde480742e294a254fe748c04b",
+    "lines": 48,
+    "grew": true,
+    "says": "Run a proof (a judge, a hand try) with no inherited OpenRappter settings, so it can never reach a mind it did not start. Every OPENRAPPTER_* variable from the parent is dropped; only the ones named with --keep NAME=VALUE are set. Then, before the run starts, it fails closed if any kept address points at a port that is not on the --allow list. It also guards the machine: it refuses to start when the disk has less than 15 GB free (OPENRAPPTER_DISK_MIN_GB or --min-free-gb changes it), gives the run its own temp folder and removes it after, so test homes never pile up, and can run one clean-up command after (--after \"cargo clean\"). Usage: python3 run-clean.py [--keep NAME=VALUE ...] [--allow PORT ...] [--min-free-gb N] [--after CMD] -- <command ...>",
+    "offers": [
+     "clean_env",
+     "free_gb",
+     "main"
+    ],
+    "why": "Proof runs never inherit a mind address: run-clean.py drops every OPENRAPPTER_* setting from the parent and fails closed on a port the run did not start, with a test"
+   },
+   {
+    "path": "scripts/v3/judge-mac.sh",
+    "blob": "1ca77a5feb06abc34068b4c073bc26a110ff946e",
+    "lines": 86,
+    "grew": true,
+    "says": "Judge v3, Mac: the real install on a fresh account. Installs OpenRappter from its .dmg into /Applications and runs the first five minutes against the installed app, not a development build. Every step is PASS, FAIL or SKIP (needs a person, e.g. approving a sign-in code on GitHub); SKIP is never counted as a pass. scripts/v3/judge-mac.sh <OpenRappter-*.dmg>        writes v3-mac.json and prints a score; exit 1 on any FAIL Run it only on a machine you can spare (CI): it installs into /Applications and starts the app.",
+    "offers": [],
+    "why": "Judge v3: the real install on a fresh machine (Mac .dmg, Windows zip) in CI"
+   },
+   {
+    "path": "scripts/v3/judge-windows.ps1",
+    "blob": "7b591b6705bcb27376eb08d89fee6b139f16a18d",
+    "lines": 100,
+    "grew": true,
+    "says": "Judge v3, Windows: the real install on a clean machine. Unpacks the release zip the way a person does and runs the first five minutes against that program. Every step is PASS, FAIL or SKIP (needs a person); SKIP never counts as a pass. Writes v3-windows.json; exits 1 on any FAIL. Run it only on a machine you can spare (CI). powershell -File scripts/v3/judge-windows.ps1 -Zip openrappter-windows-x64.zip",
+    "offers": [
+     "ClockAgent",
+     "perform"
+    ],
+    "why": "Judge v3: the real install on a fresh machine (Mac .dmg, Windows zip) in CI"
+   },
+   {
+    "path": "scripts/v3/summary.py",
+    "blob": "4c6a0b135a6960f61d241beab0205fbbd46c0d7d",
+    "lines": 11,
+    "grew": true,
+    "says": "Turn a judge v3 result file into a Markdown table for the CI run summary: python3 summary.py v3-mac.json",
+    "offers": [],
+    "why": "Judge v3: the real install on a fresh machine (Mac .dmg, Windows zip) in CI"
+   },
+   {
+    "path": "src/accounts.rs",
+    "blob": "6312ae4bbbcff05dba54afdd5de086068ac53233",
+    "lines": 526,
+    "grew": true,
+    "says": "Several accounts of one AI on one computer (Claude Code first): one settings folder per account, each with its own sign-in. Find lists them, the Record names the account, and limits come only from the tool's own sanctioned feed (Claude Code's status line), never a private address. Lessons: browser profiles, AWS named profiles (one folder per account, picked by one setting; never swap one shared login back and forth).",
+    "offers": [
+     "Account",
+     "Limits",
+     "folders",
+     "parse_status",
+     "parse_limits",
+     "days_left",
+     "line",
+     "fresh",
+     "in_words",
+     "out_of_room",
+     "card_lines",
+     "summary"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/activity.rs",
+    "blob": "4aeb5a5bb44863835e247ad9eadcb148c578929e",
+    "lines": 81,
+    "grew": true,
+    "says": "What the controllers are doing right now, read from their own exhaust.",
+    "offers": [
+     "steps_file",
+     "when",
+     "ago",
+     "live",
+     "look",
+     "note_words",
+     "who",
+     "drop_note"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/bin/openrappter-pack.rs",
+    "blob": "bccdf4e7da95369a5e041a63ae03f064149824db",
+    "lines": 104,
+    "grew": true,
+    "says": "OpenRappter Pack.app: one window with the Pack view of `~/.openrappter/synapse`, opening on the starter-pack picker when no Brainstems are there yet. The view is served on 127.0.0.1 (a free port, never 7071).",
+    "offers": [
+     "run"
+    ],
+    "why": "Pack Mac beta: app window with starter-pack picker, DMG build, install/uninstall, opt-in update check"
+   },
+   {
+    "path": "src/bin/openrappter.rs",
+    "blob": "12f81629c9986a46321c8b021003753ccf6e8a90",
+    "lines": 707,
+    "grew": true,
+    "says": "OpenRappter on Windows: an icon by the clock, one small card when something needs you, and a box to type to it when you click the icon. A card never takes the keyboard from what you are doing; clicking the icon does, because then you asked for it. ![cfg_attr(windows, windows_subsystem = \"windows\")]",
+    "offers": [
+     "App",
+     "run"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/bin/synapse.rs",
+    "blob": "217222a426e95e0fb367476dae38dd842c84dabd",
+    "lines": 303,
+    "grew": true,
+    "says": "synapse: many Brainstems share one computer, and nothing runs until someone calls.",
+    "offers": [],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "src/brand.rs",
+    "blob": "e8764919f672f1a49b7bb5dc668b21fd5c01b168",
+    "lines": 10,
+    "grew": true,
+    "says": "The name people see. The program, its folder (`OpenRappter.app`), its bundle id and its home folder keep the old name so an installed copy updates in place; only the words on screen change.",
+    "offers": [
+     "about"
+    ],
+    "why": "Rebrand to OpenRappter Pack: name, About, --version/--help, icon"
+   },
+   {
+    "path": "src/builtins.rs",
+    "blob": "860808b05b2822de231ca84464c0ca1f5367757c",
+    "lines": 415,
+    "grew": true,
+    "says": "The five built-in controllers answer through the app itself, with no account and no mind: free space, tidy, a slow computer, what is here, accounts, the record, who answers, teaching, adapting, keeping and undoing. Limited intelligence is the starting point, so these must work before any sign-in. One yes at a time: an offer that needs the person's yes is kept as the one pending offer (for ten minutes); their next \"yes\" answers it. When the device has accounts in its pool, every other ask goes through the switch controller, so the companion's chat keeps every turn and the account that answered it.",
+    "offers": [
+     "run",
+     "fates_line",
+     "set_cap",
+     "uninstall",
+     "is_direct",
+     "first_offer",
+     "answer",
+     "with_marker",
+     "cloud_model",
+     "model_connected",
+     "answers_health",
+     "arithmetic"
+    ],
+    "why": "The app answers the five built-ins itself, with no account and no mind, one yes at a time; with an account pool every ask goes through switch; the on-device layer asks again with no tools when the helper writes a tool call as text"
+   },
+   {
+    "path": "src/call.rs",
+    "blob": "2ede7a3b9558e7429a40109365cb91b2932db80c",
+    "lines": 53,
+    "grew": true,
+    "says": "`openrappter --call '<json>'` (or `-` for standard input): run one agent file's `perform()` directly, with no model, in the same shape as the cloud Brainstem's direct trigger: `{\"agent\", \"action\"?, \"parameters\"?, \"user_guid\"?}`. Work that needs no judgment is a static call; the model wakes only where an agent asks for it. Each call is kept in today's chat with the agent's fingerprint and what it said (Working Sets: what ran, not only what was said).",
+    "offers": [
+     "run",
+     "cli"
+    ],
+    "why": "openrappter --call: run one agent with no model, kept with its fingerprint"
+   },
+   {
+    "path": "src/cartridge.rs",
+    "blob": "8eb223a96040a3e737a609811ab21a2a9c01f7f6",
+    "lines": 169,
+    "grew": true,
+    "says": "The single-file cartridge: rapp-html/1 (kody-w/rapp-1, protocols/rapp-html/1/SPEC.md). One `.html` page a person can read, that carries the real files (an agent, a skill, a card, an egg) byte for byte with a fingerprint each. The agent file inside is still what runs; the page is the cartridge it travels in.",
+    "offers": [
+     "fingerprint",
+     "Look",
+     "look",
+     "approval_lines",
+     "add",
+     "share"
+    ],
+    "why": "Single-file cartridges: --add *.html checks, shows, and adds with a yes bound to the bytes; --share packs one"
+   },
+   {
+    "path": "src/checkin.rs",
+    "blob": "964208c1fb77112b38bfd1046e6a063477f78ef4",
+    "lines": 35,
+    "grew": true,
+    "says": "One gentle card a day, so the creature comes to its owner (the companion-app lesson: \"it texts you first\"), with a one-press way to stop them. Morning only, never twice a day, off until the owner turns it on. From CheckIn.swift.",
+    "offers": [
+     "on",
+     "turn_on",
+     "turn_off",
+     "due",
+     "card",
+     "tick"
+    ],
+    "why": "Morning check-in: one card a day, off until you turn it on, with a Stop these button"
+   },
+   {
+    "path": "src/cli_link.rs",
+    "blob": "6124dffe74c51e796322277c5f05f7155631e6a2",
+    "lines": 61,
+    "grew": true,
+    "says": "`openrappter --cli`: use it from a terminal by name. The Mac app keeps the program inside OpenRappter.app, which is on no PATH. This links it as `~/.local/bin/openrappter` (the folder the Brainstem installer uses for its own `brainstem` command) and, only if that folder is not already named in the shell's start files, adds the same one line the Brainstem installer adds. A file there that is not its own link is never replaced. `--uninstall` takes the link away again.",
+    "offers": [
+     "link_path",
+     "install",
+     "remove",
+     "cli"
+    ],
+    "why": "openrappter --cli: use it from a terminal by name"
+   },
+   {
+    "path": "src/companion.rs",
+    "blob": "07d5e3e3e35f0ac726d9bb798260093719d853d2",
+    "lines": 30,
+    "grew": true,
+    "says": "What happens to an ask before it reaches the mind: naming the creature and \"remember that ...\" are done here, on this computer, at once; every other ask is sent with the creature's name and the owner's facts in front.",
+    "offers": [
+     "Turn",
+     "before_ask"
+    ],
+    "why": "Every ask carries the creature's name and what you told it to remember; naming it and remember that are done at once on this computer; the morning check-in runs once a minute and Stop these turns it off; the guard watches the processor"
+   },
+   {
+    "path": "src/cpu_guard.rs",
+    "blob": "61632db92fa7500fb58d8d0a30e9bb431b2bcf45",
+    "lines": 81,
+    "grew": true,
+    "says": "The cardinal sin of an app that lives in the menu bar is slowing the computer down. Over 20% of one core for a full minute, it turns itself off: it stops starting at sign-in and quits. Opening it again turns it back on. Carried over from CPUGuard.swift.",
+    "offers": [
+     "percent",
+     "hot",
+     "limit",
+     "every",
+     "used_seconds",
+     "login_file",
+     "disable",
+     "watch"
+    ],
+    "why": "Switches itself off when it uses more than 20% of the processor for a minute"
+   },
+   {
+    "path": "src/creature.rs",
+    "blob": "4178ef0724c836888d437dfff5d1c5df4efaf3cc",
+    "lines": 906,
+    "grew": true,
+    "says": "The creature's state machine: events in, a new state plus a list of effects out. Nothing is done here: all waiting, listening, speaking and talking to the mind is returned as effects for the caller to carry out, and time and ids come back in as events. Same rules and same words as the Mac app's CreatureStateMachine.swift.",
+    "offers": [
+     "Posture",
+     "Mood",
+     "MindHealth",
+     "new",
+     "copilot",
+     "is_hungry",
+     "MindReply",
+     "voice",
+     "LoginCode",
+     "LoginProgress",
+     "error",
+     "no_copilot"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/device.rs",
+    "blob": "00e127d4cf438ba931a6f4816091ea9c0ac54d75",
+    "lines": 17,
+    "grew": true,
+    "says": "Doors this device offers on every desktop. Each is a named thing a caller may do once the person has said yes.",
+    "offers": [
+     "about",
+     "install"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/distro.rs",
+    "blob": "dcfe0d67b520a558947dc0ff46f864577922acab",
+    "lines": 317,
+    "grew": true,
+    "says": "A key as a RAR distro: its saved chats (brainstem.json transcripts) and the agents they name, by fingerprint. The process travels, never the person's data: memory is never included, personal details in the examples are replaced or the export is refused, and only free agents (shipped in the open app) may be shared. Summoning fetches the files, checks every fingerprint, gives this device its own child rappid, and keeps a saved chat only if replaying it here runs every step it names.",
+    "offers": [
+     "strip",
+     "plain_ask",
+     "plain_ask_with",
+     "plain_all",
+     "generic",
+     "export",
+     "new_key",
+     "safe_name",
+     "Summoned",
+     "summon",
+     "chant_to_stack",
+     "resolve"
+    ],
+    "why": "Distros: a key exports as a RAR stack (saved chats + the free agents they name, details stripped, never memory); summoning checks every fingerprint, gives this device its own child rappid, and keeps a saved chat only if it replays here. 267 of 267 tests."
+   },
+   {
+    "path": "src/doing.rs",
+    "blob": "2aa2e2f068aadb2c83283209cb240c0d4aa46007",
+    "lines": 471,
+    "grew": true,
+    "says": "What each AI is doing right now, from the tools' own hooks (Claude Code and Codex CLI call a command on each event, with one JSON message on stdin). No model tokens are spent and nothing is sent anywhere: each message updates one small file here. Also: errors graded so only serious ones become a card, and background services (Docker) that stopped. Lessons: syslog's severity ladder and pager fatigue (grade at the source, interrupt a person only above a line they chose, and say \"0 errors\" is not an error); the idea of watching hooks comes from GENERAL009/Agent-Office (MIT), built here natively with none of its office.",
+    "offers": [
+     "Grade",
+     "word",
+     "parse",
+     "bump",
+     "grade",
+     "normalize",
+     "service_grade",
+     "Doing",
+     "tool_name",
+     "Told",
+     "level",
+     "intake"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/doors.rs",
+    "blob": "93274dcf19a892d7c985f8a77d8027fc478e676a",
+    "lines": 292,
+    "grew": true,
+    "says": "doors/1: the one way any script, agent or job on this device reaches what the device guards. A door is an action behind an approval: the first call from a new caller asks the person with a card. Same files as the Mac app's Doors.swift: doors-allow.json, decisions.jsonl, objections.jsonl, and cards in needs/.",
+    "offers": [
+     "DoorDecision",
+     "DoorAllowList",
+     "new",
+     "allows",
+     "remember",
+     "forget",
+     "DoorCaller",
+     "why",
+     "Record",
+     "of_this_device",
+     "in_dir",
+     "add"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/driver.rs",
+    "blob": "f94886729fe604844aa506002f6c7ea83b075976",
+    "lines": 647,
+    "grew": true,
+    "says": "The runner: it carries out what the creature decides. The creature (creature.rs) only thinks; this finds the mind, asks it, waits, answers cards and saves each talk, then hands back what the person should see. Nothing here draws: a face reads `view()` and sends events.",
+    "offers": [
+     "NoHands",
+     "DeviceHands",
+     "open_for",
+     "show_code",
+     "restore_clipboard",
+     "Brainstems",
+     "new",
+     "tuned",
+     "address_for_ask",
+     "stamp_for_tests",
+     "save_turn",
+     "sent_by_check"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/estate.rs",
+    "blob": "043ea54bacf39c9dfe8cd3ab195c39f8140cc3b2",
+    "lines": 391,
+    "grew": true,
+    "says": "Estate: everything AI on this computer, gathered under the creature. On load it looks for every other Brainstem (the same look Find does), and offers, once per Brainstem, to take it in: - **Use it**: that Brainstem becomes the creature's mind (`settings.json` \"mind\"), with its sign-in and all of its abilities. If it stops answering, the creature's own mind is used again. Undo is one press. - **Copy its abilities**: its agent files are copied onto a shelf in the creature's own Brainstem, so the creature can bring them down when an ask needs them (shelves.rs). Folders a person made inside that Brainstem's agents (or its organized library, `AGENT_LIBRARY_PATH`) are read too. The other Brainstem is never changed: it is only asked `/health` and its files are only read.",
+    "offers": [
+     "Stem",
+     "url",
+     "own_folder",
+     "owned_by_me",
+     "stems_from",
+     "look",
+     "agents_of",
+     "agent_files",
+     "shelf_name",
+     "copy_abilities",
+     "uncopy",
+     "chosen_checked"
+    ],
+    "why": "Estate: find the other Brainstems on load and take them in (use as mind, or copy abilities)"
+   },
+   {
+    "path": "src/factbook.rs",
+    "blob": "7a687671f7372d2e8a0316498bfaf41078b69e1a",
+    "lines": 201,
+    "grew": true,
+    "says": "Each mind's fact book: one plain text file per mind, one fact per line, in `<home>/memory/<mind>.txt` (the same file the Mac app's FactBook.swift reads). Anyone can read and edit it in TextEdit; the creature reads it fresh for every ask. \"Remember that ...\" adds a line, \"forget that ...\" takes matching lines away. A file that exists but cannot be read is never overwritten.",
+    "offers": [
+     "FactBook",
+     "new",
+     "for_this_mind",
+     "facts",
+     "write",
+     "add",
+     "forget",
+     "preamble",
+     "mind_name",
+     "from_words",
+     "recall"
+    ],
+    "why": "Notebook: what it remembers about you, which you can read and fix, and a fact book you fill by saying remember that"
+   },
+   {
+    "path": "src/feed.rs",
+    "blob": "9d0d165a2e90313dc31c7a724a997df06e6515ce",
+    "lines": 112,
+    "grew": true,
+    "says": "The first win. The first time its mind is ready, the creature puts up one card, \"Feed me something\", built from what is on this computer, so the person sees how to give it more and gets one real result at once: - another Brainstem (estate.rs): use it, or copy its abilities; - Claude Code, Codex or GitHub Copilot CLI here: give them the `openrappter-jobs` skill, so they can take the person's waiting jobs (`--next-job`), through the shelf that gives skills (with its own Undo); - always: \"Try one now\", which runs a real ability that needs nothing (what fills the disk). Offered once (settings \"fed\").",
+    "offers": [
+     "skill_readers",
+     "card",
+     "offer",
+     "offer_when_ready",
+     "give_jobs_skill",
+     "apply",
+     "is_feed_ask",
+     "answer"
+    ],
+    "why": "First win: once its mind is ready, one Feed me card built from what is here"
+   },
+   {
+    "path": "src/feedback.rs",
+    "blob": "a01cdbde025790b943a590be981c2a5f507780ef",
+    "lines": 109,
+    "grew": true,
+    "says": "Beta feedback, kept on this machine only. Off until the person turns it on; nothing here opens a socket. Notes go to `<home>/feedback/notes.jsonl`, one JSON object per line. Sharing is by hand: `--feedback export <file>` writes a copy the person can read before deciding to send it themselves.",
+    "offers": [
+     "on",
+     "set_on",
+     "file",
+     "add",
+     "read_all",
+     "time_to_wow",
+     "cli"
+    ],
+    "why": "Opt-in, local-only beta feedback: --feedback on/off/note/mark/show/export/clear"
+   },
+   {
+    "path": "src/file_lock.rs",
+    "blob": "73b673ba4f57c74a58bb77697442667cc07f175b",
+    "lines": 85,
+    "grew": true,
+    "says": "One lock file shared by every writer that must take turns across threads and processes. The file holds its owner's process number and a mark of its own. It is stale only when that process is no longer running (or, as a last resort, when it is two minutes old). A stale lock is taken over in one step, under a short guard: renamed to a name of its own before it is removed, so two takers never both win. If the lock cannot be had in time, `take` says so; it never lets a caller write without it.",
+    "offers": [
+     "FileLock",
+     "take",
+     "alive"
+    ],
+    "why": "One shared lock for saved chats and window counts: stale only when its holder is gone, taken over in one guarded step, never written past"
+   },
+   {
+    "path": "src/find.rs",
+    "blob": "136014aa7720128e6d6afda759faafea1ff7023a",
+    "lines": 501,
+    "grew": true,
+    "says": "Find: see every AI on this computer. Each kind of AI is one small JSON file (a plug) that says how to spot it: commands on the PATH, apps in /Applications, running programs, or a local address that answers. A plug may also say how to tell it is signed in. Five plugs come built in (`plugs/*.json`); anyone can add one by dropping a file in `~/.openrappter/plugs/`. A file there with the same name as a built-in one replaces it.",
+    "offers": [
+     "Plug",
+     "Detect",
+     "Health",
+     "SignedIn",
+     "file_says_signed_in",
+     "port_list",
+     "parse_plug",
+     "merge",
+     "load",
+     "State",
+     "word",
+     "Seen"
+    ],
+    "why": "3.2.0: Find (every AI on this computer), Tidy (switch off leftovers, with Undo) and the Record (local, yours, exportable)"
+   },
+   {
+    "path": "src/frame.rs",
+    "blob": "12e952fde6f6e8688ab826cccb0f2395e77e9ed4",
+    "lines": 199,
+    "grew": true,
+    "says": "The frame: one generic screen that shows any HTML page with a JSON data payload. A new screen is a new HTML file, not new Rust. Pages speak the rapplication cartridge protocol (RAPP_Store SPEC §9, `rapp-cartridge/1.0`) unchanged: the app posts `rapp:cartridge` (the data rides in `context.data`); the page posts back `rapp:get_cartridge` or `rapp:invoke {id, args: {action, ...}}`, and the app answers `rapp:invoke:result`. Only actions on the page's allow-list run. Pages get no network and no files: a strict content policy goes in front of every page, and it is loaded with no base address.",
+    "offers": [
+     "factory",
+     "page",
+     "back_to_factory",
+     "undo_factory",
+     "wrap",
+     "cartridge",
+     "result",
+     "post_script",
+     "Msg",
+     "parse",
+     "self_contained",
+     "meta"
+    ],
+    "why": "Frame (local only, not pushed): one web view that hosts any ui/<name>.html as a rapp-cartridge/1.0 parent; history is the first page; static check, seal and no-error check before it shows"
+   },
+   {
+    "path": "src/helper_mind.rs",
+    "blob": "126ec1ad79971460b917ef46da68c2a6176c10ef",
+    "lines": 307,
+    "grew": true,
+    "says": "The mind slot, filled by an AI already signed in on this computer (PRODUCT.md, principle 0b: the creature has no model of its own; whichever AI is present steps in). GitHub Copilot CLI or Claude Code answers the person directly: no Brainstem in between and no second sign-in. The helper runs headless with all of its own tools denied, from a fresh private folder, so it never touches files or runs commands; it can use the creature's own abilities by answering one line, `CALL <Ability> <json arguments>`, which the creature runs (the same way jobs do) and hands back, at most three times per ask.",
+    "offers": [
+     "Kind",
+     "word",
+     "label",
+     "from_word",
+     "Helper",
+     "program",
+     "probe",
+     "found",
+     "ready",
+     "chosen",
+     "helper_args",
+     "ask"
+    ],
+    "why": "The mind slot: a signed-in Copilot CLI or Claude Code is the mind, with no Brainstem and no second sign-in"
+   },
+   {
+    "path": "src/hold.rs",
+    "blob": "c7fbcd0e34bf904272e457aaffeec3bb1e172f66",
+    "lines": 255,
+    "grew": true,
+    "says": "Shared holds: say \"I am changing this\" before changing it, and let go after. A hold is one small JSON file (`thing`, `who`, `why`, `since`) named by the SHA-256 of the thing, made with an exclusive create so two callers can never both win. Paths are canonical, so `~/x` and `/Users/me/x` are one hold. Nothing here touches the held thing itself.",
+    "offers": [
+     "folder",
+     "canonical",
+     "Turn",
+     "Said",
+     "hold",
+     "hold_waiting",
+     "release",
+     "list",
+     "now_iso",
+     "parse_iso",
+     "cli"
+    ],
+    "why": "Holds and fingerprint-checked installs from the command line"
+   },
+   {
+    "path": "src/jobs.rs",
+    "blob": "781623d6e5f5938a65b896467494fece42af308d",
+    "lines": 462,
+    "grew": true,
+    "says": "Errands: jobs you hand the creature (\"make a one-page summary of x.pdf and put it on my desktop\"). Each job is a file in `<home>/jobs/<id>.json` that moves queued -> working -> done or failed. The work itself happens in agent files through the Brainstem's /chat; this only queues, runs one at a time, shows a card when it lands and applies the person's Open, Undo, Try again or steer line. Undo never deletes: what a job made is moved to `jobs/undone/<id>/`.",
+    "offers": [
+     "JobState",
+     "Job",
+     "step_line",
+     "now",
+     "JobBox",
+     "new",
+     "save",
+     "get",
+     "add",
+     "all",
+     "next_queued",
+     "claim"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/jobs_cli.rs",
+    "blob": "a20ecc110212e763086d8afbd70990abe2181697",
+    "lines": 122,
+    "grew": true,
+    "says": "The jobs from the command line, so they can be tried with no face: --job \"<words>\"                         queue one errand and run it now, the way the creature would --night-shift on|off|now [--folder D]   tidy one folder (Downloads unless told) --card <action> [\"<label>\"]             press a card button (jobs:undo:<id>, nightly:undo:<receipt>) --record [--since 7d] [--export F]      the Record: what happened, in plain words, or one JSON/.md file --call '<json>' | -                    run one agent's perform() with no model: {\"agent\",\"action\",\"parameters\",\"user_guid\"} --call-list                             the agents a call may name --keep-chats [--since DAY] [--from D]   keep your Copilot chats as Brainstem chat files you own (chats/kept) `--box <folder>/needs` points at another creature home, exactly as with --serve. The mind is `OPENRAPPTER_MIND`, else the creature's own Brainstem on :18790.",
+    "offers": [
+     "cli"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/kept.rs",
+    "blob": "5da7e9d4fe84c1da19f0eb6870ff0b8d704a9082",
+    "lines": 313,
+    "grew": true,
+    "says": "Kept chats: every talk you had with an AI on this computer, kept as files you own. Copilot keeps each session as an event log (`~/.copilot/session-state/<id>/events.jsonl`, `$COPILOT_HOME` if set) that only its own window can show. This reads those logs (never changes them) and keeps each talk as one Brainstem chat file in `<home>/chats/kept/`: `{\"session_id\", \"title\", \"turns\": [{\"role\", \"content\"}]}`, the shape any Brainstem's Import button opens (Claude Code's logs, `~/.claude/projects/<folder>/<id>.jsonl`, `$CLAUDE_CONFIG_DIR` if set, and each `~/.claude-accounts/<name>/projects`, are kept the same way, with `\"source\": \"claude-code\"`) and the shape Keeper's \"your life is the test\" reads. Each new or grown talk is one Record line. Throwaway runs (a session working in the system's temporary folder, such as the creature's own mind calls) and helper sub-agents are left out: only what a person said and what was said back.",
+    "offers": [
+     "Talk",
+     "dir",
+     "copilot_sessions",
+     "read_copilot",
+     "claude_projects",
+     "claude_logs",
+     "read_claude",
+     "Kept",
+     "keep",
+     "keep_claude",
+     "Keeper",
+     "new"
+    ],
+    "why": "Keep your chats, and bring the keeper into OpenRappter"
+   },
+   {
+    "path": "src/layers.rs",
+    "blob": "e4d45c4a1df0fea1072b65c7bd59a0b63f1d1d3c",
+    "lines": 258,
+    "grew": true,
+    "says": "Layers: extra abilities that sit on top of OpenRappter and can be taken off again. OpenRappter itself knows nothing about what a layer does. A layer is a folder with a `layer.json` naming the moments it joins and the file that answers them; OpenRappter calls that file as a separate program (its own Python when it carries one), one JSON in, one JSON out, with a time limit. Remove the folder and OpenRappter is exactly as it was. A layer that fails, is slow or answers nonsense is skipped for that moment, never fatal.",
+    "offers": [
+     "Layer",
+     "found",
+     "bundle_python",
+     "candidates",
+     "find_python",
+     "python",
+     "py_cmd",
+     "ask",
+     "tick",
+     "suggestion",
+     "before_ask",
+     "after_reply"
+    ],
+    "why": "Layer slot (contract 1): tick, before_ask, after_reply, hungry; your own layers and paid layers from private repos named by the base pack, each on with access and off without; broken, slow or escaping layers skipped; removing all gives plain OpenRappter back"
+   },
+   {
+    "path": "src/lib.rs",
+    "blob": "938745656c7fcf55f5559b79e21b094c96aacb90",
+    "lines": 77,
+    "grew": true,
+    "says": "OpenRappter in Rust. Carried over from the Mac app piece by piece; each piece keeps the same files on disk (`~/.openrappter/...`) and passes the Mac app's own tests, rewritten here.",
+    "offers": [],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/line.rs",
+    "blob": "1179732e999df070c78f3a259cf66955d7b82974",
+    "lines": 62,
+    "grew": true,
+    "says": "The line callers use to reach the doors: one socket file, `~/.openrappter/doors.sock`, on every desktop. One JSON object per line in, one per line out. Only this person's account can reach the file.",
+    "offers": [
+     "default_socket",
+     "DoorLine",
+     "start",
+     "stop",
+     "call"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/logcap.rs",
+    "blob": "4c13aa5f9ea67b0db37720dddd38c4916ca10133",
+    "lines": 45,
+    "grew": true,
+    "says": "Logs never grow without bound: past the limit a log keeps only its newest part.",
+    "offers": [
+     "cap",
+     "append_line"
+    ],
+    "why": "Logs stay small: openrappter.log and kernel.log keep only their newest part once past 2 MB"
+   },
+   {
+    "path": "src/mac_face.rs",
+    "blob": "31bbc94a364697869c8880cfeef6c3cd6a55f53a",
+    "lines": 1774,
+    "grew": true,
+    "says": "OpenRappter on the Mac, the same face as on Windows: an icon in the menu bar, one small card when something needs you, and a box to type to it when you click the icon. The box hangs from the icon like Spotlight: Return asks, the answer shows under the box, Escape or a click elsewhere closes it. A card never takes the keyboard from what you are doing; clicking the icon does, because then you asked for it. The creature and its runner are shared (creature.rs, driver.rs); this file only draws what `view()` says and sends events back.",
+    "offers": [
+     "Proof",
+     "App",
+     "PopWin",
+     "PageState",
+     "FrameState",
+     "Panel",
+     "Face",
+     "FrameBridge",
+     "PageBridge",
+     "PastView",
+     "run"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/mind.rs",
+    "blob": "989f5d7490da2e9f519a1083f7301147ed0286e8",
+    "lines": 666,
+    "grew": true,
+    "says": "The mind is a Brainstem reached only through `GET /health` and `POST /chat` (rapp-chat/1.0), plus its sign-in pages. This is a client, never a brain. Same rules and same files as the Mac app's Mind.swift. The web calls are plain HTTP/1.1 to a local address, written by hand: one call, one connection, a time limit.",
+    "offers": [
+     "MindError",
+     "MindClient",
+     "new",
+     "with_timeout",
+     "port",
+     "health",
+     "start_login",
+     "login_poll",
+     "login_progress",
+     "chat",
+     "MindRunner",
+     "with_env"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/name.rs",
+    "blob": "59ec4cb83ff632c88cfeb55905a10ba523102437",
+    "lines": 55,
+    "grew": true,
+    "says": "The name the owner gave the creature. Kept in the settings; told to the mind before every ask. Carried over from the Mac app's CreatureName.swift.",
+    "offers": [
+     "get",
+     "set",
+     "line",
+     "from_words"
+    ],
+    "why": "Name your creature: a name the owner gives it, told to its mind before every ask"
+   },
+   {
+    "path": "src/narrate.rs",
+    "blob": "61bd9887bff32b7d95b522fbaa0f6bdd74978ab8",
+    "lines": 91,
+    "grew": true,
+    "says": "Saying what is going on, out loud, without getting in the way.",
+    "offers": [
+     "Narrator",
+     "new",
+     "offer",
+     "Speaker",
+     "push",
+     "listening",
+     "waiting",
+     "speaking",
+     "next",
+     "done",
+     "keep_dictation",
+     "approval_words"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/needs.rs",
+    "blob": "d51641db0642bf78e7de0aa439ad00bb9d7db5f9",
+    "lines": 316,
+    "grew": true,
+    "says": "The needs box: things that need the person. A need is open while `<id>.json` exists and `<id>.answer.json` does not. Same files and same rules as the Mac app's Needs.swift, so both read and write one folder the same way.",
+    "offers": [
+     "NeedOption",
+     "new",
+     "rec",
+     "action",
+     "Need",
+     "source",
+     "steer",
+     "created",
+     "is_optional_permission",
+     "is_quiet",
+     "is_stale",
+     "NeedAnswer"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/nightly.rs",
+    "blob": "522ab5874b25fe88f77ae5e4541d6aa6517c524b",
+    "lines": 137,
+    "grew": true,
+    "says": "The night shift (tidy one folder). It is off until the person turns it on through a card; it runs inside the running creature between 1 and 5 at night, once a night, and leave one card for the morning. The real work is in an agent file (tidy_agent.py), run alone. Settings live in `<home>/nightly.json`.",
+    "offers": [
+     "Shift",
+     "Nightly",
+     "load",
+     "save",
+     "folder",
+     "agents",
+     "local_now",
+     "due",
+     "shift_now",
+     "finish_draft",
+     "is_own_card",
+     "apply"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/notebook.rs",
+    "blob": "e332e664f5ccd23b2f17209027934a8d87bcf255",
+    "lines": 108,
+    "grew": true,
+    "says": "What the creature remembers about its owner, as a notebook he can read and fix (the lesson from the leading companion app's reviews: \"it forgets me\", so memory must be seen and fixable). It reads and writes the Brainstem's own memory file in place, the same file the stock memory tools use, so a fix is what the creature reads next time. A fixed line is marked owner_fixed; nothing here invents a new format. Carried over from Notebook.swift.",
+    "offers": [
+     "Line",
+     "Notebook",
+     "file",
+     "to_you",
+     "new",
+     "lines",
+     "fix",
+     "forget",
+     "add"
+    ],
+    "why": "Notebook: what it remembers about you, which you can read and fix, and a fact book you fill by saying remember that"
+   },
+   {
+    "path": "src/onboard.rs",
+    "blob": "0f047ba4cb348bf980cfca142e1ae7943a510cfe",
+    "lines": 945,
+    "grew": true,
+    "says": "The first minutes with OpenRappter Pack (docs/onboarding.md): pick a starter pack in two taps (or \"just ask me\"), optionally give it something you're working on, watch the pack do a sample task, hatch it, and see its first task run on your own content, side by side with what one helper alone would have handed back.",
+    "offers": [
+     "Brain",
+     "Sample",
+     "CheckerInfo",
+     "Pack",
+     "kind",
+     "safe_id",
+     "from_folder",
+     "packs",
+     "help_label",
+     "from_label",
+     "parse_ask",
+     "guess_kind"
+    ],
+    "why": "Onboarding: pick a starter pack in two taps, watch it, hatch it on your own file"
+   },
+   {
+    "path": "src/pack.rs",
+    "blob": "3f1af16d2cd0c96ca82e9eb9b606bb7ae238652c",
+    "lines": 375,
+    "grew": true,
+    "says": "The Pack view: one local page that shows every Brainstem on this Synapse as a tile, lit while it works, with a live feed of what the pack is doing, each Brainstem's book, and a Listen mode that reads the feed aloud.",
+    "offers": [
+     "FeedItem",
+     "Tile",
+     "PackState",
+     "engine_badges",
+     "is_open",
+     "engine_feed",
+     "clip",
+     "short_guid",
+     "soul_title",
+     "parse_log_line",
+     "spoken",
+     "read_tail"
+    ],
+    "why": "Pack view: the pack's Brainstems as live tiles, feed, books and Listen"
+   },
+   {
+    "path": "src/pack_engine.rs",
+    "blob": "6a3777c60158ee716217a2db1fe36cbbeba47541",
+    "lines": 158,
+    "grew": true,
+    "says": "The pack engine plug point (docs/PACK-ENGINE.md).",
+    "offers": [
+     "Claim",
+     "Outcome",
+     "Verdict",
+     "PackEvent",
+     "Outcomes",
+     "OpenEngine",
+     "EngineSpec",
+     "engine_file",
+     "read_spec",
+     "ProcessEngine",
+     "start",
+     "load"
+    ],
+    "why": "Pack engine plug point: open default + local process engine (pack-engine/1), generic boundary check in CI"
+   },
+   {
+    "path": "src/page_window.rs",
+    "blob": "f649b336995a54962eed6e21dd355bedde1d9e21",
+    "lines": 87,
+    "grew": true,
+    "says": "A card's page, popped out into its own window (the Mac face draws it; this is what it decides). One window per page: a file shown with `openrappter --show` is the same page by its name, so a newer copy of the file updates the window it already has; a page that came with an answer is the same page by its fingerprint. Where each window was is remembered in `ui/windows.json`, so it opens there again.",
+    "offers": [
+     "Open",
+     "Step",
+     "Windows",
+     "key_for",
+     "press",
+     "refreshed",
+     "closed",
+     "get",
+     "place",
+     "frames_path",
+     "remembered",
+     "remember"
+    ],
+    "why": "Card page: Open in a window (one per page, remembered place, refreshed by --show)"
+   },
+   {
+    "path": "src/past.rs",
+    "blob": "c588bd4cf4db6f9fadaf22020190f073f6df4ed7",
+    "lines": 249,
+    "grew": true,
+    "says": "Back and Forward through past asks, the way a browser steps through pages. Read from the chat files the creature already keeps (`chats/openrappter-<day>.json`, one ask and its answer per pair of turns). Nothing new is stored: this only reads.",
+    "offers": [
+     "Turn",
+     "read",
+     "secs",
+     "mark_bursts",
+     "names_a_check_folder",
+     "Row",
+     "rows",
+     "pages",
+     "page",
+     "day_label",
+     "list_heading",
+     "one_line"
+    ],
+    "why": "Earlier asks: Back and Forward through past asks (read from the chat files already kept), Ask again; proof OPENRAPPTER_PRESS=\"Earlier asks\""
+   },
+   {
+    "path": "src/perms.rs",
+    "blob": "e2adf76dc2a1af4823e781c7acf15326caebcbbe",
+    "lines": 76,
+    "grew": true,
+    "says": "\"Open the rappter\": the one time the creature asks for what it needs on a Mac, and the one card it shows if it later loses something. The owner's rule (2026-12-05): ask once, then never again; a lost permission is exactly one card to fix it, never a broken feature. Pure logic here; the Mac face reads the real states and draws the screens.",
+    "offers": [
+     "Perm",
+     "name",
+     "lets_me",
+     "key",
+     "settings_url",
+     "Granted",
+     "has",
+     "parse",
+     "Show",
+     "what_to_show",
+     "what_to_show_unless",
+     "fix_words"
+    ],
+    "why": "3.1.0: Open the rappter (ask once for microphone, screen and accessibility, never again; one card if one is lost) and launch pictures"
+   },
+   {
+    "path": "src/premium.rs",
+    "blob": "ee2b179c9f7ef7ba3e1514aad361fa30513ebeb1",
+    "lines": 665,
+    "grew": true,
+    "says": "Unlock more: the free app's empty slot for the paid parts (docs/ROADMAP.md, \"The line: free and paid\").",
+    "offers": [
+     "client_id",
+     "sha256_hex",
+     "Access",
+     "access_from_status",
+     "PackFile",
+     "Manifest",
+     "parse_manifest",
+     "verify_dir",
+     "PaidHome",
+     "new",
+     "of_this_device",
+     "current"
+    ],
+    "why": "Unlock more: sign in with GitHub, check access, fetch and verify the paid pack"
+   },
+   {
+    "path": "src/procs.rs",
+    "blob": "e251ddeb14790ce2c2f876ffe1064da076351b19",
+    "lines": 107,
+    "grew": true,
+    "says": "Runs with a time limit stop everything they started. Each run gets its own process group (Unix), so a limit, or the run ending while something it started still holds the pipe, stops the whole group, not only the python.",
+    "offers": [
+     "own_group",
+     "stop",
+     "stop_tree",
+     "spawn_again",
+     "output_again",
+     "run_within",
+     "run_within_input"
+    ],
+    "why": "Time limits stop everything a run started: each layer, saved-chat engine and agent-file run gets its own process group (Unix) that is stopped on timeout and when the run ends; shadow's engine and agent files now have limits (agent files: 2 minutes, 'it took too long')"
+   },
+   {
+    "path": "src/quiet.rs",
+    "blob": "01f8236ea2049946936a46f9e03079e2f9fd0f9a",
+    "lines": 63,
+    "grew": true,
+    "says": "Quiet cards: three cards in a row closed without a look means \"stop popping up\". After that, cards wait for the person instead: nothing shows by itself, and a click on the creature shows what is waiting, one at a time. Doing anything in a card (a button, an answer) is a look and starts the count again. Quiet stays until the person turns pop-ups back on from the creature's menu. Kept in `<home>/quiet.json`, so it survives a restart.",
+    "offers": [
+     "Quiet",
+     "load",
+     "save",
+     "dismissed",
+     "engaged",
+     "resume"
+    ],
+    "why": "The card never takes the keyboard or pointer, closes on a click elsewhere, and goes quiet after three closes"
+   },
+   {
+    "path": "src/quotes.rs",
+    "blob": "9e19a498c1ffa7644bad92493a0937abe9c3481f",
+    "lines": 80,
+    "grew": true,
+    "says": "A quote counts only if it is in the source word for word. When the creature answers from the Record and puts a line in quotes, that line must really be in the Record, or the answer is not shown. The matching rules are icm-architect's own (scripts/quotes.py, MIT; court reporters got there first), used as they are: letters and digits only, any case, pieces of a cut quote found in order, a cut may not drop a \"not\". This file is the only place that knows them.",
+    "offers": [
+     "norm",
+     "quoted",
+     "wrong",
+     "failing",
+     "record_lines",
+     "mark_told",
+     "checked",
+     "cli"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/rappid.rs",
+    "blob": "d6418490a68aec13f5c450f65b6fadbec6c39e24",
+    "lines": 63,
+    "grew": true,
+    "says": "Keys by rappid (the RAPP identity standard): `rappid:@<owner>/<slug>:<64 hex>`. The 64 hex is the identity and is what memory and abilities are filed under (the kernel's userguid takes one plain path part, so never the whole string). A key's abilities are exactly the saved chats (brainstem.json transcripts) in its folder: each turn names its agent by fingerprint, so nothing else can load. A device's own key is a child of a distro's key: sha256(parent · device key · name), the standard's derivation, so it traces back to the distro and not the person.",
+    "offers": [
+     "hash_of",
+     "compose",
+     "child",
+     "device_key",
+     "folder",
+     "user_guid",
+     "named_agents"
+    ],
+    "why": "Keys by rappid: the 64-hex identity is the memory userguid (one plain path part, as the kernel requires); a key's abilities are only the agents its saved chats name (tested: an unnamed agent in the shared store never loads); device keys are standard child rappids"
+   },
+   {
+    "path": "src/record.rs",
+    "blob": "ba0ccaf769680fad8ae0f3e3bb29bb5883c5f965",
+    "lines": 277,
+    "grew": true,
+    "says": "The Record: one plain, append-only log of what happened on this computer, kept by you. `<home>/record/YYYY-MM-DD.jsonl`, one JSON line per event: {time, who, what, kind, undo, refs}. Lessons paid for by others: Rewind/Limitless shut its recorder with two weeks' notice, so the record is an open file you own that outlives this program; T3 Code had no export and telemetry you could not turn off, so the record exports to one JSON or Markdown file, and nothing here ever leaves the machine. Past lines are never rewritten or deleted. A line that will not read is skipped and counted, never a crash.",
+    "offers": [
+     "Event",
+     "new",
+     "undo",
+     "refs",
+     "day",
+     "iso",
+     "at",
+     "offset",
+     "parse_offset",
+     "local",
+     "dir",
+     "default_home"
+    ],
+    "why": "3.2.0: Find (every AI on this computer), Tidy (switch off leftovers, with Undo) and the Record (local, yours, exportable)"
+   },
+   {
+    "path": "src/report.rs",
+    "blob": "620eee16afc3ba971b07387351be71755d05f79b",
+    "lines": 733,
+    "grew": true,
+    "says": "Tidy's groundwork (rule 3808): ONE full scan, done ahead of time, offer-only. Every candidate is listed with its size, the plain reason it could go, its safety checks (in use, changed recently, work not on GitHub) and whether it can be put back. Nothing is removed here. The person sorts the report afterwards: clear vs leave alone, per item or group. Names, sizes and times only: never a file's contents.",
+    "offers": [
+     "build",
+     "Job",
+     "drive_map",
+     "map_cli",
+     "cli"
+    ],
+    "why": "Tidy's groundwork in Rust: one full scan, offer-only, every candidate with size, reason, in-use check and whether it can be put back (now also Xcode build files, old phone backups, npm/pip/cargo caches, installers you have twice); 'Tidy, what can I clear?' shows the numbered report, 'clear 1, 3' then yes clears exactly those, 'keep 2' is remembered"
+   },
+   {
+    "path": "src/seed.rs",
+    "blob": "a24fede596053289fc1c10ee32600fd32cd1a851",
+    "lines": 116,
+    "grew": true,
+    "says": "The controllers that come with every OpenRappter, carried inside the app and laid down on first start. Made from controllers/ by listing its files; a folder already there is never touched. The five built-ins keep one promise each: find, tidy, record, switch, teach. Older names stay as aliases.",
+    "offers": [],
+    "why": "The kaleidoscope comes with every OpenRappter: a default controller in the standard shape, laid down on first start"
+   },
+   {
+    "path": "src/settings.rs",
+    "blob": "ea99ab96764cef3d988b4119165834cbe9095302",
+    "lines": 29,
+    "grew": true,
+    "says": "The app's own small settings, one file: `<home>/settings.json` (the Mac app keeps the same keys in its defaults: creatureName, checkinOn, checkinDay, voiceDouble). A missing or unreadable file means every default.",
+    "offers": [
+     "file",
+     "read",
+     "get",
+     "set"
+    ],
+    "why": "Name your creature: a name the owner gives it, told to its mind before every ask"
+   },
+   {
+    "path": "src/shadow.rs",
+    "blob": "607d28122eedd50bdfb8fea7d703fb70a06d6cb0",
+    "lines": 97,
+    "grew": true,
+    "says": "The shadow run: practice for working with no model. After each answer from a model, OpenRappter asks itself the same question the offline way, changing nothing: no agent runs, no chat state moves. The Record keeps whether the offline path had an answer and how close it was. The match score is how often it did; each miss is the exhaust the next saved chat is made from.",
+    "offers": [
+     "offline",
+     "matched",
+     "record",
+     "score",
+     "sealed",
+     "check",
+     "Round",
+     "teach_round"
+    ],
+    "why": "Shadow run: after each model answer, the offline path answers the same ask off to the side (no agent runs, no state moves); match or miss goes in the Record; --shadow-check <n> scores past real answers (baseline 15 of 50)"
+   },
+   {
+    "path": "src/shelf.rs",
+    "blob": "f319b54ae954a17bb6fef5e9b51f94035a9b7608",
+    "lines": 306,
+    "grew": true,
+    "says": "The skills shelf: keep whole libraries of SKILL.md skills in one place, and give them to every AI tool on this computer. Lessons: Homebrew taps and apt sources (a store is a list of sources, each result labelled with where it came from, pinned by commit; never a pile of copies), dotfile managers (install everywhere, undo cleanly, never touch what you did not put there).",
+    "offers": [
+     "parse_library",
+     "skill_links",
+     "find_links",
+     "clash_words",
+     "libraries",
+     "add_library",
+     "tools",
+     "old_places",
+     "kept",
+     "takes_over",
+     "held",
+     "give"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/shelves.rs",
+    "blob": "dea6020a7a265f5ef7c3c326710c5fd4a596606b",
+    "lines": 414,
+    "grew": true,
+    "says": "Ability shelves (rule 3897). The Brainstem loads only the top level of its `agents/` folder on every chat, so a folder inside `agents/` is a shelf: nothing on it is loaded. OpenRappter keeps the top level to what is in use: before an ask it brings the agent files that ask needs down from their shelves, and it shelves what has gone unused for 30 days. The kernel is never changed.",
+    "offers": [
+     "agent_name",
+     "Ability",
+     "list",
+     "used",
+     "Move",
+     "undo",
+     "organize",
+     "bring_for",
+     "agents_dir",
+     "derived",
+     "agent_file_name",
+     "stock"
+    ],
+    "why": "Ability shelves: folders inside agents/ are shelves (the kernel loads only the top); an ask brings down what it needs; unused 30 days or over the cap of 12 goes to rest; never overwrites, never two loaded with one name, one-step undo; \"I have N abilities: R ready, S on the shelf.\""
+   },
+   {
+    "path": "src/skills.rs",
+    "blob": "5fb2d4cce7891ac4a7a7e2f4fdd11b75fde7c434",
+    "lines": 474,
+    "grew": true,
+    "says": "Every ability in one place, of three kinds: - **agent**: a RAPP agent.py (metadata + perform). The default, and what is written whenever something is made. - **rapp-skill**: a RAPP SKILL.md carrying `metadata.agent-sha256` and its `scripts/agent.py`. It is turned back into its agent.py by kody-w/rapp-skills' own converter (vendored unchanged, pinned by commit), which refuses a skill whose fingerprint does not match. Then that exact agent.py runs. - **skill**: a plain SKILL.md (instructions only). Offered to the borrowed mind as instructions it follows itself; never run as code. Where they live: `<home>/skills/` and the Brainstem's agents folder.",
+    "offers": [
+     "Kind",
+     "word",
+     "Ability",
+     "dir",
+     "frontmatter",
+     "detect",
+     "crlf_throughout",
+     "compile",
+     "read",
+     "tool_of",
+     "clashes",
+     "list"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/space.rs",
+    "blob": "8b434ee085c710c0dd805384a6df092b3c55bcb6",
+    "lines": 213,
+    "grew": true,
+    "says": "Tidy's heavy work in Rust (rule 3781, the rust-anything way): measuring the safe kinds of space a person can free. The Python original (controllers/tidy/lungs.py) stays as the entry and the fallback: it calls `--tidy-offers`, and takes this answer only when it is a sure one. Anything odd (a time limit hit, a folder it cannot read) is handed back with `\"handback\": true`, and the original measures it unchanged. Never reads a file's contents: names, sizes, times.",
+    "offers": [
+     "Kind",
+     "kinds",
+     "is_installer",
+     "offers",
+     "cli",
+     "kept",
+     "git_is_safe",
+     "ai_leftovers",
+     "ai_leftovers_after",
+     "leftovers_cli"
+    ],
+    "why": "Tidy's measure in Rust (rust-anything): --tidy-offers answers before anything else and touches nothing; the Python original calls it and takes the answer only when sure, else measures itself; 8 of 8 recorded fixture homes agree"
+   },
+   {
+    "path": "src/started.rs",
+    "blob": "af86ffcdb0972b2da393e1480abab08c7e1ca155",
+    "lines": 225,
+    "grew": true,
+    "says": "What Windows starts on purpose: services, scheduled tasks, and the sign-in lists (the Run entries under HKCU and HKLM). Tidy never offers these; Find's Details shows them read-only as \"Started by Windows: <name>\". The reading here is pure (each listing is parsed from text, so tests use faked listings); only the small part at the bottom asks this computer, and only on Windows.",
+    "offers": [
+     "Proc",
+     "parse_procs",
+     "csv_line",
+     "parse_tasklist_svc",
+     "parse_schtasks",
+     "parse_reg_run",
+     "expand",
+     "program_and_args",
+     "starts",
+     "managed",
+     "parse_netstat",
+     "split_cmdline"
+    ],
+    "why": "3.2.0: Find (every AI on this computer), Tidy (switch off leftovers, with Undo) and the Record (local, yours, exportable)"
+   },
+   {
+    "path": "src/still.rs",
+    "blob": "49e6d1fb49ec76730291322bc9a4663a0f6d2bde",
+    "lines": 146,
+    "grew": true,
+    "says": "Answering with no model (the \"Shared Presents\" and \"Living Holograms\" papers): when no mind can be reached, OpenRappter still answers, from what it can do without thinking. First a paid layer that answers offline; then the record itself: a past answer to the same question, replayed and said to be from before; then a few fixed reflexes (the time, the date, what it can do). It never pretends to think: every answer says where it came from.",
+    "offers": [
+     "alike",
+     "shipped",
+     "engine",
+     "engine_for",
+     "answer",
+     "answer_as",
+     "answer_without_engine",
+     "answer_offline",
+     "clock"
+    ],
+    "why": "3.5.5: no Find my mind; the saved-chat engine in the open app (the saved chat picks the agent and order, the chat asks for each detail, agent.py runs), two free saved apps (Space check, Big files), starter chats for the basics; Earlier asks; paid add-ons ask first"
+   },
+   {
+    "path": "src/store.rs",
+    "blob": "e13edfd40c19aa2649e211cc71ce4d6fdcc14adf",
+    "lines": 29,
+    "grew": true,
+    "says": "Store apps, played by the creature. A store app is one agent file; playing it means carrying that file into the agents folder of the creature's own Brainstem, where the mind finds it like any other hand. Nothing else changes: no window, no second program. Stopping means taking the file back out.",
+    "offers": [
+     "file_name",
+     "play",
+     "stop"
+    ],
+    "why": "Store apps played by the creature: carry an app's agent file into its own Brainstem (play/stop); wait 10s, not 3s, for a slow Brainstem to say it is alive"
+   },
+   {
+    "path": "src/summon.rs",
+    "blob": "02bd1e7dbf54dd5804e49a8c8c18a24c9cb6077f",
+    "lines": 108,
+    "grew": true,
+    "says": "Summon from RAR. RAR's distros page shows every stack as a pack with a summon card (chant, QR code, \"Summon it\"). The browser is paired once with this Mac; after that \"Summon it\" opens `http://127.0.0.1:<port>/s/stack/<name>?k=<key>` (or `/s/<seed>`), the same addresses RAR's own summon sidecar answers. OpenRappter answers them itself: it chooses that stack, and the stack's layers come on for this person where their GitHub access allows. Loopback only; every request needs the pairing key.",
+    "offers": [
+     "port",
+     "key",
+     "pair_link",
+     "Route",
+     "route",
+     "stack_of_seed",
+     "summon_stack",
+     "serve"
+    ],
+    "why": "Summon from RAR: OpenRappter answers RAR's 'Summon it' (/s/stack/<name>, /s/<seed>) on this Mac with a pairing key, choosing that set-up so its layers come on where access allows; menu item 'Summon from RAR…' pairs the browser and opens the packs"
+   },
+   {
+    "path": "src/swap.rs",
+    "blob": "4bdb1be2a320e9909e2f01a74ada6e2e205c04e5",
+    "lines": 32,
+    "grew": true,
+    "says": "Crash-safe app swap. The old app is set aside as `<name>.before-update.app` while the new one moves in; `recover` puts it back if a crash left no app, and clears a leftover copy beside a good one.",
+    "offers": [
+     "before_update",
+     "recover",
+     "swap_in",
+     "app_of"
+    ],
+    "why": "Crash-safe swaps: the app is put back if an update was cut short (on start and in the updater), and the kernel brings back the newest set-aside copy, keeps agents and data, and clears old copies after a good swap"
+   },
+   {
+    "path": "src/synapse.rs",
+    "blob": "73e35d94c8ad9a2d8972d666d966cb9d0d032cd0",
+    "lines": 932,
+    "grew": true,
+    "says": "Synapse: one host that lets many Brainstems (homes) share one computer.",
+    "offers": [
+     "Lane",
+     "Card",
+     "Profile",
+     "of",
+     "is_default",
+     "parse_card",
+     "parse_utc",
+     "is_expired",
+     "guid_home",
+     "Routes",
+     "build_routes",
+     "build_routes_allowing"
+    ],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "src/synapse_repo.rs",
+    "blob": "fcf61c458b369feae958ff52353f75d4168817b5",
+    "lines": 66,
+    "grew": true,
+    "says": "Repo-pointer homes: a card.json may name `{\"repo\": \"owner/name\", \"sha\": \"<40 hex>\"}` instead of holding the home's agents/ and soul.md. On the first chat Synapse fetches exactly that commit (depth 1, through the `gh` sign-in, never from a browser) into `synapse/repos/<owner>__<name>/<sha>/`, and reuses it after. The home folder keeps only card.json and memory/. `synapse evict` empties the cache; the next chat fetches again. Personal owners only.",
+    "offers": [
+     "owners",
+     "check_pointer",
+     "cache_dir",
+     "ensure",
+     "evict"
+    ],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "src/synapse_swarm.rs",
+    "blob": "9779d2141a3bf2159d0293dba27ffe0c8e463474",
+    "lines": 386,
+    "grew": true,
+    "says": "Synapse swarm: many homes on one question, and copies of a home you can try things in.",
+    "offers": [
+     "WakeGate",
+     "WakeTicket",
+     "new",
+     "running",
+     "take",
+     "split_address",
+     "parse_team",
+     "vote_of",
+     "majority",
+     "judge_prompt",
+     "similarity",
+     "drift_rows"
+    ],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "src/synapse_wake.rs",
+    "blob": "198c6b37385f046aee91c8a8d50d0e99238c35de",
+    "lines": 262,
+    "grew": true,
+    "says": "Synapse wakes on the first call and sleeps when idle (the Rex lessons).",
+    "offers": [
+     "Mode",
+     "Settings",
+     "parse_settings",
+     "socket_path",
+     "main_port",
+     "door_for",
+     "socket_caller",
+     "allow_list",
+     "admitted",
+     "IdleClock",
+     "new",
+     "begin"
+    ],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "src/tidy.rs",
+    "blob": "ff06c1629b871f2cd7d3a3c7a358eeef14a7aa84",
+    "lines": 476,
+    "grew": true,
+    "says": "Tidy: from what Find saw, the AIs that could be switched off. Two kinds: - copies: a second Brainstem serving a folder another one already serves, or a Brainstem running from a temporary folder; - hogs: an AI that keeps using more than 20% of the computer's power, or more than 1 GB of memory.",
+    "offers": [
+     "Restore",
+     "Item",
+     "is_scratch",
+     "Served",
+     "copies",
+     "Sample",
+     "hogs",
+     "idle_helper",
+     "mic_in_use",
+     "parse_procargs",
+     "restorable",
+     "may_touch"
+    ],
+    "why": "3.2.0: Find (every AI on this computer), Tidy (switch off leftovers, with Undo) and the Record (local, yours, exportable)"
+   },
+   {
+    "path": "src/trouble.rs",
+    "blob": "365512db5d37dd471388633ac39f57cd02a24838",
+    "lines": 205,
+    "grew": true,
+    "says": "\"Something's wrong\": one plain report of what the app knows about itself, ready to send as a GitHub issue, with nothing private in it. It holds the build, the system, which mind answers and how, the AI helpers Find sees (names and states only), when things happened (kinds and times only, never their words) and the app's own recent log lines. Home paths become `~`; tokens, keys and email addresses are hidden. It is saved as a file the person can read first, and nothing is sent: GitHub's own page opens with it filled in, and the person decides whether to submit it.",
+    "offers": [
+     "redact",
+     "build",
+     "issue_url",
+     "make",
+     "is_report_ask",
+     "answer",
+     "cli"
+    ],
+    "why": "Something's wrong: a report with nothing private in it, and one card to send it on GitHub"
+   },
+   {
+    "path": "src/ui_page.rs",
+    "blob": "609bbe0787b261c83bf080d6c59372d8fb8f2236",
+    "lines": 560,
+    "grew": true,
+    "says": "Pages in the card: any single-file HTML the rappter shows the person (docs/pages.md).",
+    "offers": [
+     "clean",
+     "extract",
+     "answers",
+     "is_sha",
+     "page_path",
+     "look_file",
+     "look",
+     "title_of",
+     "keep",
+     "remember",
+     "for_answer",
+     "granted"
+    ],
+    "why": "Pages in the card: any single-file HTML, checked as rapp-html/1 by the pinned reader, shown in a sandboxed shell"
+   },
+   {
+    "path": "src/unknown.rs",
+    "blob": "f8313c5c9acf148a9ccc8fb3db84c9c0fa8b640b",
+    "lines": 79,
+    "grew": true,
+    "says": "A word the app does not know never opens the creature. Before this, `openrappter --help` (or any mistyped word) fell through every door and started a second face on the screen.",
+    "offers": [
+     "check",
+     "stray",
+     "help",
+     "plain_start"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/verify.rs",
+    "blob": "3456756faea6e5c98a1bdd9f91d22ff84564b75e",
+    "lines": 89,
+    "grew": true,
+    "says": "Fingerprint-checked files. `--verify` says whether a file's SHA-256 is the one expected. `--install` puts a file into a folder only when its bytes match, in one step (staged beside the target, then renamed over it), keeping the old version as `<name>.before-<first 8 of its SHA-256>`. The bytes checked are the bytes written.",
+    "offers": [
+     "verify",
+     "Installed",
+     "install",
+     "cli"
+    ],
+    "why": "Holds and fingerprint-checked installs from the command line"
+   },
+   {
+    "path": "src/version.rs",
+    "blob": "ff1ea08a885488cc20018edc9574b7e6627506f6",
+    "lines": 39,
+    "grew": true,
+    "says": "The version line: `openrappter 3.0.0 (stable)`. A version with a dash after the numbers (`3.1.0-preview.1`) is the preview channel; plain numbers are stable. Same rule as the release tags.",
+    "offers": [
+     "channel",
+     "line",
+     "header",
+     "tag_from_redirect",
+     "is_newer",
+     "update_offer",
+     "update_check_due"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "src/voice.rs",
+    "blob": "6bae21e064ce8ca508b0060bb5d392d7d52951d8",
+    "lines": 194,
+    "grew": true,
+    "says": "The creature's voice. By default the computer's own built-in voice speaks: nothing to install, no key, no cost, nothing leaves the computer. A voice server on this computer can be named in the settings instead.",
+    "offers": [
+     "Settings",
+     "settings",
+     "on_this_computer",
+     "speakable",
+     "request",
+     "is_wav",
+     "reason",
+     "settings_file",
+     "is_on",
+     "make",
+     "doubled",
+     "twin_words"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/watch.rs",
+    "blob": "2c25b30345c3a2106e89d19b0545bf8f96d5e2c4",
+    "lines": 174,
+    "grew": true,
+    "says": "Watch a page and say only when it changed, and what changed.",
+    "offers": [
+     "Look",
+     "text_of",
+     "compare",
+     "site",
+     "words",
+     "watchable",
+     "fetch",
+     "add",
+     "remove",
+     "list",
+     "check",
+     "cli"
+    ],
+    "why": "3.3.0: hear what your AIs are doing, live notes, watch a page, Tidy names idle call helpers"
+   },
+   {
+    "path": "src/words.rs",
+    "blob": "2d193b976eded6db22b1dd22a2e6340c03890f61",
+    "lines": 31,
+    "grew": true,
+    "says": "The creature's words were first written for the Mac. This says the same things for the device it is on. The states keep one set of words (so both builds pass the same tests); a face passes each line through here.",
+    "offers": [
+     "for_windows",
+     "for_this_device",
+     "plain"
+    ],
+    "why": "OpenRappter 1.0.0: the relaunch. One small creature that lives on your computer, runs Brainstems, and lets any AI do the work. Old versions: tags legacy-v2-swift and legacy-v1."
+   },
+   {
+    "path": "still/agents/0ce6f01bd461066d.py",
+    "blob": "3a6071490f7ccc1013026194741dbf97f33ac3eb",
+    "lines": 44,
+    "grew": true,
+    "says": "Big files: the largest files in a folder, and which of them haven't been opened in a while. Standard library only.",
+    "offers": [
+     "where",
+     "files",
+     "BigFilesAgent",
+     "perform"
+    ],
+    "why": "Saved chats are brainstem.json transcripts: each turn names its agent by fingerprint, only that agent loads, a changed agent file is refused in plain words; teaching writes transcripts; the free apps ship this way (old app folders still load). 263 of 263 tests."
+   },
+   {
+    "path": "still/agents/124a64640e3a9b89.py",
+    "blob": "728fe9f7f970db2dfc91eb50455fd2ed3cedff2d",
+    "lines": 22,
+    "grew": true,
+    "says": "Space check: how much room is left on the disk a folder is on. Standard library only.",
+    "offers": [
+     "where",
+     "SpaceCheckAgent",
+     "perform"
+    ],
+    "why": "Saved chats are brainstem.json transcripts: each turn names its agent by fingerprint, only that agent loads, a changed agent file is refused in plain words; teaching writes transcripts; the free apps ship this way (old app folders still load). 263 of 263 tests."
+   },
+   {
+    "path": "still/engine.py",
+    "blob": "881efe4dcefbdd8eccb5071b04a6aa8e0c3c482a",
+    "lines": 368,
+    "grew": true,
+    "says": "OpenRappter with no model (open source, RAPP paper part 4, Shared Presents). The creature before sign-in: no model, only saved chats (working sets, RAPP paper part 4). A saved chat records which agent ran on each turn and with what; replaying it runs the same agent files again on the person's own file, with no model choosing anything. Signing in lights up the real mind; this stays as the floor.",
+    "offers": [
+     "BasicAgent",
+     "shims",
+     "Saved",
+     "store",
+     "sha",
+     "agent_file",
+     "load_agent",
+     "apps",
+     "pin",
+     "words",
+     "names_helper",
+     "new_subject"
+    ],
+    "why": "3.5.5: no Find my mind; the saved-chat engine in the open app (the saved chat picks the agent and order, the chat asks for each detail, agent.py runs), two free saved apps (Space check, Big files), starter chats for the basics; Earlier asks; paid add-ons ask first"
+   },
+   {
+    "path": "still/habits/layer.py",
+    "blob": "8a8681294a494edf56622e1571b3f0a9700b3d95",
+    "lines": 162,
+    "grew": true,
+    "says": "OpenRappter habits (open source): the second clock. Habits run between turns with no model and notice things (new files in a folder, an hour of the day, a long stretch without a break); what they noticed is handed to the next model turn, which may add or change one habit within limits (REFLEX line, at most 12 habits, short words, no paths). With no model they still run; only changing them waits for one.",
+    "offers": [
+     "store",
+     "load",
+     "save",
+     "hour_of",
+     "plain_folder",
+     "key",
+     "fire",
+     "tick",
+     "before_ask",
+     "after_reply",
+     "list_",
+     "set_"
+    ],
+    "why": "Habits are open machinery: the second clock (no-model habits between turns, changed by the model only within limits) ships in the app as one of your own layers; layers/habits.off keeps them off. 272 of 272 tests."
+   },
+   {
+    "path": "still/habits_check.py",
+    "blob": "0b64373eab8b5c1fdaee308c3fbe0e3af4fe26cf",
+    "lines": 61,
+    "grew": true,
+    "says": "Checks for still/habits/layer.py: folder rule, unreadable folder, seen keyed by habit. Prints N/M; exit 1 on any miss.",
+    "offers": [
+     "run",
+     "check"
+    ],
+    "why": "Habits: only plain home folders, skip unreadable folders quietly, remember each habit by what it watches"
+   },
+   {
+    "path": "still/habits_check_b.py",
+    "blob": "304da89feb0b168e9991ba45dcf25509825de9af",
+    "lines": 102,
+    "grew": true,
+    "says": "Habits layer checks (no model, no network): python3 -I still/habits_check.py -> 'N/M' and exit 0 only if all pass.",
+    "offers": [
+     "run",
+     "check_folder",
+     "check_unreadable",
+     "check_seen_keys",
+     "main"
+    ],
+    "why": "3.6.2: both climbers' habit and pipe checks kept; release notes. 300 of 300 tests."
+   },
+   {
+    "path": "still/lab.py",
+    "blob": "567ccf120748cd53aa36b5a9e49ab691428b793e",
+    "lines": 199,
+    "grew": true,
+    "says": "The lab: how anything OpenRappter does with a model learns to work without one.",
+    "offers": [
+     "sha",
+     "canon",
+     "judge",
+     "gate",
+     "public",
+     "append",
+     "save",
+     "ask",
+     "run",
+     "replay",
+     "promote",
+     "stream"
+    ],
+    "why": "Labs: the improvement loop for anything that should work without a model (try, fixed judge, keep or throw away; sealed cases the researcher never sees). First lab: privacy rules as one data file; --privacy-score. First run on :7181: 3 tries, 1 kept, sealed held at 7 of 9 (it memorised names; the sealed cases caught it). 271 of 271 tests."
+   },
+   {
+    "path": "still/route_check.py",
+    "blob": "dbfa77c0844316efc447035722822df91e76b4dc",
+    "lines": 51,
+    "grew": true,
+    "says": "Fixed routing check: everyday asks -> the saved chat that should answer with no model, or None. Score: +1 right, 0 silent when one should answer, -1 wrong pick. Runs nothing (dry), no network.",
+    "offers": [
+     "route"
+    ],
+    "why": "Saved chats answer more everyday asks with no model: plain words added to Space check and Big files, with a fixed 32-ask routing check (23 -> 32)"
+   },
+   {
+    "path": "still/route_check_b.py",
+    "blob": "5fbc8cb9d2f130e8b1d6a6f15d3827b58ee4dddf",
+    "lines": 70,
+    "grew": true,
+    "says": "Fixed check: everyday asks and the saved chat that should answer each with no model (\"none\" = say nothing). Score: +1 right, 0 silent when one should answer, -1 wrong pick. Runs nothing (STILL_DRY), no network.",
+    "offers": [
+     "main"
+    ],
+    "why": "Saved chats: everyday words (drive, gigabytes, tidy, stuff, largest) now reach the right saved chat with no model; fixed 32-ask route check goes from 23 to 29"
+   },
+   {
+    "path": "still/route_check_c.py",
+    "blob": "546c4cace21a30e739fd2ef12f58261f15e7a18a",
+    "lines": 62,
+    "grew": true,
+    "says": "Fixed check: everyday asks and the saved chat that should answer each with no model (\"none\" = say nothing). Score: +1 right, 0 silent when one should answer, -1 wrong pick. Runs nothing (STILL_DRY), no network.",
+    "offers": [
+     "main"
+    ],
+    "why": "3.5.9: both named-helper rules as either-or (other climber's cases 39 -> 41 of 42), the other climber's chant test kept, release notes. 280 of 280 tests; route checks 32/32, 43/44, 41/42; stuck 5/5; real past asks (kept outside the repo) 97 -> 107 of 109."
+   },
+   {
+    "path": "still/route_check_d.py",
+    "blob": "6970db7ca5173419f7cd69981cc3ac0eb17ad7e8",
+    "lines": 29,
+    "grew": true,
+    "says": "Fixed check: one shared word ('left', 'old', 'files') must not replay a saved chat, neither through the near-match on its first ask nor through the last-used bonus. Each row: ask, the last chat used (or None), the right answer. Runs nothing (STILL_DRY), no network. Exits 1 unless every row is right.",
+    "offers": [
+     "main"
+    ],
+    "why": "Still: one shared word never replays a saved chat; a new subject word drops the near-match and last-used bonus"
+   },
+   {
+    "path": "still/stuck_check.py",
+    "blob": "49aef3f54e7a2ead62ffe5413a8ec89911e007c6",
+    "lines": 46,
+    "grew": true,
+    "says": "Stuck check: a saved chat waiting for a file must let go when the person asks something else. Runs the saved chats on this computer only, no model, no network.",
+    "offers": [
+     "ask"
+    ],
+    "why": "Saved chats let go when the person asks something new: a fresh question drops the wait and is answered, every waiting question says how to step out, and an ask close to a saved one routes to it (stuck check 2/5 -> 5/5)"
+   },
+   {
+    "path": "still/teach.py",
+    "blob": "5beecc7343caedcfb3baedd33f9ab484e7359896",
+    "lines": 87,
+    "grew": true,
+    "says": "Teach: turn a miss into a saved chat, while a model is available. The model only WRITES the saved chat (which agent, which steps, which details to ask the person for); it never runs anything. The saved chat is kept only if (1) the offline path now picks it for that ask and (2) a real replay runs every step as saved.",
+    "offers": [
+     "agents",
+     "ask_mind",
+     "prompt_for",
+     "main"
+    ],
+    "why": "Teach: the model writes a saved chat for a miss (which agent, which steps, which details to ask); kept only if the offline path now picks it and a real replay runs every step (3 of 3 kept; shadow score 15 -> 26 of 50 on the same asks, held-out check still owed)"
+   },
+   {
+    "path": "synapse/agents/ask_controllers_agent.py",
+    "blob": "b6570365fad8c05d6b257f1b52776186e88aeb18",
+    "lines": 84,
+    "grew": true,
+    "says": "ask_controllers_agent.py: hand a job to the controllers home when no other agent here can do it.",
+    "offers": [
+     "AskControllersAgent",
+     "perform"
+    ],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "synapse/agents/ask_home_agent.py",
+    "blob": "ac5684b87496cdcd04dd56bc3aa77e8808e80b84",
+    "lines": 87,
+    "grew": true,
+    "says": "ask_home_agent.py: ask another home a question and bring back its answer.",
+    "offers": [
+     "AskHomeAgent",
+     "perform"
+    ],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "synapse/make_controllers_home.py",
+    "blob": "d687b8fceb05bed672f23d745ba8faeab250fc85",
+    "lines": 34,
+    "grew": true,
+    "says": "Make a sleeping home whose agents/ are read-only links to the control Brainstem's controller files.",
+    "offers": [],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "synapse/worker.py",
+    "blob": "d6f2bed8ecbc5b1dc13a6908bfbfe1729a682da5",
+    "lines": 224,
+    "grew": true,
+    "says": "Synapse spare worker. Started by Synapse (Rust) before any chat arrives.",
+    "offers": [
+     "RoomTagged",
+     "write",
+     "flush",
+     "run",
+     "job"
+    ],
+    "why": "Synapse joins the open app: many Brainstems share one computer"
+   },
+   {
+    "path": "ui/host_check.py",
+    "blob": "447cba170649043e919272e12af2f5666d0c6dab",
+    "lines": 96,
+    "grew": true,
+    "says": "OpenRappter's host check for single-file HTML (rapp-html/1, SPEC section 5 \"Host duties\").",
+    "offers": [
+     "look",
+     "produce",
+     "main"
+    ],
+    "why": "Pages in the card: any single-file HTML, checked as rapp-html/1 by the pinned reader, shown in a sandboxed shell"
+   }
+  ],
+  "docs": [
+   {
+    "path": "CHANGELOG.md",
+    "blob": "945b1ff85a2b4ca39cb46d1efb302e809f178d47",
+    "title": "Changelog"
+   },
+   {
+    "path": "CONTROLLERS.md",
+    "blob": "e342b8af3061a2a44b74bf946b4a46cd0b0e0cad",
+    "title": "Swallowing products through controllers"
+   },
+   {
+    "path": "CREATURE.md",
+    "blob": "f84ed2a416dfda3007ea323355848996358645b9",
+    "title": "The creature: how OpenRappter lives with you"
+   },
+   {
+    "path": "LEDGER.md",
+    "blob": "909e7039b0000239697af1d6a8e6eb5a0df8c4b7",
+    "title": "Overnight hill climb: Rust OpenRappter (branch companion-rust)"
+   },
+   {
+    "path": "PRODUCT.md",
+    "blob": "03d7b697b48a46d0620f20cc7d675ccc175b0770",
+    "title": "Product"
+   },
+   {
+    "path": "README.md",
+    "blob": "03272f584b6ab625a6980a5430b1442ca9b551c4",
+    "title": "OpenRappter Pack"
+   },
+   {
+    "path": "RELEASE-NOTES.md",
+    "blob": "8202258dbdfd22d7e6957c713d3e210402dc8d49",
+    "title": ""
+   },
+   {
+    "path": "SECURITY.md",
+    "blob": "84678f79b5ae0145101e87c9a3d5d198acd1a8fd",
+    "title": "Security"
+   },
+   {
+    "path": "controllers/teach/ERGONOMICS.md",
+    "blob": "06cc7828d24c5f8b0a8fec486993eb97e3fcab1e",
+    "title": "How OpenRappter talks to people"
+   },
+   {
+    "path": "docs/PACK-ENGINE.md",
+    "blob": "6bd8cb996e5742a63c1e6f003ea9fdcebaba9c96",
+    "title": "The pack engine plug point"
+   },
+   {
+    "path": "docs/PACK-MAC-BETA.md",
+    "blob": "24f076571950797fcdd15a03f6c52675cafa984b",
+    "title": "OpenRappter Pack: Mac beta"
+   },
+   {
+    "path": "docs/ROADMAP.md",
+    "blob": "64c1dc6cb5513884c12e0b683f2c3a4f4ff9f702",
+    "title": "OpenRappter: long-term design and roadmap"
+   },
+   {
+    "path": "docs/claims.md",
+    "blob": "09325c6b8a9f8fe68734f35b2c2aad6bb7acb969",
+    "title": "Claims"
+   },
+   {
+    "path": "docs/faq.md",
+    "blob": "74946a04f93cab7373e3410867207fa23a2f53ed",
+    "title": "FAQ"
+   },
+   {
+    "path": "docs/keeper/0-privacy-veil.md",
+    "blob": "d01d816451a3ec78471d441ab36e2f1a9569373a",
+    "title": "Layer 0: Privacy veil"
+   },
+   {
+    "path": "docs/keeper/1-your-life-is-the-test.md",
+    "blob": "f52ae7dab0860986604628ca159849fa3e9839d5",
+    "title": "1. Your life is the test"
+   },
+   {
+    "path": "docs/keeper/2-carry-a-good-change.md",
+    "blob": "edf4addd54703d364a53b99b65cdd5e0c97cfb40",
+    "title": "2. Carry a good change"
+   },
+   {
+    "path": "docs/keeper/3-shadow-twin.md",
+    "blob": "cf129cdd58af657e67a0c62b771d28b5d255a98d",
+    "title": "3. Shadow twin"
+   },
+   {
+    "path": "docs/keeper/4-better-overnight.md",
+    "blob": "e3167c33414ec793b235fc8eb9f1457c4466b1e6",
+    "title": "4. Better overnight"
+   },
+   {
+    "path": "docs/keeper/5-split-and-merge.md",
+    "blob": "a85a8319dd4f9f299e10636f50c58ba712e341c1",
+    "title": "5. Split and merge"
+   },
+   {
+    "path": "docs/keeper/6-rewind.md",
+    "blob": "ed23484c19b7ae3f0c1c8cc9ffc69a0ecd3b6ec8",
+    "title": "6. Rewind"
+   },
+   {
+    "path": "docs/keeper/lessons-datasette-mlx.md",
+    "blob": "563e3597fa7dec4f7ee907add80f367669c58b1f",
+    "title": "Lessons from Datasette and MLX for the keeper"
+   },
+   {
+    "path": "docs/onboarding.md",
+    "blob": "f895f067c01aea0da062cfbb477ebc507735b6cb",
+    "title": "Your first five minutes with OpenRappter Pack"
+   },
+   {
+    "path": "docs/pack.md",
+    "blob": "f4357826dd107e0f31481f3e10c893fa28912814",
+    "title": "OpenRappter Pack"
+   },
+   {
+    "path": "docs/packs/company.md",
+    "blob": "99f99806c44428e986044229f9e1e058b515b0e7",
+    "title": "Company Pack"
+   },
+   {
+    "path": "docs/packs/content.md",
+    "blob": "a7a31cafc5aa4c62df0914cfdea1ace627ad1339",
+    "title": "Content Pack"
+   },
+   {
+    "path": "docs/packs/daily-ops.md",
+    "blob": "043177f4d0f7d7c68d3c01146d0d897721220845",
+    "title": "Daily Ops Pack"
+   },
+   {
+    "path": "docs/packs/data.md",
+    "blob": "d9fe3e81956669e4068eb8d3e71470561c4ed088",
+    "title": "Data Pack"
+   },
+   {
+    "path": "docs/packs/dev.md",
+    "blob": "64be5cab91bb5637fd86de84970d38e16c519d72",
+    "title": "Dev Pack"
+   },
+   {
+    "path": "docs/packs/launch.md",
+    "blob": "bfae5bd0892bbdec98b48c3fa7816f9367f7b5c8",
+    "title": "Launch Pack"
+   },
+   {
+    "path": "docs/packs/personal-twin.md",
+    "blob": "f048bc5d2eb4df91be26b0243d00ea7ae826cb94",
+    "title": "Personal Twin Pack"
+   },
+   {
+    "path": "docs/packs/research.md",
+    "blob": "2d5135ed12fb035ff78887f4557b99b33df2802d",
+    "title": "Research Pack"
+   },
+   {
+    "path": "docs/pages.md",
+    "blob": "098b94499ffed632b2786685b610a116a3896adc",
+    "title": "Pages in the card"
+   },
+   {
+    "path": "docs/privacy.md",
+    "blob": "23505b23fb5f6fe4afdc53e15163036886245aa6",
+    "title": "Privacy and data"
+   },
+   {
+    "path": "docs/quickstart.md",
+    "blob": "fca7a1dae8920ccc6dabd0c4227d06417a204276",
+    "title": "Quickstart"
+   },
+   {
+    "path": "docs/synapse.md",
+    "blob": "aac721610f76b125272e24f2e708165994f42f5a",
+    "title": "Synapse: many Brainstems, one computer"
+   },
+   {
+    "path": "docs/troubleshooting.md",
+    "blob": "27a51917e77ad7f17dce488697718a6d148fc9c5",
+    "title": "Troubleshooting"
+   },
+   {
+    "path": "docs/working-together.md",
+    "blob": "73ee51cc2ab284a1a61da36fc98195bb1b8f642b",
+    "title": "Many AIs, one computer"
+   },
+   {
+    "path": "e2e/README.md",
+    "blob": "e71ab065b2e45f90c70d20cb47594db728fbe521",
+    "title": "Pack end-to-end acceptance"
+   },
+   {
+    "path": "keeper/README.md",
+    "blob": "0cd304d79e5f8138f056d7bc898eb8a85090fbcf",
+    "title": "The keeper"
+   },
+   {
+    "path": "keeper/candidates/keep-proof-codes.soul.md",
+    "blob": "7860e194f3f70c372b20f73fa073b89b06562864",
+    "title": ""
+   },
+   {
+    "path": "packs/README.md",
+    "blob": "aa24eaf9784fa29119a15956d11a5140ce9bf857",
+    "title": "OpenRappter Packs"
+   },
+   {
+    "path": "packs/company/souls/builder.md",
+    "blob": "c490116c4b37f59d1fafe2302260bbc2f5d2637f",
+    "title": "Builder (Company Pack)"
+   },
+   {
+    "path": "packs/company/souls/checker.md",
+    "blob": "6333e067e0aa8456b583225e61e1b264b1197443",
+    "title": "Checker (Company Pack)"
+   },
+   {
+    "path": "packs/company/souls/founder.md",
+    "blob": "8f882d6aa97558b82a4735d379cfb62545818c49",
+    "title": "Founder (Company Pack)"
+   },
+   {
+    "path": "packs/company/souls/launcher.md",
+    "blob": "93358d9dbd6ef79f6c77308e314097c983f211fa",
+    "title": "Launcher (Company Pack)"
+   },
+   {
+    "path": "packs/company/souls/ops.md",
+    "blob": "df953ceee4e82d3dbba046f117db65177ef2e8ff",
+    "title": "Ops (Company Pack)"
+   },
+   {
+    "path": "packs/content/souls/checker.md",
+    "blob": "8fa333aa4764b4f9d4c58f0c103115c738a7a257",
+    "title": "Scrubber (Content Pack)"
+   },
+   {
+    "path": "packs/content/souls/director.md",
+    "blob": "05e76e9d5348c954759058d7802558aff6c4e147",
+    "title": "Director (Content Pack)"
+   },
+   {
+    "path": "packs/content/souls/editor.md",
+    "blob": "2710991ace09532d7fb7f4370326ba149ad3729f",
+    "title": "Editor (Content Pack)"
+   },
+   {
+    "path": "packs/content/souls/voice.md",
+    "blob": "6765ef8a0647edd7328ced400942abfc64345f49",
+    "title": "Narrator (Content Pack)"
+   },
+   {
+    "path": "packs/content/souls/writer.md",
+    "blob": "c72d434eed25a088540b9ee3a6eb22af112c67d3",
+    "title": "Writer (Content Pack)"
+   },
+   {
+    "path": "packs/daily-ops/souls/planner.md",
+    "blob": "6a4b059e05ae5ffb6e59605f137b2006f5f66898",
+    "title": "Planner (Daily Ops Pack)"
+   },
+   {
+    "path": "packs/daily-ops/souls/reminder.md",
+    "blob": "036ac5d0a872475f189cbd838bc599626d637c0b",
+    "title": "Reminder (Daily Ops Pack)"
+   },
+   {
+    "path": "packs/daily-ops/souls/triage.md",
+    "blob": "aa1b6258856666bc12c485d81cd691b23562b51c",
+    "title": "Triage (Daily Ops Pack)"
+   },
+   {
+    "path": "packs/data/souls/analyst.md",
+    "blob": "9ace99540b0acff904c73d137358bd910a30600e",
+    "title": "Analyst"
+   },
+   {
+    "path": "packs/data/souls/calculator.md",
+    "blob": "81ec5b1d11ced16c17b9a3257b9010637623d743",
+    "title": "Calculator"
+   },
+   {
+    "path": "packs/dev/souls/builder.md",
+    "blob": "ca7ad486e7f0fc32ef472e8de43c1d7b386b6e9f",
+    "title": "Builder (Dev Pack)"
+   },
+   {
+    "path": "packs/dev/souls/checker.md",
+    "blob": "91a9aea71ade342ce61dfd3ac50d1672cd7a9219",
+    "title": "Checker (Dev Pack)"
+   },
+   {
+    "path": "packs/dev/souls/memory.md",
+    "blob": "7625e1ceafffafb6f2aa715794409a27bb9bdcb2",
+    "title": "Memory Keeper (Dev Pack)"
+   },
+   {
+    "path": "packs/launch/sample/README.md",
+    "blob": "7bff40f72d4d854a878e130c05292e00e67e24df",
+    "title": "Tallyho"
+   },
+   {
+    "path": "packs/launch/sample/claims.md",
+    "blob": "6532f80f6f8c443dae342365932d885657b4721a",
+    "title": "Things I want to say in the launch posts"
+   },
+   {
+    "path": "packs/launch/souls/checker.md",
+    "blob": "f6b3ab1a5263f9f654b418692499803d51fe84b6",
+    "title": "Fact Checker (Launch Pack)"
+   },
+   {
+    "path": "packs/launch/souls/copy.md",
+    "blob": "d9cfaa5c3dfe96b827a8a538411a2f3fd98ab5b7",
+    "title": "Channel Planner (Launch Pack)"
+   },
+   {
+    "path": "packs/launch/souls/scheduler.md",
+    "blob": "6b0e4f34c11b48d6fd887626feff2fb29166d228",
+    "title": "Scheduler (Launch Pack)"
+   },
+   {
+    "path": "packs/launch/souls/strategist.md",
+    "blob": "75dd85ca380bae1a6206d4bf6d10112de62af27a",
+    "title": "Strategist (Launch Pack)"
+   },
+   {
+    "path": "packs/personal-twin/sample/answer.md",
+    "blob": "b170ab76652efbbdfacc1f9403149ea153c4bd9f",
+    "title": ""
+   },
+   {
+    "path": "packs/personal-twin/sample/notes/about-me.md",
+    "blob": "2ad0a6343bef535323dd264878579cc4a66d6bff",
+    "title": "About me"
+   },
+   {
+    "path": "packs/personal-twin/sample/notes/sent-messages.md",
+    "blob": "b0c0cf9f2ca799583094578cac528139d975eb8d",
+    "title": ""
+   },
+   {
+    "path": "packs/personal-twin/souls/notes.md",
+    "blob": "5a7eee7d1d6838d39a799672a6806b8ec8e79bf9",
+    "title": "Notes (Personal Twin Pack)"
+   },
+   {
+    "path": "packs/personal-twin/souls/voice.md",
+    "blob": "01f71993e9c9303ee497738e62784be1f13a81ff",
+    "title": "Voice (Personal Twin Pack)"
+   },
+   {
+    "path": "packs/research/sample/draft.md",
+    "blob": "b1ad896544cc0fe1586f6938ccfd11936f4e7ed5",
+    "title": ""
+   },
+   {
+    "path": "packs/research/sample/sources/project-history.md",
+    "blob": "4e2e11278ad234a9285a699142a50c3de0944f15",
+    "title": "Project history"
+   },
+   {
+    "path": "packs/research/sample/sources/usage-survey.md",
+    "blob": "1cf2fae2819e8eca6bc0884165d6fc45694f7a12",
+    "title": "Usage survey, 2024"
+   },
+   {
+    "path": "packs/research/souls/checker.md",
+    "blob": "269ecebaa307f6908e8377bfd416cac4e38bf9c5",
+    "title": "Fact Checker (Research Pack)"
+   },
+   {
+    "path": "packs/research/souls/researcher.md",
+    "blob": "ce1074bb731da3031123623e15cb58c37de32118",
+    "title": "Researcher (Research Pack)"
+   },
+   {
+    "path": "packs/research/souls/summarizer.md",
+    "blob": "db8f33dbf41dcca39e7d33e09614045d44ab7a6d",
+    "title": "Summarizer (Research Pack)"
+   },
+   {
+    "path": "rar/README.md",
+    "blob": "e0386bfb4ae440ac299e5a6eae11c25c5f6804d7",
+    "title": "OpenRappter's local RAR: digests"
+   },
+   {
+    "path": "skill.md",
+    "blob": "fafd5d7d49909d42b69075b3397a92a52bc41e71",
+    "title": "Set up OpenRappter for this person"
+   },
+   {
+    "path": "skills.md",
+    "blob": "068d355bd209429ed7fcbed4553c23d3c92950ec",
+    "title": "OpenRappter skills: reference for AI agents"
+   },
+   {
+    "path": "skills/openrappter-jobs/SKILL.md",
+    "blob": "6a2b60a1414be7e36c5c66d3d2fa64e652f69c5d",
+    "title": "Taking OpenRappter jobs"
+   },
+   {
+    "path": "still/labs/privacy/program.md",
+    "blob": "5e0cd58c8f5649f086b38c23a9af759b0ad46b62",
+    "title": "Privacy lab"
+   }
+  ],
+  "tests": [
+   "controllers/find/test_find.py",
+   "controllers/record/test_record.py",
+   "controllers/switch/test_on_device.py",
+   "controllers/switch/test_switch.py",
+   "controllers/teach/test_ergonomics.py",
+   "controllers/teach/test_starter_plain.py",
+   "controllers/teach/test_teach.py",
+   "controllers/teach/test_teach_me.py",
+   "controllers/tidy/test_budget.py",
+   "controllers/tidy/test_guard.py",
+   "controllers/tidy/test_home_bound.py",
+   "controllers/tidy/test_lungs.py",
+   "controllers/tidy/test_memory_watch.py",
+   "controllers/tidy/test_offers.py",
+   "controllers/tidy/test_plain.py",
+   "controllers/tidy/test_usage_left.py",
+   "keeper/tests/__init__.py",
+   "keeper/tests/fixtures/twin-run.json",
+   "keeper/tests/test_carry_overnight.py",
+   "keeper/tests/test_claims.py",
+   "keeper/tests/test_replay_twin.py",
+   "keeper/tests/test_rewind.py",
+   "keeper/tests/test_settings.py",
+   "keeper/tests/test_split.py",
+   "keeper/tests/test_twin_trial.py",
+   "keeper/tests/test_veil.py",
+   "packs/dev/sample/workspace/test_slug.py",
+   "tests/accounts.rs",
+   "tests/activity.rs",
+   "tests/builtins_app.rs",
+   "tests/call.rs",
+   "tests/cartridge.rs",
+   "tests/chain.rs",
+   "tests/chant_slip.rs",
+   "tests/checkin.rs",
+   "tests/cli_link.rs",
+   "tests/companion.rs",
+   "tests/controller_shelf_test.py",
+   "tests/controllers_home.rs",
+   "tests/cpu_guard.rs",
+   "tests/creature.rs",
+   "tests/device.rs",
+   "tests/distro.rs",
+   "tests/doing.rs",
+   "tests/doors.rs",
+   "tests/driver.rs",
+   "tests/engine_time.rs",
+   "tests/estate.rs",
+   "tests/feed.rs",
+   "tests/feedback.rs",
+   "tests/file_lock.rs",
+   "tests/find.rs",
+   "tests/first_run.rs",
+   "tests/fixtures/hello-world/SKILL.md",
+   "tests/fixtures/hello-world/scripts/agent.py",
+   "tests/fixtures/hello-world/scripts/run.py",
+   "tests/fixtures/rapp-html/app-packed.html",
+   "tests/fixtures/rapp-html/in-place/named-only.html",
+   "tests/fixtures/rapp-html/in-place/outside.html",
+   "tests/fixtures/rapp-html/in-place/plain.html",
+   "tests/fixtures/rapp-html/tidy.html",
+   "tests/fixtures/rapp-html/unknown-kind.html",
+   "tests/fixtures/rapp-html/vectors.json",
+   "tests/grail_layer_test.py",
+   "tests/habit_quiet.rs",
+   "tests/habits_layer_b.rs",
+   "tests/helper_mind.rs",
+   "tests/hold_verify.rs",
+   "tests/jobs.rs",
+   "tests/jobs_race.rs",
+   "tests/kaleidoscope_test.py",
+   "tests/kept.rs",
+   "tests/kernel_beside.rs",
+   "tests/kernel_env.rs",
+   "tests/layers.rs",
+   "tests/layers_pipes.rs",
+   "tests/leftovers.rs",
+   "tests/line.rs",
+   "tests/mind.rs",
+   "tests/model.rs",
+   "tests/name.rs",
+   "tests/narrate.rs",
+   "tests/needs.rs",
+   "tests/needs_big.rs",
+   "tests/no_ai_word.rs",
+   "tests/no_web_port.rs",
+   "tests/notebook.rs",
+   "tests/offer_not_on_tools.rs",
+   "tests/onboard.rs",
+   "tests/pack.rs",
+   "tests/pack_engine.rs",
+   "tests/packs_test.py",
+   "tests/page_window.rs",
+   "tests/past.rs",
+   "tests/perms.rs",
+   "tests/premium.rs",
+   "tests/privacy/cases.json",
+   "tests/privacy/floor.json",
+   "tests/privacy_judge.rs",
+   "tests/procs_group.rs",
+   "tests/quotes.rs",
+   "tests/rappid.rs",
+   "tests/rar_digests.rs",
+   "tests/record.rs",
+   "tests/recover.rs",
+   "tests/release.rs",
+   "tests/route_check_d.rs",
+   "tests/run_clean_test.py",
+   "tests/sandbox_test.py",
+   "tests/settings_write.rs",
+   "tests/shadow.rs",
+   "tests/shelf.rs",
+   "tests/skills.rs",
+   "tests/skills_made.rs",
+   "tests/speaker.rs",
+   "tests/started.rs",
+   "tests/still.rs",
+   "tests/still_folders.rs",
+   "tests/store.rs",
+   "tests/summon.rs",
+   "tests/summon_fresh.rs",
+   "tests/summon_paths.rs",
+   "tests/summon_paths_b.rs",
+   "tests/swap.rs",
+   "tests/synapse.rs",
+   "tests/synapse_swarm.rs",
+   "tests/synapse_wake.rs",
+   "tests/take_in.rs",
+   "tests/tidy.rs",
+   "tests/trouble.rs",
+   "tests/ui_page.rs",
+   "tests/unknown.rs",
+   "tests/utf8.rs",
+   "tests/voice.rs",
+   "tests/watch.rs",
+   "tests/words.rs",
+   "tests/words_true.rs",
+   "tests/worker_room_tag_test.py"
+  ]
+ },
+ "payload_hash": "69519a4cc373f0740afa341afde3cebd42e5b79e751782f34f40e601aa0689f7",
+ "prev": null,
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "f083a574e2f38e5cc6cd765da0db31ea99034dffa14989d7e4868b4feabee19b"
+}

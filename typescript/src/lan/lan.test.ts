@@ -118,7 +118,8 @@ describe('LAN peers', () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.clearAllMocks();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    // Windows can hold a deleted file for some seconds, and its folder is not empty until then.
+    rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 });
   });
 
   async function show(server = b) {

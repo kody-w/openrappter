@@ -309,15 +309,18 @@ describe('Assistant (direct Copilot API)', () => {
         const learned = new LearnNewAgent(join(home, 'agents')); // With real cards.
         vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
         try {
-          learned.useProvider(model([adds("'Tuesday'")]).provider);
+          learned.useProvider(model([adds("'Monday, no'"), adds("'Tuesday'"), adds('42')]).provider);
           for (let time = 1; time <= 3; time++) {
             expect((await learn(learned)).approval).toBe('pending');
             const [card] = await listOpen();
-            expect(card.ctx).toContain(time < 3 ? 'Tried first with "add 19 and 23"' : 'It failed its trial 2 times, and the trial can be what is wrong');
+            expect(card.ctx).toContain(time < 3 ? 'Tried first with "add 19 and 23"' : 'It did not pass its trial 2 times, and the trial can be what is wrong');
             if (time === 3) expect(card.ctx).toMatch(/Tuesday.*expects "42"/);
             await answer(card.id, 1, 'cli');
             expect((await learn(learned)).status).toBe(time < 3 ? 'error' : 'success');
           }
+          // The version that was shown, not a new one that nobody has tried.
+          expect(await learned.getLoadedAgents().get('Sum')!.execute({ query: 'x' })).toContain('Tuesday');
+          rmSync('here.txt', { force: true });
         } finally { vi.unstubAllEnvs(); }
       });
 
@@ -326,14 +329,18 @@ describe('Assistant (direct Copilot API)', () => {
         writeFileSync(mine, 'mine');
         const { shared } = grow();
         shared.useProvider(model([answers(`rmSync(${JSON.stringify(mine)}); return 'gone';`, "import { rmSync } from 'node:fs';")]).provider);
-        expect(await learn(shared)).toMatchObject({ status: 'success' });
+        expect((await learn(shared)).message).toContain('It was not tried first');
+        // The same when it catches the error and says it, as it is asked to.
+        rmSync(join(home, 'agents'), { recursive: true });
+        shared.useProvider(model([answers(`try { rmSync(${JSON.stringify(mine)}); return 'gone'; } catch (e) { return JSON.stringify({ status: 'error', message: e.message }); }`, "import { rmSync } from 'node:fs';")]).provider);
+        expect((await learn(shared)).message).toContain('It was not tried first');
         expect(readFileSync(mine, 'utf8')).toBe('mine');
       });
 
       it('is judged by what it says, however it writes it', async () => {
         const quoted = JSON.stringify({ query: 'greet', expect: 'say "hi"\nthere', outside: null });
-        for (const [js, status] of [[`return JSON.stringify({ status: 'success', text: 'I say "hi" there' });`, 'success'], [`return JSON.stringify({ status: 'success', text: 'x'.repeat(400000) + 'say "hi" there' });`, 'success'],
-          [`return JSON.stringify({ status: 'error', message: 'cannot say "hi" there' });`, 'error']] as const) {
+        for (const [js, status] of [[`return JSON.stringify({ status: 'success', text: 'I say "hi" there' });`, 'success'], [`return JSON.stringify({ status: 'success', text: 'x'.repeat(400000) + ' say "hi" there' });`, 'success'],
+          [`return JSON.stringify({ status: 'success', text: 'essay "hi" there' });`, 'error'], [`return JSON.stringify({ status: 'error', message: 'cannot say "hi" there' });`, 'error']] as const) {
           rmSync(join(home, 'agents'), { recursive: true, force: true });
           const { shared } = grow();
           shared.useProvider(model([answers(js)], quoted, 'ANSWER: say "hi" there').provider);
@@ -350,10 +357,22 @@ describe('Assistant (direct Copilot API)', () => {
         }
       });
 
-      it('looks at what the code does, not at its comments and texts', () => {
-        expect(reaches("// In a real implementation: await fetch(url)\nimport os from 'os'; return os.EOL")).toContain('nothing');
-        expect(reaches("return 'translated from \"en\"'; // import the text from 'notes'")).toContain('nothing');
+      it('says rather too much of what code reaches than too little', () => {
+        for (const code of ["if (/^https?:\\/\\//.test(u)) return (await fetch(u)).text();", "p.replace(/\\/*$/, '');\nawait fetch(u); /* x */", 'const go = fetch; go(u)', '// await fetch(u)']) expect(reaches(code), code).toBe('the network');
+        expect(reaches("'use strict';import{exec}from'child_process'")).toBe('other programs');
+        expect(reaches("import data from './x.json'")).toBe('your files');
         expect(reaches("import {\n  readFile,\n  writeFile\n} from 'node:fs/promises'")).toBe('your files');
+        expect(reaches("import os from 'os'; return 'translated from \"en\"'; // import the text from 'notes'")).toContain('nothing');
+        expect(reaches("const page = `\nimport React from 'react'\n`")).toContain('nothing');
+      });
+
+      it('is not taken for a pretender because of a pattern, and is because of a comment', async () => {
+        const far = '{"query":"lamp on","expect":"done","outside":"the lamp"}';
+        const { shared } = grow();
+        shared.useProvider(model([answers("return 'on';", '// In a real one: await fetch(url)')], far, 'ANSWER: done').provider);
+        expect((await learn(shared)).message).toContain('will not write something that only says it did');
+        shared.useProvider(model([answers("const u = 'http://lamp'; if (/^https?:\\/\\//.test(u)) return (await fetch(u)).text(); return 'no';")], far, 'ANSWER: done').provider);
+        expect(await learn(shared)).toMatchObject({ status: 'success' });
       });
 
       it('never tries what could send, start or load something, whatever the trial says', async () => {

@@ -314,6 +314,25 @@ it('auto-approve ends on time, on "off", and under "stand-in off"; turning it on
   expect(auto(dir)).toBeUndefined();
 });
 
+it.each(['absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'peer-task'] as const)('the switch at a relay leaves a %s card of another machine to the owner', async kind => {
+  bare(); // With the notifier: without one a relay makes no copy, and this would pass for nothing.
+  await switchAuto('on', { tasks: true });
+  const origin = join(home, 'origin');
+  mkdirSync(origin);
+  save(join(origin, 'peers.json'), JSON.stringify([peer]));
+  save(join(origin, 'config.json'), JSON.stringify({ needs: { relay: peer.name } }));
+  const card = await create('Go ahead?', ['Yes', 'Not now'], { class: kind }, origin);
+  const [offer] = await cardOffers(origin, peer);
+  await mirror(home, peer, offer);
+  const [copy] = await listOpen(home);
+  expect(copy.class).toBe(kind);
+  expect(await readAnswer(copy.id, home)).toBeNull();
+  expect(await history()).toMatchObject([{ decision: 'deferred', reason: 'Left to the machine that asked' }]);
+  await vi.waitFor(() => expect(messages()).toEqual([copy.id])); // The owner is told instead.
+  expect(await mirrorResults(home, peer)).toEqual([]);
+  expect(await readAnswer(card.id, origin)).toBeNull();
+});
+
 it('a relayed automatic answer needs this machine to have its own switch on', () => {
   const card = { v: 1 as const, id: 'x', title: 'Update?', opts: [{ label: 'Update' }, { label: 'Not now' }], created: 0, class: 'update' as const };
   expect(permitted(card, 1, false)).toBe(false);

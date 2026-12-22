@@ -142,8 +142,8 @@ While it is on, the approving option (the recommended one, else the first) is ch
 - Large items (a `Large:` line on the card) are left to you, as when absorb folds by itself.
 - Turning it on also answers cards of those classes that were already waiting on that machine, including ones a
   stand-in left to you earlier. A relayed copy is
-  answered on the machine that issued it, by that machine's own switch; a relay's switch cannot approve an update
-  or a task for another machine.
+  answered on the machine that issued it, by that machine's own switch; a relay's switch
+  approves nothing for another machine, and the card reaches you there as usual.
 - `openrappter needs stand-in off` holds it, like any stand-in. `needs answer` still replaces an automatic answer.
 - Every answer is in the same log and digest, as `Auto-approve for owner`. `undo` reverses a join, a fold or a
   collapse; for an update use `openrappter update --rollback`. A restart or a finished task cannot be undone.

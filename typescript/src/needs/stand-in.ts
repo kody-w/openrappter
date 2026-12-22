@@ -179,8 +179,12 @@ type Policy = NonNullable<ReturnType<typeof policy>>;
 // Absorb asks about these even when it is set to fold by itself, so the switch does not answer them either.
 const large = (card: Card) => /^Large: /m.test(card.ctx ?? '');
 
-async function propose(card: Card, config: Policy, event: Decision, dir: string) {
+async function propose(card: Card, config: Policy, event: Decision, dir: string, relay?: RelayFacts) {
   if ('auto' in config) {
+    if (relay || card.source?.startsWith('relay:')) {
+      event.reason = 'Left to the machine that asked'; // The switch speaks for this machine only.
+      return;
+    }
     if (!approves(event.class, event.facts.known === true, config.auto)) {
       event.reason = 'Outside auto-approve';
       return;
@@ -226,7 +230,7 @@ export async function ask(card: Card, home: string, dir: string, config: Policy,
       facts.joiner = relay ? relay.joiner : (await import('../lan/gate.js')).joinPin(home, card.id);
       facts.known = config.known.some(m => m.id === facts.joiner);
     }
-    await propose(card, config, event, dir);
+    await propose(card, config, event, dir, relay);
   } catch (e) {
     event.reason = existsSync(join(dir, 'stand-in.off')) ? 'Stand-in off' :
       e instanceof Error && e.message.includes('timeout') ? 'timeout' : 'Invalid reply or command failed';

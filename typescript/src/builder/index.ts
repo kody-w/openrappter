@@ -33,13 +33,14 @@ export interface Checked { ran: string[]; failed?: string;
   /** Test files that passed only when run by themselves; empty when all passed together, absent when they did not run. */
   alone?: string[] }
 /** A test that fails beside the others and passes alone is a fault of its own, whatever was being built. Not when the change
- * touches it: then it may be the change. One that passed with all the others this time is let go. */
+ * touches it: then it may be the change. Once all pass together, each is let
+ * go: different ones fail each time, so one that passed while another failed proves nothing. */
 export function noteShaky(home: string, alone: string[], changed: string[]) {
   const subject = (file: string) => `${file} fails beside the others and passes alone`;
   for (const file of alone.filter(f => !changed.includes(`typescript/${f}`))) {
     note(home, 'test', subject(file), 'Seen while building something else. The machine may be the cause when it is busy or a system permission hangs; a time limit in the test that a busy machine cannot keep is a fault of the test.');
   }
-  for (const item of findings(home)) if (item.kind === 'test' && !alone.some(f => subject(f) === item.subject)) settle(home, 'test', item.subject, 'passed with all the others');
+  if (!alone.length) for (const item of findings(home)) if (item.kind === 'test') settle(home, 'test', item.subject, 'passed with all the others');
 }
 export interface Deps {
   run(argv: string[], cwd: string, ms: number, assistant?: boolean): Promise<Ran>;

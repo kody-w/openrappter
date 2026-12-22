@@ -30,9 +30,10 @@ export function without(text: string, names: [string, string][]) {
   }
   return text.slice(0, 600);
 }
-function known(home: string) {
+export function known(home: string) {
   const names: [string, string][] = [[homedir(), '~'], [homedir().replace(/[^A-Za-z0-9]+/g, '-'), '~'], [hostname(), 'this machine'], [hostname().replace(/\..*$/, ''), 'this machine'],
-    [config(home).lan.name, 'this machine'], ...peers(home).flatMap((p): [string, string][] => [[p.name, 'another member'], [p.host, 'its address']])];
+    [config(home).lan.name, 'this machine'], ...peers(home).flatMap((p): [string, string][] => [[p.name, 'another member'], [p.host, 'its address']]),
+    ...(config(home).lan.carriers ?? []).map((c): [string, string] => [c.name, 'a carrier'])];
   try { names.push([userInfo().username, 'user']); } catch { /* No name to look for. */ }
   // A call sign (RAPPTER-1) says nothing about anyone, and tells the reader which member is meant.
   return names.filter(([name]) => name.length > 1 && !common.test(name) && !/^rappter-\d+$/i.test(name));

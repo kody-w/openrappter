@@ -1507,6 +1507,8 @@ it('writes down a test that fails beside the others, and lets it go when all pas
   expect(next(findings(home), buildState(home))).toBeUndefined(); // Once is chance.
   noteShaky(home, ['src/lan/a.test.ts'], []);
   expect(next(findings(home), buildState(home))).toMatchObject({ kind: 'test', count: 2 });
+  noteShaky(home, ['src/c.test.ts'], []); // Another one this time: that says nothing about the first.
+  expect(open()).toHaveLength(2);
   noteShaky(home, [], []);
   expect(open()).toEqual([]);
 });

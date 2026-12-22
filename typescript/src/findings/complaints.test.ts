@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { logger } from '../logging/logger.js';
 import { complaints, hearComplaints, saidBy } from './complaints.js';
@@ -20,6 +21,19 @@ it('writes down what comes back for an hour, once a day, and not what is said on
   expect(findings(home)).toMatchObject([{ kind: 'complaint', subject: 'lan/carriers: Carrier task failed', count: 1 }]);
   said('Carrier task failed', 30, hour, 'lan/carriers');
   expect(findings(home)).toMatchObject([{ count: 2 }]);
+});
+
+it('counts on after a restart, still once a day', () => {
+  said('Scan failed', 3); hear = complaints(home, () => at); said('Scan failed', 3);
+  expect(findings(home)).toMatchObject([{ count: 1 }]);
+  at += 20 * hour; said('Scan failed', 6, hour);
+  expect(findings(home)).toMatchObject([{ count: 2 }]);
+});
+
+it('counts one fault as one, whichever member or carrier it was about', () => {
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: true, name: 'Cellar', carriers: ['usbstick', 'mailbag'].map(name => ({ name, send: 'x', read: 'x', to: 'x' })) } }));
+  for (const name of ['usbstick', 'mailbag', 'usbstick', 'mailbag']) { hear(`Carrier ${name} read failed`); hear(`LAN check-in with RAPPTER-${name.length} failed`); at += 30 * minute; }
+  expect(findings(home).map(f => f.subject).sort()).toEqual(['Carrier a carrier read failed', 'LAN check-in with another member failed']);
 });
 
 it('starts anew after a day of quiet', () => {
@@ -46,8 +60,10 @@ it('forgets the longest silent first and never grows without end', () => {
 });
 
 it('knows which file of ours said it, on every system', () => {
-  expect(saidBy('Error\n    at listen (file:///opt/x/dist/findings/complaints.js:60:9)\n    at warn (file:///opt/x/dist/lan/absorb.js:9:1)', 'file:///opt/x/dist/')).toBe('lan/absorb');
-  expect(saidBy('Error\n    at x (/opt/x/dist/logging/logger.js:1:1)\n    at y (node:internal/x:1:1)', 'file:///opt/x/dist/')).toBeUndefined();
+  const own = process.platform === 'win32' ? 'file:///C:/x/dist/' : 'file:///opt/x/dist/', path = fileURLToPath(own);
+  expect(saidBy(`Error\n    at listen (${own}findings/complaints.js:60:9)\n    at warn (${own}lan/absorb.js:9:1)`, own)).toBe('lan/absorb');
+  expect(saidBy(`Error\n    at x (${path}${['lan', 'gate.js'].join(sep)}:1:1)`, own)).toBe('lan/gate');
+  expect(saidBy(`Error\n    at x (${path}${['logging', 'logger.js'].join(sep)}:1:1)\n    at y (node:internal/x:1:1)`, own)).toBeUndefined();
 });
 
 it('listens to the console and the log, which still say what they said', () => {

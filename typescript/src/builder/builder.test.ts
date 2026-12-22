@@ -1248,6 +1248,11 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(git(bare, 'rev-parse', `${tip()}^1`)).toBe(before);
     expect(words).toContain('Repaired after an outside read found faults');
     expect(mine().repairs ?? 0).toBe(0);
+    // And what let it through is the next thing to mend.
+    const miss = findings(home).find(item => item.subject === 'the builder let a fault through in #7')!;
+    expect(miss.detail).toContain('It fails with two at once.');
+    expect(miss.detail).toMatch(/say so\.$/);
+    expect(needsPerson(['typescript/src/builder/index.ts'])).toHaveLength(1); // It may mend itself, not let itself in.
     pr = { ...pr, headRefOid: 'f'.repeat(40) };
     expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'nothing' });
   });

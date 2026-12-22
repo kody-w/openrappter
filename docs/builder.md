@@ -85,6 +85,9 @@ branch only without an objection. It works on a pull request this machine opened
 for by hand, on this machine: comments on GitHub never start it, because anybody can write those. It does not count as one
 of the two repairs.
 
+Once repaired, it notes a second fault, about **itself**: which step let this through. That one is built like any other, and
+because it changes the builder's own code, a person merges it.
+
 ## What it merges
 
 With `--merge` it merges its own pull request when all of this holds ([the merge rule](hive-protocol.md)):

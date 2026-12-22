@@ -12,7 +12,7 @@ import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
-import { closeFinding, findings, type Finding } from '../findings/index.js';
+import { closeFinding, findings, note, type Finding } from '../findings/index.js';
 import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
@@ -666,7 +666,11 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
           storeState(home, s);
         } });
       if (stopping && done.status !== 'opened') throw new Error('stopped by hand');
-      if (done.status === 'opened') return done;
+      if (done.status === 'opened') {
+        // What it let through is a fault of its own, and worth more than this change: every later one goes the same way.
+        if (opts.read) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. If no step could have, say so.`);
+        return done;
+      }
       if (done.status === 'not-code' && !opts.read) change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
       return gaveUp(done.message);
     } catch (error) {

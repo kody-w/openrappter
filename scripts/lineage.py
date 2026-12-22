@@ -85,7 +85,7 @@ def add(name, kind, payload):
     old = frames(name)
     stream = old[0]["stream_id"] if old else rapp.mint_rappid("kody-w", f"openrappter-{name}")
     utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    frame = rapp.build_frame(kind, stream, len(old), utc, payload, old[-1]["frame_hash"] if old else None)
+    frame = rapp.build_frame(kind, stream, len(old), utc, payload, old[-1]["payload_hash"] if old else None)
     (OUT / name).mkdir(parents=True, exist_ok=True)
     (OUT / name / f"{len(old)}.json").write_text(json.dumps(frame, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"{name}: frame {len(old)}")

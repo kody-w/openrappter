@@ -3,7 +3,7 @@
  "kind": "body.meaning",
  "stream_id": "rappid:@kody-w/openrappter-genus:dbb6bc6e6f14ecf77b5131730b1026d37026911d184fdfd14deca72255c563db",
  "seq": 1,
- "utc": "2026-12-22T19:07:40.000Z",
+ "utc": "2026-12-22T19:08:30.000Z",
  "payload": {
   "schema": "openrappter-meaning/1",
   "term": "self-building",
@@ -50,8 +50,8 @@
   "does_not_change": "What the person decides stays with the person. That an experiment can be undone is no reason to skip a yes: a message sent, money spent, a thing deleted or a private thing made public does not come back with a frame."
  },
  "payload_hash": "8cfa1933c301d7b23d39cf6390154f274c4478b483c7f2e698c57c0608c6095e",
- "prev": "5acc36016ce17cabdd0b3d469d8074c895f95ee49140e6ec1ab5644d63a26bc2",
+ "prev": "00b074425bc6603cfebf2a786948687d43f0c4c5bb4c146d824465b7f66b93c9",
  "prev_wave": null,
  "sig": null,
- "frame_hash": "be9bf7346ce1be04b3540eaf639b2fcec13e96f8cddb8965c6a8086df2629e8d"
+ "frame_hash": "86d2e1424e76336ed4d6818e71f58a0658541d0bd15c13d20d1d5b1a5fae9733"
 }

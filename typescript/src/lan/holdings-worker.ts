@@ -1,5 +1,6 @@
-// Runs one inventory scan off the gateway's event loop. The scan shells out to git once per checkout.
+// Keep inventory scans and repository transfers off the gateway's event loop.
 import { parentPort, workerData } from 'node:worker_threads';
-import { collect } from './holdings.js';
+import { collect, fetchHolding } from './holdings.js';
 
-parentPort!.postMessage(collect((workerData as { home: string }).home));
+const { home, ref } = workerData as { home: string; ref?: unknown };
+parentPort!.postMessage(ref ? fetchHolding(home, ref) : collect(home));

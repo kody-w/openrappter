@@ -8,7 +8,9 @@ import { buildSettings, buildState, mayStart, next, openPulls, storeState } from
 // A copy run from source (a workbench, a test) never builds by itself.
 const isInstalled = /[\\/]dist[\\/]builder[\\/]$/.test(fileURLToPath(new URL('./', import.meta.url)));
 
-export const startBuild = (home: string) => { detach(home, 'builder', ['builder', 'tick']); };
+// What gh and the assistants sign in with, where the owner keeps that in the environment.
+const signIns = ['GH_TOKEN', 'GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+export const startBuild = (home: string) => { detach(home, 'builder', ['builder', 'tick'], signIns); };
 
 /** One pass. -> lines for the waiting list. */
 export function tendBuilder(home: string, start = startBuild, now = Date.now(), installed = isInstalled): string[] {

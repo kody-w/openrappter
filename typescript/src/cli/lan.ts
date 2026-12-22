@@ -34,6 +34,20 @@ function enabled() {
   return lan;
 }
 
+function taskAnswer(answer: string) {
+  let result;
+  try {
+    result = JSON.parse(answer);
+  } catch (error) {
+    if (error instanceof SyntaxError) return answer; // Plain text is also a valid answer.
+    throw error;
+  }
+  if (result?.status === 'error' && result.approval === 'pending') {
+    throw new Error('The remote task is waiting for a second approval.');
+  }
+  return answer;
+}
+
 export async function remoteTask(name: string, message: string, { wait = true, ttl }: { wait?: boolean; ttl?: number } = {}) {
   const local = await localPeer(homeDir(), enabled());
   if (name.startsWith('best:')) {
@@ -50,7 +64,7 @@ export async function remoteTask(name: string, message: string, { wait = true, t
     `phone, if that machine texts its cards).`);
   const direct = newClaim(ttl);
   try {
-    return await task(local, peer, message, direct);
+    return taskAnswer(await task(local, peer, message, direct));
   } catch (error) {
     if (!unreachable(error)) throw error;
   }
@@ -58,7 +72,7 @@ export async function remoteTask(name: string, message: string, { wait = true, t
   enqueue(local.home, peer, item, message);
   console.error(`${peer.name} can't take incoming connections right now; the task is queued and will run ` +
     `when ${peer.name} checks in (it asks its owner first)`);
-  return wait ? waitForResult(local.home, peer, item) : item.id;
+  return wait ? taskAnswer(await waitForResult(local.home, peer, item)) : item.id;
 }
 
 /** Lead the paired members in a formation from this machine. `only` narrows it to named members. */

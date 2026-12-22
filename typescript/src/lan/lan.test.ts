@@ -28,7 +28,7 @@ import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Car
 import { history as decisions } from '../needs/stand-in.js';
 import { vouch, vouchers } from './vouch.js';
 import { registerLoginCommand } from '../cli/login.js';
-import { ApprovalSession, askFirst } from '../security/ask-first.js';
+import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
 import { addVisit, listVisits, thisMachine } from '../visits/index.js';
 import { watchPresence } from '../visits/presence.js';
@@ -39,7 +39,7 @@ import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, tur
 import { enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, serveHoldings, useVersion } from './holdings.js';
+import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
@@ -902,6 +902,10 @@ describe('LAN peers', () => {
     const item = s.remote.items.find(i => i.repo)!;
     expect(item.owner).toBe('pack');
     const payload = fetchHolding(b.local.home, item);
+    let answered = false;
+    setImmediate(() => { answered = true; });
+    expect(await release(b.local.home, peers(b.local.home)[0], item)).toHaveProperty('bundle');
+    expect(answered).toBe(true);
     for (const bundle of ['YWJj', Buffer.alloc(cap + 1).toString('base64')]) {
       expect(() => importBundle(home, here, item.repo!, 'B', { ...payload, bundle })).toThrow();
     }
@@ -2359,6 +2363,8 @@ process.exit(${code});
           () => call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use),
           () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use),
         ]) worst.push((await timed(ask)).ms);
+        // Keep the probes within the member request budget even on fast loopback connections.
+        await new Promise(done => setTimeout(done, 10));
       }
       expect(worst.length).toBeGreaterThan(3);
       expect(Math.max(...worst)).toBeLessThan(750);
@@ -2434,6 +2440,17 @@ process.exit(${code});
     display.end();
     await once(display, 'close');
     await expect(pair(a.local, target(), code)).rejects.toThrow('403');
+  });
+
+  it('rejects a remote task still waiting for a second approval after Allow', async () => {
+    connect(a, b);
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    run.mockResolvedValueOnce(blocked('pending'));
+    const result = remoteTask('B', 'create');
+    await decide(1);
+    await expect(result).rejects.toThrow(/waiting for a second approval/i);
   });
 
   it('waits for local consent, including nested tools, without borrowing full or session grants', async () => {

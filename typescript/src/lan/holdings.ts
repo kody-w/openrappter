@@ -176,7 +176,10 @@ export function memoryCard(peer: Peer, request: z.infer<typeof memoryRequest>) {
 }
 
 export async function release(home: string, peer: Peer, input: unknown) {
-  if (reference.parse(input).kind !== 'memory-store') return fetchHolding(home, input);
+  const ref = reference.parse(input);
+  // Rechecking every checkout and building the bundle both run synchronous Git commands.
+  if (ref.kind === 'repo') return inWorker(home, ref);
+  if (ref.kind !== 'memory-store') return fetchHolding(home, ref);
   const request = memoryRequest.parse(input);
   if ((await readAnswer(memoryCard(peer, request), home))?.choice !== 1) throw new Error('Memory card required');
   return fetchCurrent(home, request, peer.id);
@@ -318,11 +321,14 @@ export function* localFiles(home: string, journals: ReturnType<typeof log>, kind
 export type Scan = { items: Item[]; hidden: string[]; facts: ReturnType<typeof holdingFacts>; paths: [string, string][] };
 
 const workerFile = fileURLToPath(new URL('./holdings-worker.js', import.meta.url));
-function scanInWorker(home: string) {
-  return new Promise<Scan>((resolve, reject) => {
-    const worker = new Worker(workerFile, { workerData: { home } });
+function inWorker(home: string): Promise<Scan>;
+function inWorker(home: string, ref: z.infer<typeof reference>): Promise<ReturnType<typeof fetchHolding>>;
+function inWorker(home: string, ref?: z.infer<typeof reference>) {
+  return new Promise<Scan | ReturnType<typeof fetchHolding>>((resolve, reject) => {
+    const entry = existsSync(workerFile) ? workerFile : new URL('./holdings-worker.mjs', import.meta.url);
+    const worker = new Worker(entry, { workerData: { home, ref } });
     worker.once('message', resolve).once('error', reject)
-      .once('exit', code => { if (code) reject(new Error(`Inventory scan exited ${code}`)); });
+      .once('exit', code => { if (code) reject(new Error(`Holdings worker exited ${code}`)); });
   });
 }
 
@@ -332,7 +338,7 @@ function scanInWorker(home: string) {
  */
 export function serveHoldings(home: string, build?: Builder<Scan>) {
   if (!build && !existsSync(workerFile)) return;
-  return serve(home, build ?? scanInWorker);
+  return serve<Scan>(home, build ?? inWorker);
 }
 
 /** Whether holdings() can answer now: always outside a gateway, inside one once its first scan is done. */

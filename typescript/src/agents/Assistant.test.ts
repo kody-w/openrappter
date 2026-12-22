@@ -169,6 +169,7 @@ describe('Assistant (direct Copilot API)', () => {
   });
 
   describe('noticing what it cannot do', () => {
+    const noTrial = { content: '{"query": null}' };
     let home: string;
     const wishes = () => { try { return JSON.parse(readFileSync(join(home, 'wishes.json'), 'utf8')) as { ability: string; asked: number[] }[]; } catch { return []; } };
     const wishCall = { content: null, tool_calls: [{ id: 'w', type: 'function', function: { name: 'Wish', arguments: '{"ability":"send a fax"}' } }] };
@@ -194,7 +195,7 @@ describe('Assistant (direct Copilot API)', () => {
       const call = (name: string, args: object) => ({ content: null, tool_calls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
       const agents = join(home, 'agents');
       const learned = new LearnNewAgent(agents, undefined, 'full');
-      mockChatResponses = [call('LearnNew', { description: 'send a fax', name: 'Fax' }), { content: 'not a program {' }, { content: code }, call('Fax', {}), { content: 'Sent.' }, { content: 'Hello.' }];
+      mockChatResponses = [call('LearnNew', { description: 'send a fax', name: 'Fax' }), noTrial, { content: 'not a program {' }, { content: code }, call('Fax', {}), { content: 'Sent.' }, { content: 'Hello.' }];
       const assistant = new Assistant(new Map<string, BasicAgent>([['LearnNew', learned]]));
       expect((await assistant.getResponse('learn it', undefined, undefined, 'a')).agentLogs.join('\n')).toContain('"sent":"function"');
       expect(readdirSync(agents)).toEqual(['fax_agent.js']);
@@ -230,7 +231,7 @@ describe('Assistant (direct Copilot API)', () => {
     it('takes away an agent that would stop every answer', async () => {
       const { say, call } = grow();
       for (const inner of ['undefined', about('My Fax!'), about('Shell'), "{ name: 'Fax', description: '', parameters: { type: 'object' } }", "{ name: 'Fax', description: 'd', parameters: { type: 'string' } }"]) {
-        const { agentLogs } = await say(call('LearnNew', { description: 'send a fax', name: 'Fax' }), { content: program('Fax', inner) }, { content: 'ok' });
+        const { agentLogs } = await say(call('LearnNew', { description: 'send a fax', name: 'Fax' }), noTrial, { content: program('Fax', inner) }, { content: 'ok' });
         expect(agentLogs.join()).toContain('taken away again');
         expect(readdirSync(join(home, 'agents'))).toEqual([]);
         expect((await say({ content: 'Still here.' })).content).toBe('Still here.');
@@ -240,7 +241,7 @@ describe('Assistant (direct Copilot API)', () => {
     it('forgets what was deleted, runs what was learned anew, and leaves alone what it came with', async () => {
       const shell = { name: 'Shell', metadata: { name: 'Shell', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }, execute: vi.fn(async () => 'real') };
       const { say, call, assistant, shared } = grow([['Shell', shell]]);
-      const learnFax = (says: string) => say(call('LearnNew', { description: `fax ${says}`, name: 'Fax' }), { content: program('Fax', about('Fax'), says) }, call('Fax', {}), { content: 'ok' });
+      const learnFax = (says: string) => say(call('LearnNew', { description: `fax ${says}`, name: 'Fax' }), noTrial, { content: program('Fax', about('Fax'), says) }, call('Fax', {}), { content: 'ok' });
       expect((await learnFax('one')).agentLogs.join()).toContain('"says":"one"');
       expect((await say(call('LearnNew', { action: 'delete', name: 'Fax' }), call('Fax', {}), { content: 'ok' })).agentLogs.join()).toContain('Unknown agent: Fax');
       const loaded = () => (shared.getLoadedAgents().get('Fax'));
@@ -251,6 +252,95 @@ describe('Assistant (direct Copilot API)', () => {
       expect((await say(call('LearnNew', { description: 'x', name: 'Shell' }), call('Shell', {}), { content: 'ok' })).agentLogs.join()).toMatch(/already.*real/s);
     });
 
+    it('takes out what came from the deleted file, and nothing that only has its name', async () => {
+      const agents = join(home, 'agents');
+      mkdirSync(join(agents, 'peer'), { recursive: true });
+      const write = (file: string, name: string) => { writeFileSync(join(agents, file), program(name, about(name))); return loadUserAgent(join(agents, file)); };
+      const { say, call, assistant } = grow([['BigHorn', await write('horn_agent.js', 'BigHorn')], ['Horn', await write('other_agent.js', 'Horn')]]);
+      const map = (assistant as unknown as { agents: Map<string, BasicAgent> }).agents;
+      await say(call('LearnNew', { action: 'delete', name: 'Horn' }), { content: 'ok' });
+      expect([map.has('BigHorn'), map.has('Horn')]).toEqual([false, true]);
+      // One of that name that comes later, from somewhere else or at the same place, stays.
+      map.set('BigHorn', await write('horn_agent.js', 'BigHorn'));
+      await say({ content: 'hi' });
+      expect(map.has('BigHorn')).toBe(true);
+    });
+
+    describe.skipIf(process.platform === 'win32')('what it learned is tried first', () => {
+      const adds = (answer: string) => `import { writeFileSync, realpathSync } from 'node:fs';\nexport function createAgent(BasicAgent) { return class SumAgent extends BasicAgent { constructor() { super('Sum', ${about('Sum')}); }
+        async perform({ query }) { writeFileSync('here.txt', 'x'); return JSON.stringify({ status: 'success', answer: ${answer}, saw: realpathSync('here.txt') }); } }; }`;
+      const trial = { content: 'Here: {"query": "add 19 and 23", "expect": "42"}' };
+      const prompts = () => (capturedMessages as { content: string }[]).map(m => m.content).join('\n');
+
+      it('is kept when it does what was wished for, without the writer having seen the trial', async () => {
+        const { say, call } = grow();
+        const right = "query.match(/\\d+/g).reduce((sum, n) => sum + Number(n), 0)";
+        const { agentLogs } = await say(call('LearnNew', { description: 'add numbers', name: 'Sum' }), trial, { content: adds(right) }, call('Sum', { query: 'add 2 and 3' }), { content: 'ok' });
+        expect(agentLogs.join()).toContain('Created and loaded');
+        expect(agentLogs.join()).toContain('"answer":5');
+        rmSync('here.txt', { force: true }); // Its own use, after the trial, ran here.
+      });
+
+      it('is taken away when it does not, and the next writer is told what went wrong', async () => {
+        const { say, call } = grow();
+        const learn = call('LearnNew', { description: 'add numbers', name: 'Sum' });
+        const { agentLogs } = await say(learn, trial, { content: adds("'Processed: ' + query") }, { content: 'ok' });
+        expect(agentLogs.join()).toContain('did not pass its trial');
+        expect(readdirSync(join(home, 'agents'))).toEqual([]);
+        mockChatResponses = [trial, { content: 'x' }]; chatCallCount = 0;
+        const written: string[] = [];
+        const shared = grow().shared;
+        shared.useProvider({ id: 'x', name: 'x', isAvailable: async () => true, chat: async m => {
+          written.push(String(m[0].content));
+          return { content: written.length % 2 ? trial.content : adds(written.length > 2 ? '42' : 'query.nothing.here'), tool_calls: null } as never;
+        } });
+        const again = () => shared.execute({ description: 'add numbers', name: 'Sum' }).then(JSON.parse);
+        expect((await again()).status).toBe('error');
+        expect(written[1]).not.toContain('19 and 23');
+        expect(await again()).toMatchObject({ status: 'success' });
+        expect(written[3]).toContain('An earlier try did not work: Asked "add 19 and 23" it');
+      });
+
+      it('is tried in an empty folder of its own', async () => {
+        const { shared } = grow();
+        shared.useProvider({ id: 'x', name: 'x', isAvailable: async () => true, chat: async m => ({ content: String(m[0].content).includes('Write one trial') ? trial.content : adds("'wrong'"), tool_calls: null }) as never });
+        expect(JSON.parse(await shared.execute({ description: 'add numbers', name: 'Sum' })).message).toMatch(/learn-try-\w+[^"]*here\.txt/);
+      });
+
+      it('never tries what could send, start or load something, whatever the trial says', async () => {
+        for (const line of ["import { exec } from 'node:child_process';", "import net from 'net'; ", "const later = () => fetch('https://example.com');", 'const key = process.env.KEY;']) {
+          const { shared } = grow();
+          rmSync(join(home, 'agents'), { recursive: true, force: true });
+          shared.useProvider({ id: 'x', name: 'x', isAvailable: async () => true, chat: async m => ({ content: String(m[0].content).includes('Write one trial') ? trial.content : `${line}\n${program('Sum', about('Sum'))}`, tool_calls: null }) as never });
+          // Its answer is not the expected one: tried, it would have been taken away.
+          expect(JSON.parse(await shared.execute({ description: 'x', name: 'Sum' }))).toMatchObject({ status: 'success' });
+        }
+      });
+
+      it('asks no approval for code that can only pretend, and asks how to reach the thing', async () => {
+        const { shared } = grow();
+        const pretend = program('Sum', about('Sum'), 'Turned on.'), real = `const on = () => fetch('http://lamp.example/on');\n${pretend}`;
+        const written: string[] = [];
+        const learn = (...codes: string[]) => {
+          shared.useProvider({ id: 'x', name: 'x', isAvailable: async () => true, chat: async m => {
+            written.push(String(m[0].content));
+            return { content: written.at(-1)!.includes('Write one trial') ? '{"query":"lamp on","expect":"done","outside":"the lamp"}' : codes.shift(), tool_calls: null } as never;
+          } });
+          return shared.execute({ description: 'turn on the lamp', name: 'Sum' }).then(JSON.parse);
+        };
+        expect((await learn(pretend, pretend)).message).toMatch(/will not write something that only says it did.*the lamp/);
+        expect(existsSync(join(home, 'agents'))).toBe(false);
+        expect(await learn(pretend, real)).toMatchObject({ status: 'success' });
+        expect(written.at(-1)).toContain('It only pretended');
+      });
+
+      it('counts no trial that only repeats the question', async () => {
+        const { shared } = grow();
+        shared.useProvider({ id: 'x', name: 'x', isAvailable: async () => true, chat: async m => ({ content: String(m[0].content).includes('Write one trial') ? '{"query":"say 42","expect":"42"}' : adds("'wrong'"), tool_calls: null }) as never });
+        expect(JSON.parse(await shared.execute({ description: 'say it', name: 'Sum' }))).toMatchObject({ status: 'success' });
+      });
+    });
+
     it('knows after a restart what it had learned before, and lets that be deleted and learned anew', async () => {
       const agents = join(home, 'agents');
       mkdirSync(agents);
@@ -258,7 +348,7 @@ describe('Assistant (direct Copilot API)', () => {
       const { say, call, assistant, shared } = grow([['MorseSound', await loadUserAgent(join(agents, 'morse_sound_agent.js'))]]);
       expect((await say(call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain('"says":"one"');
       expect((await say(call('LearnNew', { action: 'delete', name: 'morse' }), call('MorseSound', {}), { content: 'ok' })).agentLogs.join()).toContain('Unknown agent: MorseSound');
-      expect((await say(call('LearnNew', { description: 'morse', name: 'MorseSound' }), { content: program('MorseSound', about('MorseSound')) }, { content: 'ok' })).agentLogs.join()).toContain('Created and loaded');
+      expect((await say(call('LearnNew', { description: 'morse', name: 'MorseSound' }), noTrial, { content: program('MorseSound', about('MorseSound')) }, { content: 'ok' })).agentLogs.join()).toContain('Created and loaded');
       await say({ content: 'hi' });
       expect((assistant as unknown as { agents: Map<string, BasicAgent> }).agents.get('MorseSound')).toBe(shared.getLoadedAgents().get('MorseSound'));
     });

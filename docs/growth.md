@@ -64,9 +64,10 @@ organisms that join make a new one while both parents stay as they are.
 
 Working today: a copy remembers which ability it was asked for and lacks, and offers to learn it when it is asked for again. It writes
 the agent with its own model, asks with a card that says what the code reaches, uses it at once in every conversation,
-keeps it in its home folder and offers it to the others. A copy can take in another's agents and documents, beside its
-own. Not there yet: trying out what it learned before it relies on it, as LearnNew 3 and the Wish Well do; an identity of
-its own; and uniting two histories. A memory
+keeps it in its home folder and offers it to the others. Before it is kept it has to pass a trial written from the wish
+alone, unless a trial could do something for real. A copy can take in another's agents and documents, beside its own.
+Not there yet: looking whether what it learned still works some days later, as the Wish Well does; an identity of its
+own; and uniting two histories. A memory
 store is copied beside the other today, never merged.
 
 ## One cycle

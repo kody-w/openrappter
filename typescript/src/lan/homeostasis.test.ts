@@ -41,7 +41,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  rmSync(home, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 it('runs due gateway rhythms only while idle and stops with the gateway', async () => {
@@ -134,7 +134,7 @@ it('does not raise a card, install, select or write outside homeostasis; repeats
   mkdirSync(join(home, 'agents'));
   writeFileSync(join(home, 'agents', 'rain.js'), 'rain');
   const snapshot = () => readdirSync(home, { recursive: true, encoding: 'utf8' }).sort()
-    .filter(f => statSync(join(home, f)).isFile()).map(f => [f, statSync(join(home, f)).mtimeMs]);
+    .filter(f => statSync(join(home, f)).isFile()).map(f => [f.replaceAll('\\', '/'), statSync(join(home, f)).mtimeMs]);
   const before = snapshot();
   await tend({ gateway: true, dryRun: true });
   expect(snapshot()).toEqual(before);
@@ -198,7 +198,9 @@ it('shelves verified bytes before rotating, skipping linked files and open cards
   utimesSync(scratch, 1, 1);
   writeFileSync(join(home, 'scratch', 'journal.json'), '{}');
   utimesSync(join(home, 'scratch', 'journal.json'), 1, 1);
-  symlinkSync(join(home, 'config.json'), join(home, 'scratch', 'link'));
+  // A file link needs a privilege on Windows; a folder junction needs none and is reported as a link the same way.
+  if (process.platform === 'win32') symlinkSync(folder(home), join(home, 'scratch', 'link'), 'junction');
+  else symlinkSync(join(home, 'config.json'), join(home, 'scratch', 'link'));
   expect(await tidy(home, Date.now(), false)).toEqual(['needs/old.json', 'gateway.log', 'scratch/journal.json', 'scratch/old']);
   expect(readFileSync(join(folder(home), 'shelf', hash('large'), 'gateway.log'), 'utf8')).toBe('large');
   expect(statSync(join(home, 'gateway.log')).size).toBe(0);
@@ -234,8 +236,12 @@ it('only shelves restored checkpoints past the cutoff and respects a gateway lea
 });
 
 it('only notifies once per changed UTC day and reports prolonged symptoms', async () => {
-  const notifier = join(home, 'notify');
-  writeFileSync(notifier, '#!/bin/sh\nprintf "%s\\n" "$1" >> "$OPENRAPPTER_DIGEST.sent"\n', { mode: 0o700 });
+  // A Node script: macOS and Linux run it through its first line, Windows hands it to Node (needs/launch.ts).
+  const notifier = join(home, 'notify.mjs');
+  writeFileSync(notifier, `#!${process.execPath}
+import { appendFileSync } from 'node:fs';
+appendFileSync(process.env.OPENRAPPTER_DIGEST + '.sent', process.argv[2] + '\\n');
+`, { mode: 0o700 });
   vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', notifier);
   configure({ notice: true });
   await tend({ gateway: true, rhythm: 'pulse' });
@@ -282,7 +288,7 @@ async function sandboxFixtures() {
   // As in collapse.test.ts, a nested OS sandbox may be forbidden in CI.
   try { await scratch(dir => runIsolated(dir, [process.execPath, '-v'], 0)); }
   catch (error) {
-    if (!(error instanceof Error) || !/sandbox_apply: Operation not permitted|bwrap.*(?:ENOENT|not permitted|namespace)/i.test(error.message)) throw error;
+    if (!(error instanceof Error) || !/sandbox_apply: Operation not permitted|bwrap.*(?:ENOENT|not permitted|namespace)|no supported OS sandbox/i.test(error.message)) throw error;
     vi.spyOn(sandbox, 'launch').mockImplementation((dir, [node, ...args]) => {
       if (node !== process.execPath) throw Error('Node fixtures only');
       const flag = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';

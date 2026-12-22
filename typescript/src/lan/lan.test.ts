@@ -110,7 +110,7 @@ describe('LAN peers', () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.clearAllMocks();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   /**
@@ -978,7 +978,7 @@ describe('LAN peers', () => {
     expect(await fold(a.local, peer)).toEqual([]);
     undo(home, copies.id);
     expect(git(left, 'for-each-ref', '--format=%(refname)', 'refs/absorbed')).toBe('refs/absorbed/old/demo');
-  }, 90000); // real git work across three checkouts: 25 to 35 s on a loaded machine
+  }, 240_000); // Real git work across three checkouts: over 30 s alone on a guarded Mac, and three times that when it is busy.
 
   it('absorbs both ways when only B can call out', async () => {
     for (const { local } of [a, b]) put(local.home, 'config.json', '{"absorb":{"auto":"fold"}}');

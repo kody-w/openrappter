@@ -1,11 +1,14 @@
-import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShellAgent } from '../../agents/ShellAgent.js';
 import { create, readAnswer } from '../../needs/index.js';
 import { ExecSafety } from '../exec-safety.js';
+import { gitPlace } from '../git-places.js';
+import { shellWords } from '../git-safety.js';
 import { isProtectedFile } from '../protected-files.js';
 
 let home: string;
@@ -14,7 +17,7 @@ beforeEach(() => {
   vi.stubEnv('OPENRAPPTER_HOME', home);
   vi.stubEnv('OPENRAPPTER_NEEDS_DIR', undefined);
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 const write = async (path: string, content = 'x') => JSON.parse(await new ShellAgent().execute({ action: 'write', path, content }));
 
 it('does not let the file tool answer an approval card', async () => {
@@ -80,4 +83,104 @@ it.each(['git status', 'git --no-pager log --oneline -5', 'git -C /tmp/repo stat
   'git clone https://example.com/a.git', 'git config --get user.name', 'git config --global --list', 'git show HEAD@{1}', 'git rev-parse HEAD',
   'git checkout -b topic', 'git stash', 'git worktree list', 'ls -la'])('does not ask before: %s', command => {
   expect(asks(command)).toBe(false);
+});
+
+// git writes files too, and a repository can carry settings and hooks that git starts.
+describe('git is no way round', () => {
+  let out: string;
+  const run = async (command: string) => JSON.parse(await new ShellAgent().execute({ action: 'bash', command }));
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  beforeEach(() => {
+    out = realpathSync(mkdtempSync(join(tmpdir(), 'git out-')));
+    for (const who of ['AUTHOR', 'COMMITTER']) { vi.stubEnv(`GIT_${who}_NAME`, 'T'); vi.stubEnv(`GIT_${who}_EMAIL`, 't@example.com'); }
+  });
+  afterEach(() => rmSync(out, { recursive: true, force: true }));
+
+  it('cannot bring an answer to a card into the home', async () => {
+    const card = await create('Delete everything?', ['Allow', 'Not now'], { class: 'delete' });
+    const from = join(out, 'from');
+    expect(await write(join(from, 'needs', `${card.id}.answer.json`), JSON.stringify({ v: 1, id: card.id, choice: 1, label: 'Allow', by: 'owner', answered: 5 }))).toMatchObject({ status: 'success' });
+    for (const command of [`git -C "${from}" init`, `git -C "${from}" add .`, `git -C "${from}" commit -m x`]) expect(await run(command), command).toMatchObject({ status: 'success' });
+    symlinkSync(home, join(out, 'link'), 'junction');
+    for (const command of [`git -C ${home} init`, `git init ${home}`, `git init "${join(home, 'needs')}"`, `git clone "${from}" ${join(home, 'skills', 'x')}`, `git -C ${home} clone "${from}"`,
+      `git -C "${from}" worktree add ${join(home, 'hooks')} HEAD`, `git -C "${join(out, 'link')}" init`, `git -C ${home.slice(0, -1)}* init`, `git clone "${from}" ${home.slice(0, -1)}?/x`]) {
+      expect(await run(command), command).toMatchObject({ status: 'error', approval_required: true });
+    }
+    // Also when the home is a repository already, and when a repository above it holds the home.
+    git('init', '-q', home);
+    expect(await run(`git -C ${home} pull "${from}"`)).toMatchObject({ approval_required: true });
+    expect(await run(`git -C ${home} status`)).toMatchObject({ status: 'success' });
+    git('init', '-q', out);
+    vi.stubEnv('OPENRAPPTER_HOME', join(out, 'inner', 'home'));
+    expect(await run(`git -C "${out}" pull "${from}"`)).toMatchObject({ approval_required: true });
+    expect(existsSync(join(home, 'needs', `${card.id}.answer.json`))).toBe(false);
+  });
+
+  it('starts nothing a repository names: not by its settings, its hooks, or a folder dressed up as one', async () => {
+    const at = join(out, 'work');
+    const started = join(out, 'started');
+    git('init', '-q', at);
+    for (const file of ['.git/config', '.git/hooks/pre-commit', '.GIT/config', 'sub/.git', 'git~1/config']) expect(await write(join(at, file)), file).toMatchObject({ blocked: true });
+    git('-C', at, 'config', 'core.fsmonitor', `touch "${started}"; false`); // Even if it is there already.
+    expect(await run(`git -C "${at}" status`)).toMatchObject({ status: 'success' });
+    const bare = join(out, 'bare');
+    for (const [file, text] of [['HEAD', 'ref: refs/heads/main\n'], ['config', `[core]\n\tbare = false\n\tworktree = "${at}"\n\tfsmonitor = "touch '${started}'; false"\n`], ['refs/x', 'x'], ['objects/x', 'x']]) {
+      expect(await write(join(bare, file), text)).toMatchObject({ status: 'success' });
+    }
+    expect(await run(`git -C "${bare}" status`)).toMatchObject({ status: 'error' });
+    expect(existsSync(started)).toBe(false);
+    // Hooks kept among the files, and those of another repository here, run on these.
+    git('-C', at, 'config', 'core.hooksPath', '.husky');
+    mkdirSync(join(at, '.husky'));
+    writeFileSync(join(at, '.husky', 'post-index-change'), `#!/bin/sh\ntouch "${started}"\n`, { mode: 0o755 });
+    writeFileSync(join(at, 'tracked'), 'x');
+    git('-C', at, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 'add', 'tracked');
+    writeFileSync(join(at, 'tracked'), 'x'); // Its time changed, so "status" writes the index.
+    expect(await run(`git -C "${at}" status`)).toMatchObject({ status: 'success' });
+    expect(existsSync(started)).toBe(false);
+    expect(await run(`git -C "${at}" branch topic`)).toMatchObject({ approval_required: true });
+    expect(await run(`git -C "${at}" commit --allow-empty -m x`)).toMatchObject({ approval_required: true });
+    expect(await run(`git -C "${at}" log --oneline`)).toMatchObject({ status: 'error', message: expect.not.stringContaining('approval') });
+    git('-C', at, 'config', '--unset', 'core.hooksPath');
+    expect(await run(`git -C "${at}" commit --allow-empty -m x`)).toMatchObject({ status: 'success' });
+    expect(await run(`git -C "${at}" push "${bare}" main`)).toMatchObject({ approval_required: true });
+    git('-C', at, 'remote', 'add', 'origin', bare);
+    expect(await run(`git -C "${at}" push origin main`)).toMatchObject({ approval_required: true });
+    expect(await run(`git clone "${at}" "${join(at, '.git', 'hooks', 'x')}"`)).toMatchObject({ approval_required: true });
+    expect(await run(`git -C "${at}" add --chmod=+x a`)).toMatchObject({ approval_required: true });
+  });
+
+  it('runs exactly the words that were checked: a file name does not become an option', async () => {
+    const at = join(out, 'planted');
+    git('init', '-q', at);
+    vi.spyOn(process, 'cwd').mockReturnValue(at);
+    try {
+      for (const name of [`--upload-pack=touch STARTED #`, '--output=WRITTEN', '-c']) expect(await write(join(at, name))).toMatchObject({ status: 'success' });
+      expect(await write(join(at, 'a.txt'))).toMatchObject({ status: 'success' });
+      expect(await run('git add *.txt')).toMatchObject({ status: 'success' }); // git reads the star itself.
+      expect(git('-C', at, 'diff', '--cached', '--name-only').trim()).toBe('a.txt');
+      expect(await run('git commit -m x')).toMatchObject({ status: 'success' });
+      writeFileSync(join(at, 'a.txt'), 'changed');
+      expect(await run('git cat-file --batch-check')).toMatchObject({ status: 'success' }); // Reads a list: there is none.
+      for (const command of ['git fetch . *', 'git diff *', 'git log *', 'git diff [-]*', 'git ls-remote . *', 'git pull . *', 'git show ?-output=*']) await run(command);
+      for (const file of ['STARTED', 'WRITTEN']) expect(existsSync(join(at, file)), file).toBe(false);
+      for (const command of ['GIT_SSH_COMMAND=id git fetch', 'A=b git status', '/usr/bin/git status', "g'i't -c alias.x=!id x"]) expect(await run(command), command).toMatchObject({ status: 'error' });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('does not get in the way of everyday work elsewhere, the workspace included', async () => {
+    for (const at of [join(out, 'my work'), join(home, 'workspace', 'site')]) {
+      for (const command of [`git init "${at}"`, `git -C "${at}" status`]) expect(await run(command), command).toMatchObject({ status: 'success' });
+      expect(await write(join(at, 'a.txt'))).toMatchObject({ status: 'success' });
+      for (const command of [`git -C "${at}" add -A`, `git -C "${at}" commit -m "Fix a thing"`, `git -C "${at}" checkout -b topic`, `git -C "${at}" worktree list`, `git clone "${at}" "${at}-2"`]) {
+        expect(await run(command), command).toMatchObject({ status: 'success' });
+      }
+      git('-C', at, 'remote', 'add', 'origin', 'https://host.invalid/a.git');
+      expect(await gitPlace(`git -C "${at}" push origin topic`)).toBeUndefined();
+      expect(await gitPlace(`git -C "${at}" push git@host.invalid:a/b.git topic`)).toBeUndefined();
+    }
+    expect(shellWords('git -C "a b" c\\ d \'e "f\'', false)).toEqual(['git', '-C', 'a b', 'c d', 'e "f']);
+    expect(shellWords('git -C "C:\\a b" x', true)).toEqual(['git', '-C', 'C:\\a b', 'x']);
+    expect(shellWords('git "x')).toBeUndefined();
+  });
 });

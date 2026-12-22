@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findings, note, type Finding } from '../findings/index.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, common, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
+import { addedLines, assistants, build, checks, common, failedFiles, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -56,7 +56,7 @@ beforeEach(() => {
   writer(fixes + says());
   reader(approves);
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
@@ -67,6 +67,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(git(bare, 'log', '-1', '--format=%an %ae', `build/${f.id}`)).toBe('OpenRappter builder builder@openrappter.invalid');
     expect(git(bare, 'ls-tree', '-r', '--name-only', `build/${f.id}`).split('\n')).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
     expect(did('create')[0]).not.toContain('--draft');
+    expect(readFileSync(join(home, 'build/checkout/.openrappter-build/review.md'), 'utf8')).toContain('Checks that ran: npm test.');
     expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain(`finding ${f.id}`);
     expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 7, approved: true, head: git(bare, 'rev-parse', `build/${f.id}`) });
     // It is not built twice.
@@ -642,5 +643,44 @@ describe('deciding', () => {
     expect(['node', 'dev', 'ubuntu', 'jsmith', 'maria'].filter(name => !common.test(name))).toEqual(['jsmith', 'maria']); // Else no change with "node:fs" could go out.
     writeFileSync(join(home, 'peers.json'), '{');
     expect(privateIn(home, 'anything')).toContain('peers.json is unreadable');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('running the tests on a busy machine', () => {
+  // npm and npx that write down how they were called; the suite fails, and the files alone do what the test says.
+  const machine = (alone: string) => {
+    const bin = join(root, 'bin');
+    const dir = join(root, 'work');
+    mkdirSync(bin); mkdirSync(join(dir, 'typescript'), { recursive: true });
+    const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${join(root, 'called')}\n${body}\n`, { mode: 0o700 });
+    tool('npm', `[ "$1" = test ] || exit 0\nprintf ' FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n Test Files  2 failed | 9 passed (11)\\n'; exit 1`);
+    tool('npx', alone);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    return dir;
+  };
+  const called = () => readFileSync(join(root, 'called'), 'utf8').trim().split('\n');
+
+  it('runs only the failed files again, and says so', async () => {
+    const dir = machine('exit 0');
+    expect(await checks(dir, ['typescript/src/x.ts'], 60_000)).toEqual({ ran: ['npm run lint', 'npm run build',
+      'npm test (2 test files passed only when run again alone: src/a.test.ts, src/b/c.test.ts)'] });
+    expect(called()).toEqual(['npm run lint', 'npm run build', 'npm test', 'npx vitest run src/a.test.ts src/b/c.test.ts']);
+  });
+
+  it('still fails when they fail alone, twice, and shows that output', async () => {
+    const dir = machine("echo 'AssertionError: broken by this change'; exit 1");
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000);
+    expect(result.failed).toContain('broken by this change');
+    expect(called().filter(line => line.startsWith('npx'))).toHaveLength(2);
+  });
+
+  it('does not call it chance when nothing says which file failed, or when very many did', () => {
+    expect(failedFiles('Error: Cannot find module')).toEqual([]);
+    expect(failedFiles(Array.from({ length: 13 }, (_, i) => ` FAIL  src/t${i}.test.ts > x`).join('\n') + '\n Test Files  13 failed (20)')).toEqual([]);
+    const one = '\x1b[31m FAIL \x1b[39m src/a.test.ts > x\n';
+    expect(failedFiles(`${one} Test Files  1 failed | 4 passed (5)`)).toEqual(['src/a.test.ts']);
+    // A real failure must not hide behind a chance one: an error outside any test, or a line lost from a long log.
+    expect(failedFiles(`${one}⎯ Unhandled Errors ⎯\nError: REAL\n Test Files  1 failed | 4 passed (5)\n     Errors  1 error`)).toEqual([]);
+    expect(failedFiles(`${one} Test Files  2 failed | 3 passed (5)`)).toEqual([]);
   });
 });

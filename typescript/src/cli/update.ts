@@ -4,7 +4,7 @@ import { delimiter, dirname } from 'node:path';
 import type { Command } from 'commander';
 import { check, realDeps, rollbackNow, short, tried as triedHere, update, updateSettings, updateState } from '../update/index.js';
 import { homeDir } from '../lan/peers.js';
-import { gatewaysOtherNode } from './gateway.js';
+import { gatewaysNode } from './gateway.js';
 
 const outcomes = { updated: 0, current: 0, 'kept-local': 0, refused: 75, bad: 1, 'build-failed': 1, 'rolled-back': 1, 'no-checkout': 1 };
 
@@ -27,10 +27,10 @@ export function registerUpdateCommand(program: Command): void {
     .option('--soak <seconds>', 'How long to watch the restarted gateway before asking the pack', '90')
     .action(async (opts: { to?: string; check?: boolean; rollback?: boolean; force?: boolean; soak: string }) => {
       const home = homeDir();
-      const node = opts.check || process.env.OPENRAPPTER_UPDATE_NODE ? undefined : gatewaysOtherNode(home);
-      if (node) {
-        console.log(`The gateway runs with another Node (${node}). Updating with that one.`);
-        return underTheGatewaysNode(node);
+      const its = opts.check || process.env.OPENRAPPTER_UPDATE_NODE ? undefined : gatewaysNode(home);
+      if (its?.is === 'other') {
+        console.log(`The gateway runs with another Node (${its.node}). Updating with that one.`);
+        return underTheGatewaysNode(its.node);
       }
       const deps = realDeps(home);
       if (opts.rollback) {

@@ -56,7 +56,7 @@ beforeEach(() => {
   writer(fixes + says());
   reader(approves);
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {

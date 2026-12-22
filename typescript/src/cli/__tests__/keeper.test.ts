@@ -23,7 +23,7 @@ process.exitCode = 4;
 `, { mode: 0o755 });
   });
 
-  afterEach(() => rmSync(home, { recursive: true, force: true }));
+  afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   function run(...args: string[]) {
     return spawnSync(process.execPath, ['--no-deprecation', '--import', 'tsx', ...args], {

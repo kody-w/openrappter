@@ -75,3 +75,12 @@ stands: the build it runs, whether a newer one is out, and any build it put back
 - A gateway run by systemd on Linux: the self-started update runs as its own transient unit (`systemd-run --user`)
   so that stopping the service does not stop the updater. Written from the documentation, not yet run on a machine.
 - Windows: see the pull request for the first real run.
+
+## Slow machines
+
+Starting and watching are timed apart. After the restart the new build has five
+minutes to answer on the pack port; a large home can take two. The watch (90
+seconds unless `--soak` says otherwise) begins when it first answers. Before
+moving anything the updater asks the gateway several times and looks at its
+port, so a machine that is busy from the build is not taken for one with no
+gateway.

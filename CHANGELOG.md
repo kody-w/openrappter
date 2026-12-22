@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
+
 ### Fixed
 
 - **Going back to an older build keeps the resting work going.** A resting step saved by a newer build was an unknown name to the older one, and every pass failed on it. Unknown steps are now left out.

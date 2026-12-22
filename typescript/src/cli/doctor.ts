@@ -19,6 +19,8 @@
  * Output: colored table of check results (pass/warn/fail)
  */
 
+import { homeDir } from '../lan/peers.js';
+import { fromDoctor } from '../findings/index.js';
 import type { Command } from 'commander';
 import { execSync } from 'child_process';
 import { existsSync, statSync } from 'fs';
@@ -328,6 +330,7 @@ export function registerDoctorCommand(program: Command): void {
       }
 
       const results = await runDoctorChecks();
+      fromDoctor(homeDir(), results);
 
       if (options.json) {
         console.log(JSON.stringify(results, null, 2));

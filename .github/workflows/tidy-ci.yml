@@ -1,0 +1,27 @@
+name: Tidy CI
+
+# Part of the resting work: every hour, CI runs nobody is waiting for are cancelled (scripts/ci_tidy.py).
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: write
+
+concurrency:
+  group: tidy-ci
+
+jobs:
+  tidy:
+    name: Cancel outdated runs
+    if: github.repository == 'kody-w/openrappter'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ci_tidy.py
+        env:
+          GH_TOKEN: ${{ github.token }}

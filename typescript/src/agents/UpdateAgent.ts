@@ -7,7 +7,6 @@
  * Actions: check, update, changelog
  */
 
-import { execFileSync, execSync } from 'child_process';
 import fs from 'fs/promises';
 import { existsSync, readFileSync } from 'fs';
 import path from 'path';
@@ -181,79 +180,28 @@ export class UpdateAgent extends BasicAgent {
     });
   }
 
+  /**
+   * The gateway can't restart itself from inside a request, so the update runs in its own process: it builds beside
+   * the running copy, swaps, restarts, checks the pack and puts the old build back by itself if anything is worse.
+   */
   private async performUpdate(): Promise<string> {
-    const local = this.getLocalVersion();
-
-    // Check if we're in a git repo
-    const isGitRepo = await (async () => {
-      try {
-        await fs.access(path.join(this.homeDir, '.git'));
-        return true;
-      } catch {
-        return false;
-      }
-    })();
-
-    if (!isGitRepo) {
-      return JSON.stringify({
-        status: 'error',
-        message: 'Not a git repo. Re-install with: curl -fsSL https://kody-w.github.io/openrappter/install.sh | bash',
-      });
+    const home = homeDir();
+    const { check, short } = await import('../update/index.js');
+    const found = await check(home).catch(() => undefined);
+    if (!found) return JSON.stringify({ status: 'error', message: 'Could not look for a newer build. Check the network.' });
+    if (found.status === 'no-checkout') {
+      return JSON.stringify({ status: 'error', message: 'Not installed from a checkout. Run the installer again to update.' });
     }
-
-    try {
-      const updater = fileURLToPath(new URL('../../bin/update-install.cjs', import.meta.url));
-      const pullOutput = execFileSync(process.execPath, [updater, this.homeDir], {
-        cwd: this.homeDir,
-        encoding: 'utf-8',
-        timeout: 30000,
-      });
-
-      if (pullOutput.includes('local history stays active')) {
-        return JSON.stringify({ status: 'success', message: pullOutput.trim(), restart_needed: false });
-      }
-      const alreadyUpToDate = pullOutput.includes('Already up to date');
-
-      if (!alreadyUpToDate) {
-        // Rebuild TypeScript
-        execSync('npm ci --ignore-scripts && npm run build', {
-          cwd: this.tsDir,
-          encoding: 'utf-8',
-          timeout: 120000,
-          stdio: 'pipe',
-        });
-      }
-
-      const newVersion = this.getLocalVersion();
-
-      // Send notification about the update
-      if (process.platform === 'darwin' && !alreadyUpToDate) {
-        try {
-          const msg = `Updated: ${local} → ${newVersion}`;
-          execSync(
-            `osascript -e 'display notification "${msg}" with title "🦖 openrappter updated"'`,
-            { timeout: 5000, stdio: 'pipe' },
-          );
-        } catch { /* non-critical */ }
-      }
-
-      return JSON.stringify({
-        status: 'success',
-        previous_version: local,
-        new_version: newVersion,
-        already_up_to_date: alreadyUpToDate,
-        message: pullOutput.trim() + '\n' + (alreadyUpToDate
-          ? `Already on latest version (${local}).`
-          : `Updated successfully: ${local} → ${newVersion}. Restart the daemon to apply.`),
-        restart_needed: !alreadyUpToDate,
-      });
-    } catch (err) {
-      return JSON.stringify({
-        status: 'error',
-        message: `Update failed: ${(err as Error).message}`,
-        local_version: local,
-      });
+    if (found.status !== 'behind') {
+      return JSON.stringify({ status: 'success', restart_needed: false, message: found.status === 'current'
+        ? `Already on the newest build (${short(found.current)}).`
+        : `Build ${short(found.target)} is out; this copy has its own commits and stays as it is.` });
     }
+    const log = path.join(home, 'logs', 'update.log');
+    (await import('../update/follow.js')).startUpdate(home);
+    return JSON.stringify({ status: 'success', restart_needed: false, message:
+      `Updating to build ${short(found.target)} in the background. The gateway restarts when it is built; if the pack ` +
+      `can't reach this machine afterwards the previous build is put back. Progress: ${log}` });
   }
 
   private async getChangelog(): Promise<string> {

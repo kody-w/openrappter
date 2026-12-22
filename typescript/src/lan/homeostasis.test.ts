@@ -14,7 +14,7 @@ import { audit, digestHive, proposals } from './digest.js';
 import { checkpoint, log, restore } from './fold.js';
 import { dig, eligible, harvest, harvestList, job } from './harvest.js';
 import { hash, holdings } from './holdings.js';
-import { ladder, tend, watchHomeostasis } from './homeostasis.js';
+import { ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
 import { runIsolated, sandbox, scratch } from './judge-runner.js';
 import { append, changes, history, merge } from './ledger.js';
 import { resting } from './pack.js';
@@ -54,6 +54,19 @@ it('runs due gateway rhythms only while idle and stops with the gateway', async 
   stop();
   await vi.advanceTimersByTimeAsync(day);
   expect(vitals(home)?.time).toBe(time);
+});
+
+it('goes on after a rollback from a build that saved a resting step this one does not have', () => {
+  mkdirSync(folder(home), { recursive: true });
+  writeFileSync(join(folder(home), 'state.json'), JSON.stringify({ last: { pulse: 5, future: 7 },
+    waiting: { future: [], tidy: [{ text: 'look', since: 1 }] }, projects: ['kept'] }));
+  expect(restState(home)).toMatchObject({ last: { pulse: 5 }, waiting: { tidy: [{ text: 'look', since: 1 }] }, projects: ['kept'] });
+  expect(JSON.stringify(restState(home))).not.toContain('future');
+  // A known step holding nonsense is still an error, as before.
+  writeFileSync(join(folder(home), 'state.json'), JSON.stringify({ last: { pulse: 'soon' } }));
+  expect(() => restState(home)).toThrow();
+  rmSync(join(folder(home), 'state.json'));
+  expect(restState(home)).toMatchObject({ last: {}, waiting: {} });
 });
 
 it('orders owner steps by age then length', () => {

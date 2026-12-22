@@ -105,3 +105,7 @@ class MyAgent(BasicAgent):
 - Be respectful and inclusive
 - Focus on the code, not the person
 - Help others learn
+
+## Merging
+
+The rule for merging, for people and AI builders alike, is in [docs/hive-protocol.md](docs/hive-protocol.md) under "The merge rule". The list of known faults a builder works from is described in [docs/findings.md](docs/findings.md).

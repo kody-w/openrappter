@@ -9,6 +9,7 @@ import { BUILD } from '../version.js';
 import { call, PeerError, unreachable } from './client.js';
 import { bonjour, type Discovery } from './discovery.js';
 import { config, localPeer, peers } from './peers.js';
+import { short, updateSettings, updateState } from '../update/state.js';
 
 export interface PackCheck {
   name: string;
@@ -57,6 +58,18 @@ export async function packChecks(home: string, discovery: Discovery = bonjour, l
         : { name: 'Pack responsiveness', status: health.scan?.failed ? 'warn' : 'pass', message: `no stall over 1 s in the last hour; ${scan}` });
     }
   } catch { /* Written by gateways from this build on. */ }
+  const kept = updateState(home);
+  const { mode, channel } = updateSettings(home);
+  if (kept.checked) {
+    const build = short(kept.checked.target);
+    const tried = kept.bad[kept.checked.target];
+    checks.push(tried ? { name: 'Update', status: 'warn', message: `build ${build} was tried and put back: ${tried.reason}`,
+      detail: 'It is tried again when a newer build is out, or now: openrappter update --force' }
+      : kept.checked.behind && !kept.checked.ahead ? { name: 'Update', status: 'warn',
+        message: `build ${build} is out (${kept.checked.behind} commit(s) newer, ${channel})`,
+        detail: mode === 'off' ? 'Run: openrappter update' : `This machine ${mode === 'auto' ? 'updates by itself' : 'asks you'} once the pack has proven it. Now: openrappter update` }
+        : { name: 'Update', status: 'pass', message: `on the newest build it knows of (${channel}; updates ${mode === 'off' ? 'off' : mode === 'auto' ? 'by itself' : 'ask first'})` });
+  }
   const local = await localPeer(home, lan);
   const found = (await discovery.find(look)).filter(p => p.id !== local.id);
   for (const peer of paired) {

@@ -899,8 +899,10 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
 
   it('is the reader\'s assistant with the writer\'s tools, and none beside assistants somebody chose', () => {
     const set = buildSettings(home);
-    expect(assistants({ ...set, writer: undefined, reader: undefined })?.breaker?.[0]).toBe('copilot');
-    expect(assistants(set)?.breaker).toBeUndefined();
+    const none = { ...set, writer: undefined, reader: undefined };
+    expect(assistants(none, () => true)?.breaker?.[0]).toBe('copilot');
+    expect(assistants(none, name => name === 'claude')?.breaker?.[0]).toBe('claude');
+    expect(assistants(set, () => true)?.breaker).toBeUndefined();
   });
 });
 

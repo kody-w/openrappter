@@ -20,7 +20,7 @@ import { call, freshToken, helloDetails, joinSeconds, PeerError, readHello, slow
 import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
 import { fresh, scanStatus } from './inventory-cache.js';
-import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { watchStalls } from './stall-watch.js';
 import { short, updateSettings, updateState } from '../update/state.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
@@ -33,7 +33,7 @@ import { askMemory, delivery, exchange, fold, memoryDecision, memoryReply, recei
 import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
-import { batch, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
+import { batch, cardSeconds, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
 import { create, withdraw } from '../needs/index.js';
 import { config, learnName, localPeer, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
@@ -133,19 +133,15 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   const stopScans = serveHoldings(home);
   // A gateway that stops answering must say so. Stalls are synchronous work; name what last started.
   let section = 'start';
-  const loop = monitorEventLoopDelay({ resolution: 20 });
-  loop.enable();
   let stalls: { at: number; ms: number; section: string }[] = [];
+  const stopStalls = watchStalls(ms => {
+    stalls.push({ at: Date.now(), ms, section });
+    console.warn(`LAN gateway stalled ${ms} ms; last started: ${section}.`);
+    // Five seconds without answering is what other members see as this one vanishing.
+    if (ms >= 5000) note(home, 'stall', section, `the gateway did not answer for ${ms} ms while in ${section}`);
+  });
   const watch = setInterval(() => {
-    const ms = Math.round(loop.max / 1e6);
-    loop.reset();
     const now = Date.now();
-    if (ms >= 1000) {
-      stalls.push({ at: now, ms, section });
-      console.warn(`LAN gateway stalled ${ms} ms; last started: ${section}.`);
-      // Five seconds without answering is what other members see as this one vanishing.
-      if (ms >= 5000) note(home, 'stall', section, `the gateway did not answer for ${ms} ms while in ${section}`);
-    }
     stalls = stalls.filter(s => now - s.at < 3_600_000).slice(-200);
     const worst = stalls.reduce<typeof stalls[number] | undefined>((a, b) => !a || b.ms > a.ms ? b : a, undefined);
     try {
@@ -169,7 +165,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
           throw new Error('LAN task no longer valid');
         }
         return duringTask(() => task.startsWith('brainstem-agent:') ? brainTask(home, peer, task) : run(task));
-      }, peer.id);
+      }, peer.id, cardSeconds(item));
       return redactTokens(answer, known);
     };
     return item ? receiveOnce(home, peer, item, ask) : ask();
@@ -570,7 +566,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     stopped = true;
     clearInterval(timer);
     clearInterval(watch);
-    loop.disable();
+    stopStalls();
     stopScans?.();
     finish('Gateway stopped');
     // Windows keeps the pipe's name until the last connection to it is gone; a start right after a stop

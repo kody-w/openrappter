@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { runPeerTask } from './ask-first.js';
+import { blocked, runPeerTask } from './ask-first.js';
+import { cardSeconds, directTimeout } from '../lan/outbox.js';
 import { answer, listOpen } from '../needs/index.js';
 
 async function nextCard(title: string) {
@@ -30,4 +31,37 @@ describe('peer tasks ask the person on this machine', () => {
     expect(await other).toContain('declined');
     expect(ran).toBe(2);
   }, 20_000);
+
+  it('keeps the card open as long as the sender asked, not a fixed five minutes', async () => {
+    const before = Date.now() / 1000;
+    const waiting = runPeerTask('Patient Mac', 'say hi', async () => 'done', 'patient-id', 3000);
+    const card = await nextCard('Patient Mac');
+    expect(card.expires! - before).toBeGreaterThan(2990);
+    expect(card.expires! - before).toBeLessThan(3010);
+    await answer(card.id, 1, 'test');
+    expect(await waiting).toBe('done');
+
+    const short = runPeerTask('Default Mac', 'say hi', async () => 'done');
+    const usual = await nextCard('Default Mac');
+    expect(Math.round(usual.expires! - Date.now() / 1000)).toBeLessThanOrEqual(300);
+    await answer(usual.id, 2, 'test');
+    await short;
+  }, 20_000);
+
+  it('says how long it really waited when nobody answers', () => {
+    expect(blocked('expired')).toContain('in time (5 minutes)');
+    expect(blocked('expired', 3540)).toContain('in time (59 minutes)');
+  });
+
+  it('a direct task\'s card closes before its held connection; a queued task\'s card waits for the task', () => {
+    const now = 1_000_000;
+    expect(cardSeconds()).toBe(300);
+    // Direct: the sender holds the connection for directTimeout, so leave five minutes to do the work.
+    expect(cardSeconds({ id: 'a', ttl: 3600 })).toBe(directTimeout / 1000 - 300);
+    expect(cardSeconds({ id: 'a', ttl: 400 })).toBe(400);
+    expect(cardSeconds({ id: 'a', ttl: 60 })).toBe(300);
+    // Queued: no connection to hold, so the card waits until there is just time left to run the task.
+    expect(cardSeconds({ id: 'b', created: now, expires: now + 3_600_000 }, now)).toBe(3600 - directTimeout / 1000);
+    expect(cardSeconds({ id: 'b', created: now, expires: now + 120_000 }, now)).toBe(300);
+  });
 });

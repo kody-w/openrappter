@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The builder can push where OpenRappter is signed in to Copilot.** A `GITHUB_TOKEN` in OpenRappter's settings went before the owner's own `gh` sign-in, so every build was refused with "not signed in". It uses the sign-in `gh` keeps now, and says what GitHub answered.
+- **A busy main no longer keeps the pack on old builds.** Each member took only the newest build, so every merge during the 30 minutes in which the first one tried it started the wait again. A build a member has run for that time is now what the others take, also when a newer one is out. An answered update card installs the build it named, and `openrappter update --to <commit>` takes one by hand.
 - **Builder: a repaired pull request is not merged under its old words.** When GitHub had not taken the new title and text yet, taking in `main` could make the builder forget them. And a title that was cut at a space no longer looks like somebody else's.
 - **`openrappter need help` asks, instead of offering a command.** Two everyday words were taken for a mistyped command ("please help" for `lease help`).
 - **The menu bar app gets real answers from the gateway.** Both use port 18790. The gateway answered every question over HTTP with "Received:" and the question itself, and the app showed that as the AI's words and sent it back with the next question. `POST /chat` now asks the assistant, the way a Brainstem is asked. A conversation with an id is kept with the others, so the web page shows it too.
@@ -50,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On Windows the gateway no longer opens a console for every small program it starts.** It runs without a window, so Windows made one each time, about two seconds a call. An inventory scan took 45 to 60 seconds, around the clock; it now takes about four.
 - **On Windows two programs saving a memory at once no longer lose one.** The Python memory agent locked its file on macOS and Linux only. On every system it also no longer takes a damaged file for an empty one, which erased the rest at the next save.
 - **The assistant no longer forgets everything because of one bad moment.** A memory file that could not be read, for example because another program was halfway through writing it, counted as empty, and the next thing remembered was saved over all the rest. Several memories saved at once also replaced each other. Saves are now whole, take turns, and stop with an error when the file cannot be read.
+- **`openrappter findings show <id>` opens what a paired member noticed.** `findings --pack` listed it, and `show` then said "No such finding". Closing one that belongs to another member now says where to close it.
 
 ### Added
 

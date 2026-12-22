@@ -32,6 +32,8 @@ export interface Deps {
   run(argv: string[], cwd: string, ms: number, assistant?: boolean): Promise<Ran>;
   gh(...args: string[]): Promise<string>;
   remote(repo: string): string;
+  /** Where the copy that runs is installed: usually a git checkout with nearly all of main's history. */
+  installed(): string;
   checks(dir: string, files: string[], ms: number): Promise<Checked>;
   log(line: string): void;
 }
@@ -154,7 +156,7 @@ export function signedIn(): Promise<NodeJS.ProcessEnv> {
 }
 
 export const realDeps = (log: Deps['log'] = console.log): Deps => ({
-  run, checks, log, remote: repo => `https://github.com/${repo}.git`,
+  run, checks, log, remote: repo => `https://github.com/${repo}.git`, installed: installRoot,
   gh: async (...args) => (await exec('gh', args, { timeout: 2 * minute, maxBuffer: 32 * 1024 ** 2,
     env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
 });
@@ -372,6 +374,24 @@ const gitIn = (clean: string, tree?: string) => async (...args: string[]) => {
     { cwd: tree ?? clean, maxBuffer: 64 * 1024 ** 2, timeout: 10 * minute, env: { ...await signedIn(), ...still, GIT_DIR: join(clean, '.git'), GIT_WORK_TREE: tree ?? clean } });
   return stdout;
 };
+/**
+ * A fresh clone of GitHub's main, with the finding's own branch when there is one; no build looks at the others. The
+ * history the installed copy already has is taken from there, so only what is new since comes over the network. Git
+ * computes every object's name again on the way, and which commit main is, GitHub says: nothing else of that copy counts.
+ */
+async function download(deps: Deps, repo: string, clean: string, branch: string) {
+  const from = deps.remote(repo), git = gitIn(clean), ref = `refs/heads/${branch}`;
+  await exec('git', ['init', '--quiet', clean], { env: quiet });
+  await git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  await git('fetch', '--quiet', '--no-tags', deps.installed(), '+HEAD:refs/installed')
+    .catch(() => deps.log('The installed copy has no whole history to start from; downloading all of main'));
+  await git('fetch', '--quiet', from, '+refs/heads/main:refs/remotes/origin/main');
+  await git('update-ref', '-d', 'refs/installed');
+  await git('reset', '--quiet', '--hard', 'refs/remotes/origin/main');
+  // Looked for first: a branch that is not there is no error, and a network that is down still is one.
+  if (!(await git('ls-remote', from, ref)).split('\n').some(line => line.endsWith(`\t${ref}`))) return;
+  await git('fetch', '--quiet', '--no-tags', from, `+${ref}:refs/remotes/origin/${branch}`);
+}
 
 const names = { GIT_AUTHOR_NAME: 'OpenRappter builder', GIT_AUTHOR_EMAIL: 'builder@openrappter.invalid',
   GIT_COMMITTER_NAME: 'OpenRappter builder', GIT_COMMITTER_EMAIL: 'builder@openrappter.invalid' };
@@ -506,7 +526,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
         return { status: 'nothing', message: `${f.id} was tried three times.` };
       }
     }
-    await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: { ...await signedIn(), ...still } });
+    await download(deps, repo, clean, branch);
     const base = (await git('rev-parse', 'HEAD')).trim();
     if (!opts.local) {
       // Finding ids are the same on every member, so the branch is the lock between them. The claim is a commit nobody
@@ -590,7 +610,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       const names = failed.map(c => c.name);
       const problems: string[] = [];
       for (const c of failed) problems.push(failedThere(c.name, whatFailed(await deps.gh('run', 'view', '--job', c.job, '-R', repo, '--log-failed'))));
-      await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: { ...await signedIn(), ...still } });
+      await download(deps, repo, clean, branch);
       const base = (await git('rev-parse', 'HEAD')).trim();
       const there = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`).then(out => out.trim(), () => '');
       if (there !== a.head) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} changed meanwhile; it is left alone.` }; }

@@ -23,7 +23,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, log: () => {}, remote: () => bare, checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -42,6 +42,11 @@ const deps = (): Deps => ({
 });
 let taken: object[], made: object[];
 let log = '', slow = false, words = '', title = '';
+/** GitHub's copy loses a file main had from the start: whoever asks for all of main gets an error. */
+const forget = (file: string) => {
+  const blob = git(bare, 'rev-parse', `main:${file}`);
+  rmSync(join(bare, 'objects', blob.slice(0, 2), blob.slice(2)));
+};
 const did = (verb: string) => calls.filter(c => c[1] === verb);
 
 // Each builds with real git and real programs; a busy machine takes its time over that.
@@ -328,6 +333,60 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     let n = 0;
     const checks = async (dir: string) => { mkdirSync(join(dir, 'secret-out'), { recursive: true }); writeFileSync(join(dir, 'secret-out/log'), 'x'); return { ran: [], failed: n++ ? undefined : 'npm test failed' }; };
     expect(await build(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
+  });
+
+  it.each([true, false])('downloads main and the finding\'s own branch, and no other (own branch there: %s)', async there => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    const seed = join(root, 'seed');
+    const push = (branch: string, file: string) => {
+      git(seed, 'checkout', '-q', '-b', branch, 'main');
+      writeFileSync(join(seed, file), branch);
+      git(seed, 'add', '.'); git(seed, 'commit', '-qm', branch); git(seed, 'push', '-q', bare, branch);
+      return git(seed, 'rev-parse', `HEAD:${file}`);
+    };
+    const own = there ? push(`build/${f.id}`, 'own.js') : 'none';
+    const others = ['other', `build/${f.id}-experiment`, `old/build/${f.id}`].map((name, n) => push(name, `big${n}.js`));
+    const has = (blob: string) => {
+      const clean = readdirSync(join(home, 'build')).find(name => name.startsWith('clean-'))!;
+      try { git(join(home, 'build', clean), 'cat-file', '-e', blob); return true; } catch { return false; }
+    };
+    let seen: object | undefined;
+    const looking = { ...deps(), checks: async () => { seen = { own: has(own), others: others.map(has) }; return { ran: ['npm test'] }; } };
+    expect(await build(home, looking, { asked: true, local: true })).toMatchObject({ status: 'kept' });
+    expect(seen).toEqual({ own: there, others: [false, false, false] });
+  });
+
+  it('downloads only what the installed copy does not have, and still builds on GitHub\'s main', async () => {
+    note(home, 'stall', 'gateway', 'It stalled');
+    const seed = join(root, 'seed'), installed = join(root, 'installed');
+    git(root, 'clone', '-q', bare, installed);
+    writeFileSync(join(installed, 'own.js'), 'only here');
+    git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'a change of its own');
+    const before = git(installed, 'for-each-ref');
+    writeFileSync(join(seed, 'new.js'), 'new on main');
+    git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'main moves on'); git(seed, 'push', '-q', bare, 'main');
+    forget('long.test.ts');
+    expect(await build(home, deps(), { asked: true, local: true })).toMatchObject({ status: 'kept' });
+    const checkout = join(home, 'build/checkout');
+    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(git(bare, 'rev-parse', 'main'));
+    expect(readFileSync(join(checkout, 'long.test.ts'), 'utf8')).toBe('line\n'.repeat(30));
+    expect(readFileSync(join(checkout, 'new.js'), 'utf8')).toBe('new on main');
+    expect(existsSync(join(checkout, 'own.js'))).toBe(false);
+    expect(git(installed, 'for-each-ref')).toBe(before);
+  });
+
+  it.each(['shallow', 'damaged'])('downloads all of main when the installed copy is %s', async how => {
+    note(home, 'stall', 'gateway', 'It stalled');
+    const seed = join(root, 'seed'), installed = join(root, 'installed');
+    writeFileSync(join(seed, 'new.js'), 'new on main');
+    git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'main moves on'); git(seed, 'push', '-q', bare, 'main');
+    git(root, 'clone', '-q', ...(how === 'shallow' ? ['--depth', '1'] : []), `file://${bare}`, installed);
+    if (how === 'damaged') {
+      const packs = join(installed, '.git/objects/pack');
+      for (const name of readdirSync(packs).filter(file => file.endsWith('.pack'))) { chmodSync(join(packs, name), 0o600); writeFileSync(join(packs, name), 'junk'); }
+    }
+    expect(await build(home, deps(), { asked: true, local: true })).toMatchObject({ status: 'kept' });
+    expect(git(join(home, 'build/checkout'), 'rev-list', '--count', 'HEAD')).toBe('2');
   });
 
   it('does not count a failed clone as a try, and leaves its own open pull request alone', async () => {
@@ -864,6 +923,15 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(words).toContain('Repaired after Windows failed on GitHub');
     expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('clean-'))).toEqual([]);
     expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
+  });
+
+  it('downloads only what the installed copy does not have', async () => {
+    await twice();
+    git(root, 'clone', '-q', '--single-branch', bare, join(root, 'installed'));
+    main('other.js', 'new on main');
+    forget('long.test.ts');
+    expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `build/${f.id}:other.js`)).toBe('new on main');
   });
 
   it('does not take the old result for a second failure, and asks only once', async () => {

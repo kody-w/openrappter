@@ -32,6 +32,9 @@ It does what a careful person does by hand, in this order, and stops at the firs
 10. If step 7, 8 or 9 fails it puts the previous build back, restarts, and raises a card saying what was undone and
     why. That build is not tried again on this machine until a newer one is out (or `--force`).
 
+`openrappter update --to <commit>` takes that build instead of the newest one. It must be part of the channel, and a copy
+never goes back this way (`--rollback` does that).
+
 Every step is written to `update/journal.jsonl` in the home folder with the exact commits.
 
 `--force` overrides a gateway lease, an open gateway card, or an earlier failed try of the same build. It does not
@@ -56,7 +59,10 @@ Members take a build **one at a time**:
 
 - The member with the lowest id goes first. Each next member waits until every member before it has run the build for
   `soakMinutes`.
-- Nobody moves while another member is still inside its soak time.
+- Nobody moves while another member is still trying that build, and a member finishes its own trial before it moves on.
+- A build that a member has run for `soakMinutes` comes before a newer one nobody has. Main can move on during a trial;
+  the others then still get the build that was tried, and the first member tries the next. Each member tells the pack
+  which builds it has proven.
 - If any member put a build back, no other member takes it. Each says so in Heal's waiting list.
 - A member that never moves (its owner has not answered, it is switched off) holds the others for a day, no longer.
 
@@ -73,6 +79,7 @@ stands: the build it runs, whether a newer one is out, and any build it put back
 
 ## Not proven yet
 
+- A trial is measured by the clock. A member that sleeps through most of it still counts as having run the build.
 - A gateway run by systemd on Linux: the self-started update runs as its own transient unit (`systemd-run --user`)
   so that stopping the service does not stop the updater. Written from the documentation, not yet run on a machine.
 - Windows: see the pull request for the first real run.

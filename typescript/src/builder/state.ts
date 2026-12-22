@@ -84,6 +84,7 @@ export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a])
 /** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
 export function next<T extends Finding>(list: T[], s: State): T | undefined {
   return list.filter(f => {
+    if (f.kind === 'test' && f.count < 2) return false; // Once is chance.
     const a = s.attempts[f.id];
     if (!a) return true;
     // It went down between pushing and noting the pull request: look for that one, however many tries it took.

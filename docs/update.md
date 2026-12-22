@@ -40,6 +40,12 @@ It does what a careful person does by hand, in this order, and stops at the firs
 10. If step 7, 8 or 9 fails it puts the previous build back, restarts, and raises a card saying what was undone and
     why. That build is not tried again on this machine until a newer one is out (or `--force`).
 
+A build this machine cannot take for a reason of its own (the dependencies do not install, the database module does not
+open in the new build, the system refuses a file or folder, the files cannot be moved into place) is not held against the
+build, and the running one stays. The machine may try it again by itself after two hours, and `openrappter update` tries
+it at once, without `--force`. A build that does not compile counts as a bad one. A build already found bad here stays
+bad when a try with `--force` fails for a reason of this machine.
+
 The control panel (the web page on the gateway's port) is built into `typescript/dist/ui`, so it moves and goes back with the
 build. If this machine cannot build it, the page of before is kept and the update goes on; `npm run build:page` in
 `typescript/` builds it later.
@@ -58,30 +64,37 @@ While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build e
 is set once per machine in `config.json`:
 
 ```json
-{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30 } }
+{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30, "minFreeGB": 1, "onlyProven": false } }
 ```
 
 | mode | what happens when a newer build is out |
 | --- | --- |
-| `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now / Always, by itself |
+| `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now / Always, once proven |
 | `auto` | the machine updates itself |
 | `off` | nothing; run `openrappter update` yourself |
 
+By itself a machine takes a build only with `minFreeGB` of memory free, 1 GB unless you say otherwise. A yes on a card does
+not wait for that.
+
 Members take a build **one at a time**:
 
-- The member with the lowest id goes first. Each next member waits until every member before it has run the build for
+- With `onlyProven` a machine is never the first: it takes a build only after another one has run it for `soakMinutes`, also when
+  that one is out of reach. Set it on every machine where nothing new should be tried, such as an employer's PC, and leave it
+  off on at least one. `openrappter update` by hand goes at once, as always.
+- Among the others the member with the lowest id goes first. Each next member waits until every member before it has run the build for
   `soakMinutes`.
 - Nobody moves while another member is still trying that build, and a member finishes its own trial before it moves on.
 - A build that a member has run for `soakMinutes` comes before a newer one nobody has. Main can move on during a trial;
   the others then still get the build that was tried, and the first member tries the next. Each member tells the pack
   which builds it has proven.
-- If any member put a build back, no other member takes it. Each says so in Heal's waiting list.
+- If any member put a build back, or it did not compile there, no other member takes it. Each says so in Heal's
+  waiting list. When a member could not take a build for a reason of its own, the others take it without waiting for it.
 - A member that never moves (its owner has not answered, it is switched off) holds the others for a day, no longer.
 
 So a bad build stops at the first machine, which undoes it by itself, and the rest of the pack never sees it.
 
-"Always, by itself" sets `mode` to `auto` on that machine, so one tap on the phone is enough; a stand-in's answer never does.
-Set it back to `ask` in `config.json`.
+"Always, once proven" sets `mode` to `auto` and `onlyProven` to `true` on that machine, so one tap on the phone is enough. It is offered
+only while another member goes first, and a stand-in's answer never does it. Set both back in `config.json`.
 
 "Not now" is remembered for that build; the next build asks again. `openrappter doctor` shows where the machine
 stands: the build it runs, whether a newer one is out, and any build it put back. It also fails when `better-sqlite3`

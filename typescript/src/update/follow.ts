@@ -13,7 +13,7 @@ import { check, installRoot } from './index.js';
 import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type State } from './state.js';
 
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
-  bad: z.string().array().optional(), proven: z.string().array().optional() });
+  bad: z.string().array().optional(), passed: z.string().array().optional(), proven: z.string().array().optional(), after: z.boolean().optional() });
 export const recheck = 6 * 3_600_000;
 
 export async function members(local: LocalPeer): Promise<Member[]> {
@@ -33,10 +33,12 @@ const start = startUpdate;
 /** On the card: 1 this build, 2 not this one, 3 this one and each proven one after it. */
 const always = 3;
 const yes = (answer: Answer | null) => answer?.choice === 1 || answer?.choice === always;
-/** The owner can be anywhere: a tap on the card does what editing `update.mode` on this machine would. */
-function takeBuildsAlone(home: string) {
+/** Whether a member is there that goes first. With "Always" on every machine nobody would try a new build, and all would wait. */
+const othersTry = (others: Member[] | undefined) => !!others?.some(m => m.follows && m.after === false);
+/** The owner can be anywhere: a tap on the card does what editing these two on this machine would. */
+function takeProvenAlone(home: string) {
   const { path, data } = config(home);
-  save(path, JSON.stringify({ ...data, update: { ...(data.update as object | undefined), mode: 'auto' } }, null, 2));
+  save(path, JSON.stringify({ ...data, update: { ...(data.update as object | undefined), mode: 'auto', onlyProven: true } }, null, 2));
 }
 
 export interface Follow { check: typeof check; members: typeof members; start: typeof start; now: () => number; installed: boolean }
@@ -45,8 +47,7 @@ const real: Follow = { check, members, start, now: Date.now, installed: /[\\/]di
 
 /** One pass. -> lines for Heal's waiting list (empty when there is nothing to say). */
 export async function follow(home: string, local: LocalPeer | undefined, deps: Follow = real, spare = true): Promise<string[]> {
-  const { soakMinutes } = updateSettings(home);
-  let { mode } = updateSettings(home);
+  let { mode, soakMinutes, onlyProven } = updateSettings(home);
   if (mode === 'off' || !deps.installed) return [];
   const now = deps.now();
   const soakMs = soakMinutes * 60_000;
@@ -83,8 +84,8 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
     if (!said) continue;
     // Only the owner's own word changes what this machine does from now on, never that of somebody who stands in.
     if (said.choice === always && !said.standIn && !s.always.includes(sha)) {
-      if (mode === 'ask') takeBuildsAlone(home);
-      mode = updateSettings(home).mode;
+      if (mode === 'ask' && othersTry(others)) takeProvenAlone(home);
+      ({ mode, onlyProven } = updateSettings(home));
       note(state => { state.always.push(sha); });
     }
     if (yes(said) && !s.declined.includes(sha) && !tried(s, sha, now) && !others?.some(m => m.bad?.includes(short(sha)))) target = sha;
@@ -109,19 +110,20 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
     }
   }
   const verdict = decide({ mode: yes(answer) ? 'auto' : mode, self: local?.id ?? '', target, state: s,
-    members: others ?? [], now, soakMs });
+    // A yes on a card is the owner's word for that very build.
+    members: others ?? [], now, soakMs, onlyProven: onlyProven && !yes(answer) });
   if (verdict.action === 'wait') return [verdict.line];
   if (verdict.action === 'none') return [];
   if (verdict.action === 'ask') {
     if (!await get(card, home)) {
       const proven = (others ?? []).filter(m => m.build === build && m.since !== undefined)
         .map(m => `${m.name} has run it for ${Math.max(1, Math.round((now - m.since!) / 3_600_000))} hour(s).`);
-      await create(`Update ${local?.name ?? 'this machine'} to build ${build}?`, ['Update', 'Not now', 'Always, by itself'], {
+      await create(`Update ${local?.name ?? 'this machine'} to build ${build}?`, ['Update', 'Not now', ...othersTry(others) ? ['Always, once proven'] : []], {
         id: card, class: 'update', source: 'update', gateway: false,
         ctx: [target === known.target ? `${known.behind} commit(s) newer than what runs here.`
           : `Newer than what runs here, and tried by another machine. Build ${short(known.target)} is out too, but not tried yet.`, ...proven,
           'It builds beside the running copy, restarts the gateway, checks the pack still connects both ways, and puts the old build back by itself if anything is worse.',
-          'Always: from now on this machine takes each build that another one has tried, without asking.'].join(' '),
+          ...othersTry(others) ? ['Always: from now on this machine takes each build that another one has run safely, without asking, and never goes first.'] : []].join(' '),
       }, home);
     }
     return [`Waiting for your answer: update to build ${build}`];

@@ -10,13 +10,23 @@ export const settings = z.object({
   mode: z.enum(['off', 'ask', 'auto']).default('ask'),
   channel: z.enum(['main', 'stable']).default('main'),
   soakMinutes: z.number().positive().max(24 * 60).default(30),
-}).catch({ mode: 'ask', channel: 'main', soakMinutes: 30 });
+  /** Free memory a machine needs to take a build by itself. The other resting steps ask for more (`homeostasis.minFreeGB`):
+   * a laptop in daily use seldom has that, and one that never updates falls behind for good. */
+  minFreeGB: z.number().positive().default(1),
+  /** This machine never goes first: by itself it takes, or asks about, only a build another member has proven. For one that
+   * must not be the place where something new is tried, such as an employer's PC. */
+  onlyProven: z.boolean().default(false),
+// Settings that cannot be read are the cautious ones: a slip of the pen must not send this machine ahead of the others.
+}).catch({ mode: 'ask', channel: 'main', soakMinutes: 30, minFreeGB: 1, onlyProven: true });
 export type Settings = z.infer<typeof settings>;
 export const updateSettings = (home: string) => settings.parse(config(home).data.update ?? {});
 
 const state = z.object({
-  /** Builds tried and put back. With `until`, it may have been a slow member and not the build: tried again after that. */
-  bad: z.record(z.string(), z.object({ reason: z.string(), at: z.number(), until: z.number().optional() })).default({}),
+  /**
+   * Builds tried and put back. With `until`, it may have been a slow member and not the build: tried again after that.
+   * With `own`, this machine could not take it for a reason of its own; by hand it may be tried at any time.
+   */
+  bad: z.record(z.string(), z.object({ reason: z.string(), at: z.number(), until: z.number().optional(), own: z.boolean().optional() })).default({}),
   seen: z.record(z.string(), z.number()).default({}),
   declined: z.string().array().default([]),
   /** Builds whose card was answered with "Always": it counts once, so that setting `mode` back by hand holds. */
@@ -71,7 +81,15 @@ export function noteAway(home: string, id: string, now = Date.now()) {
 
 // --- the pack converges, one member at a time -------------------------------------------------------------------------
 
-export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[]; proven?: string[] }
+export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[]; passed?: string[]; proven?: string[];
+  /** It takes only what another member has proven. */
+  after?: boolean }
+
+/** What the paired members learn about builds: `bad` stops them, `passed` only says not to wait for this machine. */
+export function verdicts(s: State) {
+  const those = (which: (b: State['bad'][string]) => boolean) => Object.entries(s.bad).filter(([, b]) => which(b)).map(([sha]) => short(sha)).slice(-8);
+  return { bad: those(b => !b.until && !b.own), passed: those(b => !!b.own), proven: s.proven.slice(-8) };
+}
 export type Decision = { action: 'none' | 'ask' | 'update' } | { action: 'wait'; line: string };
 
 /** When a build that was put back is tried again, in words. */
@@ -100,12 +118,14 @@ export function watchMembers(s: State, members: Member[], now: number) {
  * The member this one waits for: one with a lower id that has yet to take `build`. A member that has taken nothing newer
  * for a day never moves (its owner has not answered, it is switched off) and holds up nobody.
  */
-function lower(s: State, members: Member[], self: string, target: string, now: number): Member | undefined {
+function lower(s: State, members: Member[], self: string, target: string, now: number, soakMs: number): Member | undefined {
   const newer = ahead(s, target);
   const all = newer.map(short), at = all.indexOf(short(target));
   const day = 24 * 3_600_000;
+  const known = members.some(m => has(m, short(target), now, soakMs));
   return members.find(m => {
-    if (!m.follows || m.id >= self || m.proven?.includes(short(target))) return false;
+    if (!m.follows || m.id >= self || m.proven?.includes(short(target)) || m.passed?.includes(short(target))) return false;
+    if (m.after && !known) return false; // It will not try this one, so nobody waits for it to.
     const on = all.indexOf(m.build ?? '');
     if (on >= 0 && on <= at) return false; // It runs that build, or is past it.
     const still = s.still[m.id];
@@ -128,7 +148,7 @@ export function choose(s: State, members: Member[], self: string, now: number, s
   const proven = open.filter(sha => members.some(m => has(m, short(sha), now, soakMs)) &&
     !members.some(m => m.bad?.includes(short(sha))));
   const trying = (sha: string) => members.some(m => m.build === short(sha) && m.since !== undefined && now - m.since < soakMs);
-  return proven.find(sha => !lower(s, members, self, sha, now) && !trying(sha)) ?? proven[0] ?? known.target;
+  return proven.find(sha => !lower(s, members, self, sha, now, soakMs) && !trying(sha)) ?? proven[0] ?? known.target;
 }
 
 /**
@@ -137,7 +157,7 @@ export function choose(s: State, members: Member[], self: string, now: number, s
  * a build that any member put back. A member that never moves holds the others for a day, no longer.
  */
 export function decide(input: { mode: Settings['mode']; self: string; target: string; state: State; members: Member[];
-  now: number; soakMs: number }): Decision {
+  now: number; soakMs: number; onlyProven?: boolean }): Decision {
   const { mode, self, target, state: s, members, now, soakMs } = input;
   const build = short(target);
   const all = ahead(s, target).map(short);
@@ -157,7 +177,8 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   // A trial of another build says nothing about one that is proven already.
   const soaking = members.find(m => m.build && (proven ? m.build === build : all.includes(m.build)) && m.since !== undefined && now - m.since < soakMs);
   if (soaking) return { action: 'wait', line: `${soaking.name} is trying build ${soaking.build}; waiting until it has run for ${minutes} minutes` };
-  const first = lower(s, members, self, target, now);
+  if (input.onlyProven && !proven) return { action: 'wait', line: `Build ${build} is out; this machine waits until another one has run it for ${minutes} minutes` };
+  const first = lower(s, members, self, target, now, soakMs);
   if (first) {
     return { action: 'wait', line: `${first.name} takes build ${build} first; this machine follows ${minutes} minutes after it` };
   }

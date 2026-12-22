@@ -22,7 +22,7 @@ import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
 import { fresh, scanStatus } from './inventory-cache.js';
 import { watchStalls } from './stall-watch.js';
-import { noteAway, short, updateSettings, updateState } from '../update/state.js';
+import { noteAway, updateSettings, updateState, verdicts } from '../update/state.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
 import { duringTask } from './activity.js';
@@ -402,9 +402,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (req.headers.authorization !== undefined && !sender) return deny();
       // A paired member also learns how long this build has run here and which builds were put back, so the pack
       // takes a new build one member at a time (update/index.ts decide).
-      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off',
-        bad: Object.entries(updateState(home).bad).filter(([, b]) => !b.until).map(([sha]) => short(sha)).slice(-8),
-        proven: updateState(home).proven.slice(-8) } : {};
+      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off', after: updateSettings(home).onlyProven,
+        ...verdicts(updateState(home)) } : {};
       return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}), ...facts });
     }
     // "Can you still reach me?" A member that changed its build asks each paired member to call it back.

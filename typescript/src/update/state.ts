@@ -64,10 +64,10 @@ const has = (m: Member, build: string, now: number, soakMs: number) =>
 /** The builds this copy has yet to take, newest first. */
 const ahead = (s: State, target: string) => s.checked?.newer.includes(target) ? s.checked.newer : [target];
 
-/** Note since when each member has stayed on a build although a newer one is out. */
+/** Note since when each member has stayed on a build although a newer one is out, also while this copy has the newest. */
 export function watchMembers(s: State, members: Member[], now: number) {
   const known = s.checked;
-  s.still = Object.fromEntries(members.filter(m => known?.behind && m.build !== short(known.target))
+  s.still = Object.fromEntries(members.filter(m => known && m.build !== short(known.target))
     .map(m => [m.id, s.still[m.id]?.build === (m.build ?? '') ? s.still[m.id] : { build: m.build ?? '', at: now }]));
 }
 

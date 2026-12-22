@@ -27,10 +27,11 @@ export function registerUpdateCommand(program: Command): void {
         const { channel, mode } = updateSettings(home);
         if (found.status === 'no-checkout') return console.log('This copy was not installed from a checkout. Run the installer again to update it.');
         const tried = triedHere(updateState(home), found.target);
-        console.log(found.status === 'current' ? `On the newest build (${short(found.current)}, ${found.label}).`
+        const named = opts.to === undefined ? '' : ` --to ${short(found.target)}`;
+        console.log(named && found.status === 'current' ? `This copy has build ${short(found.target)} already; it runs ${short(found.current)}.` : found.status === 'current' ? `On the newest build (${short(found.current)}, ${found.label}).`
           : found.status === 'diverged' ? `Build ${short(found.target)} is out; this copy has ${found.ahead} commit(s) of its own and stays as it is.`
             : `Build ${short(found.target)} is out: ${found.behind} commit(s) newer than ${short(found.current)}.` +
-              (tried ? ` It was tried here and put back: ${tried.reason}.` : ' Run: openrappter update'));
+              (tried ? ` It was tried here and put back: ${tried.reason}.` : ` Run: openrappter update${named}`));
         console.log(`Channel ${channel}; when a paired machine has run a new build safely this one ${
           mode === 'auto' ? 'updates by itself' : mode === 'ask' ? 'asks you first' : 'does nothing (updates are off)'}.`);
         return;

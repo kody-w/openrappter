@@ -62,8 +62,15 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   const known = s.checked;
   if (!known) return [];
   if (known.behind && local) others ??= await deps.members(local);
-  if (known.behind || Object.keys(s.still).length) { watchMembers(s, others ?? [], now); storeState(home, s); }
-  const target = choose(s, others ?? [], local?.id ?? '', now, soakMs) ?? known.target;
+  if (others) { watchMembers(s, others, now); storeState(home, s); }
+  let target = choose(s, others ?? [], local?.id ?? '', now, soakMs) ?? known.target;
+  // The owner's yes was for the build the card named. It holds, whatever has come out or was proven since.
+  for (const sha of known.newer) {
+    const said = await readAnswer(`update-${short(sha)}`, home);
+    if (!said) continue;
+    if (said.choice === 1 && !s.declined.includes(sha) && !tried(s, sha, now) && !others?.some(m => m.bad?.includes(short(sha)))) target = sha;
+    break; // The latest word counts.
+  }
   // A question about a build this copy has, or has gone past, is nobody's to answer any more. Taken back, not closed:
   // should that build be on offer again, it is asked again.
   const current = known.behind ? `update-${short(target)}` : undefined;

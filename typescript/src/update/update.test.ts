@@ -518,13 +518,13 @@ describe('self-update', () => {
         for (const [i, m] of pack.entries()) {
           if ((t + i) % 3) continue; // Resting passes come now and then, not all at once.
           const newer = Array.from({ length: tip - m.at }, (_, n) => sha(tip - n));
-          if (!newer.length) continue;
           m.s.seen[sha(tip)] ??= now;
           m.s.seen = Object.fromEntries(Object.entries(m.s.seen).slice(-16)); // As it is stored.
           const s = Object.assign(m.s, { checked: { at: now, target: sha(tip), behind: newer.length, ahead: 0, newer },
             applied: { from: sha(0), to: sha(m.at), at: 1e12 + m.applied * minute, lock: false } });
           const others = [...(stuck ? [silent] : []), ...view.filter(o => o.id !== m.id)];
           watchMembers(s, others, now);
+          if (!newer.length) continue;
           const target = choose(s, others, m.id, now, base.soakMs)!;
           if (decide({ ...base, self: m.id, target, state: s, members: others, now }).action !== 'update') continue;
           if (t - m.since >= 30) m.proven = [...m.proven, short(sha(m.at))].slice(-8);
@@ -614,6 +614,38 @@ describe('self-update', () => {
       s.time += 7 * 3_600_000;
       expect(await follow(home, local, s)).toEqual([`Waiting for your answer: update to build ${short(second)}`]);
       expect(await open()).toContain(`update-${short(second)}`);
+    });
+
+    it('takes the build the owner said yes to, although another one was proven since', async () => {
+      const one = commit(origin, 'typescript/src.txt', 'two');
+      const started: string[] = [];
+      let pack: Member[] = [];
+      const s = seam({ members: async () => pack, start: (_, to) => { started.push(to); return 4242; } });
+      await follow(home, local, s);
+      await answer(`update-${short(one)}`, 1, 'owner', home);
+      const two = commit(origin, 'typescript/src.txt', 'three');
+      const three = commit(origin, 'typescript/src.txt', 'four');
+      s.time += 31 * 60_000;
+      pack = [{ id: 'a', name: 'A', build: short(three), since: s.time, proven: [short(one), short(two)] }];
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(one)}`]);
+      expect(started).toEqual([one]);
+      expect(await listOpen(home)).toEqual([]);
+    });
+
+    it('waits a day for a member that never moves, and not another day for each build', async () => {
+      writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { mode: 'auto' } }));
+      const s = seam({ members: async () => [{ id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 }] });
+      const hour = 3_600_000;
+      let to = commit(origin, 'typescript/src.txt', 'two');
+      expect(await follow(home, local, s)).toEqual([expect.stringContaining('A takes build')]);
+      s.time += 25 * hour;
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]);
+      expect(await update(home, deps(), { root: install, to })).toMatchObject({ status: 'updated' });
+      s.time += hour;
+      expect(await follow(home, local, s)).toEqual([]);
+      to = commit(origin, 'typescript/src.txt', 'three');
+      s.time += 7 * hour;
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]);
     });
 
     it('starts the proven build by its commit, and looks again when a member runs one it has not heard of', async () => {

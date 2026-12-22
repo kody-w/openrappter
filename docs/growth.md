@@ -32,7 +32,8 @@ Whoever builds, reviews or merges asks it before starting or merging anything:
 - **Adaptive.** Does it let a copy notice, learn or change by itself, where a person had to before?
 - **On the bones.** Does it extend what the owner laid down? One file is one agent, and the code is the contract. Context
   is gathered before acting. It runs on the owner's own machines first. Differences between machines are
-  kept, and what one has the others can take in ([absorb](absorb.md)). Look for the of an idea before writing a new one.
+  kept, and what one has the others can take in ([absorb](absorb.md)). Look for the
+  older version of an idea before writing a new one.
 
 Three times no: leave it, and say so. The question picks what to work on. It does not replace a check, a second reader or
 the owner's word, and "it serves the goal" is never a reason to open [the membrane](#the-membrane).

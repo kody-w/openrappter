@@ -303,6 +303,11 @@ it('keeps what a grown agent was really asked, and nothing that must not be kept
   lived(home, grown, { body: JSON.stringify({ inner: '{"db_passwd": "hunter2"}' }) });
   lived(home, grown, { query: 'my wifi password is hunter2' });
   lived(home, grown, { query: 'my PIN is hunter2' });
+  for (const query of ['AKIA' + 'ABCDEFGHIJKLMNOP', 'AIza' + 'b'.repeat(35), 'xoxb-' + '1234567890-abcdef', 'eyJhbGciOiJI.eyJzdWIiOiIx.c2ln',
+    'pwd=hunter2', 'my otp is 482913', 'postgres://me:hunter2@db.example.com/x']) {
+    lived(home, grown, { query });
+    expect(pastCalls(home, name).join(), query).not.toContain(query);
+  }
   lived(home, grown, { headers: { Authorization: 'Basic hunter2' } });
   lived(home, grown, { query: 'x'.repeat(5000) });
   const calls = pastCalls(home, name);

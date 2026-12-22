@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { grownAgents, type BasicAgent } from '../agents/BasicAgent.js';
 import { readRegular, secret } from './holding-files.js';
@@ -7,7 +7,10 @@ import { readRegular, secret } from './holding-files.js';
 // it is not a holding, so no other member can list or fetch it.
 const keep = 10;
 const most = 4096;
-const keyLike = /passw|passphrase|passcode|\bpin\b|secret|token|api[_ -]?key|credential|authorization|cookie/i; // Also in a sentence.
+// Words also count in a sentence. Then the shapes of well-known keys, and an address with its password in it.
+const keyLike = new RegExp([
+  String.raw`passw|passphrase|passcode|\b(?:pin|pwd|otp|2fa|cvv)\b|secret|token|api[_ -]?key|credential|authorization|cookie|one[- ]time|(?:login|verification|security) code`,
+  String.raw`AKIA[0-9A-Z]{12}|AIza[\w-]{20}|xox[a-z]-[\w-]{8}|\beyJ[\w-]{8,}\.|://[^\s/@]*:[^\s/@]+@`].join('|'), 'i');
 const place = (home: string, name: string) => join(home, 'life', `${name}.jsonl`);
 
 export function pastCalls(home: string, name: string): string[] {
@@ -34,6 +37,9 @@ export function lived(home: string, agent: BasicAgent, args: Record<string, unkn
     renameSync(next, kept);
   } catch { /* A call that worked must not fail because it could not be remembered. */ }
 }
+
+/** What a deleted agent was asked goes with it, so that a new one of the same name does not inherit it. */
+export function forget(home: string, file: string) { rmSync(place(home, basename(file)), { force: true }); }
 
 /** Whether an answer says of itself that it failed. */
 export function failed(result: unknown) {

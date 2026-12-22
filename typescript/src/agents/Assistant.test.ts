@@ -204,6 +204,8 @@ describe('Assistant (direct Copilot API)', () => {
       expect(readFileSync(join(home, 'life', 'fax_agent.js.jsonl'), 'utf8')).toBe('{"to":"Oslo"}\n');
       await assistant.getResponse('hi', undefined, undefined, 'b');
       expect(JSON.stringify(capturedOptions)).toContain('"Fax"');
+      expect(JSON.parse(await learned.execute({ action: 'delete', name: 'Fax' })).status).toBe('success');
+      expect(readdirSync(join(home, 'life'))).toEqual([]);
     });
 
     it('says on the card what new code can get at, and asks for none that is no program', async () => {

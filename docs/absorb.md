@@ -271,11 +271,13 @@ and documentation can earn. Without a past, or when nothing breaks, the score is
 
 - Kept in `life/<agent file>.jsonl` in the OpenRappter home, readable by you only. It is not a holding, so no other machine can
   list or fetch it. Only what was asked is kept, never the answer; nothing over 4 KB, and nothing that looks like a key.
-  Delete the file and it is forgotten.
+  Keys are known by common English words and by the shape of well-known ones, so a password in another language or a bare code can
+  get through. Deleting the agent, or the file, forgets it here; a backup made before still has it.
 - "Breaks" means a fault of its own, such as calling something that is not there. A version that says it could not do it loses
   nothing. Too slow is not counted.
 - An agent that reaches outside itself (files, the network, other programs, most modules) is not tried: the sandbox has none of
-  that, and a version that pretends must not beat one that stumbles there.
+  that, and a version that pretends must not beat one that stumbles there. The text is what is looked at, comments included, so a
+  version can go untried for a word in a comment.
 - So it finds a version that crashes, among agents that work by themselves. It cannot tell whether an answer was right, or whether it was made up.
 
 ## Bring your own collapser

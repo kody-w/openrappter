@@ -408,7 +408,17 @@ const listening = (port: number) => new Promise<boolean>(resolve => {
   socket.setTimeout(1000, () => done(false)).once('connect', () => done(true)).once('error', () => done(false));
 });
 
+/**
+ * How long the new build may freeze during the watch. Five seconds is a fault on a machine that does not do that. One
+ * whose old build froze within the last day is busy, not broken by the update: there only a minute counts, or it could
+ * never take a build again, the one that cures it included.
+ */
+export function stallAllowance(home: string, now = Date.now()) {
+  return findings(home).some(item => item.kind === 'stall' && now - item.last < 86_400_000) ? 60_000 : 5000;
+}
+
 export function realDeps(home: string, say: (line: string) => void = console.log): Deps {
+  const stallLimit = stallAllowance(home); // Asked before anything restarts: what this machine did on the old build.
   const lan = () => config(home).lan;
   return {
     say,
@@ -480,7 +490,7 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       }
       try {
         const health = JSON.parse(readFileSync(join(home, 'lan', 'health.json'), 'utf8')) as { worst?: { at: number; ms: number } };
-        if (health.worst && health.worst.at > started + 20_000 && health.worst.ms >= 5000) return `it stalled for ${health.worst.ms} ms`;
+        if (health.worst && health.worst.at > started + 20_000 && health.worst.ms >= stallLimit) return `it stalled for ${health.worst.ms} ms`;
       } catch { /* A build from before health was written. */ }
     },
     async notify(title, detail) {

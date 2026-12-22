@@ -1,4 +1,4 @@
-import { findings } from '../findings/index.js';
+import { findings, note, settle } from '../findings/index.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
+import { stallAllowance, check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
 
 describe('self-update', () => {
   let root: string;
@@ -329,6 +329,18 @@ describe('self-update', () => {
     expect(live()).toBe('four');
     expect(await rollback(home, deps(), 'asked', install)).toMatchObject({ status: 'rolled-back' });
     expect(live()).toBe('three');
+  });
+
+  it('allows a longer freeze only where the old build froze lately', () => {
+    const now = Date.now();
+    expect(stallAllowance(home, now)).toBe(5000);
+    note(home, 'doctor', 'Pack listener', 'nothing listens', now);
+    note(home, 'stall', 'check-in', 'did not answer for 165222 ms', now - 2 * 86_400_000);
+    expect(stallAllowance(home, now)).toBe(5000);
+    note(home, 'stall', 'check-in', 'did not answer for 10318 ms', now - 3_600_000);
+    expect(stallAllowance(home, now)).toBe(60_000);
+    settle(home, 'stall', 'check-in', 'fixed', now);
+    expect(stallAllowance(home, now)).toBe(5000);
   });
 
   it('names what stopped working, and only that', () => {

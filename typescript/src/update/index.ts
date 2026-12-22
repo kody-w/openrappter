@@ -17,11 +17,11 @@ import { z } from 'zod';
 import { gatewaysNode, restartGateway, stopGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { releaseLease, takeLease } from '../cli/lease.js';
-import { call } from '../lan/client.js';
+import { call, unreachable } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
 import { create } from '../needs/index.js';
 import { databaseState, type DatabaseState } from '../storage/native.js';
-import { short, again, tried, storeState, updateSettings, updateState } from './state.js';
+import { isAway, short, again, tried, storeState, updateSettings, updateState } from './state.js';
 export * from './state.js';
 
 const exec = promisify(execFile);
@@ -102,8 +102,9 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
   return { status: !behind ? 'current' : ahead ? 'diverged' : 'behind', root, current, target, behind, ahead, label };
 }
 
-/** What a paired member said about reaching it and being reached by it, before or after the change. */
-export interface Reach { id: string; name: string; out: boolean; in: boolean | null }
+/** What a paired member said about reaching it and being reached by it, before or after the change. `away`: it said it
+ * restarts for an update of its own, and that word still holds. */
+export interface Reach { id: string; name: string; out: boolean; in: boolean | null; away?: boolean }
 export interface Deps {
   say: (line: string) => void;
   /** Build the staged checkout. Rejects when the build fails. */
@@ -118,6 +119,8 @@ export interface Deps {
   /** Stop the gateway so files it holds open can be moved (Windows). The restart that follows starts it again. */
   stop: () => Promise<void>;
   restart: () => Promise<void>;
+  /** Tell the paired members that this machine goes silent for a restart. */
+  announce: () => Promise<void>;
   pause: (ms: number) => Promise<unknown>;
   reach: () => Promise<Reach[]>;
   /** Watch the restarted gateway. -> undefined when healthy, or why not. */
@@ -141,11 +144,13 @@ function swap(live: string, incoming: string, kept: string) {
   }
 }
 
-/** The test for a change of build: nothing that worked before may have stopped working. */
-export function regressions(before: Reach[], after: Reach[]) {
+/** The test for a change of build: nothing that worked before may have stopped working. With `excuse`, the silence of a
+ * member that is away is left out, as not known. One that answers and says it can't call back is not silent. */
+export function regressions(before: Reach[], after: Reach[], excuse = false) {
   const lost: string[] = [];
   for (const b of before) {
     const a = after.find(p => p.id === b.id);
+    if (excuse && a?.away && (!a.out || a.in === null)) continue;
     if (b.out && !a?.out) lost.push(`this machine can no longer reach ${b.name}`);
     if (b.in === true && a?.in !== true) lost.push(`${b.name} can no longer reach this machine`);
   }
@@ -288,7 +293,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
 
   const wasRunning = await deps.running();
   const before = wasRunning ? await deps.reach() : [];
-  if (!takeLease('gateway', who, 25 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
+  if (!takeLease('gateway', who, 40 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
     await cleanStage(root, stage);
     return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
   }
@@ -317,6 +322,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
         // Windows will not move a folder the running gateway holds open. Stop it and try once more.
         if (!wasRunning || !['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
         deps.say('Stopping the gateway to move the new build into place.');
+        await deps.announce().catch(() => {});
         await deps.stop();
         place();
       }
@@ -349,17 +355,30 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     let why: string | undefined;
     let lost: string[] = [];
     try {
+      await deps.announce().catch(() => {}); // A courtesy to the others, never a reason to stop.
       await deps.restart();
       deps.say(`Watching it for ${opts.soak ?? 90} seconds, then asking the pack.`);
       why = await deps.watch(short(to), opts.soak ?? 90);
       if (!why) {
         // Another member can be busy for a minute or two. That is not this build's doing.
-        lost = regressions(before, await deps.reach());
-        for (let n = 0; lost.length && n < 9; n++) {
-          if (!n) deps.say(`Not yet: ${lost[0]}. Asking again for a few minutes.`);
+        // While only members that said they restart are silent, nothing is known yet: such a round is not counted, but
+        // there are no more than nine of them. A build that cuts a member off is still found, only later.
+        let counted: string[] = [];
+        const look = async () => {
+          const now = await deps.reach();
+          lost = regressions(before, now);
+          counted = regressions(before, now, true);
+        };
+        await look();
+        for (let n = 0, spared = 0; lost.length;) {
+          if (!n && !spared) deps.say(`Not yet: ${lost[0]}. Asking again for a few minutes.`);
+          if (!counted.length && spared < 9) spared++;
+          else if (n < 9) n++;
+          else break;
           await deps.pause(20_000);
-          lost = regressions(before, await deps.reach());
+          await look();
         }
+        if (counted.length) lost = counted; // Only these are held against the build, here and after going back.
         why = lost[0];
       }
     } catch (error) {
@@ -455,6 +474,7 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
   let healthy = false;
   if (wasRunning) {
     try {
+      await deps.announce().catch(() => {});
       await deps.restart();
       const why = await deps.watch(short(from), 30);
       healthy = !why;
@@ -516,6 +536,7 @@ function runningBuild(home: string): string | undefined {
 export function realDeps(home: string, say: (line: string) => void = console.log): Deps {
   const stallLimit = stallAllowance(home, runningBuild(home)); // Asked before anything restarts: what this machine did on the old build.
   const lan = () => config(home).lan;
+  const twice = <T>(work: () => Promise<T>) => work().catch(() => work());
   return {
     say,
     async build(stageTs, install) {
@@ -538,17 +559,28 @@ export function realDeps(home: string, say: (line: string) => void = console.log
     },
     stop: () => stopGateway(),
     restart: () => restartGateway(),
+    async announce() {
+      if (!lan().enabled) return;
+      const local = await localPeer(home, lan());
+      const until = Date.now() + 2 * 60_000;
+      // An older member refuses the call. That is an answer too: it is not waited for.
+      const told = (peer: ReturnType<typeof peers>[number]) => twice(() => call(local, peer, 'peer.away', {}, peer.token_we_use))
+        .then(() => true, error => !unreachable(error));
+      await Promise.all(peers(home).map(async peer => {
+        // One that restarts itself right now can't hear this, and it is the one that will check: wait for it a little.
+        while (!await told(peer) && isAway(home, peer.id) && Date.now() < until) await sleep(5000);
+      }));
+    },
     pause: ms => sleep(ms),
     async reach() {
       if (!lan().enabled) return [];
       const local = await localPeer(home, lan());
-      const twice = <T>(work: () => Promise<T>) => work().catch(() => work());
       return Promise.all(peers(home).map(async peer => {
         const out = await twice(() => call(local, peer, 'peer.joinInfo', {}, peer.token_we_use)).then(() => true, () => false);
         // The member calls this machine back and says whether it got through. An older member can't: "unknown".
         const back = !out ? null : await twice(() => call(local, peer, 'peer.reach', {}, peer.token_we_use, 12_000))
           .then(r => z.object({ ok: z.boolean() }).safeParse(r.result).data?.ok ?? null, () => null);
-        return { id: peer.id, name: peer.name, out, in: back };
+        return { id: peer.id, name: peer.name, out, in: back, away: isAway(home, peer.id) };
       }));
     },
     async watch(build, seconds) {

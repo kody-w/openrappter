@@ -342,6 +342,25 @@ describe('Assistant (direct Copilot API)', () => {
         } finally { vi.unstubAllEnvs(); }
       });
 
+      it('shows on the third card what its code was written for, and forgets one that does not even load', async () => {
+        const learned = new LearnNewAgent(join(home, 'agents'));
+        vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
+        try {
+          learned.useProvider(model([adds("'...'").replaceAll("'Sum'", "'Other'")]).provider);
+          const card = async (description: string) => {
+            await learn(learned, description);
+            const [open] = await listOpen();
+            await answer(open.id, 1, 'cli');
+            return [open.ctx, await learn(learned, description)] as const;
+          };
+          for (let time = 0; time < 2; time++) await card('Takes a text and returns it in Morse code');
+          const [ctx, result] = await card('Takes a text and returns it in Braille');
+          expect(ctx).toMatch(/^Takes a text and returns it in Morse code\n/);
+          expect(result.message).toContain('does not load');
+          expect((await card('Takes a text and returns it in Braille'))[0]).toMatch(/in Braille\n[\s\S]*Tried first with/);
+        } finally { vi.unstubAllEnvs(); }
+      });
+
       it('cannot touch a file of the person while it is tried, and that is no fault of it', async () => {
         const mine = join(home, 'mine.txt');
         writeFileSync(mine, 'mine');
@@ -382,8 +401,8 @@ describe('Assistant (direct Copilot API)', () => {
           shared.useProvider(model([answers(`return ${JSON.stringify(said)};`)], JSON.stringify({ query: 'q', expect: expect_ }), `ANSWER: ${expect_}`).provider);
           return (await learn(shared)).status === 'success';
         };
-        for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。']]) expect(await kept(wanted, said), said).toBe(true);
-        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing']]) expect(await kept(wanted, said), said).toBe(false);
+        for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。'], ['5', '2,3,5,7'], ['1000', '1,000'], ['7', '7.0'], ['서울', '서울은 큽니다'], ['3', '2-3']]) expect(await kept(wanted, said), said).toBe(true);
+        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['3', 'It is -3.']]) expect(await kept(wanted, said), said).toBe(false);
       });
 
       it('installs only what it takes in itself', async () => {

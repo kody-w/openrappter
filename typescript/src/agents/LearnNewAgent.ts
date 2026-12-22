@@ -74,17 +74,17 @@ function texts(value: unknown): string[] {
 const plainly = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
 /** Whether the text is in there: a number as a whole one (42 in "42km", not 4 in 14 or 5 in 2.5), a short word as a whole one. */
 function has(all: string, text: string) {
-  const [there, wanted] = [plainly(all), plainly(text)];
-  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(wanted)) return there.includes(wanted); // Written without spaces.
-  const before = /^\d/.test(wanted) ? '(?<!\\d|\\d[.,])' : '(?<![\\p{L}\\p{N}])';
-  const after = /\d$/.test(wanted) ? '(?!\\d|[.,]\\d)' : wanted.length < 4 ? '(?![\\p{L}\\p{N}])' : '';
+  const [there, wanted] = [all, text].map(some => plainly(some).replace(/(?<!\d)\d{1,3}(?:,\d{3})+(?![\d,])/g, number => number.replaceAll(',', ''))); // 1,000 is 1000.
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Hangul}]/u.test(wanted)) return there.includes(wanted); // Written without spaces, or with endings.
+  const before = /^\d/.test(wanted) ? '(?<!\\d|\\d\\.|(?:^|[^\\p{L}\\p{N}])-)' : '(?<![\\p{L}\\p{N}])';
+  const after = /\d$/.test(wanted) ? '(?!\\d|\\.\\d*[1-9])' : wanted.length < 4 ? '(?![\\p{L}\\p{N}])' : '';
   return new RegExp(`${before}${wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${after}`, 'u').test(there);
 }
 const untried = 'It could not be tried first: it looks for files, and a trial has none of yours.';
 const oneLine = (text: string) => text.replace(/[\s\u2028\u2029]+/g, ' ').trim();
 
 interface Trial { query: string; expect: string }
-interface Draft { code: string; trial?: Trial; why?: string }
+interface Draft { code: string; trial?: Trial; why?: string; description?: string }
 const mark = '<<openrappter-trial>>';
 
 export class LearnNewAgent extends BasicAgent {
@@ -227,7 +227,7 @@ export class LearnNewAgent extends BasicAgent {
       const last = this.failed.get(name), failed = last && sameWish(last.description, description) ? last : undefined;
       if (failed && failed.times > 1) {
         // Twice wrong, it can be the trial that is. The person sees what the last version said, and gets that very version.
-        made = { code: failed.code, why: `It did not pass its trial ${failed.times} times, and the trial can be what is wrong. ${failed.person} Approved, this version is kept as it is` };
+        made = { code: failed.code, description: failed.description, why: `It did not pass its trial ${failed.times} times, and the trial can be what is wrong. ${failed.person} Approved, this version is kept as it is` };
       } else {
         const about = this.provider ? await this.writeTrial(description) : undefined;
         let code = await this.generateAgentCode(description, name, className, failed?.writer);
@@ -244,7 +244,8 @@ export class LearnNewAgent extends BasicAgent {
     const agentCode = made.code;
     const packages = this.detectMissingImports(agentCode);
     const decision = await askFirst('create', `OpenRappter wants to create and load ${name}.`,
-      `${description.replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
+      // What the code was written for: that is what is approved, also when it is asked for in other words now.
+      `${(made.description ?? description).replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
       { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made) });
     this.drafts.delete(draft);
     if (decision === 'pending') this.drafts.set(draft, made);
@@ -268,7 +269,7 @@ export class LearnNewAgent extends BasicAgent {
     // Hot-load the agent
     const hotLoadResult = await this.hotLoadAgent(filePath, packages, name, made.trial);
     const before = this.failed.get(name), failedBefore = before && sameWish(before.description, description) ? before : undefined;
-    if (hotLoadResult.failed) this.failed.set(name, { description, times: (failedBefore?.times ?? 0) + 1, code: agentCode, ...hotLoadResult.failed }); else if (hotLoadResult.success) this.failed.delete(name);
+    if (hotLoadResult.failed) this.failed.set(name, { description, times: (failedBefore?.times ?? 0) + 1, code: agentCode, ...hotLoadResult.failed }); else if (hotLoadResult.success || made.why) this.failed.delete(name);
     if (!hotLoadResult.success && this.provider) {
       // Left there it would stop the next try with "already exists", and load at no start.
       await fs.rm(filePath, { force: true });

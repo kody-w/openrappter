@@ -1317,10 +1317,11 @@ const lines = readFileSync(process.env.OPENRAPPTER_CARRIER_TO, 'utf8').split('\\
 if (lines.at(-1) === '') lines.pop();
 for (const line of lines.slice(Number(process.env.OPENRAPPTER_CARRIER_CURSOR))) process.stdout.write(line + '\\n');
 `);
-    put(server.local.home, 'send.mjs', `import { appendFileSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+    put(server.local.home, 'send.mjs', `import { appendFileSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-if (resolve(process.env.OPENRAPPTER_HOME) !== dirname(fileURLToPath(import.meta.url))) process.exit(3);
+// Real paths: Node names this script by one, and the temporary folder on macOS is reached through a link.
+if (realpathSync(process.env.OPENRAPPTER_HOME) !== realpathSync(dirname(fileURLToPath(import.meta.url)))) process.exit(3);
 ${code === 2 ? '' : "appendFileSync(process.env.OPENRAPPTER_CARRIER_TO, readFileSync(0));"}
 process.exit(${code});
 `);

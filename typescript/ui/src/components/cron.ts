@@ -75,6 +75,16 @@ interface CronRunLogEntry {
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
+/** The scheduler keeps a cron expression and the words; this page shows a schedule and a payload. */
+function fromScheduler(job: CronJob & { command?: string; lastRun?: string | null }): CronJob {
+  if (typeof (job.schedule as unknown) !== 'string') return job;
+  return {
+    ...job, schedule: { kind: 'cron', expr: job.schedule as unknown as string }, sessionTarget: job.sessionTarget ?? 'isolated',
+    wakeMode: job.wakeMode ?? 'now', payload: job.payload ?? { kind: 'agentTurn', message: job.command ?? '' },
+    state: job.state ?? { lastRunAtMs: job.lastRun ? Date.parse(job.lastRun) : undefined },
+  };
+}
+
 function formatMs(ms: number): string {
   return new Date(ms).toLocaleString();
 }
@@ -540,7 +550,7 @@ export class OpenRappterCron extends LitElement {
     try {
       const res = await gateway.call<CronListResponse | CronJob[]>('cron.list');
       if (Array.isArray(res)) {
-        this.jobs = res;
+        this.jobs = res.map(fromScheduler);
         this.status = { enabled: true, jobs: res.length, nextWakeAtMs: null };
       } else {
         this.status = res.status;
@@ -661,7 +671,7 @@ export class OpenRappterCron extends LitElement {
       this.formPayloadText = '';
       await this.refresh();
     } catch (e) {
-      console.error('Failed to add job:', e);
+      this.error = `Could not add job: ${e instanceof Error ? e.message : String(e)}`;
     }
     this.busy = false;
   }
@@ -1037,7 +1047,7 @@ export class OpenRappterCron extends LitElement {
       this.addedPresets = new Set([...this.addedPresets, preset.id]);
       await this.refresh();
     } catch (e) {
-      console.error('Failed to add preset:', e);
+      this.error = `Could not add preset: ${e instanceof Error ? e.message : String(e)}`;
     }
   }
 }

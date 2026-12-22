@@ -7,7 +7,7 @@ import { ability, bestMember } from './abilities.js';
 import { packBenches } from './absorb.js';
 import { list, oversized, stat } from './holding-files.js';
 import { digest } from './holdings.js';
-import { command, runIsolated, scratch } from './judge-runner.js';
+import { command, runIsolated, scratch, type Idle } from './judge-runner.js';
 import { append, changes, history, type Holding } from './ledger.js';
 import { save } from './peers.js';
 import { git, gitNames, repoIdentity, sameRepo } from './repos.js';
@@ -49,7 +49,7 @@ function open(home: string, dir: string) {
   return benches.some(b => sameRepo(b.bench.repo, repo));
 }
 
-export async function harvest(home: string, self: Pulse, members: Pulse[], idle: () => boolean, dry: boolean,
+export async function harvest(home: string, self: Pulse, members: Pulse[], idle: Idle, dry: boolean,
   started?: () => void) {
   const { harvest: policy, roots } = settings(home);
   const done = harvestList(home);
@@ -72,13 +72,13 @@ export async function harvest(home: string, self: Pulse, members: Pulse[], idle:
           open(home, dir)) { waiting.push(`Check input for ${j.name}`); continue; }
       inputs.push(dir);
     }
-    if (dry || !idle()) return { waiting, next: j.name };
+    if (dry || !await idle()) return { waiting, next: j.name };
     const dir = ensure(home, 'harvest', j.name, 'work');
     const tool = command(j.command, { snapshotFiles: false });
     try {
       started?.();
       const { code, stdout } = await runIsolated(dir, tool.stage(dir), 0, '', j.minutes * 60_000,
-        () => idle() && (!inputs.length || !open(home, inputs[0])), inputs);
+        async () => await idle() && (!inputs.length || !open(home, inputs[0])), inputs);
       const path = join(folder(home, 'harvest', j.name), 'result.json');
       if (stat(path)) throw new Error('Job wrote reserved result.json');
       save(path, JSON.stringify({ name: j.name, finished: Date.now(), code, stdout }));
@@ -113,7 +113,7 @@ function classify(dir: string) {
   return 'safe';
 }
 
-export async function dig(home: string, member: string, known: Set<string>, dry: boolean, idle: () => boolean) {
+export async function dig(home: string, member: string, known: Set<string>, dry: boolean, idle: Idle) {
   const { roots, coldStore } = settings(home);
   const projects: { path: string; status: string }[] = [];
   const files: { path: string; sha256: string; known: boolean }[] = [];
@@ -122,7 +122,7 @@ export async function dig(home: string, member: string, known: Set<string>, dry:
   async function inspect(path: string, project: boolean) {
     if (Date.now() - checked > 250) {
       await setImmediate();
-      if (!idle()) throw new Error('Dig interrupted');
+      if (!await idle()) throw new Error('Dig interrupted');
       checked = Date.now();
     }
     const info = stat(path);
@@ -154,7 +154,7 @@ export async function dig(home: string, member: string, known: Set<string>, dry:
   }
   const report = { member, projects, files };
   if (!dry) {
-    if (!idle()) throw new Error('Dig interrupted');
+    if (!await idle()) throw new Error('Dig interrupted');
     const previous = history(home).filter(d => d.kind === 'loose');
     append(home, changes(member, previous, [...byHash.values()], Date.now()));
     if (coldStore && (read(join(folder(home), 'dig.json')) !== JSON.stringify(report) ||

@@ -19,6 +19,7 @@ import { installRoot } from '../update/index.js';
 import { buildSettings, buildState, failedChecks, folder, holdsMerge, maxRefusals, maxRepairs, mayStart, needsPerson, next, openPulls, pull, storeState, toRepair,
   type Attempt, type Settings } from './state.js';
 import { addMiss, misses } from './misses.js';
+import { liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
 export * from './state.js';
 export { common };
@@ -51,6 +52,8 @@ export interface Deps {
   checks(dir: string, files: string[], ms: number): Promise<Checked>;
   /** Whether these files, in this copy, hold tests that run. Whether they pass says nothing: the breaker wrote them. */
   trials(copy: string, files: string[], ms: number): Promise<boolean>;
+  /** Run the change, a tree in the builder's own clone, on a live member that is thrown away. */
+  live(clean: string, base: string, tree: string, log: Deps['log']): Promise<Trial>;
   log(line: string): void;
 }
 
@@ -188,8 +191,29 @@ async function trials(copy: string, files: string[], ms: number) {
   }
   return false;
 }
+/** What is run is the tree that was read and will be pushed, taken out of the builder's own clone, and not the writer's folder. */
+export async function live(clean: string, base: string, tree: string, log: Deps['log']): Promise<Trial> {
+  const at = mkdtempSync(join(tmpdir(), 'live-')); // A short name: a socket lies in it.
+  const change = join(at, 'c'), member = join(at, 'm');
+  const stop = new AbortController(), end = () => stop.abort();
+  running.add(end);
+  try {
+    if (stopping) end();
+    mkdirSync(member);
+    await exec('git', ['-C', clean, 'worktree', 'add', '--quiet', '--detach', change, base], { env: quiet, timeout: 10 * minute });
+    await exec('git', ['-C', change, 'read-tree', '--reset', '-u', tree], { env: quiet, timeout: 10 * minute });
+    return await liveTrial(change, base, member, undefined, log, stop.signal);
+  } catch (error) {
+    return { ran: [], unsure: `setting up the member: ${tail(error instanceof Error ? error.message : 'unknown error', 300)}` };
+  } finally {
+    running.delete(end);
+    rmSync(at, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+/** What a member runs. A test or a page of text changes nothing there. */
+const runsLive = (f: string) => f.startsWith('typescript/') && !isTest(f) && !f.endsWith('.md');
 export const realDeps = (log: Deps['log'] = console.log): Deps => ({
-  trials,
+  trials, live,
   run, checks, log, remote: repo => `https://github.com/${repo}.git`, installed: installRoot,
   gh: async (...args) => (await exec('gh', args, { timeout: 2 * minute, maxBuffer: 32 * 1024 ** 2,
     env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
@@ -935,7 +959,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   let problems: string[] = mend ? [mend.read ? 'What the outside read found, above.' : 'The checks that failed on GitHub, above.'] : [];
   const there = mend?.problems.join('\n\n'); // In every round: each is a session of its own and knows only what it is given.
   let said: Extract<z.infer<typeof report>, { fixed: true }> | undefined;
-  let kept: { tree: string; files: string[]; ran: string[]; tried?: string; states?: string[] } | undefined;
+  let kept: { tree: string; files: string[]; ran: string[]; tried?: string; states?: string[]; live?: Trial } | undefined;
   let files: string[] = [];
   started();
   let asked = pair;
@@ -1002,21 +1026,28 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       read.answer.ok ? [] : ['The second reader objected without saying why.'];
     kept = { tree, files, ran: result.ran };
     if (problems.length) continue;
-    if (!asked.breaker) break;
-    deps.log('Another session tries to break it');
-    const tried = await tryToBreak(home, deps, asked.breaker, dir, breaking(f, said, diff, there), until);
-    kept.tried = asked.breaker[0].split('/').pop();
-    // Its silence is nothing the writer could mend: what the reader approved is kept, as a draft.
-    if (!tried) { problems = ['It ran nothing or gave no usable answer, twice, so nobody has tried to break this.']; break; }
-    kept.states = tried.tried;
-    problems = tried.problems.length ? tried.problems : tried.ok ? [] : ['It objected without saying why.'];
-    if (!problems.length) break;
+    if (asked.breaker) {
+      deps.log('Another session tries to break it');
+      const tried = await tryToBreak(home, deps, asked.breaker, dir, breaking(f, said, diff, there), until);
+      kept.tried = asked.breaker[0].split('/').pop();
+      // Its silence is nothing the writer could mend: what the reader approved is kept, as a draft.
+      if (!tried) { problems = ['It ran nothing or gave no usable answer, twice, so nobody has tried to break this.']; break; }
+      kept.states = tried.tried;
+      problems = tried.problems.length ? tried.problems : tried.ok ? [] : ['It objected without saying why.'];
+      if (problems.length) continue;
+    }
+    if (stopping || !files.some(runsLive)) break;
+    deps.log('Running it on a live member that is thrown away');
+    kept.live = await deps.live(clean, base, tree, deps.log);
+    if (!kept.live.failed) break; // One that could not be set up says nothing about the change, and the pull request says so.
+    problems = [`On a live member that was thrown away, it failed while ${kept.live.failed}`];
   }
   // Told to stop while the reader was reading: nothing half-read is published.
   if (stopping) return { status: 'gave-up', message: 'Stopped by hand' };
   if (!said || !kept) return { status: 'gave-up', message: `Not good enough after ${rounds} rounds: ${tail(problems.join('; '), 400)}` };
 
-  const approved = !problems.length;
+  const approved = !problems.length, failedLive = !!kept.live?.failed;
+  const unsure = kept.live?.unsure && (privateIn(home, kept.live.unsure) ? 'the reason names something private, so it stays on the machine that built this' : plain(kept.live.unsure).replace(/\s+/g, ' '));
   const person = needsPerson(files, set);
   const objections = privateIn(home, problems.join('\n')) ? ['its words name something private, so they stay on the machine that built this'] : problems;
   const list = objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n');
@@ -1039,14 +1070,15 @@ ${plain(said.change)}
 
 1. **Answers** finding ${f.id}.
 2. **Checks** run where it was built: ${kept.ran.join(', ') || 'none, no local check covers these files'}. CI's private-text check and the Mac app build were not run there.
-3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved || kept.tried ? 'no objection left' : `still objects:\n${list}`}${kept.tried ? `. Then another session (${kept.tried}) tried to break it by running it${approved ? ` and found nothing. What it tried:\n${states}` : `:\n${list}`}` : ''}
-4. **Not run on a live member.**${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
+3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved || kept.tried || failedLive ? 'no objection left' : `still objects:\n${list}`}${kept.tried ? `. Then another session (${kept.tried}) tried to break it by running it${approved || failedLive ? ` and found nothing. What it tried:\n${states}` : `:\n${list}`}` : ''}
+4. ${failedLive ? `**It failed on a live member** that was thrown away:\n${list}\n  ` : kept.live?.ran.length && !unsure ? `**Run on a live member** that was thrown away, alone and without a pack: ${kept.live.ran.join('; ')}.` :
+    `**Not run on a live member.**${unsure ? ` It could not be: ${unsure}.` : ''}`}${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}
 ${mend ? `\n${mend.read ? 'Repaired after an outside read found faults' : `Repaired after ${mend.names.join(' and ')} failed on GitHub`}. The words above are about the whole change as it is now.\n` : ''}
 Built by \`openrappter builder\` (docs/builder.md).
 `;
   if (mend) {
-    if (!approved) return { status: 'gave-up', message: `the second reader objects to the repair: ${tail(objections.join('; '), 200)}` };
+    if (!approved) return { status: 'gave-up', message: `${failedLive ? 'the repair failed on a live member' : 'the second reader objects to the repair'}: ${tail(objections.join('; '), 200)}` };
     if (stopping || (!opts.asked && buildSettings(home).mode === 'off')) return { status: 'gave-up', message: 'Stopped by hand' };
     // It took a while. Whoever wrote on it, closed it, or got the check through meanwhile has it now.
     const now = await lookAt(deps, repo, mend.pr);
@@ -1092,7 +1124,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     .find(p => p.headRefOid === head)?.number;
   if (!pr) { holds(head); throw refusal ?? new Error('GitHub did not say which pull request it made'); }
   remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files, based });
-  return { status: approved ? 'opened' : 'draft', message: `Opened #${pr} in ${repo}${approved ? '' : ' as a draft: the second reader still objects'}.` };
+  return { status: approved ? 'opened' : 'draft', message: `Opened #${pr} in ${repo}${approved ? '' : failedLive ? ' as a draft: it failed on a live member' : ' as a draft: the second reader still objects'}.` };
 }
 
 const fresh = 3 * 60 * minute;

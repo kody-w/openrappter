@@ -48,7 +48,7 @@ export function memberEnv(dir: string, port: number, path = process.env.PATH ?? 
     symlinkSync(at, join(bin, name));
   }
   mkdirSync(join(dir, 'user'), { recursive: true });
-  const proxy = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(https?|no)_proxy$/i.test(name)));
+  const proxy = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^((https?|no)_proxy|NODE_EXTRA_CA_CERTS)$/i.test(name))); // The last: a network that signs for itself.
   // Some networks let npm only to a feed of their own. Its address is taken over, never a sign-in.
   let feed = '';
   try { feed = execFileSync(join(bin, 'npm'), ['config', 'get', 'registry'], { cwd: dir, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* The usual one. */ }
@@ -142,11 +142,12 @@ const last = (error: unknown) => {
  * @param tree the checkout with the change in it. What git ignores in it is no part of the change.
  * @param base the commit of main the change is on
  * @param folder an empty folder made for this, which the caller removes
+ * @param stop ends the trial early: what was started is ended, and nothing is known about the change
  */
-export async function liveTrial(tree: string, base: string, folder: string, ms = 25 * minute, log: (line: string) => void = () => undefined): Promise<Trial> {
+export async function liveTrial(tree: string, base: string, folder: string, ms = 25 * minute, log: (line: string) => void = () => undefined, stop?: AbortSignal): Promise<Trial> {
   if (process.platform === 'win32') return { ran: [], unsure: 'a live trial needs macOS or Linux' };
   const dir = realpathSync(folder); // Processes show the real one.
-  const ran: string[] = [], until = Date.now() + ms, left = () => Math.max(1000, until - Date.now());
+  const ran: string[] = [], until = Date.now() + ms, left = () => { stop?.throwIfAborted(); return Math.max(1000, until - Date.now()); };
   const m: Member = { dir, install: join(dir, 'install'), port: await freePort(), lan: await freePort(), env: {} };
   m.env = memberEnv(dir, m.port);
   const why = unsafe(m.env, dir);
@@ -155,9 +156,10 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
   const git = async (cwd: string, ...args: string[]) => (await exec('git', ['-c', 'user.name=trial', '-c', 'user.email=trial@invalid', '-C', cwd, ...args], { env: m.env, maxBuffer: 1 << 26, timeout: left() })).stdout.trim();
   // Node and npm may lie in the owner's home, and the objects of main in the tree.
   const reads = [dirname(dirname(realpathSync(process.execPath))), dirname(dirname(realpathSync(join(dir, 'bin', 'npm'))))];
-  const member = (cwd: string, argv: string[], limit = left()) => {
+  if (process.env.NODE_EXTRA_CA_CERTS && existsSync(process.env.NODE_EXTRA_CA_CERTS)) reads.push(realpathSync(process.env.NODE_EXTRA_CA_CERTS));
+  const member = (cwd: string, argv: string[], limit = left(), signal = stop) => {
     const [cmd, ...args] = boxed(dir, argv, reads);
-    return exec(cmd, args, { cwd, env: m.env, maxBuffer: 1 << 26, timeout: limit });
+    return exec(cmd, args, { cwd, env: m.env, maxBuffer: 1 << 26, timeout: limit, signal });
   };
   const own = (...args: string[]) => member(dir, [process.execPath, join(ts, 'dist', 'index.js'), ...args]);
   /** Doctor's own lines that say FAIL. What failed before the change is not the change's doing. */
@@ -234,10 +236,11 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await take(next, 'the change installed dependencies and updated itself once more');
     return { ran };
   } catch (error) {
+    if (stop?.aborted) return { ran, unsure: 'stopped by hand' };
     const said = `${at}: ${last(error)}`;
     return at === setUp ? { ran, unsure: said } : { ran, failed: said };
   } finally {
-    await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000).catch(() => undefined);
+    await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000, new AbortController().signal).catch(() => undefined);
     endAll(dir);
   }
 }

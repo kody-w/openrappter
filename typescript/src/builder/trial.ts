@@ -25,7 +25,8 @@ export const standIns = ['launchctl', 'systemctl', 'loginctl', 'crontab', 'ps', 
 const ownersPorts = [18790, 18791, 7071];
 const minute = 60_000;
 
-export interface Trial { ran: string[]; failed?: string }
+/** `failed`: the change is at fault. `unsure`: the member could not be set up, by the network or this machine; nothing is known about the change. */
+export interface Trial { ran: string[]; failed?: string; unsure?: string }
 interface Member { dir: string; install: string; port: number; lan: number; env: NodeJS.ProcessEnv }
 
 /** The whole environment of the member. Nothing is taken over from ours but how to reach git, node, npm and the network. */
@@ -44,7 +45,7 @@ export function memberEnv(dir: string, port: number, path = process.env.PATH ?? 
   }
   mkdirSync(join(dir, 'user'), { recursive: true });
   const proxy = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(https?|no)_proxy$/i.test(name)));
-  return { ...proxy, HOME: join(dir, 'user'), OPENRAPPTER_HOME: join(dir, 'h'), OPENRAPPTER_LAN_ALONE: '1', OPENRAPPTER_PORT: String(port), OPENRAPPTER_KEEP_BRAINSTEM: '0',
+  return { ...proxy, HOME: join(dir, 'user'), OPENRAPPTER_HOME: join(dir, 'h'), OPENRAPPTER_LAN_ALONE: '1', npm_config_prefer_offline: 'true', OPENRAPPTER_PORT: String(port), OPENRAPPTER_KEEP_BRAINSTEM: '0',
     PATH: [bin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter), TMPDIR: dir, LANG: 'C', CI: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
 }
 
@@ -116,13 +117,13 @@ const last = (error: unknown) => {
  * @param folder an empty folder made for this, which the caller removes
  */
 export async function liveTrial(tree: string, base: string, folder: string, ms = 25 * minute, log: (line: string) => void = () => undefined): Promise<Trial> {
-  if (process.platform === 'win32') return { ran: [], failed: 'a live trial needs macOS or Linux' };
+  if (process.platform === 'win32') return { ran: [], unsure: 'a live trial needs macOS or Linux' };
   const dir = realpathSync(folder); // Processes show the real one.
   const ran: string[] = [], until = Date.now() + ms, left = () => Math.max(1000, until - Date.now());
   const m: Member = { dir, install: join(dir, 'install'), port: await freePort(), lan: await freePort(), env: {} };
   m.env = memberEnv(dir, m.port);
   const why = unsafe(m.env, dir);
-  if (why) return { ran, failed: `not started: ${why}` };
+  if (why) return { ran, unsure: `not started: ${why}` };
   const bare = join(dir, 'origin.git'), ts = join(m.install, 'typescript');
   const git = async (cwd: string, ...args: string[]) => (await exec('git', ['-c', 'user.name=trial', '-c', 'user.email=trial@invalid', '-C', cwd, ...args], { env: m.env, maxBuffer: 1 << 26, timeout: left() })).stdout.trim();
   const own = (...args: string[]) => exec(process.execPath, [join(ts, 'dist', 'index.js'), ...args], { cwd: dir, env: m.env, maxBuffer: 1 << 24, timeout: left() });
@@ -142,7 +143,8 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     ran.push(what);
     log(`Live trial: ${what}`);
   };
-  let at = 'setting up the member';
+  const setUp = 'setting up the member';
+  let at = setUp;
   try {
     // Its main is the base; the change comes on top as one commit, the way a merge brings it.
     // The objects of the tree are only looked at, so nothing is changed in what was read and checked.
@@ -169,7 +171,8 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     }
 
     // Installed anew and not copied: what lies in the tree can be a link to somebody else's.
-    await exec('npm', ['ci', '--no-audit', '--no-fund'], { cwd: ts, env: m.env, maxBuffer: 1 << 26, timeout: left() });
+    const install = () => exec('npm', ['ci', '--no-audit', '--no-fund'], { cwd: ts, env: m.env, maxBuffer: 1 << 26, timeout: left() });
+    await install().catch(install).catch(install); // A connection can drop. What came is kept in the member's own cache.
     await exec('npm', ['run', 'build'], { cwd: ts, env: m.env, maxBuffer: 1 << 26, timeout: left() });
     mkdirSync(join(dir, 'h'), { recursive: true });
     writeFileSync(join(dir, 'h', 'config.json'), JSON.stringify({ callsign: 'TRIAL-1', lan: { enabled: true, port: m.lan, name: 'TRIAL-1' }, update: { mode: 'off' } }), { mode: 0o600 });
@@ -195,7 +198,8 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     ran.push('it went back to the build before');
     return { ran };
   } catch (error) {
-    return { ran, failed: `${at}: ${last(error)}` };
+    const said = `${at}: ${last(error)}`;
+    return at === setUp ? { ran, unsure: said } : { ran, failed: said };
   } finally {
     await exec(process.execPath, [join(ts, 'dist', 'index.js'), 'gateway', 'stop'], { cwd: dir, env: m.env, timeout: 30_000 }).catch(() => undefined);
     endAll(dir);

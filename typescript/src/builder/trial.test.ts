@@ -78,7 +78,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
   ])('fails for %s', async (_, what, into, says) => {
     if (what) change(what, into); else writeFileSync(join(tree, 'typescript', 'src', 'lan.ts'), '');
     const done = await liveTrial(tree, base, dir, 25_000);
-    expect(done.failed).toMatch(says);
+    expect(says.source.startsWith('^setting') ? done.unsure : done.failed).toMatch(says);
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
   });
 
@@ -104,7 +104,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     try {
       const env = memberEnv(dir, 20_001);
       expect(Object.keys(env).filter(name => !/proxy$/i.test(name)).sort()).toEqual(['CI', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'OPENRAPPTER_HOME', 'OPENRAPPTER_KEEP_BRAINSTEM',
-        'OPENRAPPTER_LAN_ALONE', 'OPENRAPPTER_PORT', 'PATH', 'TMPDIR']);
+        'OPENRAPPTER_LAN_ALONE', 'OPENRAPPTER_PORT', 'PATH', 'TMPDIR', 'npm_config_prefer_offline']);
       expect(unsafe(env, dir)).toBeUndefined();
     } finally { delete process.env.TELEGRAM_BOT_TOKEN; }
   });

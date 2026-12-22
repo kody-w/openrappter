@@ -25,14 +25,14 @@ The picture only helps to remember the parts. What counts is the right-hand colu
 The owner's goal, and the test they set for every choice made here (22 December 2026): "does this get us to our final
 goal of this being an adaptive digital organism that builds itself based on the bones I laid out over the past 2 years?"
 
-Whoever builds, reviews or merges asks it before starting:
+Whoever builds, reviews or merges asks it before starting or merging anything:
 
 - **Builds itself.** Does the next cycle need the person less, or go better, because of this? Mend a broken step of the
   cycle before adding something new beside it.
 - **Adaptive.** Does it let a copy notice, learn or change by itself, where a person had to before?
 - **On the bones.** Does it extend what the owner laid down? One file is one agent, and the code is the contract. Context
-  is gathered before acting. It runs on the owner's own machines first. Differences between machines are kept. Look for the
-  older version of an idea before writing a new one.
+  is gathered before acting. It runs on the owner's own machines first. Differences between machines are
+  kept, and what one has the others can take in ([absorb](absorb.md)). Look for the of an idea before writing a new one.
 
 Three times no: leave it, and say so. The question picks what to work on. It does not replace a check, a second reader or
 the owner's word, and "it serves the goal" is never a reason to open [the membrane](#the-membrane).
@@ -50,6 +50,23 @@ the owner's word, and "it serves the goal" is never a reason to open [the membra
 6. **Spread it slowly.** One copy, then its neighbours. Each reports back.
 7. **Undo without asking** when a copy is worse than before, and write that down. It is the next finding.
 8. **Leave a trace.** The test, the reason and the mistake stay. The next builder knows only what was written down.
+
+## The nightly look back
+
+The owner asked for this too: a retrospective every night of what was built, "to make sure that if there's anything that
+doesn't fit that goal, that you went too far, you adjust every night to make sure it adapts and doesn't get cancer".
+Builders add. This is the part that takes away.
+
+1. **Measure.** Lines added and removed, new files, commands, settings and background jobs since the last look back.
+2. **Judge each merged change** by [the question](#the-question-behind-every-decision). Signs of a tumour: nothing uses it;
+   two parts do one job; it exists to manage another part of the machinery; it is larger than the fault it answers; it was
+   fixed again and again within days; it lets AI go further by itself without the owner having said so.
+3. **Adjust one thing**, the one that matters most: a pull request that removes, joins or shrinks. It goes through the same
+   checks and second reader as any other. A thing the owner asked for by name is not removed; it is raised with them.
+   Safety checks, tests that still guard something and people's data are not cut to make a number smaller.
+4. **Say what was learnt**, in a few plain lines. "Nothing to cut" is a good result.
+
+The look back judges its own past cuts and itself by the same signs.
 
 ## The membrane
 

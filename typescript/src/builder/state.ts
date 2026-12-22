@@ -38,9 +38,11 @@ const attempt = z.object({
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
   /** Its checks failed on GitHub: the commit, and the runs and jobs that were asked for again, the commit to repair, and how often it was. */
   reran: z.object({ head: z.string(), runs: z.string().array(), jobs: z.string().array(), refused: z.int().default(0) }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
-  /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `over` is a hash of the words it replaces,
-   * `draft` whether it was a draft of the builder's own making, which the repair settles. */
-  unsaid: z.object({ title: z.string(), over: z.string(), draft: z.boolean().default(false) }).optional(),
+  /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `after` is the commit before
+   * it, which GitHub may still show; `draft` whether it was a draft of the builder's own making, which the repair settles. */
+  unsaid: z.object({ title: z.string(), after: z.string(), draft: z.boolean().default(false) }).optional(),
+  /** Hashes of the titles and texts the builder gave it. Any other is a person's, and stays. */
+  words: z.string().array().optional(),
   /** What it was built from. */
   fault: finding.extend({ from: z.string().array() }).optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */

@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -420,10 +420,9 @@ const wordsOf = (p: { title: string; body: string }) => createHash('sha256').upd
  * settled. A draft a person made is a hold, and stays one. `p` is how it was just seen. Once a person wrote on it, changed it or closed it, the words are theirs.
  */
 async function sayRepaired(home: string, deps: Deps, repo: string, id: string, a: Attempt, p: z.infer<typeof pull>) {
-  const { title, over, draft } = a.unsaid!;
-  // Its own words may be there already, when only the step after that failed.
-  const own = existsSync(wordsFor(home, id)) ? wordsOf({ title, body: readFileSync(wordsFor(home, id), 'utf8') }) : undefined;
-  if (p.state === 'OPEN' && p.headRefOid === a.head && !p.comments.length && !p.reviews.length && own && [over, own].includes(wordsOf(p))) {
+  const { title, after, draft } = a.unsaid!;
+  if (p.state === 'OPEN' && p.headRefOid === after) return; // GitHub does not show the repair yet.
+  if (p.state === 'OPEN' && p.headRefOid === a.head && !p.comments.length && !p.reviews.length && existsSync(wordsFor(home, id)) && a.words?.includes(wordsOf(p))) {
     // In its text, not as a comment: a comment is a person's word, and leaves the rest to them.
     await deps.gh('pr', 'edit', String(a.pr), '-R', repo, '--title', title, '--body-file', wordsFor(home, id));
     if (p.isDraft && draft) await deps.gh('pr', 'ready', String(a.pr), '-R', repo);
@@ -506,7 +505,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       }
       claim = mine;
     }
-    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, reran: undefined, broken: undefined, repairs: undefined, foreign: !f.from.includes('here'), fault: f });
+    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, reran: undefined, broken: undefined, repairs: undefined, unsaid: undefined, words: undefined, foreign: !f.from.includes('here'), fault: f });
     const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: claim ?? '', holds: sha => { claim = sha; }, started: () => {
       started = true;
       const s = buildState(home);
@@ -756,8 +755,10 @@ Built by \`openrappter builder\` (docs/builder.md).
     // From here it is repaired, whatever GitHub does with the text: what is not said yet is said at the next look.
     writeFileSync(wordsFor(home, f.id), body);
     const s = buildState(home);
-    const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
-      waiting: 'repaired; its checks run again', unsaid: { title, over: wordsOf(now), draft: s.attempts[f.id].outcome === 'draft' || !!s.attempts[f.id].unsaid?.draft } });
+    // One from before its words were noted: what is there now is taken for its own.
+    const known = s.attempts[f.id].words ?? [wordsOf(now)];
+    const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, words: [...known, wordsOf({ title, body })], approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
+      waiting: 'repaired; its checks run again', unsaid: { title, after: mend.head, draft: s.attempts[f.id].outcome === 'draft' || !!s.attempts[f.id].unsaid?.draft } });
     storeState(home, s);
     // GitHub may still show the old commit for a moment; the push went through, so the new one is there.
     await sayRepaired(home, deps, repo, f.id, a, { ...now, headRefOid: next }).catch(error => deps.log(`#${mend.pr}: its text comes later (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`));
@@ -777,7 +778,7 @@ Built by \`openrappter builder\` (docs/builder.md).
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped by hand' }; }
   // Noted before asking for the pull request: should this copy go down now, it knows its own by the commit.
-  remember(home, f, { outcome: 'building', head, approved, files, based, foreign: !f.from.includes('here') });
+  remember(home, f, { outcome: 'building', head, approved, files, based, words: [wordsOf({ title, body })], foreign: !f.from.includes('here') });
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.

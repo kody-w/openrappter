@@ -32,15 +32,16 @@ const deps = (): Deps => ({
       return args[1] === 'view' ? log : '';
     }
     if (args[1] === 'list') return JSON.stringify(args.includes('open') ? made : taken);
+    if (args[1] === 'create') { words = readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); title = args[args.indexOf('--title') + 1]; }
     if (args[1] === 'create') return 'https://github.com/someone/rappter/pull/7';
-    if (args[1] === 'edit') words = readFileSync(args.at(-1)!, 'utf8');
+    if (args[1] === 'edit') { words = readFileSync(args.at(-1)!, 'utf8'); title = args[args.indexOf('--title') + 1]; pr = { ...pr, title, body: words }; }
     if (args[1] === 'ready') pr = { ...pr, isDraft: false };
     if (args[1] === 'merge') { pr = { ...pr, state: 'MERGED' }; return ''; }
     return JSON.stringify(pr);
   },
 });
 let taken: object[], made: object[];
-let log = '', slow = false, words = '';
+let log = '', slow = false, words = '', title = '';
 const did = (verb: string) => calls.filter(c => c[1] === verb);
 
 // Each builds with real git and real programs; a busy machine takes its time over that.
@@ -781,7 +782,7 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
 });
 
 describe.skipIf(process.platform === 'win32')('repairing its own pull request', () => {
-  const failing = (head: string, more: object = {}) => ({ number: 7, state: 'OPEN', isDraft: false, headRefOid: head, mergeStateStatus: 'UNSTABLE', files: [{ path: 'src.js' }], reviews: [], comments: [],
+  const failing = (head: string, more: object = {}) => ({ number: 7, title, body: words.replaceAll('\n', '\r\n'), state: 'OPEN', isDraft: false, headRefOid: head, mergeStateStatus: 'UNSTABLE', files: [{ path: 'src.js' }], reviews: [], comments: [],
     statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/someone/rappter/actions/runs/5/job/50' },
       { name: 'Windows', conclusion: 'FAILURE', detailsUrl: 'https://github.com/someone/rappter/actions/runs/5/job/51' }], ...more });
   let f: Finding, head: string;
@@ -915,14 +916,34 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('words-'))).toEqual([]);
   });
 
+  it.each([false, true])('repairs the code and keeps the words a person wrote before the repair (a repair earlier: %s)', async earlier => {
+    if (earlier) { await muted(); pr = failing(tip(), { body: 'my own words' }); }
+    pr = failing(tip(), { body: 'my own words' });
+    await twice();
+    if (earlier) writer(`fs.writeFileSync('src.js','fixed once more');${says()}`);
+    const before = tip();
+    expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(tip()).not.toBe(before);
+    expect(did('edit')).toEqual([]);
+  });
+
+  it('waits with its words while GitHub still shows the commit before the repair', async () => {
+    ownDraft();
+    await muted();
+    await followPulls(home, deps()); // `pr` still has the old commit.
+    expect(mine().unsaid).toBeDefined();
+    pr = { ...failing(tip(), { isDraft: true }), statusCheckRollup: [] };
+    await followPulls(home, deps());
+    expect([did('edit').length, did('ready').length]).toEqual([1, 1]);
+  });
+
   it('finishes when only taking it out of draft failed, also after a second repair', async () => {
     ownDraft();
     await twice();
     const gh = deps().gh;
     const stuck = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'ready') throw new Error('timed out'); return gh(...args); } };
     expect(await repair(home, stuck, { asked: true })).toMatchObject({ status: 'opened' });
-    const said = { title: 'Fix the stall', body: words.replaceAll('\n', '\r\n') }; // As GitHub gives it back.
-    pr = failing(tip(), { isDraft: true, ...said });
+    pr = failing(tip(), { isDraft: true });
     const s = buildState(home);
     delete s.attempts[f.id].reran;
     storeState(home, s);
@@ -931,7 +952,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     writer(`fs.writeFileSync('src.js','fixed once more');${says()}`);
     expect(await repair(home, stuck, { asked: true })).toMatchObject({ status: 'opened' });
     expect(mine()).toMatchObject({ repairs: 2, unsaid: { draft: true } });
-    pr = { ...failing(tip(), { isDraft: true, ...said, body: words }), statusCheckRollup: [] };
+    pr = { ...failing(tip(), { isDraft: true }), statusCheckRollup: [] };
     await followPulls(home, deps());
     expect(did('ready')).toHaveLength(1);
     expect(mine().unsaid).toBeUndefined();
@@ -959,7 +980,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
   });
 
   it.each([['comments on it', { comments: [{}] }], ['reviews it', { reviews: [{ state: 'COMMENTED' }] }], ['pushes to it', { headRefOid: 'b'.repeat(40) }],
-    ['writes its text anew', { body: 'my own words' }], ['writes only its body anew', { title: 'Fix the stall', body: 'my own words' }]])('leaves the words alone once somebody %s', async (_, more) => {
+    ['writes its text anew', { body: 'my own words' }], ['gives it another title', { title: 'My own title' }]])('leaves the words alone once somebody %s', async (_, more) => {
     await muted();
     pr = { ...failing(tip(), { isDraft: true }), statusCheckRollup: [], ...more };
     await followPulls(home, deps());

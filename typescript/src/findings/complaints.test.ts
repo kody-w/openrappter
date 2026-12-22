@@ -37,14 +37,15 @@ it('counts one fault as one, whichever member or carrier it was about', () => {
 });
 
 it('names no host and no folder, however it is written, and still tells two faults apart', () => {
-  for (const text of ['getaddrinfo ENOTFOUND nas.smith.example', 'getaddrinfo ENOTFOUND attic.smith.example', 'Cannot open /Volumes/Family Photos/Anna Smith/x.db', 'Cannot open C:\\Users\\Anna Smith\\x.db', 'Cannot open ~/Anna Smith']) said(text, 2, 40 * minute);
+  for (const text of ['getaddrinfo ENOTFOUND nas.smith.example', 'getaddrinfo ENOTFOUND attic.smith.example', 'getaddrinfo ENOTFOUND smith-nas', 'Cannot open /Volumes/Family Photos/Anna Smith/x.db', 'Cannot open C:\\Users\\Anna Smith\\x.db', 'Cannot open ~/Anna Smith']) said(text, 2, 40 * minute);
   expect(findings(home).map(f => f.subject).sort()).toEqual(['Cannot open …', 'getaddrinfo ENOTFOUND …']);
 });
 
 it('goes on listening when its settings cannot be read, and counts a long one once a day too', () => {
   writeFileSync(join(home, 'config.json'), '{');
   const long = 'word '.repeat(18) + 'tail';
-  said(long, 3); hear = complaints(home, () => at); said(long, 3);
+  const place = 'gateway/methods/needs-methods';
+  said(long, 3, 30 * minute, place); hear = complaints(home, () => at); said(long, 3, 30 * minute, place);
   expect(findings(home)).toMatchObject([{ count: 1 }]);
 });
 
@@ -65,10 +66,14 @@ it('counts one fault as one, whatever it names, and gives no name, path, address
 });
 
 it('forgets the longest silent first and never grows without end', () => {
-  said('The one that stays', 2, 40 * minute);
-  for (let i = 0; i < 150; i++) hear(`word${'abcdefghij'[i % 10].repeat(3)}${'klmnopqrst'[Math.floor(i / 10) % 10].repeat(3)}${'uv'[Math.floor(i / 100)].repeat(3)} broke`);
-  hear('The one that stays');
-  expect(findings(home).map(f => f.subject)).toEqual(['The one that stays']);
+  const word = (i: number) => `odd ${[0, 5, 10].map(shift => 'abcdefghijklmnopqrstuvwxyz'[(i >> (shift / 2.5)) & 15].repeat(3)).join('')} broke`;
+  said('The old one broke', 2, 40 * minute); said('The kept one broke', 2, 1);
+  const others = new Set(Array.from({ length: 300 }, (_, i) => word(i)));
+  expect(others.size).toBeGreaterThan(210);
+  let n = 0;
+  for (const text of others) { hear(text); if (++n % 50 === 0) hear('The kept one broke'); } // Heard now and then, so it stays.
+  at += hour; hear('The old one broke'); hear('The kept one broke');
+  expect(findings(home).map(f => f.subject)).toEqual(['The kept one broke']);
 });
 
 it('knows which file of ours said it, on every system', () => {

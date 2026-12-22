@@ -16,7 +16,7 @@ export const redact = (text: string) => text.replace(/\d{6,}:[\w-]{20,}/g, '…'
 /** The part of a complaint that stays the same: no names, paths, addresses, numbers or quoted words. The subject goes to
  * paired members and is what the finding is counted by. */
 const same = (text: string) => redact(text).replace(/"[^"]*"|`[^`]*`|“[^”]*”|(?<!\w)'[^']*'(?!\w)/g, '…').replace(/\b\w+:\/\/\S+/g, '…').replace(/[\w.+-]+@[\w.-]+/g, '…')
-  .replace(/\b[\w-]+(?:\.[\w-]+)+\b/g, '…')
+  .replace(/\b[\w-]+(?:\.[\w-]+)+\b/g, '…').replace(/\b(E[A-Z_]{4,}) (?!…)[\w-]+/g, '$1 …')
   // Nobody can tell where a path with spaces ends, so it takes the rest of the line with it.
   .replace(/(^|[\s(=])(?:~|[A-Za-z]:)?[/\\].*$/, '$1…').replace(/[\w-]*\d[\w.:-]*/g, '#').replace(/[^\x20-\x7e…]/g, '').replace(/\s+/g, ' ').trim();
 
@@ -42,7 +42,7 @@ export function complaints(home: string, now: () => number = Date.now) {
     const line = without(stripVTControlCharacters(text).split('\n')[0], names).replace(/\brappter-\d+\b/gi, 'another member');
     const told = same(line).slice(0, 90).trim();
     if (!/[a-z]{3}/i.test(told)) return;
-    const subject = `${place ? `${place}: ` : ''}${told}`, at = now();
+    const subject = `${place ? `${place}: ` : ''}${told}`.slice(0, 120).trim(), at = now();
     const old = heard.get(subject);
     // Quiet for a day is over: what comes then starts anew.
     const c = old && at - old.last < day ? old : { first: at, last: at, count: 0 };

@@ -49,7 +49,7 @@ with `--pack`. What a member said is kept for a day.
 
 ## What stays private
 
-A complaint is counted by its wording, without names, paths, addresses, numbers and quoted words. What could be a token is
+A complaint is counted by its wording, without names, paths, addresses, numbers and quoted words, as far as it can tell them. What could be a token is
 taken out of the detail.
 
 A finding names machines, paths and builds. It goes to paired members at most,

@@ -35,8 +35,8 @@ It runs on macOS and Linux.
 6. Failed checks and objections go back to the writer, three rounds at most.
 7. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
    pack, home folder paths, common kinds of key. Binary files, links and files git ignores are refused, because nobody
-   could read them. It is a search for known shapes, not a proof: a machine name of three
-   letters or fewer is not looked for.
+   could read them. It is a search for known shapes, not a proof: a name of three letters
+   or fewer is found only next to `/`, `\` or `@`, and one that is an ordinary word, such as `main` or `dev`, not at all.
 8. Opens the pull request. If the reader still objects it is a draft that lists the objections. If the checks never
    passed nothing is published.
 

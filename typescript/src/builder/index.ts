@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -169,13 +169,16 @@ const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default
 /** Ways to reach a person or a machine at home. Examples have their own: 192.0.2.x, name@example.com, +1 555. */
 function privateAddress(text: string): string | undefined {
   if (/\bf[cd][0-9a-f]{2}:[0-9a-f:]*:[0-9a-f:]*|\bfe80::?[0-9a-f]|\b[\w-]+\.ts\.net\b|\b\w+(-\w+)+\.local(?![\w.-])/i.test(text)) return 'an address on a private network (use host.example)';
-  if (/(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?!\d)/.test(text)) return 'an address on a private network (use 192.0.2.x)';
+  // The whole ranges are in every book. An address or a smaller network in one is somebody's.
+  for (const [address] of text.matchAll(/(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?!\d)(\/\d{1,2})?/g)) {
+    if (!/^(10\.0\.0\.0\/8|172\.16\.0\.0\/12|192\.168\.0\.0\/16|100\.64\.0\.0\/10)$/.test(address)) return 'an address on a private network (use 192.0.2.x)';
+  }
   for (const [mail] of text.matchAll(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi)) {
-    if (!/@([\w-]+\.)*example\.(com|org|net)$|\.(invalid|test|example|localhost)$|^git@|^noreply@/i.test(mail)) return 'an email address (use name@example.com)';
+    if (!/@([\w-]+\.)*example\.(com|org|net)$|\.(invalid|test|example|localhost)$|^git@|^noreply@|@users\.noreply\.github\.com$/i.test(mail)) return 'an email address (use name@example.com)';
   }
   for (const [phone] of text.matchAll(/(?<![\w.+])(?:\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,7}|\(\d{3}\)[ .-]?\d{3}[ .-]?\d{4}|(?<!-)(?:1[ .-])?[2-9]\d{2}([ .-])[2-9]\d{2}\1\d{4})(?![\d-])/g)) {
     const digits = phone.replace(/\D/g, '');
-    if (digits.length > 8 && !/^1?(555\d{7}|\d{3}555\d{4})$/.test(digits)) return 'a phone number (use +1 555 010 0000)';
+    if (digits.length > 8 && !/0{6}$/.test(digits) && !/^1?(555\d{7}|\d{3}555\d{4})$/.test(digits)) return 'a phone number (use +1 555 010 0000)';
   }
 }
 
@@ -190,20 +193,28 @@ export function privateIn(home: string, text: string): string | undefined {
   try { names.push(config(home).lan.name); } catch { return 'something that could not be checked: config.json is unreadable'; }
   try { names.push(...peers(home).flatMap(p => [p.name, p.host, p.id, p.token_we_use, p.token_for_them_to_use])); }
   catch { return 'something that could not be checked: peers.json is unreadable'; }
-  // Nobody reads a line like that, and looking through it takes minutes.
-  if (text.split('\n').some(row => row.length > 5000)) return 'a line of more than 5000 characters, too long to check';
+  // Nobody reads text like that, and looking through it can take minutes in which nothing else runs.
+  if (text.split('\n').some(row => row.length > 3000)) return 'a line of more than 3000 characters, too long to check';
+  if (text.length > 400_000) return 'more text than can be checked';
+  text = text.replace(/\bsha(256|384|512)-[A-Za-z0-9+/]{40,}={0,2}/g, 'sha'); // Random letters, which hold any short name sooner or later.
   // A short name counts as a whole word only: a machine called "main" must not make "maintain" unpublishable. A longer
   // or hyphenated one counts anywhere: "Kitchen-Box" is also in "kitchen-box-2" and "test_kitchen-box".
   const low = text.toLowerCase();
   const whole = (n: string) => n.length > 7 || n.includes('-') ? low.includes(n.toLowerCase()) :
     new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text);
-  if (names.some(n => n && n.length > 3 && !generic.test(n) && whole(n))) return 'a name or address of this pack';
+  if (names.some(n => n && n.length > 3 && !generic.test(n) && !common.test(n) && whole(n))) return 'a name or address of this pack';
   // A short name is an ordinary word too often; next to one of these it is an address or a path.
-  if (names.some(n => n && n.length > 1 && n.length <= 3 && new RegExp(`(@|[/\\\\])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])|(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@`, 'i').test(text))) return 'a name of this pack';
-  if (/(\/Users\/|\/home\/|C:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w|-Users-(?!(runner|user|you|me|name)(?!\w))\w+/i.test(text)) return 'a home folder path';
+  if (names.some(n => n && n.length > 1 && n.length <= 3 && !common.test(n) && new RegExp(`(@|[/\\\\])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])|(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@`, 'i').test(text))) return 'a name of this pack';
+  if (/((?<!\/tmp|\$\w{1,30}|[~})])\/(?:Users|home)\/(?!\.|[\w-]+\.(?:json|js|ts|txt|md|log)\b)|[A-Za-z]:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w|-Users-(?!(runner|user|you|me|name)(?!\w))\w+/i.test(text)) return 'a home folder path';
   const address = privateAddress(text);
   if (address) return address;
-  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b(glpat-|hf_|sk_live_|rk_live_|xapp-|ya29\.|GOCSPX-)[\w-]{16,}|(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![\w-])|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
+  if (/\b(gh[pousr]_|github_pat_|sk-(?=[\w-]*\d)[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]*:[^\s/@]+@(?!([\w-]+\.)*(example\.(com|org|net)|example|invalid|test)(?![\w.-]))|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b(glpat-|hf_|sk_live_|rk_live_|xapp-|ya29\.|GOCSPX-)[\w-]{16,}|(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![\w-])|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
+}
+/** The same, with the first line it is in, for the assistant that has to take it out. It stays on this machine. */
+export function privateWhere(home: string, text: string): string | undefined {
+  const what = privateIn(home, text);
+  const at = what && !what.startsWith('more text') && text.split('\n').find(row => privateIn(home, row));
+  return at ? `${what}, here: ${at.trim().slice(0, 200)}` : what;
 }
 /** Added lines, found by counting through each hunk: a line that itself starts with "++" is still a line. */
 export function addedLines(diff: string): string[] {
@@ -305,6 +316,8 @@ async function inUse(git: ReturnType<typeof gitIn>, tip: string, merged: string[
   return !merged.includes(tip) && Date.now() - Number(at) * 1000 < 6 * 60 * minute;
 }
 
+const alive = (pid: number) => { if (!pid || pid === process.pid) return false; try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } };
+
 /** Build one finding. `asked` is a person running it by hand: the daily limits are for unasked runs. */
 export async function build(home: string, deps: Deps, opts: { id?: string; asked?: boolean; local?: boolean } = {}): Promise<Result> {
   const refused = (why: string): Result => ({ status: 'refused', message: `Not building: ${why}.` });
@@ -338,8 +351,13 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
     // Its own clone sits beside the checkout, under a name the assistants are not told, and goes when it is done. One
     // that a killed build left goes now: this run holds the lease.
     mkdirSync(folder(home), { recursive: true, mode: 0o700 });
-    for (const old of readdirSync(folder(home))) if (old.startsWith('clean-')) rmSync(join(folder(home), old), { recursive: true, force: true });
-    clean = mkdtempSync(join(folder(home), 'clean-'));
+    // Not while that build still runs: a laptop that slept can outlast its own lease.
+    for (const old of readdirSync(folder(home)).filter(name => name.startsWith('clean-'))) {
+      const at = join(folder(home), old);
+      if (alive(Number(old.split('-')[1])) && Date.now() - statSync(at).mtimeMs < 24 * 60 * minute) return refused('another build is still running');
+      rmSync(at, { recursive: true, force: true });
+    }
+    clean = mkdtempSync(join(folder(home), `clean-${process.pid}-`));
     let merged: string[] = [];
     if (!opts.local) {
       const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(() => '');
@@ -408,7 +426,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       remember(home, f, { outcome: 'building' });
       return { status: 'gave-up', message: `Could not look for its pull request: ${tail(error instanceof Error ? error.message : String(error), 300)}` };
     }
-    if (stopping && started) { const s = buildState(home); s.attempts[f.id].tries--; storeState(home, s); }
+    if (stopping && started) { const s = buildState(home); s.attempts[f.id].tries--; if (!opts.asked) s.runs.pop(); storeState(home, s); }
     return stop(started && !stopping ? 'gave-up' : 'stopped', `Could not finish: ${tail(error instanceof Error ? error.message : String(error), 500)}`);
   } finally {
     // Free the branch for the next try, if it still holds this run's own commit.
@@ -485,7 +503,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     const lines = stat.reduce((n, [plus, minus]) => n + (Number(plus) || 0) + (Number(minus) || 0), 0);
     const tests = stat.filter(([, , path]) => isTest(path) && !changed.some(c => c.kind === 'D' && c.path === path))
       .map(([plus, minus]) => ({ plus: Number(plus), net: Number(plus) - Number(minus) }));
-    const leak = privateIn(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
+    const leak = privateWhere(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
     const hidden = [...await ignored()].filter(x => !before.has(x));
     problems = [
       !files.length && 'You said it is fixed, but no file changed.',
@@ -497,7 +515,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       hidden.length && `Git ignores ${hidden.slice(0, 5).join(', ')} (see .gitignore), so it would be missing from the change. Use another place.`,
       files.length && files.some(x => !x.endsWith('.md')) && !tests.some(t => t.net > 0) && 'There is no test for the fix.',
       tests.some(t => t.net < -10 || !t.plus && t.net < 0) && 'The change takes lines out of a test. Keep what it checked.',
-      leak && `The change or your answer contains ${leak}. Use made-up names.`,
+      leak && `The change or your answer contains private text. Use made-up names. It has ${leak}`,
     ].filter((p): p is string => !!p);
     if (problems.length) continue;
     deps.log(`Checking ${files.length} file(s)`);

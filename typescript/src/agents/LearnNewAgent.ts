@@ -26,7 +26,7 @@ import { sameWish } from './WishAgent.js';
 import { BasicAgent, grew, grownAgents, nextTurn, unfit } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
-import { ApprovalSession, approvalPolicy, askFirst, blocked } from '../security/ask-first.js';
+import { ApprovalSession, approvalPolicy, askFirst, blocked, waitsForCard } from '../security/ask-first.js';
 import type { ApprovalPolicy } from '../security/approvals.js';
 
 const execFileAsync = promisify(execFile);
@@ -71,7 +71,7 @@ function texts(value: unknown): string[] {
   if (value && typeof value === 'object') return Object.values(value).flatMap(texts);
   return value == null ? [] : [String(value)];
 }
-const plainly = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
+const plainly = (text: string) => text.toLowerCase().replace(/\u2212/g, '-').replace(/\s+/g, ' ').trim();
 /** Whether the text is in there: a number as a whole one (42 in "42km", not 4 in 14 or 5 in 2.5), a short word as a whole one. */
 function has(all: string, text: string) {
   const [there, wanted] = [all, text].map(some => plainly(some).replace(/(?<!\d)\d{1,3}(?:,\d{3})+(?![\d,])/g, number => number.replaceAll(',', ''))); // 1,000 is 1000.
@@ -246,13 +246,13 @@ export class LearnNewAgent extends BasicAgent {
     const decision = await askFirst('create', `OpenRappter wants to create and load ${name}.`,
       // What the code was written for: that is what is approved, also when it is asked for in other words now.
       `${(made.description ?? description).replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
-      { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made) });
+      { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made), again: () => this.execute({ action: 'create', description, name }) });
     this.drafts.delete(draft);
     if (decision === 'pending') this.drafts.set(draft, made);
     if (this.drafts.size > 10) this.drafts.delete(this.drafts.keys().next().value!);
     if (decision !== 'allowed') {
       if (decision !== 'pending' && made.why) this.failed.delete(name); // Not wanted as it is: the next one is written anew.
-      return blocked(decision);
+      return blocked(decision, undefined, !!waitsForCard.getStore());
     }
 
     // Write agent file
@@ -282,7 +282,7 @@ export class LearnNewAgent extends BasicAgent {
       agent_name: name,
       file_path: filePath,
       hot_loaded: hotLoadResult.success,
-      description: description.slice(0, 200),
+      description: (made.description ?? description).slice(0, 200),
     };
 
     if (hotLoadResult.installed_deps) {

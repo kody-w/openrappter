@@ -347,6 +347,10 @@ class IMessageService:
         )
         return status
 
+    def _announcement_order(self, card: dict) -> tuple[int, float]:
+        """Oldest announcement first. File times are coarse, so two sent together can share one: the later card wins."""
+        return self._announcement_time(card["id"]), card["created"]
+
     def _announcement_time(self, card_id: str) -> int:
         if card_id not in self._announced:
             try:
@@ -363,7 +367,7 @@ class IMessageService:
             cards = [c for c in needs.list_open() if self._announcement_time(c["id"])]
             if not cards:
                 return ""
-            card = max(cards, key=lambda c: self._announcement_time(c["id"]))
+            card = max(cards, key=self._announcement_order)
             try:
                 answer = needs.answer(card["id"], choice, by="imessage")
             except needs.NeedClosed:
@@ -379,7 +383,7 @@ class IMessageService:
         """
         with self._needs_lock:
             cards = sorted((c for c in needs.list_open() if self._announcement_time(c["id"])),
-                           key=lambda c: self._announcement_time(c["id"]))
+                           key=self._announcement_order)
             if not cards:
                 return ""
             done, left = [], []

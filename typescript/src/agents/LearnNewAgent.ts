@@ -17,7 +17,8 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { isBuiltin } from 'node:module';
 import fs from 'fs/promises';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'path';
 import { tmpdir } from 'node:os';
 import { HOME_DIR } from '../env.js';
@@ -86,20 +87,13 @@ const oneLine = (text: string) => text.replace(/[\s\u2028\u2029]+/g, ' ').trim()
 interface Trial { query: string; expect: string }
 interface Draft { code: string; trial?: Trial; why?: string; description?: string }
 const mark = '<<openrappter-trial>>';
-/** What it was learned for, and the trial it passed, stay with it: the last line of its own file. */
-interface Learned { description: string; trial?: Trial }
-const learnedAs = '// learned: ';
-// U+2028 and U+2029 end a line in a program, and so would end the comment.
-const lineFor = (learned: Learned) => `\n${learnedAs}${JSON.stringify(learned).replace(/[\u2028\u2029]/g, ' ')}\n`;
-function learnedFrom(code: string): Learned | undefined {
-  const line = code.trimEnd().split('\n').at(-1)!;
-  if (!line.startsWith(learnedAs)) return undefined;
-  try {
-    const { description, trial } = JSON.parse(line.slice(learnedAs.length)) as { description?: unknown; trial?: Partial<Trial> };
-    if (typeof description !== 'string' || !description) return undefined;
-    return { description, ...(typeof trial?.query === 'string' && typeof trial.expect === 'string' && trial.expect ? { trial: { query: trial.query, expect: trial.expect } } : {}) };
-  } catch { return undefined; }
-}
+/**
+ * What was learned here: for what, the trial it passed, when it was last right, and the fingerprint of the very code. Not in the
+ * file of the ability, which is offered to other machines: these are the person's own words, and what comes from another
+ * machine must not bring a trial along. One that was changed since is no longer this copy's to look after.
+ */
+interface Learned { name: string; description: string; code: string; right: number; trial?: Trial }
+const fingerprint = (code: string) => createHash('sha256').update(code).digest('hex');
 /** How long an ability is taken to work before it is asked its trial again, when somebody uses it. */
 const lookAfter = 3 * 24 * 3600_000;
 
@@ -112,8 +106,6 @@ export class LearnNewAgent extends BasicAgent {
   private readonly drafts = new Map<string, Draft>();
   /** The last version under a name that did not pass its trial, and what it said. */
   private readonly failed = new Map<string, { description: string; times: number; code: string; writer: string; person: string }>();
-  /** When each was last looked at while this runs; the time of its file says when it was last right. */
-  private readonly lookedAt = new Map<string, number>();
   private model?: string;
   private taken: (name: string) => boolean = () => false;
   /** Files deleted while running, each with its turn (grownAgents). */
@@ -204,32 +196,41 @@ export class LearnNewAgent extends BasicAgent {
 
   // ── Create ───────────────────────────────────────────────────────
 
+  private get listFile() { return path.join(this.agentsDir, '.learned.json'); }
+  private list(): Record<string, Learned> {
+    try { const list: unknown = JSON.parse(readFileSync(this.listFile, 'utf8')); return list && typeof list === 'object' && !Array.isArray(list) ? list as Record<string, Learned> : {}; } catch { return {}; }
+  }
+  /** In one go, so that two at once cannot lose each other's. */
+  private put(file: string, learned?: Learned) {
+    const { [file]: _, ...list } = this.list();
+    writeFileSync(`${this.listFile}.tmp`, JSON.stringify(learned ? { ...list, [file]: learned } : list, null, 1), { mode: 0o600 });
+    renameSync(`${this.listFile}.tmp`, this.listFile);
+  }
+  /** What is known of one, when it was learned here and is still that very code. */
+  private known(file: string): Learned | undefined {
+    try {
+      const learned = this.list()[path.basename(file)];
+      return typeof learned?.description === 'string' && learned.code === fingerprint(readFileSync(file, 'utf8')) ? learned : undefined;
+    } catch { return undefined; }
+  }
+
   /** Write one that was learned anew. The one that is there stays until the new one was approved and has passed. */
   private async mend(name: string, wrong: string, policy: ApprovalPolicy): Promise<string> {
-    const agent = this.loadedAgents.get(name), file = path.join(this.agentsDir, `${this.toSnakeCase(this.sanitizeName(name))}_agent.js`);
-    const code = await fs.readFile(file, 'utf8').catch(() => undefined);
-    const description = code === undefined ? undefined : learnedFrom(code)?.description ?? agent?.metadata.description;
-    if (!description) return JSON.stringify({ status: 'error', message: `There is no ability called ${name} that was learned here.` });
-    return this.createAgent(description, name, policy, oneLine(wrong).slice(0, 500) || 'it gives wrong answers');
+    const learned = this.known(path.join(this.agentsDir, `${this.toSnakeCase(this.sanitizeName(name))}_agent.js`));
+    if (!learned || learned.name !== this.sanitizeName(name)) return JSON.stringify({ status: 'error', message: `There is no ability called ${name} that I learned here and that is still as I wrote it. I leave others as they are.` });
+    return this.createAgent(learned.description, name, policy, oneLine(wrong).slice(0, 500) || 'it gives wrong answers');
   }
 
   /**
-   * Whether one that was learned still answers its trial: programs around it change, and so do the days. Looked at when somebody
-   * uses it, at most every few days, behind the same wall as the first time. What is wrong, or nothing.
+   * Whether one that was learned still answers its trial: what is around it changes, and so do the days. Looked at when somebody
+   * uses it and it was last right some days ago, behind the same wall as the first time. What is wrong, or nothing.
    */
   async noLongerRight(agent: BasicAgent): Promise<string | undefined> {
-    const file = grownAgents.get(agent)?.file;
-    if (!file) return undefined;
-    try {
-      const last = Math.max((await fs.stat(file)).mtimeMs, this.lookedAt.get(file) ?? 0);
-      if (Date.now() - last < lookAfter) return undefined;
-      const trial = learnedFrom(await fs.readFile(file, 'utf8'))?.trial;
-      if (!trial) return undefined;
-      this.lookedAt.set(file, Date.now());
-      const wrong = await this.tryOut(file, trial);
-      if (wrong && wrong !== 'untried') return wrong.person;
-      await fs.utimes(file, new Date(), new Date());
-    } catch { /* What cannot be looked at is used as it is. */ }
+    const file = grownAgents.get(agent)?.file, learned = file && path.dirname(file) === this.agentsDir ? this.known(file) : undefined;
+    if (!file || !learned?.trial || Date.now() - learned.right < lookAfter) return undefined;
+    const wrong = await this.tryOut(file, learned.trial, 5_000);
+    if (wrong && wrong !== 'untried' && !wrong.late) return wrong.writer; // Said each time, until it is right again. Not what was expected: whoever mends it could write that down.
+    try { this.put(path.basename(file), { ...learned, right: Date.now() }); } catch { /* Looked at again next time. */ }
     return undefined;
   }
 
@@ -317,7 +318,7 @@ export class LearnNewAgent extends BasicAgent {
     }
 
     // Hot-load the agent
-    const hotLoadResult = await this.hotLoadAgent(newPath, packages, name, made.trial);
+    const hotLoadResult = await this.hotLoadAgent(newPath, packages, name, made.trial, !wrong);
     const before = this.failed.get(name), failedBefore = before && sameWish(before.description, description) ? before : undefined;
     if (hotLoadResult.failed) this.failed.set(name, { description, times: (failedBefore?.times ?? 0) + 1, code: agentCode, ...hotLoadResult.failed }); else if (hotLoadResult.success || made.why) this.failed.delete(name);
     if (!hotLoadResult.success && this.provider) {
@@ -327,16 +328,21 @@ export class LearnNewAgent extends BasicAgent {
     }
 
     if (wrong) {
-      await fs.copyFile(filePath, `${filePath}.before`); // Kept, one version back.
-      await fs.rename(newPath, filePath);
-      const grown = this.loadedAgents.get(name);
-      if (grown) grew(grown, filePath);
+      try {
+        await fs.copyFile(filePath, `${filePath}.before`); // Kept, one version back.
+        await fs.rename(newPath, filePath);
+      } catch (e) {
+        await fs.rm(newPath, { force: true });
+        return JSON.stringify({ status: 'error', message: `The new version of ${name} could not take the place of the old one, which stays: ${(e as Error).message}` });
+      }
+      grew(hotLoadResult.agent!, filePath);
+      this.loadedAgents.set(name, hotLoadResult.agent!); // In use only now.
     }
     if (this.provider && hotLoadResult.success) {
       // A trial that the person overruled, or that could not be run, is not asked again.
       const trial = made.why || hotLoadResult.untried ? undefined : made.trial;
-      await fs.appendFile(filePath, lineFor({ description: made.description ?? description, ...(trial ? { trial } : {}) })).catch(() => {});
-      this.lookedAt.delete(filePath);
+      try { this.put(fileName, { name, description: made.description ?? description, code: fingerprint(agentCode), right: Date.now(), ...(trial ? { trial } : {}) }); }
+      catch (e) { console.error(`${name} works, but will not be looked at again:`, e); }
     }
 
     const result: Record<string, unknown> = {
@@ -463,7 +469,7 @@ Answer with one JSON object and nothing else: {"query": "...", "expect": "...", 
    * Try it in a process of its own that can read and write in one empty folder and nowhere else (Node's permission model), and
    * has nothing of the person's in its environment. Only after the card: this runs the new code. What went wrong, or nothing.
    */
-  private async tryOut(filePath: string, trial: Trial): Promise<{ writer: string; person: string } | 'untried' | undefined> {
+  private async tryOut(filePath: string, trial: Trial, timeout = 30_000): Promise<{ writer: string; person: string; late?: boolean } | 'untried' | undefined> {
     const wall = ['--permission', '--experimental-permission'].find(flag => process.allowedNodeEnvironmentFlags.has(flag));
     if (!wall) return 'untried'; // Without the wall it would work on the person's own files.
     const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'learn-try-')));
@@ -483,7 +489,7 @@ process.stdout.write('\\n' + ${JSON.stringify(mark)} + JSON.stringify(typeof out
       copyFileSync(filePath, path.join(folder, 'agent.mjs'));
       const env: NodeJS.ProcessEnv = { HOME: folder, USERPROFILE: folder, TMPDIR: folder, TEMP: folder, TMP: folder, OPENRAPPTER_HOME: folder, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
       const { stdout } = await execFileAsync(process.execPath, [wall, `--allow-fs-read=${folder}`, `--allow-fs-write=${folder}`, '--input-type=module', '-e', runner, pathToFileURL(path.join(folder, 'agent.mjs')).href, trial.query],
-        { cwd: folder, env, timeout: 30_000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+        { cwd: folder, env, timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, windowsHide: true });
       const answer = JSON.parse(stdout.slice(stdout.lastIndexOf(mark) + mark.length)) as string;
       const refused = (() => { try { return (JSON.parse(answer) as { status?: unknown } | null)?.status === 'error'; } catch { return false; } })();
       if (!refused && [answer, ...texts(answer)].some(text => has(text, trial.expect))) return undefined;
@@ -495,7 +501,7 @@ process.stdout.write('\\n' + ${JSON.stringify(mark)} + JSON.stringify(typeof out
     } catch (error) {
       const { killed, stderr, message } = error as { killed?: boolean; stderr?: string; message: string };
       if (/ERR_ACCESS_DENIED|ENOENT/.test(stderr ?? '')) return 'untried'; // It works with files elsewhere. That is no fault.
-      return wrong(killed ? `Asked "${trial.query}" it gave no answer within 30 seconds.` : `Asked "${trial.query}" it failed: ${oneLine(/^\w*Error.*$/m.exec(stderr ?? '')?.[0] ?? message).slice(0, 300)}.`);
+      return { late: killed, ...wrong(killed ? `Asked "${trial.query}" it gave no answer within ${timeout / 1000} seconds.` : `Asked "${trial.query}" it failed: ${oneLine(/^\w*Error.*$/m.exec(stderr ?? '')?.[0] ?? message).slice(0, 300)}.`) };
     } finally { rmSync(folder, { recursive: true, force: true, maxRetries: 3 }); }
   }
 
@@ -708,7 +714,8 @@ ${performBody}
     missingDeps: string[],
     agentName: string,
     trial?: Trial,
-  ): Promise<{ success: boolean; failed?: { writer: string; person: string }; untried?: boolean; error?: string; hint?: string; installed_deps?: string[] }> {
+    use = true,
+  ): Promise<{ success: boolean; agent?: BasicAgent; failed?: { writer: string; person: string }; untried?: boolean; error?: string; hint?: string; installed_deps?: string[] }> {
     try {
       let installedDeps: string[] | undefined;
 
@@ -748,10 +755,12 @@ ${performBody}
       const instance = new AgentClass() as BasicAgent;
       const wrong = unfit(instance) ?? (instance.metadata.name === agentName ? undefined : `it calls itself ${instance.metadata.name}, not ${agentName}`);
       if (wrong) return { success: false, error: wrong };
-      grew(instance, filePath);
-      this.loadedAgents.set(agentName, instance);
+      if (use) {
+        grew(instance, filePath);
+        this.loadedAgents.set(agentName, instance);
+      }
 
-      const result: { success: boolean; untried?: boolean; installed_deps?: string[] } = { success: true, ...(skipped ? { untried: true } : {}) };
+      const result: { success: boolean; agent: BasicAgent; untried?: boolean; installed_deps?: string[] } = { success: true, agent: instance, ...(skipped ? { untried: true } : {}) };
       if (installedDeps) {
         result.installed_deps = installedDeps;
       }
@@ -904,6 +913,8 @@ ${performBody}
         filePath, { session: this.approvals, approvalPolicy: policy });
       if (decision !== 'allowed') return blocked(decision);
       await fs.unlink(filePath);
+      await fs.rm(`${filePath}.before`, { force: true });
+      if (this.list()[fileName]) this.put(fileName);
       // Also from what is in use: here, and by the Assistant (takeInLearned).
       this.gone.set(filePath, nextTurn());
       for (const [loaded, agent] of this.loadedAgents) if (grownAgents.get(agent)?.file === filePath) this.loadedAgents.delete(loaded);

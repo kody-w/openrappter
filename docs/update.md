@@ -32,7 +32,7 @@ It does what a careful person does by hand, in this order, and stops at the firs
    (it calls back and says).
 6. Takes the gateway lease, fast-forwards the checkout to the commit it built, and swaps the built files in. The
    previous build stays on disk as `typescript/dist.previous`.
-7. Restarts the gateway, if it was running.
+7. Restarts the gateway, if it was running, after telling the paired machines that it goes silent for that.
 8. Watches the restarted gateway (90 seconds unless `--soak` says otherwise): it must report the new build, keep
    answering on the pack port, and not freeze for five seconds or more (a minute, where the running build itself froze
    within the last day: that machine is busy, not broken by the update).
@@ -58,7 +58,7 @@ While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build e
 is set once per machine in `config.json`:
 
 ```json
-{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30 } }
+{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30, "minFreeGB": 1 } }
 ```
 
 | mode | what happens when a newer build is out |
@@ -66,6 +66,9 @@ is set once per machine in `config.json`:
 | `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now |
 | `auto` | the machine updates itself |
 | `off` | nothing; run `openrappter update` yourself |
+
+By itself a machine takes a build only with `minFreeGB` of memory free, 1 GB unless you say otherwise. A yes on a card does
+not wait for that.
 
 Members take a build **one at a time**:
 
@@ -113,3 +116,14 @@ The same goes for the other members. One that is busy may not answer for a minut
 the updater asks again for up to three. If a member stays silent and is still
 silent once the previous build is back, it was not the build: the others are not
 told to avoid it, and this machine may try it again after two hours.
+
+Two members can update at the same moment. So a member tells the paired ones
+before it restarts for an update, or to undo one. For five minutes after that its
+silence is not known instead of lost to a member that is checking a build: the
+updater asks up to nine more times before it starts to count. A build is never
+called good while a member that answered before is silent, and one that does cut a
+member off is still put back, some minutes later. A member that answers and says
+it cannot call back counts at once. A paired member that is itself restarting
+cannot hear this yet; the updater waits for it, two minutes at most. Not
+announced are a gateway restarted by hand and members on a build from before
+this; their silence counts from the start.

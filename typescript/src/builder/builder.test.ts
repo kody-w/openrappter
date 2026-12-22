@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findings, note, type Finding } from '../findings/index.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
+import { addedLines, assistants, build, checks, common, failedFiles, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, privateWhere, run,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -620,9 +620,9 @@ describe('deciding', () => {
     expect(privateIn(home, 'see /Us' + 'ers/me-laptop/x')).toBeTruthy();
     expect(privateIn(home, 'postgres://' + 'bob:hunter22@db')).toBeTruthy();
     expect(privateIn(home, 'kitchen-box-2 and test_kitchen-box_stall')).toBeTruthy();
-    save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'main' } }));
-    expect(privateIn(home, 'maintain the domain')).toBeUndefined();
-    expect(privateIn(home, 'on main it stalls')).toBeTruthy();
+    save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Otter' } }));
+    expect(privateIn(home, 'the otters')).toBeUndefined();
+    expect(privateIn(home, 'on otter it stalls')).toBeTruthy();
     save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Kitchen-Box' } }));
     expect(privateIn(home, 'AKIA' + 'A'.repeat(16))).toBeTruthy();
     expect(privateIn(home, 'RAPPTER-1 waits; see /Users/runner/work')).toBeUndefined();
@@ -644,6 +644,45 @@ describe('deciding', () => {
     writeFileSync(join(home, 'peers.json'), '{');
     expect(privateIn(home, 'anything')).toContain('peers.json is unreadable');
   });
+});
+
+describe('what may be published', () => {
+  const [U, H] = ['/Us' + 'ers', '/ho' + 'me'];
+  beforeEach(() => save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Kitchen-Box' } })));
+
+  it.each([`at foo\\n${U}/alice/x`, `/System/Volumes/Data${U}/alice`, `/mnt/c${U}/alice`, `/var${H}/alice`, `-I${H}/alice`, 'D:\\Us' + 'ers\\alice',
+    'postgres://bob:' + 'hunter22@test-db:5432/x', 'https://bob:' + 'hunter2!@test.acme.com/x', 'https://bob:' + 'pw!@example-corp.com', 'postgres://bob:' + 'hunter22@localhost:5432/db',
+    'redis://:' + 'hunter22@db', 'postgres://admin:' + 'S3cretPass@test:5432/app', `\${root}${U}/alice/notes`, `file://\${host}${H}/alice/x`, '192.168.' + '7.0/24', '192.168.' + '7.20/24', 'kitchen-box-2'])('not %s', text => {
+    expect(privateIn(home, text)).toBeTruthy();
+  });
+
+  it.each([`/tmp${H}/state.json`, `$OUT${H}/.openrappter`, "['10.0.0.0/8', '192.168.0.0/16']", 'https://user:private@example.org', '1+name@users.noreply.github.com',
+    '+86400000000', 'sk-skeleton-loading-indicator', `sha512-${'kw/A'.repeat(20)}==`])('but %s, which is in ordinary code', text => {
+    expect(privateIn(home, text)).toBeUndefined();
+  });
+
+  it('says where private text is, and gives up on text too large to look through instead of hanging', () => {
+    expect(privateWhere(home, 'fine\n  const host = "kitchen-box";\nfine')).toBe('a name or address of this pack, here: const host = "kitchen-box";');
+    expect(privateWhere(home, 'fine')).toBeUndefined();
+    expect(privateIn(home, 'x\n'.repeat(300_000))).toContain('more text');
+    for (const name of ['main', 'dev', 'app']) { // An ordinary word: looking for it would refuse nearly every change.
+      save(join(home, 'config.json'), JSON.stringify({ lan: { name } }));
+      expect(privateIn(home, 'on main; > /dev/null; app/x.ts'), name).toBeUndefined();
+    }
+  });
+});
+
+it.skipIf(process.platform === 'win32')('leaves a build that still runs alone, also after its lease ran out, and clears up after one that does not', async () => {
+  const f = note(home, 'stall', 'gateway', 'It stalled')!;
+  const other = spawn('sleep', ['60']);
+  const running = join(home, 'build', `clean-${other.pid}-abc`);
+  mkdirSync(running, { recursive: true });
+  expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'refused', message: 'Not building: another build is still running.' });
+  expect(existsSync(running)).toBe(true);
+  other.kill('SIGKILL');
+  await new Promise(done => other.on('close', done));
+  expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+  expect(existsSync(running)).toBe(false);
 });
 
 describe.skipIf(process.platform === 'win32')('running the tests on a busy machine', () => {

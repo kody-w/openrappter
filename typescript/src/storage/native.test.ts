@@ -68,3 +68,11 @@ it('doctor fails on the missing module and names a repair that works with ignore
   expect(broken.detail).toContain('npm rebuild better-sqlite3 --ignore-scripts=false');
   expect((await checkDatabase()).status).not.toBe('fail');
 });
+
+it('doctor names no rebuild when the package is not there at all', async () => {
+  rmSync(join(folder, 'node_modules/better-sqlite3'), { recursive: true });
+  const broken = await checkDatabase(folder);
+  expect(broken.status).toBe('fail');
+  expect(broken.detail).toContain('openrappter update');
+  expect(broken.detail).not.toContain('rebuild');
+});

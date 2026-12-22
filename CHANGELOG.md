@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Doctor names a repair that repairs.** With `better-sqlite3` not there at all it named a rebuild, which says that it worked and does nothing.
 - **An update no longer waits five minutes for a gateway that was left behind.** An old gateway process that was alive but not listening was taken for the new one coming up, so the machine was out of reach for five minutes at each update. Only a process that was not there before the stop counts now.
 - **An upgraded Node no longer costs the database.** After the machine moved to another version of Node, no update repaired `better-sqlite3` and none said so. It is repaired like a missing module, and left alone only when the gateway may still run with the other version; then the update says that.
 - **The control panel's settings page shows your settings.** It was always empty, and saving wrote a file nothing reads, or failed. It now shows what this copy runs with: switches, amounts and a short list of fields known to be harmless; of everything else only that it is set. It does not change them: they say who may approve. Buttons that called functions the gateway never had are gone (the file editor, the skill switches and the live stream page, whose pictures never reached it). A test asks for everything the page calls, and the page's own 27 broken tests run in CI.

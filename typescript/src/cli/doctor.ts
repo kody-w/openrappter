@@ -173,7 +173,9 @@ export async function checkDatabase(install = fileURLToPath(new URL('../../', im
       name: 'SQLite Database',
       status: 'fail',
       message: 'The native module better-sqlite3 is missing or cannot open a database',
-      detail: `In ${install} run: ${REBUILD}`,
+      // A rebuild only builds what is there. With nothing there it says that it worked.
+      detail: existsSync(join(install, 'node_modules', 'better-sqlite3')) ? `In ${install} run: ${REBUILD}`
+        : 'The package is not there at all. The next openrappter update installs it; running the installer again does it now.',
     };
   }
   if (state === 'other-node') {

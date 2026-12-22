@@ -37,6 +37,8 @@ assistants and the sign-in. So paired members hand each other what is open.
 openrappter findings --pack       # here and on every paired member, with who saw it
 ```
 
+`openrappter findings show <id>` opens those too. Only the member that wrote one down can close it by hand.
+
 A fault two members saw is one item with both counts. While a member's builder is
 on, it asks the others every half hour and tells them what its merged pull
 requests fixed; the member that wrote the fault down closes it, unless it saw it

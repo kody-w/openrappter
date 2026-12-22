@@ -258,12 +258,11 @@ pub fn cmd_doctor(ctx: &Ctx, _args: &Args) -> Out {
         .lines()
         .filter(|l| serde_json::from_str::<Value>(l).map(|v| in_week(&v)).unwrap_or(false))
         .count();
-    let undoable = ["file", "move-aside", "connect", "update"];
     let no_undo = log
         .iter()
         .filter(|e| {
-            !undoable.contains(&e["action"].as_str().unwrap_or(""))
-                && !["restart", "rollback"].contains(&e["action"].as_str().unwrap_or(""))
+            let a = e["action"].as_str().unwrap_or("");
+            !orphans::UNDOABLE.contains(&a) && !["update", "restart", "rollback", "carry-export"].contains(&a)
         })
         .count();
     let downtime = log.iter().filter(|e| e["action"] == "restart").filter_map(|e| e["down_secs"].as_u64()).max();

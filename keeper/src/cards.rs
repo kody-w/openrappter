@@ -221,7 +221,10 @@ pub fn deck_list(ctx: &Ctx) -> Out {
     let text = if kept.is_empty() {
         text
     } else {
-        let names: Vec<String> = kept.iter().filter_map(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().trim_end_matches(".card.html").to_string())).collect();
+        let names: Vec<String> = kept
+            .iter()
+            .filter_map(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().trim_end_matches(".card.html").to_string()))
+            .collect();
         format!("{text} Kept in your Brainstems: {} RAR card{} ({}).", kept.len(), if kept.len() == 1 { "" } else { "s" }, names.join(", "))
     };
     Out::ok(
@@ -231,16 +234,23 @@ pub fn deck_list(ctx: &Ctx) -> Out {
     )
 }
 
-/// Write bare agents into the Brainstem's agents folder, keeping whatever they replace so it can be undone.
-fn load_into_brainstem(ctx: &Ctx, items: &[(String, String)], keep: &Path) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// Can these agents be loaded? Asked before anything changes, so that a file in the way never stops a load half way.
+fn can_load(ctx: &Ctx, items: &[(String, String)]) -> Result<(), String> {
     let dir = brainstem::agents_dir(ctx);
     if !dir.is_dir() {
         return Err(format!("{} isn't there", ctx.show(&dir)));
     }
+    items.iter().try_for_each(|(stem, _)| util::read_if_there(&dir.join(format!("{stem}.py"))).map(|_| ()))
+}
+
+/// Write bare agents into the Brainstem's agents folder, keeping whatever they replace so it can be undone.
+fn load_into_brainstem(ctx: &Ctx, items: &[(String, String)], keep: &Path) -> Result<(Vec<Value>, Vec<Value>), String> {
+    can_load(ctx, items)?;
+    let dir = brainstem::agents_dir(ctx);
     let (mut written, mut kept) = (vec![], vec![]);
     for (stem, bare) in items {
         let to = dir.join(format!("{stem}.py"));
-        if let Ok(old) = std::fs::read(&to) {
+        if let Some(old) = util::read_if_there(&to)? {
             if old == bare.as_bytes() {
                 written.push(json!({"path": to, "sha256": util::sha256(bare.as_bytes()), "was_there": true}));
                 continue;
@@ -274,9 +284,12 @@ fn deck_use(ctx: &Ctx, deck: &str) -> Out {
             json!({"deck": deck, "agents": items.iter().map(|(s, _)| s).collect::<Vec<_>>(), "skipped": skipped, "dry_run": true}),
         );
     }
+    if let Err(e) = can_load(ctx, &items) {
+        return Out::err(1, format!("Couldn't load the deck: {e}. Nothing changed."));
+    }
     // The deck in use before this one: its agents come out, unless the new deck has them too.
     let prev = util::read_json(&ctx.p("deck.json")).unwrap_or_else(|| json!({}));
-    let keep = ctx.p("decks").join(util::stamp(util::now_secs()));
+    let keep = util::free_path(ctx.p("decks").join(util::stamp(util::now_secs())));
     let mut removed = vec![];
     for w in prev["written"].as_array().into_iter().flatten() {
         let p = PathBuf::from(w["path"].as_str().unwrap_or(""));
@@ -339,25 +352,70 @@ fn deck_items(cards: &[(PathBuf, String, Option<String>)]) -> (Vec<(String, Stri
     (items, skipped)
 }
 
-/// Undo a `deck-use` or `summon`: take out what was written (if unchanged since) and put back what it replaced.
-pub fn undo(ctx: &Ctx, e: &Value) {
-    for w in e["written"].as_array().into_iter().flatten() {
-        if w["was_there"] == true {
+/// What an undo did besides putting things back.
+#[derive(Default)]
+pub struct Undone {
+    /// Files that had changed since: where each was, and where its copy is.
+    pub changed: Vec<Value>,
+    /// Files an older RarKeeper replaced without keeping the old copy, so they stay as they are.
+    pub lost: Vec<PathBuf>,
+    /// A RAR folder that was moved aside.
+    pub rar: Option<PathBuf>,
+}
+
+/// Every file a logged change wrote, replaced or took out.
+pub fn touched(e: &Value) -> Vec<PathBuf> {
+    ["written", "kept", "removed"]
+        .iter()
+        .flat_map(|k| e[*k].as_array().into_iter().flatten())
+        .filter_map(|v| v["path"].as_str())
+        .chain(e["card_file"].as_str())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// The one undo for whatever was put into a home, code and memory alike (`deck-use`, `summon`, `carry-restore`): take
+/// out what was written and put back what it replaced. A file that changed since (a memory grows, an agent is edited)
+/// is copied aside first. Nothing is touched until every old copy is read and every changed file is safe.
+pub fn undo(ctx: &Ctx, e: &Value) -> Result<Undone, String> {
+    let list = |key: &str| e[key].as_array().cloned().unwrap_or_default();
+    let path = |v: &Value| PathBuf::from(v.as_str().unwrap_or(""));
+    // What each file goes back to: its old bytes, or nothing when it is new.
+    let mut back: BTreeMap<PathBuf, Option<Vec<u8>>> =
+        list("written").iter().filter(|w| w["was_there"] != true).map(|w| (path(&w["path"]), None)).collect();
+    // An older RarKeeper noted a new card on its own.
+    if let Some(card) = e["card_file"].as_str() {
+        back.insert(PathBuf::from(card), None);
+    }
+    let mut done = Undone::default();
+    for k in list("kept").iter().chain(list("removed").iter()) {
+        let from = path(&k["kept"]);
+        if from == path(&k["path"]) {
+            back.remove(&from);
+            done.lost.push(from);
             continue;
         }
-        let p = PathBuf::from(w["path"].as_str().unwrap_or(""));
-        if util::sha256_file(&p).as_deref() == w["sha256"].as_str() {
-            let _ = std::fs::remove_file(&p);
-        }
+        let old = std::fs::read(&from).map_err(|err| format!("the old copy {} can't be read ({err})", ctx.show(&from)))?;
+        back.insert(path(&k["path"]), Some(old));
     }
-    for k in e["kept"].as_array().into_iter().flatten().chain(e["removed"].as_array().into_iter().flatten()) {
-        let (to, from) = (PathBuf::from(k["path"].as_str().unwrap_or("")), PathBuf::from(k["kept"].as_str().unwrap_or("")));
-        if let Ok(b) = std::fs::read(&from) {
-            let _ = util::write_atomic(&to, &b);
+    let wrote: BTreeMap<PathBuf, String> =
+        list("written").iter().map(|w| (path(&w["path"]), w["sha256"].as_str().unwrap_or("").to_string())).collect();
+    let aside = util::free_path(ctx.p("undone").join(e["id"].as_str().unwrap_or("undo")));
+    for (p, old) in &back {
+        let Some(now) = util::read_if_there(p)? else { continue };
+        if wrote.get(p) == Some(&util::sha256(&now)) || old.as_ref() == Some(&now) {
+            continue;
         }
+        let copy = aside.join(under(&ctx.home, p));
+        util::write_atomic(&copy, &now)?;
+        done.changed.push(json!({"path": p, "kept": copy}));
     }
-    if let Some(card) = e["card_file"].as_str() {
-        let _ = std::fs::remove_file(card);
+    for (p, old) in &back {
+        match old {
+            Some(old) => util::write_atomic(p, old)?,
+            None if p.exists() => std::fs::remove_file(p).map_err(|err| format!("{}: {err}", ctx.show(p)))?,
+            None => {}
+        }
     }
     if e["action"] == "deck-use" {
         if e["previous"].is_object() && !e["previous"].as_object().map(|o| o.is_empty()).unwrap_or(true) {
@@ -366,6 +424,13 @@ pub fn undo(ctx: &Ctx, e: &Value) {
             let _ = std::fs::remove_file(ctx.p("deck.json"));
         }
     }
+    Ok(done)
+}
+
+/// Where a kept copy of `p` goes inside a folder of copies: its path from the home folder, or its whole path without
+/// the root. Never absolute, because joining an absolute path would name `p` itself.
+pub fn under(home: &Path, p: &Path) -> PathBuf {
+    p.strip_prefix(home).unwrap_or(p).components().filter(|c| matches!(c, std::path::Component::Normal(_))).collect()
 }
 
 /// `summon <seed | seven words>`: find the card in the RARs you follow, check its sha256, file it in your RAR as a
@@ -438,7 +503,27 @@ pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
         Ok(d) if ctx.config()["file_by"] != "pr" => d.join("cards").join(publisher).join(format!("{stem}.py.card")),
         _ => ctx.p("cards").join(publisher).join(format!("{stem}.py.card")),
     };
-    let card_existed = card_file.exists();
+    let items = [(stem.clone(), shed(&card_text))];
+    if let Err(e) = can_load(ctx, &items) {
+        return Out::err(1, format!("I found {name}, but couldn't load it: {e}. Nothing changed."));
+    }
+    let keep = util::free_path(ctx.p("summoned").join(util::stamp(util::now_secs())));
+    // A card that is there already is replaced only once its old copy is kept.
+    let mut kept_card = vec![];
+    let card_existed = match util::read_if_there(&card_file) {
+        Ok(None) => false,
+        Ok(Some(old)) => {
+            if old != card_text.as_bytes() {
+                let copy = keep.join("card").join(card_file.file_name().unwrap_or_default());
+                if let Err(e) = util::write_atomic(&copy, &old) {
+                    return Out::err(1, e);
+                }
+                kept_card.push(json!({"path": card_file, "kept": copy}));
+            }
+            true
+        }
+        Err(e) => return Out::err(1, e),
+    };
     if let Err(e) = util::write_atomic(&card_file, card_text.as_bytes()) {
         return Out::err(1, e);
     }
@@ -448,24 +533,23 @@ pub fn cmd_summon(ctx: &Ctx, args: &Args) -> Out {
         util::git(&d, &["add", &card_file.to_string_lossy()]);
         util::git(&d, &["commit", "-q", "-m", &format!("Summon {name} from {rid}")]);
     }
-    let keep = ctx.p("summoned").join(util::stamp(util::now_secs()));
-    let (written, kept) = match load_into_brainstem(ctx, &[(stem.clone(), shed(&card_text))], &keep) {
+    let (mut written, mut kept) = match load_into_brainstem(ctx, &items, &keep) {
         Ok(x) => x,
         Err(e) => return Out::err(1, format!("Filed the card, but couldn't load it: {e}")),
     };
+    let loaded = json!(written);
+    if !kept_card.is_empty() || !card_existed {
+        written.push(json!({"path": card_file, "sha256": util::sha256(card_text.as_bytes())}));
+    }
+    kept.extend(kept_card);
     let said = format!(
         "Summoned {} from {rid}: checked, filed as a card in your RAR, and loaded into your Brainstem. (undo: rar-keeper undo --last)",
         entry["display_name"].as_str().unwrap_or(&name)
     );
-    let id = orphans::record(
-        ctx,
-        "summon",
-        &said,
-        json!({"seed": seed, "name": name, "rar": rid, "card_file": if card_existed { Value::Null } else { json!(card_file) }, "written": written, "kept": kept}),
-    );
+    let id = orphans::record(ctx, "summon", &said, json!({"seed": seed, "name": name, "rar": rid, "written": written, "kept": kept}));
     Out::ok(
         said,
-        json!({"id": id, "seed": seed, "name": name, "rar": rid, "sha256": entry["_sha256"], "card": ctx.show(&card_file), "loaded": written}),
+        json!({"id": id, "seed": seed, "name": name, "rar": rid, "sha256": entry["_sha256"], "card": ctx.show(&card_file), "loaded": loaded}),
     )
 }
 
@@ -480,6 +564,12 @@ mod tests {
         assert_eq!(shed(bare), bare, "a bare agent is unchanged");
         let middle = "a = 1\n__card__ = {'x': 1}\nb = 2\n";
         assert_eq!(shed(middle), "a = 1\n\nb = 2\n");
+    }
+    #[test]
+    fn a_kept_copy_never_lands_on_the_file_itself() {
+        let home = Path::new("/h");
+        assert_eq!(under(home, Path::new("/h/a/soul.md")), PathBuf::from("a/soul.md"));
+        assert_eq!(under(home, Path::new("/srv/agents/x_agent.py")), PathBuf::from("srv/agents/x_agent.py"));
     }
     #[test]
     fn card_file_names() {

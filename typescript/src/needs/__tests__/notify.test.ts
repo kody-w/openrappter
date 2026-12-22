@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Command } from 'commander';
@@ -22,8 +22,7 @@ writeFileSync(${JSON.stringify(out)}, process.argv[2] + ' ' + process.env.OPENRA
     process.env.OPENRAPPTER_NEEDS_DIR = join(dir, 'needs');
     process.env.OPENRAPPTER_NEEDS_NOTIFY = script;
     const card = await create('Run a task from Studio?', ['Allow', 'Not now']);
-    for (let i = 0; i < 250 && !existsSync(out); i++) await new Promise(r => setTimeout(r, 20));
-    expect(readFileSync(out, 'utf8').trim()).toBe(`${card.id} ${join(dir, 'needs')}`);
+    await vi.waitFor(() => expect(readFileSync(out, 'utf8').trim()).toBe(`${card.id} ${join(dir, 'needs')}`));
   });
 
   it('records notifier text verbatim without choosing an option', async () => {
@@ -34,8 +33,7 @@ writeFileSync(${JSON.stringify(out)}, process.argv[2] + ' ' + process.env.OPENRA
     process.env.OPENRAPPTER_NEEDS_NOTIFY = script;
     const card = await create('Join?', ['Allow', 'Not now']);
     const text = join(dir, `${card.id}.reply.txt`);
-    for (let i = 0; i < 250 && !readFileSync(text, 'utf8'); i++) await new Promise(r => setTimeout(r, 20));
-    expect(readFileSync(text, 'utf8')).toBe('Which machine?\n');
+    await vi.waitFor(() => expect(readFileSync(text, 'utf8')).toBe('Which machine?\n'));
     const cli = new Command();
     registerNeedsCommand(cli);
     await cli.parseAsync(['needs', 'answer', card.id, '1e0', '--by', 'phone'], { from: 'user' });

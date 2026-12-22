@@ -2191,6 +2191,15 @@ process.exit(${code});
     expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'offline', lastSeen: now });
   });
 
+  it('gives a transfer longer to answer than an ordinary call, and still gives up on it', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout');
+    for (const [method, ms] of [['peer.fetch', 20_000], ['peer.holdings', 20_000], ['peer.pull', 5000], ['peer.hello', 5000]] as const) {
+      limit.mockClear();
+      await call(a.local, target(), method, {}).catch(() => {}); // Not paired: the answer does not matter here.
+      expect(limit).toHaveBeenCalledWith(ms);
+    }
+  });
+
   it('has let go of its local connections when a stop ends, so it can start again at once', async () => {
     const idle = createConnection(socketPath(b.local.home)).resume();
     idle.on('error', () => {});

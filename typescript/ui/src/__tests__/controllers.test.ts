@@ -8,7 +8,7 @@ import type { GatewayClient } from '../services/gateway.js';
 // --- Mock Client Factory ---
 
 function createMockClient(responses: Record<string, unknown> = {}): GatewayClient {
-  return {
+  const client = {
     isConnected: true,
     isAuthenticated: false,
     call: vi.fn(async (method: string, params?: Record<string, unknown>) => {
@@ -36,206 +36,45 @@ function createMockClient(responses: Record<string, unknown> = {}): GatewayClien
     authenticate: vi.fn(async () => true),
     authenticateWithToken: vi.fn(async () => true),
     onStatusChange: null,
-  } as unknown as GatewayClient;
+  };
+  return { ...client, request: client.call } as unknown as GatewayClient;
 }
 
 // ===== Chat Controller =====
 
-import {
-  createChatState,
-  loadChatHistory,
-  sendChatMessage,
-  loadSessions,
-  deleteSession,
-} from '../services/chat.js';
+import { loadChatHistory, loadSessions, deleteSession } from '../services/chat.js';
 
 describe('Chat Controller', () => {
-  it('createChatState returns default state', () => {
-    const s = createChatState();
-    expect(s.messages).toEqual([]);
-    expect(s.sessionId).toBeNull();
-    expect(s.sending).toBe(false);
-    expect(s.error).toBeNull();
+  const away = () => Object.assign(createMockClient(), { isConnected: false });
+
+  it('loads what was said', async () => {
+    const said = [{ id: 'm1', role: 'user', content: 'hi', timestamp: '2025-01-01' }];
+    const client = createMockClient({ 'chat.messages': said });
+    expect(await loadChatHistory(client, 'session-1')).toEqual(said);
+    expect(client.request).toHaveBeenCalledWith('chat.messages', { sessionKey: 'session-1', limit: 200 });
+    await expect(loadChatHistory(createMockClient({ 'chat.messages': new Error('fail') }), 's1')).rejects.toThrow('fail');
+    expect(await loadChatHistory(away(), 's1')).toEqual([]);
   });
 
-  it('loadChatHistory populates messages', async () => {
-    const msgs = [
-      { id: 'm1', role: 'user', content: 'hi', timestamp: '2025-01-01' },
-      { id: 'm2', role: 'assistant', content: 'hello', timestamp: '2025-01-01' },
-    ];
-    const client = createMockClient({ 'chat.messages': msgs });
-    const state = createChatState();
-    state.client = client;
-
-    await loadChatHistory(state, 'session-1');
-
-    expect(state.messages).toEqual(msgs);
-    expect(state.sessionId).toBe('session-1');
-    expect(state.error).toBeNull();
-  });
-
-  it('loadChatHistory handles error', async () => {
-    const client = createMockClient({ 'chat.messages': new Error('fail') });
-    const state = createChatState();
-    state.client = client;
-
-    await loadChatHistory(state, 's1');
-    expect(state.error).toContain('fail');
-  });
-
-  it('loadChatHistory does nothing when disconnected', async () => {
-    const client = createMockClient();
-    (client as any).isConnected = false;
-    const state = createChatState();
-    state.client = client;
-
-    await loadChatHistory(state, 's1');
-    expect(state.messages).toEqual([]);
-  });
-
-  it('sendChatMessage sets sending state', async () => {
-    const client = createMockClient({
-      agent: { sessionId: 's1', content: 'hi back' },
-    });
-    const state = createChatState();
-    state.client = client;
-
-    const result = await sendChatMessage(state, 'hello');
-    expect(state.sending).toBe(false);
-    expect(state.streaming).toBe(false);
-    expect(result?.sessionId).toBe('s1');
-    expect(state.sessionId).toBe('s1');
-  });
-
-  it('sendChatMessage rejects empty message', async () => {
-    const state = createChatState();
-    state.client = createMockClient();
-    const result = await sendChatMessage(state, '  ');
-    expect(result).toBeNull();
-  });
-
-  it('sendChatMessage handles error', async () => {
-    const client = createMockClient({ agent: new Error('timeout') });
-    const state = createChatState();
-    state.client = client;
-
-    const result = await sendChatMessage(state, 'hello');
-    expect(result).toBeNull();
-    expect(state.error).toContain('timeout');
-    expect(state.sending).toBe(false);
-  });
-
-  it('loadSessions returns session list', async () => {
-    const sessions = [
-      { id: 's1', agentId: 'assistant', messageCount: 5, createdAt: '2025-01-01', updatedAt: '2025-01-01' },
-    ];
-    const client = createMockClient({ 'chat.list': sessions });
-    const result = await loadSessions(client);
-    expect(result).toEqual(sessions);
-  });
-
-  it('loadSessions returns empty when disconnected', async () => {
-    const client = createMockClient();
-    (client as any).isConnected = false;
-    const result = await loadSessions(client);
-    expect(result).toEqual([]);
-  });
-
-  it('deleteSession returns true on success', async () => {
-    const client = createMockClient({ 'chat.delete': { deleted: true } });
-    expect(await deleteSession(client, 's1')).toBe(true);
+  it('lists and deletes conversations', async () => {
+    const list = [{ id: 's1', agentId: 'assistant', messageCount: 5, createdAt: '2025-01-01', updatedAt: '2025-01-01' }];
+    expect(await loadSessions(createMockClient({ 'chat.list': list }))).toEqual(list);
+    expect(await loadSessions(away())).toEqual([]);
+    expect(await deleteSession(createMockClient({ 'chat.delete': { deleted: true } }), 's1')).toBe(true);
+    expect(await deleteSession(away(), 's1')).toBe(false);
   });
 });
 
 // ===== Config Controller =====
 
-import {
-  createConfigState,
-  loadConfig,
-  saveConfig,
-  applyConfig,
-  updateConfigRaw,
-  resetConfig,
-} from '../services/config.js';
+import { loadConfig } from '../services/config.js';
 
-describe('Config Controller', () => {
-  it('createConfigState returns defaults', () => {
-    const s = createConfigState();
-    expect(s.raw).toBe('');
-    expect(s.dirty).toBe(false);
-    expect(s.loading).toBe(false);
-  });
-
-  it('loadConfig populates state from gateway', async () => {
-    const snap = { raw: 'port: 18790', hash: 'abc', format: 'yaml' };
-    const client = createMockClient({ 'config.get': snap });
-    const state = createConfigState();
-    state.client = client;
-
-    await loadConfig(state);
-    expect(state.raw).toBe('port: 18790');
-    expect(state.hash).toBe('abc');
-    expect(state.format).toBe('yaml');
-    expect(state.dirty).toBe(false);
-    expect(state.loading).toBe(false);
-  });
-
-  it('loadConfig handles error', async () => {
-    const client = createMockClient({ 'config.get': new Error('denied') });
-    const state = createConfigState();
-    state.client = client;
-
-    await loadConfig(state);
-    expect(state.error).toContain('denied');
-    expect(state.loading).toBe(false);
-  });
-
-  it('saveConfig sends raw+hash and reloads', async () => {
-    const client = createMockClient({
-      'config.set': { ok: true },
-      'config.get': { raw: 'new', hash: 'xyz', format: 'yaml' },
-    });
-    const state = createConfigState();
-    state.client = client;
-    state.raw = 'new';
-    state.hash = 'old';
-    state.dirty = true;
-
-    const result = await saveConfig(state);
-    expect(result).toBe(true);
-    expect(state.dirty).toBe(false);
-    expect(state.hash).toBe('xyz');
-    expect(client.call).toHaveBeenCalledWith('config.set', { raw: 'new', baseHash: 'old' });
-  });
-
-  it('applyConfig sends to config.apply', async () => {
-    const client = createMockClient({
-      'config.apply': { ok: true },
-      'config.get': { raw: 'applied', hash: 'new', format: 'yaml' },
-    });
-    const state = createConfigState();
-    state.client = client;
-    state.raw = 'applied';
-    state.hash = 'old';
-
-    expect(await applyConfig(state)).toBe(true);
-    expect(client.call).toHaveBeenCalledWith('config.apply', { raw: 'applied', baseHash: 'old' });
-  });
-
-  it('updateConfigRaw sets dirty', () => {
-    const state = createConfigState();
-    updateConfigRaw(state, 'changed');
-    expect(state.raw).toBe('changed');
-    expect(state.dirty).toBe(true);
-  });
-
-  it('resetConfig reverts and clears dirty', () => {
-    const state = createConfigState();
-    state.raw = 'modified';
-    state.dirty = true;
-    resetConfig(state, 'original');
-    expect(state.raw).toBe('original');
-    expect(state.dirty).toBe(false);
+describe('Settings', () => {
+  it('come by topic, and as the file they are', async () => {
+    const raw = '{"callsign":"RAPPTER-9","lan":{"enabled":true}}';
+    expect(await loadConfig(createMockClient({ 'config.get': { raw, format: 'json', path: '/x/config.json' } })))
+      .toEqual({ raw, path: '/x/config.json', sections: [['callsign', 'RAPPTER-9'], ['lan', { enabled: true }]] });
+    await expect(loadConfig(createMockClient({ 'config.get': new Error('denied') }))).rejects.toThrow('denied');
   });
 });
 

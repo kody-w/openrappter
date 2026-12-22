@@ -113,7 +113,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     mkdirSync(bin);
     const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!${process.execPath}\n${body}`, { mode: 0o700 });
     tool(out, `console.log('Not logged in · Please run /login');process.exitCode=1`);
-    tool(signedIn, `const fs=require('fs');if(process.argv.join(' ').includes('task.md')){${fixes}${says()}}else{${approves}}`);
+    tool(signedIn, `const fs=require('fs');const asked=process.argv.join(' ');if(asked.includes('task.md')){${fixes}${says()}}else if(asked.includes('break.md')){fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:true,tried:['a: fine'],problems:[]}))}else{${approves}}`);
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     configure({ writer: undefined, reader: undefined });
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
@@ -882,13 +882,13 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
 
   it('sends what broke back to the writer, and keeps nothing of its trials', async () => {
     writer(`fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
-    breaker(trial + `console.log(JSON.stringify(task.includes('+fixed for two')?{ok:true,problems:[]}:{ok:false,problems:['src.js: two at once, seen in a run']}))`);
+    breaker(trial + `console.log(JSON.stringify(task.includes('+fixed for two')?{ok:true,tried:['two at once: both done'],problems:[]}:{ok:false,tried:['two at once: one lost'],problems:['src.js: two at once, seen in a run']}))`);
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
     const branch = git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build');
     expect(git(bare, 'show', `${branch}:src.js`)).toBe('fixed for two');
     expect(git(bare, 'ls-tree', '--name-only', branch).split('\n')).not.toContain('trial.test.ts');
     expect(git(bare, 'ls-tree', '--name-only', branch).split('\n')).toContain('old.test.ts');
-    expect(words).toContain('tried to break it by running it and found nothing');
+    expect(words).toContain('tried to break it by running it and found nothing. What it tried:\n   - two at once: both done');
   });
 
   it('asks twice, then leaves a draft of what the reader approved, and does not send silence to the writer', async () => {
@@ -900,10 +900,17 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect([readFileSync(join(root, 'tries'), 'utf8'), readFileSync(join(root, 'rounds'), 'utf8')]).toEqual(['xx', 'x']);
   });
 
+  it('is not believed when it says that all is well and has run nothing', async () => {
+    breaker(`console.log(JSON.stringify({ok:true,tried:['everything: fine'],problems:[]}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain('It ran nothing');
+    expect(words).not.toContain('found nothing');
+  });
+
   it('may leave anything behind: a repository, a hidden file, a program still running', async () => {
     breaker(`const {execFileSync:x,spawn}=require('child_process');fs.mkdirSync('left/secret-out',{recursive:true});x('git',['init','-q','left']);fs.mkdirSync('secret-out');fs.writeFileSync('secret-out/a.test.ts','x');
-      const back=task.includes('+fixed for two');spawn(process.execPath,['-e',"setTimeout(()=>{try{require('fs').writeFileSync('late.test.ts','x')}catch{}},300)"],{detached:true,stdio:'ignore'}).unref();
-      console.log(JSON.stringify(back?{ok:true,problems:[]}:{ok:false,problems:['two at once']}))`);
+      const back=task.includes('+fixed for two');fs.writeFileSync('trial.test.ts','x');spawn(process.execPath,['-e',"setTimeout(()=>{try{require('fs').writeFileSync('late.test.ts','x')}catch{}},300)"],{detached:true,stdio:'ignore'}).unref();
+      console.log(JSON.stringify(back?{ok:true,tried:['a'],problems:[]}:{ok:false,tried:['a'],problems:['two at once']}))`);
     writer(`const until=Date.now()+(task.includes('two at once')?900:0);while(Date.now()<until);fs.writeFileSync('seen',String(fs.existsSync('secret-out')||fs.existsSync('left')));const seen=fs.readFileSync('seen','utf8');fs.unlinkSync('seen');if(seen==='true')process.exit(1);
       fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
@@ -912,11 +919,11 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('trials-'))).toEqual([]);
   });
 
-  it('is the reader\'s assistant with the writer\'s tools, and none beside assistants somebody chose', () => {
+  it('is claude where there is one, and none beside assistants somebody chose', () => {
     const set = buildSettings(home);
     const none = { ...set, writer: undefined, reader: undefined };
-    expect(assistants(none, () => true)?.breaker?.[0]).toBe('copilot');
-    expect(assistants(none, name => name === 'claude')?.breaker?.[0]).toBe('claude');
+    expect(assistants(none, () => true)?.breaker?.[0]).toBe('claude');
+    expect(assistants(none, name => name === 'copilot')?.breaker?.[0]).toBe('copilot');
     expect(assistants(set, () => true)?.breaker).toBeUndefined();
   });
 });

@@ -48,9 +48,10 @@ work. So what comes of a fault only another member saw is a pull request a perso
 5. The **reader** gets the fault and the diff and looks for reasons not to merge. It is a different assistant when two
    are installed, always a session of its own, and it cannot edit.
 6. When the reader has no objection left, the **breaker** tries to break the change by running it, with throwaway tests for
-   the states the change's own tests leave out. It is the reader's assistant with the writer's tools, in a session of its
-   own. It works in a throwaway copy, so nothing of its
-   trials can get into the change. If it gives no answer twice, the change becomes a draft. With a `writer` or `reader` of your own
+   the states the change's own tests leave out. It has the writer's tools and a session of its own, and is `claude`
+   where that is installed. It works in a throwaway copy, so nothing of its
+   trials can get into the change. It must leave the
+   tests it ran and say what each showed: its word alone counts for nothing. Without that, twice, the change becomes a draft. With a `writer` or `reader` of your own
    in the settings there is a breaker only if you name one (`builder.breaker`).
 7. Failed checks, objections and what broke go back to the writer, three rounds at most.
 8. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its

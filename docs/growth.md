@@ -43,6 +43,8 @@ the step that let it through. The second is worth more, because every later chan
 - Each miss is asked: which step should have caught this, and what would it have had to do? That becomes a change to the
   builder, with a test, on the same road as every other.
 - A better step is shown to be better on a miss that is known, before it is trusted with new ones.
+  The first version of the breaker, given a change with a known fault, ran nothing and answered that all was well. The
+  second was told what it may run and had to show that it did, and found the fault.
 - It gets better at building and at finding fault. It does not get to decide what it may do: a change to who may approve
   or merge, or to its own limits, waits for the person, however good the builder has become.
 

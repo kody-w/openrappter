@@ -26,13 +26,13 @@ const deps = (): Deps => ({
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
-    if (args[1] === 'list') return JSON.stringify(taken);
+    if (args[1] === 'list') return JSON.stringify(args.includes('open') ? made : taken);
     if (args[1] === 'create') return 'https://github.com/someone/rappter/pull/7';
     if (args[1] === 'merge') { pr = { ...pr, state: 'MERGED' }; return ''; }
     return JSON.stringify(pr);
   },
 });
-let taken: object[];
+let taken: object[], made: object[];
 const did = (verb: string) => calls.filter(c => c[1] === verb);
 
 beforeEach(() => {
@@ -45,10 +45,11 @@ beforeEach(() => {
   git(seed, 'init', '-q', '-b', 'main');
   writeFileSync(join(seed, 'src.js'), 'broken');
   writeFileSync(join(seed, 'old.test.ts'), 'old');
+  writeFileSync(join(seed, 'long.test.ts'), 'line\n'.repeat(30));
   writeFileSync(join(seed, '.gitignore'), 'secret-out/\n');
   git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'start');
   git(root, 'clone', '-q', '--bare', seed, bare);
-  calls = []; taken = []; checked = undefined;
+  calls = []; taken = []; made = []; checked = undefined;
   configure({});
   writer(fixes + says());
   reader(approves);
@@ -62,7 +63,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(git(bare, 'show', `build/${f.id}:src.js`)).toBe('fixed');
     expect(git(bare, 'show', 'main:src.js')).toBe('broken');
     expect(git(bare, 'log', '-1', '--format=%an %ae', `build/${f.id}`)).toBe('OpenRappter builder builder@openrappter.invalid');
-    expect(git(bare, 'ls-tree', '-r', '--name-only', `build/${f.id}`).split('\n')).toEqual(['.gitignore', 'old.test.ts', 'src.js', 'src.test.ts']);
+    expect(git(bare, 'ls-tree', '-r', '--name-only', `build/${f.id}`).split('\n')).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
     expect(did('create')[0]).not.toContain('--draft');
     expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain(`finding ${f.id}`);
     expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 7, approved: true, head: git(bare, 'rev-parse', `build/${f.id}`) });
@@ -109,6 +110,8 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     ['a binary file hides something', `${fixes}fs.writeFileSync('x.bin',Buffer.from([0,1,2]));${says()}`, () => {}, 'binary file'],
     ['there is a link', `${fixes}if(!fs.existsSync('hosts'))fs.symlinkSync('/etc/hosts','hosts');${says()}`, () => {}, 'a link'],
     ['a test is deleted', `${fixes}fs.rmSync('old.test.ts',{force:true});${says()}`, () => {}, 'deletes a test'],
+    ['a test is emptied', `fs.writeFileSync('src.js','fixed');fs.writeFileSync('old.test.ts','');${says()}`, () => {}, 'no test'],
+    ['most of a test goes', `${fixes}fs.writeFileSync('long.test.ts','x');${says()}`, () => {}, 'many lines out of a test'],
     ['git ignores part of it', `${fixes}fs.mkdirSync('secret-out',{recursive:true});fs.writeFileSync('secret-out/a.js','x');${says()}`, () => {}, 'Git ignores secret-out/'],
     ['the writer fails', `${fixes}${says()};process.exitCode=1`, () => {}, 'no usable answer'],
     ['there is no answer', `${fixes}console.log('All good!')`, () => {}, 'no usable answer'],
@@ -142,6 +145,9 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     writer(`if(process.env.GH_TOKEN||process.env.TELEGRAM_BOT_TOKEN||process.env.OPENAI_API_KEY||!process.env.COPILOT_GITHUB_TOKEN||!process.env.OPENRAPPTER_HOME.includes('.openrappter-build'))process.exit(1);${fixes}${says()}`);
     expect(await build(home, deps(), { asked: true, local: true })).toMatchObject({ status: 'kept' });
     expect(calls).toEqual([]);
+    const kept = findings(home)[0].id;
+    expect(git(join(home, 'build/checkout'), 'show', `build/${kept}:src.js`)).toBe('fixed');
+    expect(git(join(home, 'build/checkout'), 'remote')).toBe('');
     expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
     expect((await run([process.execPath, '-p', 'process.env.COPILOT_GITHUB_TOKEN'], root, 5000)).out.trim()).toBe('undefined');
   });
@@ -169,21 +175,83 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(buildState(home).attempts[f.id].approved).toBe(false);
   });
 
-  it('lets one member build a fault: the branch is the lock, and it is freed when nothing came of it', async () => {
-    const f = note(home, 'stall', 'gateway', 'It stalled')!;
-    const branch = `build/${f.id}`;
-    git(bare, 'branch', branch, 'main');
-    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: `Another member is building ${f.id}.` });
-    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'stopped', tries: 0 });
-    git(bare, 'branch', '-D', branch);
-    writer(`console.log('nothing useful')`);
-    expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'gave-up' });
-    expect(git(bare, 'branch', '--list', branch)).toBe('');
-    // GitHub refusing the pull request frees it too.
-    writer(fixes + says());
-    const gh = deps().gh;
-    expect(await build(home, { ...deps(), gh: async (...args) => { if (args[1] === 'create') throw new Error('no'); return gh(...args); } }, { id: f.id, asked: true })).toMatchObject({ status: 'gave-up' });
-    expect(git(bare, 'branch', '--list', branch)).toBe('');
+  describe('the branch is the lock between members', () => {
+    let f: Finding, branch: string;
+    const claimed = (subject: string, when?: string) => {
+      const sha = execFileSync('git', ['-C', bare, 'commit-tree', 'main^{tree}', '-p', 'main', '-m', subject], { encoding: 'utf8',
+        env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', ...(when ? { GIT_COMMITTER_DATE: when } : {}) } }).trim();
+      git(bare, 'update-ref', `refs/heads/${branch}`, sha);
+      return sha;
+    };
+    const tip = () => git(bare, 'for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`);
+    beforeEach(() => { f = note(home, 'stall', 'gateway', 'It stalled')!; branch = `build/${f.id}`; });
+
+    it('waits while a claim holds, also when an older pull request was merged, and takes over one that ran out', async () => {
+      const theirs = claimed(`claim ${f.id} until ${Date.now() + 60_000}`);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: `Another member is building ${f.id}.` });
+      expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'stopped', tries: 0 });
+      taken = [{ number: 2, state: 'MERGED', mergedAt: '2020-01-01T00:00:00Z', isCrossRepository: false }];
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(theirs);
+      claimed(`claim ${f.id} until ${Date.now() - 1}`);
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+    });
+
+    it('takes a branch left by a merged pull request, and finished work nobody opened only after some hours', async () => {
+      claimed('Fix the stall');
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+      claimed('Fix the stall', '2020-01-01T00:00:00Z');
+      expect(await build(home, deps(), { id: f.id, asked: true, local: true })).toMatchObject({ status: 'kept' });
+      claimed('Fix the stall');
+      taken = [{ number: 2, state: 'MERGED', mergedAt: '2020-01-01T00:00:00Z', isCrossRepository: false }];
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+    });
+
+    it('gives the claim to one of two members that start together, and the other never frees it', async () => {
+      const second = join(root, 'home2');
+      mkdirSync(second);
+      writeFileSync(join(second, 'config.json'), readFileSync(join(home, 'config.json')));
+      note(second, 'stall', 'gateway', 'It stalled');
+      // Both look for pull requests, see none, and go on at the same moment.
+      let arrived = 0, go = () => {};
+      const together = new Promise<void>(resolve => { go = resolve; });
+      const gh = deps().gh;
+      const both = { ...deps(), gh: async (...args: string[]) => {
+        if (args[1] === 'list') { if (++arrived === 2) go(); await together; }
+        return gh(...args);
+      } };
+      const first = build(home, both, { asked: true });
+      await vi.waitFor(() => expect(arrived).toBe(1));
+      vi.stubEnv('OPENRAPPTER_HOME', second); // Leases are kept per home.
+      const done = await Promise.all([first, build(second, both, { asked: true })]);
+      expect(done.map(d => d.status).sort()).toEqual(['nothing', 'opened']);
+      expect(git(bare, 'show', `${branch}:src.js`)).toBe('fixed');
+    });
+
+    it('frees it when nothing came of it or GitHub refused, and never when a pull request may be on it', async () => {
+      writer(`console.log('nothing useful')`);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'gave-up' });
+      expect(tip()).toBe('');
+      writer(fixes + says());
+      const gh = deps().gh;
+      const failing = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'create') throw new Error('timed out'); return gh(...args); } };
+      expect(await build(home, failing, { id: f.id, asked: true })).toMatchObject({ status: 'gave-up' });
+      expect(tip()).toBe('');
+      const lost = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'create' || args.includes('open')) throw new Error('timed out'); return gh(...args); } };
+      expect(await build(home, lost, { id: f.id, asked: true })).toMatchObject({ status: 'gave-up' });
+      expect(tip()).not.toBe('');
+      git(bare, 'update-ref', '-d', `refs/heads/${branch}`);
+      made = [{ number: 9 }];
+      expect(await build(home, failing, { id: f.id, asked: true })).toMatchObject({ status: 'opened', message: 'Opened #9 in someone/rappter.' });
+      expect(tip()).toBe(buildState(home).attempts[f.id].head);
+    });
+  });
+
+  it('does not blame the writer for ignored files the checks left', async () => {
+    note(home, 'stall', 'gateway', 'It stalled');
+    let n = 0;
+    const checks = async (dir: string) => { mkdirSync(join(dir, 'secret-out'), { recursive: true }); writeFileSync(join(dir, 'secret-out/log'), 'x'); return { ran: [], failed: n++ ? undefined : 'npm test failed' }; };
+    expect(await build(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
   });
 
   it('does not count a failed clone as a try, and leaves its own open pull request alone', async () => {
@@ -252,10 +320,10 @@ describe('merging its own', () => {
   it('merges only listed places by itself, and looks at the old name of a renamed file', () => {
     const person = ['.github/workflows/ci.yml', '.claude/settings.json', '.husky/pre-commit', 'docs/hive-protocol.md', 'docs/builder.md', 'docs/stand-in.md', 'CLAUDE.md', 'install.sh',
       'Dockerfile', 'keeper/keeper.py', 'typescript/package.json', 'typescript/vitest.config.ts', 'typescript/src/builder/state.ts', 'typescript/src/needs/stand-in.ts',
-      'typescript/src/lan/gate.ts', 'typescript/src/agents/ShellAgent.ts', 'typescript/src/providers/copilot-auth.ts', 'typescript/src/cli/builder.ts', 'typescript/src/index.ts',
+      'typescript/src/lan/gate.ts', 'typescript/src/agents/ShellAgent.ts', 'typescript/src/providers/copilot-auth.ts', 'typescript/src/storage/migrations.ts', 'typescript/src/cli/doctor.ts', 'typescript/src/tui/gateway-client.ts', 'typescript/src/tui/interactive.ts', 'typescript/src/cli/builder.ts', 'typescript/src/index.ts',
       'python/openrappter/needs.py', 'python/tests/conftest.py', 'a file nobody thought of', 'typescript/src/tui/../needs/index.ts'];
     expect(needsPerson(person)).toEqual(person);
-    expect(needsPerson(['typescript/src/tui/a.ts', 'typescript/src/cli/doctor.ts', 'docs/needs.md', 'CHANGELOG.md'])).toEqual([]);
+    expect(needsPerson(['typescript/src/tui/a.ts', 'typescript/src/cli/table.ts', 'docs/needs.md', 'CHANGELOG.md'])).toEqual([]);
     expect(needsPerson(['typescript/src/lan/wake.ts', 'typescript/src/lanes.ts'], { mergePaths: ['typescript/src/lan/'] })).toEqual(['typescript/src/lanes.ts']);
     const moved = { at: 1, tries: 1, outcome: 'opened' as const, subject: 'x', why: '', pr: 7, head, approved: true, files: ['typescript/src/lan/gate.ts', 'typescript/src/tui/a.ts'] };
     expect(holdsMerge({ ...buildSettings(home), mode: 'merge' }, moved, green as never)).toBe('a person merges changes to typescript/src/lan/gate.ts');
@@ -305,6 +373,8 @@ describe('deciding', () => {
     expect(next(findings(home), s)?.id).toBe(two.id);
     s.attempts[two.id].tries = 3;
     expect(next(findings(home), s)?.id).toBe(one.id);
+    s.attempts[two.id].outcome = 'merged'; // Fixed on the third try, and back.
+    expect(next(findings(home), s)?.id).toBe(two.id);
   });
 
   it('picks a different reader when two assistants are here, and reads the last fitting answer', () => {
@@ -320,7 +390,7 @@ describe('deciding', () => {
 
   it('finds every added line, and publishes no mention or closing word', () => {
     expect(addedLines('diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n a\n-b\n+++ c\n+d\n@@ -9 +10 @@\n-x\n+y\n\\ No newline at end of file')).toEqual(['++ c', 'd', 'y']);
-    expect(plain('Fixes #12, thanks @someone <!-- x')).not.toMatch(/#\d|@\w|<!/);
+    expect(plain('Fixes #12, GH-12, https://github.com/o/r/issues/12, thanks @someone <!-- x')).not.toMatch(/#\d|GH-\d|issues\/\d|@\w|<!/);
     const long = lastJson(JSON.stringify({ t: 'x'.repeat(9000) }), z.object({ t: z.string() }));
     expect(long?.t).toHaveLength(9000);
   });
@@ -330,6 +400,8 @@ describe('deciding', () => {
     expect(privateIn(home, 'seen on kitchen-box')).toBeTruthy();
     expect(privateIn(home, 'ghp_' + 'a'.repeat(30))).toBeTruthy();
     expect(privateIn(home, 'see /Us' + 'ers/me-laptop/x')).toBeTruthy();
+    expect(privateIn(home, 'postgres://' + 'bob:hunter22@db')).toBeTruthy();
+    expect(privateIn(home, 'kitchen-boxes')).toBeUndefined();
     expect(privateIn(home, 'AKIA' + 'A'.repeat(16))).toBeTruthy();
     expect(privateIn(home, 'RAPPTER-1 waits; see /Users/runner/work')).toBeUndefined();
     writeFileSync(join(home, 'peers.json'), '{');

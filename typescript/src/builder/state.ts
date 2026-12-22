@@ -27,7 +27,7 @@ const attempt = z.object({
   at: z.number(), tries: z.int().default(1),
   outcome: z.enum(['building', 'opened', 'draft', 'not-code', 'gave-up', 'stopped', 'merged', 'closed']),
   subject: z.string(), why: z.string().default(''), pr: z.int().optional(), head: z.string().optional(),
-  approved: z.boolean().default(false), files: z.string().array().default([]), claim: z.string().optional(), waiting: z.string().optional(),
+  approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
 });
 export type Attempt = z.infer<typeof attempt>;
 const state = z.object({
@@ -57,7 +57,7 @@ export function next(list: Finding[], s: State): Finding | undefined {
   return list.filter(f => {
     const a = s.attempts[f.id];
     if (!a) return true;
-    if (live(a) || a.outcome === 'closed' || a.tries >= 3) return false; // Closed unmerged is a person's no.
+    if (live(a) || a.outcome === 'closed' || a.tries >= 3 && a.outcome !== 'merged') return false; // Closed unmerged is a person's no.
     // The machine went down mid-build, or the network, GitHub or npm failed before the writer started.
     if (a.outcome === 'building' || a.outcome === 'stopped') return Date.now() - a.at > day / 4;
     return f.last > a.at + day; // After a merge this member needs time to take the build.
@@ -73,10 +73,12 @@ export function mayStart(set: Settings, s: State, now = Date.now()): string | un
 
 // What it may merge by itself. A list of what is allowed, so a file nobody thought of waits for a person: the merge rule
 // asks for a real run on a member, or for the owner's own word, and a builder can show neither.
+// Saved data (memory, storage) is not here: putting a build back does not undo what it did to files. Neither is what
+// writes the findings (doctor): a change there could make a fault disappear by not looking.
 const mergeable = [
   /^CHANGELOG\.md$/, /^docs\/(IMESSAGE|absorb|carriers|findings|hatch|homeostasis|lan|needs|organs|pack|side-by-side|update)\.md$/,
-  /^typescript\/src\/(logging|media|memory|storage|tui)\/[\w./-]+\.ts$/,
-  /^typescript\/src\/cli\/(doctor|findings|memory|models|sessions|table)(\.test)?\.ts$/,
+  /^typescript\/src\/(logging|media)\/[\w./-]+\.ts$/, /^typescript\/src\/tui\/(?!gateway-client|interactive)[\w-]+(\.test)?\.ts$/,
+  /^typescript\/src\/cli\/(models|sessions|table)(\.test)?\.ts$/,
 ];
 export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> = { mergePaths: [] }) => files.filter(f =>
   f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));

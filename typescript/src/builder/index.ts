@@ -5,8 +5,9 @@
  * GitHub call is made here, from a second clone they are not given, after the checks and after looking for private text.
  */
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, hostname, userInfo } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, hostname, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
@@ -102,7 +103,7 @@ const known = {
   copilot: {
     writer: ['copilot', '-p', '{prompt}', '--no-ask-user', '--allow-tool', 'write', '--allow-tool', 'shell(npx vitest:*)', '--allow-tool', 'shell(npx tsc:*)',
       '--deny-tool', 'shell(git push)', '--deny-tool', 'shell(gh:*)'],
-    reader: ['copilot', '-p', '{prompt}', '--no-ask-user', '--deny-tool', 'write', '--deny-tool', 'shell'],
+    reader: ['copilot', '-p', '{prompt}', '--no-ask-user', '--no-custom-instructions', '--deny-tool', 'write', '--deny-tool', 'shell'],
   },
 };
 /** The assistants to use. The reader is a different one when two are installed, and always a session of its own. */
@@ -135,14 +136,15 @@ const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default
 const generic = /^(rappter-\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|runner|root|user|admin|openrappter)$/i;
 /** What must not leave this machine: its own names, its peers' names, addresses and tokens, home folders, keys. */
 export function privateIn(home: string, text: string): string | undefined {
-  const names = [hostname(), hostname().replace(/\..*$/, ''), homedir(), home, userInfo().username];
+  const names = [hostname(), hostname().replace(/\..*$/, ''), homedir(), home];
   try { names.push(config(home).lan.name); } catch { return 'something that could not be checked: config.json is unreadable'; }
   try { names.push(...peers(home).flatMap(p => [p.name, p.host, p.id, p.token_we_use, p.token_for_them_to_use])); }
   catch { return 'something that could not be checked: peers.json is unreadable'; }
-  const low = text.toLowerCase();
-  if (names.some(n => n && n.length > 3 && !generic.test(n) && low.includes(n.toLowerCase()))) return 'a name or address of this pack';
+  // As whole words: a machine called "main" must not make every change unpublishable because of "maintain".
+  const whole = (n: string) => new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(text);
+  if (names.some(n => n && n.length > 3 && !generic.test(n) && whole(n))) return 'a name or address of this pack';
   if (/(\/Users\/|\/home\/|C:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w/i.test(text)) return 'a home folder path';
-  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY/.test(text)) return 'something that looks like a key';
+  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY/.test(text)) return 'something that looks like a key';
 }
 /** Added lines, found by counting through each hunk: a line that itself starts with "++" is still a line. */
 export function addedLines(diff: string): string[] {
@@ -159,7 +161,8 @@ export function addedLines(diff: string): string[] {
   return added;
 }
 /** Words from an assistant, made safe to publish: no @mention notifies anyone and no "fixes #1" closes an issue. */
-export const plain = (text: string) => text.replace(/@(?=[\w`-])/g, '@\u200b').replace(/#(?=\d)/g, '#\u200b').replace(/<(?=[!/a-z])/gi, '&lt;');
+export const plain = (text: string) => text.replace(/@(?=[\w`-])/g, '@\u200b').replace(/#(?=\d)/g, '#\u200b')
+  .replace(/\bGH-(?=\d)/gi, 'GH-\u200b').replace(/\/(issues|pull)\/(?=\d)/gi, '/$1/\u200b').replace(/<(?=[!/a-z])/gi, '&lt;');
 
 const task = (f: Finding, problems: string[]) => `# A fault to fix in OpenRappter
 
@@ -217,12 +220,29 @@ function sourceRepo(set: Settings) {
 }
 
 const quiet = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' };
+const signIn = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
 /** Git for the builder's own clone: none of the settings, hooks, filters or attributes of the checkout the assistants had. */
 const gitIn = (clean: string, tree?: string) => async (...args: string[]) => {
-  const { stdout } = await exec('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', ...args],
+  const { stdout } = await exec('git', ['-c', 'core.hooksPath=/dev/null', ...signIn, ...args],
     { cwd: tree ?? clean, maxBuffer: 64 * 1024 ** 2, timeout: 10 * minute, env: { ...quiet, GIT_DIR: join(clean, '.git'), GIT_WORK_TREE: tree ?? clean } });
   return stdout;
 };
+
+const names = { GIT_AUTHOR_NAME: 'OpenRappter builder', GIT_AUTHOR_EMAIL: 'builder@openrappter.invalid',
+  GIT_COMMITTER_NAME: 'OpenRappter builder', GIT_COMMITTER_EMAIL: 'builder@openrappter.invalid' };
+const commit = async (clean: string, tree: string, base: string, message: string) => (await exec('git',
+  ['-C', clean, 'commit-tree', tree, '-p', base, '-m', message], { env: { ...quiet, ...names } })).stdout.trim();
+
+/**
+ * Whether the finding's branch on GitHub is in use. A claim says until when it holds, so a member that went down in the
+ * middle does not block the fault for good. Finished work with no pull request yet gets a few hours. What is left of a
+ * merged pull request is free.
+ */
+async function inUse(git: ReturnType<typeof gitIn>, ref: string, merged: boolean) {
+  const [at, subject] = (await git('log', '-1', '--format=%ct%n%s', ref)).split('\n');
+  const until = /^claim [0-9a-f]{12} until (\d+)$/.exec(subject)?.[1];
+  return until ? Number(until) > Date.now() : !merged && Date.now() - Number(at) * 1000 < 6 * 60 * minute;
+}
 
 /** Build one finding. `asked` is a person running it by hand: the daily limits are for unasked runs. */
 export async function build(home: string, deps: Deps, opts: { id?: string; asked?: boolean; local?: boolean } = {}): Promise<Result> {
@@ -243,7 +263,8 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   // Cloning, installing and a last late round come on top of the time the assistants get.
   if (!takeLease('builder', who, set.minutes + 60, `finding ${f.id}`)) return refused('another build is running');
   const branch = `build/${f.id}`;
-  const clean = join(folder(home), 'clean');
+  // Its own clone sits outside the checkout's folder, under a name the assistants are not told, and goes when it is done.
+  const clean = mkdtempSync(join(tmpdir(), 'openrappter-builder-'));
   const git = gitIn(clean);
   let claim: string | undefined;
   let started = false;
@@ -252,7 +273,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
     return { status: 'gave-up', message };
   };
   try {
-    let expect = '';
+    let merged = false;
     if (!opts.local) {
       const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(() => '');
       if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo}`);
@@ -264,40 +285,45 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
         remember(home, f, { outcome: taken.state === 'OPEN' ? 'stopped' : taken.state === 'MERGED' ? 'merged' : 'closed', why: `#${taken.number} already covers it` });
         return { status: 'nothing', message: `#${taken.number} already covers ${f.id} (${taken.state.toLowerCase()}).` };
       }
-      // Finding ids are the same on every member, so the branch is the lock between them: only one push can create it.
-      const there = (await exec('git', ['ls-remote', deps.remote(repo), `refs/heads/${branch}`], { env: quiet, timeout: 2 * minute })).stdout.split('\t')[0].trim();
-      if (there && !pulls.length && there !== buildState(home).attempts[f.id]?.claim) {
-        remember(home, f, { outcome: 'stopped', why: 'another member is building it' });
-        return { status: 'nothing', message: `Another member is building ${f.id}.` };
-      }
-      expect = there;
+      merged = pulls.length > 0;
     }
-    rmSync(clean, { recursive: true, force: true });
     mkdirSync(folder(home), { recursive: true, mode: 0o700 });
-    await exec('git', ['clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: quiet });
+    await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: quiet });
     const base = (await git('rev-parse', 'HEAD')).trim();
     if (!opts.local) {
-      try { await git('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${expect}`, deps.remote(repo), `${base}:refs/heads/${branch}`); }
-      catch { return stop('stopped', 'Another member started on it first.'); }
-      claim = base;
+      // Finding ids are the same on every member, so the branch is the lock between them. The claim is a commit nobody
+      // else can have made: two members can never both be told that they hold it.
+      const there = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`).then(out => out.trim(), () => '');
+      const busy = (): Result => {
+        remember(home, f, { outcome: 'stopped', why: 'another member is building it' });
+        return { status: 'nothing', message: `Another member is building ${f.id}.` };
+      };
+      if (there && await inUse(git, there, merged)) return busy();
+      const mine = await commit(clean, `${base}^{tree}`, base, `claim ${f.id} until ${Date.now() + (set.minutes + 60) * minute}\n\n${randomUUID()}`);
+      try { await git('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${there}`, deps.remote(repo), `${mine}:refs/heads/${branch}`); }
+      catch (error) {
+        if (/stale info|\[rejected\]|\[remote rejected\]/.test(String((error as { stderr?: string }).stderr))) return busy();
+        throw error;
+      }
+      claim = mine;
     }
-    remember(home, f, { outcome: 'building', claim });
-    const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, pushed: head => { claim = head; }, started: () => {
+    remember(home, f, { outcome: 'building' });
+    const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: claim ?? '', holds: sha => { claim = sha; }, started: () => {
       started = true;
       const s = buildState(home);
       if (!opts.asked) s.runs = [...s.runs, Date.now()].slice(-50);
       s.attempts[f.id].tries++;
       storeState(home, s);
     } });
-    if (done.status === 'opened' || done.status === 'draft') claim = undefined;
-    else remember(home, f, { outcome: done.status === 'not-code' ? 'not-code' : 'gave-up', why: done.status === 'kept' ? 'kept local, not opened' : done.message });
+    if (done.status !== 'opened' && done.status !== 'draft') remember(home, f, { outcome: done.status === 'not-code' ? 'not-code' : 'gave-up', why: done.status === 'kept' ? 'kept local, not opened' : done.message });
     return done;
   } catch (error) {
     // Before the writer started it was the network, GitHub or npm: that does not count as a try.
     return stop(started ? 'gave-up' : 'stopped', `Could not finish: ${tail(error instanceof Error ? error.message : String(error), 500)}`);
   } finally {
-    // Free the branch for the next try, unless it holds a pull request or someone else moved it.
+    // Free the branch for the next try, if it still holds this run's own commit.
     if (claim) await git('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `:refs/heads/${branch}`).catch(() => undefined);
+    rmSync(clean, { recursive: true, force: true });
     releaseLease('builder', who);
   }
 }
@@ -311,12 +337,13 @@ function remember(home: string, f: Finding, change: Partial<Attempt> & Pick<Atte
 }
 
 interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[] }; repo: string; f: Finding;
-  branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; pushed: (head: string) => void }
+  branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void }
 
-async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts, started, pushed }: Job): Promise<Result> {
+async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts, started, claim, holds }: Job): Promise<Result> {
   const dir = join(folder(home), 'checkout');
   rmSync(dir, { recursive: true, force: true });
-  await exec('git', ['clone', '--quiet', clean, dir], { timeout: 10 * minute, env: quiet });
+  await exec('git', ['clone', '--quiet', '--no-local', clean, dir], { timeout: 10 * minute, env: quiet });
+  await exec('git', ['-C', dir, 'remote', 'remove', 'origin'], { env: quiet });
   // The checkout is the assistants' to edit. Everything the builder decides on, it reads through its own clone.
   const git = gitIn(clean, dir);
   mkdirSync(join(dir, scratch, 'home'), { recursive: true });
@@ -334,7 +361,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   };
   const ignored = async () => new Set((await git('ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z')).split('\0')
     .filter(x => x && !/(^|\/)(node_modules|dist|coverage|__pycache__|\.pytest_cache|\.ruff_cache|\.vitest|[^/]*\.egg-info|\.DS_Store|\.openrappter-build)(\/|$)|\.(pyc|tsbuildinfo|log)$/.test(x)));
-  const before = await ignored();
+  let before = await ignored();
   /** Everything in the checkout as one git tree. What is read, checked, committed and pushed is this and nothing else. */
   const snapshot = async () => {
     await git('read-tree', base);
@@ -360,8 +387,10 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     const changed = rows.flatMap((row, i) => row.startsWith(':') ? [{ mode: row.split(' ')[1], kind: row.split(' ')[4], path: rows[i + 1] }] : []);
     files = changed.map(c => c.path);
     const diff = await git('diff-tree', '-r', '-p', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', ...range);
-    const stat = (await git('diff-tree', '-r', '--numstat', '--no-renames', ...range)).trim().split('\n').filter(Boolean).map(row => row.split('\t'));
+    const stat = (await git('diff-tree', '-r', '--numstat', '--no-renames', '-z', ...range)).split('\0').filter(Boolean).map(row => row.split('\t'));
     const lines = stat.reduce((n, [plus, minus]) => n + (Number(plus) || 0) + (Number(minus) || 0), 0);
+    const size = new Map(stat.map(([plus, minus, path]) => [path, Number(plus) - Number(minus)]));
+    const tests = changed.filter(c => c.kind !== 'D' && isTest(c.path)).map(c => size.get(c.path) ?? 0);
     const leak = privateIn(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
     const hidden = [...await ignored()].filter(x => !before.has(x));
     problems = [
@@ -372,12 +401,14 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       changed.some(c => c.kind !== 'D' && !/^100(644|755)$/.test(c.mode)) && 'The change has a link or a nested repository. Use plain files.',
       changed.some(c => c.kind === 'D' && isTest(c.path)) && 'The change deletes a test. Put it back.',
       hidden.length && `Git ignores ${hidden.slice(0, 5).join(', ')} (see .gitignore), so it would be missing from the change. Use another place.`,
-      files.length && files.some(x => !x.endsWith('.md')) && !changed.some(c => c.kind !== 'D' && isTest(c.path)) && 'There is no test for the fix.',
+      files.length && files.some(x => !x.endsWith('.md')) && !tests.some(n => n > 0) && 'There is no test for the fix.',
+      tests.some(n => n < -10) && 'The change takes many lines out of a test. Keep what it checked.',
       leak && `The change or your answer contains ${leak}. Use made-up names.`,
     ].filter((p): p is string => !!p);
     if (problems.length) continue;
     deps.log(`Checking ${files.length} file(s)`);
     const result = await deps.checks(dir, files, Math.max(minute, until - Date.now()));
+    before = new Set([...before, ...await ignored()]); // What the tests leave behind is not the writer's doing.
     if (result.failed) { problems = [result.failed]; continue; }
     if (await snapshot() !== tree) { problems = ['Files in the checkout changed while the checks ran. A test must clean up after itself.']; continue; }
     deps.log('A second reader is reading it');
@@ -412,23 +443,25 @@ ${plain(said.change)}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}
 Built by \`openrappter builder\` (docs/builder.md).
 `;
-  const names = { GIT_AUTHOR_NAME: 'OpenRappter builder', GIT_AUTHOR_EMAIL: 'builder@openrappter.invalid',
-    GIT_COMMITTER_NAME: 'OpenRappter builder', GIT_COMMITTER_EMAIL: 'builder@openrappter.invalid' };
-  const head = (await exec('git', ['-C', clean, 'commit-tree', kept.tree, '-p', base, '-m',
-    `${title}\n\nfinding ${f.id}\nWritten by ${pair.writer[0].split('/').pop()}, read by ${pair.reader[0].split('/').pop()}.`], { env: { ...quiet, ...names } })).stdout.trim();
+  const head = await commit(clean, kept.tree, base,
+    `${title}\n\nfinding ${f.id}\nWritten by ${pair.writer[0].split('/').pop()}, read by ${pair.reader[0].split('/').pop()}.`);
   const local = opts.local || (!opts.asked && buildSettings(home).mode === 'off'); // Switched off while it was working.
   if (local) {
     writeFileSync(join(folder(home), 'result.md'), `# ${title}\n\n${body}`);
-    await gitIn(clean)('update-ref', `refs/heads/${branch}`, head);
-    return { status: 'kept', message: `Built "${title}" as ${branch} in ${clean}${approved ? '' : `; the reader objects: ${problems.join('; ')}`}. Not pushed.` };
+    await gitIn(clean)('push', '--quiet', dir, `+${head}:refs/heads/${branch}`);
+    return { status: 'kept', message: `Built "${title}" as ${branch} in ${dir}${approved ? '' : `; the reader objects: ${problems.join('; ')}`}. Not pushed.` };
   }
-  await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${base}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
-  pushed(head);
+  await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
-  const url = await deps.gh('pr', 'create', '-R', repo, '--base', 'main', '--head', branch, '--title', title, '--body-file', file, ...(approved ? [] : ['--draft']));
-  const pr = Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? await deps.gh('pr', 'view', branch, '-R', repo, '--json', 'number', '-q', '.number'));
-  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr: z.int().parse(pr), head, approved, files, claim: undefined });
+  holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.
+  let url = '', refusal: unknown;
+  try { url = await deps.gh('pr', 'create', '-R', repo, '--base', 'main', '--head', branch, '--title', title, '--body-file', file, ...(approved ? [] : ['--draft'])); }
+  catch (error) { refusal = error; } // It may have been made all the same.
+  const pr = Number(/\/pull\/(\d+)/.exec(url)?.[1]) || z.object({ number: z.int() }).array()
+    .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'open', '--head', branch, '--json', 'number')))[0]?.number;
+  if (!pr) { holds(head); throw refusal ?? new Error('GitHub did not say which pull request it made'); }
+  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files });
   return { status: approved ? 'opened' : 'draft', message: `Opened #${pr} in ${repo}${approved ? '' : ' as a draft: the second reader still objects'}.` };
 }
 

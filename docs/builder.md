@@ -5,7 +5,7 @@ assistant fix it, has a second one read the change, and opens a pull request. On
 the new build by itself ([updating](update.md)). That closes the loop.
 
 ```
-openrappter builder on            # build while idle; a person merges
+openrappter builder on            # start builds while idle; a person merges
 openrappter builder on --merge    # also merge what the merge rule allows
 openrappter builder off
 openrappter builder               # what it did, what is next, what it waits for
@@ -20,11 +20,11 @@ It runs on macOS and Linux.
 
 ## One build
 
-1. Takes the open finding seen most often and claims it by creating the branch `build/<finding>` on GitHub. A finding
-   has the same id on every machine and only one push can create a branch, so two members don't build the same fault.
-   The branch is freed again if nothing comes of it.
-2. Makes two fresh clones of `main` under `<home>/build`: a checkout for the assistants, and one the builder keeps to
-   itself. Your own checkouts are never touched.
+1. Takes the open finding seen most often and claims it: it creates the branch `build/<finding>` on GitHub, holding a
+   commit only this run can have made. A finding has the same id on every machine, so the branch is the lock and one
+   member builds it. The claim is freed when nothing comes of it, and runs out by itself if that member goes down.
+2. Makes a fresh clone of `main` in `<home>/build/checkout` for the assistants, and another the builder keeps to itself
+   and removes afterwards. Your own checkouts are never touched.
 3. The **writer** looks for the cause, fixes it and adds a test. If the code is not at fault it says so and stops.
 4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. The
    pull request names the ones that ran. CI adds its private-text check and the Mac app.
@@ -37,9 +37,9 @@ It runs on macOS and Linux.
 8. Opens the pull request. If the reader still objects it is a draft that lists the objections. If the checks never
    passed nothing is published.
 
-What the reader reads, what the checks ran on and what is pushed are the same git tree, taken once. The builder makes
-every commit, push and GitHub call itself, from the clone it keeps, so settings, hooks or filters left in the checkout
-play no part.
+What the reader reads and what is pushed are the same git tree, taken once, and the checks ran with exactly those files in
+place. The builder makes every commit, push and GitHub call itself, from its own clone, so settings, hooks or filters
+left in the checkout play no part.
 
 ## What it merges
 
@@ -50,10 +50,10 @@ With `--merge` it merges its own pull request when all of this holds ([the merge
 - nobody commented on it or asked for changes
 - every file in it is in a place it may merge by itself
 
-That last list is short on purpose: the logs, media, memory, storage and terminal screens, a few plain commands, the
+That last list is short on purpose: logging, media, most terminal screens, a few plain commands, the
 changelog and ordinary documentation (`mergeable` in `typescript/src/builder/state.ts`). Everything else waits for a
-person: approvals, sign-in, the pack, the gateway, the updater, agents, installers, dependencies, CI, test settings, the
-merge rule, the builder itself, and anything new nobody listed. The merge rule asks for a real run on a member or for the
+person: approvals, sign-in, the pack, the gateway, the updater, agents, installers, dependencies, CI, test settings, saved
+data, `doctor` (it writes the findings, so it must not mark its own work), the merge rule, the builder itself, and anything new nobody listed. The merge rule asks for a real run on a member or for the
 owner's own word there, and the builder can show neither. Many real faults are in the pack and the gateway, so expect to
 merge those yourself. To give your word once for more places, name them:
 
@@ -88,6 +88,7 @@ names another repository (`owner/name`); by default it is the one this copy was 
 
 - A pull request whose CI fails is reported, not repaired.
 - Building from GitHub issues. Only findings are read.
-- Stopping a build that is running when you turn the builder off. It finishes, and keeps the result here unpushed.
+- Stopping a build that is running when you turn the builder off. A build it started
+  by itself finishes and keeps the result here unpushed; one you started with `run` still pushes.
 - Rolling back a merged change by itself. The updater already puts back a build that makes a member worse, and that
   becomes a finding.

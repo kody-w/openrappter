@@ -44,10 +44,11 @@ beforeEach(() => {
   save(join(home, 'known.json'), JSON.stringify([{ id: pin, name: 'Known' }]));
   reply(1);
 });
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  rmSync(home, { recursive: true, force: true });
+  // The notifier runs on its own and may still be writing its line here, so try again until the folder is gone.
+  await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 5000 });
 });
 
 it.each([pin, 'B'.repeat(43), pin.slice(0, 8) + 'B'.repeat(35)])('checks the complete gate pin %s', async id => {

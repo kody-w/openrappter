@@ -149,6 +149,10 @@ until Studio's gateway restarts; other machines still ask. Tools that need their
 own approval still ask at Studio, and Studio's automatic approval (`full`) never
 applies to tasks from another machine.
 
+If a matched agent returns an error or throws, the saved reply names the agent,
+includes the error detail and says the task was not completed. Successful replies
+are unchanged.
+
 Pairing alone doesn't give a peer the dashboard, gateway RPCs, brainstems or
 permission to answer local cards. Without a matching certificate and token,
 requests share a source-address budget of 30 calls (16 for transfers), refilling

@@ -201,11 +201,28 @@ export async function matchAndExecuteAgent(
         if (bestMatch === 'HackerNews') {
           params.action = 'fetch'; // Default to fetch, not post
         }
-        return await agent.execute(params);
+        const result = await agent.execute(params);
+        let data: unknown;
+        try {
+          data = JSON.parse(result);
+        } catch (error) {
+          if (error instanceof SyntaxError) return result;
+          throw error;
+        }
+        if (data !== null && typeof data === 'object' && 'status' in data && data.status === 'error') {
+          const detail = 'message' in data && typeof data.message === 'string' ? data.message : result;
+          return JSON.stringify({
+            ...data,
+            agent: bestMatch,
+            message: `Task was not completed. ${bestMatch} failed: ${detail}`,
+          });
+        }
+        return result;
       } catch (e) {
         return JSON.stringify({
           status: 'error',
-          message: `Error executing ${bestMatch}: ${(e as Error).message}`,
+          agent: bestMatch,
+          message: `Task was not completed. Error executing ${bestMatch}: ${e instanceof Error ? e.message : String(e)}`,
         });
       }
     }

@@ -6,10 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to a pull request replaces its older run. Every commit on main keeps its own.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   boundary:
     name: Boundary check
     runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.changed.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,13 +24,30 @@ jobs:
       - run: python3 scripts/boundary_check.py "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      # macOS runners are few. The menu bar app is built only when it, or this file, changed. If git cannot tell, build.
+      - id: changed
+        run: |
+          if git diff --quiet "$BASE...HEAD" -- macos .github/workflows/ci.yml; then
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
   typescript:
     needs: boundary
-    name: TypeScript (Node ${{ matrix.node-version }})
-    runs-on: ubuntu-latest
+    # The Linux job keeps its old name: branch protection may require it by name.
+    name: ${{ matrix.os == 'ubuntu-latest' && format('TypeScript (Node {0})', matrix.node-version) || format('TypeScript (Node {0}, {1})', matrix.node-version, matrix.os) }}
+    runs-on: ${{ matrix.os }}
+    # Takes three to five minutes. A stuck run must not hold one of the few macOS runners.
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
+        # A pack has macOS, Windows and Linux members; a change is checked on all three.
+        # On Windows the files in typescript/windows-pending.txt are left out until they are fixed.
+        os: [ubuntu-latest, macos-latest, windows-latest]
         node-version: [22]
     defaults:
       run:
@@ -36,6 +60,13 @@ jobs:
           cache: npm
           cache-dependency-path: typescript/package-lock.json
       - run: npm ci
+      # The runner's own temp folder is a short 8.3 path with "~" in it. Modules the tests load from such a path
+      # fail to load in vitest, and the tests build their homes under the temp folder.
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: npm run lint
       # vitest (esbuild) does not type-check — tsc is the only gate for type errors
       - run: npm run build
@@ -43,16 +74,18 @@ jobs:
 
   macos-menu-bar:
     needs: boundary
+    if: needs.boundary.outputs.macos == 'true'
     name: macOS Menu Bar App
     runs-on: macos-latest
+    # Builds in under a minute on a Mac. Without a limit one stuck build held a runner for almost three hours.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: macos
     steps:
       - uses: actions/checkout@v4
-      - uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: '6.0'
+      # The runner's own Swift: a separately installed toolchain cannot read the runner's newer macOS SDK.
+      - run: swift --version
       - run: swift build -c release --product OpenRappterBar
       - run: swift build --product RunTests && .build/debug/RunTests
 

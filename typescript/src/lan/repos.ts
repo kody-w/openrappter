@@ -169,7 +169,8 @@ export async function decideOwners(home: string, names: Set<string>) {
 
 export async function discoverRepos(home: string, ask = true) {
   const pending = permissions(home).discovery;
-  if (!ask && !pending) return [];
+  // Check-ins only need to walk home and run Git once an answer needs revalidating.
+  if (!ask && (!pending || !await readAnswer(pending, home))) return [];
   const installed = new Set(directories(home));
   const found = readdirSync(homedir(), { withFileTypes: true }).filter(e => e.isDirectory()).flatMap(e => {
     const dir = join(homedir(), e.name);

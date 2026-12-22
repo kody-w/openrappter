@@ -872,6 +872,38 @@ describe.skipIf(process.platform === 'win32')('how gh signs in', () => {
   });
 });
 
+describe.skipIf(process.platform === 'win32')('the session that tries to break it', () => {
+  const breaker = (body: string) => {
+    writeFileSync(join(root, 'breaker.cjs'), `const fs=require('fs');const task=fs.readFileSync('.openrappter-build/break.md','utf8');${body}`);
+    configure({ breaker: [process.execPath, join(root, 'breaker.cjs'), '{prompt}'] });
+  };
+  beforeEach(() => { note(home, 'stall', 'gateway', 'It stalled'); });
+  const trial = `fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('src.js','spoiled');fs.unlinkSync('old.test.ts');`;
+
+  it('sends what broke back to the writer, and keeps nothing of its trials', async () => {
+    writer(`fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
+    breaker(trial + `console.log(JSON.stringify(task.includes('+fixed for two')?{ok:true,problems:[]}:{ok:false,problems:['src.js: two at once, seen in a run']}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    const branch = git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build');
+    expect(git(bare, 'show', `${branch}:src.js`)).toBe('fixed for two');
+    expect(git(bare, 'ls-tree', '--name-only', branch).split('\n')).not.toContain('trial.test.ts');
+    expect(git(bare, 'ls-tree', '--name-only', branch).split('\n')).toContain('old.test.ts');
+    expect(words).toContain('tried to break it by running it and found nothing');
+  });
+
+  it('leaves a draft when it still breaks, and when nobody could try', async () => {
+    breaker(trial + `console.log('I could not.')`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain('nobody has');
+  });
+
+  it('is the reader\'s assistant with the writer\'s tools, and none beside assistants somebody chose', () => {
+    const set = buildSettings(home);
+    expect(assistants({ ...set, writer: undefined, reader: undefined })?.breaker?.[0]).toBe('copilot');
+    expect(assistants(set)?.breaker).toBeUndefined();
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('repairing its own pull request', () => {
   const failing = (head: string, more: object = {}) => ({ number: 7, title, body: words.replaceAll('\n', '\r\n'), state: 'OPEN', isDraft: false, headRefOid: head, mergeStateStatus: 'UNSTABLE', files: [{ path: 'src.js' }], reviews: [], comments: [],
     statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/someone/rappter/actions/runs/5/job/50' },
@@ -1202,6 +1234,20 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(done.message).toContain('could not finish the repair');
     expect(done.message).not.toContain('conflict');
     expect(mine().repairs).toBe(1);
+  });
+
+  it('repairs what an outside read found, though every check passed and somebody wrote on it', async () => {
+    const before = tip();
+    pr = { ...pr, comments: [{ id: 'c' }] };
+    writer(`fs.writeFileSync('seen.txt',task);fs.unlinkSync('seen.txt');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
+    expect(await repair(home, deps(), { id: '7', asked: true })).toMatchObject({ status: 'nothing' }); // No check failed.
+    expect(await repair(home, deps(), { id: '7', asked: true, read: 'It fails with two at once.' })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `${tip()}:src.js`)).toBe('fixed for two');
+    expect(git(bare, 'rev-parse', `${tip()}^1`)).toBe(before);
+    expect(words).toContain('Repaired after an outside read found faults');
+    expect(mine().repairs ?? 0).toBe(0);
+    pr = { ...pr, headRefOid: 'f'.repeat(40) };
+    expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'nothing' });
   });
 
   it('stops after two repairs, and says a person decides', async () => {

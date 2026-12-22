@@ -11,6 +11,8 @@ export const settings = z.object({
   mode: z.enum(['off', 'pr', 'merge']).default('off'),
   repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional(),
   writer: argv.optional(), reader: argv.optional(),
+  /** Tries to break a change by running it. With an own writer or reader there is one only if it is named here. */
+  breaker: argv.optional(),
   perDay: z.int().min(1).max(24).default(2), maxOpen: z.int().min(1).max(20).default(2),
   minutes: z.int().min(5).max(240).default(45),
   /** Whose faults it works on by itself: those seen here, or also what paired members say is wrong with them. The second
@@ -40,7 +42,8 @@ const attempt = z.object({
   reran: z.object({ head: z.string(), names: z.string().array(), jobs: z.string().array(), refused: z.int().default(0) }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
   /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `after` is the commit before
    * it, which GitHub may still show; `draft` whether it was a draft of the builder's own making, which the repair settles. */
-  unsaid: z.object({ title: z.string(), after: z.string(), draft: z.boolean().default(false) }).optional(),
+  unsaid: z.object({ title: z.string(), after: z.string(), draft: z.boolean().default(false),
+    /** Repaired after an outside read: a person who wrote on it asked for just this, so its words are still the builder's. */ read: z.boolean().optional() }).optional(),
   /** Hashes of the titles and texts the builder gave it. Any other is a person's, and stays. */
   words: z.string().array().optional(),
   /** What it was built from. */

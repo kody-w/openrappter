@@ -1455,13 +1455,29 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
 
     it('may write one line from both, and shows the reader what is not there as it was', async () => {
       reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+      main('long.test.ts', `import { a } from 'x';\n${old}`);
       const { done } = await both('long.test.ts', `import { a, mine } from 'x';\n${old}`, `import { a, theirs } from 'x';\n${old}`, `import { a, mine, theirs } from 'x';\n${old}`);
       expect(done.status).toBe('opened');
       expect(readFileSync(join(root, 'read'), 'utf8')).toContain("long.test.ts: import { a, theirs } from 'x';");
     });
 
+    it.each([1, 3])('keeps a test that main added, also when it has only %i line(s)', async n => {
+      main('long.test.ts', `import { a } from 'x';\n${old}`);
+      const mine_ = `import { a, mine } from 'x';\n${old}${lines('mine', 3)}`;
+      const { done, kept } = await both('long.test.ts', mine_, `import { a } from 'x';\n${old}${lines('theirs', n)}`, mine_);
+      expect(done.message).toContain('Lines of a test that main has are gone from long.test.ts');
+      expect(kept).toBe(true);
+    });
+
+    it('does not take main\'s change of a line for settled when it is just left out', async () => {
+      main('long.test.ts', `import { a } from 'x';\nexpect(a(1, 2)).toBe(3);\n${old}`);
+      const { done, kept } = await both('long.test.ts', `import { a } from 'x';\n${old}expect(mine).toBe(1);`, `import { a } from 'x';\nexpect(a(1, 2)).toBe(4);\n${old}`, `import { a } from 'x';\n${old}expect(mine).toBe(1);`);
+      expect(done.message).toContain('are gone from long.test.ts');
+      expect(kept).toBe(true);
+    });
+
     it('does not bring back what main has deleted, and is told that it was', async () => {
-      const { done, kept } = await both('old.test.ts', 'old, and mine', undefined, 'old, and mine again');
+      const { done, kept } = await both('old.test.ts', 'old, mine', undefined, 'old, mine again');
       expect(done.message).toContain('Main has deleted or moved old.test.ts, and it is back');
       expect(kept).toBe(true);
       expect(readFileSync(join(root, 'asked'), 'utf8')).toContain('CONFLICT (modify/delete)');

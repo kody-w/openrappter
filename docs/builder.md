@@ -79,7 +79,9 @@ A build runs its checks on one machine; GitHub runs them on three systems. When 
 
 A pull request that conflicts with main gets no checks from GitHub at all. The writer then gets the files with git's marks from
 both sides, with what git says of each, and the same road follows. A test that main has must keep its lines, whatever is added
-beside them, and what main deleted stays deleted.
+beside them: only a line that both sides made out of the same old one may end in a third form. An outside read can ask for a line of
+a test to be changed, not left out. The reader is shown each of these.
+What main deleted stays deleted.
 
 After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,
 reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alone. A check no machine took is not a failure. A repair counts toward `perDay`, and comes before a new build.

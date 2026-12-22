@@ -391,6 +391,22 @@ async function joinMain(git: ReturnType<typeof gitIn>, base: string, head: strin
 const linesOf = (text: string) => { const all = new Map<string, number>(); for (const line of text.split('\n')) { const plain = line.trim(); if (/[\p{L}\p{N}]/u.test(plain)) all.set(plain, (all.get(plain) ?? 0) + 1); } return all; };
 /** The lines of `was` that are not in `now`, but for those in `may`. */
 const missing = (was: string, now: string, may = new Map<string, number>()) => { const there = linesOf(now); return [...linesOf(was)].flatMap(([line, times]) => Array<string>(Math.max(0, times - (there.get(line) ?? 0) - (may.get(line) ?? 0))).fill(line)); };
+/** Whether one line can be the other, changed: at least half of the words of the longer are in both. */
+function alike(one: string, other: string) {
+  const [a, b] = [one, other].map(line => new Set(line.match(/[\p{L}\p{N}_$]+/gu)));
+  return [...a].filter(word => b.has(word)).length * 2 >= Math.max(a.size, b.size);
+}
+/**
+ * The lines of `gone` that stand there changed: for each a new one like it, which neither main nor the pull request had. Where
+ * the two are in conflict, also only when both had changed the same old line, an import say. Only those may be missing from a test
+ * of main's: what main added may not be left out, however little it is.
+ */
+function rewritten(gone: string[], now: string, onMain: string, wanted: string, before: string, conflict: boolean) {
+  const take = (from: string[], fits: (line: string) => boolean) => { const at = from.findIndex(fits); if (at >= 0) from.splice(at, 1); return at >= 0; };
+  const fresh = missing(now, `${onMain}\n${wanted}`), theirs = missing(before, wanted);
+  const old = missing(before, onMain).filter(line => take(theirs, other => other === line));
+  return gone.filter(line => (!conflict || take(old, other => alike(line, other))) && take(fresh, other => alike(line, other)));
+}
 /** For the session that tries to break the change. What it finds counts because it was seen, not because it reads well. */
 const breaking = (f: Finding, r: { cause: string; change: string; left: string }, diff: string, there = '') => `# Break a change you did not write
 
@@ -1013,9 +1029,8 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       if (!existsSync(join(dir, path)) || !isTest(path)) continue;
       const may = new Map<string, number>();
       for (const line of missing(before ?? '', wanted ?? before ?? '')) may.set(line, (may.get(line) ?? 0) + 1);
-      // Two sides that both changed one line (an import, say) end in a line of neither. A few of those the reader looks at.
-      const gone = missing(onMain, textOf(path), may);
-      if (gone.length > 3) lost.push(path); else altered.push(...gone.map(line => `${path}: ${line.slice(0, 200)}`));
+      const gone = missing(onMain, textOf(path), may), changed = rewritten(gone, textOf(path), onMain, wanted ?? before ?? '', before ?? '', !!mend.unsettled?.includes(path));
+      if (changed.length < gone.length) lost.push(path); else altered.push(...gone.map(line => `${path}: ${line.slice(0, 200)}`));
     }
     const leak = privateWhere(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
     const hidden = [...await ignored()].filter(x => !before.has(x));

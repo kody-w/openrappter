@@ -37,9 +37,11 @@ function read(path: string): unknown {
  * A direct task (a claim) is answered on a held connection, so its card closes five minutes before that connection
  * would, leaving time to do the work. A queued task (a ticket) has no connection to hold: its card waits until a
  * minute before the task itself lapses. */
+// A queued task approved late must still have time to run and hand its result back before the ticket lapses: as long as
+// a direct task gets. Otherwise the work is done, the asker is told it expired, and asks again.
 export function cardSeconds(item?: Ticket | Claim, now = Date.now()) {
   if (!item) return 300;
-  const left = 'ttl' in item ? Math.min(item.ttl, directTimeout / 1000 - 300) : (item.expires - now) / 1000 - 60;
+  const left = 'ttl' in item ? Math.min(item.ttl, directTimeout / 1000 - 300) : (item.expires - now) / 1000 - directTimeout / 1000;
   return Math.max(300, Math.floor(left));
 }
 

@@ -329,7 +329,7 @@ describe('deciding', () => {
     save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Kitchen-Box' } }));
     expect(privateIn(home, 'seen on kitchen-box')).toBeTruthy();
     expect(privateIn(home, 'ghp_' + 'a'.repeat(30))).toBeTruthy();
-    expect(privateIn(home, 'see /Users/me-laptop/x')).toBeTruthy();
+    expect(privateIn(home, 'see /Us' + 'ers/me-laptop/x')).toBeTruthy();
     expect(privateIn(home, 'AKIA' + 'A'.repeat(16))).toBeTruthy();
     expect(privateIn(home, 'RAPPTER-1 waits; see /Users/runner/work')).toBeUndefined();
     writeFileSync(join(home, 'peers.json'), '{');

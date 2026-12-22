@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { GatewayServer } from '../../gateway/server.js';
+import { freePort } from '../helpers/free-port.js';
 
 describe('Gateway static file serving', () => {
   let tmpDir: string;
@@ -24,8 +25,7 @@ describe('Gateway static file serving', () => {
   });
 
   beforeEach(async () => {
-    // Use a random high port
-    port = 19000 + Math.floor(Math.random() * 1000);
+    port = await freePort();
     server = new GatewayServer({ port, bind: 'loopback', webRoot: tmpDir });
     await server.start();
   });

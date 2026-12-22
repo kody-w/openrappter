@@ -14,7 +14,7 @@ import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { restartGateway, stopGateway } from '../cli/gateway.js';
+import { gatewaysNode, restartGateway, stopGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { call } from '../lan/client.js';
@@ -110,6 +110,8 @@ export interface Deps {
   build: (stageTs: string, install: boolean) => Promise<void>;
   /** Whether the native database module installed for this typescript folder opens a database. */
   database: (ts: string) => Promise<DatabaseState>;
+  /** Whether the gateway runs with this kind of Node, as far as anybody said. */
+  ourNode: () => boolean;
   /** Build that module where it is, also when npm is set to run no install scripts. */
   rebuild: (ts: string) => Promise<void>;
   running: () => Promise<boolean>;
@@ -237,7 +239,13 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   let lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
     !existsSync(join(ts, 'node_modules'));
   const stageTs = join(stage, 'typescript');
-  const database = await deps.database(ts);
+  let database = await deps.database(ts);
+  // Made for another version of Node: after an upgrade nobody has that one any more, and it needs the same repair as a
+  // missing module. Only a gateway that may still run on the other one is a reason to leave it.
+  if (database === 'other-node') {
+    if (deps.ourNode()) database = 'missing';
+    else deps.say(`better-sqlite3 here is made for another version of Node than this one (${process.version}), and it is not known which the gateway uses. ${lock ? 'The new build gets one for this version.' : 'It is left as it is.'} openrappter doctor says how it stands.`);
+  }
   try {
     await git(root, 'worktree', 'add', '--detach', stage, to);
     let repaired = false;
@@ -516,6 +524,7 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
     },
     database: ts => databaseState(ts),
+    ourNode: () => gatewaysNode(home).is === 'ours',
     async rebuild(ts) { await npm(ts, 'rebuild', 'better-sqlite3', '--ignore-scripts=false'); },
     // One quick probe is not proof of absence: a machine that has just built is busy and may answer late. Treating a
     // live gateway as stopped would move its files and never restart or check it.

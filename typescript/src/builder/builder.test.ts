@@ -968,7 +968,7 @@ describe.skipIf(process.platform === 'win32')('proving the builder on what it on
 
   it('gives it the change as it was, with no word of the answer or of what came later', async () => {
     known(); compares(2);
-    breaker(`fs.writeFileSync('${join(root, 'near')}',JSON.stringify([...fs.readdirSync('.'),...fs.readdirSync('..'),...(fs.existsSync('../../home/build')?fs.readdirSync('../../home/build').filter(n=>n.startsWith('clean-')):[])]));fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('${join(root, 'saw')}',JSON.stringify([fs.readFileSync('src.js','utf8'),task,x('git',['log','--all','--format=%s'],{encoding:'utf8'}),x('git',['diff','HEAD'],{encoding:'utf8'})]));
+    breaker(`fs.writeFileSync('${join(root, 'near')}',JSON.stringify([...fs.readdirSync('.'),...fs.readdirSync('..'),...fs.readdirSync('${join(home, 'build')}').filter(n=>n.startsWith('clean-'))]));fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('${join(root, 'saw')}',JSON.stringify([fs.readFileSync('src.js','utf8'),task,x('git',['log','--all','--format=%s'],{encoding:'utf8'}),x('git',['diff','HEAD'],{encoding:'utf8'})]));
       console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['something else','two at once']}))`);
     expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ pr: 7, found: true, ran: true }]);
     const near = JSON.parse(readFileSync(join(root, 'near'), 'utf8')) as string[];

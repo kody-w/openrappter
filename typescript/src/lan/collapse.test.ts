@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { runIsolated, sandbox, scratch } from './judge-runner.js';
+import { realTool, runIsolated, sandbox, scratch } from './judge-runner.js';
 import { isolateNodeFixtures, unavailable } from './sandbox-fixture.js';
 import { judge, parseVerdict } from './judge.js';
 import { grew, type BasicAgent } from '../agents/BasicAgent.js';
@@ -361,6 +361,11 @@ it('gives the same verdict when one more use is remembered, so an answer to its 
   }
   expect(await evaluate(name, doing("return 'Sunny'"), past)).toEqual(await evaluate(name, doing("return 'Sunny'"), []));
 }, 30_000);
+
+it.runIf(process.platform === 'darwin')('names the real Python and not the stand-in of Apple, which stops in the sandbox', () => {
+  expect(realTool('/usr/bin/python3')).not.toBe('/usr/bin/python3');
+  for (const other of ['/opt/homebrew/bin/python3', '/usr/bin/git']) expect(realTool(other)).toBe(other);
+});
 
 it.skipIf(process.platform === 'win32')('tries Python agents on their past uses too', async () => {
   // This fixture is ours, and the stand-in sandbox for tests runs Node only.

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two folds from one member no longer trip over each other.** The gateway's own check-in and a fold someone started could take in the same material at once; one then failed with "No approved fold" or "Holding hash mismatch" and could undo what the other had just taken in. One now waits for the other, also between processes.
 - **Macs do their resting work.** The gateway rests only with 4 GB of memory to spare, and counted only pages macOS calls free. macOS keeps those near zero and gives up cached files when asked, so a Mac with 6 GB to spare showed 1.5 and never did a single pass: no pulse, no look for updates, no tidying, and a builder that was switched on would not have started. It now counts cached files as available, as Activity Monitor does.
 - **The Mac app no longer installs the gateway at the lowest priority.** It was marked as a background process, so on a busy Mac it froze for seconds to minutes and other members took it for gone. A gateway installed before keeps the old setting until the app installs it again.
 - **A gateway that finds its port taken ends instead of staying behind.** It looked alive to the system that keeps it running, so nothing took over when the other one stopped. An update also gives a supervised gateway five minutes to come back before starting one itself.

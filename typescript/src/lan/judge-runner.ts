@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
@@ -9,6 +9,9 @@ export async function scratch<T>(work: (dir: string) => Promise<T>, root = tmpdi
   try { return await work(dir); }
   finally { rmSync(dir, { recursive: true, force: true }); }
 }
+
+const windows = process.platform === 'win32';
+const system32 = () => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
 
 // No shell expansion. Snapshot file arguments so the bytes hashed are the bytes run.
 export function command(text: string, { snapshotFiles = true, requireAbsolute = false } = {}) {
@@ -45,18 +48,21 @@ export function runIsolated(dir: string, argv: string[], copies: number, input =
     PATH: '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin', LANG: 'en_US.UTF-8',
   };
   const isolated = sandbox.launch(dir, argv, readOnly, writable);
-  const launch = idle ? ['/usr/bin/nice', '-n', '15', ...isolated] : isolated;
+  const launch = idle && !windows ? ['/usr/bin/nice', '-n', '15', ...isolated] : isolated;
   return runCommand(launch, input, timeout, idle, { cwd: dir, env });
 }
 
 export function runCommand([tool, ...args]: string[], input: string, timeout: number,
   idle?: () => boolean, isolation?: { cwd: string; env: NodeJS.ProcessEnv }) {
   return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
-    const child = spawn(tool, args, { ...isolation, detached: true });
+    const child = spawn(tool, args, { ...isolation, detached: !windows, windowsHide: true });
     let stdout = '', stderr = '', failure = '';
     function stop(reason: string) {
       failure = reason;
-      if (child.pid) {
+      if (child.pid && windows) {
+        // Windows has no process groups to signal: end the program and everything it started.
+        spawnSync(join(system32(), 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+      } else if (child.pid) {
         try { process.kill(-child.pid, 'SIGKILL'); }
         catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') reject(e); }
       }

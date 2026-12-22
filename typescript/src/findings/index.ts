@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { save } from '../lan/peers.js';
 import { BUILD } from '../version.js';
 
-export const kinds = ['doctor', 'update', 'stall', 'test', 'note'] as const;
+export const kinds = ['doctor', 'update', 'stall', 'crash', 'test', 'note'] as const;
 const text = z.string().min(1).max(600);
 const finding = z.object({
   v: z.literal(1),

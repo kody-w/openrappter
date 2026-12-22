@@ -9,6 +9,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { inspect } from 'node:util';
+import { note } from '../findings/index.js';
 import { addVisit } from '../visits/index.js';
 import { serviceFile } from '../infra/hatch-service.js';
 import { config, homeDir, save } from '../lan/peers.js';
@@ -145,6 +147,28 @@ function lanReady() {
     const socket = createConnection(socketPath(homeDir()));
     const finish = (ready: boolean) => { socket.destroy(); resolve(ready); };
     socket.once('connect', () => finish(true)).once('error', () => finish(false)).setTimeout(1000, () => finish(false));
+  });
+}
+
+/**
+ * A crash leaves its reason behind: a finding, the full error on stderr, and a non-zero exit so the supervisor starts
+ * the gateway again. Node hands a rejection nobody handled to this same event. The state is unknown: never carry on.
+ */
+export function recordCrashes() {
+  const home = homeDir();
+  process.on('uncaughtException', (error: unknown) => {
+    try {
+      const { name, message, stack, code, cause } = (error instanceof Error ? error
+        : { name: 'Thrown value', message: inspect(error) }) as NodeJS.ErrnoException;
+      // Our own frames, each with only the last folder of its path.
+      const frames = (stack ?? '').split('\n').filter(line => /^\s+at /.test(line) && !/node:|node_modules/.test(line))
+        .map(line => line.trim().replace(/[^\s(]*[/\\]([^/\\\s(]+[/\\][^/\\\s(]+:\d+:\d+)/, '$1'));
+      const why = cause instanceof Error ? ` (cause: ${cause.message.slice(0, 100)})` : '';
+      // Named by place, not by message or line: a restart loop must count up one finding, not write a new one each time.
+      note(home, 'crash', [name, code, frames[0]?.replace(/:\d+:\d+/, '')].filter(Boolean).join(' '),
+        [`${name}: ${message.slice(0, 200)}${why}`, ...frames].join(' '));
+      console.error('Gateway crashed:', error);
+    } finally { process.exit(1); }
   });
 }
 
@@ -291,6 +315,7 @@ export function registerGatewayCommand(program: Command): void {
     .option('-b, --bind <bind>', 'Bind address (loopback|all)', 'loopback')
     .option('--token <token>', 'Auth token')
     .action(async (options) => {
+      recordCrashes();
       const { GatewayServer } = await import('../gateway/server.js');
       const { doorsEnabled } = await import('../gateway/doors.js');
       const port = parseInt(options.port, 10);

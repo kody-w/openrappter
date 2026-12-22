@@ -168,7 +168,7 @@ function privateAddress(text: string): string | undefined {
   for (const [mail] of text.matchAll(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi)) {
     if (!/@([\w-]+\.)*example\.(com|org|net)$|\.(invalid|test|example|localhost)$|^git@|^noreply@/i.test(mail)) return 'an email address (use name@example.com)';
   }
-  for (const [phone] of text.matchAll(/(?<![\w.+])(?:\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,6}|\(\d{3}\)\s?\d{3}-\d{4}|(?<!-)\d{3}-\d{3}-\d{4})(?![\d-])/g)) {
+  for (const [phone] of text.matchAll(/(?<![\w.+])(?:\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,6}|\(\d{3}\)\s?\d{3}-\d{4}|(?<!-)(?:1[ .-])?[2-9]\d{2}([ .-])[2-9]\d{2}\1\d{4})(?![\d-])/g)) {
     if (!/^(555|\d{3}555)/.test(phone.replace(/\D/g, '').slice(-10))) return 'a phone number (use +1 555 010 0000)';
   }
 }
@@ -192,10 +192,10 @@ export function privateIn(home: string, text: string): string | undefined {
   if (names.some(n => n && n.length > 3 && !generic.test(n) && whole(n))) return 'a name or address of this pack';
   // A short name is an ordinary word too often; next to one of these it is an address or a path.
   if (names.some(n => n && n.length > 1 && n.length <= 3 && new RegExp(`(@|[/\\\\])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])|(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@`, 'i').test(text))) return 'a name of this pack';
-  if (/(\/Users\/|\/home\/|C:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w|-Users-(?!(runner|user|you|me|name)-)\w+-/i.test(text)) return 'a home folder path';
+  if (/(\/Users\/|\/home\/|C:\\+Users\\+)(?!(runner|user|you|me|name)(?![\w.-]))[\w.-]+|(^|[\s"'`(=:])\/root\/\w|-Users-(?!(runner|user|you|me|name)(?!\w))\w+/i.test(text)) return 'a home folder path';
   const address = privateAddress(text);
   if (address) return address;
-  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b(glpat-|hf_|sk_live_|rk_live_|xapp-|ya29\.|GOCSPX-)[\w-]{16,}|\b\d{8,10}:[A-Za-z0-9_-]{35}\b|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
+  if (/\b(gh[pousr]_|github_pat_|sk-[a-z]*-?|xox[abprs]-)[A-Za-z0-9_-]{16,}|\bAKIA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.|:\/\/[^\s/:@]+:[^\s/@]+@|-----BEGIN [A-Z ]*PRIVATE KEY|\bnpm_[A-Za-z0-9]{30,}|\b(glpat-|hf_|sk_live_|rk_live_|xapp-|ya29\.|GOCSPX-)[\w-]{16,}|(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![\w-])|\bBearer\s+[\w.~+/-]{20,}|secret\w*["'\s:=]{1,6}[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])/i.test(text)) return 'something that looks like a key';
 }
 /** Added lines, found by counting through each hunk: a line that itself starts with "++" is still a line. */
 export function addedLines(diff: string): string[] {

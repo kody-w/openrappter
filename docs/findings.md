@@ -21,6 +21,8 @@ openrappter findings --all --json
 | `update` | a build did not compile here, could not be moved into place, or was put back | a later build is taken and passes its checks |
 | `stall` | the gateway did not answer for five seconds or more (other members see that as vanishing); sleep that macOS or Windows recorded does not count | by hand, or by a builder that fixed the cause |
 | `crash` | an error nobody caught, or a rejected promise nobody handled, ended the gateway; it exits with code 1 so a supervisor starts it again, and prints the full error on standard error | by hand, or by a builder that fixed the cause |
+| `complaint` | the gateway said the same thing went wrong three times or more, over an hour or longer; counted once a day | by hand, or by a builder that fixed the cause |
+| `test` | a test file failed beside the others and passed alone while the builder checked a change that does not touch it; built once it was seen twice | a later run in which all pass together |
 | `note` | someone ran `findings add` | by hand |
 
 The same fault seen again raises the count on the same item; a closed one that
@@ -47,13 +49,12 @@ with `--pack`. What a member said is kept for a day.
 
 ## What stays private
 
+A complaint is counted by its wording, without names, paths, addresses, numbers and quoted words, as far as it can tell them. What could be a token is
+taken out of the detail.
+
 A finding names machines, paths and builds. It goes to paired members at most,
 and a member first takes its own names, user name, home folder and the names and
 addresses of the members it knows out of the text; one that names them in its
 subject stays where it is. Nothing here posts to GitHub
 or anywhere else. Whoever picks an item up writes the public issue or pull request
 in their own words and leaves private names out.
-
-## Not built yet
-
-A `test` kind fed by a failing test run.

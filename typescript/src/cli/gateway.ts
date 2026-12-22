@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import { z } from 'zod';
 import { note } from '../findings/index.js';
+import { hearComplaints, redact } from '../findings/complaints.js';
 import { addVisit } from '../visits/index.js';
 import { serviceFile } from '../infra/hatch-service.js';
 import { config, homeDir, save } from '../lan/peers.js';
@@ -172,11 +173,12 @@ function lanReady() {
 }
 
 /**
- * A crash leaves its reason behind: a finding, the full error on stderr, and a non-zero exit so the supervisor starts
+ * What this gateway says goes wrong is heard, and a crash leaves its reason behind: a finding, the full error on stderr, and a non-zero exit so the supervisor starts
  * the gateway again. Node hands a rejection nobody handled to this same event. The state is unknown: never carry on.
  */
 export function recordCrashes() {
   const home = homeDir();
+  hearComplaints(home);
   process.on('uncaughtException', (error: unknown) => {
     try {
       console.error('Gateway crashed:', error);
@@ -187,9 +189,6 @@ export function recordCrashes() {
 }
 
 const here = new URL('../../', import.meta.url).href;
-/** Messages quote addresses and headers. What could be a token does not go into a file others are given to read. */
-const redact = (text: string) => text.replace(/\d{6,}:[\w-]{20,}/g, '…').replace(/\?[^\s)"']+/g, '?…').replace(/(:\/\/)[^\s/@]+@/g, '$1…@').replace(/[\w+=-]{24,}/g, '…');
-
 /** What a crash is called and what is written down about it. Named by place, not by message or line: a restart loop must
  * count up one finding, not write a new one each time. */
 export function crashNote(error: unknown, own = here) {

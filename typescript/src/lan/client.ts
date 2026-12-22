@@ -33,7 +33,13 @@ export class PeerError extends Error {
   }
 }
 
-export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string, timeout = 5000) {
+// These answer with bytes the member first has to gather: git packs a repository for a fetch, and an inventory may
+// need a scan. Shorter than the 30-second check-in, so one slow transfer never overlaps the next.
+const transferTimeout = 20_000;
+const transfers = new Set(['peer.fetch', 'peer.holdings']);
+
+export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string,
+  timeout = transfers.has(method) ? transferTimeout : 5000) {
   return new Promise<{ id: string; result: unknown }>((resolve, reject) => {
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,

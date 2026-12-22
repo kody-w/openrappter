@@ -149,11 +149,13 @@ const known = {
   claude: {
     // Safe mode: no hooks, plugins or settings from this machine or from the checkout.
     writer: ['claude', '-p', '{prompt}', '--safe-mode', '--permission-mode', 'acceptEdits', '--no-session-persistence', '--allowedTools',
-      'Read,Edit,Write,Grep,Glob,Bash(npx vitest:*),Bash(npx tsc:*),Bash(npx eslint:*),Bash(python3 -m pytest:*),Bash(git diff:*),Bash(git log:*),Bash(git status:*)'],
+      'Read,Edit,Write,Grep,Glob,Bash(npx vitest:*),Bash(npx tsc:*),Bash(npx eslint:*),Bash(npm test:*),Bash(npm run lint:*),Bash(npm run build:*),Bash(python3 -m pytest:*),Bash(git diff:*),Bash(git log:*),Bash(git status:*)'],
     reader: ['claude', '-p', '{prompt}', '--safe-mode', '--no-session-persistence', '--tools', 'Read,Grep,Glob'],
   },
   copilot: {
     writer: ['copilot', '-p', '{prompt}', '--no-ask-user', '--disallow-temp-dir', '--allow-tool', 'write', '--allow-tool', 'shell(npx vitest:*)', '--allow-tool', 'shell(npx tsc:*)',
+      // Its rules know npm by one subcommand and python3 by none, so "npm run" is every script and pytest needs its own name.
+      '--allow-tool', 'shell(npx eslint:*)', '--allow-tool', 'shell(npm test:*)', '--allow-tool', 'shell(npm run:*)', '--allow-tool', 'shell(pytest:*)',
       '--deny-tool', 'shell(git push)', '--deny-tool', 'shell(gh:*)'],
     reader: ['copilot', '-p', '{prompt}', '--no-ask-user', '--disallow-temp-dir', '--no-custom-instructions', '--deny-tool', 'write', '--deny-tool', 'shell'],
   },
@@ -287,6 +289,9 @@ ${problems.map(p => `- ${p}`).join('\n')}
    nothing and say so.
 3. Fix the cause with the smallest change that does it. Do not raise a limit or skip a check just to hide the fault.
    No other clean-up. Add a test that fails without the fix. Update the docs if behaviour changes.
+   Run that test. From the folder typescript: npx vitest run <file>, npx tsc --noEmit, npm run lint, npm test. From the
+   folder python: python3 -m pytest <file>, or pytest <file>. Go into the folder with cd and && in the same command. Other
+   commands are refused; do without them. All checks run again after you.
 4. Do not commit, push, open anything on GitHub, delete a test, or touch files outside this folder.
 5. Never write machine names, user names, addresses or home folder paths from the fault into code, tests or your answer.
 

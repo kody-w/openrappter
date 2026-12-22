@@ -76,7 +76,7 @@ function launch(root: string, cwd: string, python: string, pidFile: string) {
     fs.writeFileSync(pidFile, String(process.pid), { flag: 'wx' });
     let child;
     try {
-      child = spawn(python, ['brainstem.py'], {
+      child = spawn(python, ['brainstem.py'], { windowsHide: true,
         cwd, detached: true, stdio: ['ignore', log, log],
       });
     } finally {

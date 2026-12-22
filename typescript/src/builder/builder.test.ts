@@ -647,6 +647,13 @@ describe('deciding', () => {
     const set = { ...buildSettings(home), writer: undefined, reader: undefined };
     const both = assistants(set, () => true)!;
     expect([both.writer[0], both.reader[0]]).toEqual(['claude', 'copilot']);
+    // CLAUDE.md tells the writer to use npm test and npm run lint; refused those, it once gave up on testing at all.
+    const copilot = assistants(set, name => name === 'copilot')!;
+    for (const command of ['npm test', 'npm run', 'npx vitest', 'npx tsc', 'npx eslint']) {
+      expect(copilot.writer.join(' ')).toContain(`shell(${command}:*)`);
+      expect(both.writer.join(' ')).toContain(`Bash(${command}`);
+      expect([...both.reader, ...copilot.reader].join(' ')).not.toContain(command);
+    }
     expect(assistants(set, name => name === 'claude')?.reader[0]).toBe('claude');
     expect(assistants(set, () => false)).toBeUndefined();
     const shape = z.object({ ok: z.boolean() });

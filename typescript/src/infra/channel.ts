@@ -60,7 +60,7 @@ export function saveChannelConfig(config: ChannelConfig): void {
 // ── Git helpers ─────────────────────────────────────────────────────────────
 
 function git(cmd: string, cwd: string): string {
-  return execSync(`git ${cmd}`, { cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+  return execSync(`git ${cmd}`, { cwd, windowsHide: true, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 }
 
 function detectRepoDir(): string {

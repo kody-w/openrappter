@@ -12,12 +12,14 @@ import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
-import { closeFinding, findings, type Finding } from '../findings/index.js';
+import { closeFinding, type Finding } from '../findings/index.js';
+import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
 import { buildSettings, buildState, folder, holdsMerge, mayStart, needsPerson, next, openPulls, pull, storeState,
   type Attempt, type Settings } from './state.js';
 export * from './state.js';
+export { common };
 
 const exec = promisify(execFile);
 const minute = 60_000;
@@ -165,6 +167,9 @@ export function assistants(set: Settings, has = installed) {
   return writer && reader ? { writer, reader } : undefined;
 }
 
+/** What an assistant says when it is installed and nobody signed it in. Short: a long answer that mentions a login is an answer. */
+export const notSignedIn = (out: string) => out.length < 600 && /not logged in|\/login|log ?in (first|required)|not (signed in|authenticated)|no authentication|please (sign|log) ?in/i.test(out);
+
 /** The last JSON object in an answer that fits. Assistants put words, or a code fence, round it. */
 export function lastJson<T>(text: string, shape: z.ZodType<T>): T | undefined {
   const end = text.lastIndexOf('}') + 1;
@@ -200,8 +205,6 @@ function privateAddress(text: string): string | undefined {
 }
 
 const generic = /^(rappter-\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|runner|root|user|admin|openrappter)$/i;
-/** Account names that say nothing about anyone, and are words in code. */
-export const common = /^(node|dev|developer|ubuntu|debian|fedora|docker|vagrant|ec2-user|pi|git|app|web|code|test|build|home|local|default|guest|mac|me|main|runner|root|user|admin)$/i;
 /** What must not leave this machine: its own names, its peers' names, addresses and tokens, home folders, keys. */
 export function privateIn(home: string, text: string): string | undefined {
   const names = [hostname(), hostname().replace(/\..*$/, ''), homedir(), home,
@@ -343,7 +346,8 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   const set = buildSettings(home);
   const why = set.invalid ? 'the builder settings in config.json are not valid' : opts.asked ? undefined : mayStart(set, buildState(home));
   if (why) return refused(why);
-  const list = findings(home);
+  // A person who names a fault may name any; by itself it keeps to what the owner allowed.
+  const list = workList(home, opts.id ? 'pack' : set.faults);
   const f = opts.id ? list.find(item => item.id.startsWith(opts.id!)) : next(list, buildState(home));
   if (!f) return { status: 'nothing', message: opts.id ? 'No open finding with that id.' : 'No open finding to build.' };
   if (openPulls(buildState(home)).some(([id]) => id === f.id)) return { status: 'nothing', message: `#${buildState(home).attempts[f.id].pr} is already open for ${f.id}.` };
@@ -430,7 +434,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       }
       claim = mine;
     }
-    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0 });
+    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, foreign: !f.from.includes('here') });
     const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: claim ?? '', holds: sha => { claim = sha; }, started: () => {
       started = true;
       const s = buildState(home);
@@ -470,7 +474,7 @@ function remember(home: string, f: Finding, change: Partial<Attempt> & Pick<Atte
   storeState(home, s);
 }
 
-interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[] }; repo: string; f: Finding;
+interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[] }; repo: string; f: PackFinding;
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void }
 
 async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts, started, claim, holds }: Job): Promise<Result> {
@@ -510,10 +514,17 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   let kept: { tree: string; files: string[]; ran: string[] } | undefined;
   let files: string[] = [];
   started();
+  let asked = pair;
   for (let round = 1; round <= rounds && Date.now() < until; round++) {
     deps.log(round === 1 ? `Building ${f.id}: ${f.subject}` : `Round ${round}: ${problems.length} thing(s) to fix`);
     kept = undefined;
-    const { answer, out } = await ask(pair.writer, 'task.md', task(f, problems), report);
+    let { answer, out } = await ask(asked.writer, 'task.md', task(f, problems), report);
+    const other = !answer && notSignedIn(out) && !set.writer && !set.reader ? assistants(set, name => name !== asked.writer[0] && installed(name)) : undefined;
+    if (other) {
+      deps.log(`${asked.writer[0]} is not signed in here; ${other.writer[0]} writes and reads`);
+      asked = other;
+      ({ answer, out } = await ask(asked.writer, 'task.md', task(f, problems), report));
+    }
     if (!answer) return { status: 'gave-up', message: `The writer gave no usable answer: ${tail(out, 200)}` };
     if (!answer.fixed) return { status: 'not-code', message: `No code change: ${answer.reason}` };
     said = answer;
@@ -548,7 +559,12 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     if (result.failed) { problems = [result.failed]; continue; }
     if (await snapshot() !== tree) { problems = ['Files in the checkout changed while the checks ran. A test must clean up after itself.']; continue; }
     deps.log('A second reader is reading it');
-    const read = await ask(pair.reader, 'review.md', review(f, said, diff, result.ran), verdict);
+    let read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran), verdict);
+    if (!read.answer && notSignedIn(read.out) && !set.reader && asked.reader[0] !== asked.writer[0]) {
+      deps.log(`${asked.reader[0]} is not signed in here; ${asked.writer[0]} reads too, in a session of its own`);
+      asked = { ...asked, reader: assistants(set, name => name === asked.writer[0])?.reader ?? asked.reader };
+      read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran), verdict);
+    }
     problems = !read.answer ? ['The second reader gave no usable answer.'] : read.answer.problems.length ? read.answer.problems :
       read.answer.ok ? [] : ['The second reader objected without saying why.'];
     kept = { tree, files, ran: result.ran };
@@ -576,13 +592,13 @@ ${plain(said.change)}
 
 1. **Answers** finding ${f.id}.
 2. **Checks** run where it was built: ${kept.ran.join(', ') || 'none, no local check covers these files'}. CI's private-text check and the Mac app build were not run there.
-3. **Second reader** (${pair.reader[0].split('/').pop()}, in a session of its own): ${approved ? 'no objection left' : `still objects:\n${objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n')}`}
-4. **Not run on a live member.**${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
+3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved ? 'no objection left' : `still objects:\n${objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n')}`}
+4. **Not run on a live member.**${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}
 Built by \`openrappter builder\` (docs/builder.md).
 `;
   const head = await commit(clean, kept.tree, base,
-    `${title}\n\nfinding ${f.id}\nWritten by ${pair.writer[0].split('/').pop()}, read by ${pair.reader[0].split('/').pop()}.`);
+    `${title}\n\nfinding ${f.id}\nWritten by ${asked.writer[0].split('/').pop()}, read by ${asked.reader[0].split('/').pop()}.`);
   const local = opts.local || (!opts.asked && buildSettings(home).mode === 'off'); // Switched off while it was working.
   if (local) {
     writeFileSync(join(folder(home), 'result.md'), `# ${title}\n\n${body}`);
@@ -593,7 +609,7 @@ Built by \`openrappter builder\` (docs/builder.md).
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped by hand' }; }
   // Noted before asking for the pull request: should this copy go down now, it knows its own by the commit.
-  remember(home, f, { outcome: 'building', head, approved, files, based });
+  remember(home, f, { outcome: 'building', head, approved, files, based, foreign: !f.from.includes('here') });
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.
@@ -633,7 +649,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
   const lines: string[] = [];
   for (const [id, a] of repo ? mine : []) {
     const look = async () => pull.parse(JSON.parse(await deps.gh('pr', 'view', String(a.pr), '-R', repo!, '--json',
-      'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments')));
+      'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments,mergedAt')));
     try {
       let p = await look();
       if (p.state === 'OPEN' && a.refreshing && p.headRefOid !== a.head &&
@@ -663,7 +679,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
       }
       if (p.state === 'MERGED') {
-        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), waiting: undefined });
+        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), mergedAt: Date.parse(p.mergedAt ?? '') || undefined, waiting: undefined });
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
       lines.push(`#${a.pr} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}`);

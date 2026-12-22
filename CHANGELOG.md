@@ -9,12 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Paired members share their work lists.** `openrappter findings --pack` shows what went wrong on every member, and a member whose builder is on tells the others what it fixed. With `builder on --pack` it also works on their faults; a person merges those. A member takes its own names and folders out of the text first. See [docs/findings.md](docs/findings.md).
 - **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
 
 ### Fixed
 
 - **The Mac app no longer installs the gateway at the lowest priority.** It was marked as a background process, so on a busy Mac it froze for seconds to minutes and other members took it for gone. A gateway installed before keeps the old setting until the app installs it again.
 - **A gateway that finds its port taken ends instead of staying behind.** It looked alive to the system that keeps it running, so nothing took over when the other one stopped. An update also gives a supervised gateway five minutes to come back before starting one itself.
+- **A question about an update goes away when it no longer matters.** "Update to build X?" stayed open after the machine had that build or a newer one. It is now closed, without an answer in your name.
+- **The reply to a remote task is kept when the waiting command ends.** A task delivered directly left no record on the sender, so stopping the command lost the answer. It is now noted before it is sent, the member hands its answer back at a later check-in, and `openrappter lan outbox read <id>` shows it. See `docs/lan.md`.
+- **A member is found on whichever network port it uses.** Discovery announced itself, and looked, on a single port, on a Mac always the first one. A Mac mini on Wi-Fi whose Ethernet port held some address could not be found to join, though paired machines reached it. It now uses every network the machine is on.
 - **A gateway crash leaves its reason behind.** An error nobody caught, or one discarded promise that rejected, ended the gateway and no finding said so. It is now written down as a `crash` finding with a shortened stack, and the gateway still exits with a non-zero code so its supervisor starts it again. See `docs/findings.md`.
 - **git is no way round an approval.** An assistant's shell could still have git write into the OpenRappter home, or start a program named by a repository it had made itself, without asking. git commands that write there now ask first, the file tool writes nothing below a `.git` folder, and git runs with settings that win over the repository's. Folders with a space in their name no longer make every git command ask.
 - **A restarted member can be found on the network again.** A gateway that started while the copy it replaced was still answering heard its own name, took it for a stranger's and never announced itself, so new machines could not find it to join until another restart. It now always announces itself, and does so afresh every ten minutes in case the network went away. Another program holding the discovery port no longer ends the gateway.

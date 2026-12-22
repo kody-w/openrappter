@@ -12,6 +12,7 @@ openrappter builder               # what it did, what is next, what it waits for
 openrappter builder run [id]      # build one finding now
 openrappter builder run --local   # the same, but keep it here as <home>/build/result.patch
 openrappter builder follow        # look at its open pull requests now
+openrappter builder repair [id]   # repair one whose checks failed on GitHub
 ```
 
 Ctrl-C stops a build and frees what it held.
@@ -44,6 +45,19 @@ It runs on macOS and Linux.
 What the reader reads and what is pushed are the same git tree, taken once, and the checks ran with exactly those files in
 place. The builder makes every commit, push and GitHub call itself, from its own clone, so settings, hooks or filters
 left in the checkout play no part.
+
+## When its checks fail on GitHub
+
+A build runs its checks on one machine; GitHub runs them on three systems. When one fails there:
+
+1. It asks GitHub for the same check on the same commit again. Checks do fail by chance.
+2. When it fails again, the writer gets that part of the log, and the change as it stands together with today's `main`.
+   The same checks and the second reader follow.
+3. Only a repair the reader has no objection to is pushed, on top of the same branch. The pull request's text is written
+   anew; nothing is added as a comment.
+
+After two repairs a person decides. Once somebody comments, reviews or pushes, it is theirs, and the builder leaves it
+alone. A check no machine took is not a failure. A repair counts toward `perDay`, and comes before a new build.
 
 ## What it merges
 
@@ -93,7 +107,6 @@ names another repository (`owner/name`); by default it is the one this copy was 
 ## Not built yet
 
 - A limit on tries across the pack: each member counts its own three.
-- A pull request whose CI fails is reported, not repaired.
 - Building from GitHub issues. Only findings are read.
 - Stopping a build that is running when you turn the builder off. A build it started
   by itself finishes and keeps the result here as a patch, unpushed; one you started with `run` still pushes.

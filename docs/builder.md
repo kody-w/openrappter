@@ -123,6 +123,10 @@ merge those yourself. To give your word once for more places, name them:
 { "builder": { "mergePaths": ["typescript/src/lan/", "typescript/src/cli/pack.ts"] } }
 ```
 
+When all of this holds except that a person has to merge it, the builder asks you on a card, also without `--merge`: Merge it,
+Not now, or No, close it. The card reaches your phone like any other. A yes is for the commit and the comments you were
+asked about; a new commit or comment is a new question. Nobody who stands in for you can say yes.
+
 A pull request you close without merging is a no: that finding is not built again.
 
 ## Limits

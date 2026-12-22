@@ -66,6 +66,16 @@ it('hides every other word, whatever it is called and wherever it lies', async (
   expect(text).toContain('not shown');
 });
 
+it('takes a number for an amount by whole words, and closes what lies under a secret name', async () => {
+  writeSettings({ account: 48151623, passport: 48151623, cvv: 48151623, iv: 48151623, admin: 48151623, sms: 48151623, support: 48151623, apiTokens: 48151623, tokens: 48151623, ms: 48151623,
+    channel: '415-555-1234', provider: 'correct horse battery staple', secret: { type: 'hunter', port: 48151623 }, hunter4: { mode: 'pr' } });
+  expect(JSON.stringify((await ask('config.get')).result)).not.toMatch(/48151623|555|horse|hunter/);
+  const fine = { port: 18790, lan: { port: 18791, timeoutMs: 5000 }, agent: { maxTokens: 4096, model: 'claude-opus-5-5', temperature: 0.5 }, memory: { chunkTokens: 512 },
+    builder: { perDay: 3, maxOpen: 2, minutes: 45 }, cron: [{ schedule: '0 9 * * 1-5' }], timezone: 'America/New_York', v: 1 };
+  writeSettings(fine);
+  expect(JSON.parse((await ask('config.get')).result.raw)).toEqual(fine);
+});
+
 it('says nothing of what stands in a settings file it cannot read', async () => {
   for (const broken of ['{"token":abc123}', '{"callsign":{"pass":"abc123"}}', '["abc123"]']) {
     writeFileSync(join(home, 'config.json'), broken);

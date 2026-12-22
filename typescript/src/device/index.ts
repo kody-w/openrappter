@@ -151,8 +151,9 @@ async function systemd(d: Deps): Promise<Job[]> {
   return (await read()).filter(u => mine.includes(u.unit) && !own.test(u.unit)).map(u => {
     const start = /^ExecStart=\s*(.+)$/m.exec(readFileSync(join(dir, u.unit), 'utf8'))?.[1] ?? '';
     // A one-time job is `activating` for as long as it runs. Whether that is too long cannot be told here.
-    const state = u.active === 'failed' ? 'failing' as const : u.active === 'activating' ? 'unknown' as const : 'well' as const;
-    return { name: u.unit, kept: 'systemd' as const, runs: start, state, ...(state === 'failing' ? { why: 'systemd reports it as failed' } : state === 'unknown' ? { why: busy } : {}) };
+    const down = u.active === 'failed' ? 'systemd reports it as failed' : u.sub === 'auto-restart' ? 'it ended and systemd starts it again and again' : undefined;
+    const state = down ? 'failing' as const : u.active === 'activating' ? 'unknown' as const : 'well' as const;
+    return { name: u.unit, kept: 'systemd' as const, runs: start, state, ...(state === 'failing' ? { why: down } : state === 'unknown' ? { why: busy } : {}) };
   });
 }
 
@@ -168,13 +169,14 @@ const taskList = z.object({ me: z.string().array(), home: z.string(), tasks: tas
  */
 export function plainlyTheirs(t: z.infer<typeof task>, me: string[], home: string) {
   const same = (name?: string | null) => !!name && me.some(m => m.toLowerCase() === name.toLowerCase());
-  // What it starts: the program, or what follows when the program is there to run scripts. A folder that is only named further
+  // What it starts: the program, or the script when the program is there to run scripts. A folder that is only named further
   // on, such as one to scan, says nothing about whose it is.
   const words = (t.runs ?? '').toLowerCase().replaceAll('/', '\\').match(/"[^"]*"|\S+/g)?.map(w => w.replaceAll('"', '')) ?? [];
   const script = /(^|\\)(python\d*|pythonw|py|node|powershell|pwsh|cmd|wscript|cscript|bash|sh|ruby|perl)(\.exe)?$/.test(words[0] ?? '');
-  const base = `${home.toLowerCase()}\\`, begun = words.slice(0, script ? undefined : 1).filter(w => w.startsWith(base));
+  const base = `${home.toLowerCase()}\\`, file = words.indexOf('-file');
+  const begun = (script ? file > 0 ? words[file + 1] : words.slice(1).find(w => !/^[-\\]\w/.test(w)) : words[0]) ?? '';
   return !/^\\Microsoft\\/i.test(t.folder) && !t.admin && same(t.user) && !/openrappter/i.test(t.name) &&
-    (same(t.author) || (!t.author?.trim() && home !== '' && begun.length > 0 && !begun.some(w => w.startsWith(`${base}appdata\\`))));
+    (same(t.author) || (!t.author?.trim() && home !== '' && begun.startsWith(base) && !begun.startsWith(`${base}appdata\\`)));
 }
 async function schtasks(d: Deps): Promise<Job[]> {
   const text = await d.run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',

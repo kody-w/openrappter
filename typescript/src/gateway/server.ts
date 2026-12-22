@@ -37,6 +37,7 @@ import { registerNeedsMethods, watchNeeds } from './methods/needs-methods.js';
 import { checkDoor } from './doors.js';
 import type { RappterManager } from './rappter-manager.js';
 import { VERSION } from '../version.js';
+import { z } from 'zod';
 import { modelState } from './model-state.js';
 import { cancelDeferredChat } from './later.js';
 
@@ -51,6 +52,13 @@ const VOICE_DELIMITER = '|||VOICE|||';
 const MAX_PAYLOAD = 5_000_000;
 /** An unauthenticated POST is always refused; this is only enough to read its id. */
 const UNAUTHENTICATED_PAYLOAD = 65_536;
+
+const words = z.string().refine(text => !!text.trim());
+const chatQuestion = z.object({
+  user_input: words.optional(), message: words.optional(), query: words.optional(),
+  conversation_history: z.array(z.object({ role: z.string(), content: z.unknown() })).nullish().transform(list => list ?? []),
+  session_id: z.string().trim().min(1).max(200).nullish(),
+}).refine(q => q.user_input ?? q.message ?? q.query);
 
 /** Parse a response that may contain a |||VOICE||| delimiter into formatted + voice parts */
 function parseVoiceDelimiter(content: string): { text: string; voiceText: string } {
@@ -546,10 +554,9 @@ export class GatewayServer {
               res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32601, message: `Method not found: ${parsed.method}` } }));
             }
           } else {
-            // Plain chat message (backwards compatible)
-            const chatMsg = parsed.message || parsed.query || body;
-            const status = this.getStatus();
-            res.end(JSON.stringify({ response: `Received: ${chatMsg}`, status }));
+            const { status, answer } = await this.answerChat(parsed);
+            res.writeHead(status);
+            res.end(JSON.stringify(answer));
           }
         } catch {
           res.writeHead(400);
@@ -1189,6 +1196,37 @@ export class GatewayServer {
     // Rappter multi-soul methods
     if (this.rappterManager) {
       registerRappterMethods(this, { rappterManager: this.rappterManager });
+    }
+  }
+
+  /**
+   * One question, one answer, the way a Brainstem is asked: `{ user_input, conversation_history?, session_id? }` ->
+   * `{ response, session_id }`. The menu bar app and other local programs talk to this gateway so. A conversation with an
+   * id is kept with the others, so every window shows it; without one the question stands alone.
+   */
+  private async answerChat(asked: unknown): Promise<{ status: number; answer: object }> {
+    const read = chatQuestion.safeParse(asked);
+    if (!read.success) return { status: 400, answer: { error: 'user_input is required: a text that is not empty. conversation_history is a list of { role, content }.' } };
+    const { conversation_history: told, session_id: id } = read.data;
+    const message = (read.data.user_input ?? read.data.message ?? read.data.query)!.trim();
+    if (!this.agentHandler) return { status: 503, answer: { error: 'No assistant is running in this gateway yet' } };
+    const say = (role: 'user' | 'assistant', content: string) =>
+      id && this.appendMessage(id, { id: `msg_${randomUUID().slice(0, 8)}`, role, content, timestamp: new Date().toISOString() });
+    const kept = id ? this.sessionStore.get(id)?.messages ?? [] : [];
+    const history = (kept.length ? kept : told).flatMap(({ role, content }) =>
+      // What an older gateway sent back instead of an answer is no part of a conversation.
+      (role === 'user' || role === 'assistant' || role === 'system') && typeof content === 'string' && content.trim() && !content.startsWith('Received: ')
+        ? [{ role: role as 'system' | 'user' | 'assistant', content }] : []).slice(-40);
+    const sessionId = id ?? `once_${randomUUID()}`;
+    try {
+      say('user', message);
+      const { content } = await this.agentHandler({ message, sessionId, history, once: !id });
+      const { text } = parseVoiceDelimiter(content || '');
+      if (!text) throw new Error('The assistant gave no answer');
+      say('assistant', text);
+      return { status: 200, answer: { response: text, session_id: sessionId, agent_logs: '' } };
+    } catch (error) {
+      return { status: 502, answer: { error: error instanceof Error ? error.message : 'The assistant could not answer' } };
     }
   }
 

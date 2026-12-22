@@ -396,6 +396,12 @@ export class Assistant {
     return typeof (this.provider as any).chatStream === 'function';
   }
 
+  /** Bring back what was said before, unless this conversation is still in mind. */
+  recall(key: string, history: Pick<Message, 'role' | 'content'>[]): void {
+    // The first entry is the system prompt, written anew for every message.
+    if (history.length && !this.conversations.has(key)) this.conversations.set(key, [{ role: 'system', content: '' }, ...history]);
+  }
+
   /** Clear a single conversation's history */
   clearConversation(key: string): void {
     this.conversations.delete(key);

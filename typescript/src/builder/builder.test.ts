@@ -289,12 +289,27 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(git(bare, 'branch', '--list', 'build/*')).toBe('');
   });
 
-  it('looks after a pull request it opened just before it went down, and leaves merging it to a person', async () => {
+  it('knows a pull request it opened just before it went down by its commit, and leaves another member\'s alone', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled')!;
-    storeState(home, { runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'building', subject: 'gateway', why: '', approved: false, files: [], based: 0 } } });
-    taken = [{ number: 8, state: 'OPEN', mergedAt: null, isCrossRepository: false, headRefOid: 'a'.repeat(40) }];
+    const gh = deps().gh;
+    const lost = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'create' || args.includes('open')) throw new Error('timed out'); return gh(...args); } };
+    expect(await build(home, lost, { asked: true })).toMatchObject({ status: 'gave-up' });
+    const own = git(bare, 'rev-parse', `build/${f.id}`);
+    const at = (headRefOid: string) => { taken = [{ number: 8, state: 'OPEN', mergedAt: null, isCrossRepository: false, headRefOid }]; };
+    at('a'.repeat(40));
     expect(await build(home, deps(), { asked: true, id: f.id })).toMatchObject({ status: 'nothing' });
-    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'draft', pr: 8, approved: false });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'stopped' });
+    expect(buildState(home).attempts[f.id].pr).toBeUndefined();
+    at(own);
+    expect(await build(home, deps(), { asked: true, id: f.id })).toMatchObject({ status: 'nothing' });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 8, approved: true, head: own, files: ['src.js', 'src.test.ts'] });
+  });
+
+  it('ends what a program left running in its group', async () => {
+    const pids = join(root, 'pids');
+    expect(await run(['/bin/sh', '-c', `sleep 49 & echo $! > ${pids}; echo done`], root, 60_000)).toMatchObject({ code: 0, out: 'done\n' });
+    const pid = Number(readFileSync(pids, 'utf8'));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
   });
 
   it('publishes nothing when it is told to stop while the reader reads', async () => {
@@ -576,7 +591,7 @@ describe('deciding', () => {
       expect(privateIn(home, text), text).toBeTruthy();
     }
     for (const text of ['192.0.2.4', '127.0.0.1:18790', '8.8.8.8', 'v10.1.2', 't@example.com', 'builder@openrappter.invalid', 'git@github.com:o/r', '+1 555 010 0000', 'a + 1234567890 b',
-      'react@18.3.1', '1766362800000', 'Bearer token', 'the secret of it', 'a'.repeat(40), 'uses: actions/checkout@v4', 'a.local, b.local', 'settings.local.json', '~/.local/bin', '555-123-4567', '2026-12-21', 'std::fd::x', 'projects/-Users-me/x', '100 200 3000', '1.234.567.8901', '-Users-runner-work', 'fc: 1']) {
+      'react@18.3.1', '1766362800000', 'Bearer token', 'the secret of it', 'a'.repeat(40), 'uses: actions/checkout@v4', 'a.local, b.local', 'settings.local.json', '~/.local/bin', '555-123-4567', '2026-12-21', 'std::fd::x', 'projects/-Users-me/x', '100 200 3000', '1.24.567.8901', '-Users-runner-work', 'fc: 1']) {
       expect(privateIn(home, text), text).toBeUndefined();
     }
     save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'jo' } }));

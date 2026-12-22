@@ -81,8 +81,11 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
     const timer = setTimeout(kill, ms);
     running.add(kill);
     const end = () => { clearTimeout(timer); clearTimeout(fallback); running.delete(kill); if (!late) dog?.kill('SIGKILL'); };
-    // A program it left running can hold the output open long after it ended. Do not wait for that one.
-    child.on('exit', () => { fallback ??= setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 5000); });
+    // What it left running in its group ends with it. One that cut itself loose can hold the output open: do not wait.
+    child.on('exit', () => {
+      alone();
+      fallback ??= setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 5000);
+    });
     child.on('error', error => { end(); done({ code: null, out: error.message }); });
     child.on('close', code => { end(); done({ code: late ? null : code, out: late ? `${out}\n${stopping ? 'Stopped by hand' : `Stopped after ${Math.round(ms / minute)} minutes`}` : out }); });
   });
@@ -349,9 +352,9 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
         .filter(p => !p.isCrossRepository);
       const taken = pulls.find(p => p.state !== 'MERGED' || Date.parse(p.mergedAt ?? '') > f.last);
       if (taken) {
-        // Opened by this copy, which then went down before noting it: look after it again. A person merges it.
+        // The very commit this copy pushed before it went down: its own, so look after it again.
         const own = buildState(home).attempts[f.id];
-        if (taken.state === 'OPEN' && own?.tries && ['building', 'gave-up'].includes(own.outcome)) remember(home, f, { outcome: 'draft', pr: taken.number, approved: false });
+        if (taken.state === 'OPEN' && own?.head && own.head === taken.headRefOid) remember(home, f, { outcome: own.approved ? 'opened' : 'draft', pr: taken.number });
         else remember(home, f, { outcome: taken.state === 'OPEN' ? 'stopped' : taken.state === 'MERGED' ? 'merged' : 'closed', why: `#${taken.number} already covers it` });
         return { status: 'nothing', message: `#${taken.number} already covers ${f.id} (${taken.state.toLowerCase()}).` };
       }
@@ -531,6 +534,8 @@ Built by \`openrappter builder\` (docs/builder.md).
   if (stopping) return { status: 'gave-up', message: 'Stopped by hand' };
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped by hand' }; }
+  // Noted before asking for the pull request: should this copy go down now, it knows its own by the commit.
+  remember(home, f, { outcome: 'building', head, approved, files, based });
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.

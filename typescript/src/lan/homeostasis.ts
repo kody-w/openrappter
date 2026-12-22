@@ -1,6 +1,7 @@
 import { statfsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { freemem } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { freemem, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { gatewayHealth } from '../cli/lan.js';
@@ -70,9 +71,23 @@ async function probe(local: LocalPeer, cached: Pulse[]) {
   }));
 }
 
+/**
+ * Memory a program could still get. macOS keeps next to nothing "free": it fills memory with cached files and gives them
+ * up when asked. Counted as free pages, a Mac with 11 GB to spare shows 1.5, and never once did a resting pass.
+ */
+export function availableMemory(platform = process.platform, level = () => execFileSync('/usr/sbin/sysctl',
+  ['-n', 'kern.memorystatus_level'], { encoding: 'utf8', timeout: 5000 })) {
+  if (platform !== 'darwin') return freemem();
+  try {
+    const percent = /^\d{1,3}$/.exec(level().trim());
+    if (percent && Number(percent[0]) <= 100) return Math.max(freemem(), totalmem() * Number(percent[0]) / 100);
+  } catch { /* Then only what is free is sure. */ }
+  return freemem();
+}
+
 export function resources(home: string) {
   const fs = statfsSync(stat(home) ? home : dirname(home));
-  const memoryGB = freemem() / 1024 ** 3;
+  const memoryGB = availableMemory() / 1024 ** 3;
   const diskGB = fs.bavail * fs.bsize / 1024 ** 3;
   const { minFreeGB, minDiskGB } = settings(home);
   const idle = idleSeconds();

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { freemem, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DreamAgent } from '../agents/DreamAgent.js';
@@ -15,7 +15,7 @@ import { checkpoint, log, restore } from './fold.js';
 import { dig, eligible, harvest, harvestList, job } from './harvest.js';
 import { freshHoldings, hash, holdingFacts, holdings, quickHoldings, serveHoldings } from './holdings.js';
 import { floor } from './inventory-cache.js';
-import { ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
+import { availableMemory, ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
 import { runIsolated, sandbox, scratch } from './judge-runner.js';
 import { append, changes, history, merge } from './ledger.js';
 import { resting } from './pack.js';
@@ -97,6 +97,16 @@ it('never scans inline while serving: a failed first scan means not ready, and i
     expect((await freshHoldings(home)).items).toEqual([]);
   } finally { stop(); }
   expect(holdings(home).items.length).toBeGreaterThan(0); // Outside a gateway it scans when asked, as before.
+});
+
+it('asks macOS what is available, not what is free, and falls back to free when there is no answer', () => {
+  const half = totalmem() / 2;
+  expect(availableMemory('darwin', () => '50\n')).toBeGreaterThanOrEqual(half);
+  expect(availableMemory('darwin', () => '100')).toBe(totalmem());
+  for (const odd of [() => '', () => '250', () => 'unknown oid', () => { throw new Error('no sysctl'); }]) {
+    expect(availableMemory('darwin', odd)).toBeLessThan(totalmem());
+  }
+  expect(availableMemory('linux', () => '100')).toBeLessThan(totalmem());
 });
 
 it('goes on after a rollback from a build that saved a resting step this one does not have', () => {

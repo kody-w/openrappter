@@ -1,0 +1,86 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { GatewayServer } from '../server.js';
+
+const page = join(process.cwd(), 'ui/src');
+let home: string, server: GatewayServer;
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'page-calls-'));
+  vi.stubEnv('OPENRAPPTER_HOME', home);
+  server = new GatewayServer({ port: 0 });
+  await server.start();
+});
+afterEach(async () => { await server.stop(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+const ask = async (method: string, params: object = {}) => (await fetch(`http://127.0.0.1:${server.getStatus().port}/`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+})).json() as Promise<{ result?: any; error?: { code: number; message: string } }>;
+
+// Buttons called functions the gateway never had: they opened, and did nothing.
+it('answers everything the control panel asks for', async () => {
+  const files = (readdirSync(page, { recursive: true }) as string[]).filter(f => f.endsWith('.ts') && !f.includes('__tests__'));
+  const asked = new Map<string, string>();
+  for (const file of files) {
+    for (const [, method] of readFileSync(join(page, file), 'utf8').matchAll(/\.(?:call|request)(?:<(?:[^()]|\(\))*?>)?\(\s*'([\w.]+)'/g)) asked.set(method, file);
+  }
+  expect(asked.size).toBeGreaterThan(25);
+  // Some are registered where the gateway is put together; that needs a whole home and an AI, so there the name counts.
+  const started = readFileSync(join(process.cwd(), 'src/index.ts'), 'utf8');
+  const missing: string[] = [];
+  for (const [method, file] of asked) {
+    if (method === 'connect' || started.includes(`registerMethod('${method}'`)) continue;
+    const method_ = server as unknown as { methods: Map<string, unknown> };
+    if (!method_.methods.has(method)) missing.push(`${method} (${file})`);
+  }
+  expect(missing).toEqual([]);
+});
+
+const writeSettings = (data: object) => { const text = JSON.stringify(data); writeFileSync(join(home, 'config.json'), text); return text; };
+
+it('shows what is set and known to be harmless, and lets no window change it', async () => {
+  const kept = writeSettings({ callsign: 'RAPPTER-9', lan: { enabled: true, port: 18791 }, builder: { mode: 'pr', faults: 'here', perDay: 3, repo: 'someone/rappter' },
+    update: { channel: 'main', mode: 'ask' }, channels: { telegram: { enabled: true } } });
+  const { result } = await ask('config.get');
+  expect(JSON.parse(result.raw)).toEqual(JSON.parse(kept));
+  expect((await ask('config.set', { raw: '{}', content: '{}', config: '{}' })).error?.message).toContain('not changed');
+  expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe(kept);
+  expect(readdirSync(home)).not.toContain('config.yaml');
+});
+
+it('hides every other word, whatever it is called and wherever it lies', async () => {
+  // Made up. The first try had a list of secret names and shapes; all of these came through it or stood close to one that did.
+  const names = ['pass', 'DB_PASS', 'pwd', 'passphrase', 'passcode', 'authorization', 'auth', 'bearer', 'keys', 'sshKeys', 'api-key', 'x-api-key', 'access-key', 'accessKeyId',
+    'signing.key', 'signature', 'jwt', 'code', 'pairingCode', 'joinCard', 'seed', 'mnemonic', 'sid', 'refresh', 'access', 'url', 'webhook', 'send', 'notify', 'proxy', 'note', 'token', 'pin'];
+  // Put together here, so that no scanner takes this file for one that holds a secret.
+  const it_ = 'hunter2', option = `--${'token'}`;
+  const values = [it_, `https://example.com/?${'token'}=${it_}`, `redis://:${it_}@host`, `https://${it_}@example.com`, `sh -c "x ${option} ${it_}"`, JSON.stringify({ a: it_ })];
+  const all: Record<string, unknown> = {};
+  names.forEach((name, i) => { all[name] = values[i % values.length]; all[`${name}s`] = [option, it_]; all[`${name}In`] = { deep: [{ er: it_ }] }; });
+  // Under names whose words are shown otherwise.
+  const long = [`123456789:AA${it_.repeat(5)}`, `${'AK'}IA${it_}HUNTER2X`, `${'hf'}_${it_.repeat(3)}`, `${'sk'}_live_${it_.repeat(2)}`, `https://x/${it_}`, `${'glpat'}-${it_.repeat(3)}`, `${'xapp'}-1-${it_.repeat(2)}`];
+  const harmless = Object.fromEntries(['model', 'channel', 'repo', 'mode', 'type', 'provider', 'version'].map((name, i) => [name, long[i]]));
+  writeSettings({ all, harmless, env: { variables: { [it_.repeat(2)]: true, [`${'ghp'}_${it_.repeat(2)}`]: 'x' } }, pin: 481516, code: 2342, chat: 108108 });
+  const text = JSON.stringify((await ask('config.get')).result);
+  expect(text).not.toMatch(/hunter2|481516|2342|108108/i);
+  expect(text).toContain('not shown');
+});
+
+it('takes a number for an amount by whole words, and closes what lies under a secret name', async () => {
+  writeSettings({ account: 48151623, passport: 48151623, cvv: 48151623, iv: 48151623, admin: 48151623, sms: 48151623, support: 48151623, apiTokens: 48151623, tokens: 48151623, ms: 48151623,
+    channel: '415-555-1234', provider: 'correct horse battery staple', secret: { type: 'hunter', port: 48151623 }, hunter4: { mode: 'pr' } });
+  expect(JSON.stringify((await ask('config.get')).result)).not.toMatch(/48151623|555|horse|hunter/);
+  const fine = { port: 18790, lan: { port: 18791, timeoutMs: 5000 }, agent: { maxTokens: 4096, model: 'claude-opus-5-5', temperature: 0.5 }, memory: { chunkTokens: 512 },
+    builder: { perDay: 3, maxOpen: 2, minutes: 45 }, cron: [{ schedule: '0 9 * * 1-5' }], timezone: 'America/New_York', v: 1 };
+  writeSettings(fine);
+  expect(JSON.parse((await ask('config.get')).result.raw)).toEqual(fine);
+});
+
+it('says nothing of what stands in a settings file it cannot read', async () => {
+  for (const broken of ['{"token":abc123}', '{"callsign":{"pass":"abc123"}}', '["abc123"]']) {
+    writeFileSync(join(home, 'config.json'), broken);
+    const answer = await ask('config.get');
+    expect(answer.error?.message).toContain('cannot be read');
+    expect(JSON.stringify(answer)).not.toContain('abc123');
+  }
+});

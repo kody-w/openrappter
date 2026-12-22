@@ -41,6 +41,7 @@ describe('self-update', () => {
         put(ts, 'dist/index.js', source);
       },
       database: async () => 'opens' as const,
+      rebuild: async () => {},
       running: async () => true,
       stop: async () => { d.stops++; },
       restart: async () => { d.restarts++; },
@@ -268,6 +269,14 @@ describe('self-update', () => {
     // A check that did not finish says nothing about the build.
     const busy = deps({ database: async ts => ts.includes('.update-stage') ? 'unknown' : 'opens' });
     expect((await update(home, busy, { root: install, force: true })).status).toBe('updated');
+  });
+
+  it('builds the module in the new copy too, where npm runs no install scripts and somebody had built it by hand', async () => {
+    commit(origin, 'typescript/package-lock.json', '{"v":2}');
+    const built = new Set<string>();
+    const d = deps({ database: async ts => !ts.includes('.update-stage') || built.has(ts) ? 'opens' : 'missing', rebuild: async ts => { built.add(ts); } });
+    expect((await update(home, d, { root: install })).status).toBe('updated');
+    expect(built.size).toBe(1);
   });
 
   it.each(['other-node', 'unknown'] as const)('leaves the dependencies alone when the check says %s', async state => {

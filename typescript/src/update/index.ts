@@ -110,6 +110,8 @@ export interface Deps {
   build: (stageTs: string, install: boolean) => Promise<void>;
   /** Whether the native database module installed for this typescript folder opens a database. */
   database: (ts: string) => Promise<DatabaseState>;
+  /** Build that module where it is, also when npm is set to run no install scripts. */
+  rebuild: (ts: string) => Promise<void>;
   running: () => Promise<boolean>;
   /** Stop the gateway so files it holds open can be moved (Windows). The restart that follows starts it again. */
   stop: () => Promise<void>;
@@ -259,7 +261,10 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     }
     if (!existsSync(join(stageTs, 'dist', 'index.js'))) throw new Error('the build produced no dist/index.js');
     // Only what worked before may stop a build, and only a check that finished.
-    if (lock && database === 'opens' && ['missing', 'other-node'].includes(await deps.database(stageTs))) {
+    const broken = async () => ['missing', 'other-node'].includes(await deps.database(stageTs));
+    // It works here although npm runs no install scripts: somebody built it by hand, so that is done for the new copy too.
+    if (lock && database === 'opens' && await broken()) await deps.rebuild(stageTs).catch(() => {});
+    if (lock && database === 'opens' && await broken()) {
       throw new Error('better-sqlite3 opens a database in the running copy but not in the new build');
     }
   } catch (error) {
@@ -511,6 +516,7 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
     },
     database: ts => databaseState(ts),
+    async rebuild(ts) { await npm(ts, 'rebuild', 'better-sqlite3', '--ignore-scripts=false'); },
     // One quick probe is not proof of absence: a machine that has just built is busy and may answer late. Treating a
     // live gateway as stopped would move its files and never restart or check it.
     async running() {

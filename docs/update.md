@@ -23,8 +23,10 @@ It does what a careful person does by hand, in this order, and stops at the firs
    runs, so the updater also opens an in-memory database. If the running copy cannot, the new build gets a fresh
    install of its dependencies; if that does not help, the update says so, builds again with the ones it had and
    goes on. A build is refused when the running copy opens a database and the new build's own install does not. A
-   module that is there but does not load in the Node running the command causes no reinstall: the gateway may run on
-   another Node.
+   module that is there but does not load in the Node running the command, or is kept in a folder for another Node
+   version, causes no reinstall: the gateway may run on that other Node.
+   When the gateway is known to run with another version of Node than the command, the whole update is done with the
+   gateway's: what it installs and starts has to fit that one.
 5. Asks every paired machine two things and remembers the answers: does it answer us, and can it reach us
    (it calls back and says).
 6. Takes the gateway lease, fast-forwards the checkout to the commit it built, and swaps the built files in. The

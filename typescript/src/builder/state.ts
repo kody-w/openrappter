@@ -33,8 +33,8 @@ const attempt = z.object({
   approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
-  /** Its checks failed on GitHub: the commit they were asked for again on, the commit to repair, and how often it was. */
-  reran: z.string().optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
+  /** Its checks failed on GitHub: the commit and the jobs that were asked for again, the commit to repair, and how often it was. */
+  reran: z.object({ head: z.string(), jobs: z.string().array() }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
 });
 export type Attempt = z.infer<typeof attempt>;
 const state = z.object({

@@ -26,7 +26,10 @@ const deps = (): Deps => ({
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
-    if (args[0] === 'run') return args[1] === 'view' ? log : '';
+    if (args[0] === 'run') {
+      if (args[1] === 'rerun' && !slow) pr = JSON.parse(JSON.stringify(pr).replaceAll(/job\/(\d+)/g, (_, n) => `job/${Number(n) + 100}`)); // A new attempt is a new job.
+      return args[1] === 'view' ? log : '';
+    }
     if (args[1] === 'list') return JSON.stringify(args.includes('open') ? made : taken);
     if (args[1] === 'create') return 'https://github.com/someone/rappter/pull/7';
     if (args[1] === 'merge') { pr = { ...pr, state: 'MERGED' }; return ''; }
@@ -34,7 +37,7 @@ const deps = (): Deps => ({
   },
 });
 let taken: object[], made: object[];
-let log = '';
+let log = '', slow = false;
 const did = (verb: string) => calls.filter(c => c[1] === verb);
 
 // Each builds with real git and real programs; a busy machine takes its time over that.
@@ -53,7 +56,7 @@ beforeEach(() => {
   writeFileSync(join(seed, '.gitignore'), 'secret-out/\n');
   git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'start');
   git(root, 'clone', '-q', '--bare', seed, bare);
-  calls = []; taken = []; made = []; checked = undefined;
+  calls = []; taken = []; made = []; slow = false; checked = undefined;
   configure({});
   writer(fixes + says());
   reader(approves);
@@ -771,6 +774,13 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain('Repaired after Windows failed on GitHub');
     expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('clean-'))).toEqual([]);
     expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
+  });
+
+  it('does not take the old result for a second failure, and asks only once', async () => {
+    slow = true; // GitHub still lists the first attempt.
+    for (let i = 0; i < 3; i++) expect(await followPulls(home, deps())).toEqual(['#7 gateway: Windows failed; asked for once more']);
+    expect(calls.filter(c => c[0] === 'run')).toHaveLength(1);
+    expect(mine().broken).toBeUndefined();
   });
 
   it('stops after two repairs, and says a person decides', async () => {

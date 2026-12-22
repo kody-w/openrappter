@@ -766,10 +766,12 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         if (failed.length) {
           // A check can fail by chance, or for something on main. Ask once for the same commit again before believing it.
           const names = failed.map(c => c.name).join(', ');
-          if (a.reran !== a.head) {
+          if (a.reran?.head !== a.head) {
+            a.reran = { head: a.head!, jobs: failed.map(c => c.job) }; // First, so that a refusal is not asked again for ever.
             for (const run of new Set(failed.map(c => c.run))) await deps.gh('run', 'rerun', run, '-R', repo!, '--failed');
-            a.reran = a.head;
             wait = `${names} failed; asked for once more`;
+          } else if (failed.every(c => a.reran!.jobs.includes(c.job))) {
+            wait = `${names} failed; asked for once more`; // Still the old result: a new attempt is a new job.
           } else if ((a.repairs ?? 0) < maxRepairs) {
             a.broken = { head: a.head! };
             wait = `${names} failed twice; to be repaired`;

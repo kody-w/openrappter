@@ -37,7 +37,7 @@ what makes the frame, with a check, so that the next one does.
 ## One card to start from
 
 The newest `body.grail` in `docs/lineages/genus` is the grail: one frame with all it takes to go on. `cards/build.py` encloses it in one RAR card
-with the whole organism beside it (`cards/body.py`). `rebuild` brings that to life on a blank device with no network, and
+with the whole organism beside it (`cards/body.py`, which makes the same bytes on any day: every version in it is pinned). `rebuild` brings that to life on a blank device with no network, and
 `hand` passes the card to a device nearby. The card itself is about 12 MB and is not kept in git.
 
 ## What self-building means

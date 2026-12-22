@@ -151,9 +151,9 @@ def test_hands_on_the_card_and_nothing_else(mod, tmp_path, monkeypatch):
     card = a_card(mod, tmp_path / mod.CARD, ["a"])
     agent = mod.SelfBuildingAgent()
     monkeypatch.setattr(mod, "addresses", lambda: [])
-    assert "on no network" in agent.perform(action="hand") and not hasattr(agent, "stop")
+    assert "on no network" in agent.perform(action="hand", yes=True) and not hasattr(agent, "stop")
     monkeypatch.setattr(mod, "addresses", lambda: ["192.0.2.1", "192.0.2.2"])
-    said = agent.perform(action="hand")
+    said = agent.perform(action="hand", yes=True)
     url = next(line for line in said.splitlines() if line.startswith("http://"))
     url = "http://127.0.0.1:" + url.split(":")[2]
     try:
@@ -185,14 +185,14 @@ def test_hands_on_no_other_file(mod, tmp_path, monkeypatch):
     for file in (private, a_card(mod, tmp_path / "other.html", ["a"])):
         if file.suffix:
             mod.FRAME["payload"]["body"]["sha256"] = "0" * 64
-        assert "Not offered" in agent.perform(action="hand", card=str(file)) and not hasattr(agent, "stop")
+        assert "Not offered" in agent.perform(action="hand", yes=True, card=str(file)) and not hasattr(agent, "stop")
 
 
 def test_hands_on_no_card_with_another_agent_in_it(mod, tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "addresses", lambda: ["192.0.2.1"])
     card = a_card(mod, tmp_path / "x.html", ["a"])
     card.write_text(card.read_text().replace('id="rapp-html-file-0-0">', 'id="rapp-html-file-0-0">QUFB'))
-    assert "not the one you are running" in mod.SelfBuildingAgent().perform(action="hand", card=str(card))
+    assert "not the one you are running" in mod.SelfBuildingAgent().perform(action="hand", yes=True, card=str(card))
 
 
 def remade(mod, **changes):
@@ -232,3 +232,11 @@ def test_says_what_is_wrong_instead_of_breaking(mod, tmp_path):
     monkey = "ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2ln"
     assert "looks like" in mod.SelfBuildingAgent().perform(action="write", payload={"note": monkey})
     assert "is written" in mod.SelfBuildingAgent().perform(action="write", payload={"token": "counting was fixed", "x": "eyJ" * 50_000})
+
+
+def test_a_model_asks_the_person_before_it_hands_the_card_on(mod, tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "addresses", lambda: ["192.0.2.1"])
+    card = a_card(mod, tmp_path / "x.html", ["a"])
+    agent = mod.SelfBuildingAgent()
+    for said in ({}, {"yes": False}, {"yes": "true"}):
+        assert "Ask the person" in agent.perform(action="hand", card=str(card), **said) and not hasattr(agent, "stop")

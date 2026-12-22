@@ -55,7 +55,7 @@ except ImportError:
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@kody-w/self_building_agent",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "display_name": "SelfBuilding",
     "description": "Starts self-building from any RAPP frame: checks it, says what that life knew and what comes next, and writes the next frame.",
     "author": "Kody Wildfeuer",
@@ -273,6 +273,7 @@ class SelfBuildingAgent(BasicAgent):
                     "payload": {"type": "string",
                                 "description": "For write: a JSON object that says what was done, what was seen, what failed and what comes next."},
                     "folder": {"type": "string", "description": "For rebuild: a new folder to put the organism in."},
+                    "yes": {"type": "boolean", "description": "For hand: true only when the person has said yes to offering the card on their network."},
                     "card": {"type": "string", "description": "For rebuild and hand: the card's file, if it is not beside this agent or in Downloads."},
                 },
                 "required": [],
@@ -290,6 +291,9 @@ class SelfBuildingAgent(BasicAgent):
             if action == "rebuild":
                 return self.rebuild(kwargs.get("folder"), kwargs.get("card"))
             if action == "hand":
+                if kwargs.get("yes") is not True:
+                    return ("Nothing is offered yet. Ask the person: may this device offer the card to devices on the same local network for "
+                            "ten minutes? When they have said yes, call `hand` again with yes set to true.")
                 return self.hand(kwargs.get("card"))
             frames = []
             for source in sources:
@@ -439,7 +443,7 @@ def main(args):
         return SelfBuildingAgent().perform(action=action, folder=args[0] if args else None, card=args[1] if args[1:] else None)
     if action == "hand":
         agent = SelfBuildingAgent()
-        said = agent.perform(action=action, card=args[0] if args else None)
+        said = agent.perform(action=action, card=args[0] if args else None, yes=True)    # typed by a person
         if hasattr(agent, "stop"):
             print(said, flush=True)
             agent.stop.join()

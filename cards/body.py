@@ -20,10 +20,15 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WHEELS = ["flask", "flask-cors", "python-dotenv", "werkzeug", "jinja2", "itsdangerous", "blinker", "click", "requests",
-          "urllib3", "idna", "certifi", "charset-normalizer"]
-CANON = {"kody-w/RAPP": [""], "kody-w/rapp-1": [""], "kody-w/RAR": ["cards/CARDS.md"]}
-SOURCES = {"markupsafe": "src/markupsafe/", "pyyaml": "lib/yaml/"}     # compiled on PyPI; their plain Python works alone
+# Every version is pinned, so that this makes the same bytes on any day. For a new body, move the pins and write a new grail.
+WHEELS = ["flask==3.1.3", "flask-cors==6.0.5", "python-dotenv==1.2.4", "werkzeug==3.1.9",
+          "jinja2==3.1.6", "itsdangerous==2.2.0", "blinker==1.9.0", "click==8.5.1",
+          "requests==2.34.2", "urllib3==2.8.1", "idna==3.22", "certifi==2026.11.20",
+          "charset-normalizer==3.5.3"]
+CANON = {"kody-w/RAPP": ("3ef5ebac9f34137c3aabffeb227d4dca33930058", [""]),
+         "kody-w/rapp-1": ("fac789fb7722fab11938579459a56bd05864245f", [""]),
+         "kody-w/RAR": ("56d94b820caababfa2ea0fec0fefc4d49088c95f", ["cards/CARDS.md"])}
+SOURCES = {"markupsafe/3.0.4": "src/markupsafe/", "pyyaml/6.0.5": "lib/yaml/"}     # compiled on PyPI; their plain Python works alone
 NOT_ANYWHERE = ["@img", "sharp", "better-sqlite3", "@types", ".bin", ".package-lock.json"]
 
 
@@ -53,11 +58,12 @@ def main(work, out):
     unpack(run("git", "archive", "FETCH_HEAD", "rapp_brainstem", cwd=kernel), body)
     (body / "rapp_brainstem").rename(body / "brainstem")
 
-    for repo, paths in CANON.items():     # what it is all for, so that a builder with no network can still look it up
+    for repo, (commit, paths) in CANON.items():     # what it is all for, so that a builder with no network can still look it up
         place = work / repo.replace("/", "-")
-        run("git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", f"https://github.com/{repo}", place)
-        listed = [p for p in run("git", "ls-tree", "--name-only", "HEAD", *([] if "" in paths else paths), cwd=place).decode().split("\n") if p]
-        unpack(run("git", "archive", "HEAD", *(p for p in listed if p.endswith((".md", ".py"))), cwd=place), body / "canon" / repo.split("/")[1])
+        run("git", "init", "-q", place)
+        run("git", "fetch", "-q", "--depth", "1", f"https://github.com/{repo}", commit, cwd=place)
+        listed = [p for p in run("git", "ls-tree", "--name-only", "FETCH_HEAD", *([] if "" in paths else paths), cwd=place).decode().split("\n") if p]
+        unpack(run("git", "archive", "FETCH_HEAD", *(p for p in listed if p.endswith((".md", ".py"))), cwd=place), body / "canon" / repo.split("/")[1])
 
     packages = body / "packages"
     run(sys.executable, "-m", "pip", "download", "-q", "--no-deps", "--only-binary=:all:", "--platform", "any", "--abi", "none",

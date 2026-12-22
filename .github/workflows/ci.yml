@@ -24,12 +24,6 @@ jobs:
       - run: python3 scripts/boundary_check.py "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      # The lineage frames are generated. They must still be whole and still match git, or they mislead whoever reads them.
-      - run: |
-          git init -q "$RUNNER_TEMP/rapp-1"
-          git -C "$RUNNER_TEMP/rapp-1" fetch -q --depth 1 https://github.com/kody-w/rapp-1 fac789fb7722fab11938579459a56bd05864245f
-          git -C "$RUNNER_TEMP/rapp-1" checkout -q FETCH_HEAD
-          RAPP1="$RUNNER_TEMP/rapp-1" python3 scripts/lineage.py verify
       # macOS runners are few. The menu bar app is built only when it, or this file, changed. If git cannot tell, build.
       - id: changed
         run: |
@@ -40,6 +34,22 @@ jobs:
           fi
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
+  # The lineage frames are generated. They must still be whole and still match git, or they mislead whoever reads them.
+  # It fetches the RAPP/1 reference, so it stands alone: no other job waits for it.
+  lineages:
+    name: Lineage frames
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          git init -q "$RUNNER_TEMP/rapp-1"
+          git -C "$RUNNER_TEMP/rapp-1" fetch -q --depth 1 https://github.com/kody-w/rapp-1 fac789fb7722fab11938579459a56bd05864245f
+          git -C "$RUNNER_TEMP/rapp-1" checkout -q FETCH_HEAD
+          RAPP1="$RUNNER_TEMP/rapp-1" python3 scripts/lineage.py verify
 
   typescript:
     needs: boundary

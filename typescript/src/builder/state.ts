@@ -62,6 +62,8 @@ export function next(list: Finding[], s: State): Finding | undefined {
   return list.filter(f => {
     const a = s.attempts[f.id];
     if (!a) return true;
+    // It went down between pushing and noting the pull request: look for that one, however many tries it took.
+    if (a.outcome === 'building' && a.head) return Date.now() - a.at > day / 4;
     if (live(a) || a.outcome === 'closed' || a.tries >= 3) return false; // Closed unmerged is a person's no.
     // The machine went down mid-build, or the network, GitHub or npm failed before the writer started.
     if (a.outcome === 'building' || a.outcome === 'stopped') return Date.now() - a.at > day / 4;

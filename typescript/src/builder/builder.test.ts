@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findings, note, type Finding } from '../findings/index.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
-  stopBuilding, storeState, type Deps } from './index.js';
+import { addedLines, assistants, build, checks, common, failedFiles, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
+  storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
 
@@ -56,7 +56,7 @@ beforeEach(() => {
   writer(fixes + says());
   reader(approves);
 });
-afterEach(() => { stopBuilding(false); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
 
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
@@ -67,6 +67,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(git(bare, 'log', '-1', '--format=%an %ae', `build/${f.id}`)).toBe('OpenRappter builder builder@openrappter.invalid');
     expect(git(bare, 'ls-tree', '-r', '--name-only', `build/${f.id}`).split('\n')).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
     expect(did('create')[0]).not.toContain('--draft');
+    expect(readFileSync(join(home, 'build/checkout/.openrappter-build/review.md'), 'utf8')).toContain('Checks that ran: npm test.');
     expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain(`finding ${f.id}`);
     expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 7, approved: true, head: git(bare, 'rev-parse', `build/${f.id}`) });
     // It is not built twice.
@@ -234,7 +235,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
       await vi.waitFor(() => expect(arrived).toBe(1));
       vi.stubEnv('OPENRAPPTER_HOME', second); // Leases are kept per home.
       const done = await Promise.all([first, build(second, both, { asked: true })]);
-      expect(done.map(d => d.status).sort()).toEqual(['nothing', 'opened']);
+      expect(done.map(d => d.status).sort(), JSON.stringify(done)).toEqual(['nothing', 'opened']);
       expect(git(bare, 'show', `${branch}:src.js`)).toBe('fixed');
     });
 
@@ -265,6 +266,18 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     });
   });
 
+  it('does not take what a step writes in its own throwaway home for part of the change', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    const checks = async (dir: string) => { // Each step runs in a folder of its own, with its home below that.
+      const own = join(dir, 'typescript', '.openrappter-build', 'home');
+      mkdirSync(own, { recursive: true });
+      writeFileSync(join(own, 'state.json'), '{}');
+      return { ran: ['npm test'] };
+    };
+    expect(await build(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'ls-tree', '-r', '--name-only', `build/${f.id}`)).not.toContain('openrappter-build');
+  });
+
   it('does not blame the writer for ignored files the checks left', async () => {
     note(home, 'stall', 'gateway', 'It stalled');
     let n = 0;
@@ -289,27 +302,51 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(git(bare, 'branch', '--list', 'build/*')).toBe('');
   });
 
-  it('looks after a pull request it opened just before it went down, and leaves merging it to a person', async () => {
+  it('knows a pull request it opened just before it went down by its commit, and leaves another member\'s alone', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled')!;
-    storeState(home, { runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'building', subject: 'gateway', why: '', approved: false, files: [], based: 0 } } });
-    taken = [{ number: 8, state: 'OPEN', mergedAt: null, isCrossRepository: false, headRefOid: 'x' }];
+    const gh = deps().gh;
+    const lost = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'create' || args.includes('open')) throw new Error('timed out'); return gh(...args); } };
+    expect(await build(home, lost, { asked: true })).toMatchObject({ status: 'gave-up' });
+    const own = git(bare, 'rev-parse', `build/${f.id}`);
+    const at = (headRefOid: string) => { taken = [{ number: 8, state: 'OPEN', mergedAt: null, isCrossRepository: false, headRefOid }]; };
+    at('a'.repeat(40));
     expect(await build(home, deps(), { asked: true, id: f.id })).toMatchObject({ status: 'nothing' });
-    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'draft', pr: 8, approved: false });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'stopped' });
+    expect(buildState(home).attempts[f.id].pr).toBeUndefined();
+    at(own);
+    expect(await build(home, deps(), { asked: true, id: f.id })).toMatchObject({ status: 'nothing' });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 8, approved: true, head: own, files: ['src.js', 'src.test.ts'] });
   });
 
-  it('frees its claim and its clone when it is told to stop', async () => {
+  it('removes the clone a killed build left, and looks for a pull request it may have opened on its last try', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled')!;
-    const at = join(root, 'writing');
-    writer(`fs.writeFileSync(${JSON.stringify(at)},'x');setTimeout(()=>{},60000)`);
-    const building = build(home, deps(), { asked: true });
-    await vi.waitFor(() => expect(existsSync(at)).toBe(true), { timeout: 30_000 });
-    expect(git(bare, 'branch', '--list', 'build/*')).toContain(f.id);
-    stopBuilding();
-    expect(await building).toMatchObject({ status: 'gave-up' });
-    expect(git(bare, 'branch', '--list', 'build/*')).toBe('');
-    expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
-    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('clean-'))).toEqual([]);
-    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'stopped', tries: 0 }); // It says nothing about the fault.
+    mkdirSync(join(home, 'build/clean-old/.git'), { recursive: true });
+    const s = buildState(home);
+    s.attempts[f.id] = { at: Date.now() - 7 * 3_600_000, tries: 3, outcome: 'building', subject: 'gateway', why: '', approved: true, files: ['src.js'], based: 0, head: 'a'.repeat(40) };
+    storeState(home, s);
+    configure({ mode: 'pr' });
+    writer(`fs.writeFileSync(${JSON.stringify(join(root, 'fourth'))},'');${fixes}${says()}`);
+    expect(await build(home, deps())).toMatchObject({ status: 'nothing', message: `${f.id} was tried three times.` });
+    expect(existsSync(join(root, 'fourth'))).toBe(false);
+    expect(next(findings(home), buildState(home))).toBeUndefined();
+    storeState(home, s);
+    // GitHub does not answer once: it is looked for again, not forgotten.
+    const gh = deps().gh;
+    expect(await build(home, { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'list') throw new Error('timed out'); return gh(...args); } })).toMatchObject({ status: 'gave-up' });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'building', tries: 3, head: 'a'.repeat(40), approved: true });
+    expect(next(findings(home), buildState(home))).toBeUndefined(); // Not at once.
+    storeState(home, s);
+    taken = [{ number: 8, state: 'OPEN', mergedAt: null, isCrossRepository: false, headRefOid: 'a'.repeat(40) }];
+    expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 8 });
+    expect(existsSync(join(home, 'build/clean-old'))).toBe(false);
+  });
+
+  it('ends what a program left running in its group', async () => {
+    const pids = join(root, 'pids');
+    expect(await run(['/bin/sh', '-c', `sleep 49 & echo $! > ${pids}; echo done`], root, 60_000)).toMatchObject({ code: 0, out: 'done\n' });
+    const pid = Number(readFileSync(pids, 'utf8'));
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
   });
 
   it('publishes nothing when it is told to stop while the reader reads', async () => {
@@ -318,8 +355,8 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     reader(`fs.appendFileSync(${JSON.stringify(at)},'x');if(fs.readFileSync(${JSON.stringify(at)},'utf8').length<3)console.log('{"ok":false,"problems":["src.js: no"]}');else setTimeout(()=>{},60000)`);
     const building = build(home, deps(), { asked: true });
     await vi.waitFor(() => expect(readFileSync(at, 'utf8')).toBe('xxx'), { timeout: 50_000 });
-    stopBuilding();
-    expect(await building).toMatchObject({ status: 'gave-up', message: 'Stopped before it was published.' });
+    process.emit('SIGINT');
+    expect(await building).toMatchObject({ status: 'gave-up', message: expect.stringContaining('stopped by hand') });
     expect(did('create')).toEqual([]);
     expect(git(bare, 'branch', '--list', 'build/*')).toBe('');
   });
@@ -351,6 +388,21 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(() => process.kill(pid, 0)).not.toThrow();
     parent.kill('SIGKILL');
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 15_000 });
+  });
+
+  it('cleans up when it is stopped by hand, and does not count that as a try', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    writer(`fs.writeFileSync('${join(root, 'up')}','');setInterval(()=>{},1000)`);
+    const building = build(home, deps(), { asked: true });
+    await vi.waitFor(() => expect(existsSync(join(root, 'up'))).toBe(true), { timeout: 30_000 });
+    process.emit('SIGINT');
+    expect(await building).toMatchObject({ status: 'gave-up', message: expect.stringContaining('stopped by hand') });
+    expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'stopped', tries: 0 });
+    expect(git(bare, 'branch', '--list', 'build/*')).toBe('');
+    expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
+    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('clean-'))).toEqual([]);
+    writer(fixes + says());
+    expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
   });
 
   it('stops a program and its children when the time is up', async () => {
@@ -458,6 +510,12 @@ describe('merging its own', () => {
     const t = buildState(home); t.attempts[f.id].asked = Date.now() - 12 * 3_600_000; storeState(home, t);
     pr = { ...green, headRefOid: now };
     expect((await followPulls(home, api))[0]).toContain('taking in main');
+    expect(did('merge')).toEqual([]);
+    // Fresh, but GitHub wants main in first.
+    calls = []; open(f); pr = { ...green, mergeStateStatus: 'BEHIND' }; behind = '1';
+    expect((await followPulls(home, api))[0]).toContain('taking in main');
+    behind = '0'; open(f);
+    expect((await followPulls(home, api))[0]).toContain('behind main');
     expect(did('merge')).toEqual([]);
     // Old but main has not moved: nothing to take in. An answer that cannot be read is not a yes.
     calls = []; old(); behind = '';
@@ -569,20 +627,60 @@ describe('deciding', () => {
     expect(privateIn(home, 'AKIA' + 'A'.repeat(16))).toBeTruthy();
     expect(privateIn(home, 'RAPPTER-1 waits; see /Users/runner/work')).toBeUndefined();
     const [ip, mail, at] = [(...n: number[]) => n.join('.'), 'jo.smith' + '@' + 'mail.co', (n: number) => 'x'.repeat(n)];
-    for (const text of [userInfo().username.length > 3 && !/^(runner|root|user|admin)$/.test(userInfo().username) ? `by ${userInfo().username}` : mail,
-      ip(192, 168, 7, 20), `http://${ip(10, 1, 2, 3)}:80`, ip(100, 77, 1, 2), ip(172, 20, 0, 9), mail, '+1 (404) ' + '867-5309', '+1404' + '8675309', '(404) ' + '867-5309', '404-' + '867-5309', '+1 404 867 ' + '5551', '+44 7911 ' + '123456', 'glpat-' + at(20), 'hf_' + at(30), 'xapp-' + at(20), 'x '.repeat(3000),
+    for (const text of [userInfo().username.length > 3 && !common.test(userInfo().username) ? `by ${userInfo().username}` : mail,
+      ip(192, 168, 7, 20), `http://${ip(10, 1, 2, 3)}:80`, ip(100, 77, 1, 2), ip(172, 20, 0, 9), mail, '+1 (404) ' + '867-5309', '+1404' + '8675309', '(404) ' + '867-5309', '404-' + '867-5309', '1-404-' + '867-5309', '404.' + '867.5309', '404 ' + '867 5309', 'https://api.telegram.org/bot123456789:' + at(35) + '/getMe', 'projects/-Us' + 'ers-somebody/x.jsonl', '+1 404 867 ' + '5551', '+44 7911 ' + '123456', '+33 6 12 ' + '34 56 78', '+1 404 ' + '867 5309 555 010 0000', '+45 12 ' + '34 56 78', '(404) ' + '867 5309', '(404) ' + '867.5309', `tcp4 ${ip(192, 168, 7, 20)}.51234`, 'glpat-' + at(20), 'hf_' + at(30), 'xapp-' + at(20), 'x '.repeat(3000),
       'fd7a:115c:' + 'a1e0::1', 'fe80::' + '1c2d', 'box.tail1234.' + 'ts.net', 'ssh my-mac' + '.local',
       'log at -Us' + 'ers-somebody-Library', 'npm_' + at(36), '123456789:' + at(35), 'Authorization: Bearer ' + at(24), 'aws_secret_access_key = ' + at(40)]) {
       expect(privateIn(home, text), text).toBeTruthy();
     }
     for (const text of ['192.0.2.4', '127.0.0.1:18790', '8.8.8.8', 'v10.1.2', 't@example.com', 'builder@openrappter.invalid', 'git@github.com:o/r', '+1 555 010 0000', 'a + 1234567890 b',
-      'react@18.3.1', '1766362800000', 'Bearer token', 'the secret of it', 'a'.repeat(40), 'uses: actions/checkout@v4', 'a.local, b.local', 'settings.local.json', '~/.local/bin', '555-123-4567', '2026-12-21', 'std::fd::x', 'fc: 1']) {
+      'react@18.3.1', '1766362800000', 'Bearer token', 'the secret of it', 'a'.repeat(40), 'uses: actions/checkout@v4', 'a.local, b.local', 'settings.local.json', '~/.local/bin', '555-123-4567', '+15551234567', '+1 404 555 0100', '2026-12-21', 'std::fd::x', 'projects/-Users-me/x', '100 200 3000', '+1 -1', '@@ +12,34 @@', '+100 lines', 'x +1000 -2000', '1.24.567.8901', '-Users-runner-work', 'fc: 1']) {
       expect(privateIn(home, text), text).toBeUndefined();
     }
     save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'jo' } }));
     expect(privateIn(home, 'ssh jo@box')).toBeTruthy();
     expect(privateIn(home, 'jo said so; join; /job')).toBeUndefined();
+    expect(['node', 'dev', 'ubuntu', 'jsmith', 'maria'].filter(name => !common.test(name))).toEqual(['jsmith', 'maria']); // Else no change with "node:fs" could go out.
     writeFileSync(join(home, 'peers.json'), '{');
     expect(privateIn(home, 'anything')).toContain('peers.json is unreadable');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('running the tests on a busy machine', () => {
+  // npm and npx that write down how they were called; the suite fails, and the files alone do what the test says.
+  const machine = (alone: string) => {
+    const bin = join(root, 'bin');
+    const dir = join(root, 'work');
+    mkdirSync(bin); mkdirSync(join(dir, 'typescript'), { recursive: true });
+    const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${join(root, 'called')}\n${body}\n`, { mode: 0o700 });
+    tool('npm', `[ "$1" = test ] || exit 0\nprintf ' FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n Test Files  2 failed | 9 passed (11)\\n'; exit 1`);
+    tool('npx', alone);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    return dir;
+  };
+  const called = () => readFileSync(join(root, 'called'), 'utf8').trim().split('\n');
+
+  it('runs only the failed files again, and says so', async () => {
+    const dir = machine('exit 0');
+    expect(await checks(dir, ['typescript/src/x.ts'], 60_000)).toEqual({ ran: ['npm run lint', 'npm run build',
+      'npm test (2 test files passed only when run again alone: src/a.test.ts, src/b/c.test.ts)'] });
+    expect(called()).toEqual(['npm run lint', 'npm run build', 'npm test', 'npx vitest run src/a.test.ts src/b/c.test.ts']);
+  });
+
+  it('still fails when they fail alone, twice, and shows that output', async () => {
+    const dir = machine("echo 'AssertionError: broken by this change'; exit 1");
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000);
+    expect(result.failed).toContain('broken by this change');
+    expect(called().filter(line => line.startsWith('npx'))).toHaveLength(2);
+  });
+
+  it('does not call it chance when nothing says which file failed, or when very many did', () => {
+    expect(failedFiles('Error: Cannot find module')).toEqual([]);
+    expect(failedFiles(Array.from({ length: 13 }, (_, i) => ` FAIL  src/t${i}.test.ts > x`).join('\n') + '\n Test Files  13 failed (20)')).toEqual([]);
+    const one = '\x1b[31m FAIL \x1b[39m src/a.test.ts > x\n';
+    expect(failedFiles(`${one} Test Files  1 failed | 4 passed (5)`)).toEqual(['src/a.test.ts']);
+    // A real failure must not hide behind a chance one: an error outside any test, or a line lost from a long log.
+    expect(failedFiles(`${one}⎯ Unhandled Errors ⎯\nError: REAL\n Test Files  1 failed | 4 passed (5)\n     Errors  1 error`)).toEqual([]);
+    expect(failedFiles(`${one} Test Files  2 failed | 3 passed (5)`)).toEqual([]);
   });
 });

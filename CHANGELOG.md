@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An assistant's own tools can no longer approve what it asked for.** Its file tool could write the answer to an approval card, the settings or sign-ins. In the OpenRappter home it now writes only to `workspace/`, and never a file the settings name or the code that is running. A git command that can start another program, and a single `&`, ran without asking; both now need approval.
 - **On Windows, a judge or healer that runs too long is ended, and a script can receive the daily digest.** The time limit signalled a process group, which Windows does not have, so the program ran on.
 - **A machine short of memory still looks after itself.** Below 4 GB free the whole resting pass was skipped, on a laptop in daily use for hours on end: no pulse, no update question, and outdated questions stayed open. Only the heavy steps are left out now.
+- **The assistant no longer forgets everything because of one bad moment.** A memory file that could not be read, for example because another program was halfway through writing it, counted as empty, and the next thing remembered was saved over all the rest. Several memories saved at once also replaced each other. Saves are now whole, take turns, and stop with an error when the file cannot be read.
 
 ### Added
 

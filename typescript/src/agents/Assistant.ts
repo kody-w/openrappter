@@ -53,6 +53,10 @@ export interface AssistantResponse {
   agentLogs: string[];
 }
 
+/** Whose run a message belongs to. A symbol, so that a shortened copy keeps it and no provider is sent it. */
+const ofRun = Symbol('ofRun');
+type Tagged = { [ofRun]?: symbol };
+
 export class Assistant {
   private agents: Map<string, BasicAgent>;
   private config: AssistantConfig;
@@ -164,7 +168,7 @@ export class Assistant {
 
     // Get or create conversation history
     const key = conversationKey ?? 'default';
-    signal?.throwIfAborted();
+    const add = this.adder(key, signal);
     let history = this.conversations.get(key);
     if (!history) {
       history = [{ role: 'system', content: systemContent }];
@@ -176,7 +180,7 @@ export class Assistant {
 
     // Add user message
     let userMessage: Message = { role: 'user', content: message };
-    history.push(userMessage);
+    add(history, userMessage);
 
     // Tool-call loop
     let rounds = 0;
@@ -184,7 +188,7 @@ export class Assistant {
 
     while (rounds < maxRounds) {
       rounds++;
-      signal?.throwIfAborted(); // Stopped: no further call to the model, and so to no further tool.
+      signal?.throwIfAborted(); // Stopped: no further call to the model.
 
       let response;
       try {
@@ -203,7 +207,7 @@ export class Assistant {
       // If the LLM responded with tool calls, execute them
       if (response.tool_calls && response.tool_calls.length > 0) {
         // Add assistant message with tool calls to history
-        history.push({
+        add(history, {
           role: 'assistant',
           content: response.content ?? '',
           tool_calls: response.tool_calls,
@@ -211,7 +215,8 @@ export class Assistant {
 
         // Execute each tool call
         for (const tc of response.tool_calls) {
-          history.push(await this.executeToolCall(tc));
+          signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
+          add(history, await this.executeToolCall(tc));
         }
 
         // Continue the loop — LLM may want to call more tools or produce final answer
@@ -220,7 +225,7 @@ export class Assistant {
 
       // No tool calls — this is the final text response
       const content = response.content ?? '';
-      history.push({ role: 'assistant', content });
+      add(history, { role: 'assistant', content });
 
       // Trim history if it gets too long (keep system + last 40 messages)
       if (history.length > 42) {
@@ -282,7 +287,7 @@ export class Assistant {
     const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext);
 
     const key = conversationKey ?? 'default';
-    signal?.throwIfAborted();
+    const add = this.adder(key, signal);
     let history = this.conversations.get(key);
     if (!history) {
       history = [{ role: 'system', content: systemContent }];
@@ -291,14 +296,14 @@ export class Assistant {
       history[0] = { role: 'system', content: systemContent };
     }
 
-    history.push({ role: 'user', content: message });
+    add(history, { role: 'user', content: message });
 
     let rounds = 0;
     const maxRounds = this.config.maxToolRounds ?? 10;
 
     while (rounds < maxRounds) {
       rounds++;
-      signal?.throwIfAborted(); // Stopped: no further call to the model, and so to no further tool.
+      signal?.throwIfAborted(); // Stopped: no further call to the model.
       history = this.compactHistory(history, key);
 
       let fullContent = '';
@@ -362,21 +367,22 @@ export class Assistant {
       const assembledToolCalls = Array.from(toolCallAccumulator.values()).filter(tc => tc.id?.trim() !== '');
 
       if (assembledToolCalls.length > 0) {
-        history.push({
+        add(history, {
           role: 'assistant',
           content: fullContent || '',
           tool_calls: assembledToolCalls,
         });
 
         for (const tc of assembledToolCalls) {
-          history.push(await this.executeToolCall(tc));
+          signal?.throwIfAborted(); // Stopped: no further tool, also not the next one of the same reply.
+          add(history, await this.executeToolCall(tc));
         }
 
         continue;
       }
 
       // No tool calls — final text response
-      history.push({ role: 'assistant', content: fullContent });
+      add(history, { role: 'assistant', content: fullContent });
 
       if (history.length > 42) {
         history = this.keep(key, history, truncateHistory(history, 40));
@@ -406,11 +412,22 @@ export class Assistant {
     if (history.length && !this.conversations.has(key)) this.conversations.set(key, [{ role: 'system', content: '' }, ...history]);
   }
 
-  /** Notes where a conversation stands. The function it returns goes back there: an answer still being written then goes
-   * on in a list nobody reads. */
-  mark(key: string): () => void {
-    const before = this.conversations.has(key) ? [...this.conversations.get(key)!] : undefined;
-    return () => { if (before) this.conversations.set(key, before); else this.conversations.delete(key); };
+  /**
+   * How one run adds to a conversation. Once it is stopped it adds nothing more, and what it had added is taken out, and only
+   * that: others can be asking in the same conversation.
+   */
+  private adder(key: string, signal?: AbortSignal) {
+    if (!signal) return (list: Message[], message: Message) => { list.push(message); };
+    signal.throwIfAborted();
+    const run = Symbol('run');
+    signal.addEventListener('abort', () => {
+      const list = this.conversations.get(key);
+      for (let at = (list?.length ?? 0) - 1; at >= 0; at--) if ((list![at] as Message & Tagged)[ofRun] === run) list!.splice(at, 1);
+    }, { once: true });
+    return (list: Message[], message: Message) => {
+      signal.throwIfAborted();
+      list.push(Object.assign(message, { [ofRun]: run }));
+    };
   }
 
   /** A shorter list in the place of `old`, unless the conversation has gone back or on without it. */

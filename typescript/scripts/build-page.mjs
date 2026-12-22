@@ -34,7 +34,9 @@ try {
     console.log('Control panel: built.');
   }
 } catch (error) {
-  const why = String(error.stderr || error.message).trim().split('\n').pop().slice(0, 200);
+  // npm's last lines say where its log is; the first ones say what is wrong.
+  const lines = String(error.stderr || error.message).split('\n').map(line => line.replace(/^npm (error|ERR!)( code)?\s*/, '').trim()).filter(Boolean);
+  const why = (error.stderr?.includes('npm ') ? lines.slice(0, 2).join(': ') : lines.at(-1) ?? 'unknown').slice(0, 200);
   if (must) { console.error(`Control panel not built: ${why}`); process.exit(1); }
   rmSync(out, { recursive: true, force: true });
   if (stage && existsSync(join(stage, 'index.html'))) cpSync(stage, out, { recursive: true });

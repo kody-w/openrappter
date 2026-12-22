@@ -51,3 +51,12 @@ describe.skipIf(process.platform === 'win32')('the control panel in a build', ()
     expect(build('--must').status).toBe(1);
   });
 });
+
+it('takes every package from the public registry, checked by a strong sum', () => {
+  // A machine with a registry of its own writes that one's address into the lock file: private, and out of reach for others.
+  for (const file of ['package-lock.json', 'ui/package-lock.json']) {
+    const { packages } = JSON.parse(readFileSync(join(process.cwd(), file), 'utf8')) as { packages: Record<string, { resolved?: string; integrity?: string }> };
+    const odd = Object.entries(packages).filter(([, p]) => p.resolved && (!p.resolved.startsWith('https://registry.npmjs.org/') || !p.integrity?.startsWith('sha512-')));
+    expect(odd.map(([name]) => `${file}: ${name}`)).toEqual([]);
+  }
+});

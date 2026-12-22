@@ -10,7 +10,7 @@ import { peers, type LocalPeer } from '../lan/peers.js';
 import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
-import { choose, decide, short, storeState, tried, updateSettings, updateState, type Member } from './state.js';
+import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member } from './state.js';
 
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
   bad: z.string().array().optional(), proven: z.string().array().optional() });
@@ -62,6 +62,7 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   const known = s.checked;
   if (!known) return [];
   if (known.behind && local) others ??= await deps.members(local);
+  if (known.behind || Object.keys(s.still).length) { watchMembers(s, others ?? [], now); storeState(home, s); }
   const target = choose(s, others ?? [], local?.id ?? '', now, soakMs) ?? known.target;
   // A question about a build this copy has, or has gone past, is nobody's to answer any more. Taken back, not closed:
   // should that build be on offer again, it is asked again.
@@ -92,7 +93,8 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
         .map(m => `${m.name} has run it for ${Math.max(1, Math.round((now - m.since!) / 3_600_000))} hour(s).`);
       await create(`Update ${local?.name ?? 'this machine'} to build ${build}?`, ['Update', 'Not now'], {
         id: card, class: 'update', source: 'update', gateway: false,
-        ctx: [`${known.newer.includes(target) ? known.newer.length - known.newer.indexOf(target) : known.behind} commit(s) newer than what runs here.`, ...proven,
+        ctx: [target === known.target ? `${known.behind} commit(s) newer than what runs here.`
+          : `Newer than what runs here, and tried by another machine. Build ${short(known.target)} is out too, but not tried yet.`, ...proven,
           'It builds beside the running copy, restarts the gateway, checks the pack still connects both ways, and puts the old build back by itself if anything is worse.'].join(' '),
       }, home);
     }

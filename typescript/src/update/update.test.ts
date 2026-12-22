@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { tried, stallAllowance, check, choose, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
+import { tried, stallAllowance, check, choose, watchMembers, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
 
 // Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
 // and a test cut off midway leaves its folder in use for the cleanup.
@@ -486,8 +486,10 @@ describe('self-update', () => {
       expect(pick([{ ...a, proven: [] }])).toBe(target);
       expect(pick([{ ...a, proven: [], build: short(old), since: 0 }])).toBe(old); // Proven by running it still.
       expect(pick([a, { id: 'z', name: 'Z', bad: [short(mid)] }])).toBe(old);
-      expect(pick([a], { ...s(), declined: [mid] })).toBe(old);
-      expect(pick([a], { ...s(), bad: { [mid]: { reason: 'it stalled', at: 1 } } })).toBe(old);
+      // Refused or failed here: nothing older is offered in its place.
+      expect(pick([a], { ...s(), declined: [mid] })).toBe(target);
+      expect(pick([a], { ...s(), bad: { [mid]: { reason: 'it stalled', at: 1 } } })).toBe(target);
+      expect(pick([a], { ...s(), declined: [old] })).toBe(mid);
       // The lowest member is already trying the next one. That does not hold up the one it has proven.
       expect(decide({ ...base, target: mid, state: s(), members: [a] })).toEqual({ action: 'update' });
       // Still one at a time: another member is trying this very build.
@@ -503,11 +505,13 @@ describe('self-update', () => {
       expect(decide({ ...base, state: trying, members: [] })).toEqual({ action: 'update' }); // Nobody waits for it.
     });
 
-    it.each([3, 4])('keeps all of %i members moving while main never rests', count => {
+    it.each([[3, false], [4, false], [3, true]])('keeps all of %i members moving while main never rests (one with a lower id never answers: %s)', (count, stuck) => {
       const minute = 60_000, sha = (n: number) => String(n).padStart(8, '0') + 'd'.repeat(32);
-      const pack = Array.from({ length: count }, (_, i) => ({ id: `m${i}`, at: 0, since: -1e9, applied: -1e9, proven: [] as string[], moved: [] as number[], seen: {} as Record<string, number> }));
+      const pack = Array.from({ length: count }, (_, i) => ({ id: `m${i}`, at: 0, since: -1e9, applied: -1e9, proven: [] as string[], moved: [] as number[], s: state() }));
+      const silent = { id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 };
+      const day = 24 * 60, end = stuck ? 2 * day : day, from = stuck ? day : 0;
       let tip = 0;
-      for (let t = 0; t < 24 * 60; t++) {
+      for (let t = 0; t < end; t++) {
         if (t % 7 === 0) tip++;
         const now = 1e12 + t * minute;
         const view = pack.map(m => ({ id: m.id, name: m.id, follows: true, build: short(sha(m.at)), since: 1e12 + m.since * minute, proven: m.proven }));
@@ -515,10 +519,12 @@ describe('self-update', () => {
           if ((t + i) % 3) continue; // Resting passes come now and then, not all at once.
           const newer = Array.from({ length: tip - m.at }, (_, n) => sha(tip - n));
           if (!newer.length) continue;
-          m.seen[sha(tip)] ??= now;
-          const s = { ...state(), seen: m.seen, checked: { at: now, target: sha(tip), behind: newer.length, ahead: 0, newer },
-            applied: { from: sha(0), to: sha(m.at), at: 1e12 + m.applied * minute, lock: false } };
-          const others = view.filter(o => o.id !== m.id);
+          m.s.seen[sha(tip)] ??= now;
+          m.s.seen = Object.fromEntries(Object.entries(m.s.seen).slice(-16)); // As it is stored.
+          const s = Object.assign(m.s, { checked: { at: now, target: sha(tip), behind: newer.length, ahead: 0, newer },
+            applied: { from: sha(0), to: sha(m.at), at: 1e12 + m.applied * minute, lock: false } });
+          const others = [...(stuck ? [silent] : []), ...view.filter(o => o.id !== m.id)];
+          watchMembers(s, others, now);
           const target = choose(s, others, m.id, now, base.soakMs)!;
           if (decide({ ...base, self: m.id, target, state: s, members: others, now }).action !== 'update') continue;
           if (t - m.since >= 30) m.proven = [...m.proven, short(sha(m.at))].slice(-8);
@@ -528,9 +534,10 @@ describe('self-update', () => {
         }
       }
       for (const m of pack) {
+        expect(m.moved[0]).toBeLessThanOrEqual(from + 120);
         expect(Math.max(...m.moved.slice(1).map((t, i) => t - m.moved[i]))).toBeLessThanOrEqual(120);
         expect(tip - m.at).toBeLessThan(40);
-        expect(24 * 60 - m.moved.at(-1)!).toBeLessThanOrEqual(120);
+        expect(end - m.moved.at(-1)!).toBeLessThanOrEqual(120);
       }
     });
 

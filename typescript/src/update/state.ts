@@ -24,6 +24,8 @@ const state = z.object({
   checked: z.object({ at: z.number(), target: sha, behind: z.number(), ahead: z.number(), newer: sha.array().default([]) }).optional(),
   /** Builds that ran here for the trial time before a newer one took their place, short. The pack may take these. */
   proven: z.string().array().default([]),
+  /** Per member: the build it was last seen on while a newer one was out, and since when. */
+  still: z.record(z.string(), z.object({ build: z.string(), at: z.number() })).default({}),
   running: z.object({ pid: z.number(), at: z.number(), to: sha }).optional(),
 });
 export type State = z.infer<typeof state>;
@@ -62,6 +64,13 @@ const has = (m: Member, build: string, now: number, soakMs: number) =>
 /** The builds this copy has yet to take, newest first. */
 const ahead = (s: State, target: string) => s.checked?.newer.includes(target) ? s.checked.newer : [target];
 
+/** Note since when each member has stayed on a build although a newer one is out. */
+export function watchMembers(s: State, members: Member[], now: number) {
+  const known = s.checked;
+  s.still = Object.fromEntries(members.filter(m => known?.behind && m.build !== short(known.target))
+    .map(m => [m.id, s.still[m.id]?.build === (m.build ?? '') ? s.still[m.id] : { build: m.build ?? '', at: now }]));
+}
+
 /**
  * The member this one waits for: one with a lower id that has yet to take `build`. A member that has taken nothing newer
  * for a day never moves (its owner has not answered, it is switched off) and holds up nobody.
@@ -69,12 +78,13 @@ const ahead = (s: State, target: string) => s.checked?.newer.includes(target) ? 
 function lower(s: State, members: Member[], self: string, target: string, now: number): Member | undefined {
   const newer = ahead(s, target);
   const all = newer.map(short), at = all.indexOf(short(target));
+  const day = 24 * 3_600_000;
   return members.find(m => {
     if (!m.follows || m.id >= self || m.proven?.includes(short(target))) return false;
     const on = all.indexOf(m.build ?? '');
     if (on >= 0 && on <= at) return false; // It runs that build, or is past it.
-    const since = Math.min(...newer.slice(0, on < 0 ? undefined : on).map(sha => s.seen[sha] ?? now));
-    return now - since < 24 * 3_600_000;
+    const still = s.still[m.id];
+    return now - (s.seen[target] ?? now) < day && !(still?.build === (m.build ?? '') && now - still.at >= day);
   });
 }
 
@@ -87,8 +97,11 @@ function lower(s: State, members: Member[], self: string, target: string, now: n
 export function choose(s: State, members: Member[], self: string, now: number, soakMs: number): string | undefined {
   const known = s.checked;
   if (!known) return undefined;
-  const proven = known.newer.filter(sha => members.some(m => has(m, short(sha), now, soakMs)) &&
-    !members.some(m => m.bad?.includes(short(sha))) && !tried(s, sha, now) && !s.declined.includes(sha));
+  // "Not now", a build with local work in its way, or one that failed here: wait for a newer one, never offer an older.
+  const refused = known.newer.findIndex(sha => s.declined.includes(sha) || tried(s, sha, now));
+  const open = refused < 0 ? known.newer : known.newer.slice(0, refused);
+  const proven = open.filter(sha => members.some(m => has(m, short(sha), now, soakMs)) &&
+    !members.some(m => m.bad?.includes(short(sha))));
   const trying = (sha: string) => members.some(m => m.build === short(sha) && m.since !== undefined && now - m.since < soakMs);
   return proven.find(sha => !lower(s, members, self, sha, now) && !trying(sha)) ?? proven[0] ?? known.target;
 }

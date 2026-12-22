@@ -16,7 +16,9 @@ export const redact = (text: string) => text.replace(/\d{6,}:[\w-]{20,}/g, '…'
 /** The part of a complaint that stays the same: no names, paths, addresses, numbers or quoted words. The subject goes to
  * paired members and is what the finding is counted by. */
 const same = (text: string) => redact(text).replace(/"[^"]*"|`[^`]*`|“[^”]*”|(?<!\w)'[^']*'(?!\w)/g, '…').replace(/\b\w+:\/\/\S+/g, '…').replace(/[\w.+-]+@[\w.-]+/g, '…')
-  .replace(/(?:~|[A-Za-z]:)?(?:[/\\][^\s:,;)]+)+/g, '…').replace(/[\w-]*\d[\w.:-]*/g, '#').replace(/[^\x20-\x7e…]/g, '').replace(/\s+/g, ' ').trim();
+  .replace(/\b[\w-]+(?:\.[\w-]+)+\b/g, '…')
+  // Nobody can tell where a path with spaces ends, so it takes the rest of the line with it.
+  .replace(/(^|[\s(=])(?:~|[A-Za-z]:)?[/\\].*$/, '$1…').replace(/[\w-]*\d[\w.:-]*/g, '#').replace(/[^\x20-\x7e…]/g, '').replace(/\s+/g, ' ').trim();
 
 const here = new URL('../', import.meta.url).href;
 /** The file of ours that said it, such as `lan/absorb`. */
@@ -35,8 +37,10 @@ export function complaints(home: string, now: () => number = Date.now) {
   const heard = new Map<string, { first: number; last: number; count: number; noted?: number }>();
   return (text: string, place?: string) => {
     // The gateway names members and carriers bare. One fault is one, whichever of them it was about. Call signs too.
-    const line = without(stripVTControlCharacters(text).split('\n')[0], known(home)).replace(/\brappter-\d+\b/gi, 'another member');
-    const told = same(line).slice(0, 90);
+    let names: [string, string][] = [];
+    try { names = known(home); } catch { /* Settings that cannot be read are a reason to complain, not to stop listening. */ }
+    const line = without(stripVTControlCharacters(text).split('\n')[0], names).replace(/\brappter-\d+\b/gi, 'another member');
+    const told = same(line).slice(0, 90).trim();
     if (!/[a-z]{3}/i.test(told)) return;
     const subject = `${place ? `${place}: ` : ''}${told}`, at = now();
     const old = heard.get(subject);

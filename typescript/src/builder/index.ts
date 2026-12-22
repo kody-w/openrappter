@@ -149,7 +149,7 @@ export async function checks(dir: string, files: string[], ms: number): Promise<
       ran.push(`${name} (${again.length} test file${again.length === 1 ? '' : 's'} passed only when run again alone: ${again.join(', ')})`);
       continue;
     }
-    if (last.code !== 0) return { ran, failed: `${name} failed:\n${tail(last.out)}` };
+    if (last.code !== 0) return { ran, failed: `${name} failed:\n${tail(last.out)}`, ...(alone ? { alone } : {}) };
     ran.push(name);
   }
   return { ran, ...(alone ? { alone } : {}) };

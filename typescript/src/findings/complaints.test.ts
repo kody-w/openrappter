@@ -36,6 +36,18 @@ it('counts one fault as one, whichever member or carrier it was about', () => {
   expect(findings(home).map(f => f.subject).sort()).toEqual(['Carrier a carrier read failed', 'LAN check-in with another member failed']);
 });
 
+it('names no host and no folder, however it is written, and still tells two faults apart', () => {
+  for (const text of ['getaddrinfo ENOTFOUND nas.smith.example', 'getaddrinfo ENOTFOUND attic.smith.example', 'Cannot open /Volumes/Family Photos/Anna Smith/x.db', 'Cannot open C:\\Users\\Anna Smith\\x.db', 'Cannot open ~/Anna Smith']) said(text, 2, 40 * minute);
+  expect(findings(home).map(f => f.subject).sort()).toEqual(['Cannot open …', 'getaddrinfo ENOTFOUND …']);
+});
+
+it('goes on listening when its settings cannot be read, and counts a long one once a day too', () => {
+  writeFileSync(join(home, 'config.json'), '{');
+  const long = 'word '.repeat(18) + 'tail';
+  said(long, 3); hear = complaints(home, () => at); said(long, 3);
+  expect(findings(home)).toMatchObject([{ count: 1 }]);
+});
+
 it('starts anew after a day of quiet', () => {
   said('Scan failed', 2, 40 * minute); at += 25 * hour; said('Scan failed', 1);
   expect(findings(home)).toEqual([]);
@@ -48,7 +60,7 @@ it('counts one fault as one, whatever it names, and gives no name, path, address
   const [item, ...more] = findings(home);
   expect(more).toEqual([]);
   for (const no of ['Kim', 'kim', 'secret', 'host.example', homedir(), token, '4f3e']) expect(item.subject).not.toContain(no);
-  expect(item.subject).toMatch(/^lan\/absorb: Fold from … failed at …/);
+  expect(item.subject).toMatch(/^lan\/absorb: Fold from … failed at …$/);
   for (const no of [homedir(), token, 'kim:pw', 'key=3']) expect(item.detail).not.toContain(no);
 });
 

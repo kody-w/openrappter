@@ -18,7 +18,7 @@ The picture only helps to remember the parts. What counts is the right-hand colu
 | **Cell death** | A copy that got worse goes back to the build before, without being asked. | rollback |
 | **Taking in genes** | The best of older versions and other projects is brought in piece by piece, each with its proof. | `absorb`, and a written inventory |
 | **Homeostasis** | Limits on speed, cost and number of open changes. Growth without them is a tumour. | [resting steps](homeostasis.md), `perDay`, `maxOpen` |
-| **Membrane** | What the person decides. Nothing inside may open it further; the person can, for a stated kind of question and time. | [approval cards](needs.md), and [stand-ins](stand-in.md) the owner turned on |
+| **Membrane** | What the person decides. Nothing inside may open it further; the person can, for stated kinds of question, until they close it again. | [approval cards](needs.md), and [stand-ins](stand-in.md) the owner turned on |
 
 ## One cycle
 
@@ -42,7 +42,8 @@ silence is never a yes:
 - who and what may approve, and every switch that lets AI go further by itself, the builder's own among them;
 - what private things become public, and anything published outside the project: a release, a package, a post, a new
   repository;
-- the person's own approval questions: an AI does not answer them in the person's name;
+- the person's own approval questions: an AI does not answer them in the person's name, unless the person turned that
+  on for that kind of question;
 - deleting what cannot be brought back, and spending money;
 - what the thing is for.
 

@@ -233,25 +233,23 @@ def test_archived_answer_still_counts(folder):
     needs.create("RAPPTER-1 holds 40 things", opts, id="fold-1")
     file("fold-1")
     write = lambda value: (archive / "fold-1.answer.json").write_text(json.dumps(value))
-    write({"id": "fold-1", "label": "Yes, fold", "action": None, "answered": 5, "by": "copilot", "note": "Checked"})
+    write({"v": 1, "id": "fold-1", "choice": 1, "answered": 5, "by": "imessage"})
     assert needs.read_answer("fold-1") == {"v": 1, "id": "fold-1", "choice": 1, "label": "Yes, fold",
-                                           "action": "fold", "by": "copilot", "answered": 5}
+                                           "action": "fold", "by": "imessage", "answered": 5}
     for bad in [
-        {"id": "fold-1", "label": "yes, fold", "answered": 5}, {"id": "fold-1", "label": "Yes", "answered": 5},
+        # An assistant's label is not the owner's approval: a fold can install code.
+        {"id": "fold-1", "label": "Yes, fold", "answered": 5, "by": "copilot", "note": "Checked"},
+        {"v": None, "id": "fold-1", "choice": 1, "answered": 5}, {"id": "fold-1", "label": "Yes", "answered": 5},
         {"id": "fold-1", "choice": 4, "answered": 5}, {"id": "fold-1", "choice": 0, "answered": 5},
         {"id": "fold-1", "choice": "1", "answered": 5}, {"id": "fold-1", "choice": True, "answered": 5},
         {"id": "fold-1", "choice": 2, "label": "Never", "answered": 5}, {"id": "other", "choice": 1, "answered": 5},
         {"id": "fold-1", "choice": 1}, {"id": "fold-1", "note": "Looks fine, go ahead", "answered": 5},
     ]:
-        write(bad)
+        write({"v": 1, **bad})
         assert needs.read_answer("fold-1") is None
-    needs.create("Twins?", ["Same", "Same"], id="twin-1")
-    file("twin-1")
-    (archive / "twin-1.answer.json").write_text(json.dumps({"id": "twin-1", "label": "Same", "answered": 5}))
-    assert needs.read_answer("twin-1") is None
     # An answer in place always wins over an archived one.
     needs.create("RAPPTER-1 holds 40 things", opts, id="fold-1")
-    write({"id": "fold-1", "choice": 1, "answered": 5})
+    write({"v": 1, "id": "fold-1", "choice": 1, "answered": 5})
     assert needs.list_open() == []
     assert needs.answer("fold-1", 2, "imessage")["choice"] == 2
     assert needs.read_answer("fold-1")["by"] == "imessage"

@@ -42,30 +42,27 @@ describe('approval cards', () => {
     await create('Absorb material from someone?', opts, { id: card.id });
     expect(await listOpen()).toEqual([]);
 
-    // A label-only answer picks the one option with exactly that label, with that option's action.
     const labelled = await create('RAPPTER-1 holds 40 things', opts, { id: 'fold-1' });
     await file(labelled.id);
     const write = (value: object) => writeFile(join(archive, 'fold-1.answer.json'), JSON.stringify(value));
-    await write({ id: 'fold-1', label: 'Yes, fold', action: null, answered: 5, by: 'copilot', note: 'Checked' });
-    expect(await readAnswer('fold-1')).toEqual({ v: 1, id: 'fold-1', choice: 1, label: 'Yes, fold', action: 'fold', by: 'copilot', answered: 5 });
+    await write({ v: 1, id: 'fold-1', choice: 1, answered: 5, by: 'imessage' });
+    expect(await readAnswer('fold-1')).toEqual({ v: 1, id: 'fold-1', choice: 1, label: 'Yes, fold', action: 'fold', by: 'imessage', answered: 5 });
 
     // Nothing is inferred from anything less exact.
     for (const bad of [
-      { id: 'fold-1', label: 'yes, fold', answered: 5 }, { id: 'fold-1', label: 'Yes', answered: 5 },
+      // An assistant's label is not the owner's approval: a fold can install code.
+      { id: 'fold-1', label: 'Yes, fold', action: null, answered: 5, by: 'copilot', note: 'Checked' }, { v: undefined, id: 'fold-1', choice: 1, answered: 5 },
+      { id: 'fold-1', label: 'Yes', answered: 5 },
       { id: 'fold-1', choice: 4, answered: 5 }, { id: 'fold-1', choice: 0, answered: 5 }, { id: 'fold-1', choice: '1', answered: 5 },
       { id: 'fold-1', choice: 2, label: 'Never', answered: 5 }, { id: 'other', choice: 1, answered: 5 },
       { id: 'fold-1', choice: 1 }, { id: 'fold-1', note: 'Looks fine, go ahead', answered: 5 },
     ]) {
-      await write(bad);
+      await write({ v: 1, ...bad });
       expect(await readAnswer('fold-1')).toBeNull();
     }
-    const twin = await create('Twins?', ['Same', 'Same'], { id: 'twin-1' });
-    await file(twin.id);
-    await writeFile(join(archive, 'twin-1.answer.json'), JSON.stringify({ id: 'twin-1', label: 'Same', answered: 5 }));
-    expect(await readAnswer('twin-1')).toBeNull();
     // An answer in place always wins over an archived one.
     await create('RAPPTER-1 holds 40 things', opts, { id: 'fold-1' });
-    await write({ id: 'fold-1', choice: 1, answered: 5 });
+    await write({ v: 1, id: 'fold-1', choice: 1, answered: 5 });
     expect(await listOpen()).toEqual([]);
     await answer('fold-1', 2, 'imessage');
     expect(await readAnswer('fold-1')).toMatchObject({ choice: 2, by: 'imessage' });

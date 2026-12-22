@@ -169,19 +169,15 @@ def read_answer(id: str) -> dict | None:
 
 def _archived_answer(id: str) -> dict | None:
     """Some participants file an answered card and its answer under ``archive/`` straight away. The decision
-    still counts: without this the asker never sees it and raises the same question again. The answer must name
-    the card, and its choice (or, with only a label, the one option with exactly that label) must fit the card."""
+    still counts: without this the asker never sees it and raises the same question again. It counts only with a
+    numbered choice that fits the archived card. A label or a note by an assistant is not an approval."""
     folder = _path(id).parent / "archive"
     reply = _read(folder / (id + ".answer.json"))
     card = _read(folder / (id + ".json"))
-    if (not reply or reply.get("id") != id or not _timestamp(reply.get("answered"))
+    if (not reply or reply.get("v") != 1 or reply.get("id") != id or not _timestamp(reply.get("answered"))
             or not card or card.get("id") != id or not _valid_opts(card.get("opts"))):
         return None
-    opts = card["opts"]
-    choice = reply.get("choice")
-    if choice is None and isinstance(reply.get("label"), str):
-        matches = [i + 1 for i, opt in enumerate(opts) if opt["label"] == reply["label"]]
-        choice = matches[0] if len(matches) == 1 else None
+    opts, choice = card["opts"], reply.get("choice")
     if type(choice) is not int or not 1 <= choice <= len(opts):
         return None
     opt = opts[choice - 1]

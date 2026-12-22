@@ -142,6 +142,7 @@ export async function create(title: string, opts: (string | Option)[], {
   const active = relay?.asked || expired(card) ? undefined : policy(home, dir);
   if (active || relay?.asked) card.standInAsked = true;
   await publish(path, card, true);
+  if (await archivedAnswer(id, home)) return card; // Answered before and asked again: nobody needs telling.
   if (!active || !await ask(card, home, dir, active, relay)) await notify(card, home);
   return card;
 }
@@ -298,25 +299,18 @@ export async function readAnswer(id: string, home?: string): Promise<Answer | nu
 
 /**
  * Some participants file an answered card and its answer under `archive/` straight away. The decision still counts:
- * without this the asker never sees it and raises the same question again. The answer must name the card, and its
- * choice (or, if it carries only a label, the one option with exactly that label) must fit the archived card.
+ * without this the asker never sees it and raises the same question again. It counts only in the form an answer in place
+ * has, with a numbered choice that fits the archived card. A label or a note by an assistant is not an approval.
  */
 async function archivedAnswer(id: string, home?: string): Promise<Answer | null> {
   const dir = join(await needsDir(home), 'archive');
   const reply = await read(join(dir, `${id}.answer.json`));
-  if (reply?.id !== id || !Number.isFinite(reply.answered)) return null;
+  if (reply?.v !== 1 || reply.id !== id || !Number.isInteger(reply.choice) || !Number.isFinite(reply.answered)) return null;
   const card = await read(join(dir, `${id}.json`));
-  if (card?.id !== id || !validOptions(card.opts)) return null;
-  const opts: Option[] = card.opts;
-  let choice: unknown = reply.choice;
-  if (choice == null && typeof reply.label === 'string') {
-    const matches = opts.flatMap((opt, i) => opt.label === reply.label ? [i + 1] : []);
-    if (matches.length === 1) choice = matches[0];
-  }
-  if (typeof choice !== 'number' || !Number.isInteger(choice) || choice < 1 || choice > opts.length) return null;
-  const { label, action } = opts[choice - 1];
+  if (card?.id !== id || !validOptions(card.opts) || reply.choice < 1 || reply.choice > card.opts.length) return null;
+  const { label, action } = (card.opts as Option[])[reply.choice - 1];
   if (reply.label !== undefined && reply.label !== label) return null;
-  const result: Answer = { v: 1, id, choice, label, by: typeof reply.by === 'string' ? reply.by : 'archive', answered: reply.answered };
+  const result: Answer = { v: 1, id, choice: reply.choice, label, by: typeof reply.by === 'string' ? reply.by : 'archive', answered: reply.answered };
   if (reply.standIn === true) result.standIn = true;
   if (action !== undefined) result.action = action;
   return result;

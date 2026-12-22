@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readWords, slip } from '../words.js';
+import { readWords, slip } from './words.js';
 
 const commands = ['bar', 'lan', 'pack', 'status', 'doctor', 'update', 'deck'];
 

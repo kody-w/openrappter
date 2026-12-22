@@ -10,11 +10,14 @@ import { peers, type LocalPeer } from '../lan/peers.js';
 import { create, get, listOpen, readAnswer, withdraw } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
-import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type State } from './state.js';
+import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type Settings, type State } from './state.js';
 
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
   bad: z.string().array().optional(), passed: z.string().array().optional(), proven: z.string().array().optional(), after: z.boolean().optional() });
-export const recheck = 6 * 3_600_000;
+const hour = 3_600_000;
+/** How long before a machine looks for a newer build again. One that goes first by itself sets the pace of the whole pack, and
+ * nobody can tell it of a new build. The others hear of one from it; and with a card for each build, looking often means asking often. */
+const recheck = ({ mode, onlyProven }: Settings) => mode === 'auto' && !onlyProven ? hour : 6 * hour;
 
 export async function members(local: LocalPeer): Promise<Member[]> {
   return Promise.all(peers(local.home).map(async peer => {
@@ -36,7 +39,7 @@ const real: Follow = { check, members, start, now: Date.now, installed: /[\\/]di
 
 /** One pass. -> lines for Heal's waiting list (empty when there is nothing to say). */
 export async function follow(home: string, local: LocalPeer | undefined, deps: Follow = real, spare = true): Promise<string[]> {
-  const { mode, soakMinutes, onlyProven } = updateSettings(home);
+  const settings = updateSettings(home), { mode, soakMinutes, onlyProven } = settings;
   if (mode === 'off' || !deps.installed) return [];
   const now = deps.now();
   const soakMs = soakMinutes * 60_000;
@@ -44,7 +47,7 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   if (s.running && now - s.running.at < 45 * 60_000) return [`Updating to build ${short(s.running.to)}`];
   // Fetching is the slow part; an open card or a wait is rechecked every pass from what is already known.
   let others: Member[] | undefined;
-  let stale = !s.checked || now - s.checked.at >= recheck;
+  let stale = !s.checked || now - s.checked.at >= recheck(settings);
   if (!stale && local && now - s.checked!.at >= soakMs) {
     // A member runs a build this one has not heard of: look now, not in some hours.
     others = await deps.members(local);

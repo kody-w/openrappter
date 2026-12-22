@@ -60,7 +60,8 @@ override your local work.
 
 ## The pack converges by itself
 
-While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build every six hours. What it then does
+While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build every six hours, or every hour where
+`mode` is `auto` and `onlyProven` is off: that machine goes first and sets the pace. What it then does
 is set once per machine in `config.json`:
 
 ```json

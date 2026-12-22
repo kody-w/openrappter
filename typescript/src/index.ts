@@ -26,8 +26,8 @@ import { registerBenchCommand } from './cli/bench.js';
 import { registerLeaseCommand } from './cli/lease.js';
 import { registerUpdateCommand } from './cli/update.js';
 import { registerFindingsCommand } from './cli/findings.js';
-import { registerLifeCommand } from './cli/life.js';
-import { beBorn, being, identity, pulse } from './life/index.js';
+import { registerStoryCommand } from './cli/story.js';
+import { beBorn, identity, learnedNow, pulse } from './story/index.js';
 import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
 import { homeDir } from './lan/peers.js';
 import { registerBuilderCommand } from './cli/builder.js';
@@ -546,17 +546,17 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();
 
-  // Its own identity and story (life/index.ts). Born once, when the owner's GitHub name is known: RAPP/1 asks for it.
-  let complained: string | undefined;
+  // Its own identity and story (story/index.ts). Born once, when the owner's GitHub name is known: RAPP/1 asks for it.
+  let complained: string | undefined, build: string | undefined = BUILD ?? VERSION, owner: string | undefined;
   const live = async () => {
     try {
       const home = homeDir();
       if (!identity(home)) {
-        const token = await resolveGithubToken(), owner = token ? await fetchGitHubUsername(token) : undefined;
-        if (!owner) return;
-        beBorn(home, owner);
+        const token = owner ? undefined : await resolveGithubToken();
+        owner ??= token ? await fetchGitHubUsername(token) : undefined;
+        if (!owner || !beBorn(home, owner)) return;
       }
-      pulse(home, being(home, BUILD ?? VERSION));
+      if (pulse(home, learnedNow(home), build) !== undefined) build = undefined; // Said once, at the start.
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);
       if (said !== complained) console.error('It could not write its story:', said);
@@ -967,7 +967,7 @@ registerBenchCommand(program);
 registerLeaseCommand(program);
 registerUpdateCommand(program);
 registerFindingsCommand(program);
-registerLifeCommand(program);
+registerStoryCommand(program);
 registerBuilderCommand(program);
 registerDeviceCommand(program);
 registerPackCommand(program);

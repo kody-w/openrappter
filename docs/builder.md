@@ -36,7 +36,9 @@ work. So what comes of a fault only another member saw is a pull request a perso
    commit only this run can have made. A finding has the same id on every machine, so the branch is the lock and one
    member builds it. The claim is freed when nothing comes of it, and runs out by itself if that member goes down.
 2. Makes a fresh clone of `main` in `<home>/build/checkout` for the assistants, and another the builder keeps to itself
-   and removes afterwards. Your own checkouts are never touched.
+   and removes afterwards. Your own checkouts are never touched. The history the installed copy already has is read
+   from there, and git checks it on the way; only what is new on `main` and the finding's own branch come from GitHub.
+   When the installed copy is no git checkout, or a shallow one, all of `main` is downloaded.
 3. The **writer** looks for the cause, fixes it and adds a test. If the code is not at fault it says so and stops.
 4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. Test
    files that fail are run again by themselves, since a busy machine makes a few run out of time. The pull request names

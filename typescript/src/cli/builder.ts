@@ -63,9 +63,10 @@ export function registerBuilderCommand(program: Command): void {
     });
   cmd.command('prove [number]').description('Show whether the builder now finds the faults it once let through (uses your coding assistant\'s plan)')
     .action(async (number?: string) => {
-      const done = await prove(homeDir(), realDeps(), { pr: number ? Number(number.replace(/^#/, '')) : undefined });
+      if (number !== undefined && !/^#?\d{1,9}$/.test(number)) { process.exitCode = 64; return console.error('Give the number of a pull request, or none for every known miss.'); }
+      const done = await prove(homeDir(), realDeps(), { pr: number ? Number(number.replace('#', '')) : undefined });
       if (typeof done === 'string') { process.exitCode = 75; return console.log(done); }
-      for (const p of done) console.log(`#${p.pr}  ${p.found ? 'found' : p.ran ? 'missed again' : 'ran nothing'}  (${p.breaker}, ${p.tried.length} states tried, ${p.problems.length} faults named)`);
+      for (const p of done) console.log(`#${p.pr}  ${p.found ? 'found' : p.found === undefined ? 'not compared' : p.ran ? 'missed again' : 'ran nothing'}  (${p.breaker}, ${p.tried.length} states tried, ${p.problems.length} faults named)`);
       const found = done.filter(p => p.found).length;
       console.log(`Found ${found} of ${done.length} known misses. One run each: that it can, not how often.`);
       process.exitCode = found === done.length ? 0 : 1;

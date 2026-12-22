@@ -37,6 +37,8 @@ export interface Deps {
   /** Where the copy that runs is installed: usually a git checkout with nearly all of main's history. */
   installed(): string;
   checks(dir: string, files: string[], ms: number): Promise<Checked>;
+  /** Whether these files, in this copy, hold tests that run. Whether they pass says nothing: the breaker wrote them. */
+  trials(copy: string, files: string[], ms: number): Promise<boolean>;
   log(line: string): void;
 }
 
@@ -157,7 +159,21 @@ export function signedIn(): Promise<NodeJS.ProcessEnv> {
   return kept.env;
 }
 
+/** How many tests a run of vitest or pytest says it ran. */
+export const testsRun = (out: string) => {
+  const text = out.replace(/\x1b\[[0-9;]*m/g, '');
+  const summary = /^\s*Tests\s+(.+)$/m.exec(text)?.[1] ?? /^=* ?((?:\d+ (?:passed|failed)[, ]*)+)/m.exec(text)?.[1] ?? '';
+  return [...summary.matchAll(/(\d+) (?:passed|failed)/g)].reduce((sum, [, n]) => sum + Number(n), 0);
+};
+async function trials(copy: string, files: string[], ms: number) {
+  for (const [part, argv, mine] of [['typescript', ['npx', 'vitest', 'run'], /\.tsx?$/], ['python', ['python3', '-m', 'pytest', '-q'], /\.py$/]] as const) {
+    const some = files.filter(file => mine.test(file) && file.startsWith(join(copy, part))).map(file => file.slice(join(copy, part).length + 1));
+    if (some.length && testsRun((await run([...argv, ...some.slice(0, 20)], join(copy, part), ms)).out) > 0) return true;
+  }
+  return false;
+}
 export const realDeps = (log: Deps['log'] = console.log): Deps => ({
+  trials,
   run, checks, log, remote: repo => `https://github.com/${repo}.git`, installed: installRoot,
   gh: async (...args) => (await exec('gh', args, { timeout: 2 * minute, maxBuffer: 32 * 1024 ** 2,
     env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
@@ -677,7 +693,9 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       });
       if (!joined) { if (!opts.read) change({ repairs: maxRepairs }); return gaveUp('it conflicts with main; a person settles that'); }
       // Kept as it was, so that a later builder can show whether it would have seen it.
-      const missed = opts.read ? { pr: a.pr!, head: a.head!, base: (await git('merge-base', base, a.head!)).trim(), fault: { kind: f.kind, subject: f.subject, detail: f.detail }, said: { cause: p.title, change: p.title, left: '' } } : undefined;
+      // Kept only when the builder thought it good: one it had left as a draft with objections it had not let through.
+      const thoughtGood = a.approved && a.outcome === 'opened';
+      const missed = opts.read && thoughtGood ? { pr: a.pr!, head: a.head!, base: (await git('merge-base', base, a.head!)).trim(), fault: { kind: f.kind, subject: f.subject, detail: f.detail }, said: { cause: p.title, change: p.title, left: '' } } : undefined;
       const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: a.head!, holds: () => undefined,
         mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names, read: !!opts.read }, started: () => {
           started = true;
@@ -689,7 +707,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       if (done.status === 'opened') {
         // What it let through is a fault of its own, and worth more than this change: every later one goes the same way.
         if (opts.read && missed) addMiss(home, { ...missed, found: opts.read });
-        if (opts.read) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
+        if (opts.read && thoughtGood) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
         return done;
       }
       if (done.status === 'not-code' && !opts.read) change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
@@ -713,14 +731,13 @@ interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void;
   mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[]; read?: boolean } }
 
-/** The breaker's copies. It may have taken away its own right to read or write in one. */
+/** The breaker's copies lie outside the home folder: what the builder knows and has written down is not next to them. */
+const trialsRoot = (home: string) => `${home.replace(/[\\/]+$/, '')}-trials`;
+/** It may have taken away its own right to read or write in one. */
 const clearTrials = (home: string) => {
-  for (const name of readdirSync(folder(home))) {
-    if (!/^trials-[0-9a-f]{8}$/.test(name)) continue;
-    const at = join(folder(home), name);
-    const gone = () => { try { rmSync(at, { recursive: true, force: true, maxRetries: 3 }); } catch { /* below */ } return !existsSync(at); };
-    if (!gone()) { try { execFileSync('chmod', ['-R', 'u+rwX', at], { stdio: 'ignore' }); } catch { /* What it could, it did. */ } gone(); }
-  }
+  const at = trialsRoot(home);
+  const gone = () => { try { rmSync(at, { recursive: true, force: true, maxRetries: 3 }); } catch { /* below */ } return !existsSync(at); };
+  if (!gone()) { try { execFileSync('chmod', ['-R', 'u+rwX', at], { stdio: 'ignore' }); } catch { /* What it could, it did. */ } gone(); }
 };
 /** The tests of its own that lie in its copy, each with when it was written. A folder that cannot be read holds none that count. */
 function trialsIn(copy: string): string[] {
@@ -731,7 +748,7 @@ function trialsIn(copy: string): string[] {
     for (const entry of entries) {
       const at = join(dir, entry.name);
       if (entry.isDirectory()) { if (!/^(node_modules|dist|\.git|\.openrappter-build)$/.test(entry.name)) look(at); }
-      else if (/^(test_)?trial.*\.(ts|tsx|js|mjs|py)$/.test(entry.name)) try { found.push(`${at} ${statSync(at).mtimeMs}`); } catch { /* Gone again. */ }
+      else if (/^trial.*\.test\.[cm]?tsx?$|^(test_)?trial.*\.py$/.test(entry.name)) try { found.push(`${at}\0${statSync(at).mtimeMs}`); } catch { /* Gone again. */ }
     }
   };
   look(copy);
@@ -744,8 +761,9 @@ function trialsIn(copy: string): string[] {
  * answered that all was well.
  */
 async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: string, text: string, until: number) {
-  const copy = join(folder(home), `trials-${randomUUID().slice(0, 8)}`);
+  const copy = join(trialsRoot(home), randomUUID().slice(0, 8));
   try {
+    mkdirSync(trialsRoot(home), { recursive: true, mode: 0o700 });
     cpSync(dir, copy, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
     mkdirSync(join(copy, scratch, 'home'), { recursive: true });
     writeFileSync(join(copy, scratch, 'break.md'), text);
@@ -754,8 +772,10 @@ async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: stri
       const before = trialsIn(copy); // One of the change itself, or of the attempt before, shows nothing.
       const { code, out } = await deps.run(breaker.map(a => a.replace('{prompt}', prompt)), copy, Math.max(minute, until - Date.now()), true);
       const answer = code === 0 ? lastJson(out, trial) : undefined;
-      // A fault it names counts as it stands. That all is well counts only from one that tried.
-      if (answer && (answer.problems.length || answer.tried.length && trialsIn(copy).some(file => !before.includes(file)))) return answer;
+      if (answer?.problems.length) return answer; // A fault it names counts as it stands.
+      // That all is well counts only from one that tried: the tests it left are run once more, and must be tests.
+      const left = trialsIn(copy).filter(file => !before.includes(file)).map(file => file.split('\0')[0]);
+      if (answer?.tried.length && left.length && await deps.trials(copy, left, 10 * minute)) return answer;
     }
   } finally { clearTrials(home); }
 }
@@ -777,7 +797,8 @@ same thing going wrong in the same state. Something near it, or in the same file
 End your answer with one JSON object and nothing after it: {"named": 1} with the number of the entry, or {"named": 0} if none does.
 `;
 
-export interface Proof { pr: number; breaker: string; found: boolean; ran: boolean; tried: string[]; problems: string[] }
+/** `found` is not there when the session that compares gave no usable answer. */
+export interface Proof { pr: number; breaker: string; found?: boolean; ran: boolean; tried: string[]; problems: string[] }
 /**
  * Give the breaker the changes it is known to have let through, as they were, and see whether it finds what somebody else did.
  * A change to the builder is better when this says so, not when it reads well.
@@ -790,10 +811,12 @@ export async function prove(home: string, deps: Deps, opts: { pr?: number } = {}
   const known = misses(home).filter(m => !opts.pr || m.pr === opts.pr);
   if (!known.length) return 'No miss is known under that number.';
   const done = await atWork(home, set, 'proof', async clean => {
-    await download(deps, repo, clean, 'none');
-    const git = gitIn(clean);
     for (const m of known) {
       if (stopping) break;
+      rmSync(clean, { recursive: true, force: true });
+      mkdirSync(clean, { mode: 0o700 });
+      await download(deps, repo, clean, 'none');
+      const git = gitIn(clean);
       await git('fetch', '--quiet', '--no-tags', deps.remote(repo), m.head);
       const dir = join(folder(home), 'checkout');
       rmSync(dir, { recursive: true, force: true });
@@ -808,29 +831,32 @@ export async function prove(home: string, deps: Deps, opts: { pr?: number } = {}
       const tree = gitIn(clean, dir);
       await tree('read-tree', m.base);
       await tree('read-tree', '--reset', '-u', m.head);
+      const diff = await git('diff', m.base, m.head);
+      // Today's main knows how it went on, and this list what was found. The clone goes before the breaker starts.
+      rmSync(clean, { recursive: true, force: true });
       if (existsSync(join(dir, 'typescript', 'package-lock.json'))) {
         const { code, out } = await deps.run(['npm', 'ci', '--no-audit', '--no-fund'], join(dir, 'typescript'), 10 * minute);
         if (code !== 0) throw new Error(`npm ci failed: ${tail(out, 300)}`);
       }
       deps.log(`#${m.pr}: ${breaker[0].split('/').pop()} tries to break it, not knowing that somebody did`);
       const f = { ...m.fault, id: '', from: [] } as unknown as Finding;
-      const tried = await tryToBreak(home, deps, breaker, dir, breaking(f, m.said, await git('diff', m.base, m.head)), Date.now() + set.minutes * minute);
-      let found = false;
+      const tried = await tryToBreak(home, deps, breaker, dir, breaking(f, m.said, diff), Date.now() + set.minutes * minute);
+      if (stopping) break;
+      let found: boolean | undefined = false;
       if (tried?.problems.length) {
         mkdirSync(join(dir, scratch, 'home'), { recursive: true });
         writeFileSync(join(dir, scratch, 'same.md'), same(m.found, tried.problems));
         const { code, out } = await deps.run(pair.reader.map(a => a.replace('{prompt}', `Read ${scratch}/same.md and do exactly what it says. End with the JSON object it asks for.`)), dir, 10 * minute, true);
         const named = code === 0 ? lastJson(out, z.object({ named: z.number().int() }))?.named : undefined;
-        if (named === undefined) throw new Error('the session that compares gave no usable answer, so nothing is proven');
-        found = named > 0 && named <= tried.problems.length;
+        found = named === undefined ? undefined : named > 0 && named <= tried.problems.length;
       }
-      all.push({ pr: m.pr, breaker: breaker[0].split('/').pop()!, found, ran: !!tried, tried: tried?.tried ?? [], problems: tried?.problems ?? [] });
+      const proof: Proof = { pr: m.pr, breaker: breaker[0].split('/').pop()!, found, ran: !!tried, tried: tried?.tried ?? [], problems: tried?.problems ?? [] };
+      all.push(proof); // Written down one by one: what comes after can fail, and this one is paid for.
+      appendFileSync(join(folder(home), 'proofs.jsonl'), `${JSON.stringify({ at: Date.now(), build: BUILD, ...proof })}\n`, { mode: 0o600 });
     }
     return { status: 'nothing', message: '' };
   });
-  if (done.status === 'refused') return done.message;
-  appendFileSync(join(folder(home), 'proofs.jsonl'), all.map(p => `${JSON.stringify({ at: Date.now(), build: BUILD, ...p })}\n`).join(''), { mode: 0o600 });
-  return all;
+  return done.status === 'refused' ? done.message : all;
 }
 
 async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts, started, claim, holds, mend }: Job): Promise<Result> {

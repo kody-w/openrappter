@@ -52,7 +52,7 @@ work. So what comes of a fault only another member saw is a pull request a perso
    the states the change's own tests leave out. It has the writer's tools and a session of its own, and is `claude`
    where that is installed. It works in a throwaway copy, so nothing of its
    trials can get into the change. It must leave the
-   tests it ran and say what each showed: its word alone counts for nothing. Without that, twice, the change becomes a draft. With a `writer` or `reader` of your own
+   tests it ran and say what each showed. They are run once more: its word alone counts for nothing. Without that, twice, the change becomes a draft. With a `writer` or `reader` of your own
    in the settings there is a breaker only if you name one (`builder.breaker`).
 7. Failed checks, objections and what broke go back to the writer, three rounds at most.
 8. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
@@ -95,7 +95,8 @@ because it changes the builder's own code, a person merges it.
 
 Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`), and
 one from this repository comes with every copy. `openrappter builder prove [number]` gives them to the breaker again, on the
-main of that day, with no word of the answer or of what came later. Another session, which sees only the two texts, says
+main of that day, with no word of the answer or of what came later in its task, in its copy or beside it. It is not locked in:
+a session that went looking through the whole machine could find both. Another session, which sees only the two texts, says
 whether it named the fault. The result goes to `<home>/build/proofs.jsonl` with the build it ran on. So a change to the builder
 can be judged by what it finds, not by how it reads. One run says that it can, not how often. It uses your assistant's plan
 and runs only when asked.

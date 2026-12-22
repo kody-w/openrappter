@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, whatFailed,
+import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, testsRun, whatFailed,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -24,7 +24,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, trials: async (_copy, files) => files.length > 0, log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -907,7 +907,16 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
       console.log(JSON.stringify(task.includes('+fixed for two')?{ok:true,tried:['two at once: both done'],problems:[]}:{ok:false,problems:['two at once loses data']}))`);
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
     expect(git(bare, 'show', `${git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build')}:src.js`)).toBe('fixed for two');
-    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('trials-'))).toEqual([]);
+    expect(existsSync(`${home}-trials`)).toBe(false);
+  });
+
+  it('is not believed for a file that holds no test', async () => {
+    breaker(`fs.writeFileSync('trial.test.ts','// nothing');console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
+    expect(await build(home, { ...deps(), trials: async () => false }, { asked: true })).toMatchObject({ status: 'draft' });
+    expect(testsRun(' Test Files  1 failed (1)\n      Tests  2 failed | 1 passed (3)\n')).toBe(3);
+    expect(testsRun(' Test Files  1 failed (1)\n      Tests  no tests\n')).toBe(0);
+    expect(testsRun('..F\n=== short test summary info ===\n1 failed, 2 passed in 0.03s\n')).toBe(3);
+    expect(testsRun('command not found')).toBe(0);
   });
 
   it('cannot point to a trial that was there before it', async () => {
@@ -932,7 +941,7 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
     const branch = git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build');
     expect(git(bare, 'ls-tree', '-r', '--name-only', branch).split('\n').sort()).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
-    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('trials-'))).toEqual([]);
+    expect(existsSync(`${home}-trials`)).toBe(false);
   });
 
   it('is claude where there is one, and none beside assistants somebody chose', () => {
@@ -959,9 +968,11 @@ describe.skipIf(process.platform === 'win32')('proving the builder on what it on
 
   it('gives it the change as it was, with no word of the answer or of what came later', async () => {
     known(); compares(2);
-    breaker(`fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('${join(root, 'saw')}',JSON.stringify([fs.readFileSync('src.js','utf8'),task,x('git',['log','--all','--format=%s'],{encoding:'utf8'}),x('git',['diff','HEAD'],{encoding:'utf8'})]));
+    breaker(`fs.writeFileSync('${join(root, 'near')}',JSON.stringify([...fs.readdirSync('.'),...fs.readdirSync('..'),...(fs.existsSync('../../home/build')?fs.readdirSync('../../home/build').filter(n=>n.startsWith('clean-')):[])]));fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('${join(root, 'saw')}',JSON.stringify([fs.readFileSync('src.js','utf8'),task,x('git',['log','--all','--format=%s'],{encoding:'utf8'}),x('git',['diff','HEAD'],{encoding:'utf8'})]));
       console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['something else','two at once']}))`);
     expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ pr: 7, found: true, ran: true }]);
+    const near = JSON.parse(readFileSync(join(root, 'near'), 'utf8')) as string[];
+    expect(near.filter(name => /^(misses|proofs|clean-|checkout|build$)/.test(name))).toEqual([]); // Neither the answer nor today's main lies beside or above it.
     const [file, text, history, diff] = JSON.parse(readFileSync(join(root, 'saw'), 'utf8'));
     expect(file).toBe('fixed');
     expect(text).toContain('+fixed');
@@ -978,6 +989,12 @@ describe.skipIf(process.platform === 'win32')('proving the builder on what it on
     breaker(`console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
     expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ found: false, ran: false }]);
     expect(await prove(home, deps(), { pr: 8 })).toContain('No miss');
+    // Nobody compared: neither found nor missed, and it is written down all the same.
+    writeFileSync(join(root, 'reader.cjs'), "console.log('no idea')");
+    breaker(`console.log(JSON.stringify({ok:false,problems:['two at once']}))`);
+    const [proof] = await prove(home, deps(), { pr: 7 }) as { found?: boolean }[];
+    expect(proof.found).toBeUndefined();
+    expect(readFileSync(join(home, 'build/proofs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(3);
   });
 });
 

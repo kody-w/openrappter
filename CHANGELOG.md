@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Macs do their resting work.** The gateway rests only with 4 GB of memory to spare, and counted only pages macOS calls free. macOS keeps those near zero and gives up cached files when asked, so a Mac with 6 GB to spare showed 1.5 and never did a single pass: no pulse, no look for updates, no tidying, and a builder that was switched on would not have started. It now counts cached files as available, as Activity Monitor does.
 - **The Mac app no longer installs the gateway at the lowest priority.** It was marked as a background process, so on a busy Mac it froze for seconds to minutes and other members took it for gone. A gateway installed before keeps the old setting until the app installs it again.
 - **A gateway that finds its port taken ends instead of staying behind.** It looked alive to the system that keeps it running, so nothing took over when the other one stopped. An update also gives a supervised gateway five minutes to come back before starting one itself.
 - **A question about an update goes away when it no longer matters.** "Update to build X?" stayed open after the machine had that build or a newer one. It is now closed, without an answer in your name.
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Owner and repositories questions no longer hold a gateway restart.** `gateway stop` and `gateway restart` refuse while a gateway-issued card is open, so that a join waiting on the owner is not cut. The two Absorb questions that never expire ("Absorb material from <owner>?" and "Add these repositories to Absorb?") were caught by the same guard, which left a member unable to restart until the owner answered. They are resumed from files alone, so they are now let through; every other gateway card still holds. Found on a Windows member that had three owner questions open when a fix build arrived.
 - **An assistant's own tools can no longer approve what it asked for.** Its file tool could write the answer to an approval card, the settings or sign-ins. In the OpenRappter home it now writes only to `workspace/`, and never a file the settings name or the code that is running. A git command that can start another program, and a single `&`, ran without asking; both now need approval.
 - **On Windows, a judge or healer that runs too long is ended, and a script can receive the daily digest.** The time limit signalled a process group, which Windows does not have, so the program ran on.
+- **A machine short of memory still looks after itself.** Below 4 GB free the whole resting pass was skipped, on a laptop in daily use for hours on end: no pulse, no update question, and outdated questions stayed open. Only the heavy steps are left out now.
 
 ### Added
 

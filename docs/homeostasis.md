@@ -9,7 +9,9 @@ openrappter pack dig --json
 openrappter pack harvest
 ```
 
-The TypeScript gateway checks every minute while idle. `tend` runs what is due **here**.
+The TypeScript gateway checks every minute while idle. With less than `minFreeGB` available (on a Mac cached files count, since macOS
+gives them up when asked) it still does the light steps
+(pulse, heal, update questions) and leaves out the rest. `tend` runs what is due **here**.
 `--rhythm` requests one rhythm, not a waiver of its prerequisites. A dry run can probe
 paired machines but does not exchange changes, run commands, notify or modify files.
 `/pack` shows **Resting**: the last observed pulse, level and reason per member, today's

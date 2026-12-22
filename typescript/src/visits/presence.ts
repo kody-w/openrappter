@@ -7,11 +7,12 @@ const BACK = 2 * 60;    // input this recent counts as someone at the machine
 
 /** When someone sits down at this machine after being away and visits are queued for it, raise one card listing
  * them all (which reaches the owner's phone through needs.notify too). "Done" closes them; "Later" keeps them. */
-export function watchPresence({ every = 60_000, idle = idleSeconds, machine: override = '' } = {}):
+export function watchPresence({ every = 60_000, idle = idleSeconds, machine: override = '' }:
+  { every?: number; idle?: () => number | null | Promise<number | null>; machine?: string } = {}):
   (() => void) & { tick: () => Promise<void> } {
   let away = true;
   const tick = async () => {
-    const seconds = idle();
+    const seconds = await idle();
     if (seconds == null) return;
     if (seconds >= AWAY) { away = true; return; }
     if (!away || seconds > BACK) return;

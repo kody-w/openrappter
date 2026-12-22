@@ -1864,7 +1864,7 @@ process.exit(${code});
   });
 
   it('runs sense and digest on paired machines without asking, folding or changing a selection', async () => {
-    vi.spyOn(presence, 'idleSeconds').mockReturnValue(300);
+    vi.spyOn(presence, 'idleSeconds').mockResolvedValue(300);
     await pair(a.local, target(), await show());
     const dream = vi.spyOn(DreamAgent.prototype, 'perform');
     for (const { local } of [a, b]) {

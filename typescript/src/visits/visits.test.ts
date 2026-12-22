@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addVisit, finishVisit, listVisits } from './index.js';
+import { addVisit, finishVisit, idleSeconds, listVisits } from './index.js';
 import { watchPresence } from './presence.js';
 import { listOpen } from '../needs/index.js';
 
@@ -39,4 +39,22 @@ it('raises one card when someone returns to a machine with visits, and none whil
   await stop.tick();                              // still here: no repeat
   expect(await listOpen()).toHaveLength(1);
   stop();
+});
+
+it.skipIf(process.platform === 'win32')('keeps the gateway answering while a slow machine is asked for its last input', async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'ioreg-'));
+  writeFileSync(join(bin, 'ioreg'), '#!/bin/sh\nsleep 1\necho \'"HIDIdleTime" = 5000000000\'\n', { mode: 0o700 });
+  vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+  let beats = 0;
+  const beat = setInterval(() => { beats++; }, 50);
+  try {
+    expect(await idleSeconds()).toBe(5);
+    expect(beats).toBeGreaterThan(3);
+  } finally {
+    clearInterval(beat);
+    Object.defineProperty(process, 'platform', platform);
+    vi.unstubAllEnvs();
+  }
 });

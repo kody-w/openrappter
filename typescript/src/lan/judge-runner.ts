@@ -41,8 +41,10 @@ export function command(text: string, { snapshotFiles = true, requireAbsolute = 
   };
 }
 
+export type Idle = () => boolean | Promise<boolean>;
+
 export function runIsolated(dir: string, argv: string[], copies: number, input = '', timeout = 5000,
-  idle?: () => boolean, readOnly: string[] = [], writable: string[] = []) {
+  idle?: Idle, readOnly: string[] = [], writable: string[] = []) {
   const env = {
     HOME: dir, TMPDIR: dir, OPENRAPPTER_HOME: dir, ABSORB_COPIES: String(copies),
     PATH: '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin', LANG: 'en_US.UTF-8',
@@ -53,7 +55,7 @@ export function runIsolated(dir: string, argv: string[], copies: number, input =
 }
 
 export function runCommand([tool, ...args]: string[], input: string, timeout: number,
-  idle?: () => boolean, isolation?: { cwd: string; env: NodeJS.ProcessEnv }) {
+  idle?: Idle, isolation?: { cwd: string; env: NodeJS.ProcessEnv }) {
   return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
     const child = spawn(tool, args, { ...isolation, detached: !windows, windowsHide: true });
     let stdout = '', stderr = '', failure = '';
@@ -68,11 +70,18 @@ export function runCommand([tool, ...args]: string[], input: string, timeout: nu
       }
     }
     const timer = setTimeout(() => stop('timeout'), timeout);
-    const watch = idle && setInterval(() => {
-      try { if (!idle()) stop('no longer idle'); }
-      catch { stop('idle check failed'); }
+    // One check at a time, and an answer that comes after the program ended stops nothing.
+    let asking = false, ended = false;
+    const watch = idle && setInterval(async () => {
+      if (asking) return;
+      asking = true;
+      let reason = '';
+      try { if (!await idle()) reason = 'no longer idle'; }
+      catch { reason = 'idle check failed'; }
+      asking = false;
+      if (reason && !ended) stop(reason);
     }, 500);
-    function clear() { clearTimeout(timer); clearInterval(watch); }
+    function clear() { ended = true; clearTimeout(timer); clearInterval(watch); }
     child.once('error', e => { clear(); reject(new Error(`Unable to judge: ${e.message}`)); });
     child.stdin.on('error', (e: NodeJS.ErrnoException) => { if (e.code !== 'EPIPE') stop(e.message); });
     child.stdin.end(input);

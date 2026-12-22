@@ -12,14 +12,16 @@ import { homeDir } from '../lan/peers.js';
 import { hotAgents, log } from '../lan/fold.js';
 import { activeVersion } from '../lan/holdings.js';
 import { pathToFileURL } from 'url';
-import { BasicAgent } from './BasicAgent.js';
+import { BasicAgent, grownAgents } from './BasicAgent.js';
 import type { AgentInfo } from './types.js';
 
 export async function loadUserAgent(filePath: string) {
   const mod = await import(pathToFileURL(filePath).href + `?t=${Date.now()}`);
   if (typeof mod.createAgent !== 'function') throw new Error('Missing createAgent factory');
   const AgentClass = mod.createAgent(BasicAgent);
-  return new AgentClass() as BasicAgent;
+  const agent = new AgentClass() as BasicAgent;
+  grownAgents.add(agent); // From the home folder, also after a restart: it did not come with OpenRappter.
+  return agent;
 }
 
 export class AgentRegistry {

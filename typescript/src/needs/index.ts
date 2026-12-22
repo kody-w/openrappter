@@ -191,7 +191,7 @@ async function notify(card: Card, home: string): Promise<void> {
     const output = await open(join(dir, `${card.id}.reply.txt`), 'a', 0o600);
     try {
       const child = spawn(...launch(command, [card.id]), {
-        detached: true, stdio: ['ignore', output.fd, 'ignore'], env: { ...process.env, OPENRAPPTER_NEEDS_DIR: dir },
+        detached: true, windowsHide: true, stdio: ['ignore', output.fd, 'ignore'], env: { ...process.env, OPENRAPPTER_NEEDS_DIR: dir },
       });
       child.on('error', () => console.warn(`Notifier failed for ${card.id}`));
       child.unref();

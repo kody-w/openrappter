@@ -329,10 +329,14 @@ it('leaves an unfamiliar card and an unknown joiner to the owner', async () => {
 it('stays out of it without a pack, and when the owner says off in any of three ways', async () => {
   save(join(home, 'config.json'), JSON.stringify({ needs: { notify: join(home, 'notify') } }));
   expect(await switchStandIn('status')).toBe('Stand-in off (this machine has no pack yet)');
+  // The owner is told of each; the notifier runs by itself and must be done before the folder goes.
+  const told = (...ids: string[]) => vi.waitFor(() => { for (const id of ids) expect(messages()).toContain(id); });
   const alone = await create(holds, fold, { class: 'absorb-fold' });
+  await told(alone.id);
   await packOnly({ standIn: false });
   expect(await switchStandIn('status')).toBe('Stand-in off');
   const refused = await create(holds, fold, { class: 'absorb-fold' });
+  await told(refused.id);
   await packOnly();
   vi.stubEnv('OPENRAPPTER_STAND_IN', 'off');
   expect(await switchStandIn('status')).toBe('Stand-in off');
@@ -344,7 +348,7 @@ it('stays out of it without a pack, and when the owner says off in any of three 
   expect((await listOpen()).map(c => c.id)).toEqual([alone.id, refused.id, env.id, file.id]);
   expect(await switchStandIn('on')).toBe('Stand-in on: The pack (known-reversible, built in)');
   expect(policy(home, join(home, 'needs'))).toMatchObject({ name: 'The pack', builtin: true, known: [] });
-  await vi.waitFor(() => expect(messages().sort()).toEqual([alone.id, refused.id, env.id, file.id].sort())); // The owner is told of each.
+  await told(env.id, file.id);
 });
 
 it('answers only its own machine\'s cards: a mirrored card is the origin\'s to decide', async () => {

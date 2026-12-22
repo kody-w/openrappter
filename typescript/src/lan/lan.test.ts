@@ -35,13 +35,8 @@ import { watchPresence } from '../visits/presence.js';
 import { call, freshToken, helloDetails, joinPack, joinWindow, pair, peerStatus, task, unreachable } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
-<<<<<<< HEAD
 import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, turnedAway, updatePeer } from './peers.js';
-import { enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
-=======
-import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
 import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
->>>>>>> origin/main
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
 import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';

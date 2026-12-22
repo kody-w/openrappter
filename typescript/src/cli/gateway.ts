@@ -74,10 +74,11 @@ function unitContents(platform: NodeJS.Platform) {
 }
 
 /**
- * The Node the gateway runs with, when that is known and not this one's kind. The service file names one, and that is what a
- * restart uses; without a service it is the one the running gateway noted. Native modules fit one kind only.
+ * Which Node the gateway runs with, as native modules fit one kind only. The service file names one, and that is what a restart
+ * uses; without a service it is the one the running gateway noted. `ours`: of the same kind as this one, or gone, so that
+ * this one takes its place. `other`: another kind that is there. `unknown`: nobody said.
  */
-export function gatewaysOtherNode(home = homeDir()): string | undefined {
+export function gatewaysNode(home = homeDir()): { is: 'ours' | 'unknown' } | { is: 'other'; node: string } {
   try {
     const noted = () => z.object({ node: z.string() }).safeParse(JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8'))).data?.node;
     const file = process.platform === 'win32' ? undefined : unixFile(process.platform);
@@ -85,10 +86,11 @@ export function gatewaysOtherNode(home = homeDir()): string | undefined {
     const named = service.includes(home) ? /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]+)<\/string>/.exec(service)?.[1].replaceAll('&amp;', '&') ??
       /^ExecStart=[:@+!-]*(?:"([^"]+)"|(\S+))/m.exec(service)?.slice(1).find(Boolean) : undefined;
     const node = named ?? noted();
-    if (!node || !existsSync(node) || realpathSync(node) === realpathSync(process.execPath)) return undefined;
+    if (!node) return { is: 'unknown' };
+    if (!existsSync(node) || realpathSync(node) === realpathSync(process.execPath)) return { is: 'ours' };
     const kind = execFileSync(node, ['-p', 'process.versions.modules'], { encoding: 'utf8', timeout: 15_000, windowsHide: true }).trim();
-    return /^\d+$/.test(kind) && kind !== process.versions.modules ? node : undefined;
-  } catch { return undefined; }
+    return kind === process.versions.modules ? { is: 'ours' } : /^\d+$/.test(kind) ? { is: 'other', node } : { is: 'unknown' };
+  } catch { return { is: 'unknown' }; }
 }
 
 export function ownsGatewayService(home: string) {
@@ -279,27 +281,30 @@ const portHeld = (port: number) => new Promise<boolean>(resolve => {
   const done = (held: boolean) => { socket.destroy(); resolve(held); };
   socket.setTimeout(1000, () => done(false)).once('connect', () => done(true)).once('error', () => done(false));
 });
-/** Is a gateway process for this install alive, whoever started it? It may be up but not listening yet. */
-async function supervised() {
-  if (process.platform === 'win32') return false;
+/** Gateway processes of this install, whoever started them. One may be up but not listening yet. */
+function gatewayProcesses(): number[] {
+  if (process.platform === 'win32') return [];
   try {
     const out = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 5000 });
-    return out.split('\n').some(line => line.includes(' --daemon') && line.includes('dist/index.js') &&
-      Number(line.trim().split(/\s+/)[0]) !== process.pid);
-  } catch { return false; }
+    return out.split('\n').filter(line => line.includes(' --daemon') && line.includes('dist/index.js'))
+      .map(line => Number(line.trim().split(/\s+/)[0])).filter(pid => pid !== process.pid);
+  } catch { return []; }
 }
 
 export async function restartGateway() {
+  const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
+  // While a gateway is there, any other process beside it was left behind and is not the next one coming up. With
+  // none there, a process that already exists may still be starting, so it counts.
+  const before = await gatewayAlive(port) ? gatewayProcesses() : [];
   await stopGateway();
   if (!ownsGatewayService(homeDir())) {
     // Give whatever kept the old one alive time to bring the new one up: a large home takes minutes, and a copy
     // started beside it would fight over the port. Twelve seconds is enough to see that nothing is coming back
     // only when nothing holds the port either.
-    const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
     const quick = Date.now() + 12_000;
     const patient = Date.now() + 300_000; // One on a Mac at full load took three and a half minutes to listen.
     while (Date.now() < patient && !await gatewayRunning()) {
-      if (Date.now() > quick && !await portHeld(port) && !await supervised()) break;
+      if (Date.now() > quick && !await portHeld(port) && !gatewayProcesses().some(pid => !before.includes(pid))) break;
       await sleep(500);
     }
   }

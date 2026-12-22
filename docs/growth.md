@@ -4,11 +4,12 @@ A pattern for any project that AI builds without a person at the keyboard. OpenR
 uses the thing and says what it is for. The AI does the building.
 
 The picture is synthetic biology: you do not assemble the organism, you set the conditions, add a catalyst and select.
-The picture only helps to remember the parts. What counts is the right-hand column.
+The picture only helps to remember the parts. What counts is the right-hand column. Two of its words mean something stricter
+in [the owner's canon](canon.md): there "bones" are an organism's public skeleton, and "the membrane" divides public from private.
 
 | In a living thing | In the project | In OpenRappter |
 |---|---|---|
-| **Genome** | One main line. Every copy is built from it, and nothing else is the truth. | `main` |
+| **Genome** | One main line for what all copies share. Every copy is built from it, and then grows its own ([below](#bones-and-what-grows-on-them)). | `main` |
 | **Cells** | Running copies on real machines. Each can feel, and each can be replaced. | the members of the pack |
 | **Senses** | A copy writes down what goes wrong with it, by itself, in words others can use. | [findings](findings.md) |
 | **Catalyst** | A builder that turns one finding into one change. It starts reactions and is not used up. What survives is decided by proof, not by who wrote it. | [the builder](builder.md) |
@@ -20,11 +21,57 @@ The picture only helps to remember the parts. What counts is the right-hand colu
 | **Homeostasis** | Limits on speed, cost and number of open changes. Growth without them is a tumour. | [resting steps](homeostasis.md), `perDay`, `maxOpen` |
 | **Membrane** | What the person decides. Nothing inside may open it further; the person can, for stated kinds of question, until they close it again. | [approval cards](needs.md), and [stand-ins](stand-in.md) the owner turned on |
 
+## The question behind every decision
+
+The owner's goal, and the test they set for every choice made here (22 December 2026): "does this get us to our final
+goal of this being an adaptive digital organism that builds itself based on the bones I laid out over the past 2 years?"
+
+Whoever builds, reviews or merges asks it before starting or merging anything:
+
+- **Builds itself.** Does the next cycle need the person less, or go better, because of this? Mend a broken step of the
+  cycle before adding something new beside it.
+- **Adaptive.** Does it let a copy notice, learn or change by itself, where a person had to before?
+- **On the bones.** Does it extend what the owner laid down? One file is one agent, and the code is the contract. Context
+  is gathered before acting. It runs on the owner's own machines first. Every copy is its own self: one on each
+  machine, with its own identity and its own experiences. That is not drift, and no copy is the right one the others stray
+  from. What one has learnt the others can take in ([absorb](absorb.md)) and stay themselves. Look in
+  [what the owner has already laid down](canon.md) before designing anything.
+
+Three times no: leave it, and say so. The question picks what to work on. It does not replace a check, a second reader or
+the owner's word, and "it serves the goal" is never a reason to open [the membrane](#the-membrane).
+
+## Bones, and what grows on them
+
+"There's an overall structure of bones, and then each OpenRappter continues to grow and build around that until the end
+of time, independently on their specific devices for how they need to live." (The owner, 22 December 2026.)
+
+| | The bones | What a copy grows |
+|---|---|---|
+| **What** | what every copy needs to live: gateway, pack, updater, approvals, the way an agent is written | its own agents, memory, settings and identity |
+| **Where** | `main`, the same for all | that copy's home folder, on that machine only |
+| **Grown by** | [the builder](builder.md), from faults | the copy itself, from what its person and machine need |
+| **Decided by** | the merge rule | its person, with a card before new code runs |
+
+Before building, ask which of the two it is. If one copy needs it, it grows there and stays out of `main`. If another copy
+wants it, that copy takes it in by its own choice ([absorb](absorb.md)). It becomes bone only when copies cannot live
+without it. An update changes the bones and leaves what a copy has grown alone.
+
+**Becoming one again.** Copies live apart, and can still come together when there is a reason to. What makes that possible is
+the ground they share: the Grail brainstem and one written form for an agent. Each Grail release is pinned byte for byte.
+OpenRappter installs one beside itself and never edits it, so what grew on one copy fits on another. By
+[RAPP/1](canon.md#laws-that-are-easy-to-break), histories are united in Dream-Catcher order with nothing overwritten, and two
+organisms that join make a new one while both parents stay as they are.
+
+Working today: a copy can write itself an agent when asked, load it at once, keep it in its home folder and offer it to
+the others, and a copy can take in another's agents and documents, beside its own. Not there yet: noticing by itself
+what it keeps being asked for and cannot do, and growing that; an identity of its own; and uniting two histories. A memory
+store is copied beside the other today, never merged.
+
 ## One cycle
 
 1. **Feel.** A real failure in real use becomes a finding. A change answers a finding or something the person asked for;
    a builder with neither invents work.
-2. **Look first.** Search what exists before writing. Reuse, then extend, then build.
+2. **Look first.** Search what exists before writing, here and in [the owner's canon](canon.md). Reuse, then extend, then build.
 3. **Grow one thing.** One cause, one change, one test that fails without it.
 4. **Attack it.** Another AI, in a session of its own, reads the code and not the writer's words. Then one tries to break it
    by running it, in the states its own tests leave out. What they find goes back. After a few rounds, stop.
@@ -58,6 +105,23 @@ A person who has to say yes to each step sets the speed of the whole. So nothing
 - "Stopped, waiting for a person" is itself a fault of the loop, to be looked into like any other.
 
 This takes the person out of the building, not out of the deciding. Silence stays no.
+
+## The nightly look back
+
+The owner asked for this too: a retrospective every night of what was built, "to make sure that if there's anything that
+doesn't fit that goal, that you went too far, you adjust every night to make sure it adapts and doesn't get cancer".
+Builders add. This is the part that takes away.
+
+1. **Measure.** Lines added and removed, new files, commands, settings and background jobs since the last look back.
+2. **Judge each merged change** by [the question](#the-question-behind-every-decision). Signs of a tumour: nothing uses it;
+   two parts do one job; it exists to manage another part of the machinery; it is larger than the fault it answers; it was
+   fixed again and again within days; it lets AI go further by itself without the owner having said so.
+3. **Adjust one thing**, the one that matters most: a pull request that removes, joins or shrinks. It goes through the same
+   checks and second reader as any other. A thing the owner asked for by name is not removed; it is raised with them.
+   Safety checks, tests that still guard something and people's data are not cut to make a number smaller.
+4. **Say what was learnt**, in a few plain lines. This is a pulse: it records and suggests, and changes nothing by itself. "Nothing to cut" is a good result.
+
+The look back judges its own past cuts and itself by the same signs.
 
 ## The membrane
 

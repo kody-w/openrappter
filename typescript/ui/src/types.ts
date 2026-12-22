@@ -172,8 +172,8 @@ export interface CronJob {
 
 export interface ConfigSnapshot {
   raw: string;
-  hash: string;
-  format: 'yaml' | 'json';
+  format: 'json';
+  path?: string;
 }
 
 // --- Health/Status Types ---

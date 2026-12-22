@@ -32,8 +32,14 @@ class MockWebSocket {
   }
 
   send(data: string) {
-    this.sent.push(data);
+    const { id, method } = JSON.parse(data);
+    // The gateway greets first; the tests are about what comes after.
+    if (method === 'connect') this.greeted = data, this.reply(id, { server: { connId: 'c1' } });
+    else this.sent.push(data);
   }
+
+  reply(id: string, payload: unknown) { this.simulateMessage({ type: 'res', id, ok: true, payload }); }
+  greeted = '';
 
   close() {
     this.readyState = MockWebSocket.CLOSED;
@@ -82,7 +88,7 @@ describe('GatewayClient', () => {
     const req = JSON.parse(ws.sent[0]);
     expect(req.method).toBe('ping');
 
-    ws.simulateMessage({ id: req.id, result: { pong: 123 } });
+    ws.reply(req.id, { pong: 123 });
 
     const result = await promise;
     expect(result.pong).toBe(123);
@@ -96,7 +102,7 @@ describe('GatewayClient', () => {
     const promise = client.call('bad.method');
     const req = JSON.parse(ws.sent[0]);
     ws.simulateMessage({
-      id: req.id,
+      type: 'res', ok: false, id: req.id,
       error: { code: -32601, message: 'Method not found' },
     });
 
@@ -116,7 +122,7 @@ describe('GatewayClient', () => {
     const handler = vi.fn();
     client.on('heartbeat', handler);
 
-    ws.simulateMessage({ event: 'heartbeat', data: { uptime: 100 } });
+    ws.simulateMessage({ type: 'event', event: 'heartbeat', payload: { uptime: 100 } });
 
     expect(handler).toHaveBeenCalledWith({ uptime: 100 });
   });
@@ -129,11 +135,11 @@ describe('GatewayClient', () => {
     const handler = vi.fn();
     client.on('*', handler);
 
-    ws.simulateMessage({ event: 'chat.message', data: { text: 'hi' } });
+    ws.simulateMessage({ type: 'event', event: 'chat.message', payload: { text: 'hi' } });
 
     expect(handler).toHaveBeenCalledWith({
       event: 'chat.message',
-      data: { text: 'hi' },
+      payload: { text: 'hi' },
     });
   });
 
@@ -146,63 +152,15 @@ describe('GatewayClient', () => {
     client.on('heartbeat', handler);
     client.off('heartbeat', handler);
 
-    ws.simulateMessage({ event: 'heartbeat', data: {} });
+    ws.simulateMessage({ type: 'event', event: 'heartbeat', payload: {} });
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('handles streaming responses', async () => {
-    const client = new GatewayClient({ url: 'ws://test:1234' });
+  it.each([[{ password: 'secret' }], [{ token: 'tok_abc' }]])('signs in when it connects, with %o', async auth => {
+    const client = new GatewayClient({ url: 'ws://test:1234', ...auth });
     await client.connect();
-    const ws = getMockWs();
-
-    const chunks: string[] = [];
-    const promise = client.callStream(
-      'agent',
-      { message: 'hello' },
-      (r) => {
-        if (r.chunk) chunks.push(r.chunk);
-      },
-    );
-
-    const req = JSON.parse(ws.sent[0]);
-    expect(req.params.stream).toBe(true);
-
-    ws.simulateMessage({ id: req.id, streaming: true, chunk: 'Hello ' });
-    ws.simulateMessage({ id: req.id, streaming: true, chunk: 'world!' });
-    ws.simulateMessage({ id: req.id, streaming: true, done: true });
-
-    await promise;
-    expect(chunks).toEqual(['Hello ', 'world!']);
-  });
-
-  it('authenticates with password', async () => {
-    const client = new GatewayClient({ url: 'ws://test:1234' });
-    await client.connect();
-    const ws = getMockWs();
-
-    const promise = client.authenticate('secret');
-    const req = JSON.parse(ws.sent[0]);
-    expect(req.method).toBe('auth');
-    expect(req.params.password).toBe('secret');
-
-    ws.simulateMessage({ id: req.id, result: { authenticated: true } });
-
-    const result = await promise;
-    expect(result).toBe(true);
-    expect(client.isAuthenticated).toBe(true);
-  });
-
-  it('authenticates with token', async () => {
-    const client = new GatewayClient({ url: 'ws://test:1234' });
-    await client.connect();
-    const ws = getMockWs();
-
-    const promise = client.authenticateWithToken('tok_abc');
-    const req = JSON.parse(ws.sent[0]);
-    expect(req.params.token).toBe('tok_abc');
-
-    ws.simulateMessage({ id: req.id, result: { authenticated: true } });
-    expect(await promise).toBe(true);
+    expect(JSON.parse(getMockWs().greeted).params.auth).toEqual(auth);
+    expect(client.connId).toBe('c1');
   });
 
   it('subscribes to events', async () => {
@@ -215,7 +173,7 @@ describe('GatewayClient', () => {
     expect(req.method).toBe('subscribe');
     expect(req.params.events).toEqual(['*']);
 
-    ws.simulateMessage({ id: req.id, result: { subscribed: ['*'] } });
+    ws.reply(req.id, { subscribed: ['*'] });
     await promise;
   });
 

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
@@ -19,6 +21,129 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from openrappter.agents.basic_agent import BasicAgent
+
+# How a consent sentence opens, per action. What is left names the memory.
+_CONSENT_OPENING = {
+    "share": re.compile(
+        r"^(?:please )?(?:you may|you can|i give (?:you )?permission to|"
+        r"(?:it is|it's) okay (?:for you )?to) "
+        r"(?:share|reveal|say|"
+        r"(?P<tell>tell)(?: (?P<here>this group|the group|everyone|everybody|us))?)"
+        r"(?P<about> about)?(?: |$)"
+    ),
+    # A withdrawal may stand anywhere in the message, as the service accepts it there.
+    "revoke": re.compile(
+        r"(?:^|(?<= ))(?:(?:stop sharing|"
+        r"(?:do not|don't|can not|cannot|may not|must not|never) share)"
+        r"(?: (?:anything )?about)?|keep that private|"
+        r"revoke(?: (?:my |the |your )?(?:permission|consent|access|sharing)"
+        r"(?: (?:(?:for you )?to (?:share|sharing)|(?:for|of) sharing|to|for|of))?)?)(?: |$)"
+    ),
+    "forget": re.compile(
+        r"^(?:please )?(?:forget|(?:delete|erase) that memory)(?: about)?(?: |$)"
+    ),
+}
+# Words that never tell one memory from another, so they need not be in it.
+_IGNORED_WORDS = frozenset("a an the this that these those my our is are".split())
+# Words that may be in a memory but never name one on their own.
+_NOT_A_NAME = _IGNORED_WORDS | frozenset(
+    "i me we us you your he him his she her it its they them their one ones "
+    "some any all everything something anything thing things what who when "
+    "where which how why here there to of in on at by for from with about as "
+    "and or but if so not no yes than then too also just only more now was "
+    "were be been am do does did have has had will would can could may might "
+    "must should".split()
+)
+# Words that turn a fact into another one, so a fact with one is not named without it.
+_NEGATIONS = frozenset(
+    "no not never none nobody nothing neither nor without cannot false untrue".split()
+)
+_OTHER_OWNERS = frozenset("your yours his her hers their theirs".split())
+# All that may stand before the thing a fact is about: "the user's pin", "I have a pin".
+# Not "the owner's": in what a friend had remembered, that is somebody else.
+_SPEAKER_FIRST = frozenset("user user's i have has".split())
+# After the thing a fact is about comes what is said of it.
+_STATES = frozenset("is are was were : =".split())
+# What is said of it may be whose it is: "the laptop is owned by Ann", "the password is for Ann".
+_OWNER_LEADS = frozenset("for of from belong belongs belonged belonging owned".split())
+# These end like a possessive and are none.
+_NOT_OWNERS = frozenset(
+    "user's it's that's there's here's what's who's he's she's let's".split()
+)
+# Said around a withdrawal, never part of what is named: "the code, please do not share it".
+_ASIDES = frozenset("please actually sorry ok okay well hey oh so and but".split())
+# "My flight number should stay private, stop sharing it": said of the fact, not its name.
+_KEPT_PRIVATE = re.compile(
+    r" (?:(?:is|are|was|were|should|must|has to|have to|needs to|need to|ought to)(?: (?:be|stay|remain|be kept))?"
+    r"|stays|remains) (?:private|secret|confidential|personal|between us)$"
+)
+# Words that may lead to who is told: "dinner with family" is a fact or an audience.
+_AUDIENCE_LEADS = frozenset("with to among in on for".split())
+
+
+def _words(text: object) -> list[str]:
+    """Words as said, without the punctuation around them, whatever their length."""
+    plain = str(text or "").casefold().replace("\u2019", "'")
+    words = []
+    for said in plain.split():
+        word = said.rstrip("\"')]}.,;:!?\u201d\u2026")
+        # "James' pin": here the mark says whose it is. After an opening quote it only closes that.
+        if word.endswith("s") and said[len(word):].startswith("'") and not said.startswith(("'", "\u2018")):
+            word += "'"
+        word = word.lstrip("\"'([{\u201c\u2018")
+        if word:
+            words.append(word)
+    return words
+
+
+def _telling_words(text: object) -> list[str]:
+    return [word for word in _words(text) if word not in _IGNORED_WORDS]
+
+
+def _whole_subject(message: object, start: int, end: int) -> bool:
+    """Whether the words from start to end are all that a fact is about, or the whole fact.
+
+    Whose a thing is can be put in any words ("the pin Ann uses", "Bob told me salary cuts
+    are coming"), so none are looked for: whatever stands around the name was not said.
+    """
+    if not set(_telling_words(message)[:start]) <= _SPEAKER_FIRST:
+        return False
+    told = 0
+    raw = str(message or "").split()
+    for place, said in enumerate(raw):
+        told += len(_telling_words(said))
+        if told == end:
+            if said.endswith((":", "=")) or place + 1 == len(raw):
+                return True
+            following = raw[place + 1]
+            return (_words(following) or [following])[0] in _STATES
+    return False
+
+
+def _names_fact(name: list[str], message: object, action: str) -> bool:
+    """Whether the words said are in the fact, side by side and in the same order."""
+    fact = _telling_words(message)
+    if action != "revoke" and name != fact and not any(len(word) > 3 for word in name):
+        # Short names fit too much. They name a fact only when all of it is said.
+        return False
+    for start in range(len(fact) - len(name) + 1):
+        end = start + len(name)
+        if fact[start:end] != name:
+            continue
+        # A refused withdrawal leaves the fact shared, so it needs no more than this.
+        if action == "revoke":
+            return True
+        around = fact[:start] + fact[end:]
+        negated = any(word in _NEGATIONS or word.endswith("n't") for word in around)
+        of_another = any(
+            word in _OTHER_OWNERS
+            or word in _OWNER_LEADS
+            or (word.endswith(("'s", "s'")) and word not in _NOT_OWNERS)
+            for word in around
+        )
+        if not negated and not of_another and _whole_subject(message, start, end):
+            return True
+    return False
 
 
 class ManageMemoryAgent(BasicAgent):
@@ -86,7 +211,13 @@ class ManageMemoryAgent(BasicAgent):
         """Store or explicitly change disclosure of a memory."""
         with self._memory_lock:
             with self._file_transaction_lock():
-                return self._perform_locked(**kwargs)
+                try:
+                    return self._perform_locked(**kwargs)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    return json.dumps({
+                        "status": "error",
+                        "message": "The memory file is damaged, so nothing was changed."
+                    })
 
     def _perform_locked(self, **kwargs):
         action = kwargs.get("action", "remember")
@@ -137,10 +268,15 @@ class ManageMemoryAgent(BasicAgent):
     def _load_memories(self) -> dict:
         """Load memories from file."""
         if self.memory_file.exists():
-            try:
-                return json.loads(self.memory_file.read_text())
-            except json.JSONDecodeError:
-                return {}
+            # Not an empty file: saving over it would erase everything remembered. Another program may be
+            # halfway through writing it, so look again before giving up.
+            for last in (False, False, False, True):
+                try:
+                    return json.loads(self.memory_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    if last:
+                        raise
+                    time.sleep(0.1)
         return {}
     
     def _save_memories(self, memories: dict):
@@ -167,6 +303,21 @@ class ManageMemoryAgent(BasicAgent):
             except FileNotFoundError:
                 pass
 
+    @staticmethod
+    def _lock_windows(descriptor: int, patience: float = 60.0) -> None:
+        """Wait for the first byte of the lock file, as flock does for the whole file elsewhere."""
+        import msvcrt
+
+        until = time.monotonic() + patience
+        while True:
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            try:
+                return msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+            except OSError:
+                if time.monotonic() > until:
+                    raise
+                time.sleep(0.02)
+
     @contextmanager
     def _file_transaction_lock(self):
         self.memory_file.parent.mkdir(parents=True, exist_ok=True)
@@ -178,9 +329,7 @@ class ManageMemoryAgent(BasicAgent):
 
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
             except ImportError:
-                # The iMessage service is macOS-only; retain thread safety on
-                # platforms without fcntl for general OpenRappter use.
-                pass
+                self._lock_windows(descriptor)
             yield
         finally:
             try:
@@ -188,7 +337,7 @@ class ManageMemoryAgent(BasicAgent):
 
                 fcntl.flock(descriptor, fcntl.LOCK_UN)
             except ImportError:
-                pass
+                pass  # Windows lets go when the file is closed, below.
             os.close(descriptor)
     
     def _store_memory(
@@ -269,10 +418,13 @@ class ManageMemoryAgent(BasicAgent):
                 "status": "error",
                 "message": "That audience is not available in the trusted conversation context."
             })
-        if not self._consume_consent(context, "share", memory, target):
+        if not self._consume_consent(context, "share", memory, target, memories):
             return json.dumps({
                 "status": "error",
-                "message": "No unused exact disclosure consent matches that fact and audience."
+                "message": (
+                    "Not shared. No unused exact disclosure consent matches that fact and audience. Ask the "
+                    "speaker to name all that the fact is about, without repeating the fact here."
+                )
             })
         trust = self._memory_trust(memory)
         now = datetime.now().isoformat()
@@ -316,10 +468,14 @@ class ManageMemoryAgent(BasicAgent):
         target = self._resolve_audience(audience, context)
         if target is None:
             return json.dumps({"status": "error", "message": "Unknown trusted audience."})
-        if not self._consume_consent(context, "revoke", memory, target):
+        if not self._consume_consent(context, "revoke", memory, target, memories):
             return json.dumps({
                 "status": "error",
-                "message": "No unused exact revocation consent matches that fact and audience."
+                "message": (
+                    "Not withdrawn: the fact is still shared here. No unused exact revocation consent "
+                    "matches that fact and audience. Tell the speaker that it is still shared, and ask them "
+                    "to name it, as in: do not share the launch code with this group."
+                )
             })
         trust = self._memory_trust(memory)
         now = datetime.now().isoformat()
@@ -357,6 +513,7 @@ class ManageMemoryAgent(BasicAgent):
             "forget",
             memory,
             str(context["audience_id"]),
+            memories,
         ):
             return json.dumps({
                 "status": "error",
@@ -494,11 +651,98 @@ class ManageMemoryAgent(BasicAgent):
         return requested if requested in allowed else None
 
     @staticmethod
+    def _consented_name(
+        context: Mapping[str, Any],
+        action: str,
+        utterance: object,
+        audience_id: str,
+    ) -> list[str]:
+        """The words of a consent that name a memory; empty when none do."""
+        # A withdrawal may stand among other remarks; permission is read as a whole.
+        clauses = [str(utterance or "")]
+        if action == "revoke":
+            clauses = re.split(r"[,.;!?\u2026]+\s+", clauses[0])
+        clauses = [" ".join(_words(clause)) for clause in clauses]
+        for index, clause in enumerate(clauses):
+            opening = _CONSENT_OPENING[action].search(clause)
+            if opening is not None:
+                break
+        else:
+            return []
+        candidates = [clause[opening.end():]]
+        if action == "revoke":
+            # "The launch code, do not share it": the name came first.
+            candidates += [clause[:opening.start()], *reversed(clauses[max(index - 3, 0):index])]
+        # Only this audience may be dropped: any other stays among the words.
+        places = "(?:this|the|our) (?:group chat|group|chat|conversation)"
+        here = [places, "us"]
+        here += ["everyone", "everybody", "anyone", "anybody"]
+        here += [
+            re.escape(" ".join(_words(alias)))
+            for alias, target in context.get("known_group_audiences", {}).items()
+            if target == audience_id and _words(alias)
+        ]
+        # "Do not share it with this group or family" is a withdrawal here, whoever else is meant.
+        others = [
+            re.escape(" ".join(_words(alias)))
+            for alias in context.get("known_group_audiences", {}) if _words(alias)
+        ]
+        first = rf"(?:(?:{'|'.join(others)}) (?:and|or) (?:with )?)*" if others else ""
+        more = "(?: (?:and|or|nor) .+)?"
+        if action != "revoke":
+            first = more = ""
+        plain = "here|now|please|again|anymore|any more|any longer"
+        # Forgetting has no audience: there "with friends" says which fact is meant.
+        told = "(?P<here>(?!))" if action == "forget" else (
+            rf"(?P<here>with {first}(?:{'|'.join(here)}){more}|in (?:{places}|here){more})"
+        )
+        ending = re.compile(rf"(?:^| )(?:{told}|{plain})$")
+        how = opening.groupdict()
+        here_after_opening = False
+        for place, said in enumerate(candidates):
+            here_said = bool(how.get("here")) or here_after_opening
+            said = said.strip()
+            if place > 0:
+                around = said.split()
+                while around and around[-1] in _ASIDES:
+                    around.pop()
+                while around and around[0] in _ASIDES:
+                    around.pop(0)
+                said = _KEPT_PRIVATE.sub("", " ".join(around))
+            while (found := ending.search(said)) is not None:
+                here_said = here_said or bool(found["here"])
+                said = said[:found.start()]
+            if place == 0:
+                # "The family dinner, do not share it with this group": said once, meant for the whole.
+                here_after_opening = here_said
+            name = _telling_words(said.strip())
+            # "Share dinner with family" and "tell family dinner is Friday" may permit
+            # telling the family, even when a fact has those words. Unless this audience
+            # is said as well, that is no permission for it.
+            if action == "share" and not here_said and (
+                _AUDIENCE_LEADS & set(name) or (how["tell"] and not how["about"])
+            ):
+                return []
+            # "Do not share dinner with family" said here may mean the family. Taking it for
+            # this audience would report a withdrawal and leave the one that was meant.
+            if action == "revoke" and not here_said and any(
+                target != audience_id
+                and f" {' '.join(_words(alias))} " in f" {said} "
+                for alias, target in context.get("known_group_audiences", {}).items()
+                if _words(alias)
+            ):
+                return []
+            if set(name) - _NOT_A_NAME:
+                return name
+        return []
+
     def _consume_consent(
+        self,
         context: Mapping[str, Any],
         action: str,
         memory: Mapping[str, Any],
         audience_id: str,
+        memories: Mapping[str, Any],
     ) -> bool:
         capability = context.get("consent_capability")
         valid = (
@@ -512,12 +756,26 @@ class ManageMemoryAgent(BasicAgent):
         )
         if not valid:
             return False
-        utterance = str(capability.get("utterance") or "").casefold()
-        fact = str(memory.get("message") or "").casefold()
-        fact_words = {word for word in fact.split() if len(word) > 3}
-        utterance_words = {word for word in utterance.split() if len(word) > 3}
-        if not (fact_words & utterance_words):
+        # The words the speaker used to name the memory must be in it as they were said,
+        # and fit no other memory of theirs, even when they are the whole of this one.
+        # A wrong yes discloses; a wrong no asks again.
+        name = self._consented_name(
+            context, action, capability.get("utterance"), audience_id
+        )
+        fact = _telling_words(memory.get("message"))
+        if not name or not _names_fact(name, memory.get("message"), action):
             return False
+        for other in memories.values():
+            if (
+                not isinstance(other, Mapping)
+                or context.get("principal_id") not in self._memory_trust(other)["custodians"]
+            ):
+                continue
+            other_fact = _telling_words(other.get("message"))
+            # In order here too: "ann owes bob" does not fit "bob owes ann". Matched as for
+            # a withdrawal, so that a negated or another's fact still makes it unclear.
+            if other_fact != fact and _names_fact(name, other.get("message"), "revoke"):
+                return False
         try:
             capability["consumed"] = True
         except TypeError:

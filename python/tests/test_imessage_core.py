@@ -675,3 +675,13 @@ def test_cross_process_memory_writes_are_serialized(tmp_path):
         process.join(timeout=10)
         assert process.exitcode == 0
     assert len(json.loads(memory_file.read_text())) == 8
+
+
+def test_a_damaged_memory_file_is_never_saved_over(tmp_path):
+    agent = ManageMemoryAgent()
+    agent.memory_file = tmp_path / "memory.json"
+    assert json.loads(agent.perform(content="the first"))["status"] == "success"
+    half = agent.memory_file.read_text()[:-20]
+    agent.memory_file.write_text(half)
+    assert json.loads(agent.perform(content="the second"))["status"] == "error"
+    assert agent.memory_file.read_text() == half

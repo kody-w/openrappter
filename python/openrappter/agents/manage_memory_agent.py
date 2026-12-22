@@ -87,7 +87,13 @@ class ManageMemoryAgent(BasicAgent):
         """Store or explicitly change disclosure of a memory."""
         with self._memory_lock:
             with self._file_transaction_lock():
-                return self._perform_locked(**kwargs)
+                try:
+                    return self._perform_locked(**kwargs)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    return json.dumps({
+                        "status": "error",
+                        "message": "The memory file is damaged, so nothing was changed."
+                    })
 
     def _perform_locked(self, **kwargs):
         action = kwargs.get("action", "remember")
@@ -138,10 +144,15 @@ class ManageMemoryAgent(BasicAgent):
     def _load_memories(self) -> dict:
         """Load memories from file."""
         if self.memory_file.exists():
-            try:
-                return json.loads(self.memory_file.read_text())
-            except json.JSONDecodeError:
-                return {}
+            # Not an empty file: saving over it would erase everything remembered. Another program may be
+            # halfway through writing it, so look again before giving up.
+            for last in (False, False, False, True):
+                try:
+                    return json.loads(self.memory_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    if last:
+                        raise
+                    time.sleep(0.1)
         return {}
     
     def _save_memories(self, memories: dict):

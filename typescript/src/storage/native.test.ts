@@ -1,9 +1,10 @@
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { checkDatabase } from '../cli/doctor.js';
-import { databaseState } from './native.js';
+import { databaseState, installCommand } from './native.js';
 
 let folder: string;
 const module = (body: string) => writeFileSync(join(folder, 'node_modules/better-sqlite3/index.js'), body);
@@ -67,4 +68,91 @@ it('doctor fails on the missing module and names a repair that works with ignore
   expect(broken).toMatchObject({ status: 'fail', message: expect.stringContaining('better-sqlite3') });
   expect(broken.detail).toContain('npm rebuild better-sqlite3 --ignore-scripts=false');
   expect((await checkDatabase()).status).not.toBe('fail');
+});
+
+it('names a repair that works when the package is not there at all, and one for when it is there but broken', async () => {
+  // Real npm, no network, small stand-in packages whose install script makes the built part. Scripts are off, as some set it.
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^npm_/i.test(key))),
+    npm_config_cache: join(folder, 'cache'), npm_config_offline: 'true', npm_config_audit: 'false',
+    npm_config_update_notifier: 'false', npm_config_ignore_scripts: 'true' };
+  const run = (command: string, cwd = folder) => execSync(command, { cwd, env, stdio: 'pipe', windowsHide: true });
+  const inside = (path: string) => join(folder, 'node_modules', path);
+  const cannotBuild = join(folder, 'cannot-build');
+  const pack = (name: string, more: object = {}) => {
+    const source = join(folder, 'source', name);
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, 'package.json'), JSON.stringify({ name, version: '1.0.0', scripts: { install: 'node build.js' }, ...more }));
+    writeFileSync(join(source, 'build.js'), `const fs = require('fs');
+      if ('${name}' === 'better-sqlite3' && fs.existsSync(${JSON.stringify(cannotBuild)})) process.exit(1);
+      fs.writeFileSync('built.js', '');`);
+    writeFileSync(join(source, 'index.js'), "module.exports = () => { require('./built.js'); return { close() {} }; };");
+    run('npm pack --pack-destination ../..', source);
+  };
+  pack('better-sqlite3');
+  pack('channel-part');
+  pack('channel-sdk', { dependencies: { 'channel-part': `file:${join(folder, 'channel-part-1.0.0.tgz')}` } });
+  rmSync(inside('better-sqlite3'), { recursive: true });
+  // The real package has a prepare script that deletes the build the gateway runs from. A repair must not start it.
+  writeFileSync(join(folder, 'prepare.js'), "require('fs').writeFileSync('prepared', '');");
+  writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: 'app', version: '1.0.0', scripts: { prepare: 'node prepare.js' },
+    dependencies: { 'better-sqlite3': 'file:better-sqlite3-1.0.0.tgz' } }));
+  run('npm install');
+  // As a person adds what a channel needs: package.json does not list it.
+  run('npm install --no-save ./channel-sdk-1.0.0.tgz');
+  run('npm rebuild channel-sdk channel-part --ignore-scripts=false');
+  const lock = readFileSync(join(folder, 'package-lock.json'), 'utf8');
+  const channelWorks = () => ['channel-sdk', 'channel-part'].every(name => existsSync(inside(`${name}/built.js`)));
+  const named = async () => / run: (.+?) \(/.exec((await checkDatabase(folder)).detail!)![1];
+  expect(channelWorks()).toBe(true);
+
+  // There but not built, on a machine that cannot build it: the repair fails, says so, and takes nothing away.
+  writeFileSync(cannotBuild, '');
+  const rebuild = await named();
+  expect(() => run(rebuild)).toThrow();
+  expect(channelWorks()).toBe(true);
+  rmSync(cannotBuild);
+  run(rebuild);
+  expect(await databaseState(folder)).toBe('opens');
+
+  // One of its files is gone: the rebuild ends well and does not help. Doctor says what to do then.
+  rmSync(inside('better-sqlite3/index.js'));
+  run(await named());
+  expect(await databaseState(folder)).toBe('missing');
+  expect((await checkDatabase(folder)).detail).toContain('delete node_modules/better-sqlite3');
+  rmSync(inside('better-sqlite3'), { recursive: true });
+
+  // Not there at all.
+  const install = await named();
+  writeFileSync(cannotBuild, '');
+  expect(() => run(install)).toThrow();
+  expect(channelWorks()).toBe(true);
+  rmSync(cannotBuild);
+  run(install);
+  expect(await databaseState(folder)).toBe('opens');
+  expect(channelWorks()).toBe(true);
+  expect(readFileSync(join(folder, 'package-lock.json'), 'utf8')).toBe(lock);
+  expect(existsSync(join(folder, 'prepared'))).toBe(false);
+}, 120_000);
+
+it('names in the install what a person added, at the version that is there, and nothing that comes by itself', () => {
+  const at = (name: string, version: string) => ({ version, resolved: `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-${version}.tgz` });
+  const database = { ...at('better-sqlite3', '12.8.0'), dependencies: { bindings: '^1.5.0' } };
+  expect(installCommand(folder)).toBe('npm install --no-save --ignore-scripts=false better-sqlite3');
+  writeFileSync(join(folder, 'package.json'), JSON.stringify({ dependencies: { 'better-sqlite3': '^12.6.2' }, devDependencies: { vitest: '^2.0.0' } }));
+  writeFileSync(join(folder, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/better-sqlite3': database } }));
+  writeFileSync(join(folder, 'node_modules/.package-lock.json'), JSON.stringify({ packages: {
+    'node_modules/better-sqlite3': database,
+    'node_modules/bindings': at('bindings', '1.5.0'),
+    'node_modules/vitest': at('vitest', '2.1.9'),
+    'node_modules/matrix-js-sdk': { ...at('matrix-js-sdk', '34.0.0'), dependencies: { 'sdp-transform': '^2.0.0' } },
+    'node_modules/matrix-js-sdk/node_modules/uuid': at('uuid', '10.0.0'),
+    'node_modules/sdp-transform': at('sdp-transform', '2.14.2'),
+    'node_modules/@whiskeysockets/baileys': { ...at('@whiskeysockets/baileys', '6.7.0'),
+      peerDependencies: { jimp: '*', 'audio-decode': '*' }, peerDependenciesMeta: { jimp: { optional: true } } },
+    'node_modules/jimp': at('jimp', '0.22.0'), // An optional peer is there only when a person added it.
+    'node_modules/audio-decode': at('audio-decode', '2.1.3'),
+    'node_modules/from-git': { version: '1.0.0', resolved: 'git+ssh://git@example.com/a/from-git.git#abc' },
+  } }));
+  expect(installCommand(folder)).toBe('npm install --no-save --ignore-scripts=false better-sqlite3@12.8.0 matrix-js-sdk@34.0.0 ' +
+    '"@whiskeysockets/baileys@6.7.0" jimp@0.22.0 "git+ssh://git@example.com/a/from-git.git#abc"');
 });

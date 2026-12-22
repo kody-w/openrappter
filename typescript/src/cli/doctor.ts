@@ -28,7 +28,7 @@ import { tmpdir } from 'os';
 import { HOME_DIR } from '../env.js';
 import { olderBody } from '../lan/holdings.js';
 import { packChecks } from '../lan/pack-health.js';
-import { databaseState, REBUILD } from '../storage/native.js';
+import { databaseInstalled, databaseState, installCommand, REBUILD } from '../storage/native.js';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { createConnection } from 'net';
@@ -173,7 +173,9 @@ export async function checkDatabase(install = fileURLToPath(new URL('../../', im
       name: 'SQLite Database',
       status: 'fail',
       message: 'The native module better-sqlite3 is missing or cannot open a database',
-      detail: `In ${install} run: ${REBUILD}`,
+      detail: databaseInstalled(install)
+        ? `In ${install} run: ${REBUILD} (if that ends without an error and doctor still fails, delete node_modules/better-sqlite3 there and run doctor again)`
+        : `In ${install} run: ${installCommand(install)} (npm removes added packages that neither package.json nor this command names)`,
     };
   }
   if (state === 'other-node') {

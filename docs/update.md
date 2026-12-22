@@ -81,8 +81,19 @@ So a bad build stops at the first machine, which undoes it by itself, and the re
 
 "Not now" is remembered for that build; the next build asks again. `openrappter doctor` shows where the machine
 stands: the build it runs, whether a newer one is out, and any build it put back. It also fails when `better-sqlite3`
-cannot open a database, and names the repair (`npm rebuild better-sqlite3 --ignore-scripts=false`: without
-the flag, npm's `ignore-scripts` setting makes a rebuild print success and build nothing).
+cannot open a database, and names the repair for what it finds, to run in `typescript/`:
+
+- **The package is there.** `npm rebuild better-sqlite3 --ignore-scripts=false` makes the built part. Without the flag,
+  npm's `ignore-scripts` setting makes a rebuild print success and build nothing. If the rebuild ends with an error,
+  npm's message says why this machine cannot build it, and installing again does not help. If it ends without one and
+  doctor still fails, other files are gone: delete `node_modules/better-sqlite3` and run doctor again.
+- **The package is not there at all.** A rebuild then prints success and installs nothing, so doctor names an
+  `npm install`. Copy it whole. npm removes packages that neither `package.json` nor the command names, such as
+  `matrix-js-sdk` added for a channel, so doctor puts those it finds in the command, at the version that is there. Their
+  install scripts run too, also with `ignore-scripts` set: npm may fetch them again, without their built parts. If
+  something cannot be built, the install ends with an error and npm puts everything back as it was.
+
+When the module is only made for another Node than the one doctor runs with, doctor says so and names the rebuild.
 
 ## What it needs
 

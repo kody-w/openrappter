@@ -16,7 +16,7 @@ import { dig, eligible, harvest, harvestList, job } from './harvest.js';
 import { freshHoldings, hash, holdingFacts, holdings, quickHoldings, serveHoldings } from './holdings.js';
 import { floor } from './inventory-cache.js';
 import { availableMemory, ladder, restState, tend, watchHomeostasis } from './homeostasis.js';
-import { runIsolated, sandbox, scratch } from './judge-runner.js';
+import { runCommand, runIsolated, sandbox, scratch } from './judge-runner.js';
 import { append, changes, history, merge } from './ledger.js';
 import { resting } from './pack.js';
 import { day, exclusive, folder, vitals } from './rest-store.js';
@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.stubEnv('OPENRAPPTER_HOME', home);
   vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
   vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', '');
-  vi.spyOn(visits, 'idleSeconds').mockReturnValue(600);
+  vi.spyOn(visits, 'idleSeconds').mockResolvedValue(600);
   configure({});
 });
 afterEach(() => {
@@ -50,7 +50,7 @@ it('runs due gateway rhythms only while idle and stops with the gateway', async 
   await duringTask(() => vi.advanceTimersByTimeAsync(60_000));
   expect(existsSync(folder(home))).toBe(false);
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(vitals(home)?.gateway).toBe(true);
+  await vi.waitFor(() => expect(vitals(home)?.gateway).toBe(true), 10_000);
   const time = vitals(home)?.time;
   stop();
   await vi.advanceTimersByTimeAsync(day);
@@ -62,8 +62,8 @@ it('keeps up the light steps when memory is short, and leaves out the heavy ones
   vi.useFakeTimers();
   const stop = watchHomeostasis(home);
   await vi.advanceTimersByTimeAsync(60_000);
+  await vi.waitFor(() => expect(vitals(home)?.reason).toBe('short of memory'), 10_000);
   stop();
-  expect(vitals(home)?.reason).toBe('short of memory');
   const { last, waiting } = JSON.parse(readFileSync(join(folder(home), 'state.json'), 'utf8'));
   expect(Object.keys(last)).toEqual(['pulse']);
   for (const heavy of ['tidy', 'sense', 'digest', 'harvest', 'build']) expect(waiting).not.toHaveProperty(heavy);
@@ -72,7 +72,7 @@ it('keeps up the light steps when memory is short, and leaves out the heavy ones
 it('saves nothing an older build cannot read while the builder is off', async () => {
   mkdirSync(folder(home), { recursive: true });
   writeFileSync(join(folder(home), 'state.json'), JSON.stringify({ waiting: { build: [] } }));
-  vi.spyOn(visits, 'idleSeconds').mockReturnValue(600);
+  vi.spyOn(visits, 'idleSeconds').mockResolvedValue(600);
   await tend({ gateway: true });
   expect(readFileSync(join(folder(home), 'state.json'), 'utf8')).not.toContain('"build"');
 });
@@ -99,14 +99,19 @@ it('never scans inline while serving: a failed first scan means not ready, and i
   expect(holdings(home).items.length).toBeGreaterThan(0); // Outside a gateway it scans when asked, as before.
 });
 
-it('counts cached files as available on a Mac, not what programs use, and falls back to free without an answer', () => {
+it('counts cached files as available on a Mac, not what programs use, and falls back to free without an answer', async () => {
   const quarter = Math.floor(totalmem() / 4 / 16384);
-  expect(availableMemory('darwin', () => `16384\n${quarter}\n${quarter}\n${quarter}\n`)).toBeGreaterThanOrEqual(3 * quarter * 16384);
+  expect(await availableMemory('darwin', () => `16384\n${quarter}\n${quarter}\n${quarter}\n`)).toBeGreaterThanOrEqual(3 * quarter * 16384);
   for (const odd of [() => '', () => '16384\n1\n1', () => `16384\n${9 * quarter}\n1\n1`, () => 'unknown oid', () => { throw new Error('no sysctl'); }]) {
-    expect(availableMemory('darwin', odd)).toBeLessThan(totalmem());
+    expect(await availableMemory('darwin', odd)).toBeLessThan(totalmem());
   }
-  if (process.platform === 'darwin') expect(availableMemory()).toBeGreaterThan(freemem() * 0.5);
-  expect(availableMemory('linux', () => `16384\n${quarter}\n${quarter}\n${quarter}`)).toBeLessThan(totalmem());
+  if (process.platform === 'darwin') {
+    let answered = false;
+    setImmediate(() => { answered = true; });
+    expect(await availableMemory()).toBeGreaterThan(freemem() * 0.5);
+    expect(answered).toBe(true); // The gateway goes on while the system is asked.
+  }
+  expect(await availableMemory('linux', () => `16384\n${quarter}\n${quarter}\n${quarter}`)).toBeLessThan(totalmem());
 });
 
 it('goes on after a rollback from a build that saved a resting step this one does not have', () => {
@@ -349,6 +354,21 @@ it('keeps work in the draft directory, stops on return and leaves the job resuma
   // macOS refuses the outside write (non-zero exit); Linux bwrap lets it land in a throwaway filesystem (exit 0).
   // Either way nothing reached the real disk, which the first assertion proves.
   expect(harvestList(home)[0].name).toBe('away');
+});
+
+it('asks one idle question at a time, and an answer after the program ended stops nothing', async () => {
+  let asked = 0;
+  let reply: (idle: boolean) => void = () => {};
+  const kill = vi.spyOn(process, 'kill');
+  const ran = await runCommand([process.execPath, '-e', 'setTimeout(()=>{},1800)'], '', 20_000, () => {
+    asked++;
+    return new Promise<boolean>(done => { reply = done; });
+  });
+  expect(ran.code).toBe(0);
+  expect(asked).toBe(1);
+  reply(false);
+  await new Promise(done => setImmediate(done));
+  expect(kill).not.toHaveBeenCalled();
 });
 
 it('reports loose authored files locally and only hashes in the hive', async () => {

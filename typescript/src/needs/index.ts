@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { homeDir } from '../lan/peers.js';
+import { launch } from './launch.js';
 import { ask, askedNamed, cardClass, override, policy, type CardClass, type RelayFacts } from './stand-in.js';
 
 export class NeedError extends Error {}
@@ -142,6 +143,7 @@ export async function create(title: string, opts: (string | Option)[], {
   const active = relay?.asked || expired(card) ? undefined : policy(home, dir);
   if ((active && !active.builtin) || relay?.asked) card.standInAsked = true;
   await publish(path, card, true);
+  if (await archivedAnswer(id, home)) return card; // Answered before and asked again: nobody needs telling.
   if (!active || !await ask(card, home, dir, active, relay)) await notify(card, home);
   return card;
 }
@@ -189,8 +191,8 @@ async function notify(card: Card, home: string): Promise<void> {
     // A detached notifier can outlive the gateway. Keep its words, never infer consent from prose.
     const output = await open(join(dir, `${card.id}.reply.txt`), 'a', 0o600);
     try {
-      const child = spawn(command, [card.id], {
-        detached: true, stdio: ['ignore', output.fd, 'ignore'], env: { ...process.env, OPENRAPPTER_NEEDS_DIR: dir },
+      const child = spawn(...launch(command, [card.id]), {
+        detached: true, windowsHide: true, stdio: ['ignore', output.fd, 'ignore'], env: { ...process.env, OPENRAPPTER_NEEDS_DIR: dir },
       });
       child.on('error', () => console.warn(`Notifier failed for ${card.id}`));
       child.unref();
@@ -227,7 +229,8 @@ export async function listUnanswered(home?: string): Promise<Card[]> {
   for (const id of ids) {
     if (!validId(id) || ids.has(`${id}.answer`)) continue;
     const card = await get(id, home);
-    if (card) cards.push(card);
+    // A question raised again after its answer was archived is already answered.
+    if (card && !await archivedAnswer(id, home)) cards.push(card);
   }
   return cards.sort((a, b) => a.created - b.created);
 }
@@ -292,7 +295,26 @@ export async function answer(id: string, choice: number, by: string, home?: stri
 export async function readAnswer(id: string, home?: string): Promise<Answer | null> {
   const result = await read(await pathFor(id, true, home));
   return result?.v === 1 && result.id === id && Number.isInteger(result.choice) &&
-    Number.isFinite(result.answered) ? result : null;
+    Number.isFinite(result.answered) ? result : archivedAnswer(id, home);
+}
+
+/**
+ * Some participants file an answered card and its answer under `archive/` straight away. The decision still counts:
+ * without this the asker never sees it and raises the same question again. It counts only in the form an answer in place
+ * has, with a numbered choice that fits the archived card. A label or a note by an assistant is not an approval.
+ */
+async function archivedAnswer(id: string, home?: string): Promise<Answer | null> {
+  const dir = join(await needsDir(home), 'archive');
+  const reply = await read(join(dir, `${id}.answer.json`));
+  if (reply?.v !== 1 || reply.id !== id || !Number.isInteger(reply.choice) || !Number.isFinite(reply.answered)) return null;
+  const card = await read(join(dir, `${id}.json`));
+  if (card?.id !== id || !validOptions(card.opts) || reply.choice < 1 || reply.choice > card.opts.length) return null;
+  const { label, action } = (card.opts as Option[])[reply.choice - 1];
+  if (reply.label !== undefined && reply.label !== label) return null;
+  const result: Answer = { v: 1, id, choice: reply.choice, label, by: typeof reply.by === 'string' ? reply.by : 'archive', answered: reply.answered };
+  if (reply.standIn === true) result.standIn = true;
+  if (action !== undefined) result.action = action;
+  return result;
 }
 
 export async function wait(id: string, timeout: number, poll = 0.25): Promise<Answer | null> {

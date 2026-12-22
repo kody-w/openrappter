@@ -335,6 +335,9 @@ export function serveHoldings(home: string, build?: Builder<Scan>) {
   return serve(home, build ?? scanInWorker);
 }
 
+/** Whether holdings() can answer now: always outside a gateway, inside one once its first scan is done. */
+export const inventoryReady = (home: string) => !serving(home) || cached(home) !== undefined;
+
 /** The cached view at once, or undefined before a serving gateway's first scan ends. Never scans when serving. */
 export function quickHoldings(home: string, recipient?: string) {
   if (!serving(home)) return holdings(home, recipient);
@@ -351,6 +354,8 @@ export async function freshHoldings(home: string, recipient?: string, maxAge = 6
 // Keep local paths out of inventories, their digests and fold journals.
 export function holdings(home: string, recipient?: string, paths?: Map<string, string>): Inventory {
   let scan = cached<Scan>(home);
+  // In a gateway a scan runs off the event loop or not at all: here it would silence this member for minutes.
+  if (!scan && serving(home)) throw new Error('The first inventory scan has not finished yet');
   if (!scan) {
     scan = collect(home);
     seed(home, scan);

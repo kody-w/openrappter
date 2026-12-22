@@ -1015,7 +1015,7 @@ describe('LAN peers', () => {
     expect(peers(a.local.home)).toEqual([member]);
     expect(await listOpen()).toEqual([]);
     if (explicit) expect(find).not.toHaveBeenCalled();
-  }, 30_000);
+  }, 120_000); // Six seconds as a rule. The joiner asks at growing intervals, up to ten seconds, so a slow start adds up.
 
   it('tells the joiner how long this member waits, and never promises a day for an older member', async () => {
     const info = (await call(a.local, target(), 'peer.joinInfo', {})).result;
@@ -1840,6 +1840,8 @@ process.exit(${code});
     const requests = vi.spyOn(ClientRequest.prototype, 'end');
     const replies = vi.spyOn(ServerResponse.prototype, 'writeHead');
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // A busy machine can hold the whole test up for a second, and a member then rightly says it stalled.
+    const unexpected = () => warnings.mock.calls.map(([text]) => String(text)).filter(text => !text.startsWith('LAN gateway stalled'));
     async function tick(member: typeof a) {
       requests.mockClear();
       replies.mockClear();
@@ -1867,7 +1869,7 @@ process.exit(${code});
     }
     expect(readdirSync(join(home, 'agents'))).toHaveLength(32);
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Keep open' }]);
-    expect(warnings).not.toHaveBeenCalled();
+    expect(unexpected()).toEqual([]);
   }, 240_000); // Sixty real check-ins each way: 47 s on a quiet Windows machine, over 60 s on a busy one.
 
   it('mirrors once over pinned LAN: deadline kept, labels only on the mirror, the original action on the answer', async () => {

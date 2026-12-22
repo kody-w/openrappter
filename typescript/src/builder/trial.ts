@@ -45,6 +45,10 @@ export function memberEnv(dir: string, port: number, path = process.env.PATH ?? 
   }
   mkdirSync(join(dir, 'user'), { recursive: true });
   const proxy = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(https?|no)_proxy$/i.test(name)));
+  // Some networks let npm only to a feed of their own. Its address is taken over, never a sign-in.
+  let feed = '';
+  try { feed = execFileSync(join(bin, 'npm'), ['config', 'get', 'registry'], { cwd: dir, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* The usual one. */ }
+  if (/^https?:\/\/[^\s@]+$/.test(feed)) proxy.npm_config_registry = feed;
   return { ...proxy, HOME: join(dir, 'user'), OPENRAPPTER_HOME: join(dir, 'h'), OPENRAPPTER_LAN_ALONE: '1', npm_config_prefer_offline: 'true', OPENRAPPTER_PORT: String(port), OPENRAPPTER_KEEP_BRAINSTEM: '0',
     PATH: [bin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter), TMPDIR: dir, LANG: 'C', CI: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
 }

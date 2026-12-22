@@ -103,7 +103,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     process.env.TELEGRAM_BOT_TOKEN = 'x';
     try {
       const env = memberEnv(dir, 20_001);
-      expect(Object.keys(env).filter(name => !/proxy$/i.test(name)).sort()).toEqual(['CI', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'OPENRAPPTER_HOME', 'OPENRAPPTER_KEEP_BRAINSTEM',
+      expect(Object.keys(env).filter(name => !/proxy$|registry$/i.test(name)).sort()).toEqual(['CI', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'OPENRAPPTER_HOME', 'OPENRAPPTER_KEEP_BRAINSTEM',
         'OPENRAPPTER_LAN_ALONE', 'OPENRAPPTER_PORT', 'PATH', 'TMPDIR', 'npm_config_prefer_offline']);
       expect(unsafe(env, dir)).toBeUndefined();
     } finally { delete process.env.TELEGRAM_BOT_TOKEN; }

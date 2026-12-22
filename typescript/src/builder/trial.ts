@@ -186,7 +186,7 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
   const own = (...args: string[]) => member(dir, [process.execPath, join(ts, 'dist', 'index.js'), ...args]);
   /** Doctor's own lines that say FAIL. What failed before the change is not the change's doing. */
   const sick = async () => {
-    const said = await own('doctor').then(r => r.stdout, (e: { stdout?: string }) => e.stdout ?? '');
+    const said = await own('doctor').then(r => r.stdout, (e: { stdout?: string; late?: boolean }) => { if (e.late) throw e; return e.stdout ?? ''; });
     const rows = said.replace(/\u001b\[\d+m/g, '').split('\n');
     if (!rows.some(row => row.startsWith('Results:'))) throw new Error('doctor did not get to its end');
     return rows.filter(row => /\sFAIL\s/.test(row)).map(row => row.split(/\s+FAIL\s/)[0].trim());

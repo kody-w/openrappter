@@ -36,7 +36,7 @@ _CONSENT_OPENING = {
         r"(?:do not|don't|can not|cannot|may not|must not|never) share)"
         r"(?: (?:anything )?about)?|keep that private|"
         r"revoke(?: (?:my |the |your )?(?:permission|consent|access|sharing)"
-        r"(?: (?:to share|to|for|of))?)?)(?: |$)"
+        r"(?: (?:(?:for you )?to (?:share|sharing)|(?:for|of) sharing|to|for|of))?)?)(?: |$)"
     ),
     "forget": re.compile(
         r"^(?:please )?(?:forget|(?:delete|erase) that memory)(?: about)?(?: |$)"
@@ -71,6 +71,11 @@ _NOT_OWNERS = frozenset(
 )
 # Said around a withdrawal, never part of what is named: "the code, please do not share it".
 _ASIDES = frozenset("please actually sorry ok okay well hey oh so and but".split())
+# "My flight number should stay private, stop sharing it": said of the fact, not its name.
+_KEPT_PRIVATE = re.compile(
+    r" (?:(?:is|are|was|were|should|must|has to|have to|needs to|need to|ought to)(?: (?:be|stay|remain|be kept))?"
+    r"|stays|remains) (?:private|secret|confidential|personal|between us)$"
+)
 # Words that may lead to who is told: "dinner with family" is a fact or an audience.
 _AUDIENCE_LEADS = frozenset("with to among in on for".split())
 
@@ -391,7 +396,10 @@ class ManageMemoryAgent(BasicAgent):
         if not self._consume_consent(context, "share", memory, target, memories):
             return json.dumps({
                 "status": "error",
-                "message": "No unused exact disclosure consent matches that fact and audience."
+                "message": (
+                    "Not shared. No unused exact disclosure consent matches that fact and audience. Ask the "
+                    "speaker to name all that the fact is about, without repeating the fact here."
+                )
             })
         trust = self._memory_trust(memory)
         now = datetime.now().isoformat()
@@ -438,7 +446,11 @@ class ManageMemoryAgent(BasicAgent):
         if not self._consume_consent(context, "revoke", memory, target, memories):
             return json.dumps({
                 "status": "error",
-                "message": "No unused exact revocation consent matches that fact and audience."
+                "message": (
+                    "Not withdrawn: the fact is still shared here. No unused exact revocation consent "
+                    "matches that fact and audience. Tell the speaker that it is still shared, and ask them "
+                    "to name it, as in: do not share the launch code with this group."
+                )
             })
         trust = self._memory_trust(memory)
         now = datetime.now().isoformat()
@@ -635,9 +647,10 @@ class ManageMemoryAgent(BasicAgent):
         candidates = [clause[opening.end():]]
         if action == "revoke":
             # "The launch code, do not share it": the name came first.
-            candidates += [clause[:opening.start()], *clauses[max(index - 1, 0):index]]
+            candidates += [clause[:opening.start()], *reversed(clauses[max(index - 3, 0):index])]
         # Only this audience may be dropped: any other stays among the words.
-        here = ["(?:this|the|our) (?:group|chat|conversation)", "us"]
+        places = "(?:this|the|our) (?:group chat|group|chat|conversation)"
+        here = [places, "us"]
         here += ["everyone", "everybody", "anyone", "anybody"]
         here += [
             re.escape(" ".join(_words(alias)))
@@ -656,7 +669,7 @@ class ManageMemoryAgent(BasicAgent):
         plain = "here|now|please|again|anymore|any more|any longer"
         # Forgetting has no audience: there "with friends" says which fact is meant.
         told = "(?P<here>(?!))" if action == "forget" else (
-            rf"(?P<here>with {first}(?:{'|'.join(here)}){more}|in this (?:group|chat){more})"
+            rf"(?P<here>with {first}(?:{'|'.join(here)}){more}|in (?:{places}|here){more})"
         )
         ending = re.compile(rf"(?:^| )(?:{told}|{plain})$")
         how = opening.groupdict()
@@ -670,7 +683,7 @@ class ManageMemoryAgent(BasicAgent):
                     around.pop()
                 while around and around[0] in _ASIDES:
                     around.pop(0)
-                said = " ".join(around)
+                said = _KEPT_PRIVATE.sub("", " ".join(around))
             while (found := ending.search(said)) is not None:
                 here_said = here_said or bool(found["here"])
                 said = said[:found.start()]

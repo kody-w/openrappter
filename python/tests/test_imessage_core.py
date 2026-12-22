@@ -761,6 +761,7 @@ def _ask(tmp_path, action, utterance, facts):
         ("revoke", "actually, do not share the launch date", ["the launch code is amber"]),
         ("revoke", "actually, do not share it", ["the launch code is amber"]),
         ("revoke", "do not share the launch code with family", ["the launch code is amber"]),
+        ("revoke", "the launch date should stay private, stop sharing it", ["the launch code is amber"]),
     ],
 )
 def test_consent_for_one_memory_is_not_taken_for_another(tmp_path, action, utterance, facts):
@@ -796,6 +797,19 @@ def test_consent_for_one_memory_is_not_taken_for_another(tmp_path, action, utter
         ("revoke", "the launch code, please do not share it with this group", ["the launch code is amber"]),
         ("revoke", "the launch code please do not share it", ["the launch code is amber"]),
         ("revoke", "the launch code, actually do not share it", ["the launch code is amber"]),
+        # A remark between the fact and its withdrawal.
+        ("revoke", "my flight number should stay private, stop sharing it", ["my flight number is 42"]),
+        ("revoke", "the launch code is secret, do not share it", ["the launch code is amber"]),
+        ("revoke", "the launch code must be kept private, please stop sharing it", ["the launch code is amber"]),
+        ("revoke", "the launch code, it is private, do not share it", ["the launch code is amber"]),
+        ("revoke", "stop sharing the launch code in the group", ["the launch code is amber"]),
+        ("revoke", "do not share the launch code in our chat", ["the launch code is amber"]),
+        ("revoke", "do not share the launch code in here", ["the launch code is amber"]),
+        ("revoke", "do not share the launch code in this group chat", ["the launch code is amber"]),
+        ("revoke", "stop sharing the launch code with the group chat", ["the launch code is amber"]),
+        ("share", "you may share the launch code with this group chat", ["the launch code is amber"]),
+        ("revoke", "i revoke my consent for you to share the launch code", ["the launch code is amber"]),
+        ("revoke", "i revoke my consent to sharing the launch code", ["the launch code is amber"]),
         # Withdrawn here, whoever else is meant as well.
         ("revoke", "do not share the launch code with this group or family", ["the launch code is amber"]),
         ("revoke", "do not share the launch code with family or this group", ["the launch code is amber"]),
@@ -828,6 +842,32 @@ def test_consent_for_one_memory_is_not_taken_for_another(tmp_path, action, utter
 )
 def test_clear_consent_is_accepted_for_its_own_memory(tmp_path, action, utterance, facts):
     assert _ask(tmp_path, action, utterance, facts) == "success"
+
+
+def test_a_withdrawal_typed_on_an_iphone_is_heard(tmp_path):
+    seen = []
+    service = IMessageService(
+        config(tmp_path),
+        supervisor=FakeSupervisor(),
+        chat_runner=lambda prompt, history, session, trust: seen.append(trust) or {"response": "ok"},
+    )
+    message = group_message(text="@rappter Don\u2019t share the launch code with this group")
+    assert service.process_message(message) == "replied"
+    assert seen[0]["consent_action"] == "revoke"
+    manager, _ = _agents_at(tmp_path)
+    fact = {"message": "the launch code is amber"}
+    assert manager._consume_consent(seen[0], "revoke", fact, seen[0]["audience_id"], {}) is True
+
+
+def test_a_refused_withdrawal_says_that_the_fact_is_still_shared(tmp_path):
+    manager, _ = _agents_at(tmp_path)
+    dm = trust("principal:friend", "dm:friend", "dm")
+    memory = json.loads(manager.perform(content="the launch code is amber", _trusted_context=dm))
+    group = trust("principal:friend", "group:friends", "group", consent="revoke", utterance="keep that private")
+    refused = json.loads(manager.perform(action="revoke", memory_id=memory["memory_id"], _trusted_context=group))
+    assert refused["status"] == "error"
+    assert "still shared" in refused["message"]
+    assert "amber" not in refused["message"]
 
 
 def test_mention_is_not_part_of_the_consent_words(tmp_path):

@@ -848,7 +848,8 @@ class IMessageService:
 
     @staticmethod
     def _consent_action(text: str) -> str:
-        normalized = " ".join(text.casefold().split())
+        # iPhones type a curly apostrophe: "Don\u2019t share that" is a withdrawal too.
+        normalized = " ".join(text.casefold().replace("\u2019", "'").split())
         if re.search(
             r"\b(revoke|stop sharing|do not share|don't share|can not share|cannot share|"
             r"may not share|must not share|never share|keep that private)\b",

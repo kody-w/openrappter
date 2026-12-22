@@ -4,8 +4,7 @@
  * nothing. Names and paths of such jobs are private: they stay in this machine's home folder and go to no other member.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -28,8 +27,14 @@ export interface Deps {
   now(): number;
 }
 const real: Deps = { platform: process.platform, folder: homedir(), now: Date.now,
-  // Never blocks the gateway, and one slow answer does not hold up the rest for long.
-  run: async (tool, ...args) => (await promisify(execFile)(tool, args, { timeout: 10_000, maxBuffer: 16 * 1024 ** 2, windowsHide: true })).stdout };
+  // Never blocks the gateway. A program that waits on a dead drive cannot even be ended, so the wait for it ends by itself.
+  run: async (tool, ...args) => {
+    const limit = tool.startsWith('powershell') ? 30_000 : 10_000; // PowerShell alone takes seconds to start.
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${tool} did not answer`)), limit + 2000); });
+    try { return (await Promise.race([promisify(execFile)(tool, args, { timeout: limit, maxBuffer: 16 * 1024 ** 2, windowsHide: true }), late])).stdout; }
+    finally { clearTimeout(timer); }
+  } };
 
 const hour = 3600, day = 24 * hour;
 /** The system's own, and what OpenRappter looks after already. */
@@ -58,33 +63,33 @@ const tooLong = (every: number) => Math.min(Math.max(every, hour), 6 * hour);
 const hours = (seconds: number) => seconds < 2 * hour ? `${Math.round(seconds / 60)} minutes` : `${Math.round(seconds / hour)} hours`;
 
 /** The last line of a log when it is a program's cry, such as `KeyError: 'x'` or a bare `StopIteration`; '' for a log that
- * ends well, undefined when there is nothing to read. */
-async function cry(file: string): Promise<string | undefined> {
-  let handle;
-  try {
-    const info = statSync(file);
-    if (!info.isFile() || !info.size) return undefined; // Never a pipe: opening one can wait for ever.
-    handle = await open(file);
-    const { size } = await handle.stat(), length = Math.min(size, 4096);
-    const { buffer } = await handle.read(Buffer.alloc(length), 0, length, size - length);
-    const last = buffer.toString('utf8').trimEnd().split('\n').at(-1)?.trim() ?? '';
-    return /^[\w.]*(Error|Exception|StopIteration|KeyboardInterrupt)\b|^(panic|fatal|Segmentation fault)\b|: (command not found|No such file or directory|Permission denied|Operation not permitted)$/.test(last)
-      ? last.slice(0, 200) : '';
-  } catch { return undefined; }
-  finally { await handle?.close(); }
+ * ends well, undefined when there is nothing to read. Read by a process of its own: a log may lie on a network drive that
+ * does not answer, or be a pipe. */
+async function cry(d: Deps, file: string): Promise<string | undefined> {
+  const text = await d.run('/bin/sh', '-c', 'test -f "$1" && tail -c 4096 "$1"', 'sh', file).catch(() => '');
+  if (!text.trim()) return undefined;
+  const last = text.trimEnd().split('\n').at(-1)!.trim();
+  return /^[\w.]*(Error|Exception|StopIteration|KeyboardInterrupt)\b|^(panic|fatal|Segmentation fault)\b|: (command not found|No such file or directory|Permission denied|Operation not permitted)$/.test(last)
+    ? last.slice(0, 200) : '';
 }
 
-async function launchd(d: Deps): Promise<Job[]> {
+async function launchd(d: Deps, unseen: string[]): Promise<Job[]> {
   const dir = join(d.folder, 'Library/LaunchAgents');
   if (!existsSync(dir)) return [];
   const uid = process.getuid?.() ?? 0;
   const jobs: Job[] = [];
+  let silent = 0;
   for (const file of readdirSync(dir).filter(name => name.endsWith('.plist'))) {
     let p: z.infer<typeof plist>;
     try { p = plist.parse(JSON.parse(await d.run('/usr/bin/plutil', '-convert', 'json', '-o', '-', join(dir, file)))); } catch { continue; }
     if (own.test(p.Label) || p.Disabled) continue;
     let live: string;
-    try { live = await d.run('/bin/launchctl', 'print', `gui/${uid}/${p.Label}`); } catch { continue; } // Not loaded: put away by somebody.
+    try { live = await d.run('/bin/launchctl', 'print', `gui/${uid}/${p.Label}`); }
+    catch (error) {
+      // 113 is "could not find service": put away by somebody. Anything else is launchd not answering.
+      if ((error as { code?: unknown }).code !== 113 && ++silent >= 3) throw new Error('launchd does not answer');
+      continue;
+    }
     const says = (key: string) => new RegExp(`^\\t${key} = (.+)$`, 'm').exec(live)?.[1];
     // Kept alive means always on, whatever else starts it.
     const every = p.KeepAlive === true ? undefined : p.StartInterval ?? (p.StartCalendarInterval === undefined ? undefined : calendar(p.StartCalendarInterval));
@@ -102,6 +107,7 @@ async function launchd(d: Deps): Promise<Job[]> {
     }
     jobs.push(job);
   }
+  if (silent) unseen.push(`launchd said nothing about ${silent} job(s)`);
   return jobs;
 }
 
@@ -115,7 +121,8 @@ function cronEvery(fields: string[]) {
   return at === '*' ? step(minute, 60, hour) : step(at, hour, day);
 }
 async function cron(d: Deps): Promise<Job[]> {
-  const text = await d.run('crontab', '-l').catch(() => '');
+  // Ending with 1 is its way to say that there is none; not installed is none, too.
+  const text = await d.run('crontab', '-l').catch(error => { if ([1, 'ENOENT'].includes((error as { code?: string | number }).code ?? '')) return ''; throw error; });
   const jobs: Job[] = [];
   for (const line of text.split('\n').map(row => row.trim())) {
     const m = /^(@\w+|(?:[\d*/,-]+\s+){4}[\w*/,-]+)\s+(.+)$/.exec(line);
@@ -124,7 +131,7 @@ async function cron(d: Deps): Promise<Job[]> {
     const every = m[1].startsWith('@') ? named[m[1]] : cronEvery(m[1].split(/\s+/));
     // Cron keeps no record of how a run went. The log it writes to is all there is.
     const log = /(?<!\d)>>?\s*("[^"]+"|'[^']+'|[^\s&|;]+)/.exec(m[2])?.[1].replace(/^["']|["']$/g, '').replace(/^(~|\$HOME)(?=\/)/, d.folder);
-    const why = log ? await cry(log) : undefined;
+    const why = log ? await cry(d, log) : undefined;
     jobs.push({ name: m[2].replace(/\s*>>?.*$/, '').slice(-80), kept: 'cron', runs: m[2], ...(every === undefined ? {} : { every }),
       ...(log ? { log } : {}), state: why ? 'failing' : why === '' ? 'well' : 'unknown', ...(why ? { why: `its log ends with: ${why}` } : {}) });
   }
@@ -133,51 +140,69 @@ async function cron(d: Deps): Promise<Job[]> {
 
 async function systemd(d: Deps): Promise<Job[]> {
   const units = z.object({ unit: z.string(), active: z.string(), sub: z.string(), description: z.string().default('') }).array();
-  const read = async (...more: string[]) => units.parse(JSON.parse(await d.run('systemctl', '--user', 'list-units', '--type=service', '--all', '--no-pager', '--output=json', ...more)));
+  const read = async () => units.parse(JSON.parse(await d.run('systemctl', '--user', 'list-units', '--type=service', '--all', '--no-pager', '--output=json')));
   // Only units a person put in the home folder. Whatever the distribution brings is the system's.
   const dir = join(d.folder, '.config/systemd/user');
   const mine = existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith('.service')) : [];
   if (!mine.length) return [];
-  return (await read().catch(() => [])).filter(u => mine.includes(u.unit) && !own.test(u.unit)).map(u => {
+  return (await read()).filter(u => mine.includes(u.unit) && !own.test(u.unit)).map(u => {
     const start = /^ExecStart=\s*(.+)$/m.exec(readFileSync(join(dir, u.unit), 'utf8'))?.[1] ?? '';
     return { name: u.unit, kept: 'systemd' as const, runs: start, state: u.active === 'failed' ? 'failing' as const : 'well' as const,
       ...(u.active === 'failed' ? { why: 'systemd reports it as failed' } : {}) };
   });
 }
 
+const task = z.object({ name: z.string(), folder: z.string(), author: z.string().nullish(), user: z.string().nullish(), admin: z.boolean(),
+  runs: z.string().nullish(), result: z.number().nullish(), running: z.boolean() });
+const taskList = z.object({ me: z.string().array(), home: z.string(), tasks: task.array() });
 /**
  * A PC may belong to an employer. Only tasks that are plainly this person's own count: they run as this person, without admin
- * rights, and this person made them or they start something from their own folder. Everything else, a doubtful one included,
- * is left out and not even listed: what an employer requires is not this instance's to judge, let alone to take over.
+ * rights, and this person made them or they start something from their own folder. AppData is not that folder: programs, an
+ * employer's among them, put themselves there. Everything else, a doubtful one included, is left out and not even listed:
+ * what an employer requires is not this instance's to judge, let alone to take over.
  */
+export function plainlyTheirs(t: z.infer<typeof task>, me: string[], home: string) {
+  const same = (name?: string | null) => !!name && me.some(m => m.toLowerCase() === name.toLowerCase());
+  const runs = (t.runs ?? '').toLowerCase().replaceAll('/', '\\'), base = `${home.toLowerCase()}\\`;
+  return !/^\\Microsoft\\/i.test(t.folder) && !t.admin && same(t.user) && !/openrappter/i.test(t.name) &&
+    (same(t.author) || (home !== '' && runs.includes(base) && !runs.includes(`${base}appdata\\`)));
+}
 async function schtasks(d: Deps): Promise<Job[]> {
-  const task = z.object({ name: z.string(), runs: z.string().nullish(), result: z.number().nullish(), running: z.boolean() });
   const text = await d.run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $id = [Security.Principal.WindowsIdentity]::GetCurrent(); $me = @($id.Name, $env:USERNAME, $id.User.Value); ConvertTo-Json -Compress -InputObject @(Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' -and $_.State -ne 'Disabled' -and $_.Principal.RunLevel -ne 'Highest' -and $me -contains $_.Principal.UserId -and " +
-    "(($me -contains $_.Author) -or (@($_.Actions | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_.Execute + ' ' + $_.Arguments) }) -join ' ').ToLower().Contains($env:USERPROFILE.ToLower() + '\\')) } | " +
-    "ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; $a = $_.Actions | Select-Object -First 1; @{ name = $_.TaskPath + $_.TaskName; runs = (@($a.Execute, $a.Arguments) -join ' ').Trim(); result = [long]$i.LastTaskResult; running = ($_.State -eq 'Running') } })");
+    '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $id = [Security.Principal.WindowsIdentity]::GetCurrent(); ' +
+    "$tasks = @(Get-ScheduledTask | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\\Microsoft\\*' } | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; " +
+    "@{ name = $_.TaskPath + $_.TaskName; folder = $_.TaskPath; author = $_.Author; user = $_.Principal.UserId; admin = ($_.Principal.RunLevel -eq 'Highest'); " +
+    "runs = (@($_.Actions | ForEach-Object { [Environment]::ExpandEnvironmentVariables(($_.Execute, $_.Arguments) -join ' ') }) -join '; ').Trim(); " +
+    "result = [long]$i.LastTaskResult; running = ($_.State -eq 'Running') } }); " +
+    'ConvertTo-Json -Compress -Depth 4 -InputObject @{ me = @($id.Name, $env:USERNAME, $id.User.Value); home = $env:USERPROFILE; tasks = $tasks }');
   // Ready, running, not run yet, no more runs, ended by the person, already running: none of these is a fault.
   const fine = [0, 0x41300, 0x41301, 0x41302, 0x41303, 0x41304, 0x41306, 0x41325, 0x8004131f, 0x800710e0];
-  return task.array().parse(JSON.parse(text)).filter(t => !/openrappter/i.test(t.name)).map(t => {
+  const { me, home, tasks } = taskList.parse(JSON.parse(text));
+  return tasks.filter(t => plainlyTheirs(t, me, home)).map(t => {
     const bad = !t.running && typeof t.result === 'number' && !fine.includes(t.result);
     return { name: t.name, kept: 'schtasks' as const, runs: t.runs ?? '', state: bad ? 'failing' as const : 'well' as const,
       ...(bad ? { why: `its last run ended with code 0x${t.result!.toString(16)}` } : {}) };
   });
 }
 
-/** Every job on this device that somebody or something put there, those that need a hand first. */
-export async function look(over: Partial<Deps> = {}): Promise<Job[]> {
+/** Every job on this device that somebody or something put there, those that need a hand first. `unseen` says where the look
+ * did not get through: not seen is not well. */
+export async function look(over: Partial<Deps> = {}): Promise<{ jobs: Job[]; unseen: string[] }> {
   const d = { ...real, ...over };
-  const found = d.platform === 'darwin' ? [...await launchd(d), ...await cron(d)]
-    : d.platform === 'linux' ? [...await systemd(d).catch(() => []), ...await cron(d)]
-      : d.platform === 'win32' ? await schtasks(d).catch(() => []) : [];
+  const unseen: string[] = [];
+  const part = (what: string, find: () => Promise<Job[]>) => find().catch(() => { unseen.push(`${what} did not answer`); return []; });
+  const found = d.platform === 'darwin' ? [...await part('launchd', () => launchd(d, unseen)), ...await part('cron', () => cron(d))]
+    : d.platform === 'linux' ? [...await part('systemd', () => systemd(d)), ...await part('cron', () => cron(d))]
+      : d.platform === 'win32' ? await part('the task scheduler', () => schtasks(d)) : [];
   const rank: Record<State, number> = { stuck: 0, failing: 1, unknown: 2, well: 3 };
-  return found.sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));
+  return { unseen, jobs: found.sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name)) };
 }
 export const unwell = (jobs: Job[]) => jobs.filter(j => j.state === 'failing' || j.state === 'stuck');
 
 /** For Heal's list. A number and no name: what waits there is shown in places others can see. */
 export async function deviceNeeds(over: Partial<Deps> = {}): Promise<string[]> {
-  const bad = unwell(await look(over)).length;
-  return bad ? [`${bad} background job${bad === 1 ? '' : 's'} on this device ${bad === 1 ? 'fails or hangs' : 'fail or hang'}: openrappter device`] : [];
+  const { jobs, unseen } = await look(over);
+  const bad = unwell(jobs).length;
+  return [...bad ? [`${bad} background job${bad === 1 ? '' : 's'} on this device ${bad === 1 ? 'fails or hangs' : 'fail or hang'}: openrappter device`] : [],
+    ...unseen.length ? ['This device could not be looked at completely: openrappter device'] : []];
 }

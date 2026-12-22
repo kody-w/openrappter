@@ -18,13 +18,14 @@ openrappter device --json
 | --- | --- | --- |
 | macOS | your LaunchAgents, your crontab | the last exit code; a run that lasts longer than the time to the next one (never before an hour, always after six) |
 | Linux | user units in `~/.config/systemd/user`, your crontab | what systemd reports as failed |
-| Windows | scheduled tasks that are plainly yours: they run as you, without admin rights, and you made them or they start something from your own folder | the last result code |
+| Windows | scheduled tasks that are plainly yours: they run as you, without admin rights, and you made them or they start something from your own folder (`AppData` is not that) | the last result code |
 
 A PC may belong to an employer. Its management, security and update tools are left out altogether, and so is any task it is not
 sure about. A Mac's system-wide jobs in `/Library` are left out for the same reason.
 
 Cron keeps no record of how a run went. There the last line of the log counts when it is a program's cry, such as
 `KeyError: 'x'`. A job without a log is listed as leaving no trace.
+Where the look did not get through, it says so: not seen is not well.
 
 A resting gateway looks once an hour. Under **Resting** it then says how many jobs need a hand, and not which: their names and
 paths are private, stay on this machine and go into no finding, message or pull request. Looking changes nothing.

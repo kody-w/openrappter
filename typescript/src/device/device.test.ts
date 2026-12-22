@@ -1,28 +1,33 @@
+import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { deviceNeeds, look, type Deps } from './index.js';
+import { deviceNeeds, look, plainlyTheirs, type Deps } from './index.js';
 
 let folder: string;
 beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'device-')); });
 afterEach(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 const put = (path: string, text: string) => { mkdirSync(join(folder, path, '..'), { recursive: true }); writeFileSync(join(folder, path), text); return join(folder, path); };
 
-describe('on a Mac', () => {
+const shell = async (...args: string[]) => (await promisify(execFile)('/bin/sh', args)).stdout;
+
+describe.skipIf(process.platform === 'win32')('on a Mac', () => {
   let live: Record<string, string>, ages: Record<string, string>, tab: string;
   const agent = (label: string, more: object, state = '') => { put(`Library/LaunchAgents/${label}.plist`, JSON.stringify({ Label: label, ProgramArguments: ['/bin/x', label], ...more })); live[label] = state; };
   const deps = (): Partial<Deps> => ({ platform: 'darwin', folder, run: async (tool, ...args) => {
     const fs = await import('node:fs');
     if (tool.endsWith('plutil')) return fs.readFileSync(args.at(-1)!, 'utf8');
-    if (tool.endsWith('launchctl')) { const text = live[args[1].split('/').at(-1)!]; if (text === undefined) throw new Error('not loaded'); return text; }
+    if (tool.endsWith('launchctl')) { const text = live[args[1].split('/').at(-1)!]; if (text === undefined) throw Object.assign(new Error('not loaded'), { code: 113 }); return text; }
     if (tool.endsWith('ps')) return ages[args.at(-1)!];
     if (tool === 'crontab') return tab;
+    if (tool === '/bin/sh') return shell(...args);
     throw new Error(`unexpected ${tool}`);
   } });
   const ended = (code: number | string) => `\tstate = not running\n\tlast exit code = ${code}\n`;
   const running = (pid: number, code: number | string = 0) => `\tstate = running\n\tpid = ${pid}\n\tlast exit code = ${code}\n`;
-  const seen = async () => Object.fromEntries((await look(deps())).map(j => [j.name, j.state]));
+  const seen = async () => Object.fromEntries((await look(deps())).jobs.map(j => [j.name, j.state]));
   beforeEach(() => { live = {}; ages = {}; tab = ''; });
 
   it('tells what fails from what hangs and what is well', async () => {
@@ -41,7 +46,7 @@ describe('on a Mac', () => {
     ages = { 1: '11:28:59', 2: '02:10:00', 3: '35:10', 4: '01:20:00', 5: '12-04:00:00' };
     expect(await seen()).toEqual({ 'a.failed': 'failing', 'a.killed': 'failing', 'a.well': 'well', 'a.never-ran': 'well', 'a.nightly-hangs': 'stuck', 'a.nightly-works': 'well',
       'a.often-slow': 'well', 'a.often-hangs': 'stuck', 'a.broke-before-runs-now': 'failing', 'a.server': 'well', 'a.server-too': 'well', 'a.server-down': 'failing' });
-    const [first] = await look(deps());
+    const { jobs: [first] } = await look(deps());
     expect(first).toMatchObject({ state: 'stuck' });
   });
 
@@ -59,10 +64,22 @@ describe('on a Mac', () => {
       `*/5 * * * * /bin/fine >> ${log('fine', 'KeyError: old\nall good\n')}`,
       `0 3 * * 1,4 /bin/gone > "${log('gone', 'sh: /bin/gone: No such file or directory')}"`,
       '@daily /bin/silent', '0 5 * * * /bin/null >/dev/null 2>&1', `0 4 * * * /bin/nolog >> ${folder}/logs/none.log`].join('\n');
-    const jobs = await look(deps());
+    const { jobs } = await look(deps());
     expect(jobs.map(j => [j.name, j.state])).toEqual([['/bin/gone', 'failing'], ['cd /x && /usr/bin/python3 auto.py', 'failing'], ['/bin/nolog', 'unknown'], ['/bin/null', 'unknown'], ['/bin/silent', 'unknown'], ['/bin/fine', 'well']]);
     expect(jobs.map(j => j.every)).toEqual([3.5 * 86400, 3600, 86400, 86400, 86400, 300]);
     expect(jobs[1].why).toContain('StopIteration');
+  });
+
+  it('says so when it could not look, instead of calling everything well', async () => {
+    agent('a.one', { StartInterval: 60 }, ended(0));
+    const mute = (which: string, code?: number) => ({ ...deps(), run: async (tool: string, ...args: string[]) => {
+      if (tool.endsWith(which)) throw Object.assign(new Error('no answer'), code === undefined ? {} : { code });
+      return deps().run!(tool, ...args);
+    } });
+    expect(await look(mute('launchctl'))).toEqual({ jobs: [], unseen: ['launchd said nothing about 1 job(s)'] });
+    expect(await deviceNeeds(mute('launchctl'))).toEqual(['This device could not be looked at completely: openrappter device']);
+    expect((await look(mute('crontab'))).unseen).toEqual(['cron did not answer']);
+    expect((await look(mute('crontab', 1))).unseen).toEqual([]); // No crontab at all.
   });
 
   it('says how many need a hand, and never which', async () => {
@@ -77,18 +94,31 @@ describe('on a Mac', () => {
 it('on Linux it looks at the units the person put there, and at cron', async () => {
   put('.config/systemd/user/openrappter.service', '[Service]\nExecStart=/bin/own\n');
   put('.config/systemd/user/mine.service', '[Service]\nExecStart=/bin/mine --now\n');
-  const run = async (tool: string) => { if (tool === 'systemctl') return JSON.stringify([{ unit: 'mine.service', active: 'failed', sub: 'failed' }, { unit: 'openrappter.service', active: 'failed', sub: 'failed' }, { unit: 'dbus.service', active: 'failed', sub: 'failed' }]); throw new Error('no crontab'); };
-  expect(await look({ platform: 'linux', folder, run })).toEqual([{ name: 'mine.service', kept: 'systemd', runs: '/bin/mine --now', state: 'failing', why: 'systemd reports it as failed' }]);
+  const run = async (tool: string) => { if (tool === 'systemctl') return JSON.stringify([{ unit: 'mine.service', active: 'failed', sub: 'failed' }, { unit: 'openrappter.service', active: 'failed', sub: 'failed' }, { unit: 'dbus.service', active: 'failed', sub: 'failed' }]); throw Object.assign(new Error('no crontab'), { code: 1 }); };
+  expect((await look({ platform: 'linux', folder, run })).jobs).toEqual([{ name: 'mine.service', kept: 'systemd', runs: '/bin/mine --now', state: 'failing', why: 'systemd reports it as failed' }]);
 });
 
+const mine = { folder: '\\', author: 'PC\\kim', user: 'kim', admin: false, runs: 'x.exe', result: 0, running: false };
 it('on Windows it reads the task list, and knows a task that has not run yet from one that failed', async () => {
-  const task = (name: string, result: number, running = false) => ({ name, runs: 'x.exe', result, running });
-  const run = async () => JSON.stringify([task('\\Mine', 1), task('\\Fresh', 0x41303), task('\\Now', 0x41301, true), task('\\Ok', 0), task('\\OpenRappter Gateway', 1), task('\\Crash', 0xc0000005)]);
-  expect((await look({ platform: 'win32', folder, run })).map(j => [j.name, j.state])).toEqual([['\\Crash', 'failing'], ['\\Mine', 'failing'], ['\\Fresh', 'well'], ['\\Now', 'well'], ['\\Ok', 'well']]);
+  const task = (name: string, result: number, running = false) => ({ ...mine, name, result, running });
+  const run = async () => JSON.stringify({ me: ['PC\\Kim', 'Kim', 'S-1-5-21-1'], home: 'C:\\Users\\Kim',
+    tasks: [task('\\Mine', 1), task('\\Fresh', 0x41303), task('\\Now', 0x41301, true), task('\\Ok', 0), task('\\Crash', 0xc0000005), { ...task('\\Company agent', 1), author: 'Company' }] });
+  expect((await look({ platform: 'win32', folder, run })).jobs.map(j => [j.name, j.state])).toEqual([['\\Crash', 'failing'], ['\\Mine', 'failing'], ['\\Fresh', 'well'], ['\\Now', 'well'], ['\\Ok', 'well']]);
+  expect(await look({ platform: 'win32', folder, run: async () => { throw new Error('blocked by policy'); } })).toEqual({ jobs: [], unseen: ['the task scheduler did not answer'] });
+});
+
+it("leaves an employer's and every doubtful task on a PC alone", () => {
+  const me = ['PC\\Kim', 'Kim', 'S-1-5-21-1'], home = 'C:\\Users\\Kim';
+  const theirs = (over: object) => plainlyTheirs({ name: '\\Job', ...mine, ...over }, me, home);
+  expect(theirs({})).toBe(true);
+  expect(theirs({ author: null, runs: 'python C:/Users/kim/tools/backup.py' })).toBe(true);
+  for (const no of [{ user: 'SYSTEM' }, { user: null }, { user: 'PC\\Other' }, { admin: true }, { folder: '\\Microsoft\\Windows\\' }, { name: '\\OpenRappter Gateway' },
+    { author: 'Microsoft Corporation', runs: 'C:\\Users\\Kim\\AppData\\Local\\Microsoft\\OneDrive\\OneDriveStandaloneUpdater.exe' },
+    { author: 'Company IT', runs: 'C:\\Program Files\\Company\\agent.exe' }, { author: null }, { author: '', runs: null },
+    { author: null, runs: 'C:\\Users\\Kimberly\\x.exe' }]) expect(theirs(no), JSON.stringify(no)).toBe(false);
 });
 
 it.skipIf(process.platform === 'win32')('never waits on a log that is a pipe', async () => {
-  const { execFileSync } = await import('node:child_process');
-  execFileSync('mkfifo', [join(folder, 'pipe')]);
-  expect(await look({ platform: 'linux', folder, run: async tool => { if (tool === 'crontab') return `* * * * * /bin/x > ${folder}/pipe`; throw new Error('none'); } })).toMatchObject([{ state: 'unknown' }]);
+  await promisify(execFile)('mkfifo', [join(folder, 'pipe')]);
+  expect(await look({ platform: 'linux', folder, run: async (tool, ...args) => { if (tool === 'crontab') return `* * * * * /bin/x > ${folder}/pipe`; return shell(...args); } })).toMatchObject({ jobs: [{ state: 'unknown' }] });
 }, 5000);

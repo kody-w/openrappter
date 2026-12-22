@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { homeDir, identity, peers, updatePeer } from '../lan/peers.js';
 import { answer, get, NeedClosed, needsDir, notifyCommand, readAnswer, type Answer, type Card } from './index.js';
 
-export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'task', 'memory',
+export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'task', 'memory',
   'paid', 'publish', 'delete', 'create-remote', 'invite', 'other']).catch('other');
 export type CardClass = z.infer<typeof cardClass>;
 const settings = z.strictObject({

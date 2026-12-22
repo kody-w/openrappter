@@ -15,6 +15,8 @@ import { allowGateway } from './lease.js';
 import { listOpen } from '../needs/index.js';
 import { socketPath } from '../lan/server.js';
 import { gatewayRunning } from './lan.js';
+import { BUILD } from '../version.js';
+import { resumable } from '../lan/repos.js';
 
 const entry = fileURLToPath(new URL('../index.js', import.meta.url));
 const pack = () => process.env.OPENRAPPTER_PACK === '1';
@@ -152,7 +154,7 @@ export function watchGatewayStop(port: number) {
   const file = join(home, 'gateway-run.json');
   const id = randomUUID();
   const request = join(home, `stop-${id}.json`);
-  const run = JSON.stringify({ id, port });
+  const run = JSON.stringify({ id, port, ...(BUILD ? { build: BUILD } : {}) });
   save(file, run);
   watchFile(request, { interval: 200, persistent: false }, current => {
     if (current.isFile()) process.emit('SIGINT');
@@ -163,7 +165,7 @@ export function watchGatewayStop(port: number) {
   });
 }
 
-async function stopGateway() {
+export async function stopGateway() {
   const file = join(homeDir(), 'gateway-run.json');
   if (!existsSync(file)) {
     if (await gatewayRunning()) throw new Error('Gateway not managed by this home; left running.');
@@ -190,6 +192,19 @@ async function stopGateway() {
     while (existsSync(file) && Date.now() < deadline) await sleep(200);
     if (await gatewayRunning(port)) throw new Error('Gateway is still running.');
   } finally { rmSync(request, { force: true }); }
+}
+
+/**
+ * Restart for a changed build. A supervisor this home doesn't own (a system service with KeepAlive) brings the
+ * gateway back by itself; starting a second copy beside it would fight over the port.
+ */
+export async function restartGateway() {
+  await stopGateway();
+  if (!ownsGatewayService(homeDir())) {
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline && !await gatewayRunning()) await sleep(300);
+  }
+  await startGateway(true);
 }
 
 export async function startGateway(quiet = false) {
@@ -261,9 +276,8 @@ export function registerGatewayCommand(program: Command): void {
   for (const action of ['stop', 'restart']) {
     gateway.command(action).option('--force', 'Override a gateway lease or open card').action(async opts => {
       if (!allowGateway(`gateway ${action}`, opts.force)) return;
-      // A card with a deadline has someone waiting in this process. An open-ended one is read from its file after a
-      // restart, so the owner being away never holds an update.
-      const card = !opts.force && (await listOpen()).find(c => c.gateway && c.expires != null);
+      // A card that is resumed from files alone does not need this process (repos.ts).
+      const card = !opts.force && (await listOpen()).find(c => c.gateway && !resumable(c));
       if (card) {
         process.exitCode = 75;
         return console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);

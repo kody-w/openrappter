@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Owner and repositories questions no longer hold a gateway restart.** `gateway stop` and `gateway restart` refuse while a gateway-issued card is open, so that a join waiting on the owner is not cut. The two Absorb questions that never expire ("Absorb material from <owner>?" and "Add these repositories to Absorb?") were caught by the same guard, which left a member unable to restart until the owner answered. They are resumed from files alone, so they are now let through; every other gateway card still holds. Found on a Windows member that had three owner questions open when a fix build arrived.
+
 ### Added
 
+- `openrappter update` now updates: it builds the new commit beside the running copy, checks leases and cards, swaps,
+  restarts, checks the pack still connects in both directions, and puts the previous build back by itself if anything
+  is worse. `--check`, `--rollback`, `--force`. See docs/update.md.
+- A pack keeps itself on one build: members take a new build one at a time (`update.mode`: ask, auto, off).
+- Inventory scans run in the background; a gateway that stalls says so; a member that connects but does not answer
+  shows as slow to answer.
 - **Dual-use binary classification** (RAI hardening, closes audit must-fix #3's mechanism) — `exec-safety.ts` now tags network-fetch/install/arbitrary-exec/permission binaries (`curl`, `wget`, `pip`, `npm`, `npx`, `yarn`, `pnpm`, `node`, `python`, `tsx`, `chmod`, `chown`) via `DUAL_USE_BINS`; every `SafetyCheckResult` carries `dualUse` + `requiresApproval` so an approval layer can gate them (still `safe` under the default policy — backward-compatible). New opt-in `ExecSafety({ strictDefaults: true })` starts from the safe set minus dual-use binaries, so they return `safe: false, requiresApproval: true` unless explicitly re-added. Injection detection still precedes classification (a `curl … | sh` is blocked, not merely gated). `isDualUse()` helper; 6 new tests (suite 3109 → 3115).
 
 ### Added

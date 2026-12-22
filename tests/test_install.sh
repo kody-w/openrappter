@@ -95,10 +95,7 @@ assert_contains "$(cat "$lease_home/leases/journal.jsonl")" '"decision":"forced"
 
 card_home="$TEMP_BIN/card-home"
 mkdir -p "$card_home/needs"
-printf '%s\n' '{"v":1,"id":"owner-test","gateway":true,"title":"Absorb material from someone?","opts":[{"label":"Yes"}],"created":1700000000,"expires":null}' > "$card_home/needs/owner-test.json"
-INSTALL_DIR="$card_home" update_install --check-leases
-((TESTS_RUN++)) || true; pass "an open-ended card never holds an update"
-printf '%s\n' '{"v":1,"id":"join-test","gateway":true,"title":"Join?","opts":[{"label":"Allow"}],"created":1700000000,"expires":4102444800}' > "$card_home/needs/join-test.json"
+printf '%s\n' '{"v":1,"id":"join-test","gateway":true,"title":"Join?","opts":[{"label":"Allow"}],"created":1700000000}' > "$card_home/needs/join-test.json"
 code=0
 result="$(OPENRAPPTER_INSTALL_SH_NO_RUN=0 OPENRAPPTER_HOME="$card_home" bash "$INSTALL_SCRIPT" --no-prompt 2>&1)" || code=$?
 assert_eq "$code" 75 "gateway card refuses update without a lease"

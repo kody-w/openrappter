@@ -2515,7 +2515,7 @@ process.exit(${code});
     expect(lastSeenAt(home, peer)).toBe(now);
     expect(lastPull(home, peer)).toBeNull();
     expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'busy', lastSeen: now });
-    expect((await packChecks(home, fake))[1].message).toBe('refused: busy');
+    expect((await packChecks(home, fake)).find(c => c.name.startsWith('Pack: '))?.message).toBe('refused: busy');
     expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
       .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
     expect(warnings).toHaveBeenCalledTimes(1);
@@ -2527,7 +2527,7 @@ process.exit(${code});
     updatePeer(b.local.home, a.local.id);
     await a.checkIn();
     expect(warnings).toHaveBeenLastCalledWith(expect.stringContaining('HTTP 403 (not allowed:'));
-    expect((await packChecks(home, fake))[1].message).toBe('refused: not paired');
+    expect((await packChecks(home, fake)).find(c => c.name.startsWith('Pack: '))?.message).toBe('refused: not paired');
   }, 30_000);
 
   it('expires after five minutes even before timer cleanup', async () => {

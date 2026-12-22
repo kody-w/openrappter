@@ -802,7 +802,8 @@ program
   .option('--exec <agent>', 'Execute a specific agent')
   .option('--web', 'Open web UI in browser')
   .action(async (words: string[], options) => {
-    const { message, problem } = readWords(words, program.commands.map(command => command.name()));
+    const { message, problem } = readWords(words, program.commands.map(command => command.name()),
+      name => program.commands.find(command => command.name() === name)?.commands.map(command => command.name()) ?? []);
     if (options.formation !== undefined) {
       if (!options.task) throw new Error('Use --task <job> --formation <pack|flock|swarm|hive>');
       console.log(await leadFormation(options.formation, options.task, { only: options.on, ttl: options.ttl }));

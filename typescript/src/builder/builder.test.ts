@@ -990,6 +990,27 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     return quiet;
   };
 
+  it('does not take main in, or merge, while its new words are not on GitHub, and still says them after somebody else did', async () => {
+    const quiet = await muted();
+    configure({ mode: 'merge', mergePaths: ['src.js', 'src.test.ts'] });
+    const s = buildState(home);
+    s.attempts[f.id].based = 1; // Long ago.
+    storeState(home, s);
+    pr = { ...failing(tip()), statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }], mergeStateStatus: 'BEHIND' };
+    await followPulls(home, quiet);
+    expect(calls.some(c => c.some(part => part.includes('update-branch')))).toBe(false);
+    expect(did('merge')).toEqual([]);
+    expect(mine().unsaid).toBeDefined();
+  });
+
+  it('gives a title that is the same after GitHub trimmed it', async () => {
+    writer(`fs.writeFileSync('src.js',fs.readFileSync('src.js','utf8')+' everywhere');fs.appendFileSync('src.test.ts','\\nmore');${says(",title:'" + 'x'.repeat(99) + " and more'")}`);
+    await twice();
+    await repair(home, deps(), { asked: true });
+    const edit = did('edit').at(-1)!;
+    expect(edit[edit.indexOf('--title') + 1]).toBe('x'.repeat(99));
+  });
+
   it('still sees what became of it when GitHub never takes the text', async () => {
     const quiet = await muted();
     pr = { ...failing(tip()), statusCheckRollup: [] };

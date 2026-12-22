@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Builder: a repaired pull request is not merged under its old words.** When GitHub had not taken the new title and text yet, taking in `main` could make the builder forget them. And a title that was cut at a space no longer looks like somebody else's.
+- **`openrappter need help` asks, instead of offering a command.** Two everyday words were taken for a mistyped command ("please help" for `lease help`).
 - **The menu bar app gets real answers from the gateway.** Both use port 18790. The gateway answered every question over HTTP with "Received:" and the question itself, and the app showed that as the AI's words and sent it back with the next question. `POST /chat` now asks the assistant, the way a Brainstem is asked. A conversation with an id is kept with the others, so the web page shows it too.
 - **A note beside a card no longer closes it.** An assistant or an older program that wrote only a label made the card disappear everywhere, and the owner's own answer was refused, also from the phone. Nothing was approved by it, so the same question came again and again. The card stays open now, and the note is kept.
 - **Two folds from one member no longer trip over each other.** The gateway's own check-in and a fold someone started could take in the same material at once; one then failed with "No approved fold" or "Holding hash mismatch" and could undo what the other had just taken in. One now waits for the other, also between processes.

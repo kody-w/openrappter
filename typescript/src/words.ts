@@ -19,7 +19,7 @@ export function slip(a: string, b: string): boolean {
  * What the words after `openrappter` mean when they are no command: something to say to it, or a command that is not
  * there (`problem`). Without this a mistyped command went to the AI, which made up an answer to it.
  */
-export function readWords(words: string[], commands: string[]): { message?: string; problem?: string } {
+export function readWords(words: string[], commands: string[], under: (command: string) => string[] = () => []): { message?: string; problem?: string } {
   const message = words.join(' ').trim();
   if (!message) return {};
   // Quoted, so meant to be said.
@@ -29,8 +29,10 @@ export function readWords(words: string[], commands: string[]): { message?: stri
   if (Object.hasOwn(elsewhere, first)) {
     return { message, problem: `There is no command "${first}" here. ${elsewhere[first]}\n${say}` };
   }
-  // Longer than two words is a sentence, and short words are one letter from too many others.
-  const near = words.length <= 2 && first.length >= 4 ? commands.filter(name => name.length >= 4 && slip(first, name)) : [];
+  // Short words are one letter from too many others, and a slip seldom hits the first letter ("please" is not "lease").
+  // Two words are a command only when the second is one of its own; "need help" and "back up" are said to somebody.
+  const near = words.length <= 2 && first.length >= 4 ? commands.filter(name => name.length >= 4 && name[0] === first[0] &&
+    slip(first, name) && (words.length === 1 || under(name).includes(words[1]))) : [];
   if (near.length) return { message, problem: `There is no command "${first}". Did you mean: openrappter ${[near[0], ...words.slice(1)].join(' ')}\n${say}` };
   return { message };
 }

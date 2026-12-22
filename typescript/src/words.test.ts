@@ -17,7 +17,7 @@ describe('words after openrappter', () => {
 
   it('asks about a slip of the finger, and says how to say it anyway', () => {
     expect(readWords(['statu'], commands).problem).toContain('openrappter status\n');
-    expect(readWords(['pakc', 'find'], commands).problem).toContain('openrappter pack find\n');
+    expect(readWords(['pakc', 'find'], commands, name => name === 'pack' ? ['find', 'tend'] : []).problem).toContain('openrappter pack find\n');
     expect(readWords(['statu'], commands).problem).toContain('--task "statu"');
   });
 
@@ -25,6 +25,15 @@ describe('words after openrappter', () => {
     for (const words of [['back', 'up', 'my', 'files'], ['back up'], ['car'], ['hello'], ['hello', 'there'], ['constructor']]) {
       expect(readWords(words, commands).problem).toBeUndefined();
     }
+  });
+
+  it('takes everyday words of two for what they are', () => {
+    const all = ['lease', 'pack', 'needs', 'hatch', 'update', 'status', 'doctor', 'bench', 'table'];
+    const under = (name: string) => ({ hatch: ['up', 'down', 'install'], needs: ['list', 'answer'], pack: ['find', 'tend'] })[name] ?? [];
+    for (const said of ['please help', 'back up', 'need help', 'watch this', 'catch up', 'please', 'back', 'watch', 'beach day', 'cable tv']) {
+      expect(readWords(said.split(' '), all, under)).toEqual({ message: said });
+    }
+    expect(readWords(['need', 'list'], all, under).problem).toContain('openrappter needs list');
   });
 
   it('says where a command of the docs went', () => {

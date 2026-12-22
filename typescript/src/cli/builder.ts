@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps } from '../build/index.js';
+import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { findings } from '../findings/index.js';
 import { config, homeDir } from '../lan/peers.js';
@@ -25,7 +25,7 @@ export function registerBuilderCommand(program: Command): void {
     const home = homeDir();
     const set = buildSettings(home);
     const s = buildState(home);
-    console.log(words[set.mode]);
+    console.log(set.invalid ? 'Builder off: its settings in config.json are not valid.' : words[set.mode]);
     for (const [id, a] of Object.entries(s.attempts)) {
       console.log(`${id}  ${a.outcome.padEnd(8)}  ${a.pr ? `#${a.pr}  ` : ''}${a.subject}${a.waiting ? ` (${a.waiting})` : a.why ? ` (${a.why})` : ''}`);
     }

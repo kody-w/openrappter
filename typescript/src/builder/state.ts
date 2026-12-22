@@ -1,0 +1,109 @@
+// Builder settings and memory, and the two decisions that need no network: what to build next, and what may merge.
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import type { Finding } from '../findings/index.js';
+import { config, save } from '../lan/peers.js';
+
+const argv = z.string().min(1).array().min(1).refine(a => a.some(s => s.includes('{prompt}')), 'needs a {prompt} argument');
+export const settings = z.object({
+  /** off: nothing by itself. pr: opens pull requests. merge: also merges its own by the merge rule. */
+  mode: z.enum(['off', 'pr', 'merge']).default('off'),
+  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional(),
+  writer: argv.optional(), reader: argv.optional(),
+  perDay: z.int().min(1).max(24).default(2), maxOpen: z.int().min(1).max(20).default(2),
+  minutes: z.int().min(5).max(240).default(45),
+  /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
+  mergePaths: z.string().min(2).array().default([]),
+});
+export type Settings = z.infer<typeof settings> & { invalid?: boolean };
+/** Settings that cannot be read mean off. A typo must not stop the resting pass, or turn anything on. */
+export function buildSettings(home: string): Settings {
+  const read = settings.safeParse(config(home).data.builder ?? {});
+  return read.success ? read.data : { ...settings.parse({}), invalid: true };
+}
+
+const attempt = z.object({
+  at: z.number(), tries: z.int().default(1),
+  outcome: z.enum(['building', 'opened', 'draft', 'not-code', 'gave-up', 'stopped', 'merged', 'closed']),
+  subject: z.string(), why: z.string().default(''), pr: z.int().optional(), head: z.string().optional(),
+  approved: z.boolean().default(false), files: z.string().array().default([]), claim: z.string().optional(), waiting: z.string().optional(),
+});
+export type Attempt = z.infer<typeof attempt>;
+const state = z.object({
+  runs: z.number().array().default([]), followed: z.number().default(0), started: z.number().default(0),
+  attempts: z.record(z.string(), attempt).default({}),
+});
+export type State = z.infer<typeof state>;
+export const folder = (home: string) => join(home, 'build');
+/** A state file that cannot be read is an error, not a fresh start: it holds the limits and what is already open. */
+export function buildState(home: string): State {
+  const file = join(folder(home), 'state.json');
+  if (!existsSync(file)) return state.parse({});
+  try { return state.parse(JSON.parse(readFileSync(file, 'utf8'))); }
+  catch { throw new Error(`The builder's memory cannot be read: ${file}`); }
+}
+export function storeState(home: string, next: State) {
+  mkdirSync(folder(home), { recursive: true, mode: 0o700 });
+  save(join(folder(home), 'state.json'), JSON.stringify(next, null, 2));
+}
+
+const day = 86_400_000;
+const live = (a: Attempt) => a.outcome === 'opened' || a.outcome === 'draft';
+export const openPulls = (s: State) => Object.entries(s.attempts).filter(([, a]) => live(a));
+
+/** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
+export function next(list: Finding[], s: State): Finding | undefined {
+  return list.filter(f => {
+    const a = s.attempts[f.id];
+    if (!a) return true;
+    if (live(a) || a.outcome === 'closed' || a.tries >= 3) return false; // Closed unmerged is a person's no.
+    // The machine went down mid-build, or the network, GitHub or npm failed before the writer started.
+    if (a.outcome === 'building' || a.outcome === 'stopped') return Date.now() - a.at > day / 4;
+    return f.last > a.at + day; // After a merge this member needs time to take the build.
+  }).sort((a, b) => b.count - a.count || a.first - b.first)[0];
+}
+
+/** Whether an unasked run may start now. */
+export function mayStart(set: Settings, s: State, now = Date.now()): string | undefined {
+  if (set.mode === 'off') return 'the builder is off';
+  if (s.runs.filter(at => now - at < day).length >= set.perDay) return `${set.perDay} builds in the last day`;
+  if (openPulls(s).length >= set.maxOpen) return `${set.maxOpen} pull requests of its own still open`;
+}
+
+// What it may merge by itself. A list of what is allowed, so a file nobody thought of waits for a person: the merge rule
+// asks for a real run on a member, or for the owner's own word, and a builder can show neither.
+const mergeable = [
+  /^CHANGELOG\.md$/, /^docs\/(IMESSAGE|absorb|carriers|findings|hatch|homeostasis|lan|needs|organs|pack|side-by-side|update)\.md$/,
+  /^typescript\/src\/(logging|media|memory|storage|tui)\/[\w./-]+\.ts$/,
+  /^typescript\/src\/cli\/(doctor|findings|memory|models|sessions|table)(\.test)?\.ts$/,
+];
+export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> = { mergePaths: [] }) => files.filter(f =>
+  f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));
+
+export const pull = z.object({
+  number: z.int(), state: z.string(), isDraft: z.boolean(), headRefOid: z.string(), mergeStateStatus: z.string(),
+  files: z.object({ path: z.string() }).array(),
+  reviews: z.object({ state: z.string() }).array(), comments: z.unknown().array(),
+  statusCheckRollup: z.object({ name: z.string().nullish(), context: z.string().nullish(), status: z.string().nullish(),
+    conclusion: z.string().nullish(), state: z.string().nullish() }).array(),
+});
+/** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
+export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {
+  if (set.mode !== 'merge') return 'merging is left to a person';
+  if (p.isDraft || !a.approved) return 'the second reader still has objections';
+  if (p.headRefOid !== a.head) return 'it changed after the second reader read it';
+  if (p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';
+  if (!p.files.length || p.files.length >= 100 || !a.files.length) return 'its file list cannot be checked';
+  // GitHub shows only the new name of a renamed file; the list made while building has both.
+  const person = needsPerson([...a.files, ...p.files.map(f => f.path)], set);
+  if (person.length) return `a person merges changes to ${person[0]}`;
+  const name = (c: (typeof p.statusCheckRollup)[number]) => c.name ?? c.context ?? 'a check';
+  const result = (c: (typeof p.statusCheckRollup)[number]) => c.conclusion || c.state || '';
+  const failed = p.statusCheckRollup.find(c => /^(FAILURE|ERROR|CANCELLED|TIMED_OUT|ACTION_REQUIRED|STARTUP_FAILURE|STALE)$/.test(result(c)));
+  if (failed) return `${name(failed)} did not pass`;
+  const pending = p.statusCheckRollup.find(c => !/^(SUCCESS|SKIPPED|NEUTRAL)$/.test(result(c)));
+  if (pending) return `${name(pending)} has not finished`;
+  if (!p.statusCheckRollup.some(c => result(c) === 'SUCCESS')) return 'no check has run';
+  if (p.mergeStateStatus !== 'CLEAN') return `GitHub says it cannot merge yet (${p.mergeStateStatus.toLowerCase()})`;
+}

@@ -19,7 +19,7 @@ import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings
 import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { follow } from '../update/follow.js';
-import { tendBuilder } from '../build/watch.js';
+import { tendBuilder } from '../builder/watch.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
 type Rhythm = z.infer<typeof rhythm>;
@@ -145,8 +145,12 @@ async function pass(home: string, opts: Options) {
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
     record('update', await follow(home, local).catch(() => ['Check the update step: openrappter update --check']));
   }
-  // Fix what this copy wrote down about itself, when the owner turned the builder on (build/watch.ts).
-  if (wants('build', true) && !dry && ready() && v.disk) record('build', tendBuilder(home));
+  // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
+  if (wants('build', true) && !dry && ready() && v.disk) {
+    let lines: string[];
+    try { lines = tendBuilder(home); } catch { lines = ['Check the builder: openrappter builder']; }
+    record('build', lines);
+  }
   if (wants('tidy', due('tidy') || !v.disk) && ready()) {
     result.swept = await tidy(home, now, dry);
     s.safe = v.safe = checkShelf(home);

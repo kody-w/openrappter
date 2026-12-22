@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **The builder: OpenRappter fixes itself.** `openrappter builder on` takes one finding at a time while the machine is idle, has a coding assistant fix it in a checkout of its own, runs the checks, has a second assistant read the change, and opens a pull request. `--merge` also merges the ones the merge rule allows; approvals, the pack, the gateway, the updater, installers and CI always wait for a person. Off until the owner turns it on ([docs](docs/builder.md)).
+- **The builder: OpenRappter fixes itself.** `openrappter builder on` takes one finding at a time while the machine is idle, has a coding assistant fix it in a checkout of its own, runs the checks, has a second assistant read the change, and opens a pull request. `--merge` also merges the ones the merge rule allows, in a short list of places; everything else waits for a person. Off until the owner turns it on ([docs](docs/builder.md)).
 - **Findings: a work list that fills itself.** A failed doctor check, a build that would not compile or was put back, and a gateway stall of five seconds or more are each written to `<home>/findings/`, counted when they repeat and closed when they stop (`openrappter findings`). The list stays on the machine. With it comes a written merge rule for any builder ([docs/hive-protocol.md](docs/hive-protocol.md)).
 - `openrappter update` now updates: it builds the new commit beside the running copy, checks leases and cards, swaps,
   restarts, checks the pack still connects in both directions, and puts the previous build back by itself if anything

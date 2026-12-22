@@ -93,14 +93,19 @@ export function run(argv: string[], cwd: string, ms: number, assistant = false):
 
 const tail = (text: string, max = 6000) => text.replace(/\x1b\[[0-9;]*m/g, '').trim().slice(-max);
 
+/** The test files a vitest run said failed; none when that is not what went wrong, or when it is too many to be chance. */
+export function failedFiles(out: string): string[] {
+  const files = new Set([...out.replace(/\x1b\[[0-9;]*m/g, '').matchAll(/^ ?FAIL +(src\/[\w./-]+\.test\.ts)\b/gm)].map(m => m[1]));
+  return files.size <= 12 ? [...files] : [];
+}
+
 /** The checks CI has for the files that changed. */
-async function checks(dir: string, files: string[], ms: number): Promise<Checked> {
+export async function checks(dir: string, files: string[], ms: number): Promise<Checked> {
   const ts = join(dir, 'typescript');
   const until = Date.now() + ms;
   const steps: [string, string[], string, number][] = [];
-  // A test that fails once and passes the next time is not this change's fault.
   if (files.some(f => f.startsWith('typescript/'))) {
-    steps.push(['npm run lint', ['npm', 'run', 'lint'], ts, 1], ['npm run build', ['npm', 'run', 'build'], ts, 1], ['npm test', ['npm', 'test'], ts, 2]);
+    steps.push(['npm run lint', ['npm', 'run', 'lint'], ts, 1], ['npm run build', ['npm', 'run', 'build'], ts, 1], ['npm test', ['npm', 'test'], ts, 1]);
   }
   if (files.some(f => f.startsWith('python/'))) steps.push(['pytest', ['python3', '-m', 'pytest', 'tests', '-q'], join(dir, 'python'), 2]);
   if (files.some(f => /(^|\/)install|update-install/.test(f))) steps.push(['installer tests', ['bash', 'tests/test_install.sh'], dir, 1]);
@@ -108,6 +113,14 @@ async function checks(dir: string, files: string[], ms: number): Promise<Checked
   for (const [name, argv, cwd, tries] of steps) {
     let last: Ran = { code: null, out: '' };
     for (let i = 0; i < tries && last.code !== 0; i++) last = await run(argv, cwd, Math.max(minute, until - Date.now()));
+    // On a busy machine a few tests run out of time, other ones each run. Run just those files again, by themselves: a
+    // test this change broke fails there too. The first real change lost to this was a good one.
+    const again = name === 'npm test' && last.code !== 0 ? failedFiles(last.out) : [];
+    for (let i = 0; i < 2 && again.length && last.code !== 0; i++) last = await run(['npx', 'vitest', 'run', ...again], cwd, Math.max(minute, until - Date.now()));
+    if (last.code === 0 && again.length) {
+      ran.push(`${name} (${again.length} test file${again.length === 1 ? '' : 's'} passed only when run again alone: ${again.join(', ')})`);
+      continue;
+    }
     if (last.code !== 0) return { ran, failed: `${name} failed:\n${tail(last.out)}` };
     ran.push(name);
   }

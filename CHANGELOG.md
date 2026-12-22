@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An instance looks at the machine it lives on.** `openrappter device` finds the jobs that run there by themselves and says which of them fail or hang. A resting gateway looks once an hour and says how many need a hand. Names stay on the machine. On its first Mac it found 72 jobs, 6 of them in trouble. The first step of taking in what a device already has ([docs/device.md](docs/device.md)).
 - **How software that builds itself is grown.** `docs/growth.md`: the pattern OpenRappter is built by, for any project that AI builds: what starts a change, what attacks it, how it spreads and goes back, and what stays with the person.
 - **The builder repairs its own pull request when its checks fail on GitHub.** It asks for the check again first; when it fails twice on one commit, the writer gets what failed, on top of today's main, and the same checks and second reader follow. Two repairs at most, and none once a person has a hand in it. See `docs/builder.md`.
 - **Paired members share their work lists.** `openrappter findings --pack` shows what went wrong on every member, and a member whose builder is on tells the others what it fixed. With `builder on --pack` it also works on their faults; a person merges those. A member takes its own names and folders out of the text first. See [docs/findings.md](docs/findings.md).

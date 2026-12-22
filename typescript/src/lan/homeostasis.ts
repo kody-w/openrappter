@@ -20,6 +20,7 @@ import { config, homeDir, identity, localPeer, peers, type LocalPeer } from './p
 import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings, store, vitals, type Pulse } from './rest-store.js';
 import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
+import { deviceNeeds } from '../device/index.js';
 import { follow } from '../update/follow.js';
 import { askPack, tendBuilder } from '../builder/watch.js';
 
@@ -193,8 +194,8 @@ async function pass(home: string, opts: Options) {
     result.changes = changes(id, past, items.map(i => ({ ...i, copies: i.copies ?? 1 })), now);
     if (!dry) append(home, result.changes);
     const names = new Set([lan.name, ...live.map(m => m.peer.name)].map(n => n.toLowerCase()));
-    record('sense', mentions(home, items).filter(m => !names.has(m.name.toLowerCase()))
-      .map(m => `${m.name}: known, no route`));
+    record('sense', [...mentions(home, items).filter(m => !names.has(m.name.toLowerCase())).map(m => `${m.name}: known, no route`),
+      ...dry ? [] : await deviceNeeds().catch(() => [])]);
     v.listed = true;
     if (result.changes.length) {
       s.pending = true;

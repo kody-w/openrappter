@@ -40,12 +40,12 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 't-')));
     tree = join(root, 'tree'); dir = join(root, 'm');
-    mkdirSync(join(tree, 'typescript', 'src'), { recursive: true });
-    writeFileSync(join(tree, 'typescript', 'src', 'lan.ts'), '// OPENRAPPTER_LAN_ALONE');
+    mkdirSync(join(tree, 'typescript', 'src', 'lan'), { recursive: true });
+    writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '// OPENRAPPTER_LAN_ALONE');
     writeFileSync(join(tree, 'cert.json'), cert);
     writeFileSync(join(tree, 'typescript', 'package-lock.json'), JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, packages: { '': { name: 'x', version: '1.0.0' } } }));
     mkdirSync(dir);
-    writeFileSync(join(tree, '.gitignore'), 'node_modules\ndist\n');
+    writeFileSync(join(tree, '.gitignore'), 'node_modules/\ndist\n');
     writeFileSync(join(tree, 'typescript', 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', type: 'module',
       scripts: { build: 'mkdir -p dist "$OPENRAPPTER_HOME" && cp program.mjs dist/index.js' } }));
     writeFileSync(source(), program);
@@ -58,14 +58,42 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
   it('takes a change with the real commands, updates once more with it, and goes back; the tree and the machine stay as they were', async () => {
     change('Git    PASS  there', 'Git    PASS  here');
     writeFileSync(join(tree, 'new.txt'), 'new');
+    writeFileSync(join(tree, 'scratch.txt'), 'mine');
+    writeFileSync(join(tree, '.git', 'info', 'exclude'), 'scratch.txt\n');
     const before = git('status', '--porcelain');
     const done = await liveTrial(tree, base, dir);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers', 'doctor finds nothing that was not there before',
       'it went back to main, which reads what the change wrote', 'main took the change again', 'the change installed dependencies and updated itself once more'] });
-    expect(existsSync(join(dir, 'install', 'new.txt'))).toBe(true);
+    expect(['new.txt', 'scratch.txt'].map(file => existsSync(join(dir, 'install', file)))).toEqual([true, false]);
     expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
     expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+  });
+
+  it('tells a fault of the change from one of the machine', async () => {
+    symlinkSync(root, join(tree, 'way-out'));
+    expect((await liveTrial(tree, base, dir)).unsure).toMatch(/has a link/);
+    rmSync(join(tree, 'way-out')); rmSync(join(tree, 'typescript', 'package-lock.json')); rmSync(dir, { recursive: true }); mkdirSync(dir);
+    expect((await liveTrial(tree, base, dir)).failed).toMatch(/list of dependencies/);
+  });
+
+  it('works on a clone that borrows its objects', async () => {
+    const borrowed = join(root, 'b');
+    execFileSync('git', ['clone', '-q', '--shared', tree, borrowed]);
+    writeFileSync(join(borrowed, 'new.txt'), 'new');
+    expect(await liveTrial(borrowed, base, dir)).not.toHaveProperty('unsure');
+  });
+
+  it('leaves nothing running of a command whose time is up', async () => {
+    writeFileSync(join(tree, 'typescript', 'package.json'), readFileSync(join(tree, 'typescript', 'package.json'), 'utf8').replace('mkdir -p dist', 'sleep 47.11; mkdir -p dist'));
+    git('commit', '-qam', 'slow');
+    expect((await liveTrial(tree, git('rev-parse', 'HEAD'), dir, 4_000)).unsure).toMatch(/did not end in time/);
+    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toMatch(/^sleep 47\.11/m);
+  });
+
+  it('says nothing about a change when its time is up', async () => {
+    change('/*DOCTOR*/', 'await new Promise(done => setTimeout(done, 30_000)), ');
+    expect(await liveTrial(tree, base, dir, 9_000)).toMatchObject({ unsure: expect.stringMatching(/^the time was up|^setting up/) });
   });
 
   it.each([
@@ -77,7 +105,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     ['an updater that does nothing', '/*UPDATE*/', 'if (arg !== "--rollback") process.exit(0);', /^updating from the change: .*runs build/],
     ['an updater that cannot go back', '/*UPDATE*/', 'if (arg === "--rollback") process.exit(1);', /^going back: /],
   ])('fails for %s', async (_, what, into, says) => {
-    if (what) change(what, into); else writeFileSync(join(tree, 'typescript', 'src', 'lan.ts'), '');
+    if (what) change(what, into); else writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '');
     const done = await liveTrial(tree, base, dir, 25_000);
     expect(says.source.startsWith('^setting') ? done.unsure : done.failed).toMatch(says);
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);

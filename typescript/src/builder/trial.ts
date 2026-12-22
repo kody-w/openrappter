@@ -13,7 +13,7 @@
  *
  * What it does not see: members talking to each other, and what goes wrong later than half a minute after a start.
  */
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { request } from 'node:https';
@@ -48,7 +48,7 @@ export function memberEnv(dir: string, port: number, path = process.env.PATH ?? 
     symlinkSync(at, join(bin, name));
   }
   mkdirSync(join(dir, 'user'), { recursive: true });
-  const proxy = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(https?|no)_proxy$/i.test(name)));
+  const proxy = Object.fromEntries(Object.entries(process.env).filter(([name, value]) => /^(https?|no)_proxy$/i.test(name) && !value?.includes('@')));
   // Some networks let npm only to a feed of their own. Its address is taken over, never a sign-in.
   let feed = '';
   try { feed = execFileSync(join(bin, 'npm'), ['config', 'get', 'registry'], { cwd: dir, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* The usual one. */ }
@@ -67,7 +67,10 @@ export function boxed(dir: string, argv: string[], reads: string[] = []): string
     (deny signal)(allow signal (target self) (target same-sandbox))
     (deny file-write*)(allow file-write* ${under([dir, '/dev'])})
     (deny file-read-data ${under([realpathSync(homedir())])})(allow file-read-data ${under([dir, ...reads])})
-    (deny network-outbound ${ownersPorts.map(port => `(remote tcp "localhost:${port}")`).join(' ')})`, ...argv];
+    (deny appleevent-send)
+    (deny network-outbound ${ownersPorts.map(port => `(remote tcp "localhost:${port}")`).join(' ')} (remote udp "*:5353") (remote unix-socket))
+    (allow network-outbound (remote unix-socket ${under([dir])}) (literal "/private/var/run/mDNSResponder"))
+    (deny network-bind)(allow network-bind (local ip "localhost:*") (local unix-socket ${under([dir])}))`, ...argv];
 }
 
 /** Why the member may not be started, or nothing. It is asked of a shell with the member's environment, not of our own list. */
@@ -112,6 +115,9 @@ async function answers(m: Member, ms: number): Promise<string | undefined> {
   return undefined;
 }
 
+/** Whether the feed that npm uses answers at all. Asked the way npm is asked, so that a proxy counts. */
+const reachable = (env: NodeJS.ProcessEnv) => exec('npm', ['view', 'npm', 'version', '--prefer-online', '--fetch-retries=0', '--fetch-timeout=15000'], { env, cwd: env.HOME, timeout: 40_000 }).then(() => true, () => false);
+
 /** Whether the member's side for the pack takes connections: the gateway says it is well without it. */
 const packSide = (m: Member) => new Promise<boolean>(done => {
   const req = request({ host: '127.0.0.1', port: m.lan, method: 'POST', agent: false, rejectUnauthorized: false, timeout: 5000 }, res => { res.resume(); done(true); });
@@ -132,6 +138,22 @@ function endAll(dir: string) {
     for (const pid of end) if (pid !== process.pid) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
   } catch { /* Then its own stop, before, has to do. */ }
 }
+
+/** Runs one command of the member and, when its time is up, ends all it started: npm leaves its children behind. */
+const runs = (argv: string[], cwd: string, env: NodeJS.ProcessEnv, ms: number) => new Promise<{ stdout: string }>((done, fail) => {
+  const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '', late = false;
+  const end = () => { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* Gone. */ } };
+  const timer = setTimeout(() => { late = true; end(); }, ms);
+  child.stdout.setEncoding('utf8').on('data', (s: string) => { stdout = (stdout + s).slice(-(1 << 22)); });
+  child.stderr.setEncoding('utf8').on('data', (s: string) => { stderr = (stderr + s).slice(-(1 << 22)); });
+  child.once('error', error => { clearTimeout(timer); fail(error); });
+  // Not `close`: a gateway it started may hold on to what it was given to write to.
+  child.once('exit', code => { clearTimeout(timer); setTimeout(() => {
+    if (code === 0) done({ stdout });
+    else { end(); fail(Object.assign(new Error(late ? 'it did not end in time' : `it ended with ${code}`), { stdout, stderr })); }
+  }, 50); });
+});
 
 const last = (error: unknown) => {
   const e = error as { stdout?: string; stderr?: string; message?: string };
@@ -154,10 +176,11 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
   const bare = join(dir, 'origin.git'), ts = join(m.install, 'typescript');
   const git = async (cwd: string, ...args: string[]) => (await exec('git', ['-c', 'user.name=trial', '-c', 'user.email=trial@invalid', '-C', cwd, ...args], { env: m.env, maxBuffer: 1 << 26, timeout: left() })).stdout.trim();
   // Node and npm may lie in the owner's home, and the objects of main in the tree.
-  const reads = [dirname(dirname(realpathSync(process.execPath))), dirname(dirname(realpathSync(join(dir, 'bin', 'npm'))))];
+  // Two folders up is where they are installed, unless that is the home itself, as with a node in ~/bin.
+  const installed = (file: string) => { const at = dirname(dirname(realpathSync(file))); return `${realpathSync(homedir())}/`.startsWith(`${at}/`) ? realpathSync(file) : at; };
+  const reads = [installed(process.execPath), installed(join(dir, 'bin', 'npm'))];
   const member = (cwd: string, argv: string[], limit = left()) => {
-    const [cmd, ...args] = boxed(dir, argv, reads);
-    return exec(cmd, args, { cwd, env: m.env, maxBuffer: 1 << 26, timeout: limit });
+    return runs(boxed(dir, argv, reads), cwd, m.env, limit);
   };
   const own = (...args: string[]) => member(dir, [process.execPath, join(ts, 'dist', 'index.js'), ...args]);
   /** Doctor's own lines that say FAIL. What failed before the change is not the change's doing. */
@@ -185,9 +208,16 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await exec('git', ['init', '--quiet', '--bare', bare], { env: m.env });
     const objects = realpathSync(await ofTree('objects'));
     writeFileSync(join(bare, 'objects', 'info', 'alternates'), `${objects}\n`);
-    reads.push(objects);
+    // A clone can borrow its objects from another one, and that one from a third.
+    for (let borrowed = [objects]; borrowed.length;) {
+      reads.push(...borrowed);
+      borrowed = borrowed.flatMap(at => { try { return readFileSync(join(at, 'info', 'alternates'), 'utf8').split('\n').filter(Boolean).map(next => realpathSync(join(next.startsWith('/') ? '' : at, next))); } catch { return []; } })
+        .filter(at => !reads.includes(at));
+    }
     // What whoever works in the tree keeps out of it, such as the builder's own folder, is no part of the change either.
-    if (existsSync(await ofTree('info/exclude'))) writeFileSync(join(bare, 'info', 'exclude'), readFileSync(await ofTree('info/exclude')));
+    // `node_modules/` in .gitignore does not mean a link of that name, and one leads into somebody else's folder.
+    const keptOut = existsSync(await ofTree('info/exclude')) ? readFileSync(await ofTree('info/exclude'), 'utf8') : '';
+    writeFileSync(join(bare, 'info', 'exclude'), `${keptOut}\nnode_modules\n`);
     if (existsSync(await ofTree('shallow'))) writeFileSync(join(bare, 'shallow'), readFileSync(await ofTree('shallow')));
     await git(bare, 'update-ref', 'refs/heads/main', base);
     await git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/main');
@@ -197,6 +227,11 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await ofChange('read-tree', base);
     await ofChange('add', '-A');
     const changed = await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', base, '-m', 'the change');
+    const links = (await git(bare, 'diff-tree', '-r', base, changed)).split('\n').filter(row => row.startsWith(':') && row.split(' ')[1] === '120000');
+    if (links.length) throw new Error('the change has a link, which can lead out of the member');
+    at = 'looking at the change';
+    if (!await git(bare, 'ls-tree', changed, 'typescript/package-lock.json')) throw new Error('its list of dependencies (package-lock.json) is gone');
+    at = setUp;
     // The next one touches the list of dependencies, so that the updater of the change has to install them as well.
     writeFileSync(join(dir, 'lock'), `${await git(bare, 'show', `${changed}:typescript/package-lock.json`)}\n\n`);
     await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', join(dir, 'lock'))},typescript/package-lock.json`);
@@ -204,7 +239,8 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
 
     // One that does not know how to stay alone must not be let onto the network.
     for (const [sha, name] of [[base, 'main'], [changed, 'the change']]) {
-      if (!await git(bare, 'grep', '-l', 'OPENRAPPTER_LAN_ALONE', sha, '--', 'typescript/src').catch(() => '')) throw new Error(`${name} does not know how to stay alone`);
+      // Where members are found, and not in this file, which names it too. On a Mac the sandbox holds it to that as well.
+      if (!await git(bare, 'grep', '-l', 'OPENRAPPTER_LAN_ALONE', sha, '--', 'typescript/src/lan/discovery.ts').catch(() => '')) throw new Error(`${name} does not know how to stay alone`);
     }
 
     // Installed anew and not copied: what lies in the tree can be a link to somebody else's.
@@ -213,8 +249,11 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await member(ts, ['npm', 'run', 'build']);
     mkdirSync(join(dir, 'h'), { recursive: true });
     writeFileSync(join(dir, 'h', 'config.json'), JSON.stringify({ callsign: 'TRIAL-1', lan: { enabled: true, port: m.lan, name: 'TRIAL-1' }, update: { mode: 'off' } }), { mode: 0o600 });
-    await own('gateway', 'start').catch(() => undefined); // It waits half a minute; a slow machine is given longer.
+    const began = Date.now();
+    await own('gateway', 'start').catch(() => undefined);
     if (await answers(m, 3 * minute) !== base.slice(0, 8)) throw new Error('the gateway of main did not come up');
+    // The updater gives a start half a minute. Where main itself needs nearly that, a change would fail for the machine.
+    if (Date.now() - began > 25_000) throw new Error('this machine is too slow just now: the gateway of main took too long to start');
     if (!await packSide(m)) throw new Error('the side for the pack of main does not answer');
     const before = await sick();
 
@@ -237,7 +276,8 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     return { ran };
   } catch (error) {
     const said = `${at}: ${last(error)}`;
-    // Cut off by its own end, it says nothing about the change.
+    // Cut off by its own end, or with no way to the packages it wanted, it says nothing about the change.
+    if (at !== setUp && /npm(\.cmd)? (ci|install)/.test(said) && !await reachable(m.env)) return { ran, unsure: `the package feed does not answer; ${said}` };
     return at === setUp ? { ran, unsure: said } : Date.now() >= until ? { ran, unsure: `the time was up while ${at}` } : { ran, failed: said };
   } finally {
     await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000).catch(() => undefined);

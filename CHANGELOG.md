@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`openrappter` hears every word, and says when a command does not exist.** `openrappter fix my notes` passed on only "fix". A mistyped command, or one that only the Python version has, went to the AI, which made up an answer. Now all words count, `openrappter statu` asks whether you meant `status`, and `openrappter --task "..."` says anything as it is.
 - **Macs do their resting work.** The gateway rests only with 4 GB of memory to spare, and counted only pages macOS calls free. macOS keeps those near zero and gives up cached files when asked, so a Mac with 6 GB to spare showed 1.5 and never did a single pass: no pulse, no look for updates, no tidying, and a builder that was switched on would not have started. It now counts cached files as available, as Activity Monitor does.
 - **The Mac app no longer installs the gateway at the lowest priority.** It was marked as a background process, so on a busy Mac it froze for seconds to minutes and other members took it for gone. A gateway installed before keeps the old setting until the app installs it again.
 - **A gateway that finds its port taken ends instead of staying behind.** It looked alive to the system that keeps it running, so nothing took over when the other one stopped. An update also gives a supervised gateway five minutes to come back before starting one itself.

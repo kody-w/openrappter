@@ -17,6 +17,7 @@ import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
+import { readWords } from './cli/words.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
 import { registerNeedsCommand } from './cli/needs.js';
@@ -786,7 +787,7 @@ program
 
 // Default command: interactive chat
 program
-  .argument('[message]', 'Message to send')
+  .argument('[message...]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
   .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
   .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: openrappter formations)')
@@ -799,7 +800,8 @@ program
   .option('-l, --list-agents', 'List available agents')
   .option('--exec <agent>', 'Execute a specific agent')
   .option('--web', 'Open web UI in browser')
-  .action(async (message, options) => {
+  .action(async (words: string[], options) => {
+    const { message, problem } = readWords(words, program.commands.map(command => command.name()));
     if (options.formation !== undefined) {
       if (!options.task) throw new Error('Use --task <job> --formation <pack|flock|swarm|hive>');
       console.log(await leadFormation(options.formation, options.task, { only: options.on, ttl: options.ttl }));
@@ -921,6 +923,11 @@ program
       return;
     }
 
+    if (problem) {
+      console.error(problem);
+      process.exitCode = 1;
+      return;
+    }
     if (message) {
       const response = await chat(message, registry);
       displayResult(response);

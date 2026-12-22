@@ -352,5 +352,6 @@ which members read as "holdings unknown". `peer.holdings` and a fold wait for a 
 requests. The CLI scans inline, so `openrappter absorb scan` always reads the disk.
 
 `openrappter doctor` reports the last scan time and any stall over one second in the last hour.
-On macOS, whose clock runs on during sleep, the time the system records as its last sleep is taken off. A gateway that
+On macOS and Windows, whose clocks run on during sleep, the time the system says it slept is taken off (on Windows for
+gaps of five seconds or more, from a minute after the gateway started). A gateway that
 was starved or stopped while the machine was awake still counts as stalled.

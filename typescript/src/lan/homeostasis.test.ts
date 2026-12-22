@@ -99,14 +99,14 @@ it('never scans inline while serving: a failed first scan means not ready, and i
   expect(holdings(home).items.length).toBeGreaterThan(0); // Outside a gateway it scans when asked, as before.
 });
 
-it('asks macOS what is available, not what is free, and falls back to free when there is no answer', () => {
-  const half = totalmem() / 2;
-  expect(availableMemory('darwin', () => '50\n')).toBeGreaterThanOrEqual(half);
-  expect(availableMemory('darwin', () => '100')).toBe(totalmem());
-  for (const odd of [() => '', () => '250', () => 'unknown oid', () => { throw new Error('no sysctl'); }]) {
+it('counts cached files as available on a Mac, not what programs use, and falls back to free without an answer', () => {
+  const quarter = Math.floor(totalmem() / 4 / 16384);
+  expect(availableMemory('darwin', () => `16384\n${quarter}\n${quarter}\n${quarter}\n`)).toBeGreaterThanOrEqual(3 * quarter * 16384);
+  for (const odd of [() => '', () => '16384\n1\n1', () => `16384\n${9 * quarter}\n1\n1`, () => 'unknown oid', () => { throw new Error('no sysctl'); }]) {
     expect(availableMemory('darwin', odd)).toBeLessThan(totalmem());
   }
-  expect(availableMemory('linux', () => '100')).toBeLessThan(totalmem());
+  if (process.platform === 'darwin') expect(availableMemory()).toBeGreaterThan(freemem() * 0.5);
+  expect(availableMemory('linux', () => `16384\n${quarter}\n${quarter}\n${quarter}`)).toBeLessThan(totalmem());
 });
 
 it('goes on after a rollback from a build that saved a resting step this one does not have', () => {

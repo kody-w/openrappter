@@ -73,14 +73,17 @@ async function probe(local: LocalPeer, cached: Pulse[]) {
 
 /**
  * Memory a program could still get. macOS keeps next to nothing "free": it fills memory with cached files and gives them
- * up when asked. Counted as free pages, a Mac with 11 GB to spare shows 1.5, and never once did a resting pass.
+ * up when asked. Counted as free pages, a Mac with 6 GB to spare shows 1.5, and never once did a resting pass. What the
+ * system itself calls its level (kern.memorystatus_level) is no use: it counts memory programs are using as well.
  */
-export function availableMemory(platform = process.platform, level = () => execFileSync('/usr/sbin/sysctl',
-  ['-n', 'kern.memorystatus_level'], { encoding: 'utf8', timeout: 5000 })) {
+const pages = ['hw.pagesize', 'vm.page_free_count', 'vm.page_pageable_external_count', 'vm.page_purgeable_count'];
+export function availableMemory(platform = process.platform, ask = () => execFileSync('/usr/sbin/sysctl',
+  ['-n', ...pages], { encoding: 'utf8', timeout: 5000 })) {
   if (platform !== 'darwin') return freemem();
   try {
-    const percent = /^\d{1,3}$/.exec(level().trim());
-    if (percent && Number(percent[0]) <= 100) return Math.max(freemem(), totalmem() * Number(percent[0]) / 100);
+    const [size, ...counts] = ask().trim().split(/\s+/).map(text => /^\d+$/.test(text) ? Number(text) : NaN);
+    const bytes = size * counts.reduce((sum, n) => sum + n, 0);
+    if (counts.length === pages.length - 1 && bytes <= totalmem()) return Math.max(freemem(), bytes);
   } catch { /* Then only what is free is sure. */ }
   return freemem();
 }
@@ -162,7 +165,7 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local).catch(() => ['Check the update step: openrappter update --check']));
+    record('update', await follow(home, local, undefined, v.memory).catch(() => ['Check the update step: openrappter update --check']));
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {

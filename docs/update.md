@@ -58,7 +58,7 @@ While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build e
 is set once per machine in `config.json`:
 
 ```json
-{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30, "minFreeGB": 1 } }
+{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30, "minFreeGB": 1, "onlyProven": false } }
 ```
 
 | mode | what happens when a newer build is out |
@@ -72,7 +72,10 @@ not wait for that.
 
 Members take a build **one at a time**:
 
-- The member with the lowest id goes first. Each next member waits until every member before it has run the build for
+- With `onlyProven` a machine is never the first: it takes a build only after another one has run it for `soakMinutes`, also when
+  that one is out of reach. Set it on every machine where nothing new should be tried, such as an employer's PC, and leave it
+  off on at least one. `openrappter update` by hand goes at once, as always.
+- Among the others the member with the lowest id goes first. Each next member waits until every member before it has run the build for
   `soakMinutes`.
 - Nobody moves while another member is still trying that build, and a member finishes its own trial before it moves on.
 - A build that a member has run for `soakMinutes` comes before a newer one nobody has. Main can move on during a trial;

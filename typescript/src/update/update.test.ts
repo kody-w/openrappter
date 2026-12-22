@@ -631,7 +631,7 @@ describe('self-update', () => {
       expect(decide({ ...base, state: trying, members: [] })).toEqual({ action: 'update' }); // Nobody waits for it.
     });
 
-    it.each([[3, false], [4, false], [3, true]])('keeps all of %i members moving while main never rests (one with a lower id never answers: %s)', (count, stuck) => {
+    it.each([[3, false, false], [4, false, false], [3, true, false], [3, false, true]])('keeps all of %i members moving while main never rests (one with a lower id never answers: %s, only the last tries new builds: %s)', (count, stuck, last) => {
       const minute = 60_000, sha = (n: number) => String(n).padStart(8, '0') + 'd'.repeat(32);
       const pack = Array.from({ length: count }, (_, i) => ({ id: `m${i}`, at: 0, since: -1e9, applied: -1e9, proven: [] as string[], moved: [] as number[], s: state() }));
       const silent = { id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 };
@@ -640,7 +640,7 @@ describe('self-update', () => {
       for (let t = 0; t < end; t++) {
         if (t % 7 === 0) tip++;
         const now = 1e12 + t * minute;
-        const view = pack.map(m => ({ id: m.id, name: m.id, follows: true, build: short(sha(m.at)), since: 1e12 + m.since * minute, proven: m.proven }));
+        const view = pack.map(m => ({ id: m.id, name: m.id, follows: true, after: last && m !== pack.at(-1), build: short(sha(m.at)), since: 1e12 + m.since * minute, proven: m.proven }));
         for (const [i, m] of pack.entries()) {
           if ((t + i) % 3) continue; // Resting passes come now and then, not all at once.
           const newer = Array.from({ length: tip - m.at }, (_, n) => sha(tip - n));
@@ -652,7 +652,8 @@ describe('self-update', () => {
           watchMembers(s, others, now);
           if (!newer.length) continue;
           const target = choose(s, others, m.id, now, base.soakMs)!;
-          if (decide({ ...base, self: m.id, target, state: s, members: others, now }).action !== 'update') continue;
+          if (decide({ ...base, self: m.id, target, state: s, members: others, now, onlyProven: last && m !== pack.at(-1) }).action !== 'update') continue;
+          if (last && m !== pack.at(-1)) expect(pack.at(-1)!.proven.concat(short(sha(pack.at(-1)!.at)))).toContain(short(target));
           if (t - m.since >= 30) m.proven = [...m.proven, short(sha(m.at))].slice(-8);
           Object.assign(m, { at: Number(target.slice(0, 8)), since: t, applied: t });
           m.moved.push(t);
@@ -665,6 +666,21 @@ describe('self-update', () => {
         expect(tip - m.at).toBeLessThan(40);
         expect(end - m.moved.at(-1)!).toBeLessThanOrEqual(120);
       }
+    });
+
+    it('never sends a machine first that takes only proven builds, and waits for none such', () => {
+      const pc = { id: 'a', name: 'PC', follows: true, after: true, build: 'old00000', since: 0 };
+      const tester = { id: 'z', name: 'Z', follows: true, build: 'old00000', since: 0 };
+      const waits = { action: 'wait', line: expect.stringContaining('waits until another one has run it') };
+      // The PC has the lowest id. It waits, also when it stands alone or sees nobody.
+      for (const members of [[], [tester], [{ id: 'z', name: 'Z' }]]) expect(decide({ ...base, self: 'a', onlyProven: true, state: state(), members })).toMatchObject(waits);
+      expect(decide({ ...base, mode: 'ask', self: 'a', onlyProven: true, state: state(), members: [] })).toMatchObject(waits); // Nor does it ask.
+      expect(decide({ ...base, self: 'z', state: state(), members: [pc] })).toEqual({ action: 'update' }); // The tester waits for no day.
+      const done = { ...tester, build, since: base.now - 31 * 60_000 };
+      expect(decide({ ...base, self: 'a', onlyProven: true, state: state(), members: [{ ...tester, build, since: base.now - 60_000 }] })).toMatchObject({ action: 'wait' });
+      expect(decide({ ...base, self: 'a', onlyProven: true, state: state(), members: [done] })).toEqual({ action: 'update' });
+      // Once it is proven, the usual order holds among those who follow.
+      expect(decide({ ...base, self: 'm', onlyProven: true, state: state(), members: [done, pc] })).toMatchObject({ action: 'wait', line: expect.stringContaining('PC takes build') });
     });
 
     it('never takes a build that was put back anywhere, and stops waiting for a member that never moves', () => {
@@ -781,6 +797,22 @@ describe('self-update', () => {
       s.members = answers;
       to = commit(origin, 'typescript/src.txt', 'three');
       s.time += 7 * hour;
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]);
+    });
+
+    it('stays behind when its settings say so or cannot be read, and goes ahead on a yes', async () => {
+      const to = commit(origin, 'typescript/src.txt', 'two');
+      for (const update of [{ mode: 'auto', onlyProven: true }, { mode: 'auto', onlyProven: 'yes' }]) {
+        writeFileSync(join(home, 'config.json'), JSON.stringify({ update }));
+        const s = seam();
+        expect(await follow(home, local, s)).toEqual([expect.stringContaining('waits until another one has run it')]);
+        expect(s.started).toBe(0);
+      }
+      expect(await listOpen(home)).toEqual([]);
+      const { create } = await import('../needs/index.js');
+      await create('Update?', ['Update', 'Not now'], { id: `update-${short(to)}`, source: 'update' }, home);
+      await answer(`update-${short(to)}`, 1, 'owner', home);
+      const s = seam();
       expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]);
     });
 

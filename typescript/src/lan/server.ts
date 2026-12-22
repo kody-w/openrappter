@@ -402,7 +402,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (req.headers.authorization !== undefined && !sender) return deny();
       // A paired member also learns how long this build has run here and which builds were put back, so the pack
       // takes a new build one member at a time (update/index.ts decide).
-      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off',
+      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off', after: updateSettings(home).onlyProven,
         bad: Object.entries(updateState(home).bad).filter(([, b]) => !b.until).map(([sha]) => short(sha)).slice(-8),
         proven: updateState(home).proven.slice(-8) } : {};
       return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}), ...facts });

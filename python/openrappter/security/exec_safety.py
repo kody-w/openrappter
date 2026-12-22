@@ -15,6 +15,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from openrappter.security.git_safety import git_risk
+
 # Broad compatibility allowlist. Risky members are classified as dual-use,
 # preserving the historical safe result while requiring caller approval.
 DEFAULT_SAFE_BINS = {
@@ -46,6 +48,8 @@ INJECTION_PATTERNS = [
     (re.compile(r'<\(.*\)'), 'process-substitution'),
     (re.compile(r'\|\|'), 'or-chain'),
     (re.compile(r'&&'), 'and-chain'),
+    # A single & also starts a second command.
+    (re.compile(r'&'), 'background-chain'),
     (re.compile(r';'), 'semicolon-chain'),
     (re.compile(r'(?<!\|)\|(?!\|)'), 'pipe-chain'),
     # Any output redirection can mutate absolute, relative, or home paths.
@@ -145,14 +149,16 @@ class ExecSafety:
             self._record_audit(cmd, binary, result, 'blocked')
             return result
 
+        risk = git_risk(cmd) if binary == 'git' else None
         result = (
             SafetyCheckResult(
                 safe=True,
                 binary=binary,
                 dual_use=True,
                 requires_approval=True,
+                reason=risk,
             )
-            if binary in DUAL_USE_BINS
+            if binary in DUAL_USE_BINS or risk
             else SafetyCheckResult(safe=True, binary=binary)
         )
         self._record_audit(cmd, binary, result, 'allowed')

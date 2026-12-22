@@ -495,6 +495,161 @@ fn carry_from_the_rar_alone_brings_back_the_same_ai() {
     assert_eq!(after["data"]["answer"], before["data"]["answer"], "the same AI answers the same way");
 }
 
+/// The files of a Brainstem that make up the AI, as they are now.
+fn ai_files(h: &Home) -> Vec<(String, String)> {
+    let k = h.kernel();
+    let mut out = vec![("soul.md".to_string(), std::fs::read_to_string(k.join("soul.md")).unwrap())];
+    for d in ["agents", ".brainstem_data/memory"] {
+        for e in std::fs::read_dir(k.join(d)).unwrap().flatten().filter(|e| e.path().is_file()) {
+            out.push((format!("{d}/{}", e.file_name().to_string_lossy()), std::fs::read_to_string(e.path()).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn undoing_a_restore_puts_soul_memory_and_agents_back_and_loses_nothing() {
+    let (a, mut fake_a) = ready("undo-a", "I am the visitor.");
+    write(&a.kernel().join(".brainstem_data/memory/facts.json"), "{\"likes\": \"coffee\"}\n");
+    write(&a.kernel().join(".brainstem_data/memory/trip.json"), "{\"to\": \"the woods\"}\n");
+    write(&a.kernel().join("agents/charizard_agent.py"), &GOOD_AGENT.replace("hello_agent", "charizard_agent"));
+    let bundle = a.dir.join("visitor.json");
+    assert_eq!(a.run(&["carry", "export", "--to", &bundle.to_string_lossy()]).0, 0);
+    let _ = fake_a.kill();
+
+    let (b, mut fake_b) = ready("undo-b", "I live here.");
+    let before = ai_files(&b);
+    let cfg = b.dir.join(".rar-keeper/config.json");
+    let cfg_before = std::fs::read_to_string(&cfg).unwrap();
+    let (code, r, _) = b.run(&["carry", "restore", &bundle.to_string_lossy()]);
+    assert_eq!(code, 0, "{r}");
+    assert_ne!(ai_files(&b), before);
+    // It lived on: one memory grew after the restore.
+    let trip = b.kernel().join(".brainstem_data/memory/trip.json");
+    write(&trip, "{\"to\": \"the woods\", \"saw\": \"a deer\"}\n");
+    // Without the old copy nothing is touched, and it says so.
+    let kept = PathBuf::from(r["data"]["kept"][0]["kept"].as_str().unwrap());
+    let hidden = kept.with_extension("hidden");
+    std::fs::rename(&kept, &hidden).unwrap();
+    let during = ai_files(&b);
+    let (code, no, _) = b.run(&["undo", "--last"]);
+    assert_eq!(code, 1, "{no}");
+    assert_eq!(ai_files(&b), during, "a failed undo changes nothing");
+    std::fs::rename(&hidden, &kept).unwrap();
+
+    let (code, u, _) = b.run(&["undo", "--last"]);
+    assert_eq!(code, 0, "{u}");
+    assert_eq!(ai_files(&b), before, "soul, memory and agents are what they were");
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), cfg_before);
+    let grown = u["data"]["changed_since"].as_array().unwrap();
+    assert_eq!(grown.len(), 1, "{u}");
+    assert!(std::fs::read_to_string(grown[0]["kept"].as_str().unwrap()).unwrap().contains("a deer"), "what grew since is kept");
+    let _ = fake_b.kill();
+}
+
+#[test]
+fn undoing_a_restore_gives_up_the_rar_that_came_with_it() {
+    let (a, mut fake_a) = ready("undo-rar-a", "I am the visitor.");
+    let bundle = a.dir.join("visitor.json");
+    assert_eq!(a.run(&["carry", "export", "--to", &bundle.to_string_lossy()]).0, 0);
+    let _ = fake_a.kill();
+    // A Brainstem with no RAR of its own yet.
+    let b = Home::new("undo-rar-b");
+    b.install_brainstem("I live here.");
+    b.configure(json!({}));
+    let mut fake_b = b.spawn_fake();
+    let before = ai_files(&b);
+    // A RAR folder nobody points to any more is still somebody's work.
+    write(&home_rar(&b).join("README.md"), "my notes\n");
+    let (code, r, _) = b.run(&["carry", "restore", &bundle.to_string_lossy()]);
+    assert_eq!(code, 0, "{r}");
+    assert!(r["data"]["rar_files"].as_u64().unwrap() > 0 && b.dir.join(".rar-keeper/home-rar-2").is_dir());
+    let (code, u, _) = b.run(&["undo", "--last"]);
+    assert_eq!(code, 0, "{u}");
+    let cfg: Value = serde_json::from_str(&std::fs::read_to_string(b.dir.join(".rar-keeper/config.json")).unwrap()).unwrap();
+    assert!(cfg["home_rar"].is_null() && !b.dir.join(".rar-keeper/home-rar-2").exists(), "{cfg}");
+    assert_eq!(std::fs::read_to_string(home_rar(&b).join("README.md")).unwrap(), "my notes\n");
+    let undone = b.dir.join(".rar-keeper/undone").join(format!("{}-rar", r["data"]["id"].as_str().unwrap()));
+    assert!(undone.join(".git").exists(), "moved aside, not deleted");
+    // An agent filed in a RAR that is gone can be filed again.
+    let adopted = b.dir.join(".rar-keeper/adopted.json");
+    write(&adopted, "{\"shas\": {\"abc\": 1}}");
+    let log = b.dir.join(".rar-keeper/logs/filed.jsonl");
+    let gone = json!({"id": "f-gone", "at": "2026-01-01T00:00:00Z", "action": "file", "undone": false, "tree": b.dir.join("no-rar"), "files": [{"file": "x.py", "shas": ["abc"]}]});
+    write(&log, &(std::fs::read_to_string(&log).unwrap() + &format!("{gone}\n")));
+    assert_eq!(b.run(&["undo", "f-gone"]).0, 0);
+    assert!(!std::fs::read_to_string(&adopted).unwrap().contains("abc") && !b.dir.join("no-rar").exists());
+    assert_eq!(ai_files(&b), before, "RarKeeper's own agent went in with the restore and comes out with it");
+    let _ = fake_b.kill();
+    let _ = fake_b.wait();
+}
+
+#[test]
+fn two_restores_in_one_second_keep_both_and_undo_newest_first() {
+    let (h, mut fake) = ready("undo-twice", "I live here.");
+    let before = ai_files(&h);
+    let one = h.dir.join("one.json");
+    assert_eq!(h.run(&["carry", "export", "--to", &one.to_string_lossy()]).0, 0);
+    let text = std::fs::read_to_string(&one).unwrap();
+    let mut ids = vec![];
+    for who in ["first", "second"] {
+        let mut b: Value = serde_json::from_str(&text).unwrap();
+        b["soul"] = json!({"text": format!("I am the {who}.\n")});
+        // A name that is taken by something that can't be read as a file: left alone, and said.
+        b["agents"].as_array_mut().unwrap().push(json!({"path": "taken_agent.py", "text": "x"}));
+        write(&h.kernel().join("agents/taken_agent.py/mine.txt"), "mine");
+        write(&one, &b.to_string());
+        let o = h.cmd(&["carry", "restore", &one.to_string_lossy(), "--json"]).env("RAR_KEEPER_NOW", "1790000000").output().unwrap();
+        let r: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(r["data"]["unreadable"].to_string().contains("taken_agent.py"), "{r}");
+        ids.push(r["data"]["id"].as_str().unwrap().to_string());
+    }
+    assert_ne!(ids[0], ids[1]);
+    let (code, no, _) = h.run(&["undo", &ids[0]]);
+    assert_eq!(code, 1, "{no}");
+    assert!(no.to_string().contains(&ids[1]), "it names what to undo first: {no}");
+    assert!(ai_files(&h).iter().any(|(_, t)| t == "I am the second.\n"));
+    assert_eq!(h.run(&["undo", &ids[0], "--dry-run"]).0, 1, "a dry run doesn't promise what is refused");
+    for id in [&ids[1], &ids[0]] {
+        assert_eq!(h.run(&["undo", id]).0, 0);
+    }
+    assert_eq!(ai_files(&h), before);
+    assert!(h.kernel().join("agents/taken_agent.py/mine.txt").exists());
+    let _ = fake.kill();
+}
+
+#[test]
+fn undo_never_claims_what_it_did_not_do() {
+    let (h, mut fake) = ready("undo-honest", "I am the honest test.");
+    let log = h.dir.join(".rar-keeper/logs/filed.jsonl");
+    let old = std::fs::read_to_string(&log).unwrap_or_default();
+    let line = |id: &str, action: &str| {
+        format!("{{\"id\":\"{id}\",\"at\":\"2026-01-01T00:00:00Z\",\"action\":\"{action}\",\"said\":\"\",\"undone\":false}}\n")
+    };
+    write(&log, &format!("{old}{}{}", line("u-1", "update"), line("r-1", "restart")));
+    for (args, says) in [(["undo", "r-1"], "Nothing changed"), (["undo", "--last"], "brainstem rollback")] {
+        let (code, v, _) = h.run(&args);
+        assert_eq!(code, 1, "{v}");
+        assert!(v.to_string().contains(says), "{v}");
+    }
+    // An older RarKeeper could log a live file as its own old copy: that is said, not claimed as put back.
+    let soul = h.kernel().join("soul.md");
+    let entry = json!({"id": "c-old", "at": "2026-01-01T00:00:00Z", "action": "carry-restore", "said": "", "undone": false, "kept": [{"path": soul, "kept": soul}]});
+    let text = std::fs::read_to_string(&log).unwrap();
+    write(&log, &format!("{entry}\n{text}"));
+    let (code, v, _) = h.run(&["undo", "c-old"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["partly"], true, "{v}");
+    // Once the update was rolled back, `--last` no longer stops at it.
+    write(&log, &(std::fs::read_to_string(&log).unwrap() + &line("r-2", "rollback")));
+    let (_, v, _) = h.run(&["undo", "--last", "--dry-run"]);
+    assert!(!v.to_string().contains("brainstem rollback"), "{v}");
+    let (_, l, _) = h.run(&["log", "--limit", "3"]);
+    assert!(l["data"]["entries"].as_array().unwrap().iter().filter(|e| e["id"] != "c-old").all(|e| e["undone"] == false), "{l}");
+    let _ = fake.kill();
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     for e in std::fs::read_dir(from).unwrap().flatten() {
         let p = e.path();
@@ -672,6 +827,14 @@ fn cards_summon_shed_reshell_decks_and_undo() {
 
     // Summon by the seven words: checked, filed as a card, loaded bare.
     let words = sdk_words(seed_good);
+    // First a throwaway round: a card edited after it was summoned is kept when the summon is undone.
+    assert_eq!(run(&["summon", &words]).0, 0);
+    let filed = home_rar(&h).join("cards/@friend/weather_agent.py.card");
+    let mine = std::fs::read_to_string(&filed).unwrap() + "# my note\n";
+    write(&filed, &mine);
+    let (_, u) = run(&["undo", "--last"]);
+    assert!(!filed.exists(), "{u}");
+    assert_eq!(std::fs::read_to_string(u["data"]["changed_since"][0]["kept"].as_str().unwrap()).unwrap(), mine);
     assert_eq!(words.split_whitespace().count(), 7);
     let (code, v) = run(&["summon", &words]);
     assert_eq!(code, 0, "{v}");
@@ -706,10 +869,35 @@ fn cards_summon_shed_reshell_decks_and_undo() {
     assert_eq!(code, 0, "{v}");
     let storm = h.kernel().join("agents/storm_agent.py");
     assert!(storm.is_file() && !std::fs::read_to_string(&storm).unwrap().contains("__card__"));
-    let (code, _) = run(&["undo", "--last"]);
+    let edited = std::fs::read_to_string(&storm).unwrap() + "# my own edit\n";
+    write(&storm, &edited);
+    let (code, v) = run(&["undo", "--last"]);
     assert_eq!(code, 0);
     assert!(!storm.exists(), "a deck switch is undoable");
+    let copy = v["data"]["changed_since"][0]["kept"].as_str().unwrap_or_else(|| panic!("{v}"));
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), edited, "an agent edited since is kept");
     assert!(h.kernel().join("agents/weather_agent.py").exists(), "what was there before stays");
+
+    // A file in the way stops a deck or a summon before anything changes.
+    let agents = h.kernel().join("agents");
+    std::fs::rename(agents.join("weather_agent.py"), h.dir.join("weather.bak")).unwrap();
+    write(&agents.join("weather_agent.py/mine.txt"), "mine");
+    std::fs::write(&card, "my card").unwrap();
+    let log = h.dir.join(".rar-keeper/logs/filed.jsonl");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    for args in [vec!["deck", "use", "Genesis"], vec!["summon", seed_good]] {
+        let (code, v) = run(&args);
+        assert_eq!(code, 1, "{v}");
+    }
+    assert!(!storm.exists(), "no half-loaded deck");
+    assert_eq!(std::fs::read_to_string(&card).unwrap(), "my card");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), logged);
+    std::fs::remove_dir_all(agents.join("weather_agent.py")).unwrap();
+    // A card that was there comes back after a summon replaced it, and isn't called changed.
+    assert_eq!(run(&["summon", seed_good]).0, 0);
+    let (_, u) = run(&["undo", "--last"]);
+    assert_eq!(std::fs::read_to_string(&card).unwrap(), "my card");
+    assert_eq!(u["data"]["changed_since"], json!([]), "{u}");
 
     // Filing an agent with no card gives it one (minted by RAPP); the filed copy stays exactly as found.
     write(&h.dir.join("src/new/fresh_agent.py"), &GOOD_AGENT.replace("hello_agent", "fresh_agent"));

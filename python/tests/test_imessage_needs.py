@@ -1,3 +1,5 @@
+from pathlib import Path
+import os
 import threading
 import time
 from unittest.mock import Mock
@@ -161,3 +163,20 @@ def test_the_all_hint_is_sent_only_when_more_than_one_card_waits(service):
     needs.create("Second", ["Yes", "No"])
     service._announce_needs()
     assert service.supervisor.requests[-1][1]["text"].endswith('Or reply "all" to choose 1 on every open card.')
+
+
+def test_cards_texted_in_the_same_instant_keep_their_order(service, monkeypatch):
+    # Coarse clocks, as on Linux: every new file gets the same time.
+    instant = 1_700_000_000_000_000_000
+    touch = Path.touch
+
+    def coarse(self, *args, **kwargs):
+        touch(self, *args, **kwargs)
+        os.utime(self, ns=(instant, instant))
+
+    monkeypatch.setattr(Path, "touch", coarse)
+    monkeypatch.setattr("openrappter.imessage.service.time.time_ns", lambda: instant)
+    cards = [needs.create(f"Card {i}", ["Yes", "No"]) for i in range(6)]
+    service._announce_needs()
+    assert service.process_message(owner_message(text="2")) == "replied"
+    assert [bool(needs.read_answer(c["id"])) for c in cards] == [False] * 5 + [True]

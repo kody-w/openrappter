@@ -438,6 +438,10 @@ class IMessageService:
                 marker = needs.needs_dir() / f"{card_id}.imessage"
                 # Claim before sending so a restart cannot replay an ambiguous send.
                 marker.touch(mode=0o600, exist_ok=False)
+                # A bare number answers the card texted last. File times can be milliseconds coarse, so two cards
+                # texted at once could tie and the number reach the wrong one: always later than the one before.
+                now = max(time.time_ns(), max(self._announced.values(), default=0) + 1000)
+                os.utime(marker, ns=(now, now))
                 status = self._send(f"need:{card_id}", key, target, text)
                 if status == "not_sent":
                     marker.unlink(missing_ok=True)

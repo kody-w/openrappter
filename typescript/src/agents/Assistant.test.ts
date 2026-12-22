@@ -364,6 +364,7 @@ describe('Assistant (direct Copilot API)', () => {
       });
 
       describe('some days later', () => {
+        afterEach(() => rmSync('here.txt', { force: true })); // Each use after the trial ran here.
         const sum = "query.match(/\\d+/g).reduce((sum, n) => sum + Number(n), 0)";
         const file = () => join(home, 'agents', 'sum_agent.js');
         const later = (days: number) => { const then = new Date(Date.now() - days * 24 * 3600_000); utimesSync(file(), then, then); };

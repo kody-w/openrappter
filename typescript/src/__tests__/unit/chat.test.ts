@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { matchAndExecuteAgent } from '../../chat.js';
 import { BasicAgent } from '../../agents/index.js';
+import { DocScannerAgent } from '../../agents/DocScannerAgent.js';
 
 // Create mock agents
 function createMockAgent(name: string, description: string, executeResult?: string): BasicAgent {
@@ -56,7 +57,46 @@ describe('matchAndExecuteAgent', () => {
     expect(result).not.toBeNull();
     const parsed = JSON.parse(result!);
     expect(parsed.status).toBe('error');
+    expect(parsed.agent).toBe('Shell');
+    expect(parsed.message).toContain('Shell');
+    expect(parsed.message).toContain('Task was not completed');
     expect(parsed.message).toContain('exec failed');
+  });
+
+  it('should identify a returned tool error and say the task was not completed', async () => {
+    const scanner = new DocScannerAgent();
+    agents.set(scanner.name, scanner);
+
+    const result = await matchAndExecuteAgent('DocScanner', agents);
+    const parsed = JSON.parse(result!);
+
+    expect(parsed.status).toBe('error');
+    expect(parsed.agent).toBe('DocScanner');
+    expect(parsed.message).toContain('DocScanner');
+    expect(parsed.message).toContain('path is required');
+    expect(parsed.message).toContain('Task was not completed');
+  });
+
+  it('should leave a tool that waits for approval as it said it, and keep the other details of one that was refused', async () => {
+    const waiting = JSON.stringify({ status: 'error', message: 'Waiting for your OK on the card I just showed you.', approval: 'pending', requestId: 'request-1' });
+    agents.set('Shell', createMockAgent('Shell', 'shell agent', waiting));
+    expect(await matchAndExecuteAgent('run bash command', agents)).toBe(waiting);
+
+    agents.set('Shell', createMockAgent('Shell', 'shell agent', JSON.stringify({ status: 'error', message: 'Declined', approval: 'denied', requestId: 'request-2' })));
+    expect(JSON.parse((await matchAndExecuteAgent('run bash command', agents))!)).toMatchObject({
+      status: 'error', agent: 'Shell', approval: 'denied', requestId: 'request-2', message: expect.stringContaining('Declined'),
+    });
+  });
+
+  it.each([
+    '{ "status": "success", "response": "done" }',
+    'Plain text result',
+    'null',
+    '[{"status":"error","message":"historical error"}]',
+  ])('should preserve non-error output unchanged: %s', async (output) => {
+    agents.set('Shell', createMockAgent('Shell', 'shell agent', output));
+
+    expect(await matchAndExecuteAgent('run bash command', agents)).toBe(output);
   });
 
   it('should match dynamic agents by description', async () => {

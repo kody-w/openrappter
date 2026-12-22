@@ -22,8 +22,11 @@ export type Settings = z.infer<typeof settings>;
 export const updateSettings = (home: string) => settings.parse(config(home).data.update ?? {});
 
 const state = z.object({
-  /** Builds tried and put back. With `until`, it may have been a slow member and not the build: tried again after that. */
-  bad: z.record(z.string(), z.object({ reason: z.string(), at: z.number(), until: z.number().optional() })).default({}),
+  /**
+   * Builds tried and put back. With `until`, it may have been a slow member and not the build: tried again after that.
+   * With `own`, this machine could not take it for a reason of its own; by hand it may be tried at any time.
+   */
+  bad: z.record(z.string(), z.object({ reason: z.string(), at: z.number(), until: z.number().optional(), own: z.boolean().optional() })).default({}),
   seen: z.record(z.string(), z.number()).default({}),
   declined: z.string().array().default([]),
   applied: z.object({ from: sha, to: sha, at: z.number(), lock: z.boolean().default(false) }).optional(),
@@ -75,9 +78,15 @@ export function noteAway(home: string, id: string, now = Date.now()) {
 
 // --- the pack converges, one member at a time -------------------------------------------------------------------------
 
-export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[]; proven?: string[];
+export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[]; passed?: string[]; proven?: string[];
   /** It takes only what another member has proven. */
   after?: boolean }
+
+/** What the paired members learn about builds: `bad` stops them, `passed` only says not to wait for this machine. */
+export function verdicts(s: State) {
+  const those = (which: (b: State['bad'][string]) => boolean) => Object.entries(s.bad).filter(([, b]) => which(b)).map(([sha]) => short(sha)).slice(-8);
+  return { bad: those(b => !b.until && !b.own), passed: those(b => !!b.own), proven: s.proven.slice(-8) };
+}
 export type Decision = { action: 'none' | 'ask' | 'update' } | { action: 'wait'; line: string };
 
 /** When a build that was put back is tried again, in words. */
@@ -112,7 +121,7 @@ function lower(s: State, members: Member[], self: string, target: string, now: n
   const day = 24 * 3_600_000;
   const known = members.some(m => has(m, short(target), now, soakMs));
   return members.find(m => {
-    if (!m.follows || m.id >= self || m.proven?.includes(short(target))) return false;
+    if (!m.follows || m.id >= self || m.proven?.includes(short(target)) || m.passed?.includes(short(target))) return false;
     if (m.after && !known) return false; // It will not try this one, so nobody waits for it to.
     const on = all.indexOf(m.build ?? '');
     if (on >= 0 && on <= at) return false; // It runs that build, or is past it.

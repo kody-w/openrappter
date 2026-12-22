@@ -40,6 +40,12 @@ It does what a careful person does by hand, in this order, and stops at the firs
 10. If step 7, 8 or 9 fails it puts the previous build back, restarts, and raises a card saying what was undone and
     why. That build is not tried again on this machine until a newer one is out (or `--force`).
 
+A build this machine cannot take for a reason of its own (the dependencies do not install, the database module does not
+open in the new build, the system refuses a file or folder, the files cannot be moved into place) is not held against the
+build, and the running one stays. The machine may try it again by itself after two hours, and `openrappter update` tries
+it at once, without `--force`. A build that does not compile counts as a bad one. A build already found bad here stays
+bad when a try with `--force` fails for a reason of this machine.
+
 The control panel (the web page on the gateway's port) is built into `typescript/dist/ui`, so it moves and goes back with the
 build. If this machine cannot build it, the page of before is kept and the update goes on; `npm run build:page` in
 `typescript/` builds it later.
@@ -81,7 +87,8 @@ Members take a build **one at a time**:
 - A build that a member has run for `soakMinutes` comes before a newer one nobody has. Main can move on during a trial;
   the others then still get the build that was tried, and the first member tries the next. Each member tells the pack
   which builds it has proven.
-- If any member put a build back, no other member takes it. Each says so in Heal's waiting list.
+- If any member put a build back, or it did not compile there, no other member takes it. Each says so in Heal's
+  waiting list. When a member could not take a build for a reason of its own, the others take it without waiting for it.
 - A member that never moves (its owner has not answered, it is switched off) holds the others for a day, no longer.
 
 So a bad build stops at the first machine, which undoes it by itself, and the rest of the pack never sees it.

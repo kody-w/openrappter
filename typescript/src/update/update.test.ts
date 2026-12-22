@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { isAway, noteAway, tried, stallAllowance, check, choose, watchMembers, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
+import { OwnTrouble, isAway, noteAway, tried, verdicts, stallAllowance, check, choose, watchMembers, decide, realDeps, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
 
 // Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
 // and a test cut off midway leaves its folder in use for the cleanup.
@@ -174,6 +174,85 @@ describe('self-update', () => {
     expect(d.restarts).toBe(0);
     expect(existsSync(join(install, '.update-stage'))).toBe(false);
     expect(updateState(home).bad[to]).toBeDefined();
+  });
+
+  it('does not hold trouble of this machine alone against the build, and takes it once that is put right', async () => {
+    const to = commit(origin, 'typescript/package-lock.json', '{"v":2}');
+    const troubles: [string, Partial<Deps>][] = [
+      ['npm ci', { build: async () => { throw new OwnTrouble('Command failed: npm ci'); } }],
+      ['better-sqlite3', { database: async ts => ts.includes('.update-stage') ? 'missing' : 'opens' }],
+      ['could not be moved into place', { build: async ts => { put(ts, 'dist/index.js', 'two'); } }], // No node_modules to move.
+    ];
+    for (const [says, over] of troubles) {
+      const done = await update(home, deps(over), { root: install }); // Each by hand, without --force.
+      expect(done, says).toMatchObject({ status: 'build-failed', message: expect.stringContaining(says) });
+      const s = updateState(home);
+      expect(verdicts(s), says).toEqual({ bad: [], passed: [short(to)], proven: [] });
+      // By itself this machine leaves it for two hours.
+      expect(tried(s, to), says).toBeDefined();
+      expect(tried(s, to, Date.now() + 3 * 3_600_000), says).toBeUndefined();
+    }
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to });
+    expect(updateState(home).bad).toEqual({});
+
+    // A build that does not compile still stops the others, and is not tried again here.
+    const broken = commit(origin, 'typescript/src.txt', 'broken');
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'build-failed' });
+    expect(verdicts(updateState(home))).toMatchObject({ bad: [short(broken)], passed: [] });
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'bad' });
+  });
+
+  it('does not hold it against the build when the system refuses the link to node_modules here', async () => {
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    // The stage loses its folder before the link is made, so the system itself refuses it.
+    const d = deps({ database: async () => 'missing', build: async ts => { rmSync(ts, { recursive: true }); throw new Error('no install'); } });
+    expect(await update(home, d, { root: install })).toMatchObject({ status: 'build-failed', message: expect.stringContaining('symlink') });
+    expect(verdicts(updateState(home))).toMatchObject({ bad: [], passed: [short(to)] });
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to });
+  });
+
+  it('keeps a build found bad as bad when a forced try fails for a reason of this machine', async () => {
+    const from = sh(install, 'rev-parse', 'HEAD');
+    const to = commit(origin, 'typescript/package-lock.json', '{"v":2}');
+    const harmful = deps({ watch: async build => build === short(from) ? undefined : 'it stalled for 9000 ms' });
+    expect(await update(home, harmful, { root: install })).toMatchObject({ status: 'rolled-back' });
+    const troubles: [string, Deps['build']][] = [
+      ['npm ci', async () => { throw new OwnTrouble('Command failed: npm ci'); }],
+      ['could not be moved into place', async ts => { put(ts, 'dist/index.js', 'two'); }], // No node_modules to move.
+    ];
+    for (const [says, build] of troubles) {
+      expect(await update(home, deps({ build }), { root: install, force: true }), says)
+        .toMatchObject({ status: 'build-failed', message: expect.stringContaining(says) });
+      expect(verdicts(updateState(home)), says).toMatchObject({ bad: [short(to)], passed: [] });
+      expect(updateState(home).bad[to].reason, says).toContain('it stalled');
+    }
+    expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'bad' });
+  });
+
+  it('marks a failed install of the dependencies as trouble of this machine', async () => {
+    put(root, 'empty/package.json', '{"name":"x","version":"1.0.0"}'); // No lock file: npm ci refuses at once, offline too.
+    await expect(realDeps(home).build(join(root, 'empty'), true)).rejects.toBeInstanceOf(OwnTrouble);
+    await expect(realDeps(home).build(join(root, 'empty'), false)).rejects.not.toBeInstanceOf(OwnTrouble);
+  });
+
+  it('holds a compile that fails inside npm ci against the build, but not a dependency that does not install', async () => {
+    // Real npm, offline: the one dependency is a folder beside the package.
+    const stage = (name: string, prepare: string, postinstall: string) => {
+      const dir = join(root, name);
+      put(dir, 'package.json', JSON.stringify({ name: 'x', version: '1.0.0', scripts: { prepare, build: 'node -e 0' }, dependencies: { y: 'file:y' } }));
+      put(dir, 'y/package.json', JSON.stringify({ name: 'y', version: '1.0.0', scripts: { postinstall } }));
+      put(dir, 'package-lock.json', JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, requires: true, packages: {
+        '': { name: 'x', version: '1.0.0', dependencies: { y: 'file:y' } },
+        'node_modules/y': { resolved: 'y', link: true }, y: { version: '1.0.0', hasInstallScript: true } } }));
+      put(dir, 'dist/index.js', '');
+      return realDeps(home).build(dir, true).then(() => undefined, (error: unknown) => error);
+    };
+    const good = 'node -e 0', fails = 'node -e "process.exit(1)"';
+    expect(await stage('well', good, good)).toBeUndefined();
+    expect(await stage('dependency', good, fails)).toBeInstanceOf(OwnTrouble);
+    const compile = await stage('compile', fails, good);
+    expect(compile).toMatchObject({ message: expect.stringMatching(/npm(\.cmd)? ci/) });
+    expect(compile).not.toBeInstanceOf(OwnTrouble);
   });
 
   it('leaves a copy with its own commits or conflicting edits as it is', async () => {
@@ -681,6 +760,12 @@ describe('self-update', () => {
       expect(decide({ ...base, self: 'a', onlyProven: true, state: state(), members: [done] })).toEqual({ action: 'update' });
       // Once it is proven, the usual order holds among those who follow.
       expect(decide({ ...base, self: 'm', onlyProven: true, state: state(), members: [done, pc] })).toMatchObject({ action: 'wait', line: expect.stringContaining('PC takes build') });
+    });
+
+    it('does not wait for a member that could not take this build for a reason of its own', () => {
+      const earlier = { id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 };
+      expect(decide({ ...base, state: state(), members: [{ ...earlier, passed: [build] }] })).toEqual({ action: 'update' });
+      expect(decide({ ...base, state: state(), members: [{ ...earlier, passed: ['b'.repeat(8)] }] })).toMatchObject({ action: 'wait' });
     });
 
     it('never takes a build that was put back anywhere, and stops waiting for a member that never moves', () => {

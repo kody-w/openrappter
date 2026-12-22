@@ -109,8 +109,11 @@ organisms that join make a new one while both parents stay as they are.
 Working today: a copy remembers which ability it was asked for and lacks, and offers to learn it when it is asked for again. It writes
 the agent with its own model, asks with a card that says what the code reaches, uses it at once in every conversation,
 keeps it in its home folder and offers it to the others. Before it is kept it has to pass a trial written from the wish
-alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so. A copy can take in another's agents and documents, beside its own.
-Not there yet: looking whether what it learned still works some days later, as the Wish Well does; an identity of its
+alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so.
+The trial stays in a private list beside the abilities, for exactly the code that was learned. When the ability is used some
+days later it is asked its trial once more; when the answer is wrong by then, it says so and proposes a new version with a
+card, and the old one stays until the new one has passed. A copy can take in another's agents and documents, beside its own.
+Not there yet: an identity of its
 own; and uniting two histories. A memory
 store is copied beside the other today, never merged.
 

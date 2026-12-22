@@ -458,6 +458,26 @@ describe('LAN peers', () => {
     expect(permissions(home).repos).toEqual([join(root, 'weather')]);
   });
 
+  it('skips Git while a discovery card is unanswered and rechecks the list after approval', async () => {
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('USERPROFILE', root);
+    const { home } = a.local;
+    initRepo(join(root, 'weather'), 'team');
+    await discoverRepos(home);
+    const pending = permissions(home).discovery;
+    expect(pending).toBeDefined();
+    const path = process.env.PATH;
+    vi.stubEnv('PATH', root); // No Git available during the check-in.
+    await discoverRepos(home, false);
+    expect(permissions(home).discovery).toBe(pending);
+    vi.stubEnv('PATH', path);
+    initRepo(join(root, 'another'), 'team');
+    await decide(1);
+    await discoverRepos(home, false);
+    expect(permissions(home).repos).toEqual([]);
+    expect(permissions(home).discovery).toBeUndefined();
+  });
+
   it.each([1, 2, 3])('remembers owner decision %i and enforces it at fetch and on the next hop', async choice => {
     const { home } = a.local;
     initRepo(join(b.local.home, 'workspace'), 'team');

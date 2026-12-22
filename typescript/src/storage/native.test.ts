@@ -73,6 +73,6 @@ it('doctor names no rebuild when the package is not there at all', async () => {
   rmSync(join(folder, 'node_modules/better-sqlite3'), { recursive: true });
   const broken = await checkDatabase(folder);
   expect(broken.status).toBe('fail');
-  expect(broken.detail).toContain('openrappter update');
+  expect(broken.detail).toContain('installer');
   expect(broken.detail).not.toContain('rebuild');
 });

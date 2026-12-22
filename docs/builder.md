@@ -79,8 +79,8 @@ A build runs its checks on one machine; GitHub runs them on three systems. When 
 
 A pull request that conflicts with main gets no checks from GitHub at all. The writer then gets the files with git's marks from
 both sides, with what git says of each, and the same road follows. A test that main has must keep its lines, whatever is added
-beside them: only a line that both sides made out of the same old one may end in a third form. An outside read can ask for a line of
-a test to be changed, not left out. The reader is shown each of these.
+beside them: one may only become part of a longer line that has both changes. An outside read can ask for up to three lines of a
+test to be changed. None may be commented out or skipped, and the reader is shown each that changed.
 What main deleted stays deleted.
 
 After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,

@@ -1476,6 +1476,40 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       expect(kept).toBe(true);
     });
 
+    describe('keeps a test of main\'s that the writer', () => {
+      const added = lines('theirs', 20), swap = (change: (line: string) => string) => added.split('\n').map(change).join('\n');
+      const ways: [string, (line: string) => string][] = [
+        ['comments out', line => `// ${line}`],
+        ['makes empty', () => 'expect(true).toBe(true);'],
+        ['expects nothing of', line => line.replace(/toBe\(.*\)/, 'toBe(undefined)')],
+      ];
+      /** The pull request is settled with main; `result` is what the writer leaves in main's other test, which nobody disputes. */
+      const elsewhere = async (result: string, read: boolean) => {
+        main('other.test.ts', added);
+        writer(`fs.writeFileSync('src.js','mine');fs.appendFileSync('src.test.ts','\\nmore');` + says());
+        expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'opened' });
+        if (!read) main('src.js', 'theirs');
+        const was = tip();
+        pr = failing(was, read ? {} : { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nyet more');fs.writeFileSync('other.test.ts',${JSON.stringify(result)});` + says());
+        const { message } = await repair(home, deps(), read ? { id: '7', asked: true, read: 'More still.' } : { asked: true });
+        expect(message).toContain('are gone from other.test.ts');
+        expect(tip()).toBe(was);
+      };
+      it.each(ways)('%s, where there is no conflict', async (_, change) => { await elsewhere(swap(change), false); });
+      it.each(ways)('%s, after an outside read', async (_, change) => { await elsewhere(swap(change), true); });
+      it('has skipped', async () => { await elsewhere(`describe.skip('x', () => {\n${added}\n});`, false); });
+
+      it('swaps for another, while a change that main made beside it is kept', async () => {
+        main('long.test.ts', `import { a } from 'x';\n${old}`);
+        const theirs = `import { a, theirs } from 'x';\n${old}`;
+        const { done, kept } = await both('long.test.ts', `import { a, mine } from 'x';\n${old}`, `${theirs}${lines('theirs', 3)}`, `import { a, mine } from 'x';\n${theirs}expect(true).toBe(1);\nexpect(true).toBe(2);\nexpect(true).toBe(3);`);
+        expect(done.message).toContain('are gone from long.test.ts');
+        expect(kept).toBe(true);
+      });
+    });
+
     it('does not bring back what main has deleted, and is told that it was', async () => {
       const { done, kept } = await both('old.test.ts', 'old, mine', undefined, 'old, mine again');
       expect(done.message).toContain('Main has deleted or moved old.test.ts, and it is back');

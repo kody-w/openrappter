@@ -24,8 +24,8 @@ const finding = z.object({
   last: z.number().int(),
   count: z.number().int().min(1),
   build: z.string().optional(),
-  /** The last few builds it was seen on, so a fault a new build brought is told from one the machine already had. */
-  builds: z.array(z.string()).max(8).optional(),
+  /** When each of the last few builds last showed it: a fault a new build brought is told from one it already had. */
+  builds: z.record(z.string(), z.number().int()).optional(),
   closed: z.object({ at: z.number().int(), build: z.string().optional(), why: z.string().max(200).optional() }).optional(),
 });
 export type Finding = z.infer<typeof finding>;
@@ -46,15 +46,16 @@ function write(home: string, item: Finding) {
 }
 
 /** Record that something went wrong. Seen again: the count goes up; seen after it was closed: it opens again. */
-export function note(home: string, kind: Finding['kind'], subject: string, detail: string, at = Date.now()): Finding | undefined {
+export function note(home: string, kind: Finding['kind'], subject: string, detail: string, at = Date.now(), build = BUILD): Finding | undefined {
   try {
     const name = clip(subject, 120);
     const id = findingId(kind, name);
     const old = read(home, id);
-    const builds = [...new Set([...(old?.builds ?? (old?.build ? [old.build] : [])), ...(BUILD ? [BUILD] : [])])].slice(-8);
+    const seen = { ...(old?.builds ?? (old?.build ? { [old.build]: old.last } : {})), ...(build ? { [build]: at } : {}) };
+    const builds = Object.fromEntries(Object.entries(seen).sort((a, b) => b[1] - a[1]).slice(0, 8));
     const item: Finding = old
-      ? { ...old, detail: clip(detail, 600), last: at, count: old.count + 1, build: BUILD ?? old.build, builds, closed: undefined }
-      : { v: 1, id, kind, subject: name, detail: clip(detail, 600), first: at, last: at, count: 1, ...(BUILD ? { build: BUILD, builds } : {}) };
+      ? { ...old, detail: clip(detail, 600), last: at, count: old.count + 1, build: build ?? old.build, builds, closed: undefined }
+      : { v: 1, id, kind, subject: name, detail: clip(detail, 600), first: at, last: at, count: 1, ...(build ? { build, builds } : {}) };
     write(home, item);
     return item;
   } catch { return undefined; } // Keeping the list must never break the thing being watched.

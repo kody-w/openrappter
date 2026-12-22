@@ -415,8 +415,8 @@ const listening = (port: number) => new Promise<boolean>(resolve => {
  * and put back says nothing about the machine and allows nothing.
  */
 export function stallAllowance(home: string, running: string | undefined, now = Date.now()) {
-  const known = findings(home).some(item => item.kind === 'stall' && now - item.last < 86_400_000 &&
-    !!running && (item.builds ?? [item.build]).includes(running));
+  const known = !!running && findings(home).some(item => item.kind === 'stall' &&
+    now - (item.builds?.[running] ?? (item.build === running ? item.last : 0)) < 86_400_000);
   return known ? 60_000 : 5000;
 }
 function runningBuild(home: string): string | undefined {

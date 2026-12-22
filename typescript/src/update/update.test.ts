@@ -1,4 +1,4 @@
-import { findings } from '../findings/index.js';
+import { findings, note } from '../findings/index.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -332,22 +332,22 @@ describe('self-update', () => {
   });
 
   it('allows a longer freeze only where the running build itself froze lately', () => {
-    const now = Date.now();
-    const stall = (builds: string[], last: number) => {
-      mkdirSync(join(home, 'findings'), { recursive: true });
-      writeFileSync(join(home, 'findings', 'aaaaaaaaaaaa.json'), JSON.stringify({ v: 1, id: 'aaaaaaaaaaaa', kind: 'stall',
-        subject: 'check-in', detail: 'd', first: 1, last, count: 1, build: builds.at(-1), builds }));
-    };
-    expect(stallAllowance(home, 'old', now)).toBe(5000);
-    stall(['old'], now - 2 * 86_400_000);
-    expect(stallAllowance(home, 'old', now)).toBe(5000);
-    stall(['old'], now - 3_600_000);
-    expect(stallAllowance(home, 'old', now)).toBe(60_000);
-    stall(['old', 'tried'], now - 3_600_000); // Also seen on a build that was put back: still the machine's own habit.
-    expect(stallAllowance(home, 'old', now)).toBe(60_000);
-    stall(['tried'], now - 3_600_000); // Only the tried build froze: the next one gets no more room for it.
-    expect(stallAllowance(home, 'old', now)).toBe(5000);
+    const now = Date.now(), hour = 3_600_000, day = 24 * hour;
+    const froze = (build: string, at: number) => note(home, 'stall', 'check-in', 'did not answer', at, build);
+    const allowed = () => stallAllowance(home, 'old', now);
+    expect(allowed()).toBe(5000);
+    froze('old', now - 5 * day);
+    expect(allowed()).toBe(5000);
+    froze('tried', now - hour); // The same finding, but a build that was put back: no more room for the next one.
+    expect(findings(home)).toMatchObject([{ count: 2, builds: { old: now - 5 * day, tried: now - hour } }]);
+    expect(allowed()).toBe(5000);
+    froze('old', now - hour);
+    expect(allowed()).toBe(60_000);
+    froze('tried', now); // Still the machine's own habit.
+    expect(allowed()).toBe(60_000);
     expect(stallAllowance(home, undefined, now)).toBe(5000);
+    for (let n = 0; n < 12; n++) froze(`b${n}`, now + n);
+    expect(Object.keys(findings(home)[0].builds!)).toHaveLength(8);
   });
 
   it('names what stopped working, and only that', () => {

@@ -26,7 +26,8 @@ import type {
   ChatMessage,
   SendMessageRequest,
 } from './types.js';
-import { RPC_ERROR, GatewayEvents } from './types.js';
+import { InvalidParams, RPC_ERROR, GatewayEvents } from './types.js';
+import type { CronJobs } from './cron-jobs.js';
 import { registerShowcaseMethods } from './methods/showcase-methods.js';
 import { packStatus } from '../lan/pack.js';
 import { packFind } from '../lan/find.js';
@@ -83,7 +84,6 @@ interface RateLimitEntry {
 
 type StreamCallback = (response: StreamingResponse) => void;
 
-class InvalidParams extends Error {}
 
 function rpcError(error: unknown) {
   return {
@@ -126,6 +126,8 @@ export class GatewayServer {
     stream?: StreamCallback
   ) => Promise<AgentResponse>;
   private sessionStore = new Map<string, ChatSession>();
+  /** Answers being written now, by run. */
+  private answering = new Map<string, { sessionKey: string; stop(): void }>();
   private channelRegistry?: {
     getStatusList(): { id: string; type: string; connected: boolean; configured: boolean; running: boolean; lastActivity?: string; lastConnectedAt?: string; messageCount: number }[];
     sendMessage(request: SendMessageRequest): Promise<void>;
@@ -135,13 +137,7 @@ export class GatewayServer {
     configureChannel(type: string, config: Record<string, unknown>): void;
     getChannelConfig(type: string): { config: Record<string, unknown>; fields: { key: string; label: string; type: string; required: boolean }[] };
   };
-  private cronService?: {
-    list(): { id: string; name: string; schedule: string; enabled: boolean }[];
-    run(id: string): Promise<void>;
-    enable(id: string): Promise<void>;
-    disable(id: string): Promise<void>;
-    getRunLogs?(jobId?: string): unknown[];
-  };
+  private cronService?: CronJobs;
   private agentList?: () => { id: string; type: string; description?: string; capabilities?: string[]; tools?: { name: string; description?: string }[]; channels?: { type: string; connected: boolean }[] }[];
   private cronStore: Record<string, unknown>[] = [];
 
@@ -260,13 +256,7 @@ export class GatewayServer {
     this.channelRegistry = registry;
   }
 
-  setCronService(service: {
-    list(): { id: string; name: string; schedule: string; enabled: boolean }[];
-    run(id: string): Promise<void>;
-    enable(id: string): Promise<void>;
-    disable(id: string): Promise<void>;
-    getRunLogs?(jobId?: string): unknown[];
-  }): void {
+  setCronService(service: CronJobs): void {
     this.cronService = service;
   }
 
@@ -297,7 +287,14 @@ export class GatewayServer {
 
     const host = this.config.bind === 'loopback' ? '127.0.0.1' : '0.0.0.0';
 
-    this.httpServer = createServer((req, res) => this.handleHttpRequest(req, res));
+    this.httpServer = createServer((req, res) => {
+      // One odd request must not end the gateway for everybody: an error nobody catches here does.
+      try { this.handleHttpRequest(req, res); } catch (error) {
+        console.error('Gateway request failed:', error);
+        if (!res.headersSent) res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Bad request' }));
+      }
+    });
 
     this.wss = new WebSocketServer({
       server: this.httpServer,
@@ -578,12 +575,20 @@ export class GatewayServer {
 
   private serveStaticFile(req: IncomingMessage, res: ServerResponse): void {
     const webRoot = this.config.webRoot!;
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-    const filePath = decodeURIComponent(url.pathname);
+    let filePath: string;
+    // A page elsewhere can ask for any address here, also one that is none ("/%").
+    try { filePath = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname); } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Bad request' }));
+      return;
+    }
+    // The control panel acts for the owner, so no other site may show it in a frame and borrow a click.
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
 
     // Guard against path traversal
     const resolved = path.resolve(webRoot, '.' + filePath);
-    if (!resolved.startsWith(path.resolve(webRoot))) {
+    if (resolved !== path.resolve(webRoot) && !resolved.startsWith(path.resolve(webRoot) + path.sep)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Forbidden' }));
       return;
@@ -971,6 +976,15 @@ export class GatewayServer {
       { requiresAuth: true }
     );
 
+    // Stop: no more words of this answer arrive, and none of it is kept. What the model or a tool is doing at that
+    // moment runs to its end; a command that was started is not undone.
+    this.registerMethod('chat.abort', async (params: { runId?: string; sessionKey?: string; sessionId?: string }) => {
+      const key = params.sessionKey ?? params.sessionId;
+      const found = [...this.answering].filter(([id, run]) => (params.runId ? id === params.runId : !!key) && (!key || run.sessionKey === key));
+      for (const [, run] of found) run.stop();
+      return { aborted: found.length > 0, runId: params.runId ?? found[0]?.[0] };
+    }, { requiresAuth: true });
+
     // Legacy agent method (also works)
     this.registerMethod(
       'agent',
@@ -1056,105 +1070,60 @@ export class GatewayServer {
       return this.channelRegistry.getChannelConfig(params.type);
     });
 
-    // Cron methods — uses cronService if available, falls back to built-in store
-    this.registerMethod('cron.list', async () => {
-      if (this.cronService) return this.cronService.list();
-      return this.cronStore;
-    });
-    this.registerMethod('cron.add', async (params: Record<string, unknown>) => {
+    // Cron. With a scheduler every change goes to the jobs it runs; without one (tests, a bare server) to a plain list.
+    const jobId = (params: { jobId?: unknown }) => {
+      if (typeof params.jobId !== 'string' || !params.jobId) throw new InvalidParams('jobId required');
+      return params.jobId;
+    };
+    const stored = (id: string) => this.cronStore.find(j => (j as { id: string }).id === id) as Record<string, unknown> | undefined;
+    const known = <T>(job: T | undefined, id: string): T => { if (!job) throw new InvalidParams(`Job not found: ${id}`); return job; };
+    const add = async (params: Record<string, unknown>) => {
+      if (this.cronService) return this.cronService.add(params);
       const job = { id: `cron_${randomUUID().slice(0, 8)}`, ...params };
       this.cronStore.push(job);
       this.saveCronStore();
       return job;
-    }, { requiresAuth: true });
-    this.registerMethod('cron.remove', async (params: { jobId: string }) => {
-      this.cronStore = this.cronStore.filter((j) => (j as { id: string }).id !== params.jobId);
+    };
+    const remove = async (params: { jobId: string }) => {
+      const id = jobId(params);
+      if (this.cronService) {
+        if (!await this.cronService.remove(id)) throw new InvalidParams(`Job not found: ${id}`);
+        return { removed: true };
+      }
+      this.cronStore = this.cronStore.filter(j => (j as { id: string }).id !== id);
       this.saveCronStore();
       return { removed: true };
-    }, { requiresAuth: true });
-    this.registerMethod('cron.run', async (params: { jobId: string }) => {
-      if (this.cronService) {
-        await this.cronService.run(params.jobId);
-        return { triggered: true };
-      }
-      // Fallback: trigger via agent handler if available
-      const job = this.cronStore.find((j) => (j as { id: string }).id === params.jobId) as Record<string, unknown> | undefined;
-      if (!job) throw new Error('Job not found');
-      if (this.agentHandler) {
-        const payload = job.payload as { message?: string } | undefined;
-        const message = payload?.message || `Run cron job: ${(job as { name?: string }).name || params.jobId}`;
-        // Fire-and-forget so the RPC call returns immediately
-        this.agentHandler({ message, agentId: (job.agentId as string) || undefined }).catch((err) => {
-          console.error(`Cron job ${params.jobId} failed:`, err);
-        });
-        return { triggered: true };
-      }
-      throw new Error('No cron service or agent handler configured');
-    }, { requiresAuth: true });
-    this.registerMethod('cron.enable', async (params: { jobId: string; enabled: boolean }) => {
-      // Update in built-in store
-      const job = this.cronStore.find((j) => (j as { id: string }).id === params.jobId) as Record<string, unknown> | undefined;
-      if (job) {
-        job.enabled = params.enabled;
-        this.saveCronStore();
-        return { enabled: params.enabled };
-      }
-      if (!this.cronService) throw new Error('Cron service not configured');
-      if (params.enabled) await this.cronService.enable(params.jobId);
-      else await this.cronService.disable(params.jobId);
-      return { enabled: params.enabled };
-    }, { requiresAuth: true });
-
-    // ── Cron method aliases (menu bar app uses different names) ──
-    this.registerMethod('cron.create', async (params: Record<string, unknown>) => {
-      const job = { id: `cron_${randomUUID().slice(0, 8)}`, ...params };
-      this.cronStore.push(job);
+    };
+    const update = async (id: string, change: Record<string, unknown>) => {
+      if (this.cronService) return known(await this.cronService.update(id, change), id);
+      const job = Object.assign(known(stored(id), id), change);
       this.saveCronStore();
       return job;
-    }, { requiresAuth: true });
-    this.registerMethod('cron.delete', async (params: { jobId: string }) => {
-      this.cronStore = this.cronStore.filter((j) => (j as { id: string }).id !== params.jobId);
-      this.saveCronStore();
-      return { removed: true };
-    }, { requiresAuth: true });
-    this.registerMethod('cron.trigger', async (params: { jobId: string }) => {
-      if (this.cronService) {
-        await this.cronService.run(params.jobId);
-        return { triggered: true };
-      }
-      throw new Error('No cron service configured');
-    }, { requiresAuth: true });
-    this.registerMethod('cron.pause', async (params: { jobId: string }) => {
-      if (this.cronService) { await this.cronService.disable(params.jobId); }
-      else {
-        const job = this.cronStore.find((j) => (j as { id: string }).id === params.jobId) as Record<string, unknown> | undefined;
-        if (job) { job.enabled = false; this.saveCronStore(); }
-      }
-      return { enabled: false };
-    }, { requiresAuth: true });
-    this.registerMethod('cron.resume', async (params: { jobId: string }) => {
-      if (this.cronService) { await this.cronService.enable(params.jobId); }
-      else {
-        const job = this.cronStore.find((j) => (j as { id: string }).id === params.jobId) as Record<string, unknown> | undefined;
-        if (job) { job.enabled = true; this.saveCronStore(); }
-      }
-      return { enabled: true };
-    }, { requiresAuth: true });
-    this.registerMethod('cron.get', async (params: { jobId: string }) => {
-      const job = this.cronStore.find((j) => (j as { id: string }).id === params.jobId);
-      if (!job) throw new Error(`Job not found: ${params.jobId}`);
-      return job;
-    });
-    this.registerMethod('cron.logs', async (params: Record<string, unknown>) => {
-      if (this.cronService) {
-        const svc = this.cronService as unknown as { getRunLogs?: (jobId?: string) => unknown[] };
-        if (svc.getRunLogs) {
-          const logs = svc.getRunLogs(params.jobId as string | undefined);
-          return { runs: logs };
-        }
-      }
-      return { runs: [] };
-    });
+    };
+    const run = async (params: { jobId: string }) => {
+      const id = jobId(params);
+      const job = known(this.cronService ? this.cronService.get(id) : stored(id), id) as { name?: string; agentId?: string; payload?: { message?: string } };
+      // Answered at once: a job can take minutes. How it went is in its run history.
+      if (this.cronService) void this.cronService.run(id).catch(error => console.error(`Cron job ${id} failed:`, error));
+      else if (this.agentHandler) {
+        void this.agentHandler({ message: job.payload?.message || `Run cron job: ${job.name || id}`, agentId: job.agentId || undefined })
+          .catch(error => console.error(`Cron job ${id} failed:`, error));
+      } else throw new Error('No cron service or agent handler configured');
+      return { triggered: true };
+    };
+    const runs = async (params: { jobId?: string }) => ({ runs: this.cronService?.runs(params.jobId) ?? [] });
+    // The web page and the menu bar app have a name each for the same thing.
+    this.registerMethod('cron.list', async () => this.cronService ? this.cronService.list() : this.cronStore);
+    this.registerMethod('cron.get', async (params: { jobId: string }) => known(this.cronService ? this.cronService.get(jobId(params)) : stored(jobId(params)), params.jobId));
+    for (const name of ['cron.runs', 'cron.logs']) this.registerMethod(name, runs);
+    for (const name of ['cron.add', 'cron.create']) this.registerMethod(name, add, { requiresAuth: true });
+    for (const name of ['cron.remove', 'cron.delete']) this.registerMethod(name, remove, { requiresAuth: true });
+    for (const name of ['cron.run', 'cron.trigger']) this.registerMethod(name, run, { requiresAuth: true });
+    this.registerMethod('cron.update', async ({ jobId: id, ...change }: Record<string, unknown>) => update(jobId({ jobId: id }), change), { requiresAuth: true });
+    const enable = async (params: { jobId: string }, enabled: boolean) => { await update(jobId(params), { enabled }); return { enabled }; };
+    this.registerMethod('cron.enable', (params: { jobId: string; enabled: boolean }) => enable(params, params.enabled), { requiresAuth: true });
+    this.registerMethod('cron.pause', (params: { jobId: string }) => enable(params, false), { requiresAuth: true });
+    this.registerMethod('cron.resume', (params: { jobId: string }) => enable(params, true), { requiresAuth: true });
 
     // Connection methods
     this.registerMethod('connections.list', async () => {
@@ -1237,7 +1206,17 @@ export class GatewayServer {
 
     let pending = '';
     let finished = false;
+    let stopped = false;
     let timer: NodeJS.Timeout | undefined;
+    const halt = new AbortController();
+    this.answering.set(runId, { sessionKey, stop: () => {
+      stopped = finished = true;
+      halt.abort();
+      clearTimeout(timer);
+      pending = '';
+      this.answering.delete(runId);
+      this.broadcastEvent(GatewayEvents.CHAT, { runId, sessionKey, state: 'aborted' });
+    } });
     const flush = () => {
       timer = undefined;
       if (!pending) return;
@@ -1268,12 +1247,13 @@ export class GatewayServer {
     };
     try {
       const result = await this.agentHandler(
-        { message, sessionId: sessionKey },
+        { message, sessionId: sessionKey, signal: halt.signal },
         stream === false ? undefined : onStream,
       );
 
-      if (this.sessionStore.has(sessionKey)) this.deliverChat(sessionKey, runId, result.content || '');
+      if (!stopped && this.sessionStore.has(sessionKey)) this.deliverChat(sessionKey, runId, result.content || '');
     } catch (error) {
+      if (stopped) return;
       this.broadcastEvent(GatewayEvents.CHAT, {
         runId, sessionKey,
         state: 'error',
@@ -1281,6 +1261,7 @@ export class GatewayServer {
       });
     } finally {
       finished = true;
+      this.answering.delete(runId);
       clearTimeout(timer);
     }
   }

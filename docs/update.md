@@ -34,6 +34,10 @@ It does what a careful person does by hand, in this order, and stops at the firs
 10. If step 7, 8 or 9 fails it puts the previous build back, restarts, and raises a card saying what was undone and
     why. That build is not tried again on this machine until a newer one is out (or `--force`).
 
+The control panel (the web page on the gateway's port) is built into `typescript/dist/ui`, so it moves and goes back with the
+build. If this machine cannot build it, the page of before is kept and the update goes on; `npm run build:page` in
+`typescript/` builds it later.
+
 `openrappter update --to <commit>` takes that build instead of the newest one. It must be part of the channel, and a copy
 never goes back this way (`--rollback` does that).
 

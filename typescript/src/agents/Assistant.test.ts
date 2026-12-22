@@ -128,6 +128,39 @@ describe('Assistant (direct Copilot API)', () => {
     expect(systemMsg!.content).toContain('Execute shell commands');
   });
 
+  it('does not remember an answer that was stopped, whenever that was, and goes on without it', async () => {
+    mockChatResponses = [{ content: 'first' }, { content: 'STOPPED' }, { content: 'other' }, { content: 'third' }];
+    const assistant = new Assistant(makeAgents());
+    const said = () => (capturedMessages as { content: string }[]).slice(1).map(m => m.content);
+    await assistant.getResponse('one', undefined, undefined, 's');
+    // At once: the model is not even asked.
+    const early = new AbortController();
+    const never = assistant.getResponse('never', undefined, undefined, 's', early.signal);
+    early.abort();
+    await expect(never).rejects.toThrow();
+    // While the model writes, and somebody else is answered in the same conversation meanwhile.
+    const late = new AbortController();
+    const running = assistant.getResponse('two', undefined, undefined, 's', late.signal);
+    await vi.waitFor(() => expect(said()).toContain('two'));
+    const beside = assistant.getResponse('my name is Rex', undefined, undefined, 's');
+    late.abort();
+    await running.catch(() => undefined);
+    await beside;
+    await assistant.getResponse('three', undefined, undefined, 's');
+    expect(said()).toEqual(['one', 'first', 'my name is Rex', expect.any(String), 'three']);
+  });
+
+  it('starts no tool once it was stopped, also not the second one of the same reply', async () => {
+    const call = (id: string) => ({ id, type: 'function' as const, function: { name: 'Slow', arguments: '{}' } });
+    mockChatResponses = [{ content: null, tool_calls: [call('a'), call('b')] }, { content: 'done' }] as typeof mockChatResponses;
+    const halt = new AbortController();
+    const execute = vi.fn(async () => { halt.abort(); return 'ok'; });
+    const agent = { name: 'Slow', metadata: { name: 'Slow', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }, execute };
+    const assistant = new Assistant(new Map([['Slow', agent as never]]));
+    await expect(assistant.getResponse('go', undefined, undefined, 't', halt.signal)).rejects.toThrow();
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('takes over an earlier conversation once, and not over one it has in mind', async () => {
     mockChatResponses = [{ content: 'ok' }];
     const assistant = new Assistant(makeAgents());

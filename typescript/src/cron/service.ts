@@ -219,8 +219,9 @@ export class CronService {
       logEntry.completedAt = new Date().toISOString();
 
       // Update job timestamps
-      job.lastRun = logEntry.completedAt;
-      this.jobs.set(id, job);
+      // On the job as it is now: it can have been changed, paused or removed while it ran.
+      const current = this.jobs.get(id);
+      if (current) current.lastRun = logEntry.completedAt;
 
       this.emit({ type: 'job:executed', jobId: id, timestamp: logEntry.completedAt, data: { result } });
       return result;

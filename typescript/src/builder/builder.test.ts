@@ -67,6 +67,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(git(bare, 'log', '-1', '--format=%an %ae', `build/${f.id}`)).toBe('OpenRappter builder builder@openrappter.invalid');
     expect(git(bare, 'ls-tree', '-r', '--name-only', `build/${f.id}`).split('\n')).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
     expect(did('create')[0]).not.toContain('--draft');
+    expect(readFileSync(join(home, 'build/checkout/.openrappter-build/review.md'), 'utf8')).toContain('Checks that ran: npm test.');
     expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain(`finding ${f.id}`);
     expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 7, approved: true, head: git(bare, 'rev-parse', `build/${f.id}`) });
     // It is not built twice.
@@ -594,7 +595,7 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
     const dir = join(root, 'work');
     mkdirSync(bin); mkdirSync(join(dir, 'typescript'), { recursive: true });
     const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${join(root, 'called')}\n${body}\n`, { mode: 0o700 });
-    tool('npm', `[ "$1" = test ] || exit 0\nprintf ' FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n'; exit 1`);
+    tool('npm', `[ "$1" = test ] || exit 0\nprintf ' FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n Test Files  2 failed | 9 passed (11)\\n'; exit 1`);
     tool('npx', alone);
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     return dir;
@@ -617,7 +618,11 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
 
   it('does not call it chance when nothing says which file failed, or when very many did', () => {
     expect(failedFiles('Error: Cannot find module')).toEqual([]);
-    expect(failedFiles(Array.from({ length: 13 }, (_, i) => ` FAIL  src/t${i}.test.ts > x`).join('\n'))).toEqual([]);
-    expect(failedFiles('\x1b[31m FAIL \x1b[39m src/a.test.ts > x')).toEqual(['src/a.test.ts']);
+    expect(failedFiles(Array.from({ length: 13 }, (_, i) => ` FAIL  src/t${i}.test.ts > x`).join('\n') + '\n Test Files  13 failed (20)')).toEqual([]);
+    const one = '\x1b[31m FAIL \x1b[39m src/a.test.ts > x\n';
+    expect(failedFiles(`${one} Test Files  1 failed | 4 passed (5)`)).toEqual(['src/a.test.ts']);
+    // A real failure must not hide behind a chance one: an error outside any test, or a line lost from a long log.
+    expect(failedFiles(`${one}⎯ Unhandled Errors ⎯\nError: REAL\n Test Files  1 failed | 4 passed (5)\n     Errors  1 error`)).toEqual([]);
+    expect(failedFiles(`${one} Test Files  2 failed | 3 passed (5)`)).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ import { call } from './client.js';
 import { digestHive } from './digest.js';
 import { mentions } from './find.js';
 import { dig, harvest } from './harvest.js';
-import { holdingFacts, holdings, stat } from './holdings.js';
+import { holdingFacts, holdings, stat, inventoryReady } from './holdings.js';
 import { append, changes, exchangeDeltas, history } from './ledger.js';
 import { lastSeenAt, recentlySeen, retries } from './outbox.js';
 import { config, homeDir, identity, localPeer, peers, type LocalPeer } from './peers.js';
@@ -153,7 +153,9 @@ async function pass(home: string, opts: Options) {
     s.safe = v.safe = checkShelf(home);
     record('tidy', s.safe ? [] : ['Check shelf hashes']);
   }
-  if (wants('sense', due('sense')) && ready() && v.disk) {
+  // These read the inventory. Before a gateway's first scan is done they wait for a later pass.
+  const listed = () => ready() && inventoryReady(home);
+  if (wants('sense', due('sense')) && listed() && v.disk) {
     const items = holdings(home, 'homeostasis').items.filter(i => i.kind !== 'bench');
     const past = history(home).filter(d => d.kind !== 'loose');
     result.changes = changes(id, past, items.map(i => ({ ...i, copies: i.copies ?? 1 })), now);
@@ -168,7 +170,7 @@ async function pass(home: string, opts: Options) {
     }
   }
   update();
-  if (wants('digest', due('digest')) && ready() && v.disk && v.safe && v.paired && local) {
+  if (wants('digest', due('digest')) && listed() && v.disk && v.safe && v.paired && local) {
     const issues: string[] = [];
     if (!dry) {
       for (const { peer, inbound } of live) {
@@ -185,7 +187,7 @@ async function pass(home: string, opts: Options) {
     record('digest', issues);
   }
   update();
-  if (wants('harvest', true) && ready() && self.level === 'competent') {
+  if (wants('harvest', true) && listed() && self.level === 'competent') {
     let running = true;
     const check = !opts.gateway && setInterval(async () => {
       const h = await gatewayHealth(port);

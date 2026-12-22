@@ -15,7 +15,6 @@ here = Path(__file__).resolve().parent
 rar = Path(sys.argv[1]).resolve()
 spec = importlib.util.spec_from_file_location("rar_card", rar / "cards" / "rar_card.py")
 cards = importlib.util.module_from_spec(spec)
-sys.path.insert(0, str(rar))
 spec.loader.exec_module(cards)
 
 genus = sorted((here.parent / "docs" / "lineages" / "genus").glob("*.json"), key=lambda p: int(p.stem))
@@ -25,7 +24,11 @@ if "'''" in frame:
 source = (here / "self_building_agent.py").read_text(encoding="utf-8")
 if source.count("@@FRAME@@") != 1:
     raise SystemExit("the agent has no single place for the frame")
-files = {"self_building_agent.py": source.replace("@@FRAME@@", frame.strip()).encode("utf-8"),
+sys.path.insert(0, str(rar))
+from tools.stamp_ticket import stamp_source  # noqa: E402  RAR's own loading header, so that card and catalog hold the same bytes
+agent = stamp_source(source.replace("@@FRAME@@", frame.strip()).encode("utf-8"),
+                     {"name": "@kody-w/self_building_agent", "_file": "agents/@kody-w/self_building_agent.py"})
+files = {"self_building_agent.py": agent,
          "frame.json": frame.encode("utf-8"), "face.json": (here / "face.json").read_bytes()}
 body, named = Path(sys.argv[2]).read_bytes(), json.loads(frame)["payload"]["body"]
 if hashlib.sha256(body).hexdigest() != named["sha256"]:

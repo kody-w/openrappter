@@ -28,15 +28,16 @@ It runs on macOS and Linux.
 2. Makes a fresh clone of `main` in `<home>/build/checkout` for the assistants, and another the builder keeps to itself
    and removes afterwards. Your own checkouts are never touched.
 3. The **writer** looks for the cause, fixes it and adds a test. If the code is not at fault it says so and stops.
-4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. The
-   pull request names the ones that ran. CI adds its private-text check and the other systems.
+4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. Test
+   files that fail are run again by themselves, since a busy machine makes a few run out of time. The pull request names
+   what ran, and what passed only then. CI adds its private-text check and the other systems.
 5. The **reader** gets the fault and the diff and looks for reasons not to merge. It is a different assistant when two
    are installed, always a session of its own, and it cannot edit.
 6. Failed checks and objections go back to the writer, three rounds at most.
 7. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
    pack, home folder paths, common kinds of key. Binary files, links and files git ignores are refused, because nobody
-   could read them. It is a search for known shapes, not a proof: a machine name of three
-   letters or fewer is not looked for.
+   could read them. It is a search for known shapes, not a proof: a name of three letters
+   or fewer is found only next to `/`, `\` or `@`, and one that is an ordinary word, such as `main` or `dev`, not at all.
 8. Opens the pull request. If the reader still objects it is a draft that lists the objections. If the checks never
    passed nothing is published.
 

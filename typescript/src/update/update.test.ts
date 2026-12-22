@@ -8,6 +8,10 @@ import { answer, listOpen } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
 import { tried, stallAllowance, check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
 
+// Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
+// and a test cut off midway leaves its folder in use for the cleanup.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 describe('self-update', () => {
   let root: string;
   let origin: string;
@@ -68,7 +72,7 @@ describe('self-update', () => {
   });
   afterEach(() => {
     vi.unstubAllEnvs();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('reports where the copy stands without touching it', async () => {

@@ -1,0 +1,3 @@
+
+# Every change adds a line at the same place. Keep both sides instead of stopping on a conflict.
+CHANGELOG.md merge=union

@@ -7,7 +7,7 @@
  * Mirrors Python agents/shell_agent.py
  */
 
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs/promises';
 import path from 'path';
@@ -15,8 +15,12 @@ import os from 'os';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
+import { gitEnv, gitPlace } from '../security/git-places.js';
+import { shellWords } from '../security/git-safety.js';
+import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export class ShellAgent extends BasicAgent {
   /** Enforces injection detection, safe-binary allowlisting, and approval tokens. */
@@ -140,8 +144,11 @@ export class ShellAgent extends BasicAgent {
     const normalized = this.execSafety.normalizeCommand(command);
     const safety = this.execSafety.checkCommand(normalized);
 
-    if (!safety.safe || safety.requiresApproval) {
-      const reason = safety.reason ?? `Dual-use binary '${safety.binary}' requires explicit approval`;
+    const git = safety.binary === 'git';
+    const place = git && safety.safe && !safety.requiresApproval ? await gitPlace(command) : undefined;
+
+    if (!safety.safe || safety.requiresApproval || place) {
+      const reason = place ?? safety.reason ?? `Dual-use binary '${safety.binary}' requires explicit approval`;
       if (approvalId) {
         const consumed = this.execSafety.consumeApprovalToken(approvalId, normalized);
         if (!consumed.ok) {
@@ -166,10 +173,15 @@ export class ShellAgent extends BasicAgent {
     }
 
     try {
-      const { stdout, stderr } = await execAsync(command, {
-        timeout: 30000,
-        cwd: process.cwd(),
-      });
+      const options = { timeout: 30000, cwd: process.cwd() };
+      // An approved command runs as it was approved. A git command nobody was asked about runs from the words that were
+      // checked, without a shell that could make others of them.
+      const asked = !safety.safe || safety.requiresApproval || place;
+      const running = git && !asked
+        ? execFileAsync('git', shellWords(command)!.slice(1), { ...options, env: gitEnv(command) })
+        : execAsync(command, options);
+      if (git) running.child.stdin?.end(); // Some git commands read a list from there and would wait for it.
+      const { stdout, stderr } = await running;
 
       const output = stdout || stderr;
       return JSON.stringify({
@@ -235,6 +247,11 @@ export class ShellAgent extends BasicAgent {
 
     try {
       const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
+      if (await isProtectedFile(resolvedPath)) {
+        return JSON.stringify({ status: 'error', blocked: true,
+          message: inGitFolder(resolvedPath) ? `Not written: ${resolvedPath} is in a repository's own .git folder, where git keeps what it starts. Use git commands.`
+            : `Not written: ${resolvedPath} belongs to OpenRappter itself (approvals, settings, sign-ins, code). Only its owner changes that; use the workspace folder.` });
+      }
       await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
       await fs.writeFile(resolvedPath, content);
 

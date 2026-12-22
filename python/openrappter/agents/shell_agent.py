@@ -17,6 +17,7 @@ If no explicit action is provided, the agent infers intent from the query:
 """
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -24,10 +25,25 @@ from openrappter.agents.basic_agent import BasicAgent
 
 try:
     from openrappter.security.exec_safety import ExecSafety
+    from openrappter.security.git_places import git_env, git_place
+    from openrappter.security.git_safety import shell_words
 except ModuleNotFoundError:
     # The brainstem loads single-file agents in isolation. Keep non-shell
     # actions discoverable there, but fail closed if the safety module is absent.
     ExecSafety = None
+
+try:
+    from openrappter.security.protected_files import is_protected_file
+except ModuleNotFoundError:
+    def is_protected_file(path) -> bool:
+        """Loaded alone, without the rules: nothing in the OpenRappter home may be written, the workspace included."""
+        def real(p):
+            return os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))).lower()
+        homes = [real(os.getenv("OPENRAPPTER_HOME") or "~/.openrappter")]
+        if os.getenv("OPENRAPPTER_NEEDS_DIR"):
+            homes.append(real(os.environ["OPENRAPPTER_NEEDS_DIR"]))
+        at = real(path)
+        return any(at == home or at.startswith(home + os.sep) for home in homes)
 
 
 class ShellAgent(BasicAgent):
@@ -154,8 +170,11 @@ class ShellAgent(BasicAgent):
         normalized = self._exec_safety.normalize_command(command)
         safety = self._exec_safety.check_command(normalized)
 
-        if not safety.safe or safety.requires_approval:
-            reason = safety.reason or f"Dual-use binary '{safety.binary}' requires explicit approval"
+        git = safety.binary == 'git'
+        place = git_place(command) if git and safety.safe and not safety.requires_approval else None
+
+        if not safety.safe or safety.requires_approval or place:
+            reason = place or safety.reason or f"Dual-use binary '{safety.binary}' requires explicit approval"
             if approval_id:
                 consumed = self._exec_safety.consume_approval_token(approval_id, normalized)
                 if not consumed.ok:
@@ -178,13 +197,18 @@ class ShellAgent(BasicAgent):
                 })
 
         try:
+            # An approved command runs as it was approved. A git command nobody was asked about runs from the words that
+            # were checked, without a shell that could make others of them.
+            unasked = git and safety.safe and not safety.requires_approval and not place
             result = subprocess.run(
-                command,
-                shell=True,
+                shell_words(command) if unasked else command,
+                shell=not unasked,
+                stdin=subprocess.DEVNULL if git else None,  # Some git commands read a list from there and would wait.
                 capture_output=True,
                 text=True,
                 timeout=30,
-                cwd=Path.cwd()
+                cwd=Path.cwd(),
+                env=git_env(command) if unasked else None
             )
             
             output = result.stdout or result.stderr
@@ -259,6 +283,14 @@ class ShellAgent(BasicAgent):
         
         try:
             p = Path(path).expanduser()
+            if is_protected_file(p):
+                return json.dumps({
+                    "status": "error",
+                    "blocked": True,
+                    "message": f"Not written: {p} belongs to OpenRappter itself (approvals, settings, "
+                               "sign-ins, code) or is in a repository's own .git folder. Only the owner "
+                               "changes that; use the workspace folder, or git commands."
+                })
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content)
             

@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+// The stand-in Keeper is a script started through its first line. Windows starts only programs, and no .exe can be
+// made here, so the tests that run it apply on macOS and Linux.
+const script = process.platform === 'win32' ? it.skip : it;
+
 describe('Keeper CLI', () => {
   let home: string;
   let binary: string;
@@ -19,7 +23,7 @@ process.exitCode = 4;
 `, { mode: 0o755 });
   });
 
-  afterEach(() => rmSync(home, { recursive: true, force: true }));
+  afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   function run(...args: string[]) {
     return spawnSync(process.execPath, ['--no-deprecation', '--import', 'tsx', ...args], {
@@ -29,7 +33,7 @@ process.exitCode = 4;
     });
   }
 
-  it('preserves arguments, standard streams and exit status', () => {
+  script('preserves arguments, standard streams and exit status', () => {
     const args = ['--json', 'ask', `What's "my deck"?`, '--status', '--help', '--version', '--', '', '$HOME'];
     const result = run('src/index.ts', 'keeper', ...args);
     expect(result.stderr).toBe('from stdin\n');
@@ -37,7 +41,7 @@ process.exitCode = 4;
     expect(result.status).toBe(4);
   });
 
-  it.each([['deck', 'use'], ['carry', 'restore']])('forwards %s as a Keeper subcommand', (name, action) => {
+  script.each([['deck', 'use'], ['carry', 'restore']])('forwards %s as a Keeper subcommand', (name, action) => {
     const args = [name, action, 'My AI', '--json'];
     const result = run('src/index.ts', ...args);
     expect(result.stdout).toBe(`${JSON.stringify(args)}\n`);
@@ -51,7 +55,7 @@ process.exitCode = 4;
     `);
   }
 
-  it.each(['keeper/target/release', '.'])('finds Keeper in %s without the override', (dir) => {
+  script.each(['keeper/target/release', '.'])('finds Keeper in %s without the override', (dir) => {
     mkdirSync(join(home, dir), { recursive: true });
     renameSync(binary, join(home, dir, 'rar-keeper'));
     binary = '';

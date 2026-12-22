@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, it } from 'vitest';
-import { lastSleep, watchStalls, type Sleep } from './stall-watch.js';
+import { lastSleep, watchStalls, windowsSleep, windowsSleeps, type Sleep } from './stall-watch.js';
 
 /** Block the event loop for two seconds, with the machine's record of its last sleep given. */
 async function block(record: (from: number, to: number) => Sleep | undefined) {
@@ -40,6 +41,29 @@ it('counts the whole gap when the last sleep was earlier, or is not known', asyn
     expect(ms).toBeGreaterThanOrEqual(1950);
   }
 }, 15_000);
+
+it('works out a sleep on Windows from how much the total grew, and never more than the gap', async () => {
+  const totals: (number | undefined)[] = [1000, 61_000, undefined, 91_000, 91_000];
+  const slept = windowsSleeps(async () => totals.shift(), 5000, 0);
+  await sleep(20); // The first total is read once the gateway has settled.
+  expect(await slept(100_000, 62_000)).toEqual({ from: 40_000, to: 100_000 });
+  expect(await slept(200_000, 4000)).toBeUndefined(); // Too short to ask.
+  expect(totals).toHaveLength(3);
+  expect(await slept(300_000, 30_000)).toBeUndefined(); // No answer: the whole gap counts.
+  expect(await slept(400_000, 10_000)).toEqual({ from: 390_000, to: 400_000 }); // Held against the last known total.
+  expect(await slept(500_000, 10_000)).toBeUndefined(); // It did not grow: a real stall.
+});
+
+it('treats a gap before the first total as awake', async () => {
+  const slept = windowsSleeps(async () => 5_000_000, 5000, 60_000);
+  expect(await slept(100_000, 10_000)).toBeUndefined();
+});
+
+it.runIf(process.platform === 'win32')('reads how long Windows has slept', async () => {
+  const total = await windowsSleep();
+  expect(total).toBeGreaterThanOrEqual(0);
+  expect(total).toBeLessThan(os.uptime() * 1000);
+}, 25_000);
 
 it.runIf(process.platform === 'darwin')('reads the record macOS keeps', async () => {
   const record = await lastSleep();

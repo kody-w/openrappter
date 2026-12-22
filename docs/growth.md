@@ -55,8 +55,15 @@ Before building, ask which of the two it is. If one copy needs it, it grows ther
 wants it, that copy takes it in by its own choice ([absorb](absorb.md)). It becomes bone only when copies cannot live
 without it. An update changes the bones and leaves what a copy has grown alone.
 
+**Becoming one again.** Copies live apart, and can still come together when there is a reason to. What makes that possible is
+the core they share: the Grail brainstem, a kernel that is pinned and never changes, and one written form for an agent.
+What grew on one fits on another because neither changed the core. So nothing a copy grows may alter it. In a joining both
+histories are kept, and nothing of either is overwritten.
+
 Working today: a copy can write itself an agent when asked, load it at once, keep it in its home folder and offer it to
-the others. Not there yet: noticing by itself what it keeps being asked for and cannot do, and growing that.
+the others, and a copy can take in another's agents, skills and documents, beside its own. Not there yet: noticing by itself
+what it keeps being asked for and cannot do, and growing that; and two copies becoming one, with memories and identities
+joined. A memory store is copied beside the other today, never merged.
 
 ## One cycle
 

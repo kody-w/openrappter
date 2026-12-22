@@ -22,6 +22,7 @@ import datetime
 import hashlib
 import http.server
 import io
+import ipaddress
 import json
 import lzma
 import os
@@ -32,6 +33,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -70,9 +72,12 @@ FRAME = json.loads(r'''
 
 CARD = "self-building.card.html"
 KEYS = {"spec", "kind", "stream_id", "seq", "utc", "payload", "payload_hash", "frame_hash", "prev", "prev_wave", "sig"}
+SHAPES = {"kind": r"[a-z0-9]+(?:[._-][a-z0-9]+)*", "stream_id": r"[A-Za-z0-9:@/._-]{1,300}",
+          "utc": r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", "payload_hash": r"[0-9a-f]{64}", "frame_hash": r"[0-9a-f]{64}"}
 LIMIT = 1024 * 1024  # RAPP/1: one frame is at most 1 MiB; what is larger goes beside it, named by its sha256
 SHOW = 24_000        # of a frame's payload, this many characters are shown at once
-PRIVATE = re.compile(r"PRIVATE[ _-]KEY|github_" r"pat_\w{20}|gh[pousr]_\w{20}|sk-[\w-]{20}|AKIA[0-9A-Z]{16}|xox[abprs]-[\w-]{10}")
+PRIVATE = re.compile(r"PRIVATE[ _-]KEY|github_" r"pat_\w{20}|gh[pousr]_\w{20}|sk-[\w-]{20}|AKIA[0-9A-Z]{16}|xox[abprs]-[\w-]{10}|AIza[\w-]{30}"
+                     r"|eyJ[\w-]{10,}\.[\w-]{10,}\.|Bearer\s+\S{12}|(?:password|passwd|secret|token|api[_-]?key)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{6}", re.I)
 
 
 def canonical(v):
@@ -95,6 +100,8 @@ def wrong(frame, before=None):
     try:
         if not isinstance(frame, dict) or set(frame) != KEYS or frame["spec"] != "rapp/1" or not isinstance(frame["payload"], dict):
             return "it is not a RAPP/1 frame"
+        if not all(isinstance(frame[k], str) and re.fullmatch(p, frame[k]) for k, p in SHAPES.items()) or type(frame["seq"]) is not int:
+            return "its envelope is not shaped as RAPP/1 asks"
         if digest("rapp/1:particle", frame["payload"]) != frame["payload_hash"]:
             return "its payload was changed after it was written"
         if digest("rapp/1:wave", {k: v for k, v in frame.items() if k not in ("frame_hash", "sig")}) != frame["frame_hash"]:
@@ -108,14 +115,34 @@ def wrong(frame, before=None):
         return str(e)
 
 
+def public(url):
+    """An https link to a public address, or ValueError: a frame's link must not reach into the person's own network."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username:
+        raise ValueError("only plain https links are followed")
+    if not os.environ.get("HTTPS_PROXY") and not os.environ.get("https_proxy"):    # behind a proxy, the proxy looks names up
+        for *_, address in socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM):
+            if not ipaddress.ip_address(address[0].split("%")[0]).is_global:
+                raise ValueError("that link leads into a private network")
+    elif re.fullmatch(r"localhost|[\d.]+|.*:.*|.*\.(?:local|internal|lan|home)|[^.]+", parts.hostname):
+        raise ValueError("that link leads into a private network")
+    return url
+
+
+class Public(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, public(newurl))
+
+
 def load(source):
     """A frame from its own text, an https link or a file."""
     if isinstance(source, dict):
         return source
     text = str(source).strip()
     if text.startswith("https://"):
+        text = public(text)
         text = re.sub(r"^https://github\.com/([^/]+/[^/]+)/blob/", r"https://raw.githubusercontent.com/\1/", text)
-        with urllib.request.urlopen(text, timeout=30) as reply:  # noqa: S310  (https only)
+        with urllib.request.build_opener(Public).open(text, timeout=30) as reply:
             data = reply.read(4 * LIMIT + 1)
     elif text.startswith("{"):
         data = text.encode("utf-8")
@@ -160,13 +187,18 @@ def find_card(card=None):
 
 def held(card, name):
     """The bytes of one file a RAR card carries, or None. The caller checks them."""
-    text = card.read_text(encoding="utf-8")
-    parts = json.loads(re.search(r'<script type="application/json" id="rapp-html-manifest">(.*?)</script>', text, re.S)[1])["parts"]
+    try:
+        text = card.read_text(encoding="utf-8")
+        manifest = re.search(r'<script type="application/json" id="rapp-html-manifest">(.*?)</script>', text, re.S)
+        parts = json.loads(manifest[1])["parts"] if manifest else []
+    except (ValueError, KeyError, TypeError):
+        return None
     for i, part in enumerate(parts):
         for j, file in enumerate(part["files"]):
             if file["path"].endswith("/files/" + name):
                 start = text.index(">", text.index(f'id="rapp-html-file-{i}-{j}"')) + 1
                 return base64.b64decode("".join(text[start:text.index("</script>", start)].split()))
+    return None
 
 
 def unpack(data, root):
@@ -212,7 +244,8 @@ def addresses():
 
 
 def show(frame):
-    text = json.dumps(frame["payload"], indent=1, ensure_ascii=False)
+    # "<" is written as JSON's own escape, so that no text in a frame can close the marks around it.
+    text = json.dumps(frame["payload"], indent=1, ensure_ascii=False).replace("<", "\\u003c")
     more = f"\n[{len(text) - SHOW} more characters: read the rest of the frame where it came from]" if len(text) > SHOW else ""
     signed = "signed, and the signature was not checked here" if frame["sig"] else "not signed"
     return (f"{frame['kind']}, number {frame['seq']} on {frame['stream_id']}, {frame['utc']}, hashes match, {signed}\n"
@@ -261,7 +294,7 @@ class SelfBuildingAgent(BasicAgent):
                 name = "the pasted frame" if str(source).lstrip().startswith("{") else str(source)
                 try:
                     frame = load(source)
-                except (OSError, ValueError) as e:
+                except (OSError, ValueError, RecursionError) as e:
                     return f"I could not read {name}: {e}. Nothing was started or written."
                 if problem := wrong(frame):
                     return f"I will not go on from {name}: {problem}. Nothing was started or written."
@@ -269,7 +302,7 @@ class SelfBuildingAgent(BasicAgent):
             if action == "check":
                 return "\n".join(f"{f['frame_hash']}: hashes match" for f in frames or [FRAME])
             return self.write(kwargs.get("payload"), frames) if action == "write" else self.start(frames)
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError, lzma.LZMAError, tarfile.TarError, subprocess.SubprocessError) as e:
             return f"Stopped: {e}"
 
     def start(self, given):
@@ -287,8 +320,9 @@ class SelfBuildingAgent(BasicAgent):
                    ("\nOpenRappter is installed here." if shutil.which("openrappter") or "openrappter" in sys.modules or
                     (folder().parent.parent / "config.json").exists() else
                     "\nOpenRappter was not found here. The loop works without it."))
-        out.append("NOW: tell the person in one or two plain sentences where this picks up and the one thing you will do next. Do it. "
-                   "Then call `write` with these frames and what came of it, so that whoever comes next can start from there.")
+        out.append("NOW: tell the person in one or two plain sentences where this picks up and the one thing you would do next. If they have "
+                   "not already told you to go ahead with that kind of work, wait for their yes. If what they build is something else than "
+                   "OpenRappter, use the loop for theirs and leave this list alone. When it is done, call `write` with these frames and what came of it, so that whoever comes next can start from there.")
         return "\n\n".join(out)
 
     def write(self, payload, frames):
@@ -331,6 +365,8 @@ class SelfBuildingAgent(BasicAgent):
             return "\n".join([f"The whole organism is in {root}: {count} files, all out of {card.name}. No network was used, and the "
                               "bytes are the ones this frame names. Nothing was run. Next, with the person's yes:",
                               *(f"- {step}" for step in grail["to_rebuild_from_nothing"]["from_the_card_alone"])])
+        if not shutil.which("git"):
+            return "Nothing was written: no card was found on this device, and git is not here to fetch the code. Name the card's file."
         out = ["No card was found on this device, so the code comes from GitHub. To do it with no network, name the card's file."]
         for name, lineage in grail["when_this_was_made"]["lineages"].items():
             place = root / name
@@ -340,7 +376,7 @@ class SelfBuildingAgent(BasicAgent):
                          ["-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"], ["fsck", "--no-dangling", "--no-progress"]):
                 did = subprocess.run(["git", "-C", str(place), *args], capture_output=True, text=True, timeout=600)
                 if did.returncode:
-                    return "\n".join([*out, f"Stopped at {name}: {did.stderr.strip()[-300:]}"])
+                    return "\n".join([*out, f"Stopped at {name}: {did.stderr.strip()[-300:]}", f"To try again, choose another folder than {root}."])
             at = subprocess.run(["git", "-C", str(place), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
             if at != lineage["tip"]:
                 return "\n".join([*out, f"Stopped at {name}: got {at}, not the commit this frame names."])
@@ -356,9 +392,12 @@ class SelfBuildingAgent(BasicAgent):
         here = addresses()
         if not here:
             return f"This device is on no network. Pass this file by AirDrop, Quick Share or a USB stick: {card}"
-        data = card.read_bytes()
+        body, data = FRAME["payload"]["body"], card.read_bytes()
+        inside = held(card, body["file"])
+        if inside is None or hashlib.sha256(inside).hexdigest() != body["sha256"]:
+            return f"Not offered: {card.name} is not this card. I hand on this card and no other file."
         words = re.search(rb'"chant":"([A-Z ]+)"', data)
-        path = "/" + uuid.uuid4().hex + "/" + card.name
+        path = "/" + uuid.uuid4().hex + "/" + CARD
 
         class One(http.server.BaseHTTPRequestHandler):
             timeout = 60
@@ -407,4 +446,5 @@ def main(args):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")    # a Windows console may know fewer letters than a frame
     print(main(sys.argv[1:]))

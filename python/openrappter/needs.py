@@ -125,7 +125,9 @@ def list_open() -> list[dict]:
         if not _ID.fullmatch(path.stem) or not path.is_file():
             continue
         card = get(path.stem)
-        if card and not _expired(card) and not _path(path.stem, ".answer.json").exists():
+        # A question raised again after its answer was archived is already answered.
+        if (card and not _expired(card) and not _path(path.stem, ".answer.json").exists()
+                and not _archived_answer(path.stem)):
             cards.append(card)
     return sorted(cards, key=lambda card: card["created"])
 
@@ -162,7 +164,32 @@ def read_answer(id: str) -> dict | None:
     result = _read(_path(id, ".answer.json"))
     if result and result.get("id") == id and "choice" in result:
         return result
-    return None
+    return _archived_answer(id)
+
+
+def _archived_answer(id: str) -> dict | None:
+    """Some participants file an answered card and its answer under ``archive/`` straight away. The decision
+    still counts: without this the asker never sees it and raises the same question again. It counts only with a
+    numbered choice that fits the archived card. A label or a note by an assistant is not an approval."""
+    folder = _path(id).parent / "archive"
+    reply = _read(folder / (id + ".answer.json"))
+    card = _read(folder / (id + ".json"))
+    if (not reply or reply.get("v") != 1 or reply.get("id") != id or not _timestamp(reply.get("answered"))
+            or not card or card.get("id") != id or not _valid_opts(card.get("opts"))):
+        return None
+    opts, choice = card["opts"], reply.get("choice")
+    if type(choice) is not int or not 1 <= choice <= len(opts):
+        return None
+    opt = opts[choice - 1]
+    if "label" in reply and reply["label"] != opt["label"]:
+        return None
+    result = {"v": 1, "id": id, "choice": choice, "label": opt["label"],
+              "by": reply["by"] if isinstance(reply.get("by"), str) else "archive", "answered": reply["answered"]}
+    if reply.get("standIn") is True:
+        result["standIn"] = True
+    if "action" in opt:
+        result["action"] = opt["action"]
+    return result
 
 
 def wait(id: str, timeout: float, poll: float = 0.25) -> dict | None:

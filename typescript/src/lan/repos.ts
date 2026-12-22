@@ -1,3 +1,4 @@
+import { isMainThread } from 'node:worker_threads';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,7 +33,8 @@ type Ref = z.infer<typeof refRecord>;
 
 function run(dir: string, args: string[], input?: string | Buffer, env?: NodeJS.ProcessEnv, maxBuffer = 32 * cap) {
   return execFileSync('git', ['--no-optional-locks', '--no-replace-objects', '-C', dir, ...args], {
-    input, maxBuffer, timeout: 30000, stdio: 'pipe', env: { ...process.env, GIT_NO_LAZY_FETCH: '1', ...env },
+    // The background scan holds nobody up, and on a busy machine one slow answer must not lose the whole of it.
+    input, maxBuffer, timeout: isMainThread ? 30_000 : 120_000, stdio: 'pipe', env: { ...process.env, GIT_NO_LAZY_FETCH: '1', ...env },
   });
 }
 export const git = (dir: string, ...args: string[]) => run(dir, args).toString().trim();

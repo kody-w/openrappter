@@ -20,7 +20,7 @@ import { releaseLease, takeLease } from '../cli/lease.js';
 import { call } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
 import { create } from '../needs/index.js';
-import { short, storeState, updateSettings, updateState } from './state.js';
+import { short, again, tried, storeState, updateSettings, updateState } from './state.js';
 export * from './state.js';
 
 const exec = promisify(execFile);
@@ -95,6 +95,7 @@ export interface Deps {
   /** Stop the gateway so files it holds open can be moved (Windows). The restart that follows starts it again. */
   stop: () => Promise<void>;
   restart: () => Promise<void>;
+  pause: (ms: number) => Promise<unknown>;
   reach: () => Promise<Reach[]>;
   /** Watch the restarted gateway. -> undefined when healthy, or why not. */
   watch: (build: string, seconds: number) => Promise<string | undefined>;
@@ -103,6 +104,8 @@ export interface Deps {
 export type Outcome = {
   status: 'updated' | 'current' | 'refused' | 'kept-local' | 'build-failed' | 'rolled-back' | 'no-checkout' | 'bad';
   message: string; from?: string; to?: string;
+  /** After going back: the previous build was seen answering. */
+  healthy?: boolean;
 };
 
 function swap(live: string, incoming: string, kept: string) {
@@ -178,10 +181,10 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     return { status: 'kept-local', from, to, message:
       `This copy has ${found.ahead} commit(s) of its own, so it stays as it is. The new build is fetched as ${short(to)}.` };
   }
-  const prior = updateState(home).bad[to];
+  const prior = tried(updateState(home), to);
   if (prior && !opts.force) {
     return { status: 'bad', from, to, message:
-      `Build ${short(to)} was tried here and put back: ${prior.reason}. It is tried again when a newer build is out, or now with --force.` };
+      `Build ${short(to)} was tried here and put back: ${prior.reason}. It is tried again ${again(prior)}, or now with --force.` };
   }
   const behind = found.behind;
   const who = `update-${process.pid}`;
@@ -283,11 +286,21 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     }
     deps.say('Restarting the gateway on the new build.');
     let why: string | undefined;
+    let lost: string[] = [];
     try {
       await deps.restart();
       deps.say(`Watching it for ${opts.soak ?? 90} seconds, then asking the pack.`);
       why = await deps.watch(short(to), opts.soak ?? 90);
-      why ??= regressions(before, await deps.reach())[0];
+      if (!why) {
+        // Another member can be busy for a minute or two. That is not this build's doing.
+        lost = regressions(before, await deps.reach());
+        for (let n = 0; lost.length && n < 9; n++) {
+          if (!n) deps.say(`Not yet: ${lost[0]}. Asking again for a few minutes.`);
+          await deps.pause(20_000);
+          lost = regressions(before, await deps.reach());
+        }
+        why = lost[0];
+      }
     } catch (error) {
       why = `the gateway did not come back (${error instanceof Error ? error.message : 'unknown error'})`;
     }
@@ -301,7 +314,21 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
         '. The previous build is kept: openrappter update --rollback' };
     }
     deps.say(`Putting ${short(from)} back: ${why}.`);
-    try { return await rollback(home, deps, why, root); }
+    try {
+      const done = await rollback(home, deps, why, root);
+      // The previous build is back and answering, and every member that was lost still is: then it was those members.
+      // Do not hold it against the build, here or in what the others are told, but do not try again at once either.
+      // Anything not measured counts against the build.
+      const still = lost.length && done.healthy ? await deps.reach().then(now => regressions(before, now), () => []) : [];
+      if (lost.length && lost.every(line => still.includes(line))) {
+        const s = updateState(home);
+        s.bad[to] = { ...s.bad[to], until: Date.now() + 2 * 3_600_000 };
+        storeState(home, s);
+        journal(home, { event: 'inconclusive', from, to, reason: lost.join('; ') });
+        done.message += ' That is still so on the previous build, so it was not this build. It can be tried again in two hours.';
+      }
+      return done;
+    }
     catch (error) {
       // Nothing was moved: the new build is still whole and live. Say so loudly rather than leave it silently worse.
       const stuck = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 200);
@@ -364,10 +391,12 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
   storeState(home, s);
   journal(home, { event: 'rolled-back', from, to, reason });
   let after = 'The gateway was not running.';
+  let healthy = false;
   if (wasRunning) {
     try {
       await deps.restart();
       const why = await deps.watch(short(from), 30);
+      healthy = !why;
       after = why ? `The previous build is back but ${why}.` : 'The previous build is back and answering.';
     } catch {
       after = 'The previous build is back on disk but the gateway did not start: run openrappter gateway start.';
@@ -377,7 +406,7 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
   rmSync(join(ts, 'node_modules.failed'), { recursive: true, force: true });
   const message = `Build ${short(to)} was put back to ${short(from)}: ${reason}. ${after}`;
   await deps.notify(`Update to build ${short(to)} was undone on ${config(home).lan.name}`, message).catch(() => {});
-  return { status: 'rolled-back', from, to, message };
+  return { status: 'rolled-back', from, to, message, healthy };
 }
 
 // --- what the real machine does -------------------------------------------------------------------------------------
@@ -445,6 +474,7 @@ export function realDeps(home: string, say: (line: string) => void = console.log
     },
     stop: () => stopGateway(),
     restart: () => restartGateway(),
+    pause: ms => sleep(ms),
     async reach() {
       if (!lan().enabled) return [];
       const local = await localPeer(home, lan());

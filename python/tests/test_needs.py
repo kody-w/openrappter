@@ -209,3 +209,47 @@ def test_cli():
     assert "2. Wait" in run("openrappter.needs", "show", cid)
     assert json.loads(run("openrappter.cli", "needs", "answer", cid, "2"))["by"] == "cli"
     assert run("openrappter.needs", "prune") == "0"
+
+
+def test_archived_answer_still_counts(folder):
+    opts = [{"label": "Yes, fold", "action": "fold"}, {"label": "Use it there only"}, {"label": "Never"}]
+    archive = folder / "archive"
+
+    def file(id):
+        archive.mkdir(exist_ok=True)
+        (folder / f"{id}.json").rename(archive / f"{id}.json")
+        if (folder / f"{id}.answer.json").exists():
+            (folder / f"{id}.answer.json").rename(archive / f"{id}.answer.json")
+
+    card = needs.create("Absorb material from someone?", opts, id="owner-1")
+    reply = needs.answer("owner-1", 3, "owner")
+    file("owner-1")
+    assert needs.read_answer("owner-1") == needs.wait("owner-1", 0) == {
+        "v": 1, "id": "owner-1", "choice": 3, "label": "Never", "by": "owner", "answered": reply["answered"]}
+    # Raised again before the asker read the answer: it is not open.
+    needs.create("Absorb material from someone?", opts, id="owner-1")
+    assert needs.list_open() == []
+
+    needs.create("RAPPTER-1 holds 40 things", opts, id="fold-1")
+    file("fold-1")
+    write = lambda value: (archive / "fold-1.answer.json").write_text(json.dumps(value))
+    write({"v": 1, "id": "fold-1", "choice": 1, "answered": 5, "by": "imessage"})
+    assert needs.read_answer("fold-1") == {"v": 1, "id": "fold-1", "choice": 1, "label": "Yes, fold",
+                                           "action": "fold", "by": "imessage", "answered": 5}
+    for bad in [
+        # An assistant's label is not the owner's approval: a fold can install code.
+        {"id": "fold-1", "label": "Yes, fold", "answered": 5, "by": "copilot", "note": "Checked"},
+        {"v": None, "id": "fold-1", "choice": 1, "answered": 5}, {"id": "fold-1", "label": "Yes", "answered": 5},
+        {"id": "fold-1", "choice": 4, "answered": 5}, {"id": "fold-1", "choice": 0, "answered": 5},
+        {"id": "fold-1", "choice": "1", "answered": 5}, {"id": "fold-1", "choice": True, "answered": 5},
+        {"id": "fold-1", "choice": 2, "label": "Never", "answered": 5}, {"id": "other", "choice": 1, "answered": 5},
+        {"id": "fold-1", "choice": 1}, {"id": "fold-1", "note": "Looks fine, go ahead", "answered": 5},
+    ]:
+        write({"v": 1, **bad})
+        assert needs.read_answer("fold-1") is None
+    # An answer in place always wins over an archived one.
+    needs.create("RAPPTER-1 holds 40 things", opts, id="fold-1")
+    write({"v": 1, "id": "fold-1", "choice": 1, "answered": 5})
+    assert needs.list_open() == []
+    assert needs.answer("fold-1", 2, "imessage")["choice"] == 2
+    assert needs.read_answer("fold-1")["by"] == "imessage"

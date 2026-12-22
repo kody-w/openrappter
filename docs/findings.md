@@ -25,6 +25,8 @@ openrappter findings --all --json
 The same fault seen again raises the count on the same item; a closed one that
 comes back opens again. Closed findings are kept for 30 days.
 
+The [builder](builder.md) works through this list by itself once you turn it on.
+
 ## What stays private
 
 A finding names machines, paths and builds. It stays on the machine that wrote

@@ -19,8 +19,9 @@ import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings
 import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { follow } from '../update/follow.js';
+import { tendBuilder } from '../build/watch.js';
 
-export const rhythm = z.enum(['pulse', 'heal', 'update', 'sense', 'tidy', 'digest', 'harvest']);
+export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
 type Rhythm = z.infer<typeof rhythm>;
 const minute = 60_000;
 const cadence = { pulse: 5 * minute, sense: 60 * minute, digest: day, tidy: 7 * day };
@@ -87,7 +88,7 @@ async function pass(home: string, opts: Options) {
     ran.push(r);
     const prior = s.waiting[r] ?? [];
     s.waiting[r] = [...new Set(lines)].map(text => prior.find(w => w.text === text) ?? { text, since: now });
-    if (r !== 'heal' && r !== 'harvest' && r !== 'update' && due(r)) s.last[r] = now;
+    if (r !== 'heal' && r !== 'harvest' && r !== 'update' && r !== 'build' && due(r)) s.last[r] = now;
   }
   const port = load(join(home, 'gateway-run.json'), z.object({ port: z.int().min(1).max(65535) }))?.port;
   const health = opts.gateway ? { gateway: true, busy: busy() } : await gatewayHealth(port);
@@ -144,6 +145,8 @@ async function pass(home: string, opts: Options) {
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
     record('update', await follow(home, local).catch(() => ['Check the update step: openrappter update --check']));
   }
+  // Fix what this copy wrote down about itself, when the owner turned the builder on (build/watch.ts).
+  if (wants('build', true) && !dry && ready() && v.disk) record('build', tendBuilder(home));
   if (wants('tidy', due('tidy') || !v.disk) && ready()) {
     result.swept = await tidy(home, now, dry);
     s.safe = v.safe = checkShelf(home);

@@ -124,9 +124,13 @@ export const pull = z.object({
 });
 /** Checks that ran to the end and failed. None while one still runs, or once somebody wrote on it, reviewed it (an approval is
  * for the commit it was given to) or changed it: then it is theirs. */
+/** Still the builder's own: at the commit it made, and nobody wrote on it or holds it. */
+const untouched = (a: Attempt, p: z.infer<typeof pull>) => p.headRefOid === a.head && !p.comments.length && !p.reviews.length &&
+  !(p.isDraft && a.outcome !== 'draft' && !a.unsaid?.draft); // A person made it a draft, to hold it.
+/** It conflicts with main. GitHub runs no checks then, so nothing ever fails and it would wait for good, in the way of the next. */
+export const conflicts = (a: Attempt, p: z.infer<typeof pull>) => p.state === 'OPEN' && p.mergeStateStatus === 'DIRTY' && untouched(a, p);
 export function failedChecks(a: Attempt, p: z.infer<typeof pull>) {
-  if (p.headRefOid !== a.head || p.comments.length || p.reviews.length) return [];
-  if (p.isDraft && a.outcome !== 'draft' && !a.unsaid?.draft) return []; // A person made it a draft, to hold it.
+  if (!untouched(a, p)) return [];
   if (p.statusCheckRollup.some(c => !(c.conclusion || (c.state && c.state !== 'PENDING' && c.state !== 'EXPECTED')))) return [];
   return p.statusCheckRollup.flatMap(c => {
     const at = /\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(c.detailsUrl ?? '');

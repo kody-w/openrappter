@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
+
 ### Fixed
 
+- **A busy machine can take a build again.** The updater put a good build back for one freeze of five seconds, on a machine whose old build had frozen dozens of times that day. Where the running build itself froze within the last day, only a freeze of a minute counts against the new one; freezes of a build that was put back do not loosen anything.
+- **Going back to an older build keeps the resting work going.** A resting step saved by a newer build was an unknown name to the older one, and every pass failed on it. Unknown steps are now left out.
+- **A frozen gateway is stopped, not skipped.** `gateway stop`, `gateway restart` and `openrappter update` asked the gateway once whether it was there and gave it one second. On a busy machine it did not answer in time, was taken for stopped, and the old build went on running, so a good update was put back. A port that is held but silent now counts as a running gateway, and it has three minutes to act on the request.
 - **An update waits for a supervised gateway instead of starting a second one.** On a member whose gateway is kept alive by a system service, the old copy went on answering for a minute while it shut down; the updater read that as the new build failing, and after twelve seconds started a copy of its own beside the service. It now waits up to three minutes while a gateway process is alive or the port is held, and gives the old copy two and a half minutes to stop answering. The build was put back safely both times.
 - **An update no longer mistakes a busy or slow-starting gateway for a stopped or broken one.** Found on the first real update of a large home: one quick probe after the build said the gateway was not running, so the new build was put in place without a restart or a check; and that gateway takes two minutes to start, where the watch allowed fifteen seconds. The updater now asks several times and looks at the port itself, gives starting up to five minutes, and begins the watch when the new build first answers.
 - **A member that shows other members' questions can be restarted and updated.** A copy of another member's never-expiring question is kept in files, so it no longer holds `gateway stop`, `gateway restart` or `openrappter update`. Found on the first real update of the lead member, which was refused by a question relayed from another machine. A relayed join still holds.

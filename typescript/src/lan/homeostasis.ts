@@ -25,9 +25,13 @@ export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy
 type Rhythm = z.infer<typeof rhythm>;
 const minute = 60_000;
 const cadence = { pulse: 5 * minute, sense: 60 * minute, digest: day, tidy: 7 * day };
+// A newer build may have saved a rhythm this one does not have. After a rollback that must not stop every pass:
+// leave it out and go on.
+const known = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).filter(([key]) => rhythm.safeParse(key).success)) : value;
 const state = z.object({
-  last: z.partialRecord(rhythm, z.int()).default({}),
-  waiting: z.partialRecord(rhythm, z.array(z.object({ text: z.string(), since: z.int() }))).default({}),
+  last: z.preprocess(known, z.partialRecord(rhythm, z.int()).default({})),
+  waiting: z.preprocess(known, z.partialRecord(rhythm, z.array(z.object({ text: z.string(), since: z.int() }))).default({})),
   members: pulse.array().default([]), safe: z.boolean().default(true),
   pending: z.boolean().default(false), id: identity.shape.id.optional(),
   projects: z.string().array().default([]),

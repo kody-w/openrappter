@@ -70,6 +70,14 @@ is not consent; run normal owner commands separately.
 While idle, a machine whose owner turned the [builder](builder.md) on also fixes what it wrote down about itself, one
 pull request at a time.
 
+## Tidying the shared checks
+
+The repository rests too. Every hour `.github/workflows/tidy-ci.yml` runs `scripts/ci_tidy.py`, which cancels CI runs
+nobody is waiting for: a pull request that was closed or pushed again, or a run still queued for a commit that `main`
+has moved past. A run on `main` that has started is left to finish. It needs no member awake. Nothing is deleted and a
+cancelled run can be started again. If GitHub leaves any question unanswered, that pass cancels nothing.
+`python3 scripts/ci_tidy.py --dry-run` shows what it would do.
+
 ## Changes, not replacement
 
 The Dream Catcher rule: parallel streams produce deltas; only the view supersedes.

@@ -1,0 +1,49 @@
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gatewayAlive, stopGateway } from '../gateway.js';
+
+const id = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+describe('stopping a gateway that is too busy to answer', () => {
+  let home: string;
+  let server: Server;
+  let port: number;
+  let reply: string | undefined;
+  beforeEach(async () => {
+    home = mkdtempSync(join(tmpdir(), 'gateway-stop-'));
+    for (const name of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'OPENRAPPTER_HOME']) vi.stubEnv(name, home);
+    reply = undefined;
+    server = createServer((_, res) => { if (reply) res.end(reply); }); // No reply: accepts and says nothing, as a frozen process does.
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+    port = (server.address() as AddressInfo).port;
+    writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id, port }));
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    server.closeAllConnections();
+    await new Promise(done => server.close(done));
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('tells silence from absence', async () => {
+    expect(await gatewayAlive(port, 200)).toBe(true);
+    reply = '{"checks":{"gateway":true}}';
+    expect(await gatewayAlive(port, 2000)).toBe(true);
+    reply = '{"hello":"another program"}';
+    expect(await gatewayAlive(port, 2000)).toBe(false);
+    server.closeAllConnections();
+    await new Promise(done => server.close(done));
+    expect(await gatewayAlive(port, 200)).toBe(false);
+  });
+
+  it('still asks a silent gateway to stop, and is done when a supervisor has started the next run', async () => {
+    const stopping = stopGateway();
+    await vi.waitFor(() => expect(readdirSync(home)).toContain(`stop-${id}.json`), { timeout: 15_000 });
+    writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id: id.replaceAll('a', 'b'), port }));
+    await stopping;
+    expect(existsSync(join(home, `stop-${id}.json`))).toBe(false);
+  }, 30_000);
+});

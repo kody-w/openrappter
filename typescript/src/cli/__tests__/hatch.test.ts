@@ -9,7 +9,7 @@ import { serviceFile } from '../../infra/hatch-service.js';
 
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'hatch-')); });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 it('refuses a modified agent', () => {
   const path = join(home, 'hatch_agent.py');

@@ -28,7 +28,7 @@ import { duringTask } from './activity.js';
 import { advert, loanOffer, recordAdvert } from './carrier-state.js';
 import { carrierService, carryBatch, carryOffers } from './carriers.js';
 import { brainAgents, inspectFile, python } from './holding-files.js';
-import { askMemory, delivery, exchange, fold, memoryDecision, memoryReply, receive,
+import { askMemory, delivery, exchange, fold, isFolding, memoryDecision, memoryReply, receive,
   requestItems, scan, scanned, sendItems, wanted } from './absorb.js';
 import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
@@ -521,7 +521,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (check.success) {
         const remote = scanned(home, peer)?.remote;
         if (remote?.digest === check.data.digest) await scan(home, peer, remote);
-        const items = remote?.digest === check.data.digest ? wanted(home, peer) : [];
+        const items = remote?.digest === check.data.digest && !isFolding(home, peer) ? wanted(home, peer) : [];
         const s = scanned(home, peer);
         const want = items.length ? { id: s?.checkpoint, items: items.map(i => s?.memory ?? reference.parse(i)) } : undefined;
         const memory = s?.status === 'waiting for an answer' ? s.memory : undefined;

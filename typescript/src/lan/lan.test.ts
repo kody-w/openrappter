@@ -110,7 +110,7 @@ describe('LAN peers', () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.clearAllMocks();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   async function show(server = b) {
@@ -723,13 +723,13 @@ describe('LAN peers', () => {
     expect(log(home)[0].files).toHaveLength(names.length);
     expect(scanned(home, peer)?.status).toBe('absorbed');
     expect([one.length, two.length]).toEqual([1, 0]); // The second waited and found nothing left to do.
-    expect(readdirSync(join(home, 'absorb')).filter(name => name.endsWith('.folding'))).toEqual([]);
+    expect(readdirSync(join(home, 'absorb')).filter(name => name.includes('.turn'))).toEqual([]);
     // Another process holds it, then ends without letting go.
-    const lock = join(home, 'absorb', `${peer.id}.folding`);
+    const lock = join(home, 'absorb', `${peer.id}.turn`);
     const other = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
     put(b.local.home, 'agents/late_agent.py', "print('late')");
     await exchange(a.local, peer);
-    writeFileSync(lock, String(other.pid));
+    writeFileSync(lock, `${other.pid} fold x`);
     // A check-in meanwhile leaves the approval it reads alone, also when the member holds something new.
     const approved = scanned(home, peer);
     expect(approved?.status).toBe('approved');
@@ -746,6 +746,34 @@ describe('LAN peers', () => {
     await exchange(a.local, peer);
     await fold(a.local, peer);
     expect(existsSync(join(home, 'agents/later_agent.py'))).toBe(true);
+  });
+
+  it.each([
+    ['someone folds by name', async () => { await exchange(a.local, peers(a.local.home)[0], ['agent:m19_agent.py']); }],
+    ['someone runs a plain fold', async () => { await exchange(a.local, peers(a.local.home)[0], []); }],
+    ['a check-in looks again', async () => { await exchange(a.local, peers(a.local.home)[0]); }],
+  ])('finishes a fold while %s, whichever starts first', async (_name, other) => {
+    const home = a.local.home;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    put(home, 'agents/own_agent.py', "print('mine')");
+    put(b.local.home, 'agents/own_agent.py', "print('theirs')"); // By name or by a plain fold, this one is selected too.
+    const names = Array.from({ length: 20 }, (_, n) => `m${n}_agent.py`);
+    for (const name of names) put(b.local.home, `agents/${name}`, `print('${name}')`);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    await exchange(a.local, peer);
+    await Promise.all([fold(a.local, peer), other(), new Promise(done => setTimeout(done, 40)).then(other)]);
+    for (const name of names) expect(existsSync(join(home, 'agents', name)), name).toBe(true);
+    // And the other way round: the look is under way when the fold starts.
+    put(b.local.home, 'agents/next_agent.py', "print('next')");
+    await exchange(a.local, peer);
+    const looking = other();
+    await Promise.all([looking, fold(a.local, peer)]);
+    await exchange(a.local, peer);
+    await fold(a.local, peer);
+    expect(existsSync(join(home, 'agents/next_agent.py'))).toBe(true);
+    expect(log(home).filter(j => j.restored)).toEqual([]);
   });
 
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {
@@ -1002,7 +1030,7 @@ describe('LAN peers', () => {
     expect(await fold(a.local, peer)).toEqual([]);
     undo(home, copies.id);
     expect(git(left, 'for-each-ref', '--format=%(refname)', 'refs/absorbed')).toBe('refs/absorbed/old/demo');
-  }, 90000); // real git work across three checkouts: 25 to 35 s on a loaded machine
+  }, 240_000); // Real git work across three checkouts: over 30 s alone on a guarded Mac, and three times that when it is busy.
 
   it('absorbs both ways when only B can call out', async () => {
     for (const { local } of [a, b]) put(local.home, 'config.json', '{"absorb":{"auto":"fold"}}');

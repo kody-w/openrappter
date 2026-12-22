@@ -787,6 +787,48 @@ describe('LAN peers', () => {
     expect(log(home).filter(j => j.restored)).toEqual([]);
   });
 
+  it('takes in two clones that share their tips, and the unsaved work of both, in one fold each', async () => {
+    const home = a.local.home;
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const mine = join(root, 'mine');
+    git(root, 'init', '-q', '-b', 'main', mine);
+    put(mine, 'file', 'base');
+    git(mine, 'add', '.'); git(mine, 'commit', '-qm', 'base');
+    git(mine, 'remote', 'add', 'origin', 'git@example.org:pack/demo.git');
+    const theirs = join(root, 'theirs-one');
+    git(root, 'clone', '-q', mine, theirs);
+    put(theirs, 'file', 'newer');
+    git(theirs, 'commit', '-qam', 'newer'); git(theirs, 'branch', 'dev');
+    const second = join(root, 'theirs-two');
+    git(root, 'clone', '-q', theirs, second);
+    git(second, 'checkout', '-q', '-b', 'dev', 'origin/dev'); // Same tips; only what is checked out differs.
+    for (const [dir, text] of [[theirs, 'work one'], [second, 'work two']]) {
+      git(dir, 'remote', 'set-url', 'origin', 'git@example.org:pack/demo.git');
+      put(dir, 'file', text);
+    }
+    put(home, 'config.json', '{"absorb":{"auto":"off","owners":["pack"]}}');
+    put(b.local.home, 'config.json', '{"absorb":{"owners":["pack"]}}');
+    addRepo(home, mine);
+    const ids = [theirs, second].map(dir => addRepo(b.local.home, dir));
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'fold', repos: [mine], owners: ['pack'] } }));
+    await exchange(a.local, peer, []);
+    await fold(a.local, peer);
+    for (const id of ids) expect(git(mine, 'rev-parse', `refs/absorbed/B/${id}/main`)).toBe(git(theirs, 'rev-parse', 'main'));
+    const works = scanned(home, peer)!.remote.items.filter(i => i.repo?.wip);
+    expect(works).toHaveLength(2);
+    await exchange(a.local, peer, works.map(key));
+    const first = wanted(home, peer).map(i => fetchHolding(b.local.home, i));
+    const id = scanned(home, peer)!.checkpoint!;
+    await receive(home, peer, { id, payloads: first });
+    await expect(receive(home, peer, { id, payloads: first })).rejects.toThrow('Already taken in'); // The same once more,
+    await receive(home, peer, { id, payloads: wanted(home, peer).map(i => fetchHolding(b.local.home, i)) }); // and then the other.
+    const kept = git(mine, 'for-each-ref', '--format=%(refname)', 'refs/absorbed').split('\n').filter(ref => /\/wip/.test(ref));
+    expect(kept.map(ref => git(mine, 'show', `${ref}:file`)).sort()).toEqual(['work one', 'work two']);
+  }, 120_000);
+
   it('leaves what is in alone when a batch arrives twice', async () => {
     const home = a.local.home;
     put(home, 'config.json', '{"absorb":{"auto":"off"}}');

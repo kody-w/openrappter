@@ -300,8 +300,11 @@ async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delive
     if (i.repo) return isBundleOf(i.repo, payload);
     try { return !!verify(i, payload); } catch { return false; }
   };
-  const others = j.items.filter(i => !items.some(w => w.sha256 === i.sha256));
-  if (input.payloads.length && input.payloads.every(p => others.some(i => is(i, p)))) throw new Error('Already taken in');
+  // Unsaved work is told by the commit it came in as; two clones of one repository can send the same tips, and both count.
+  const workIn = (payload: unknown) => { const { work } = z.object({ work: z.string() }).safeParse(payload).data ?? {}; return !!work && j.refs.some(r => r.tip === work); };
+  const others = j.items.filter(i => !i.repo?.wip && !items.some(w => w.sha256 === i.sha256));
+  const fits = input.payloads.length === items.length && input.payloads.every((p, n) => is(items[n], p) && !workIn(p));
+  if (!fits && input.payloads.length && input.payloads.every(p => workIn(p) || others.some(i => is(i, p)))) throw new Error('Already taken in');
   try {
     await install(home, j, items, input.payloads, s.versions, local);
     const added = j.items.filter(i => items.some(r => r.sha256 === i.sha256));

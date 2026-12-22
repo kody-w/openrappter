@@ -58,6 +58,16 @@ exit 75 while a gateway-issued card is open. The message names the card and
 its creation time. `--force` (`-Force` in PowerShell) leaves the card and any
 pending [join](lan.md#joining) in place.
 
+Two questions do not hold `gateway stop` or `gateway restart`: "Absorb material from
+<owner>?" and "Add these repositories to Absorb?". They never expire, their
+answer is read back from files on the next pass, and a relayed copy keeps its
+ticket on disk, so a restart loses nothing. The same goes for a copy of another
+member's question that never expires, shown here for the owner: its ticket and
+answer are files. A relayed join still holds. Without this a machine with one of
+them open could not be restarted until the owner answered. Every other gateway
+card still holds, a join above all. Installer updates still refuse on any open
+gateway card.
+
 ## Leave your work beside theirs
 
 ```sh

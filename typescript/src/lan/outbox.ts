@@ -64,6 +64,17 @@ export function lastPull(home: string, peer: Peer) {
   return seen >= Date.parse(peer.paired_at) ? seen : null;
 }
 
+// A pinned refusal proves liveness, not that the peer has pulled any queued tasks.
+export function markBusy(home: string, id: string) {
+  mkdirSync(join(home, 'lan'), { recursive: true, mode: 0o700 });
+  save(join(home, 'lan', `busy-${id}`), String(Date.now()));
+}
+
+export function lastSeenAt(home: string, peer: Peer, pulled = lastPull(home, peer)) {
+  const busy = Number(read(join(home, 'lan', `busy-${peer.id}`)));
+  return busy >= Date.parse(peer.paired_at) ? Math.max(busy, pulled ?? 0) : pulled;
+}
+
 export function recentlySeen(home: string, peer: Peer, seen = lastPull(home, peer)) {
   return seen !== null && Date.now() - seen < 3 * interval;
 }

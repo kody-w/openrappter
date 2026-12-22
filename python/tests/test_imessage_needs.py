@@ -114,3 +114,50 @@ def test_announcer_starts_and_stops_with_service(service, monkeypatch):
     finally:
         service.stop()
     assert not service._announcer.is_alive()
+
+
+def test_owner_approves_a_flurry_with_one_reply(service):
+    first = needs.create("First", ["Allow", "Not now"])
+    second = needs.create("Second", ["Yes", "Use it there", "Never"])
+    wipe = needs.create("Delete the old copies?", ["Delete", "Keep"], card_class="delete")
+    service._announce_needs()
+    unseen = needs.create("Not announced", ["Yes", "No"])
+    assert service.process_message(owner_message(text="Approve all")) == "replied"
+    assert needs.read_answer(first["id"])["choice"] == 1
+    assert (needs.read_answer(second["id"])["label"], needs.read_answer(second["id"])["by"]) == ("Yes", "imessage")
+    assert needs.read_answer(wipe["id"]) is None
+    assert needs.read_answer(unseen["id"]) is None
+    reply = service.supervisor.requests[-1][1]["text"]
+    assert "✓ First: Allow" in reply and "✓ Second: Yes" in reply
+    assert reply.endswith("Still needs its own reply: Delete the old copies?")
+    service.chat_runner.assert_not_called()
+
+
+@pytest.mark.parametrize("text", ["all 3", "3 all", "ALL 3."])
+def test_all_with_a_number_chooses_it_where_it_exists(service, text):
+    two = needs.create("Two options", ["Allow", "Not now"])
+    three = needs.create("Three options", ["Yes", "There only", "Never"])
+    service._announce_needs()
+    service.process_message(owner_message(text=text))
+    assert needs.read_answer(three["id"])["label"] == "Never"
+    assert needs.read_answer(two["id"]) is None
+    assert service.supervisor.requests[-1][1]["text"].endswith("Still needs its own reply: Two options")
+
+
+def test_all_without_a_card_or_in_a_group_or_inside_a_sentence_answers_nothing(service):
+    assert service.process_message(owner_message(text="all")) == "replied"
+    assert service.chat_runner.call_args.args[0] == "all"
+    card = needs.create("Question", ["Yes", "No"])
+    service._announce_needs()
+    service.process_message(group_message(text="@rappter all"))
+    service.process_message(owner_message(text="are these all mine?"))
+    assert needs.read_answer(card["id"]) is None
+
+
+def test_the_all_hint_is_sent_only_when_more_than_one_card_waits(service):
+    needs.create("First", ["Yes", "No"])
+    service._announce_needs()
+    assert "all" not in service.supervisor.requests[-1][1]["text"]
+    needs.create("Second", ["Yes", "No"])
+    service._announce_needs()
+    assert service.supervisor.requests[-1][1]["text"].endswith('Or reply "all" to choose 1 on every open card.')

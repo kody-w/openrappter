@@ -1,31 +1,43 @@
 import type { Command } from 'commander';
-import { checkForUpdate } from '../infra/update-check.js';
+import { check, realDeps, rollbackNow, short, update, updateSettings, updateState } from '../update/index.js';
+import { homeDir } from '../lan/peers.js';
 
-const CURRENT_VERSION = '1.4.0';
+const outcomes = { updated: 0, current: 0, 'kept-local': 0, refused: 75, bad: 1, 'build-failed': 1, 'rolled-back': 1, 'no-checkout': 1 };
 
 export function registerUpdateCommand(program: Command): void {
   program
     .command('update')
-    .description('Check for updates')
-    .option('--skip-check', 'Skip automatic update check')
-    .action(async (options: { skipCheck?: boolean }) => {
-      if (options.skipCheck) {
-        console.log('Update check skipped.');
+    .description('Update this copy: build beside the running one, swap, restart, check the pack, undo by itself if worse')
+    .option('--check', 'Only say whether a newer build is out')
+    .option('--rollback', 'Return to the build before the last update')
+    .option('--force', 'Override a gateway lease, an open gateway card, or an earlier failed try of this build')
+    .option('--soak <seconds>', 'How long to watch the restarted gateway before asking the pack', '90')
+    .action(async (opts: { check?: boolean; rollback?: boolean; force?: boolean; soak: string }) => {
+      const home = homeDir();
+      const deps = realDeps(home);
+      if (opts.rollback) {
+        const done = await rollbackNow(home, deps, { force: opts.force });
+        console.log(done.message);
+        process.exitCode = done.status === 'rolled-back' ? 0 : 1;
         return;
       }
-
-      console.log('Checking for updates...\n');
-      const result = await checkForUpdate(CURRENT_VERSION);
-
-      console.log(`Current version: ${result.currentVersion}`);
-      console.log(`Latest version:  ${result.latestVersion}`);
-
-      if (result.hasUpdate) {
-        console.log('\n\x1b[33mA new version is available!\x1b[0m');
-        console.log('\nTo update, run:');
-        console.log('  npm install -g openrappter@latest');
-      } else {
-        console.log('\n\x1b[32mYou are using the latest version.\x1b[0m');
+      if (opts.check) {
+        const found = await check(home);
+        const { channel, mode } = updateSettings(home);
+        if (found.status === 'no-checkout') return console.log('This copy was not installed from a checkout. Run the installer again to update it.');
+        const tried = updateState(home).bad[found.target];
+        console.log(found.status === 'current' ? `On the newest build (${short(found.current)}, ${found.label}).`
+          : found.status === 'diverged' ? `Build ${short(found.target)} is out; this copy has ${found.ahead} commit(s) of its own and stays as it is.`
+            : `Build ${short(found.target)} is out: ${found.behind} commit(s) newer than ${short(found.current)}.` +
+              (tried ? ` It was tried here and put back: ${tried.reason}.` : ' Run: openrappter update'));
+        console.log(`Channel ${channel}; when a paired machine has run a new build safely this one ${
+          mode === 'auto' ? 'updates by itself' : mode === 'ask' ? 'asks you first' : 'does nothing (updates are off)'}.`);
+        return;
       }
+      const soak = Number(opts.soak);
+      if (!Number.isFinite(soak) || soak < 10 || soak > 3600) throw new Error('Choose --soak between 10 and 3600 seconds');
+      const done = await update(home, deps, { force: opts.force, soak });
+      console.log(done.message);
+      process.exitCode = outcomes[done.status];
     });
 }

@@ -23,10 +23,12 @@ import { registerNeedsCommand } from './cli/needs.js';
 import { registerVisitCommand } from './cli/visit.js';
 import { registerBenchCommand } from './cli/bench.js';
 import { registerLeaseCommand } from './cli/lease.js';
+import { registerUpdateCommand } from './cli/update.js';
+import { registerFindingsCommand } from './cli/findings.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
-import { registerLanCommand, remoteTask } from './cli/lan.js';
+import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand, remoteLogin } from './cli/login.js';
 import { gatewayAutostart, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
@@ -784,6 +786,7 @@ program
   .argument('[message]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
   .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
+  .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: openrappter formations)')
   .option('--wait', 'Wait for a queued LAN result (default)', true)
   .option('--no-wait', 'Return the queued LAN task ID immediately')
   .option('--ttl <seconds>', 'LAN task lifetime in seconds (default 3600)', Number)
@@ -794,6 +797,11 @@ program
   .option('--exec <agent>', 'Execute a specific agent')
   .option('--web', 'Open web UI in browser')
   .action(async (message, options) => {
+    if (options.formation !== undefined) {
+      if (!options.task) throw new Error('Use --task <job> --formation <pack|flock|swarm|hive>');
+      console.log(await leadFormation(options.formation, options.task, { only: options.on, ttl: options.ttl }));
+      return;
+    }
     if (options.on !== undefined) {
       if (!options.task || !options.on) throw new Error('Use --task <task> --on <peer-name>');
       displayResult(await remoteTask(options.on, options.task, options));
@@ -928,6 +936,8 @@ registerVisitCommand(program);
 if (process.argv[2] === 'pack') program.enablePositionalOptions();
 registerBenchCommand(program);
 registerLeaseCommand(program);
+registerUpdateCommand(program);
+registerFindingsCommand(program);
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);
@@ -938,6 +948,11 @@ program.command('status').description('Show status').action(async () => {
   await registry.discoverAgents();
   await statusCommand();
 });
+
+program
+  .command('formations')
+  .description('The shapes the pack can take for a job: pack, flock, swarm, hive')
+  .action(() => listFormations());
 
 // Onboard command
 program

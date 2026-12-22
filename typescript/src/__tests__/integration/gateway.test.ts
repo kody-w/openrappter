@@ -13,10 +13,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { GatewayServer } from '../../gateway/server.js';
 import WebSocket from 'ws';
-
-function randomPort(): number {
-  return 30000 + Math.floor(Math.random() * 20000);
-}
+import { freePort } from '../helpers/free-port.js';
 
 /** Helper: send a request frame and wait for the response */
 function rpc(ws: WebSocket, method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -67,7 +64,7 @@ describe('Gateway Integration', () => {
 
   describe('HTTP endpoints', () => {
     it('should respond to GET /health', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -81,7 +78,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should respond to GET /status', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -92,7 +89,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should return 404 for unknown paths', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -105,7 +102,7 @@ describe('Gateway Integration', () => {
 
   describe('WebSocket handshake', () => {
     it('should accept connect handshake (no auth)', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -120,7 +117,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should reject non-connect messages before handshake', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -138,7 +135,7 @@ describe('Gateway Integration', () => {
 
   describe('Auth modes', () => {
     it('should accept password auth', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({
         port,
         bind: 'loopback',
@@ -154,7 +151,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should reject wrong password', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({
         port,
         bind: 'loopback',
@@ -170,7 +167,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should reject wrong token', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({
         port,
         bind: 'loopback',
@@ -187,7 +184,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should keep separate clients isolated: one authenticated client does not grant access to another unauthenticated client', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({
         port,
         bind: 'loopback',
@@ -214,7 +211,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should not leak authenticated state across reconnects', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({
         port,
         bind: 'loopback',
@@ -242,7 +239,7 @@ describe('Gateway Integration', () => {
 
   describe('requiresAuth dispatch enforcement', () => {
     it('should let an authenticated client call a requiresAuth-protected method', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'token', tokens: ['tok-1'] } });
       let handlerCalled = false;
       server.registerMethod('protected.action', async () => {
@@ -262,7 +259,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should let public (non-requiresAuth) methods remain callable after handshake', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'token', tokens: ['tok-2'] } });
       await server.start();
 
@@ -276,7 +273,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should work with requiresAuth methods when auth mode is "none" (local trusted mode)', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       let handlerCalled = false;
       server.registerMethod('protected.action', async () => {
@@ -296,7 +293,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should reject an unauthenticated caller of a requiresAuth method and never invoke the handler (regression guard for dead requiresAuth flag)', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'token', tokens: ['tok-3'] } });
       let handlerCalled = false;
       server.registerMethod('protected.dangerous', async () => {
@@ -360,7 +357,7 @@ describe('Gateway Integration', () => {
 
   describe('RPC methods', () => {
     it('should respond to ping', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -375,7 +372,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should respond to status', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -391,7 +388,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should list available methods', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -410,7 +407,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should return error for unknown methods', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -424,7 +421,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should support custom registered methods', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       server.registerMethod('custom.echo', async (params: { text: string }) => {
         return { echoed: params.text };
@@ -446,7 +443,7 @@ describe('Gateway Integration', () => {
 
   describe('Server lifecycle', () => {
     it('should report status correctly', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback' });
 
       const beforeStart = server.getStatus();
@@ -467,7 +464,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should track connections', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 
@@ -484,7 +481,7 @@ describe('Gateway Integration', () => {
     });
 
     it('should clean up on stop', async () => {
-      const port = randomPort();
+      const port = await freePort();
       server = new GatewayServer({ port, bind: 'loopback', auth: { mode: 'none' } });
       await server.start();
 

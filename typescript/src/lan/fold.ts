@@ -7,6 +7,7 @@ import { SkillsRegistry } from '../skills/registry.js';
 import { arrived, clearVersions, hash, item, key, stat, verify, type Item } from './holdings.js';
 import { dropRefs, importBundle, refExists, refRecord, sameRepo } from './repos.js';
 import { config, save, type Peer } from './peers.js';
+import { invalidate } from './inventory-cache.js';
 import { brainAgents, installedPath } from './holding-files.js';
 
 const lock = 'skills/openrappter-skills.lock';
@@ -42,6 +43,7 @@ export function log(home: string) {
 
 function write(home: string, j: Journal) {
   save(join(checkpoints(home), j.id, 'journal.json'), JSON.stringify(j, null, 2));
+  invalidate(home);
 }
 
 function checkParents(home: string, path: string) {

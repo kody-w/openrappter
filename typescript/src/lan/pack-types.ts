@@ -1,11 +1,11 @@
-export type Gate = 'inbound' | 'pull-only' | 'offline';
+export type Gate = 'inbound' | 'pull-only' | 'offline' | 'busy' | 'slow';
 export interface FindResults {
   id: string;
   hits: string[];
   unreached: string[];
   waiting: number;
 }
-export const gateLabel = { inbound: 'Open', 'pull-only': 'Pull-only', offline: 'Locked' };
+export const gateLabel = { inbound: 'Open', 'pull-only': 'Pull-only', offline: 'Locked', busy: 'Busy', slow: 'slow to answer' };
 
 type Counts = Record<'agent' | 'skill' | 'organ' | 'repo' | 'brainstem-agent' | 'workspace-doc' | 'memory-store', number> & { bench?: number };
 export function holds(c?: Counts) {

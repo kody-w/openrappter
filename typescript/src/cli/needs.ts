@@ -1,9 +1,8 @@
 import type { Command } from 'commander';
 import { answer, get, listOpen, notifyCommand, recordText } from '../needs/index.js';
 import { relaySetting } from '../lan/cards.js';
-import { hello } from '../lan/client.js';
+import { peerStatus } from '../lan/client.js';
 import { address, bonjour } from '../lan/discovery.js';
-import { recentlySeen } from '../lan/outbox.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
 import { paired } from './lan.js';
 import { saveConfig } from '../env.js';
@@ -25,9 +24,8 @@ async function relay(requested?: string) {
   if (peer && lan.enabled) {
     const local = await localPeer(home, lan);
     const target = address(peer, await bonjour.find(1200));
-    const online = await hello(local, target).catch(() => undefined);
-    if (online) status = 'online (inbound)';
-    else if (recentlySeen(home, peer)) status = 'pull-only';
+    const info = await peerStatus(local, target);
+    status = info.status === 'inbound' ? 'online (inbound)' : info.status;
   }
   console.log(`Approval relay: ${peer?.name ?? name} (${status})${notifyCommand(home) ? '; local notifier takes priority' : ''}`);
 }

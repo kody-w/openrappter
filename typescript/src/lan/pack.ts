@@ -5,7 +5,7 @@ import { listOpen } from '../needs/index.js';
 import { VERSION } from '../version.js';
 import { peerStatus } from './client.js';
 import { address, bonjour } from './discovery.js';
-import { lastPull } from './outbox.js';
+import { lastSeenAt } from './outbox.js';
 import type { PackStatus } from './pack-types.js';
 import { config, fingerprint, homeDir, localPeer, peers, redactTokens } from './peers.js';
 import { packVisits } from './visits.js';
@@ -78,7 +78,7 @@ export async function packStatus(): Promise<PackStatus> {
   const [machines, visits, cards] = await Promise.all([
     Promise.all(targets.map(async peer => {
       const info = local ? await peerStatus(local, peer) : {
-        name: peer.name, os: null, version: null, status: 'offline' as const, lastSeen: lastPull(home, peer),
+        name: peer.name, os: null, version: null, status: 'offline' as const, lastSeen: lastSeenAt(home, peer),
       };
       const scan = scanned(home, peer);
       const { remaining } = carrierState(home, peer);

@@ -1,3 +1,4 @@
+import { note } from '../findings/index.js';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -14,10 +15,13 @@ import { expired, newPairingCode, type PairingCode } from '../security/dm-pairin
 import { RateLimiter } from '../security/rate-limiter.js';
 import { BUILD, VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
-import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, offerCard, queueCard } from './cards.js';
-import { call, freshToken, helloDetails, joinSeconds, unreachable } from './client.js';
+import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, mirrorState, offerCard, queueCard } from './cards.js';
+import { call, freshToken, helloDetails, joinSeconds, PeerError, readHello, slow, unreachable } from './client.js';
 import { joining, requestJoin, restoreGate } from './gate.js';
-import { activeVersion, digest, holdings, inventory, memoryRequest, reference, release } from './holdings.js';
+import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
+import { fresh, scanStatus } from './inventory-cache.js';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { short, updateSettings, updateState } from '../update/state.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
 import { duringTask } from './activity.js';
@@ -116,12 +120,41 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   const { id, name } = local;
   const limit = new RateLimiter({ maxTokens: 30, refillRate: 1, refillInterval: 2000 });
   const transfers = new RateLimiter({ maxTokens: 16, refillRate: 1, refillInterval: 2000 });
+  // One pull at rest; a fold can fetch all 512 inventory entries in one tick.
+  // Leave 128 calls for concurrent work and refill that headroom each 30 s.
+  const members = new RateLimiter({ maxTokens: 640, refillRate: 128, refillInterval: interval });
   let joins: { host: string; time: number }[] = [];
   await restoreGate(local);
   let joiningNow = Promise.resolve();
   let active: { pairing: PairingCode; socket: Socket; attempts: number; cancel: () => void } | undefined;
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  const started = Date.now();
+  const stopScans = serveHoldings(home);
+  // A gateway that stops answering must say so. Stalls are synchronous work; name what last started.
+  let section = 'start';
+  const loop = monitorEventLoopDelay({ resolution: 20 });
+  loop.enable();
+  let stalls: { at: number; ms: number; section: string }[] = [];
+  const watch = setInterval(() => {
+    const ms = Math.round(loop.max / 1e6);
+    loop.reset();
+    const now = Date.now();
+    if (ms >= 1000) {
+      stalls.push({ at: now, ms, section });
+      console.warn(`LAN gateway stalled ${ms} ms; last started: ${section}.`);
+      // Five seconds without answering is what other members see as this one vanishing.
+      if (ms >= 5000) note(home, 'stall', section, `the gateway did not answer for ${ms} ms while in ${section}`);
+    }
+    stalls = stalls.filter(s => now - s.at < 3_600_000).slice(-200);
+    const worst = stalls.reduce<typeof stalls[number] | undefined>((a, b) => !a || b.ms > a.ms ? b : a, undefined);
+    try {
+      mkdirSync(join(home, 'lan'), { recursive: true, mode: 0o700 });
+      writeFileSync(join(home, 'lan', 'health.json'), JSON.stringify({ at: now, worst, scan: scanStatus(home) }), { mode: 0o600 });
+    } catch { /* Health is advisory. */ }
+  }, 10_000);
+  watch.unref();
+  const nextQuietLog = new Map<string, number>();
 
   function paired(peer: Peer) {
     return !stopped && peers(home).some(p => p.id === peer.id && p.paired_at === peer.paired_at);
@@ -144,7 +177,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
 
   const road = carrierService(local, paired, execute);
 
-  async function syncCards(peer: Peer, cards?: z.infer<typeof offerCard>[]) {
+  async function syncCards(peer: Peer, cards?: z.infer<typeof offerCard>[], open: string[] = []) {
     const results = cards ? [] : await mirrorResults(home, peer);
     for (const offer of cards ?? []) {
       if (!paired(peer)) return;
@@ -155,8 +188,9 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (!paired(peer)) return;
       await call(local, peer, 'peer.cardResult', result, peer.token_we_use);
     }
-    for (const offer of await cardOffers(home, peer)) {
+    for (const offer of await cardOffers(home, peer, cards === undefined)) {
       if (!paired(peer)) return;
+      if (offer.card && open.includes(offer.ticket)) continue;
       const response = await call(local, peer, 'peer.card', offer, peer.token_we_use);
       if (response.result !== null && paired(peer)) {
         const result = cardResult.parse(response.result);
@@ -166,28 +200,27 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   async function pull(peer: Peer, connected: () => void) {
-    const own = holdings(home, peer.id);
-    const info = await helloDetails(local, peer, own.digest);
-    connected();
-    peer.name = info.name;
-    if (!paired(peer)) return;
-    if (info.digest && info.knownDigest !== own.digest) {
-      await exchange(local, peer, undefined, true).catch(() => console.warn('Could not exchange LAN holdings.'));
-    }
+    const own = quickHoldings(home, peer.id); // Unknown until the first background scan ends.
     const reply = await call(local, peer, 'peer.pull', {
-      name, cards: !!notifyCommand(home), visits: true, finds: true, digest: own.digest,
-      advert: loanOffer(home, peer, own.abilities),
+      name, cards: !!notifyCommand(home), visits: true, finds: true, digest: own?.digest,
+      advert: own && loanOffer(home, peer, own.abilities),
     }, peer.token_we_use);
+    connected();
     if (!paired(peer)) return;
-    const { tasks, cards, visits, finds, carries } = Array.isArray(reply.result)
-      ? { tasks: batch.parse(reply.result), cards: [], visits: [], finds: [], carries: [] }
+    const { tasks, cards, visits, finds, carries, hello, open } = Array.isArray(reply.result)
+      ? { tasks: batch.parse(reply.result), cards: [], visits: [], finds: [], carries: [], hello: undefined, open: [] }
       : z.object({ tasks: batch, cards: offerCard.array(), visits: visitBatch.default([]),
+        hello: z.unknown().optional(), open: z.string().uuid().array().default([]),
         finds: findBatch.default([]), carries: carryBatch.default([]) }).parse(reply.result);
+    // Older members don't include their hello in the pull response.
+    const info = hello ? readHello(local, peer, hello) : await helloDetails(local, peer, own?.digest);
+    peer.name = info.name;
     async function absorb() {
-      if (!info.digest || !paired(peer)) return;
+      if (!own || !info.digest || !paired(peer)) return; // Own inventory unknown until the first scan ends.
       const remote = scanned(home, peer)?.remote;
       const pulled = z.object({ digest, want: requestItems.optional(), memory: memoryRequest.optional() }).parse(reply.result);
-      if (pulled.digest !== remote?.digest) await exchange(local, peer);
+      if (info.knownDigest !== own.digest) await exchange(local, peer, undefined, true);
+      else if (pulled.digest !== remote?.digest) await exchange(local, peer);
       else await scan(home, peer, remote);
       if (pulled.memory && paired(peer)) {
         const decision = await askMemory(local, peer, pulled.memory);
@@ -197,7 +230,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (paired(peer)) await fold(local, peer);
     }
     await Promise.all([absorb(), road.sync(peer, carries), syncVisits(local, peer, visits, () => paired(peer)), syncFind(local, peer, finds, () => paired(peer)),
-      syncCards(peer, cards), ...tasks.map(async item => {
+      syncCards(peer, cards, open), ...tasks.map(async item => {
       const answer = await execute(peer, item.task, item);
       if (answer === undefined || !paired(peer)) return;
       const params = { id: item.id, answer };
@@ -212,15 +245,29 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     })]);
   }
 
-  // The gateway already watches this folder, including cards and answers written by other programs.
+  const nextBusyLog = new Map<string, number>();
+  const relayed = new Set<string>();
+  function busy(peer: Peer, error: unknown) {
+    if (!(error instanceof PeerError && error.status === 429)) return false;
+    relayed.add(peer.id); // File events must also wait for the next tick.
+    if (Date.now() >= (nextBusyLog.get(peer.id) ?? 0)) {
+      nextBusyLog.set(peer.id, Date.now() + 60_000);
+      console.warn(`LAN peer ${peer.name} busy; retrying next check-in.`);
+    }
+    return true;
+  }
+
+  // Send the first change promptly. The regular pull catches up with the rest of the burst.
   function cardsChanged(added: Card[]) {
     joiningNow = joiningNow.then(async () => { await restoreGate(local); })
       .catch(() => console.error('Could not check LAN join cards.'));
     try {
       if (!notifyCommand(home)) for (const card of added) queueCard(home, card);
       for (const peer of peers(home)) {
+        if (relayed.has(peer.id)) continue;
+        relayed.add(peer.id);
         void syncCards(peer).catch(error => {
-          if (!unreachable(error)) console.warn('LAN approval relay failed');
+          if (!busy(peer, error) && !unreachable(error)) console.warn('LAN approval relay failed');
         });
       }
     } catch {
@@ -229,6 +276,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   }
 
   async function checkIn() {
+    await fresh(home, Infinity); // The first scan runs in the background; don't scan inline for it.
+    if (stopped) return;
+    section = 'check-in';
+    relayed.clear();
     try { prune(home); } catch { console.error('Cannot remove expired LAN tasks.'); }
     if (config(home).lan.carriers?.length) {
       reading ??= road.read().finally(() => { reading = undefined; });
@@ -243,9 +294,15 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       try {
         await pull(address(peer, found), () => { connected = true; });
       } catch (error) {
+        if (busy(peer, error)) return;
         if (!unreachable(error)) {
           console.warn(`LAN check-in with ${peer.name} failed: ${checkInReason(error)}`);
           return;
+        }
+        if (Date.now() >= (nextQuietLog.get(peer.id) ?? 0)) {
+          nextQuietLog.set(peer.id, Date.now() + 600_000);
+          console.warn(slow(error) ? `LAN peer ${peer.name} connected but was slow to answer; retrying each check-in.`
+            : `LAN peer ${peer.name} did not answer (${(error as NodeJS.ErrnoException).code}); retrying each check-in.`);
         }
       }
       if (!sending.has(peer.id) && paired(peer)) {
@@ -259,7 +316,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
 
   // Only a local CLI holding this private socket open can display a live code.
   const key = randomBytes(32).toString('hex');
+  const controls = new Set<Socket>();
   const control = controlServer(socket => {
+    controls.add(socket);
+    socket.once('close', () => controls.delete(socket));
     let first = '';
     socket.setEncoding('utf8').setTimeout(5000, () => socket.destroy());
     const onData = (chunk: string) => {
@@ -311,16 +371,19 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     const reply = (value: object | null) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     const host = req.socket.remoteAddress;
     const transfer = req.headers['x-absorb'];
-    if (!host || !(transfer ? transfers : limit).consume(host).allowed || req.headers.origin !== undefined ||
-        req.method !== 'POST' || req.url !== '/' || !(req.socket instanceof TLSSocket)) return deny();
+    if (!host || !(req.socket instanceof TLSSocket)) return deny();
     const raw = req.socket.getPeerCertificate().raw;
-    if (!raw) return deny();
-    const caller = peerId(raw);
+    const caller = raw && peerId(raw);
     const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    const sender = caller && bearer && peers(home).find(p => p.id === caller && safeCompare(bearer, p.token_for_them_to_use));
+    const budget = sender ? members.consume(sender.id) : (transfer ? transfers : limit).consume(host);
+    if (!budget.allowed) {
+      return res.writeHead(429, { 'Retry-After': Math.ceil(budget.retryAfter! / 1000) }).end();
+    }
+    if (!caller || req.headers.origin !== undefined || req.method !== 'POST' || req.url !== '/') return deny();
     let cap = 65_536;
     if (transfer) {
-      const sender = peers(home).find(p => p.id === caller);
-      if (!sender || !bearer || !safeCompare(bearer, sender.token_for_them_to_use)) return deny();
+      if (!sender) return deny();
       if (transfer === 'peer.delivery') cap = 7_500_000;
       else if (transfer === 'peer.holdings' || transfer === 'peer.find') cap = 1_000_000;
       else if (transfer !== 'peer.fetch') return deny();
@@ -339,7 +402,23 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     // joinSeconds tells a joiner how long this member keeps its card; older members don't send it and keep ten minutes.
     // version and build let another machine see what this member runs before it is paired (doctor's pack check).
     if (method === 'peer.joinInfo') {
-      return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}) });
+      if (req.headers.authorization !== undefined && !sender) return deny();
+      // A paired member also learns how long this build has run here and which builds were put back, so the pack
+      // takes a new build one member at a time (update/index.ts decide).
+      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off',
+        bad: Object.keys(updateState(home).bad).map(short).slice(-8) } : {};
+      return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}), ...facts });
+    }
+    // "Can you still reach me?" A member that changed its build asks each paired member to call it back.
+    if (method === 'peer.reach') {
+      if (!sender) return deny();
+      const began = Date.now();
+      try {
+        await call(local, sender, 'peer.joinInfo', {}, sender.token_we_use, 4000);
+        return reply({ ok: true, ms: Date.now() - began });
+      } catch (error) {
+        return reply({ ok: false, ms: Date.now() - began, why: slow(error) ? 'slow' : unreachable(error) ? 'no answer' : 'refused' });
+      }
     }
     if (method === 'peer.join') {
       if (body.length > 2048 || caller === id) return deny();
@@ -369,8 +448,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       return reply({ name, id, port: local.port, token });
     }
 
-    const known = peers(home);
-    const peer = known.find(p => p.id === caller);
+    // Pairing can be revoked while the body is arriving.
+    const peer = sender && peers(home).find(p => p.id === sender.id && p.paired_at === sender.paired_at);
     if (!peer || !bearer || !safeCompare(bearer, peer.token_for_them_to_use)) return deny();
     if (method === 'peer.carry') {
       const response = await road.rpc(peer, params);
@@ -390,7 +469,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       const input = z.object({ offer: inventory.optional() }).safeParse(params);
       if (!input.success) return deny();
       if (input.data.offer) await scan(home, peer, input.data.offer);
-      return reply(holdings(home, peer.id));
+      return reply(await freshHoldings(home, peer.id));
     }
     if (method === 'peer.fetch') {
       try { return reply(await release(home, peer, params)); }
@@ -421,11 +500,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       name, version: VERSION, pulse: enabled(home) ? vitals(home) : undefined,
     });
     if (method === 'peer.hello') {
-      const own = holdings(home, peer.id);
+      const own = quickHoldings(home, peer.id);
       return reply({
         name, os: process.platform, version: VERSION, capabilities: ['peer.task'],
-        advert: loanOffer(home, peer, own.abilities),
-        digest: own.digest, knownDigest: scanned(home, peer)?.remote.digest,
+        advert: own && loanOffer(home, peer, own.abilities),
+        digest: own?.digest, knownDigest: scanned(home, peer)?.remote.digest,
       });
     }
     if (method === 'peer.visits') {
@@ -450,7 +529,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
         const s = scanned(home, peer);
         const want = items.length ? { id: s?.checkpoint, items: items.map(i => s?.memory ?? reference.parse(i)) } : undefined;
         const memory = s?.status === 'waiting for an answer' ? s.memory : undefined;
-        return reply({ tasks, cards, visits, finds, carries, digest: holdings(home, peer.id).digest, want, memory });
+        const own = quickHoldings(home, peer.id);
+        const hello = { name, advert: own && loanOffer(home, peer, own.abilities), digest: own?.digest, knownDigest: remote?.digest };
+        const { open } = await mirrorState(home, peer);
+        return reply({ tasks, cards, visits, finds, carries, digest: own?.digest, want, memory, hello, open });
       }
       return reply(finds || visits.length ? { tasks, cards, visits, finds } : cards.length ? { tasks, cards } : tasks);
     }
@@ -487,12 +569,20 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   async function stop() {
     stopped = true;
     clearInterval(timer);
+    clearInterval(watch);
+    loop.disable();
+    stopScans?.();
     finish('Gateway stopped');
-    control.close();
+    // Windows keeps the pipe's name until the last connection to it is gone; a start right after a stop
+    // would find it in use. Let a waiting CLI read its last line, then end what is still open.
+    const released = new Promise<void>(done => control.close(() => done()));
+    const linger = setTimeout(() => { for (const socket of controls) socket.destroy(); }, 500);
     server.close();
     server.closeAllConnections();
     await joiningNow;
     await unpublish?.();
+    await released;
+    clearTimeout(linger);
   }
   try {
     server.listen(local.port, host);

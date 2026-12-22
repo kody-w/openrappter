@@ -27,6 +27,10 @@ from openrappter import needs
 from openrappter.agents.context_memory_agent import ContextMemoryAgent
 
 
+# "all", "approve all", "yes all", "all 2", "2 all": one reply for every open card. A bare "all" means option 1.
+_ALL = re.compile(r"(?:(?P<before>[1-9])\s+)?(?:(?:approve|allow|yes|ok)\s+)?all(?:\s+(?P<after>[1-9]))?[.!]?", re.I)
+
+
 def carrier_line(line: str) -> bool:
     return len(line.encode()) <= 4096 and bool(re.fullmatch(r"🦖pack1 [a-zA-Z0-9_-]+", line))
 
@@ -277,6 +281,8 @@ class IMessageService:
                 response_text = ""
                 if conversation["type"] == "owner" and re.fullmatch(r"[1-9]", prompt):
                     response_text = self._answer_need(int(prompt))
+                elif conversation["type"] == "owner" and (every := _ALL.fullmatch(prompt.strip())):
+                    response_text = self._answer_all(int(every["before"] or every["after"] or 1))
                 if not response_text:
                     history = self.state.get_history(key)
                     trust_context = self._trust_context(parsed, conversation)
@@ -366,6 +372,31 @@ class IMessageService:
                 return f"Please reply with a number from 1 to {len(card['opts'])}."
             return f"✓ {card['title']}: {answer['label']}"
 
+    def _answer_all(self, choice: int) -> str:
+        """One reply for a flurry: the same choice on every open card the owner was texted.
+
+        A card that deletes something, and a card without that many options, keeps waiting for its own reply.
+        """
+        with self._needs_lock:
+            cards = sorted((c for c in needs.list_open() if self._announcement_time(c["id"])),
+                           key=lambda c: self._announcement_time(c["id"]))
+            if not cards:
+                return ""
+            done, left = [], []
+            for card in cards:
+                if card.get("class") == "delete" or choice > len(card["opts"]):
+                    left.append(card["title"])
+                    continue
+                try:
+                    answer = needs.answer(card["id"], choice, by="imessage")
+                except (needs.NeedClosed, ValueError):
+                    continue
+                done.append(f"✓ {card['title']}: {answer['label']}")
+            lines = done or ["Nothing was answered."]
+            if left:
+                lines.append("Still needs its own reply: " + "; ".join(left))
+            return "\n".join(lines)
+
     def _poll_needs(self) -> None:
         while not self._stop.is_set():
             try:
@@ -401,6 +432,9 @@ class IMessageService:
                 if self._stop.is_set() or not self.supervisor.is_ready:
                     return
                 text = needs.format_card_text(card)
+                if any(self._announcement_time(c["id"]) for c in needs.list_open() if c["id"] != card_id):
+                    # Say it only when it helps: more than one card is waiting.
+                    text += '\nOr reply "all" to choose 1 on every open card.'
                 marker = needs.needs_dir() / f"{card_id}.imessage"
                 # Claim before sending so a restart cannot replay an ambiguous send.
                 marker.touch(mode=0o600, exist_ok=False)

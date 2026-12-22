@@ -55,7 +55,7 @@ async function original(home: string, peer: Peer, item: z.infer<typeof record>, 
 }
 
 // Retry the same ticket until a terminal reply. A null question closes a previously delivered mirror.
-export async function cardOffers(home: string, peer: Peer) {
+export async function cardOffers(home: string, peer: Peer, changesOnly = false) {
   const dir = folder(home, peer, 'out');
   const offers: z.infer<typeof offerCard>[] = [];
   for (const key of tickets(dir)) {
@@ -63,6 +63,7 @@ export async function cardOffers(home: string, peer: Peer) {
     if (!existsSync(path)) continue;
     const item = readRecord(path);
     const card = await original(home, peer, item);
+    if (changesOnly && card && item.sent) continue; // The next pull retries unconfirmed offers.
     if (!card && (!item.sent || item.paired !== peer.paired_at)) {
       rmSync(path, { force: true });
       continue;
@@ -159,9 +160,10 @@ async function mirrorResult(home: string, peer: Peer, ticket: string, item: z.in
   if (reply) return { ticket, reply: { choice: reply.choice, by: reply.by, standIn: reply.standIn } };
 }
 
-export async function mirrorResults(home: string, peer: Peer) {
+export async function mirrorState(home: string, peer: Peer) {
   const dir = folder(home, peer, 'in');
   const results: z.infer<typeof cardResult>[] = [];
+  const open: string[] = [];
   for (const key of tickets(dir)) {
     const path = join(dir, key);
     if (!existsSync(path)) continue;
@@ -169,6 +171,11 @@ export async function mirrorResults(home: string, peer: Peer) {
     if (item.paired !== peer.paired_at) continue;
     const result = await mirrorResult(home, peer, key, item);
     if (result) results.push(result);
+    else open.push(key);
   }
-  return results;
+  return { results, open };
+}
+
+export async function mirrorResults(home: string, peer: Peer) {
+  return (await mirrorState(home, peer)).results;
 }

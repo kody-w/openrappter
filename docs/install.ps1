@@ -374,16 +374,18 @@ const { execFileSync } = require('node:child_process');
 const dir = resolve(process.argv[2]);
 const url = process.argv[3];
 const flags = process.argv.slice(3);
+const option = name => flags.includes(name) ? flags[flags.indexOf(name) + 1] : undefined;
 const home = resolve(process.env.OPENRAPPTER_HOME || join(require('node:os').homedir(), '.openrappter'));
 const root = dir === join(home, 'source') ? home : dir;
-const leases = join(root, 'leases');
 const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
-if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
+// A checkout kept outside the home (a release folder) is still governed by the home's leases and cards.
+for (const leases of [...new Set([join(root, 'leases'), join(home, 'leases')])]) {
+  if (!stat(dir)?.isDirectory() || !stat(leases)?.isDirectory()) continue;
   for (const thing of ['install', 'gateway']) {
     const file = join(leases, `${thing}.json`);
     if (!stat(file)?.isFile()) continue;
     const l = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (l.until <= Date.now()) continue;
+    if (l.until <= Date.now() || (option('--holder') && l.who === option('--holder'))) continue;
     const decision = flags.includes('--force') ? 'forced' : 'refused';
     const action = flags.includes('--check-leases') ? 'install preflight' : 'install update';
     fs.appendFileSync(join(leases, 'journal.jsonl'), JSON.stringify({ ...l, at: Date.now(), action, decision }) + '\n', { mode: 0o600 });
@@ -393,8 +395,11 @@ if (stat(dir)?.isDirectory() && stat(leases)?.isDirectory()) {
     }
   }
 }
-const needs = (process.env.OPENRAPPTER_NEEDS_DIR || join(root, 'needs')).replace(/^~(?=\/|$)/, require('node:os').homedir());
-if (!flags.includes('--force') && stat(needs)?.isDirectory()) {
+const tilde = p => p.replace(/^~(?=\/|$)/, require('node:os').homedir());
+const cardFolders = process.env.OPENRAPPTER_NEEDS_DIR ? [tilde(process.env.OPENRAPPTER_NEEDS_DIR)]
+  : [...new Set([join(root, 'needs'), join(home, 'needs')])];
+for (const needs of cardFolders) {
+  if (flags.includes('--force') || !stat(needs)?.isDirectory()) continue;
   for (const file of fs.readdirSync(needs)) {
     if (!/^[\w.-]{1,80}\.json$/.test(file) || file.endsWith('.answer.json')) continue;
     if (!stat(join(needs, file))?.isFile()) continue;
@@ -403,6 +408,12 @@ if (!flags.includes('--force') && stat(needs)?.isDirectory()) {
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
         (card.expires != null && card.expires <= Date.now() / 1000) || stat(join(needs, `${card.id}.answer.json`))) continue;
+    // `openrappter update` restarts the gateway, and these two questions are resumed from files alone (lan/repos.ts).
+    if (option('--to') !== undefined || option('--holder') !== undefined) {
+      if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;
+      if (typeof card.source === 'string' && card.source.startsWith('relay:') && card.expires == null &&
+        /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(card.id)) continue;
+    }
     console.error(`Gateway card ${card.id} open since ${new Date(card.created * 1000).toISOString()}`);
     process.exit(75);
   }
@@ -461,7 +472,8 @@ if (!fs.existsSync(join(dir, '.git'))) {
   if (dirty || !upstream || git(['rev-list', '-1', head, '--not', upstream])) preserve(head, dirty);
   git(['fetch', '--no-tags', ...(git(['rev-parse', '--is-shallow-repository']) === 'true' ? ['--unshallow'] : []),
     ...(upstream ? [] : ['origin', 'main'])]);
-  const next = git(['rev-parse', upstream || 'FETCH_HEAD']);
+  // `openrappter update` names the exact commit it built and checked.
+  const next = git(['rev-parse', '--verify', `${option('--to') || upstream || 'FETCH_HEAD'}^{commit}`]);
   if (head === next) console.log('Already up to date');
   else if (!branch || git(['rev-list', '-1', head, '--not', next])) {
     console.log(`Update fetched as ${next}; local history stays active`);

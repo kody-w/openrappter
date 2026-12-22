@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,6 +60,54 @@ it('guards gateway actions before touching the service and journals overrides un
   await answer(card.id, 2, 'phone');
   expect(gateway('stop').status).toBe(0);
 }, 30000);
+
+it('lets a stop through while only owner and repositories questions wait, and still holds for any other absorb card', async () => {
+  const gateway = (...args: string[]) => spawnSync(process.execPath,
+    ['--no-warnings', '--import', 'tsx', 'src/index.ts', 'gateway', ...args], {
+      encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root, OPENRAPPTER_PORT: '0' },
+    });
+  const { markGateway, listOpen, get, answer } = await import('../../needs/index.js');
+  const { decideOwners, discoverRepos, resumable, permissions } = await import('../../lan/repos.js');
+  // Issue the real cards the way a running gateway does, so the ids are the ones the guard must recognise.
+  markGateway(true);
+  try {
+    await decideOwners(root, new Set(['example-owner']));
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('USERPROFILE', root);
+    const git = (...args: string[]) => execFileSync('git', args, { env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
+    git('init', '-q', join(root, 'weather'));
+    git('-C', join(root, 'weather'), 'remote', 'add', 'origin', 'https://example.org/team/weather.git');
+    await discoverRepos(root);
+    const waiting = await listOpen(root);
+    expect(waiting.map(c => c.id.split('-')[0]).sort()).toEqual(['owner', 'repos']);
+    expect(waiting.every(c => c.gateway === true && c.expires == null && resumable(c))).toBe(true);
+    // Stop and restart share one guard; only stop is run here so the test never starts a gateway.
+    const stopped = gateway('stop');
+    expect(stopped.stderr).not.toContain('Gateway card');
+    expect(stopped.status).toBe(0);
+    // Nothing was answered or closed for the owner, and the answer still lands after the stop.
+    expect(await listOpen(root)).toEqual(waiting);
+    const owner = waiting.find(c => c.id.startsWith('owner-'))!;
+    await answer(owner.id, 3, 'phone', root);
+    await decideOwners(root, new Set(['example-owner']));
+    expect(permissions(root).never).toContain('example-owner');
+    // The exemption is by id shape and source together, never by source alone.
+    const { create } = await import('../../needs/index.js');
+    const fold = await create('Fold these?', ['Fold', 'Not now'], { class: 'absorb-fold', source: 'absorb' }, root);
+    expect(resumable(fold)).toBe(false);
+    expect(resumable({ id: owner.id, source: 'lan' })).toBe(false);
+    expect(resumable({ id: 'owner-abc', source: 'absorb' })).toBe(false);
+    expect(resumable({ id: `join-${'a'.repeat(64)}`, source: 'absorb' })).toBe(false);
+    expect(resumable({ id: '3d42dc82-1f1d-4609-9650-f2c4f54014e4', source: 'relay:RAPPTER-2', expires: null })).toBe(true);
+    expect(resumable({ id: '3d42dc82-1f1d-4609-9650-f2c4f54014e4', source: 'relay:RAPPTER-2', expires: 1 })).toBe(false);
+    expect(resumable({ id: 'join-3d42dc82-1f1d-4609-9650-f2c4f54014e4', source: 'relay:RAPPTER-2', expires: null })).toBe(false);
+    const result = gateway('stop');
+    expect(result.status).toBe(75);
+    expect(result.stderr.trim()).toBe(`Gateway card ${fold.id} open since ${new Date(fold.created * 1000).toISOString()}`);
+    expect(await get(fold.id, root)).toEqual(fold);
+  } finally { markGateway(false); }
+}, 60000);
 
 it('waits for release of a free-form lease', async () => {
   await lease('take', 'preview', '--who', 'worker', '--for', '1');

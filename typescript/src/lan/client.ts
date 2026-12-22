@@ -9,7 +9,7 @@ import { digest, holdings } from './holdings.js';
 import { advert, recordAdvert } from './carrier-state.js';
 import { create, notifyCommand, withdraw } from '../needs/index.js';
 import { relaySetting } from './cards.js';
-import { directTimeout, lastPull, recentlySeen, type Claim } from './outbox.js';
+import { directTimeout, lastPull, lastSeenAt, markBusy, recentlySeen, type Claim } from './outbox.js';
 import { day, load } from './rest-store.js';
 import { config, fingerprint, identity, learnName, nextCallsign, offer, peerId, peers, redactTokens, remember, save, setCallsign, updatePeer, type Address, type LocalPeer, type Peer } from './peers.js';
 
@@ -25,7 +25,21 @@ export function unreachable(error: unknown) {
     'ENOTFOUND', 'EAI_AGAIN', 'EHOSTDOWN', 'ENOTCONN', 'EPIPE'].includes(code);
 }
 
-export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string, timeout = 5000) {
+export const slow = (error: unknown) => (error as { slow?: boolean } | null)?.slow === true;
+
+export class PeerError extends Error {
+  constructor(readonly status: number, readonly retryAfter?: string) {
+    super(status === 429 ? 'Peer busy (HTTP 429); try next check-in' : `Peer returned ${status}`);
+  }
+}
+
+// These answer with bytes the member first has to gather: git packs a repository for a fetch, and an inventory may
+// need a scan. Shorter than the 30-second check-in, so one slow transfer never overlaps the next.
+const transferTimeout = 20_000;
+const transfers = new Set(['peer.fetch', 'peer.holdings']);
+
+export function call(local: LocalPeer, target: Address, method: string, params: object, bearer?: string,
+  timeout = transfers.has(method) ? transferTimeout : 5000) {
   return new Promise<{ id: string; result: unknown }>((resolve, reject) => {
     const req = request({
       host: target.host, port: target.port, method: 'POST', agent: false, family: 4,
@@ -35,7 +49,12 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
     }, res => {
       if (res.statusCode !== 200) {
         res.resume();
-        reject(new Error(`Peer returned ${res.statusCode}`));
+        if (res.statusCode === 429 && target.id && remoteId === target.id) {
+          try {
+            if (peers(local.home).some(peer => peer.id === remoteId)) markBusy(local.home, remoteId);
+          } catch (error) { reject(error); return; }
+        }
+        reject(new PeerError(res.statusCode!, res.headers['retry-after']));
         return;
       }
       let body = '';
@@ -56,7 +75,8 @@ export function call(local: LocalPeer, target: Address, method: string, params: 
       req.destroy(Object.assign(new Error('Peer connection timed out'), { code: 'ETIMEDOUT' }));
     }, 5000);
     req.once('close', () => clearTimeout(connect));
-    req.on('error', reject);
+    // Connected and identified, then silent: the member is there but slow, not gone.
+    req.on('error', error => reject(remoteId && unreachable(error) ? Object.assign(error, { slow: true }) : error));
     req.on('socket', socket => {
       if (!(socket instanceof TLSSocket)) return req.destroy(new Error('TLS required'));
       socket.once('secureConnect', () => {
@@ -218,7 +238,11 @@ const helloReply = identity.pick({ name: true }).extend({
 
 export async function helloDetails(local: LocalPeer, peer: Peer, own = holdings(local.home, peer.id).digest) {
   const reply = await call(local, peer, 'peer.hello', { name: local.name, digest: own }, peer.token_we_use);
-  const info = helloReply.parse(reply.result);
+  return readHello(local, peer, reply.result);
+}
+
+export function readHello(local: LocalPeer, peer: Peer, result: unknown) {
+  const info = helloReply.parse(result);
   recordAdvert(local.home, peer, info.advert);
   return { ...info, name: learnName(local.home, peer, info.name) };
 }
@@ -228,18 +252,22 @@ export async function hello(local: LocalPeer, peer: Peer) {
 }
 
 export async function peerStatus(local: LocalPeer, peer: Peer) {
-  let blocked = false;
-  const info = await helloDetails(local, peer).catch(error => {
-    blocked = !unreachable(error);
-    return undefined;
-  });
-  if (info) return { name: info.name, version: info.version, os: info.os, status: 'inbound', lastSeen: Date.now() } as const;
-  const lastSeen = lastPull(local.home, peer);
-  return {
-    name: peer.name, os: null, version: null, lastSeen,
-    ...(blocked ? { blocked: true } : {}),
-    status: recentlySeen(local.home, peer, lastSeen) ? 'pull-only' : 'offline',
-  } as const;
+  try {
+    const info = await helloDetails(local, peer);
+    return { name: info.name, version: info.version, os: info.os, status: 'inbound', lastSeen: Date.now() } as const;
+  } catch (error) {
+    const pulled = lastPull(local.home, peer);
+    const info = { name: peer.name, os: null, version: null, lastSeen: lastSeenAt(local.home, peer, pulled) };
+    const missedAfterBusy = unreachable(error) && info.lastSeen !== pulled && recentlySeen(local.home, peer, info.lastSeen);
+    if ((error instanceof PeerError && error.status === 429) || missedAfterBusy) {
+      return { ...info, status: 'busy' } as const;
+    }
+    if (slow(error)) return { ...info, status: 'slow' } as const;
+    return {
+      ...info, ...(!unreachable(error) ? { blocked: true } : {}),
+      status: recentlySeen(local.home, peer, pulled) ? 'pull-only' : 'offline',
+    } as const;
+  }
 }
 
 export async function task(local: LocalPeer, peer: Peer, task: string, claim?: Claim) {

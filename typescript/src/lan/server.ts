@@ -33,7 +33,7 @@ import { askMemory, delivery, exchange, fold, memoryDecision, memoryReply, recei
 import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
-import { batch, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
+import { batch, cardSeconds, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
 import { create, withdraw } from '../needs/index.js';
 import { config, learnName, localPeer, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
@@ -165,7 +165,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
           throw new Error('LAN task no longer valid');
         }
         return duringTask(() => task.startsWith('brainstem-agent:') ? brainTask(home, peer, task) : run(task));
-      }, peer.id);
+      }, peer.id, cardSeconds(item));
       return redactTokens(answer, known);
     };
     return item ? receiveOnce(home, peer, item, ask) : ask();

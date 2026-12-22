@@ -51,6 +51,7 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 - **Withdraw:** whoever opened a card may delete it, for example when its own timeout runs out. A withdrawn card is closed.
 - **Expire:** the issuer can move `expires` to now and set `closedReason` (for example `superseded`). This closes the card without recording a choice for the owner.
 - **Prune:** answered, withdrawn and expired cards older than 7 days may be deleted by any participant.
+- **Archive:** a participant that files an answered card early moves `<id>.json` and `<id>.answer.json` together into `archive/`. Readers still count that answer, and a question raised again under the same id is already answered. It must have the form of an answer in place: `v`, the card's id and a numbered `choice` that fits the card. A label or a note alone is not an answer. Nothing prunes `archive/`; to be asked again, remove both files there.
 
 ## Participants
 

@@ -11,18 +11,19 @@ The picture only helps to remember the parts. What counts is the right-hand colu
 | **Genome** | One main line. Every copy is built from it, and nothing else is the truth. | `main` |
 | **Cells** | Running copies on real machines. Each can feel, and each can be replaced. | the members of the pack |
 | **Senses** | A copy writes down what goes wrong with it, by itself, in words others can use. | [findings](findings.md) |
-| **Catalyst** | A builder that turns one finding into one change. It starts reactions; it is not used up and does not decide what survives. | [the builder](builder.md) |
+| **Catalyst** | A builder that turns one finding into one change. It starts reactions and is not used up. What survives is decided by proof, not by who wrote it. | [the builder](builder.md) |
 | **Immune system** | Tests, a second AI that only looks for reasons against, and a search for private text. | [the merge rule](hive-protocol.md#the-merge-rule-for-any-builder-human-or-ai) |
 | **Selection** | A change survives because it was seen to work, not because it reads well. | checks on three systems, then a live run |
 | **Division** | A good build spreads copy by copy. Each looks at itself and its neighbours before the next takes it. | [updating](update.md) |
 | **Cell death** | A copy that got worse goes back to the build before, without being asked. | rollback |
 | **Taking in genes** | The best of older versions and other projects is brought in piece by piece, each with its proof. | `absorb`, and a written inventory |
 | **Homeostasis** | Limits on speed, cost and number of open changes. Growth without them is a tumour. | [resting steps](homeostasis.md), `perDay`, `maxOpen` |
-| **Membrane** | What the person decides, and no change can pass from inside. | [approval cards](needs.md) |
+| **Membrane** | What the person decides. Nothing inside may open it further; the person can, for a stated kind of question and time. | [approval cards](needs.md), and [stand-ins](stand-in.md) the owner turned on |
 
 ## One cycle
 
-1. **Feel.** A real failure in real use becomes a finding. No finding, no change: a builder without one invents work.
+1. **Feel.** A real failure in real use becomes a finding. A change answers a finding or something the person asked for;
+   a builder with neither invents work.
 2. **Look first.** Search what exists before writing. Reuse, then extend, then build.
 3. **Grow one thing.** One cause, one change, one test that fails without it.
 4. **Attack it.** Another AI, in a session of its own, reads the code and not the writer's words. What it finds goes back.
@@ -39,7 +40,9 @@ A thing that builds itself needs one part it cannot rebuild. These stay with the
 silence is never a yes:
 
 - who and what may approve, and every switch that lets AI go further by itself, the builder's own among them;
-- what private things become public;
+- what private things become public, and anything published outside the project: a release, a package, a post, a new
+  repository;
+- the person's own approval questions: an AI does not answer them in the person's name;
 - deleting what cannot be brought back, and spending money;
 - what the thing is for.
 
@@ -79,5 +82,5 @@ reported in terms of what it changes for them.
 
 Working: findings, the builder with its second reader, checks on three systems, updating with a look at the neighbours,
 rollback, approval cards. The builder is off until the owner turns it on, on each machine, and it merges nothing unless
-the owner allows that too. Not there yet: the desktop app's code is not in this repository, so it is not grown by this
-cycle; and a change is seldom run on a live member before it is merged.
+the owner allows that too. Not there yet: the desktop app (the Rust one, not the menu bar app in `macos/`) is not in
+this repository yet, so it is not grown by this cycle; and a change is seldom run on a live member before it is merged.

@@ -1,4 +1,4 @@
-import { findings, note, settle } from '../findings/index.js';
+import { findings } from '../findings/index.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -331,16 +331,23 @@ describe('self-update', () => {
     expect(live()).toBe('three');
   });
 
-  it('allows a longer freeze only where the old build froze lately', () => {
+  it('allows a longer freeze only where the running build itself froze lately', () => {
     const now = Date.now();
-    expect(stallAllowance(home, now)).toBe(5000);
-    note(home, 'doctor', 'Pack listener', 'nothing listens', now);
-    note(home, 'stall', 'check-in', 'did not answer for 165222 ms', now - 2 * 86_400_000);
-    expect(stallAllowance(home, now)).toBe(5000);
-    note(home, 'stall', 'check-in', 'did not answer for 10318 ms', now - 3_600_000);
-    expect(stallAllowance(home, now)).toBe(60_000);
-    settle(home, 'stall', 'check-in', 'fixed', now);
-    expect(stallAllowance(home, now)).toBe(5000);
+    const stall = (builds: string[], last: number) => {
+      mkdirSync(join(home, 'findings'), { recursive: true });
+      writeFileSync(join(home, 'findings', 'aaaaaaaaaaaa.json'), JSON.stringify({ v: 1, id: 'aaaaaaaaaaaa', kind: 'stall',
+        subject: 'check-in', detail: 'd', first: 1, last, count: 1, build: builds.at(-1), builds }));
+    };
+    expect(stallAllowance(home, 'old', now)).toBe(5000);
+    stall(['old'], now - 2 * 86_400_000);
+    expect(stallAllowance(home, 'old', now)).toBe(5000);
+    stall(['old'], now - 3_600_000);
+    expect(stallAllowance(home, 'old', now)).toBe(60_000);
+    stall(['old', 'tried'], now - 3_600_000); // Also seen on a build that was put back: still the machine's own habit.
+    expect(stallAllowance(home, 'old', now)).toBe(60_000);
+    stall(['tried'], now - 3_600_000); // Only the tried build froze: the next one gets no more room for it.
+    expect(stallAllowance(home, 'old', now)).toBe(5000);
+    expect(stallAllowance(home, undefined, now)).toBe(5000);
   });
 
   it('names what stopped working, and only that', () => {

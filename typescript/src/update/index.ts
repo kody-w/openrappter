@@ -410,15 +410,21 @@ const listening = (port: number) => new Promise<boolean>(resolve => {
 
 /**
  * How long the new build may freeze during the watch. Five seconds is a fault on a machine that does not do that. One
- * whose old build froze within the last day is busy, not broken by the update: there only a minute counts, or it could
- * never take a build again, the one that cures it included.
+ * whose running build itself froze within the last day is busy, not broken by the update: there only a minute counts,
+ * or it could never take a build again, the one that cures it included. A freeze seen only on builds that were tried
+ * and put back says nothing about the machine and allows nothing.
  */
-export function stallAllowance(home: string, now = Date.now()) {
-  return findings(home).some(item => item.kind === 'stall' && now - item.last < 86_400_000) ? 60_000 : 5000;
+export function stallAllowance(home: string, running: string | undefined, now = Date.now()) {
+  const known = findings(home).some(item => item.kind === 'stall' && now - item.last < 86_400_000 &&
+    !!running && (item.builds ?? [item.build]).includes(running));
+  return known ? 60_000 : 5000;
+}
+function runningBuild(home: string): string | undefined {
+  try { return (JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8')) as { build?: string }).build; } catch { return undefined; }
 }
 
 export function realDeps(home: string, say: (line: string) => void = console.log): Deps {
-  const stallLimit = stallAllowance(home); // Asked before anything restarts: what this machine did on the old build.
+  const stallLimit = stallAllowance(home, runningBuild(home)); // Asked before anything restarts: what this machine did on the old build.
   const lan = () => config(home).lan;
   return {
     say,
@@ -478,14 +484,18 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       if (!matched) return `it did not start answering on the pack port within ${START_LIMIT / 60_000} minutes`;
       const until = Date.now() + seconds * 1000;
       let misses = 0;
-      while (Date.now() < until) {
+      let answered = Date.now();
+      // A silence that has begun is seen through to its end, so a freeze at the last moment is not taken for health.
+      while (Date.now() < until || misses) {
         await sleep(3000);
         try {
           const running = await ask(tls, lan().port, 2500);
           misses = 0;
+          answered = Date.now();
           if (running !== build) return `it runs build ${running ?? 'unknown'}, not ${build}`;
         } catch {
-          if (++misses >= 3) return 'it stopped answering on the pack port';
+          // Three misses are enough, except on a machine known to freeze: there the same minute applies as below.
+          if (++misses >= 3 && (stallLimit === 5000 || Date.now() - answered >= stallLimit)) return 'it stopped answering on the pack port';
         }
       }
       try {

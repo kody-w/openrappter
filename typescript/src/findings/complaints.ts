@@ -44,8 +44,8 @@ export function complaints(home: string, now: () => number = Date.now) {
     if (!/[a-z]{3}/i.test(told)) return;
     const subject = `${place ? `${place}: ` : ''}${told}`.slice(0, 120).trim(), at = now();
     const old = heard.get(subject);
-    // Quiet for a day is over: what comes then starts anew.
-    const c = old && at - old.last < day ? old : { first: at, last: at, count: 0 };
+    // Quiet for two days is over: what comes then starts anew. Not one, or a job that fails every night were never heard.
+    const c = old && at - old.last < 2 * day ? old : { first: at, last: at, count: 0 };
     c.count++; c.last = at;
     heard.delete(subject); heard.set(subject, c); // The one heard last is the one kept longest.
     if (heard.size > 200) heard.delete(heard.keys().next().value!);

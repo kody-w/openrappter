@@ -49,8 +49,11 @@ it('goes on listening when its settings cannot be read, and counts a long one on
   expect(findings(home)).toMatchObject([{ count: 1 }]);
 });
 
-it('starts anew after a day of quiet', () => {
-  said('Scan failed', 2, 40 * minute); at += 25 * hour; said('Scan failed', 1);
+it('starts anew after two days of quiet, and hears what fails every night', () => {
+  said('Nightly report failed', 3, 24 * hour);
+  expect(findings(home)).toMatchObject([{ subject: 'Nightly report failed' }]);
+  rmSync(join(home, 'findings'), { recursive: true });
+  said('Scan failed', 2, 40 * minute); at += 49 * hour; said('Scan failed', 1);
   expect(findings(home)).toEqual([]);
 });
 

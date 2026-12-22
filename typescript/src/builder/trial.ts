@@ -151,13 +151,14 @@ const runs = (argv: string[], cwd: string, env: NodeJS.ProcessEnv, ms: number) =
   // Not `close`: a gateway it started may hold on to what it was given to write to.
   child.once('exit', code => { clearTimeout(timer); setTimeout(() => {
     if (code === 0) done({ stdout });
-    else { end(); fail(Object.assign(new Error(late ? 'it did not end in time' : `it ended with ${code}`), { stdout, stderr })); }
+    else { end(); fail(Object.assign(new Error(late ? 'it did not end in time' : `it ended with ${code}`), { stdout, stderr, late })); }
   }, 50); });
 });
 
 const last = (error: unknown) => {
   const e = error as { stdout?: string; stderr?: string; message?: string };
-  return (`${e.stdout ?? ''}\n${e.stderr ?? ''}`.trim() || e.message || String(error)).replace(/\s+/g, ' ').slice(-400);
+  const said = `${e.stdout ?? ''}\n${e.stderr ?? ''}`.replace(/\s+/g, ' ').trim().slice(-400);
+  return [e.message ?? String(error), said].filter(Boolean).join(': ');
 };
 
 /**
@@ -193,7 +194,7 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
   /** Take what is on the member's main, and be found running it. */
   const take = async (sha: string, what: string, ...more: string[]) => {
     await own('update', '--soak', '30', ...more);
-    const runs = await answers(m, Math.min(minute, left()));
+    const runs = await answers(m, Math.max(20_000, Math.min(minute, left())));
     if (runs !== sha.slice(0, 8)) throw new Error(`the gateway ${runs ? `runs build ${runs}, not ${sha.slice(0, 8)}` : 'does not answer'}`);
     if (!await packSide(m)) throw new Error('its side for the pack does not answer');
     ran.push(what);
@@ -266,7 +267,7 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     ran.push('doctor finds nothing that was not there before');
     at = 'going back';
     await own('update', '--rollback');
-    if (await answers(m, Math.min(minute, left())) !== base.slice(0, 8)) throw new Error('the gateway does not run the build before');
+    if (await answers(m, Math.max(20_000, Math.min(minute, left()))) !== base.slice(0, 8)) throw new Error('the gateway does not run the build before');
     if (!await packSide(m)) throw new Error('its side for the pack does not answer');
     ran.push('it went back to main, which reads what the change wrote');
     at = 'updating from the change';
@@ -278,7 +279,7 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     const said = `${at}: ${last(error)}`;
     // Cut off by its own end, or with no way to the packages it wanted, it says nothing about the change.
     if (at !== setUp && /npm(\.cmd)? (ci|install)/.test(said) && !await reachable(m.env)) return { ran, unsure: `the package feed does not answer; ${said}` };
-    return at === setUp ? { ran, unsure: said } : Date.now() >= until ? { ran, unsure: `the time was up while ${at}` } : { ran, failed: said };
+    return at === setUp ? { ran, unsure: said } : (error as { late?: boolean }).late ? { ran, unsure: `the time was up while ${at}` } : { ran, failed: said };
   } finally {
     await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000).catch(() => undefined);
     endAll(dir);

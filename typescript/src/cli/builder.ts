@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps, repair } from '../builder/index.js';
+import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, prove, realDeps, repair } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings, workList } from '../findings/pack.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
@@ -60,6 +60,15 @@ export function registerBuilderCommand(program: Command): void {
       const done = await repair(homeDir(), realDeps(), { id, asked: true, read: read || undefined });
       console.log(done.message);
       process.exitCode = done.status === 'refused' ? 75 : done.status === 'gave-up' ? 1 : 0;
+    });
+  cmd.command('prove [number]').description('Show whether the builder now finds the faults it once let through (uses your coding assistant\'s plan)')
+    .action(async (number?: string) => {
+      const done = await prove(homeDir(), realDeps(), { pr: number ? Number(number.replace(/^#/, '')) : undefined });
+      if (typeof done === 'string') { process.exitCode = 75; return console.log(done); }
+      for (const p of done) console.log(`#${p.pr}  ${p.found ? 'found' : p.ran ? 'missed again' : 'ran nothing'}  (${p.breaker}, ${p.tried.length} states tried, ${p.problems.length} faults named)`);
+      const found = done.filter(p => p.found).length;
+      console.log(`Found ${found} of ${done.length} known misses. One run each: that it can, not how often.`);
+      process.exitCode = found === done.length ? 0 : 1;
     });
   cmd.command('tick', { hidden: true }).action(async () => {
     const home = homeDir();

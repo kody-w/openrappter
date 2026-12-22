@@ -14,6 +14,7 @@ openrappter builder run [id]      # build one finding now
 openrappter builder run --local   # the same, but keep it here as <home>/build/result.patch
 openrappter builder follow        # look at its open pull requests now
 openrappter builder repair [id]   # repair one whose checks failed on GitHub
+openrappter builder prove [number]   # does it now find the faults it once let through?
 openrappter builder repair <id or number> --read notes.md   # repair what an outside read of it found
 ```
 
@@ -89,6 +90,15 @@ of the two repairs.
 
 Once repaired, it notes a second fault, about **itself**: which step let this through. That one is built like any other, and
 because it changes the builder's own code, a person merges it.
+
+## Whether it got better
+
+Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`), and
+one from this repository comes with every copy. `openrappter builder prove [number]` gives them to the breaker again, on the
+main of that day, with no word of the answer or of what came later. Another session, which sees only the two texts, says
+whether it named the fault. The result goes to `<home>/build/proofs.jsonl` with the build it ran on. So a change to the builder
+can be judged by what it finds, not by how it reads. One run says that it can, not how often. It uses your assistant's plan
+and runs only when asked.
 
 ## What it merges
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The builder can show whether it got better.** `openrappter builder prove` gives it the changes it once let through, as they were, and says whether it now finds what somebody else did.
 - **The builder learns from what it missed.** When an outside read finds a fault in its pull request, it repairs that, and then writes down as a fault of its own which step let it through.
 - **The builder tries to break what it built.** When the second reader has no objection left, another session runs the change in the states its own tests leave out, and what breaks goes back to the writer. `openrappter builder repair <number> --read <file>` lets it repair its own pull request from the words of whoever read and tried it.
 - **How software that builds itself is grown.** `docs/growth.md`: the pattern OpenRappter is built by, for any project that AI builds: what starts a change, what attacks it, how it spreads and goes back, and what stays with the person.

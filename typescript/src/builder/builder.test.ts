@@ -2,11 +2,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
+import { addMiss, misses } from './misses.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, realDeps, repair, run, signedIn, whatFailed,
+import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, whatFailed,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -928,6 +929,43 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
   });
 });
 
+describe.skipIf(process.platform === 'win32')('proving the builder on what it once let through', () => {
+  const known = () => {
+    const seed = join(root, 'seed'), base = git(bare, 'rev-parse', 'main');
+    git(seed, 'checkout', '-qb', 'change'); writeFileSync(join(seed, 'src.js'), 'fixed'); git(seed, 'commit', '-qam', 'the change'); git(seed, 'push', '-q', bare, 'change');
+    git(seed, 'checkout', '-q', 'main'); writeFileSync(join(seed, 'src.js'), 'fixed for two'); git(seed, 'commit', '-qam', 'how it went on'); git(seed, 'push', '-q', bare, 'main');
+    addMiss(home, { pr: 7, head: git(bare, 'rev-parse', 'change'), base, fault: { kind: 'stall', subject: 'gateway', detail: 'It stalled' }, said: { cause: 'It waited.', change: 'It no longer waits.', left: '' }, found: 'SECRET ANSWER: two at once' });
+  };
+  const breaker = (body: string) => {
+    writeFileSync(join(root, 'breaker.cjs'), `const fs=require('fs');const {execFileSync:x}=require('child_process');const task=fs.readFileSync('.openrappter-build/break.md','utf8');${body}`);
+    configure({ breaker: [process.execPath, join(root, 'breaker.cjs'), '{prompt}'] });
+  };
+  const compares = (named: number) => writeFileSync(join(root, 'reader.cjs'), `const t=require('fs').readFileSync('.openrappter-build/same.md','utf8');if(!t.includes('SECRET ANSWER'))process.exit(1);console.log('{"named":${named}}')`);
+
+  it('gives it the change as it was, with no word of the answer or of what came later', async () => {
+    known(); compares(2);
+    breaker(`fs.writeFileSync('trial.test.ts','x');fs.writeFileSync('${join(root, 'saw')}',JSON.stringify([fs.readFileSync('src.js','utf8'),task,x('git',['log','--all','--format=%s'],{encoding:'utf8'}),x('git',['diff','HEAD'],{encoding:'utf8'})]));
+      console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['something else','two at once']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ pr: 7, found: true, ran: true }]);
+    const [file, text, history, diff] = JSON.parse(readFileSync(join(root, 'saw'), 'utf8'));
+    expect(file).toBe('fixed');
+    expect(text).toContain('+fixed');
+    expect(history.trim()).toBe('start');
+    expect(diff).toContain('+fixed');
+    expect(text + history + diff).not.toMatch(/SECRET ANSWER|how it went on|for two/);
+    expect(readFileSync(join(home, 'build/proofs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('counts neither something near the fault nor a session that ran nothing', async () => {
+    known(); compares(0);
+    breaker(`fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['something else']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ found: false, ran: true }]);
+    breaker(`console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ found: false, ran: false }]);
+    expect(await prove(home, deps(), { pr: 8 })).toContain('No miss');
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('repairing its own pull request', () => {
   const failing = (head: string, more: object = {}) => ({ number: 7, title, body: words.replaceAll('\n', '\r\n'), state: 'OPEN', isDraft: false, headRefOid: head, mergeStateStatus: 'UNSTABLE', files: [{ path: 'src.js' }], reviews: [], comments: [],
     statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/someone/rappter/actions/runs/5/job/50' },
@@ -1270,6 +1308,8 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(git(bare, 'rev-parse', `${tip()}^1`)).toBe(before);
     expect(words).toContain('Repaired after an outside read found faults');
     expect(mine().repairs ?? 0).toBe(0);
+    // Kept as it was thought good, to be tried again later.
+    expect(misses(home).at(-1)).toMatchObject({ pr: 7, head: before, found: 'It fails with two at once.' });
     // And what let it through is the next thing to mend.
     const miss = findings(home).find(item => item.subject === 'the builder let a fault through in #7')!;
     expect(miss.detail).toContain('It fails with two at once.');

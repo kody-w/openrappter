@@ -59,9 +59,10 @@ describe('RappterSignal Integration — Full Pipeline', () => {
     expect(blob.nonce).toBeTruthy();
 
     // The encrypted content contains no PII and no plaintext
-    expect(blob.encrypted).not.toContain('Alex');
     expect(blob.encrypted).not.toContain('example.com');
-    expect(blob.encrypted).not.toContain('Rex');
+    // Not the short names: random base64 spells "Rex" by itself now and then. A space never occurs in it.
+    expect(blob.encrypted).not.toContain('says hi!');
+    expect(Buffer.from(blob.encrypted, 'base64').toString('latin1')).not.toContain('says hi!');
     expect(blob.encrypted).not.toContain('[P:'); // even tokens are encrypted
 
     // Sender hint is safe metadata

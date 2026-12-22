@@ -8,7 +8,7 @@ The picture only helps to remember the parts. What counts is the right-hand colu
 
 | In a living thing | In the project | In OpenRappter |
 |---|---|---|
-| **Genome** | One main line. Every copy is built from it, and nothing else is the truth. | `main` |
+| **Genome** | One main line for what all copies share. Every copy is built from it, and then grows its own ([below](#bones-and-what-grows-on-them)). | `main` |
 | **Cells** | Running copies on real machines. Each can feel, and each can be replaced. | the members of the pack |
 | **Senses** | A copy writes down what goes wrong with it, by itself, in words others can use. | [findings](findings.md) |
 | **Catalyst** | A builder that turns one finding into one change. It starts reactions and is not used up. What survives is decided by proof, not by who wrote it. | [the builder](builder.md) |
@@ -38,6 +38,25 @@ Whoever builds, reviews or merges asks it before starting or merging anything:
 
 Three times no: leave it, and say so. The question picks what to work on. It does not replace a check, a second reader or
 the owner's word, and "it serves the goal" is never a reason to open [the membrane](#the-membrane).
+
+## Bones, and what grows on them
+
+"There's an overall structure of bones, and then each OpenRappter continues to grow and build around that until the end
+of time, independently on their specific devices for how they need to live." (The owner, 22 December 2026.)
+
+| | The bones | What a copy grows |
+|---|---|---|
+| **What** | what every copy needs to live: gateway, pack, updater, approvals, the way an agent is written | its own agents, skills, memory, settings and identity |
+| **Where** | `main`, the same for all | that copy's home folder, on that machine only |
+| **Grown by** | [the builder](builder.md), from faults | the copy itself, from what its person and machine need |
+| **Decided by** | the merge rule | its person, with a card before new code runs |
+
+Before building, ask which of the two it is. If one copy needs it, it grows there and stays out of `main`. If another copy
+wants it, that copy takes it in by its own choice ([absorb](absorb.md)). It becomes bone only when copies cannot live
+without it. An update changes the bones and leaves what a copy has grown alone.
+
+Working today: a copy can write itself an agent when asked, load it at once, keep it in its home folder and offer it to
+the others. Not there yet: noticing by itself what it keeps being asked for and cannot do, and growing that.
 
 ## One cycle
 

@@ -1,0 +1,94 @@
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { askedFor, liveTrial, memberEnv, standIns, unsafe } from './trial.js';
+
+vi.setConfig({ testTimeout: 60_000 });
+
+/** A small program with the commands the trial uses: it updates with git, and its gateway answers with its build. */
+const program = `
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const me = fileURLToPath(import.meta.url), root = fileURLToPath(new URL('../../', import.meta.url)), home = process.env.OPENRAPPTER_HOME;
+const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' }).trim();
+const port = Number(process.env.OPENRAPPTER_PORT), note = join(home, 'gateway-run.json');
+const [cmd, arg] = process.argv.slice(2);
+const stop = () => { if (existsSync(note)) { try { process.kill(JSON.parse(readFileSync(note)).pid) } catch {} rmSync(note) } };
+const start = () => { try { execFileSync('launchctl', ['kickstart', 'the-owners']) } catch {} spawn(process.execPath, [me, '--daemon'], { detached: true, stdio: 'ignore' }).unref() };
+const to = sha => { const was = git('rev-parse', 'HEAD'); git('reset', '--quiet', '--hard', sha); execFileSync('npm', ['run', 'build'], { cwd: join(root, 'typescript') }); writeFileSync(join(home, 'before'), was); stop(); start() };
+if (cmd === '--daemon') { /*DAEMON*/ createServer((q, r) => r.end('{"checks":{"gateway":true}}')).listen(port, '127.0.0.1', () => writeFileSync(note, JSON.stringify({ pid: process.pid, build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
+if (cmd === 'gateway') arg === 'stop' ? stop() : start();
+if (cmd === 'doctor') console.log('Git    PASS  there\\nKeys   FAIL  none\\n' + /*DOCTOR*/ 'Results: done');
+if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(join(home, 'before'), 'utf8')); else { git('fetch', '--quiet', 'origin', 'main'); to('FETCH_HEAD') } }
+`;
+
+describe.skipIf(process.platform === 'win32')('a live trial', () => {
+  let root: string, tree: string, dir: string, base: string;
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', tree, ...args], { encoding: 'utf8' }).trim();
+  const source = () => join(tree, 'typescript', 'program.mjs');
+  const change = (what: string, into: string) => writeFileSync(source(), readFileSync(source(), 'utf8').replace(what, into));
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'trial-test-')));
+    tree = join(root, 'tree'); dir = join(root, 'member');
+    mkdirSync(join(tree, 'typescript', 'node_modules'), { recursive: true });
+    mkdirSync(dir);
+    writeFileSync(join(tree, '.gitignore'), 'node_modules\ndist\n');
+    writeFileSync(join(tree, 'typescript', 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', type: 'module',
+      scripts: { build: 'mkdir -p dist "$OPENRAPPTER_HOME" && cp program.mjs dist/index.js' } }));
+    writeFileSync(source(), program);
+    execFileSync('git', ['init', '-q', '-b', 'main', tree]);
+    git('add', '-A'); git('commit', '-qm', 'main');
+    base = git('rev-parse', 'HEAD');
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+
+  it('takes a change with the real commands, updates once more with it, and goes back; the tree and the machine stay as they were', async () => {
+    change('Git    PASS  there', 'Git    PASS  here');
+    writeFileSync(join(tree, 'new.txt'), 'new');
+    const before = git('status', '--porcelain');
+    const done = await liveTrial(tree, base, dir);
+    expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers', 'doctor finds nothing that was not there before',
+      'the change updated itself once more', 'it went back to the build before'] });
+    expect(existsSync(join(dir, 'install', 'new.txt'))).toBe(true);
+    expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
+    expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
+    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+  });
+
+  it.each([
+    ['a gateway that ends at once', '/*DAEMON*/', 'process.exit(1);', /^updating to the change: .*does not answer/],
+    ['a fault doctor did not see before', '/*DOCTOR*/', '\'Port   FAIL  taken\\n\' +', /^doctor on the change: .*Port/],
+    ['an updater that does nothing', '/*UPDATE*/', 'if (arg !== "--rollback") process.exit(0);', /^updating from the change: .*runs build/],
+    ['an updater that cannot go back', '/*UPDATE*/', 'if (arg === "--rollback") process.exit(1);', /^going back: /],
+  ])('fails for %s', async (_, what, into, says) => {
+    change(what, into);
+    const done = await liveTrial(tree, base, dir, 25_000);
+    expect(done.failed).toMatch(says);
+    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+  });
+
+  it('gives the member nothing of the owner\'s environment', () => {
+    process.env.TELEGRAM_BOT_TOKEN = 'x';
+    try {
+      const env = memberEnv(dir, 20_001);
+      expect(Object.keys(env).sort()).toEqual(['CI', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'OPENRAPPTER_HOME', 'OPENRAPPTER_KEEP_BRAINSTEM',
+        'OPENRAPPTER_PORT', 'PATH', 'TMPDIR']);
+      expect(unsafe(env, dir)).toBeUndefined();
+    } finally { delete process.env.TELEGRAM_BOT_TOKEN; }
+  });
+
+  it('is not started when a real program, home or port would be used', () => {
+    const env = memberEnv(dir, 20_001);
+    rmSync(join(dir, 'bin', standIns[0]));
+    expect(unsafe(env, dir)).toBe(`${standIns[0]} would be the real one`);
+    cpSync(join(dir, 'bin', standIns[1]), join(dir, 'bin', standIns[0]));
+    expect(unsafe({ ...env, HOME: root }, dir)).toMatch(/HOME/);
+    expect(unsafe({ ...env, OPENRAPPTER_PORT: '18790' }, dir)).toMatch(/port/);
+    expect(unsafe({ ...env, OPENRAPPTER_PORT: undefined }, dir)).toMatch(/port/);
+  });
+});

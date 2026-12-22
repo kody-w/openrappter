@@ -254,7 +254,7 @@ export const plain = (text: string) => text.replace(/@(?=[\w`-])/g, '@\u200b').r
 
 /** The part of a failed job's log that says what failed: from GitHub's lines, without its columns, colours and clean-up. */
 export function whatFailed(log: string, max = 6000): string {
-  const rows = log.split('\n').map(row => row.replace(/^[^\t]*\t[^\t]*\t/, '').replace(/^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '').replace(/\x1b\[[0-9;]*m/g, '').trimEnd());
+  const rows = log.split('\n').map(row => row.replace(/^[^\t]*\t[^\t]*\t/, '').replace(/^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '').replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, '').trimEnd()); // gh writes a colour as ^[[31m.
   const end = rows.findIndex(row => /^Post job cleanup\.|^##\[error\]Process completed/.test(row));
   const body = end < 0 ? rows : rows.slice(0, end);
   // vitest, pytest, tsc and eslint each say it in their own way; without any of them, the end of the log has to do.

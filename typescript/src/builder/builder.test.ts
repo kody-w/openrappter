@@ -838,6 +838,7 @@ it('finds in a log what failed', () => {
   expect(text('\x1b[31m FAIL \x1b[39m src/b.test.ts > x', 'Error: boom')).toBe(' FAIL  src/b.test.ts > x\nError: boom');
   expect(text("src/a.ts(1,2): error TS2304: Cannot find name 'x'.")).toMatch(/^src\/a\.ts\(1,2\)/);
   expect(text('=========== FAILURES ===========', 'E   boom')).toMatch(/^=+ FAILURES/);
+  expect(text('^[[2m stdout | src/a.test.ts', '^[[41m^[[1m FAIL ^[[22m^[[49m src/b.test.ts^[[2m > ^[[22mx', '^[[31mError: boom^[[39m')).toBe(' FAIL  src/b.test.ts > x\nError: boom'); // As gh prints it.
   expect(text('something else went wrong')).toMatch(/something else went wrong$/);
   expect(text('', ' FAIL  src/b.test.ts', 'x'.repeat(50_000))).toHaveLength(6000);
 });

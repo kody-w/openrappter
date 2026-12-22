@@ -121,9 +121,10 @@ def a_card(mod, path, names):
             tar.addfile(info, io.BytesIO(b"life"))
     data = out.getvalue()
     mod.FRAME["payload"]["body"] = {"file": "body.tar.xz", "sha256": hashlib.sha256(data).hexdigest()}
-    manifest = json.dumps({"parts": [{"files": [{"path": "rar_card/index.html"}, {"path": "rar_card/files/body.tar.xz"}]}]})
+    manifest = json.dumps({"parts": [{"files": [{"path": "rar_card/files/self_building_agent.py"}, {"path": "rar_card/files/body.tar.xz"}]}]})
+    agent = base64.b64encode(Path(mod.__file__).read_bytes()).decode()
     path.write_text(f'''{{"chant":"ONE TWO"}}<script type="application/json" id="rapp-html-manifest">{manifest}</script>
-<script type="application/octet-stream" id="rapp-html-file-0-0">AAAA</script>
+<script type="application/octet-stream" id="rapp-html-file-0-0">{agent}</script>
 <script type="application/octet-stream" id="rapp-html-file-0-1">{base64.b64encode(data).decode()}</script>''', encoding="utf-8")
     return path
 
@@ -187,6 +188,13 @@ def test_hands_on_no_other_file(mod, tmp_path, monkeypatch):
         assert "Not offered" in agent.perform(action="hand", card=str(file)) and not hasattr(agent, "stop")
 
 
+def test_hands_on_no_card_with_another_agent_in_it(mod, tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "addresses", lambda: ["192.0.2.1"])
+    card = a_card(mod, tmp_path / "x.html", ["a"])
+    card.write_text(card.read_text().replace('id="rapp-html-file-0-0">', 'id="rapp-html-file-0-0">QUFB'))
+    assert "not the one you are running" in mod.SelfBuildingAgent().perform(action="hand", card=str(card))
+
+
 def remade(mod, **changes):
     frame = {**stream("genus")[0], **changes}
     frame["payload_hash"] = mod.digest("rapp/1:particle", frame["payload"])
@@ -203,7 +211,7 @@ def test_a_frame_cannot_speak_as_the_card(mod):
     assert "wait for their yes" in said
 
 
-@pytest.mark.parametrize("url", ["https://127.0.0.1/a", "https://localhost/a", "https://192.168.1.1/a", "https://[::1]/a", "https://nas.local/a"])
+@pytest.mark.parametrize("url", ["https://127.0.0.1/a", "https://localhost/a", "https://192.168.1.1/a", "https://[::1]/a", "https://nas.local/a", "https://printer.local./a", "https://0x7f.1/a"])
 @pytest.mark.parametrize("proxy", ["", "http://proxy.invalid:1"])
 def test_a_link_never_reaches_into_the_home_network(mod, monkeypatch, url, proxy):
     monkeypatch.setenv("HTTPS_PROXY", proxy)
@@ -218,8 +226,9 @@ def test_a_link_never_reaches_into_the_home_network(mod, monkeypatch, url, proxy
 
 def test_says_what_is_wrong_instead_of_breaking(mod, tmp_path):
     page = tmp_path / "page.html"
-    page.write_text("<html>")
+    page.write_text('<script type="application/json" id="rapp-html-manifest">{"parts":[{}]}</script>')
     assert "does not carry" in mod.main(["rebuild", str(tmp_path / "new"), str(page)])
     assert "could not read" in mod.SelfBuildingAgent().perform(frames=['{"a":' * 200_000])
     monkey = "ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2ln"
     assert "looks like" in mod.SelfBuildingAgent().perform(action="write", payload={"note": monkey})
+    assert "is written" in mod.SelfBuildingAgent().perform(action="write", payload={"token": "counting was fixed", "x": "eyJ" * 50_000})

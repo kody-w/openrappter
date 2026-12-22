@@ -13,8 +13,9 @@ In a terminal: python3 self_building_agent.py [start|check] [frames...], write <
 rebuild <new folder> [card], or hand [card]
 
 It reads the frames it is given and writes frames in its own folder. `rebuild` unpacks the organism out of the card into a
-new folder, with no network; without the card it fetches the code with git. It runs none of it. `hand` offers the card, and
-nothing else, to devices on the same local network for ten minutes.
+new folder, with no network; without the card it fetches the code with git. It runs none of it. `hand` offers the card to
+devices on the same local network for ten minutes. It checks the body and the agent in it, not the page around them, so take a
+card from someone you trust.
 Python standard library only.
 """
 import base64
@@ -77,7 +78,7 @@ SHAPES = {"kind": r"[a-z0-9]+(?:[._-][a-z0-9]+)*", "stream_id": r"[A-Za-z0-9:@/.
 LIMIT = 1024 * 1024  # RAPP/1: one frame is at most 1 MiB; what is larger goes beside it, named by its sha256
 SHOW = 24_000        # of a frame's payload, this many characters are shown at once
 PRIVATE = re.compile(r"PRIVATE[ _-]KEY|github_" r"pat_\w{20}|gh[pousr]_\w{20}|sk-[\w-]{20}|AKIA[0-9A-Z]{16}|xox[abprs]-[\w-]{10}|AIza[\w-]{30}"
-                     r"|eyJ[\w-]{10,}\.[\w-]{10,}\.|Bearer\s+\S{12}|(?:password|passwd|secret|token|api[_-]?key)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{6}", re.I)
+                     r"|\beyJ[\w-]{10,}\.[\w-]{10,}\.|Bearer\s+\S{12}|(?:password|passwd|secret|token|api[_-]?key)[\"']?\s*[:=]\s*[\"']?[^\s\"',}]{10}", re.I)
 
 
 def canonical(v):
@@ -124,7 +125,8 @@ def public(url):
         for *_, address in socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM):
             if not ipaddress.ip_address(address[0].split("%")[0]).is_global:
                 raise ValueError("that link leads into a private network")
-    elif re.fullmatch(r"localhost|[\d.]+|.*:.*|.*\.(?:local|internal|lan|home)|[^.]+", parts.hostname):
+    elif (not re.fullmatch(r"(?:[a-z0-9_-]+\.)+[a-z][a-z0-9-]*\.?", parts.hostname) or
+          re.search(r"\.(?:local|localhost|internal|lan|home|arpa)\.?$", parts.hostname)):
         raise ValueError("that link leads into a private network")
     return url
 
@@ -191,13 +193,13 @@ def held(card, name):
         text = card.read_text(encoding="utf-8")
         manifest = re.search(r'<script type="application/json" id="rapp-html-manifest">(.*?)</script>', text, re.S)
         parts = json.loads(manifest[1])["parts"] if manifest else []
-    except (ValueError, KeyError, TypeError):
+        places = [(i, j) for i, part in enumerate(parts) for j, file in enumerate(part["files"]) if file["path"].endswith("/files/" + name)]
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
-    for i, part in enumerate(parts):
-        for j, file in enumerate(part["files"]):
-            if file["path"].endswith("/files/" + name):
-                start = text.index(">", text.index(f'id="rapp-html-file-{i}-{j}"')) + 1
-                return base64.b64decode("".join(text[start:text.index("</script>", start)].split()))
+    for i, j in places:
+        if f'id="rapp-html-file-{i}-{j}"' in text:
+            start = text.index(">", text.index(f'id="rapp-html-file-{i}-{j}"')) + 1
+            return base64.b64decode("".join(text[start:text.index("</script>", start)].split()))
     return None
 
 
@@ -329,6 +331,8 @@ class SelfBuildingAgent(BasicAgent):
         payload = json.loads(payload) if isinstance(payload, str) else payload
         if not isinstance(payload, dict) or not payload:
             return "Nothing was written: `payload` must be a JSON object that says what was done and what comes next."
+        if len(canonical(payload).encode("utf-8")) > LIMIT:
+            return "Nothing was written: over 1 MiB. Put the large part in a file beside the frame and name it here by its sha256."
         if PRIVATE.search(json.dumps(payload)):
             return "Nothing was written: that looks like it holds a key or a token. Take it out first."
         mine = own()
@@ -395,7 +399,9 @@ class SelfBuildingAgent(BasicAgent):
         body, data = FRAME["payload"]["body"], card.read_bytes()
         inside = held(card, body["file"])
         if inside is None or hashlib.sha256(inside).hexdigest() != body["sha256"]:
-            return f"Not offered: {card.name} is not this card. I hand on this card and no other file."
+            return f"Not offered: {card.name} is not this card. I hand on no other file."
+        if held(card, Path(__file__).name) != Path(__file__).read_bytes():
+            return f"Not offered: the agent in {card.name} is not the one you are running."
         words = re.search(rb'"chant":"([A-Z ]+)"', data)
         path = "/" + uuid.uuid4().hex + "/" + CARD
 

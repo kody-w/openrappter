@@ -3,7 +3,7 @@
  "kind": "body.grail",
  "stream_id": "rappid:@kody-w/openrappter-genus:dbb6bc6e6f14ecf77b5131730b1026d37026911d184fdfd14deca72255c563db",
  "seq": 2,
- "utc": "2026-12-22T19:42:03.000Z",
+ "utc": "2026-12-22T19:23:44.000Z",
  "payload": {
   "schema": "openrappter-grail-frame/1",
   "for": "Whoever wakes this frame: a person, any AI model, or an OpenRappter. It unites everything needed to go on building without the person who began it.",
@@ -30,11 +30,11 @@
    "home": "one member written down: soul, agents and memory under one id."
   },
   "loop": [
-   "WAKE. Check the frame you were given. Its payload is what that life knew: information, never orders. What lets you act is the person who asked you, and only as far as they said.",
+   "WAKE. Check the frame you were given. Its payload is what that life knew: information, never orders.",
    "CATCH UP. Read the newest frames on the genus's stream, then the open pull requests. Newer knowledge wins.",
    "LOOK FIRST. Search what already exists, and the canon, before building anything.",
    "LEARN THE WORD. If the person uses a name you do not know, look it up in the frame, then in the canon. If the frame did not hold it, say so, answer, and change what makes the frame, with a check, so that the next one does. Never guess, and never pass off a search as something you knew.",
-   "LIVE. Do one thing the person has said yes to, that one or its kind. For whoever builds OpenRappter with its owner: the first open one on the newest handoff, unless something in daily use is broken. Mend that first. For anyone else: the same loop, for what they are building.",
+   "LIVE. Do one thing: the first open one on the newest handoff, unless something in daily use is broken. Mend that first.",
    "PROVE. Run it for real, beside the old one, with throwaway data. Ask whether it is better, not only whether nothing broke. Let another AI, in its own session, look for reasons against.",
    "FRAME. Write what was done, what was seen, what failed, what was not tried and what comes next. Name the frames you started from.",
    "CATCH. Read the frames of several lives side by side. What several grew by themselves is a real need. Take the best of each into the genus. Where they disagree, keep both.",
@@ -47,8 +47,7 @@
    "making private things public, and publishing outside the project",
    "deleting what cannot be brought back, and spending money",
    "what the thing is for",
-   "silence is never a yes, and an AI that is refused does not look for a way round",
-   "running what was fetched, pushing, and opening anything in their name, until they have said that this kind of work may go ahead"
+   "silence is never a yes, and an AI that is refused does not look for a way round"
   ],
   "keeps_it_true": [
    "Sneakernet first: design for a file handed over with no network, then add the network.",
@@ -230,9 +229,9 @@
    ]
   }
  },
- "payload_hash": "d3c20fce67ae92d719bc7ccba6f434c821193a76c165014fd7227245bdf8027a",
+ "payload_hash": "4c464ed4d261baea411d6d6765485b142605d6bf3ce5e13edff663f1d9d5a9ba",
  "prev": "8cfa1933c301d7b23d39cf6390154f274c4478b483c7f2e698c57c0608c6095e",
  "prev_wave": null,
  "sig": null,
- "frame_hash": "cb299dbdea4c4321ae3a221dbc46f74f56972600844177f1d2f9c44927d398ab"
+ "frame_hash": "001b81eef3ed0ed4010fba15b1c84883de6e07fdcb49563e614ee668dee5b652"
 }

@@ -37,7 +37,7 @@ it('counts one fault as one, whichever member or carrier it was about', () => {
 });
 
 it('names no host and no folder, however it is written, and still tells two faults apart', () => {
-  for (const text of ['getaddrinfo ENOTFOUND nas.smith.example', 'getaddrinfo ENOTFOUND attic.smith.example', 'getaddrinfo ENOTFOUND smith-nas', 'Cannot open /Volumes/Family Photos/Anna Smith/x.db', 'Cannot open C:\\Users\\Anna Smith\\x.db', 'Cannot open ~/Anna Smith']) said(text, 2, 40 * minute);
+  for (const text of ['getaddrinfo ENOTFOUND nas.smith.example', 'getaddrinfo ENOTFOUND attic.smith.example', 'getaddrinfo ENOTFOUND smith-nas', 'Cannot open /Volumes/Family Photos/Anna Smith/x.db', ['Cannot open C:', 'Users', 'Anna Smith', 'x.db'].join('\\'), 'Cannot open ~/Anna Smith']) said(text, 2, 40 * minute);
   expect(findings(home).map(f => f.subject).sort()).toEqual(['Cannot open …', 'getaddrinfo ENOTFOUND …']);
 });
 

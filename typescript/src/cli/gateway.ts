@@ -241,7 +241,7 @@ export async function restartGateway() {
     // only when nothing holds the port either.
     const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
     const quick = Date.now() + 12_000;
-    const patient = Date.now() + 180_000;
+    const patient = Date.now() + 300_000; // One on a Mac at full load took three and a half minutes to listen.
     while (Date.now() < patient && !await gatewayRunning()) {
       if (Date.now() > quick && !await portHeld(port) && !await supervised()) break;
       await sleep(500);

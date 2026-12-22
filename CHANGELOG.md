@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Mac app no longer installs the gateway at the lowest priority.** It was marked as a background process, so on a busy Mac it froze for seconds to minutes and other members took it for gone. A gateway installed before keeps the old setting until the app installs it again.
+- **A gateway that finds its port taken ends instead of staying behind.** It looked alive to the system that keeps it running, so nothing took over when the other one stopped. An update also gives a supervised gateway five minutes to come back before starting one itself.
 - **A restarted member can be found on the network again.** A gateway that started while the copy it replaced was still answering heard its own name, took it for a stranger's and never announced itself, so new machines could not find it to join until another restart. It now always announces itself, and does so afresh every ten minutes in case the network went away. Another program holding the discovery port no longer ends the gateway.
 - **A number you text answers the latest question, also when two went out together.** Two questions announced in the same moment could share one file time, and the number then answered the older one. It also made a test fail now and then on Linux.
 - **Time asleep is no longer reported as a gateway stall.** The clock runs on while a Mac sleeps, so doctor reported a laptop that had slept for fifteen minutes as stalled for fifteen minutes. The sleep macOS recorded is now taken off; a gateway that was starved or stopped while the machine was awake is still reported.

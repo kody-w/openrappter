@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { DreamAgent } from '../agents/DreamAgent.js';
 import { notifyCommand } from '../needs/index.js';
+import { launch } from '../needs/launch.js';
 import { collapseEvidence } from './collapse.js';
 import { external, harvestList } from './harvest.js';
 import { digest, reference } from './holdings.js';
@@ -91,7 +92,7 @@ export async function digestHive(home: string, members: Pulse[], now: number) {
   const command = notice && deltas.length && notifyCommand(home);
   if (command && load(join(folder(home), 'notice.json'), z.int()) !== today) {
     store(home, 'notice.json', today);
-    await promisify(execFile)(command, ['digest'], { timeout: 5000, env: {
+    await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, env: {
       ...process.env, OPENRAPPTER_DIGEST: join(folder(home), 'digest.json'),
     } });
   }

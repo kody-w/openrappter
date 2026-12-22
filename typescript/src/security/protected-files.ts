@@ -32,10 +32,24 @@ function* named(value: unknown): Generator<string> {
   } else if (value && typeof value === 'object') for (const item of Object.values(value)) yield* named(item);
 }
 
+/** Whether a path lies in a repository's own .git folder, or is one: its settings and hooks are programs git starts. */
+export const inGitFolder = (file: string) => file.split(/[/\\]/).some(part => /^(\.git|git~\d+)[. ]*$/i.test(part.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').split(':')[0]));
+
+/** Whether the OpenRappter home, its cards or the running code lie somewhere below a folder. */
+export async function holdsProtected(folder: string): Promise<boolean> {
+  try {
+    const at = same(await real(path.resolve(folder)));
+    const home = path.resolve(process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter'));
+    const places = [home, code, ...(process.env.OPENRAPPTER_NEEDS_DIR ? [path.resolve(tilde(process.env.OPENRAPPTER_NEEDS_DIR))] : [])];
+    return (await Promise.all(places.map(real))).some(place => within(same(place).replace(/[/\\]$/, ''), at));
+  } catch { return true; }
+}
+
 /** Whether a file is one an assistant's file tool must not write. What cannot be checked counts as protected. */
 export async function isProtectedFile(file: string): Promise<boolean> {
   try {
     const at = same(await real(path.resolve(file)));
+    if (inGitFolder(at) || inGitFolder(path.resolve(file))) return true;
     const home = path.resolve(process.env.OPENRAPPTER_HOME || path.join(os.homedir(), '.openrappter'));
     const root = same(await real(home));
     const { OPENRAPPTER_NEEDS_DIR: needs, OPENRAPPTER_NEEDS_NOTIFY: notify } = process.env;

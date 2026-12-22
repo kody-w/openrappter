@@ -42,10 +42,31 @@ def _named(value):
             yield from _named(item)
 
 
+def in_git_folder(path) -> bool:
+    """Whether a path lies in a repository's own .git folder, or is one: its settings and hooks are programs git starts."""
+    for part in re.split(r'[/\\]', str(path)):
+        name = re.sub('[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]', '', part).split(':')[0]
+        if re.fullmatch(r'(\.git|git~\d+)[. ]*', name, re.I):
+            return True
+    return False
+
+
+def holds_protected(folder) -> bool:
+    """Whether the OpenRappter home, its cards or the running code lie somewhere below a folder."""
+    try:
+        at = _real(folder)
+        places = [home_dir(), _CODE] + ([os.environ['OPENRAPPTER_NEEDS_DIR']] if os.getenv('OPENRAPPTER_NEEDS_DIR') else [])
+        return any(_within(_real(place), at) for place in places)
+    except Exception:
+        return True
+
+
 def is_protected_file(path) -> bool:
     """Whether a file is one an assistant's file tool must not write. What cannot be checked counts as protected."""
     try:
         at = _real(path)
+        if in_git_folder(at) or in_git_folder(path):
+            return True
         home = home_dir()
         root = _real(home)
         needs = os.getenv('OPENRAPPTER_NEEDS_DIR')

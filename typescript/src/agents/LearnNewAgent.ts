@@ -22,6 +22,7 @@ import path from 'path';
 import { tmpdir } from 'node:os';
 import { HOME_DIR } from '../env.js';
 import { pathToFileURL } from 'url';
+import { sameWish } from './WishAgent.js';
 import { BasicAgent, grew, grownAgents, nextTurn, unfit } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
@@ -36,11 +37,12 @@ const known: [string, RegExp][] = [['your files', /^fs$/], ['the network', /^(ht
   ['your settings and sign-ins in the environment', /^process$/]];
 /** The code without its comments, for what it really does. Texts and patterns stay: both can hold what looks like a comment. */
 const bare = (code: string) => code.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|(?<=(?:^|[=(,:[!&|?{};\n]|\breturn)\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, text?: string) => text ?? ' ');
-/** The modules it takes in, by the statements that do so and not by words in a text. */
-function modulesOf(code: string): string[] {
-  const own = code.replace(/`(?:\\.|[^`\\])*`/g, '``'); // A program that writes programs has theirs in such a text.
-  return [...new Set([...own.matchAll(/(?:^|[;\n}'"])\s*(?:import|export)\s*(?:[\w*{}\s,$]+?\bfrom\s*)?['"]([^'"\n]+)['"]/g), ...own.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g)].map(([, name]) => name))];
+/** The modules a text takes in, by statements that do so. */
+function modulesOf(text: string): string[] {
+  return [...new Set([...text.matchAll(/(?:^|[;\n}]|['"]use strict['"])\s*(?:import|export)\s*(?:[\w*{}\s,$]+?\bfrom\s*)?['"]([^'"\n]+)['"]/g), ...text.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g)].map(([, name]) => name))];
 }
+/** Those it really takes in: not from a comment, nor from a program that it writes. */
+const taken = (code: string) => modulesOf(bare(code).replace(/`(?:\\.|[^`\\])*`/g, '``'));
 /** What a program can get at, by what it names. A help for whoever approves it, not a fence: code can hide what it does. Rather
  *  a word too many: it looks at the comments too. */
 export function reaches(code: string): string {
@@ -48,7 +50,7 @@ export function reaches(code: string): string {
   for (const name of modulesOf(code)) {
     if (name.startsWith('.')) { found.add('your files'); continue; }
     const module = name.replace(/^node:/, '').split('/')[0];
-    if (!isBuiltin(name)) found.add('everything, through the packages below');
+    if (!isBuiltin(name)) { if (taken(code).includes(name)) found.add('everything, through the packages below'); } // The very ones that are installed.
     else if (!inside.has(module)) found.add(known.find(([, is]) => is.test(module))?.[0] ?? `parts of this computer (${module})`);
   }
   if (/\bfetch\s*\(|=\s*fetch\b|\bWebSocket\b|\bEventSource\b/.test(code)) found.add('the network');
@@ -70,9 +72,15 @@ function texts(value: unknown): string[] {
   return value == null ? [] : [String(value)];
 }
 const plainly = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
-/** Whether the text is in there as whole words or numbers: a 4 is not in 14. */
-const has = (all: string, text: string) => new RegExp(`(?<![\\p{L}\\p{N}])${plainly(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(plainly(all));
-const untried = 'It was not tried first: it works with files that a trial may not touch.';
+/** Whether the text is in there: a number as a whole one (42 in "42km", not 4 in 14 or 5 in 2.5), a short word as a whole one. */
+function has(all: string, text: string) {
+  const [there, wanted] = [plainly(all), plainly(text)];
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(wanted)) return there.includes(wanted); // Written without spaces.
+  const before = /^\d/.test(wanted) ? '(?<!\\d|\\d[.,])' : '(?<![\\p{L}\\p{N}])';
+  const after = /\d$/.test(wanted) ? '(?!\\d|[.,]\\d)' : wanted.length < 4 ? '(?![\\p{L}\\p{N}])' : '';
+  return new RegExp(`${before}${wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${after}`, 'u').test(there);
+}
+const untried = 'It could not be tried first: it looks for files, and a trial has none of yours.';
 const oneLine = (text: string) => text.replace(/[\s\u2028\u2029]+/g, ' ').trim();
 
 interface Trial { query: string; expect: string }
@@ -87,7 +95,7 @@ export class LearnNewAgent extends BasicAgent {
   /** Written and waiting for their card, by name and description: what is approved is what was shown. */
   private readonly drafts = new Map<string, Draft>();
   /** The last version under a name that did not pass its trial, and what it said. */
-  private readonly failed = new Map<string, { times: number; code: string; writer: string; person: string }>();
+  private readonly failed = new Map<string, { description: string; times: number; code: string; writer: string; person: string }>();
   private model?: string;
   private taken: (name: string) => boolean = () => false;
   /** Files deleted while running, each with its turn (grownAgents). */
@@ -215,7 +223,8 @@ export class LearnNewAgent extends BasicAgent {
     if (!made) {
       // The trial comes first and from the description alone: whoever writes the code does not see it, so that the code
       // answers the wish and not the trial (the owner's Wish Well and LearnNew 3, docs/canon.md).
-      const failed = this.failed.get(name);
+      // Two wishes can come by one name; what failed for the other says nothing about this one.
+      const last = this.failed.get(name), failed = last && sameWish(last.description, description) ? last : undefined;
       if (failed && failed.times > 1) {
         // Twice wrong, it can be the trial that is. The person sees what the last version said, and gets that very version.
         made = { code: failed.code, why: `It did not pass its trial ${failed.times} times, and the trial can be what is wrong. ${failed.person} Approved, this version is kept as it is` };
@@ -240,7 +249,10 @@ export class LearnNewAgent extends BasicAgent {
     this.drafts.delete(draft);
     if (decision === 'pending') this.drafts.set(draft, made);
     if (this.drafts.size > 10) this.drafts.delete(this.drafts.keys().next().value!);
-    if (decision !== 'allowed') return blocked(decision);
+    if (decision !== 'allowed') {
+      if (decision !== 'pending' && made.why) this.failed.delete(name); // Not wanted as it is: the next one is written anew.
+      return blocked(decision);
+    }
 
     // Write agent file
     try {
@@ -255,7 +267,8 @@ export class LearnNewAgent extends BasicAgent {
 
     // Hot-load the agent
     const hotLoadResult = await this.hotLoadAgent(filePath, packages, name, made.trial);
-    if (hotLoadResult.failed) this.failed.set(name, { times: (this.failed.get(name)?.times ?? 0) + 1, code: agentCode, ...hotLoadResult.failed }); else if (hotLoadResult.success) this.failed.delete(name);
+    const before = this.failed.get(name), failedBefore = before && sameWish(before.description, description) ? before : undefined;
+    if (hotLoadResult.failed) this.failed.set(name, { description, times: (failedBefore?.times ?? 0) + 1, code: agentCode, ...hotLoadResult.failed }); else if (hotLoadResult.success) this.failed.delete(name);
     if (!hotLoadResult.success && this.provider) {
       // Left there it would stop the next try with "already exists", and load at no start.
       await fs.rm(filePath, { force: true });
@@ -425,7 +438,7 @@ process.stdout.write('\\n' + ${JSON.stringify(mark)} + JSON.stringify(typeof out
   /** Whether Node can read it as a module. It is not run. */
   private async isProgram(code: string): Promise<boolean> {
     // A module of Node's that there is not. It would be taken for a package and fail after the card.
-    if (modulesOf(code).some(name => name.startsWith('node:') && !isBuiltin(name))) return false;
+    if (taken(code).some(name => name.startsWith('node:') && !isBuiltin(name))) return false;
     const folder = mkdtempSync(path.join(tmpdir(), 'learn-new-'));
     try {
       const file = path.join(folder, 'agent.mjs');
@@ -699,7 +712,7 @@ ${performBody}
 
   private detectMissingImports(code: string): string[] {
     const missing: string[] = [];
-    for (const pkg of modulesOf(code)) {
+    for (const pkg of taken(code)) {
       if (pkg.startsWith('.') || pkg.startsWith('/') || isBuiltin(pkg)) continue;
       // The base package name (e.g., 'lodash/fp' → 'lodash')
       const basePkg = pkg.startsWith('@') ? pkg.split('/').slice(0, 2).join('/') : pkg.split('/')[0];

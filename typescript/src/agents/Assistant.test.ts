@@ -324,16 +324,34 @@ describe('Assistant (direct Copilot API)', () => {
         } finally { vi.unstubAllEnvs(); }
       });
 
+      it('forgets the failures when the third card is declined, and for another wish of the same name', async () => {
+        const learned = new LearnNewAgent(join(home, 'agents'));
+        vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
+        try {
+          learned.useProvider(model([adds("'Tuesday'")]).provider);
+          const card = async (description: string, choice: number) => {
+            expect((await learn(learned, description)).approval).toBe('pending');
+            const [open] = await listOpen();
+            await answer(open.id, choice, 'cli');
+            return [open.ctx, await learn(learned, description)] as const;
+          };
+          for (let time = 0; time < 2; time++) await card('add numbers', 1);
+          expect((await card('plan my day from a list of tasks', 2))[0]).not.toContain('did not pass its trial');
+          expect((await card('add numbers', 2))[0]).toContain('did not pass its trial 2 times');
+          expect((await card('add numbers', 2))[0]).toContain('Tried first with');
+        } finally { vi.unstubAllEnvs(); }
+      });
+
       it('cannot touch a file of the person while it is tried, and that is no fault of it', async () => {
         const mine = join(home, 'mine.txt');
         writeFileSync(mine, 'mine');
         const { shared } = grow();
         shared.useProvider(model([answers(`rmSync(${JSON.stringify(mine)}); return 'gone';`, "import { rmSync } from 'node:fs';")]).provider);
-        expect((await learn(shared)).message).toContain('It was not tried first');
+        expect((await learn(shared)).message).toContain('It could not be tried first');
         // The same when it catches the error and says it, as it is asked to.
         rmSync(join(home, 'agents'), { recursive: true });
         shared.useProvider(model([answers(`try { rmSync(${JSON.stringify(mine)}); return 'gone'; } catch (e) { return JSON.stringify({ status: 'error', message: e.message }); }`, "import { rmSync } from 'node:fs';")]).provider);
-        expect((await learn(shared)).message).toContain('It was not tried first');
+        expect((await learn(shared)).message).toContain('It could not be tried first');
         expect(readFileSync(mine, 'utf8')).toBe('mine');
       });
 
@@ -355,6 +373,23 @@ describe('Assistant (direct Copilot API)', () => {
           shared.useProvider(model([adds("'wrong'")], says, second).provider);
           expect(await learn(shared)).toMatchObject({ status: 'success' });
         }
+      });
+
+      it('compares numbers and words as a person would', async () => {
+        const kept = async (expect_: string, said: string) => {
+          rmSync(join(home, 'agents'), { recursive: true, force: true });
+          const { shared } = grow();
+          shared.useProvider(model([answers(`return ${JSON.stringify(said)};`)], JSON.stringify({ query: 'q', expect: expect_ }), `ANSWER: ${expect_}`).provider);
+          return (await learn(shared)).status === 'success';
+        };
+        for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。']]) expect(await kept(wanted, said), said).toBe(true);
+        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing']]) expect(await kept(wanted, said), said).toBe(false);
+      });
+
+      it('installs only what it takes in itself', async () => {
+        const learned = new LearnNewAgent(join(home, 'agents')) as unknown as { detectMissingImports(code: string): string[] };
+        expect(learned.detectMissingImports(`import a from 'one'; /* import b from 'two' */\n// import c from 'three'\nconst t = "import React from 'react'"; const u = \`\nimport v from 'vue'\n\`;`)).toEqual(['one']);
+        expect(reaches("t.replace(/```/g, '');\nconst cp = await import('child_process');")).toBe('other programs');
       });
 
       it('says rather too much of what code reaches than too little', () => {

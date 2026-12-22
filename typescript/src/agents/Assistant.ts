@@ -13,6 +13,8 @@
 
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
+import { failed, lived } from '../lan/life.js';
+import { homeDir } from '../lan/peers.js';
 import {
   compactMessagesToBudget,
   DEFAULT_ASSISTANT_REQUEST_BYTES,
@@ -510,7 +512,9 @@ export class Assistant {
         params = { query: tc.function.arguments };
       }
 
+      const asked = { ...params };
       const result = await agent.execute(params);
+      if (!failed(result)) lived(homeDir(), agent, asked);
       const resultStr = result == null ? 'Agent completed successfully' : String(result);
       this.agentLogs.push(`Performed ${agentName} → ${truncate(resultStr, 200)}`);
       return toolResult(resultStr, 'success');

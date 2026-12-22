@@ -11,6 +11,7 @@ import path from 'path';
 import { homeDir } from '../lan/peers.js';
 import { hotAgents, log } from '../lan/fold.js';
 import { activeVersion } from '../lan/holdings.js';
+import { grownFrom } from '../lan/life.js';
 import { pathToFileURL } from 'url';
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentInfo } from './types.js';
@@ -19,7 +20,9 @@ export async function loadUserAgent(filePath: string) {
   const mod = await import(pathToFileURL(filePath).href + `?t=${Date.now()}`);
   if (typeof mod.createAgent !== 'function') throw new Error('Missing createAgent factory');
   const AgentClass = mod.createAgent(BasicAgent);
-  return new AgentClass() as BasicAgent;
+  const agent = new AgentClass() as BasicAgent;
+  grownFrom(agent, filePath);
+  return agent;
 }
 
 export class AgentRegistry {

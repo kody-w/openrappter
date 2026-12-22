@@ -66,6 +66,39 @@ if hook is not None:
 print(json.dumps(dict(name=a.name, metadata=a.metadata, tested=hook is not None)))
 `;
 
+// One real past call, in a sandbox of its own. The answer is not compared: only whether the agent still gives one.
+const failedIn = `
+const failed = v => { try { v = typeof v === 'string' ? JSON.parse(v) : v; } catch { return false; }
+  return !!v && typeof v === 'object' && (v.status === 'error' || v.ok === false || !!v.error); };
+`;
+const jsCall = `
+import { BasicAgent } from './BasicAgent.mjs';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+${failedIn}
+const mod = await import(pathToFileURL(process.argv[2]));
+const Agent = mod.createAgent(BasicAgent);
+const result = await new Agent().execute(JSON.parse(readFileSync(0, 'utf8')));
+process.exit(result == null || failed(result) ? 1 : 0);
+`;
+const pyCall = `
+import sys, json, inspect, importlib.util, asyncio
+from openrappter.agents import basic_agent
+sys.modules['basic_agent'] = basic_agent
+spec = importlib.util.spec_from_file_location('candidate', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+cls, = [c for c in vars(mod).values() if inspect.isclass(c) and c.__module__ == mod.__name__
+        and issubclass(c, basic_agent.BasicAgent) and c.perform != basic_agent.BasicAgent.perform]
+result = cls().execute(**json.loads(sys.stdin.read()))
+if inspect.isawaitable(result): result = asyncio.run(result)
+try: value = json.loads(result) if isinstance(result, str) else result
+except ValueError: value = None
+bad = isinstance(value, dict) and (value.get('status') == 'error' or value.get('ok') is False or value.get('error'))
+sys.exit(1 if result is None or bad else 0)
+`;
+
 async function runtime(python: boolean) {
   const path = fileURLToPath(new URL(python ? './basic_agent.py' : '../agents/BasicAgent.js', import.meta.url));
   if (stat(path)) return readFileSync(path, 'utf8');
@@ -106,18 +139,32 @@ function stage(dir: string, c: Candidate) {
   return file;
 }
 
-export async function judge(name: string, text?: string) {
+export async function judge(name: string, text?: string, life: string[] = []) {
   const python = name.endsWith('.py');
   const base = await runtime(python);
   const tool = text === undefined ? undefined : command(text);
   const runner = python ? py : js;
   const executable = python ? command('python3') : command('node');
-  const digest = hash(JSON.stringify(['absorb-v1', hash(readFileSync(new URL(import.meta.url))), hash(base), executable.digest, tool?.digest]));
+  const digest = hash(JSON.stringify(['absorb-v2', hash(life.join('\n')), hash(readFileSync(new URL(import.meta.url))), hash(base), executable.digest, tool?.digest]));
   function prepare(dir: string, c: Candidate) {
     const file = stage(dir, c);
     if (python) mkdirSync(join(dir, 'openrappter/agents'), { recursive: true });
     writeFileSync(join(dir, python ? 'openrappter/agents/basic_agent.py' : 'BasicAgent.mjs'), base, { flag: 'wx' });
     return file;
+  }
+  async function handles(c: Candidate, call: string) {
+    try {
+      return await scratch(async dir => {
+        const file = prepare(dir, c);
+        const script = join(dir, python ? '_call.py' : '_call.mjs');
+        writeFileSync(script, python ? pyCall : jsCall, { flag: 'wx' });
+        return !(await runIsolated(dir, [...executable.stage(dir), script, file], c.copies, call)).code;
+      });
+    } catch (e) {
+      // Too slow or too loud is this version's own fault. No sandbox is not.
+      if (e instanceof Error && /^Unable to judge: (?:timeout|too much output)$/.test(e.message)) return false;
+      throw e;
+    }
   }
   async function evaluate(c: Candidate): Promise<Verdict> {
     const loaded = await scratch(async dir => {
@@ -151,11 +198,15 @@ export async function judge(name: string, text?: string) {
       if (result.code) return { score: null, notes: `Failed ${test}` };
     }
     if (external) return external;
+    let handled = 0;
+    for (const call of life) if (await handles(c, call)) handled++;
     const props = Object.values(loaded.metadata.parameters.properties);
     const docs = props.filter(p => p.description?.trim()).length;
     const tested = loaded.tested || c.tests.size > 0;
-    const score = 6 + Number(tested) + 0.5 + (props.length ? 0.5 * docs / props.length : 0);
-    return { score, notes: `Loaded, described; ${docs}/${props.length} documented; ${tested ? 'tests passed' : 'no tests'}` };
+    const score = 6 + Number(tested) + 0.5 + (props.length ? 0.5 * docs / props.length : 0) +
+      (life.length ? 2 * handled / life.length : 0);
+    const past = life.length ? `handled ${handled} of ${life.length} past uses; ` : '';
+    return { score, notes: `${past}Loaded, described; ${docs}/${props.length} documented; ${tested ? 'tests passed' : 'no tests'}` };
   }
   return { digest, evaluate };
 }

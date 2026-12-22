@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { runIsolated, scratch } from './judge-runner.js';
+import { runIsolated, sandbox, scratch } from './judge-runner.js';
 import { isolateNodeFixtures, unavailable } from './sandbox-fixture.js';
 import { judge, parseVerdict } from './judge.js';
+import { grownFrom, lived, pastCalls } from './life.js';
 import { answer, listOpen } from '../needs/index.js';
 import { history, undo } from '../needs/stand-in.js';
 import { choices } from './choices.js';
@@ -288,3 +289,52 @@ it('fetches verified peer bytes for judging only and rechecks the pairing on app
     expect(readFileSync(join(home, 'agents', name), 'utf8')).toBe(mine);
   } finally { await server.stop(); }
 });
+
+it('keeps what a grown agent was really asked, and nothing that must not be kept', () => {
+  const grown = {}, builtin = {};
+  grownFrom(grown, join(home, 'agents', side(mine), name));
+  lived(home, builtin, { query: 'x' });
+  expect(existsSync(join(home, 'life'))).toBe(false);
+  for (let n = 0; n < 14; n++) lived(home, grown, { query: `Q${n}` });
+  lived(home, grown, { query: 'Q9' });
+  lived(home, grown, { query: 'password=hunter2' });
+  lived(home, grown, { query: 'x'.repeat(5000) });
+  const calls = pastCalls(home, name);
+  expect(calls).toHaveLength(10);
+  expect(calls.at(-1)).toBe('{"query":"Q9"}');
+  expect(calls.join()).not.toMatch(/hunter2|xxx/);
+  if (process.platform !== 'win32') expect(statSync(join(home, 'life', `${name}.jsonl`)).mode & 0o777).toBe(0o600);
+  expect(listDigest(holdings(home).items)).toBe(listDigest(holdings(mkdtempSync(join(home, 'empty-'))).items));
+});
+
+it('prefers the version that still handles real past uses over the better documented one', async () => {
+  const breaks = source('A place, by its name').replace("return '{}'", "if (arguments[0].query === 'Oslo') throw Error('no'); if (arguments[0].query === 'Rome') return '{\"status\":\"error\"}'; if (arguments[0].query === 'Bonn') while (true); return '{}'");
+  const works = source('');
+  put(breaks, true);
+  put(works);
+  configure({ auto: 'fold' });
+  await collapse(home, name);
+  expect(active()).toBe(name);
+  const agent = {};
+  grownFrom(agent, name);
+  for (const query of ['Oslo', 'Rome', 'Bonn', 'Paris']) lived(home, agent, { query });
+  await collapse(home, name);
+  expect(active()).toBe(join(side(works), name));
+  expect(versions(home, name).join('\n')).toMatch(/handled 1 of 4 past uses[\s\S]*handled 4 of 4|handled 4 of 4 past uses[\s\S]*handled 1 of 4/);
+}, 30_000);
+
+it.skipIf(process.platform === 'win32')('tries Python agents on their past uses too', async () => {
+  // This fixture is ours, and the stand-in sandbox for tests runs Node only.
+  if (unavailable) vi.spyOn(sandbox, 'launch').mockImplementation((_dir, argv) => argv);
+  const py = (body: string) => Buffer.from(`from basic_agent import BasicAgent
+class Rain(BasicAgent):
+    def __init__(self):
+        super().__init__('Rain', {'name': 'Rain', 'description': 'Forecast', 'parameters': {'type': 'object', 'properties': {}}})
+    def perform(self, **kwargs):
+        ${body}
+`);
+  const { evaluate } = await judge('rain_agent.py', undefined, ['{"query":"Oslo"}']);
+  const run = (body: string) => evaluate({ name: 'rain_agent.py', bytes: py(body), copies: 1, tests: new Map() });
+  expect((await run("return '{}'")).notes).toContain('handled 1 of 1');
+  expect((await run("return '{\"status\": \"error\"}'")).notes).toContain('handled 0 of 1');
+}, 30_000);

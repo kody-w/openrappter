@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
 import { homeDir, identity, peers, updatePeer } from '../lan/peers.js';
+import { launch } from './launch.js';
 import { answer, get, NeedClosed, needsDir, notifyCommand, readAnswer, type Answer, type Card } from './index.js';
 
 export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'task', 'memory',
@@ -182,7 +183,7 @@ export async function digest() {
       (label ? `\n${short(label)}` : '');
   }));
   if (!claim(file, `Stand-in ${today}\n${lines.join('\n')}\n`)) return 'Digest already requested today';
-  await promisify(execFile)(command, ['digest'], { timeout: 5000, env: {
+  await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, env: {
     ...process.env, OPENRAPPTER_DIGEST: file, OPENRAPPTER_NEEDS_DIR: dir,
   } });
   return 'Stand-in digest sent';

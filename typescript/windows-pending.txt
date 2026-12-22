@@ -2,12 +2,8 @@
 # On Windows, vitest leaves these files out (see vitest.config.ts), so the rest of the suite is a real gate there.
 # This list only shrinks: fix a file on Windows, delete its line in the same pull request.
 # Run everything anyway with OPENRAPPTER_ALL_TESTS=1.
-src/cli/__tests__/keeper.test.ts
-src/cli/__tests__/table.test.ts
-src/gateway/later.test.ts
+# collapse, homeostasis: the judge needs an OS sandbox and Windows has none (judge-runner.ts); also links and a script notifier.
 src/lan/collapse.test.ts
 src/lan/homeostasis.test.ts
-src/needs/__tests__/needs.test.ts
-src/needs/__tests__/notify.test.ts
+# stand-in: its config must be private to the owner, checked by uid and mode 0600; Windows needs an access-list check instead.
 src/needs/__tests__/stand-in.test.ts
-src/update/update.test.ts

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { tried, stallAllowance, check, choose, watchMembers, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
+import { isAway, noteAway, tried, stallAllowance, check, choose, watchMembers, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
 
 // Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
 // and a test cut off midway leaves its folder in use for the cleanup.
@@ -45,6 +45,7 @@ describe('self-update', () => {
       running: async () => true,
       stop: async () => { d.stops++; },
       restart: async () => { d.restarts++; },
+      announce: async () => {},
       pause: async () => { d.pauses++; },
       reach: async (): Promise<Reach[]> => [],
       watch: async () => undefined,
@@ -490,6 +491,54 @@ describe('self-update', () => {
     expect(undone).toBe(true);
     expect(updateState(home).bad[to].until).toBeUndefined();
   }, 60_000);
+
+  it('does not blame the build for a member that said it restarts, but only for a limited time', async () => {
+    const ok: Reach = { id: 'a', name: 'A', out: true, in: true }, gone: Reach = { ...ok, out: false, in: null };
+    const away: Reach = { ...gone, away: true };
+    const run = async (text: string, answers: Reach[][], after: Reach[]) => {
+      const to = commit(origin, 'typescript/src.txt', text);
+      const order: string[] = [];
+      const d = deps({ announce: async () => { order.push('announce'); throw new Error('nobody hears it'); },
+        restart: async () => { order.push('restart'); },
+        reach: async () => updateState(home).bad[to] ? after : answers.length > 1 ? answers.shift()! : answers[0] });
+      const done = await update(home, d, { root: install });
+      return { to, d, done, order, bad: updateState(home).bad[to] };
+    };
+    // Its restart takes some rounds, and then it is busy for as long as any member may be.
+    let r = await run('two', [[ok], ...Array<Reach[]>(9).fill([away]), ...Array<Reach[]>(8).fill([gone]), [ok]], [ok]);
+    expect(r.done).toMatchObject({ status: 'updated', to: r.to });
+    expect(r.d.pauses).toBe(17);
+    expect(r.order).toEqual(['announce', 'restart']);
+
+    // Silent while the build is live, however often it says it restarts, and back with the old one: that is the build.
+    r = await run('three', [[ok], [away]], [ok]);
+    expect(r.done).toMatchObject({ status: 'rolled-back' });
+    expect(r.d.pauses).toBe(18);
+    expect(r.order).toEqual(['announce', 'restart', 'announce', 'restart']);
+    expect(r.bad.until).toBeUndefined();
+
+    // It answers and says it can't call back: that is not silence.
+    r = await run('four', [[ok], [{ ...ok, in: false, away: true }]], [ok]);
+    expect(r.done).toMatchObject({ status: 'rolled-back' });
+    expect(r.d.pauses).toBe(9);
+
+    // Another member is lost and stays so on the old build. That the one that restarted is back by then blames nobody.
+    const b: Reach = { ...ok, id: 'b', name: 'B' }, lostB: Reach = { ...gone, id: 'b', name: 'B' };
+    r = await run('five', [[ok, b], [away, lostB]], [ok, lostB]);
+    expect(r.done.message).toContain('can no longer reach B');
+    expect(r.bad.until).toEqual(expect.any(Number));
+  }, 60_000);
+
+  it('believes a member that goes silent for five minutes, no longer', () => {
+    const now = Date.now(), minute = 60_000;
+    expect(isAway(home, 'a', now)).toBe(false);
+    noteAway(home, 'a', now);
+    noteAway(home, 'b', now + minute);
+    expect(isAway(home, 'a', now + 5 * minute - 1)).toBe(true);
+    expect(isAway(home, 'a', now + 5 * minute)).toBe(false);
+    expect(isAway(home, 'b', now + 5 * minute)).toBe(true);
+    expect(isAway(home, 'c', now)).toBe(false);
+  });
 
   it('allows a longer freeze only where the running build itself froze lately', () => {
     const now = Date.now(), hour = 3_600_000, day = 24 * hour;

@@ -915,6 +915,28 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('words-'))).toEqual([]);
   });
 
+  it('finishes when only taking it out of draft failed, also after a second repair', async () => {
+    ownDraft();
+    await twice();
+    const gh = deps().gh;
+    const stuck = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'ready') throw new Error('timed out'); return gh(...args); } };
+    expect(await repair(home, stuck, { asked: true })).toMatchObject({ status: 'opened' });
+    const said = { title: 'Fix the stall', body: words.replaceAll('\n', '\r\n') }; // As GitHub gives it back.
+    pr = failing(tip(), { isDraft: true, ...said });
+    const s = buildState(home);
+    delete s.attempts[f.id].reran;
+    storeState(home, s);
+    await followPulls(home, stuck); await followPulls(home, stuck);
+    expect(mine().broken).toBeDefined();
+    writer(`fs.writeFileSync('src.js','fixed once more');${says()}`);
+    expect(await repair(home, stuck, { asked: true })).toMatchObject({ status: 'opened' });
+    expect(mine()).toMatchObject({ repairs: 2, unsaid: { draft: true } });
+    pr = { ...failing(tip(), { isDraft: true, ...said, body: words }), statusCheckRollup: [] };
+    await followPulls(home, deps());
+    expect(did('ready')).toHaveLength(1);
+    expect(mine().unsaid).toBeUndefined();
+  });
+
   /** Repaired, but GitHub took no new text. */
   const muted = async () => {
     await twice();
@@ -937,7 +959,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
   });
 
   it.each([['comments on it', { comments: [{}] }], ['reviews it', { reviews: [{ state: 'COMMENTED' }] }], ['pushes to it', { headRefOid: 'b'.repeat(40) }],
-    ['writes its text anew', { body: 'my own words' }]])('leaves the words alone once somebody %s', async (_, more) => {
+    ['writes its text anew', { body: 'my own words' }], ['writes only its body anew', { title: 'Fix the stall', body: 'my own words' }]])('leaves the words alone once somebody %s', async (_, more) => {
     await muted();
     pr = { ...failing(tip(), { isDraft: true }), statusCheckRollup: [], ...more };
     await followPulls(home, deps());

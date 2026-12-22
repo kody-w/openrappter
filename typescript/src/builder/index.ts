@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -414,16 +414,16 @@ const lookAt = async (deps: Deps, repo: string, pr: number) => pull.parse(JSON.p
   'number,title,body,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments,mergedAt')));
 
 const wordsFor = (home: string, id: string) => join(folder(home), `words-${id}.md`);
-const wordsOf = (p: z.infer<typeof pull>) => createHash('sha256').update(`${p.title}\n${p.body.replaceAll('\r\n', '\n').trim()}`).digest('hex');
+const wordsOf = (p: { title: string; body: string }) => createHash('sha256').update(`${p.title}\n${p.body.replaceAll('\r\n', '\n').trim()}`).digest('hex');
 /**
  * Give a repaired pull request its new title and text, and take it out of draft: the objections it was one for are
  * settled. A draft a person made is a hold, and stays one. `p` is how it was just seen. Once a person wrote on it, changed it or closed it, the words are theirs.
  */
 async function sayRepaired(home: string, deps: Deps, repo: string, id: string, a: Attempt, p: z.infer<typeof pull>) {
   const { title, over, draft } = a.unsaid!;
-  // Its own title may be there already, when only the step after that failed.
-  if (p.state === 'OPEN' && p.headRefOid === a.head && !p.comments.length && !p.reviews.length && (wordsOf(p) === over || p.title === title) &&
-    existsSync(wordsFor(home, id))) {
+  // Its own words may be there already, when only the step after that failed.
+  const own = existsSync(wordsFor(home, id)) ? wordsOf({ title, body: readFileSync(wordsFor(home, id), 'utf8') }) : undefined;
+  if (p.state === 'OPEN' && p.headRefOid === a.head && !p.comments.length && !p.reviews.length && own && [over, own].includes(wordsOf(p))) {
     // In its text, not as a comment: a comment is a person's word, and leaves the rest to them.
     await deps.gh('pr', 'edit', String(a.pr), '-R', repo, '--title', title, '--body-file', wordsFor(home, id));
     if (p.isDraft && draft) await deps.gh('pr', 'ready', String(a.pr), '-R', repo);
@@ -757,7 +757,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     writeFileSync(wordsFor(home, f.id), body);
     const s = buildState(home);
     const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
-      waiting: 'repaired; its checks run again', unsaid: { title, over: wordsOf(now), draft: s.attempts[f.id].outcome === 'draft' } });
+      waiting: 'repaired; its checks run again', unsaid: { title, over: wordsOf(now), draft: s.attempts[f.id].outcome === 'draft' || !!s.attempts[f.id].unsaid?.draft } });
     storeState(home, s);
     // GitHub may still show the old commit for a moment; the push went through, so the new one is there.
     await sayRepaired(home, deps, repo, f.id, a, { ...now, headRefOid: next }).catch(error => deps.log(`#${mend.pr}: its text comes later (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`));

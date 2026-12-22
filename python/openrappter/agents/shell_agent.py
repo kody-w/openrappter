@@ -17,6 +17,7 @@ If no explicit action is provided, the agent infers intent from the query:
 """
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -28,6 +29,19 @@ except ModuleNotFoundError:
     # The brainstem loads single-file agents in isolation. Keep non-shell
     # actions discoverable there, but fail closed if the safety module is absent.
     ExecSafety = None
+
+try:
+    from openrappter.security.protected_files import is_protected_file
+except ModuleNotFoundError:
+    def is_protected_file(path) -> bool:
+        """Loaded alone, without the rules: nothing in the OpenRappter home may be written, the workspace included."""
+        def real(p):
+            return os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))).lower()
+        homes = [real(os.getenv("OPENRAPPTER_HOME") or "~/.openrappter")]
+        if os.getenv("OPENRAPPTER_NEEDS_DIR"):
+            homes.append(real(os.environ["OPENRAPPTER_NEEDS_DIR"]))
+        at = real(path)
+        return any(at == home or at.startswith(home + os.sep) for home in homes)
 
 
 class ShellAgent(BasicAgent):
@@ -259,6 +273,13 @@ class ShellAgent(BasicAgent):
         
         try:
             p = Path(path).expanduser()
+            if is_protected_file(p):
+                return json.dumps({
+                    "status": "error",
+                    "blocked": True,
+                    "message": f"Not written: {p} belongs to OpenRappter itself (approvals, settings, "
+                               "sign-ins, code). Only its owner changes that; use the workspace folder."
+                })
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content)
             

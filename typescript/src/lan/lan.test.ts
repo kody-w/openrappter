@@ -44,6 +44,7 @@ import { addRepo, cap, discoverRepos, importBundle, isBundleOf, permissions } fr
 import { holds } from './pack-types.js';
 import { append, changes, exchangeDeltas, history, merge } from './ledger.js';
 import { tend } from './homeostasis.js';
+import { isAway, realDeps } from '../update/index.js';
 import * as presence from '../visits/index.js';
 import { DreamAgent } from '../agents/DreamAgent.js';
 import { acceptChannel, channels, watchChannels } from './channels.js';
@@ -661,6 +662,35 @@ describe('LAN peers', () => {
     expect(text).toContain('B: not allowed (HTTP 403)');
     expect(text).toContain('older OpenRappter');
     expect(text).not.toContain('Peer returned 403');
+  }, 30_000);
+
+  it('a member that restarts for an update tells the paired ones, and their check knows it', async () => {
+    const [home, other] = [a.local.home, b.local.home];
+    await pair(a.local, target(), await show());
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
+    put(other, 'config.json', JSON.stringify({ lan: { ...settings, name: 'B', port: b.local.port } }));
+    await expect(call(b.local, { host, port: a.local.port }, 'peer.away', {})).rejects.toThrow('403'); // Only with the pairing's token.
+    expect(await realDeps(home).reach()).toMatchObject([{ out: true, in: true, away: false }]);
+    await realDeps(other).announce();
+    expect(isAway(home, b.local.id)).toBe(true);
+    expect(isAway(other, a.local.id)).toBe(false);
+    await b.stop();
+    expect(await realDeps(home).reach()).toMatchObject([{ out: false, in: null, away: true }]);
+  }, 30_000);
+
+  it('a member that restarts waits for one that is restarting too, so that one hears it', async () => {
+    const [home, other] = [a.local.home, b.local.home];
+    await pair(a.local, target(), await show());
+    const port = a.local.port;
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port } }));
+    put(other, 'config.json', JSON.stringify({ lan: { ...settings, name: 'B', port: b.local.port } }));
+    await realDeps(home).announce();
+    await a.stop();
+    const telling = realDeps(other).announce();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    a = (await startLan(home, { ...settings, port }, run, fake, host))!;
+    await telling;
+    expect(isAway(home, b.local.id)).toBe(true);
   }, 30_000);
 
   it('doctor reports the pack: listener, each paired member, and machines not paired yet', async () => {

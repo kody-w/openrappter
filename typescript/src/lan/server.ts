@@ -22,7 +22,7 @@ import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
 import { fresh, scanStatus } from './inventory-cache.js';
 import { watchStalls } from './stall-watch.js';
-import { updateSettings, updateState, verdicts } from '../update/state.js';
+import { noteAway, updateSettings, updateState, verdicts } from '../update/state.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
 import { duringTask } from './activity.js';
@@ -448,6 +448,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     // Pairing can be revoked while the body is arriving.
     const peer = sender && peers(home).find(p => p.id === sender.id && p.paired_at === sender.paired_at);
     if (!peer || !bearer || !safeCompare(bearer, peer.token_for_them_to_use)) return deny();
+    // It restarts for an update. A check of this machine's own update then doesn't take its silence for a lost member.
+    if (method === 'peer.away') {
+      noteAway(home, peer.id);
+      return reply({ ok: true });
+    }
     if (method === 'peer.carry') {
       const response = await road.rpc(peer, params);
       return response ? reply(response) : deny();

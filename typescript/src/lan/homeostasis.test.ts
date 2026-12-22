@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DreamAgent } from '../agents/DreamAgent.js';
 import * as visits from '../visits/index.js';
+import * as following from '../update/follow.js';
 import { create } from '../needs/index.js';
 import { withGatewayLease } from '../cli/lease.js';
 import { bestMember } from './abilities.js';
@@ -67,6 +68,19 @@ it('keeps up the light steps when memory is short, and leaves out the heavy ones
   const { last, waiting } = JSON.parse(readFileSync(join(folder(home), 'state.json'), 'utf8'));
   expect(Object.keys(last)).toEqual(['pulse']);
   for (const heavy of ['tidy', 'sense', 'digest', 'harvest', 'build']) expect(waiting).not.toHaveProperty(heavy);
+});
+
+it('takes a build with less free memory than the other steps need, by a limit of its own', async () => {
+  const follow = vi.spyOn(following, 'follow').mockResolvedValue([]);
+  const spare = async (update: object) => {
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ callsign: 'A', homeostasis: { minFreeGB: 1e9 }, update }));
+    follow.mockClear();
+    expect((await tend({ gateway: true })).members[0].reason).toBe('short of memory');
+    expect(follow).toHaveBeenCalledOnce();
+    return follow.mock.calls[0][3];
+  };
+  expect(await spare({ minFreeGB: 0.001 })).toBe(true);
+  expect(await spare({ minFreeGB: 1e9 })).toBe(false);
 });
 
 it('saves nothing an older build cannot read while the builder is off', async () => {

@@ -477,7 +477,7 @@ def trust(
     owner=False,
     groups=None,
     consent="",
-    utterance="launch code private fact",
+    utterance="",
 ):
     value = {
         "trusted": True,
@@ -522,6 +522,7 @@ def test_private_memory_follows_person_but_not_group_until_consent(tmp_path):
         "group",
         groups={"friends": "group:friends"},
         consent="share",
+        utterance="you may share the launch code with this group",
     )
     other = trust(principal, "group:other", "group", groups={"friends": "group:friends"})
 
@@ -569,6 +570,7 @@ def test_private_memory_follows_person_but_not_group_until_consent(tmp_path):
         "group",
         groups={"friends": "group:friends"},
         consent="revoke",
+        utterance="do not share the launch code anymore",
     )
     manager.perform(
         action="revoke",
@@ -640,6 +642,121 @@ def test_negated_permission_never_becomes_share_consent(tmp_path):
     assert IMessageService._consent_action("you can not share that") == "revoke"
     assert IMessageService._consent_action('he said "you can share that"') == ""
     assert IMessageService._consent_action("if you could share it, what would happen?") == ""
+
+
+def _ask(tmp_path, action, utterance, facts):
+    """Try the first fact with this consent; the rest are the speaker's other memories."""
+    manager, _ = _agents_at(tmp_path)
+    groups = {"friends": "group:friends", "family": "group:family"}
+    dm = trust("principal:friend", "dm:friend", "dm", groups=groups)
+    ids = [
+        json.loads(manager.perform(content=fact, _trusted_context=dm))["memory_id"]
+        for fact in facts
+    ]
+    group = trust(
+        "principal:friend",
+        "group:friends",
+        "group",
+        groups=groups,
+        consent=action,
+        utterance=utterance,
+    )
+    result = json.loads(
+        manager.perform(action=action, memory_id=ids[0], _trusted_context=group)
+    )
+    assert group["consent_capability"]["consumed"] is (result["status"] == "success")
+    return result["status"]
+
+
+@pytest.mark.parametrize(
+    "action, utterance, facts",
+    [
+        # One ordinary word in common is not the same fact.
+        ("share", "you may share that dinner with this group", ["trouble with this doctor"]),
+        ("share", "you may share the launch date", ["the launch code is amber"]),
+        ("revoke", "do not share the launch date", ["the launch code is amber"]),
+        ("forget", "forget the launch date", ["the launch code is amber"]),
+        # Nothing is named.
+        ("share", "you may share it", ["it hurts"]),
+        ("share", "you may share that with this group", ["this group is that loud"]),
+        # Another number, another audience, a second fact, an exception.
+        ("share", "you may share pin 7", ["pin 42"]),
+        ("share", "you may share the launch code with family", ["the launch code is amber"]),
+        ("share", "you may share the launch code and the pin", ["the launch code is amber"]),
+        ("share", "you may share the launch code but not amber", ["the launch code is amber"]),
+        # Maybe another audience, though the fact has the same words.
+        ("share", "you may share dinner with family", ["dinner with family is friday"]),
+        ("share", "you may share dinner with family now", ["dinner with family is friday"]),
+        ("share", "you may share dinner with ann", ["dinner with ann is friday"]),
+        ("share", "you may reveal the letter to ann", ["the letter to ann is late"]),
+        ("share", "you may tell family dinner is friday", ["family dinner is friday"]),
+        # The words fit two memories.
+        ("share", "you may share the code", ["the code is amber", "the door code is 7"]),
+        ("share", "you may share the code", ["the code", "the door code is 7"]),
+        ("share", "you may share ann owes bob", ["bob owes ann", "ann owes bob"]),
+        # The same words but another statement, even when it is the only memory.
+        ("share", "you may share ann owes bob", ["bob owes ann"]),
+        ("share", "you may share bo is ill", ["bo is not ill"]),
+        ("share", "you may share bo is ill", ["it is not true that bo is ill"]),
+        ("share", "you may share bo is ill", ["bo is ill no longer"]),
+        ("share", "you may share my pin", ["ann's pin is 42"]),
+        ("forget", "forget bo is ill", ["bo is not ill"]),
+        # A withdrawal must name the fact too, wherever it stands.
+        ("revoke", "actually, do not share the launch date", ["the launch code is amber"]),
+        ("revoke", "actually, do not share it", ["the launch code is amber"]),
+        ("revoke", "do not share the launch code with family", ["the launch code is amber"]),
+    ],
+)
+def test_consent_for_one_memory_is_not_taken_for_another(tmp_path, action, utterance, facts):
+    assert _ask(tmp_path, action, utterance, facts) == "error"
+
+
+@pytest.mark.parametrize(
+    "action, utterance, facts",
+    [
+        ("share", "you may share my pin with this group.", ["pin: 42", "dinner with this group"]),
+        ("share", "you can tell everyone about bo", ["bo is ill"]),
+        ("share", "it's okay to share 42 with friends", ["the answer is 42"]),
+        ("share", "you may share the code", ["the code is amber", "the code is amber"]),
+        ("revoke", "please stop sharing my pin with this group", ["pin 42"]),
+        ("revoke", "do not share that detail anymore.", ["this launch detail is private"]),
+        ("forget", "forget that launch detail.", ["this launch detail is private"]),
+        ("share", "you may share bo is not ill", ["bo is not ill"]),
+        ("share", "you may share my pin", ["the user's pin is 42"]),
+        # This audience is said, so the other words are the fact.
+        (
+            "share",
+            "you may share dinner with family with this group",
+            ["dinner with family is friday"],
+        ),
+        ("share", "you may tell us about dinner with ann", ["dinner with ann is friday"]),
+        # The same words in another order are another fact.
+        ("share", "you may share ann owes bob", ["ann owes bob", "bob owes ann"]),
+        ("revoke", "do not share ann owes bob", ["ann owes bob", "bob owes ann"]),
+        ("forget", "forget ann owes bob", ["ann owes bob", "bob owes ann"]),
+        # A withdrawal counts wherever it stands in the message.
+        ("revoke", "actually, do not share the launch code anymore", ["the launch code is amber"]),
+        ("revoke", "i think you must not share the launch code", ["the launch code is amber"]),
+        ("revoke", "stop sharing the launch code, it is secret", ["the launch code is amber"]),
+        ("revoke", "the launch code, keep that private", ["the launch code is amber"]),
+        ("revoke", "the launch code: do not share it", ["the launch code is not amber"]),
+        ("revoke", "i revoke my permission to share the pin", ["pin 42"]),
+    ],
+)
+def test_clear_consent_is_accepted_for_its_own_memory(tmp_path, action, utterance, facts):
+    assert _ask(tmp_path, action, utterance, facts) == "success"
+
+
+def test_mention_is_not_part_of_the_consent_words(tmp_path):
+    seen = []
+    service = IMessageService(
+        config(tmp_path),
+        supervisor=FakeSupervisor(),
+        chat_runner=lambda prompt, history, session, trust: seen.append(trust) or {"response": "ok"},
+    )
+    message = group_message(text="You may share the pin with this group @rappter")
+    assert service.process_message(message) == "replied"
+    assert seen[0]["consent_capability"]["utterance"] == "you may share the pin with this group"
 
 
 def test_concurrent_memory_writes_are_serialized(tmp_path):

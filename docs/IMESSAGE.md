@@ -31,6 +31,16 @@ conversation-specific projection:
 - a custodian can explicitly share one fact with the current group in natural
   language;
 - consent is one-shot, fact-specific, audience-specific, and revocable;
+- the words that name the fact must be in that fact, together and in the same
+  order, and fit no other fact of the same speaker; short names and numbers count,
+  and when in doubt the consent is refused;
+- permission that may name another audience ("you may share dinner with family") is
+  refused even when a fact has those words; name this group as well ("you may share
+  dinner with family with this group");
+- to share or forget a fact that says "not", or that names someone else's thing
+  ("Ann's pin"), say those words too;
+- a withdrawal ("actually, do not share the launch code anymore") counts anywhere
+  in the message, but must still name the fact;
 - missing, malformed, ambiguous, or negated consent fails closed;
 - non-owner conversations expose only trust-aware memory tools, never Shell or
   filesystem tools.

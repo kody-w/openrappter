@@ -717,7 +717,12 @@ class IMessageService:
                     "principal_id": sender,
                     "audience_id": conversation["audience_id"],
                     "utterance": " ".join(
-                        str(message.get("text") or "").casefold().split()
+                        (
+                            self._strip_mention(
+                                str(message.get("text") or ""), conversation
+                            )
+                            or ""
+                        ).casefold().split()
                     ),
                     "consumed": False,
                 }

@@ -29,7 +29,7 @@ describe('words after openrappter', () => {
 
   it('says where a command of the docs went', () => {
     expect(readWords(['clawhub', 'install', 'someone/skill'], commands).problem).toContain('Python version');
-    expect(readWords(['config', 'validate'], commands).problem).toContain('openrappter doctor');
+    expect(readWords(['config', 'validate'], commands).problem).toContain('config.json5');
     // Quoted, it is something to say.
     expect(readWords(['config of my router'], commands).problem).toBeUndefined();
   });

@@ -2,7 +2,7 @@
 const elsewhere: Record<string, string> = {
   rappterhub: 'It belongs to the Python version.',
   clawhub: 'It belongs to the Python version.',
-  config: 'Settings are in ~/.openrappter; "openrappter doctor" checks them.',
+  config: 'Settings are the files config.json and config.json5 in ~/.openrappter.',
 };
 
 /** Whether one slip of the finger makes `a` into `b`: a letter more, less, other, or two swapped. */

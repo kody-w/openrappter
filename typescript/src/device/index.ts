@@ -38,7 +38,7 @@ const real: Deps = { platform: process.platform, folder: homedir(), now: Date.no
 
 const hour = 3600, day = 24 * hour;
 /** The system's own, and what OpenRappter looks after already. */
-const own = /^(com\.apple\.|com\.openrappter\.(daemon|pack|hatch)$|openrappter[-.])/;
+const own = /^(com\.apple\.|com\.openrappter\.(daemon|pack|pack\.imessage|imessage|hatch|tidy)(\.service)?$|openrappter[-.])/;
 
 const when = z.object({ Minute: z.number(), Hour: z.number(), Day: z.number(), Weekday: z.number(), Month: z.number() }).partial();
 const plist = z.object({
@@ -78,10 +78,10 @@ async function launchd(d: Deps, unseen: string[]): Promise<Job[]> {
   if (!existsSync(dir)) return [];
   const uid = process.getuid?.() ?? 0;
   const jobs: Job[] = [];
-  let silent = 0;
+  let silent = 0, unread = 0;
   for (const file of readdirSync(dir).filter(name => name.endsWith('.plist'))) {
     let p: z.infer<typeof plist>;
-    try { p = plist.parse(JSON.parse(await d.run('/usr/bin/plutil', '-convert', 'json', '-o', '-', join(dir, file)))); } catch { continue; }
+    try { p = plist.parse(JSON.parse(await d.run('/usr/bin/plutil', '-convert', 'json', '-o', '-', join(dir, file)))); } catch { unread++; continue; }
     if (own.test(p.Label) || p.Disabled) continue;
     let live: string;
     try { live = await d.run('/bin/launchctl', 'print', `gui/${uid}/${p.Label}`); }
@@ -107,6 +107,7 @@ async function launchd(d: Deps, unseen: string[]): Promise<Job[]> {
     }
     jobs.push(job);
   }
+  if (unread) unseen.push(`${unread} file(s) in LaunchAgents could not be read`);
   if (silent) unseen.push(`launchd said nothing about ${silent} job(s)`);
   return jobs;
 }
@@ -125,7 +126,7 @@ async function cron(d: Deps): Promise<Job[]> {
   const text = await d.run('crontab', '-l').catch(error => { if ([1, 'ENOENT'].includes((error as { code?: string | number }).code ?? '')) return ''; throw error; });
   const jobs: Job[] = [];
   for (const line of text.split('\n').map(row => row.trim())) {
-    const m = /^(@\w+|(?:[\d*/,-]+\s+){4}[\w*/,-]+)\s+(.+)$/.exec(line);
+    const m = /^(@\w+|(?:[\d*/,-]+\s+){3}[\w*/,-]+\s+[\w*/,-]+)\s+(.+)$/.exec(line);
     if (!m) continue;
     const named: Record<string, number> = { '@hourly': hour, '@daily': day, '@midnight': day, '@weekly': 7 * day, '@monthly': 30 * day, '@yearly': 365 * day, '@annually': 365 * day };
     const every = m[1].startsWith('@') ? named[m[1]] : cronEvery(m[1].split(/\s+/));
@@ -157,7 +158,7 @@ const task = z.object({ name: z.string(), folder: z.string(), author: z.string()
 const taskList = z.object({ me: z.string().array(), home: z.string(), tasks: task.array() });
 /**
  * A PC may belong to an employer. Only tasks that are plainly this person's own count: they run as this person, without admin
- * rights, and this person made them or they start something from their own folder. AppData is not that folder: programs, an
+ * rights, and this person made them. One that names no author counts when it has to do with their own folder. AppData is not that folder: programs, an
  * employer's among them, put themselves there. Everything else, a doubtful one included, is left out and not even listed:
  * what an employer requires is not this instance's to judge, let alone to take over.
  */
@@ -165,7 +166,7 @@ export function plainlyTheirs(t: z.infer<typeof task>, me: string[], home: strin
   const same = (name?: string | null) => !!name && me.some(m => m.toLowerCase() === name.toLowerCase());
   const runs = (t.runs ?? '').toLowerCase().replaceAll('/', '\\'), base = `${home.toLowerCase()}\\`;
   return !/^\\Microsoft\\/i.test(t.folder) && !t.admin && same(t.user) && !/openrappter/i.test(t.name) &&
-    (same(t.author) || (home !== '' && runs.includes(base) && !runs.includes(`${base}appdata\\`)));
+    (same(t.author) || (!t.author?.trim() && home !== '' && runs.includes(base) && !runs.includes(`${base}appdata\\`)));
 }
 async function schtasks(d: Deps): Promise<Job[]> {
   const text = await d.run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',

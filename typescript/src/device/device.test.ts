@@ -54,7 +54,10 @@ describe.skipIf(process.platform === 'win32')('on a Mac', () => {
     agent('com.apple.thing', {}, ended(1)); agent('com.openrappter.daemon', {}, ended(1)); agent('a.off', { Disabled: true }, ended(1));
     agent('a.put-away', {}); delete live['a.put-away'];
     put('Library/LaunchAgents/broken.plist', 'not a plist'); put('Library/LaunchAgents/notes.txt', '{}');
-    expect(await seen()).toEqual({});
+    agent('com.openrappter.pack.imessage', {}, ended(1)); agent('com.openrappter.tidy', {}, ended(1));
+    expect(await look(deps())).toEqual({ jobs: [], unseen: ['1 file(s) in LaunchAgents could not be read'] });
+    agent('com.openrappter.mine', {}, ended(1)); // Somebody's own, whatever they called it.
+    expect(await seen()).toEqual({ 'com.openrappter.mine': 'failing' });
   });
 
   it('reads the last line of a log where cron says nothing', async () => {
@@ -63,10 +66,10 @@ describe.skipIf(process.platform === 'win32')('on a Mac', () => {
       `12 * * * * cd /x && /usr/bin/python3 auto.py >> ${log('crash', 'Traceback (most recent call last):\n  File "x"\nStopIteration\n\n')} 2>&1`,
       `*/5 * * * * /bin/fine >> ${log('fine', 'KeyError: old\nall good\n')}`,
       `0 3 * * 1,4 /bin/gone > "${log('gone', 'sh: /bin/gone: No such file or directory')}"`,
-      '@daily /bin/silent', '0 5 * * * /bin/null >/dev/null 2>&1', `0 4 * * * /bin/nolog >> ${folder}/logs/none.log`].join('\n');
+      '@daily /bin/silent', '0 5 * * * /bin/null >/dev/null 2>&1', `0 4 1 jan * /bin/nolog >> ${folder}/logs/none.log`].join('\n');
     const { jobs } = await look(deps());
     expect(jobs.map(j => [j.name, j.state])).toEqual([['/bin/gone', 'failing'], ['cd /x && /usr/bin/python3 auto.py', 'failing'], ['/bin/nolog', 'unknown'], ['/bin/null', 'unknown'], ['/bin/silent', 'unknown'], ['/bin/fine', 'well']]);
-    expect(jobs.map(j => j.every)).toEqual([3.5 * 86400, 3600, 86400, 86400, 86400, 300]);
+    expect(jobs.map(j => j.every)).toEqual([3.5 * 86400, 3600, 365 * 86400, 86400, 86400, 300]);
     expect(jobs[1].why).toContain('StopIteration');
   });
 
@@ -92,9 +95,10 @@ describe.skipIf(process.platform === 'win32')('on a Mac', () => {
 });
 
 it('on Linux it looks at the units the person put there, and at cron', async () => {
+  put('.config/systemd/user/com.openrappter.hatch.service', '[Service]\nExecStart=/bin/own\n');
   put('.config/systemd/user/openrappter.service', '[Service]\nExecStart=/bin/own\n');
   put('.config/systemd/user/mine.service', '[Service]\nExecStart=/bin/mine --now\n');
-  const run = async (tool: string) => { if (tool === 'systemctl') return JSON.stringify([{ unit: 'mine.service', active: 'failed', sub: 'failed' }, { unit: 'openrappter.service', active: 'failed', sub: 'failed' }, { unit: 'dbus.service', active: 'failed', sub: 'failed' }]); throw Object.assign(new Error('no crontab'), { code: 1 }); };
+  const run = async (tool: string) => { if (tool === 'systemctl') return JSON.stringify([{ unit: 'mine.service', active: 'failed', sub: 'failed' }, { unit: 'openrappter.service', active: 'failed', sub: 'failed' }, { unit: 'com.openrappter.hatch.service', active: 'failed', sub: 'failed' }, { unit: 'dbus.service', active: 'failed', sub: 'failed' }]); throw Object.assign(new Error('no crontab'), { code: 1 }); };
   expect((await look({ platform: 'linux', folder, run })).jobs).toEqual([{ name: 'mine.service', kept: 'systemd', runs: '/bin/mine --now', state: 'failing', why: 'systemd reports it as failed' }]);
 });
 
@@ -114,7 +118,7 @@ it("leaves an employer's and every doubtful task on a PC alone", () => {
   expect(theirs({ author: null, runs: 'python C:/Users/kim/tools/backup.py' })).toBe(true);
   for (const no of [{ user: 'SYSTEM' }, { user: null }, { user: 'PC\\Other' }, { admin: true }, { folder: '\\Microsoft\\Windows\\' }, { name: '\\OpenRappter Gateway' },
     { author: 'Microsoft Corporation', runs: 'C:\\Users\\Kim\\AppData\\Local\\Microsoft\\OneDrive\\OneDriveStandaloneUpdater.exe' },
-    { author: 'Company IT', runs: 'C:\\Program Files\\Company\\agent.exe' }, { author: null }, { author: '', runs: null },
+    { author: 'Company IT', runs: 'C:\\Program Files\\Company\\agent.exe' }, { author: 'Company IT', runs: 'C:\\Program Files\\Company\\agent.exe /scan C:\\Users\\Kim\\Documents' }, { author: null }, { author: '', runs: null },
     { author: null, runs: 'C:\\Users\\Kimberly\\x.exe' }]) expect(theirs(no), JSON.stringify(no)).toBe(false);
 });
 

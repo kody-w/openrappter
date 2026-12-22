@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The check of the database module does no harm.** With two versions of Node on a machine, an update could rebuild a healthy `better-sqlite3` for the wrong one and leave the gateway without its database; and a machine that could not build the module took no further updates. The updater now tells a missing module from one made for another Node, and refuses a build only when the module worked before and does not in the new one. Written by the builder, from an outside read of its first change.
 - **The builder can push where OpenRappter is signed in to Copilot.** A `GITHUB_TOKEN` in OpenRappter's settings went before the owner's own `gh` sign-in, so every build was refused with "not signed in". It uses the sign-in `gh` keeps now, and says what GitHub answered.
 - **A busy main no longer keeps the pack on old builds.** Each member took only the newest build, so every merge during the 30 minutes in which the first one tried it started the wait again. A build a member has run for that time is now what the others take, also when a newer one is out. An answered update card installs the build it named, and `openrappter update --to <commit>` takes one by hand.
 - **Builder: a repaired pull request is not merged under its old words.** When GitHub had not taken the new title and text yet, taking in `main` could make the builder forget them. And a title that was cut at a space no longer looks like somebody else's.

@@ -20,7 +20,7 @@ import { releaseLease, takeLease } from '../cli/lease.js';
 import { call } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
 import { create } from '../needs/index.js';
-import { databaseOpens } from '../storage/native.js';
+import { databaseState, type DatabaseState } from '../storage/native.js';
 import { short, again, tried, storeState, updateSettings, updateState } from './state.js';
 export * from './state.js';
 
@@ -109,7 +109,7 @@ export interface Deps {
   /** Build the staged checkout. Rejects when the build fails. */
   build: (stageTs: string, install: boolean) => Promise<void>;
   /** Whether the native database module installed for this typescript folder opens a database. */
-  database: (ts: string) => Promise<boolean>;
+  database: (ts: string) => Promise<DatabaseState>;
   running: () => Promise<boolean>;
   /** Stop the gateway so files it holds open can be moved (Windows). The restart that follows starts it again. */
   stop: () => Promise<void>;
@@ -232,16 +232,35 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   deps.say(`Building ${short(to)} beside the running copy (${behind} commit(s) newer than ${short(from)}).`);
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   await cleanStage(root, stage);
-  const lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
-    !existsSync(join(ts, 'node_modules')) ||
-    !await deps.database(ts); // Never borrow broken dependencies: a fresh install repairs them.
+  let lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
+    !existsSync(join(ts, 'node_modules'));
+  const stageTs = join(stage, 'typescript');
+  const database = await deps.database(ts);
   try {
     await git(root, 'worktree', 'add', '--detach', stage, to);
-    if (!lock) symlinkSync(join(ts, 'node_modules'), join(stage, 'typescript', 'node_modules'), 'junction');
-    await deps.build(join(stage, 'typescript'), lock);
-    if (!existsSync(join(stage, 'typescript', 'dist', 'index.js'))) throw new Error('the build produced no dist/index.js');
-    if (!await deps.database(join(stage, 'typescript'))) {
-      throw new Error('better-sqlite3 cannot open a database; try npm rebuild better-sqlite3 in the typescript folder');
+    let repaired = false;
+    if (!lock && database === 'missing') {
+      // A fresh install may repair the module. It is worth a try, never a reason to refuse the build: the gateway runs
+      // without the module, and a machine that cannot get it would take no build again.
+      deps.say('better-sqlite3 cannot open a database here. Trying a fresh install of the dependencies.');
+      repaired = await deps.build(stageTs, true).then(() => true, () => false) && await deps.database(stageTs) === 'opens';
+      if (repaired) lock = true;
+      else {
+        deps.say('That did not repair it. The update goes on with the dependencies this copy has; openrappter doctor names the repair.');
+      }
+    }
+    if (!repaired) {
+      // Also when the fresh install built well: what goes live must be built and tried with the dependencies it runs with.
+      if (!lock) {
+        rmSync(join(stageTs, 'node_modules'), { recursive: true, force: true }); // What the fresh install left.
+        symlinkSync(join(ts, 'node_modules'), join(stageTs, 'node_modules'), 'junction');
+      }
+      await deps.build(stageTs, lock);
+    }
+    if (!existsSync(join(stageTs, 'dist', 'index.js'))) throw new Error('the build produced no dist/index.js');
+    // Only what worked before may stop a build, and only a check that finished.
+    if (lock && database === 'opens' && ['missing', 'other-node'].includes(await deps.database(stageTs))) {
+      throw new Error('better-sqlite3 opens a database in the running copy but not in the new build');
     }
   } catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
@@ -491,7 +510,7 @@ export function realDeps(home: string, say: (line: string) => void = console.log
       await npm(stageTs, 'run', 'build');
       await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
     },
-    database: databaseOpens,
+    database: ts => databaseState(ts),
     // One quick probe is not proof of absence: a machine that has just built is busy and may answer late. Treating a
     // live gateway as stopped would move its files and never restart or check it.
     async running() {

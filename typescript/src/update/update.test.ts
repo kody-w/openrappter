@@ -40,7 +40,7 @@ describe('self-update', () => {
         if (source.includes('broken')) throw new Error('error TS1005: broken source\nmore');
         put(ts, 'dist/index.js', source);
       },
-      database: async () => true,
+      database: async () => 'opens' as const,
       running: async () => true,
       stop: async () => { d.stops++; },
       restart: async () => { d.restarts++; },
@@ -257,19 +257,56 @@ describe('self-update', () => {
     expect(existsSync(join(install, 'typescript/node_modules.previous'))).toBe(false);
   });
 
-  it('does not swap in a build whose database module does not open', async () => {
-    const to = commit(origin, 'typescript/src.txt', 'two');
-    const d = deps({ database: async ts => !ts.includes('.update-stage') });
+  it('refuses a build only when the database module opened before and does not in the new build', async () => {
+    const to = commit(origin, 'typescript/package-lock.json', '{"v":2}');
+    const d = deps({ database: async ts => ts.includes('.update-stage') ? 'missing' : 'opens' });
     const done = await update(home, d, { root: install });
     expect(done).toMatchObject({ status: 'build-failed', to });
-    expect(done.message).toContain('npm rebuild better-sqlite3');
-    expect(live()).toBe('one');
+    expect(done.message).toContain('better-sqlite3');
+    expect(existsSync(join(install, 'typescript/node_modules/fresh.txt'))).toBe(false);
     expect(d.restarts).toBe(0);
+    // A check that did not finish says nothing about the build.
+    const busy = deps({ database: async ts => ts.includes('.update-stage') ? 'unknown' : 'opens' });
+    expect((await update(home, busy, { root: install, force: true })).status).toBe('updated');
+  });
+
+  it.each(['other-node', 'unknown'] as const)('leaves the dependencies alone when the check says %s', async state => {
+    commit(origin, 'typescript/src.txt', 'two');
+    const installs: boolean[] = [];
+    const base = deps();
+    const d = deps({ database: async () => state, build: (ts, fresh) => { installs.push(fresh); return base.build(ts, fresh); } });
+    expect((await update(home, d, { root: install })).status).toBe('updated');
+    expect(installs).toEqual([false]);
+  });
+
+  it.each([['does not help', false], ['fails itself', true]])('takes builds when the module was broken already and a fresh install %s', async (_name, fails) => {
+    put(install, 'typescript/node_modules/old.txt', 'old');
+    const base = deps();
+    const d = deps({ database: async () => 'missing', build: async (ts, fresh) => {
+      await base.build(ts, fresh);
+      const kept = existsSync(join(ts, 'node_modules/old.txt')) && !existsSync(join(ts, 'node_modules/fresh.txt'));
+      put(ts, 'dist/built-with.txt', kept ? 'kept' : 'fresh');
+      if (fresh && fails) throw new Error('npm ci failed');
+      if (kept && readFileSync(join(ts, 'src.txt'), 'utf8') === 'four') throw new Error('does not run with the kept dependencies');
+    } });
+    for (const text of ['two', 'three']) {
+      const to = commit(origin, 'typescript/src.txt', text);
+      expect(await update(home, d, { root: install })).toMatchObject({ status: 'updated', to });
+      expect(live()).toBe(text);
+      // What went live was built with the dependencies that stayed, not with the fresh ones that were dropped.
+      expect(readFileSync(join(install, 'typescript/dist/built-with.txt'), 'utf8')).toBe('kept');
+    }
+    commit(origin, 'typescript/src.txt', 'four');
+    expect((await update(home, d, { root: install })).status).toBe('build-failed');
+    expect(live()).toBe('three');
+    expect(d.said.join('\n')).toContain('did not repair it');
+    expect(existsSync(join(install, 'typescript/node_modules/old.txt'))).toBe(true);
+    expect(existsSync(join(install, 'typescript/node_modules/fresh.txt'))).toBe(false);
   });
 
   it('installs fresh dependencies when the running copy has a broken database module', async () => {
     commit(origin, 'typescript/src.txt', 'two');
-    const d = deps({ database: async ts => existsSync(join(ts, 'node_modules/fresh.txt')) });
+    const d = deps({ database: async ts => existsSync(join(ts, 'node_modules/fresh.txt')) ? 'opens' : 'missing' });
     expect((await update(home, d, { root: install })).status).toBe('updated');
     expect(existsSync(join(install, 'typescript/node_modules/fresh.txt'))).toBe(true);
   });

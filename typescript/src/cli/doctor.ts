@@ -28,7 +28,7 @@ import { tmpdir } from 'os';
 import { HOME_DIR } from '../env.js';
 import { olderBody } from '../lan/holdings.js';
 import { packChecks } from '../lan/pack-health.js';
-import { databaseOpens } from '../storage/native.js';
+import { databaseState, REBUILD } from '../storage/native.js';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { createConnection } from 'net';
@@ -167,12 +167,30 @@ function checkApiKeys(): CheckResult {
 }
 
 export async function checkDatabase(install = fileURLToPath(new URL('../../', import.meta.url))): Promise<CheckResult> {
-  if (!await databaseOpens(install)) {
+  const state = await databaseState(install);
+  if (state === 'missing') {
     return {
       name: 'SQLite Database',
       status: 'fail',
       message: 'The native module better-sqlite3 is missing or cannot open a database',
-      detail: `In ${install} run: npm rebuild better-sqlite3`,
+      detail: `In ${install} run: ${REBUILD}`,
+    };
+  }
+  if (state === 'other-node') {
+    // A rebuild for this Node would take the module away from a gateway that runs on the other one.
+    return {
+      name: 'SQLite Database',
+      status: 'fail',
+      message: `The native module better-sqlite3 cannot be loaded by this Node (${process.version})`,
+      detail: `If the gateway runs on another Node, use that one here too. If not, in ${install} run: ${REBUILD}`,
+    };
+  }
+  if (state === 'unknown') {
+    return {
+      name: 'SQLite Database',
+      status: 'warn',
+      message: 'The check of the native module better-sqlite3 did not finish',
+      detail: 'The machine may be busy. Run openrappter doctor again later.',
     };
   }
   const dbPath = join(HOME_DIR, 'openrappter.db');

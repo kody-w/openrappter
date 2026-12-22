@@ -294,7 +294,7 @@ async function reportDay(home: string, dir: string, day: string, rows: (Decision
   if (!claim(file, text + '\n')) return false;
   try {
     if (command) {
-      await promisify(execFile)(command, ['digest'], { timeout: 5000, env: {
+      await promisify(execFile)(command, ['digest'], { timeout: 5000, windowsHide: true, env: {
         ...process.env, OPENRAPPTER_DIGEST: file, OPENRAPPTER_NEEDS_DIR: dir,
       } });
     } else {

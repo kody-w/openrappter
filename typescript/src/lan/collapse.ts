@@ -7,6 +7,7 @@ import { call } from './client.js';
 import { checkpoint, install, log } from './fold.js';
 import { brainAgents, readRegular, stat } from './holding-files.js';
 import { activeVersion, canFold, holdings, inspect, item, key, localFiles, ownerPick, reference, route, selectVersion, useVersion, verify, type Item } from './holdings.js';
+import { pastCalls } from './life.js';
 import { judge, weld, type Candidate, type Verdict } from './judge.js';
 import { config, localPeer, peers, type Peer } from './peers.js';
 import { cap, hash } from './repos.js';
@@ -212,7 +213,7 @@ export async function collapse(home: string, name: string, opts: { judge?: strin
   }
   const candidates: Candidate[] = [];
   for (const v of allowed) candidates.push(await candidate(home, v));
-  const tool = await judge(name, opts.judge);
+  const tool = await judge(name, opts.judge, pastCalls(home, name));
   let child: Version | undefined;
   let provenance: Choice['weld'];
   if (collapser && candidates.length > 1) {

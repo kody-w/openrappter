@@ -123,6 +123,21 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// `path`, or `path-2`, `path-3`… when something is there already: two changes in one second never share a folder.
+pub fn free_path(path: PathBuf) -> PathBuf {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    (1..).map(|n| if n == 1 { path.clone() } else { path.with_file_name(format!("{name}-{n}")) }).find(|p| !p.exists()).unwrap_or(path)
+}
+
+/// The file's bytes, or None when there is no file. A file that is there and can't be read is an error, never "none".
+pub fn read_if_there(p: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(p) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} can't be read ({e})", p.file_name().unwrap_or_default().to_string_lossy())),
+    }
+}
+
 pub fn sha256(data: &[u8]) -> String {
     let d = Sha256::digest(data);
     d.iter().map(|b| format!("{b:02x}")).collect()

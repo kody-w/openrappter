@@ -31,7 +31,7 @@ import { carrierService, carryBatch, carryOffers } from './carriers.js';
 import { brainAgents, inspectFile, python } from './holding-files.js';
 import { askMemory, delivery, exchange, fold, isFolding, memoryDecision, memoryReply, receive,
   requestItems, scan, scanned, sendItems, wanted } from './absorb.js';
-import { address, bonjour, type Discovery } from './discovery.js';
+import { address, alone, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
 import { batch, cardSeconds, complete, directClaim, directTask, failedReply, interval, job, outbox, prune, receiveOnce, result, tooLarge, type Claim, type Ticket } from './outbox.js';
@@ -59,7 +59,7 @@ function checkInReason(error: unknown): string {
   return code ?? (error instanceof Error ? error.name : 'unknown error');
 }
 
-export async function watchLan(home: string, discovery = bonjour, host = '0.0.0.0') {
+export async function watchLan(home: string, discovery = bonjour, host = alone() ? '127.0.0.1' : '0.0.0.0') {
   let listener: Awaited<ReturnType<typeof startLan>>;
   let pending = Promise.resolve();
   function reload() {
@@ -115,7 +115,7 @@ async function brainTask(home: string, peer: Peer, task: string) {
 }
 
 export async function startLan(home: string, settings: Settings, run = runTask,
-  discovery: Discovery = bonjour, host = '0.0.0.0') {
+  discovery: Discovery = bonjour, host = alone() ? '127.0.0.1' : '0.0.0.0') {
   if (!settings.enabled) return;
   const local = await localPeer(home, settings);
   const { id, name } = local;

@@ -174,7 +174,7 @@ export async function stopGateway() {
   }
   const { id, port } = JSON.parse(readFileSync(file, 'utf8'));
   if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || !Number.isInteger(port)) throw new Error('Invalid gateway run');
-  if (!await gatewayRunning(port)) return;
+  if (!await gatewayAlive(port)) return;
   if (process.platform === 'darwin' && existsSync(unixFile(process.platform))) {
     // A KeepAlive job must be unloaded, not just stopped. Leave its login file installed.
     const unit = unixFile(process.platform);
@@ -185,14 +185,33 @@ export async function stopGateway() {
       if (loaded) run('launchctl', ['bootout', domain, unit]);
     }
   }
-  if (!await gatewayRunning(port)) return;
+  if (!await gatewayAlive(port)) return;
   const request = join(homeDir(), `stop-${id}.json`);
   save(request, 'true');
+  // The run is over when its file is gone, or names a new run because a supervisor already started the next one.
+  const over = () => {
+    try { return JSON.parse(readFileSync(file, 'utf8')).id !== id; }
+    catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
+  };
   try {
-    const deadline = Date.now() + 15_000;
-    while (existsSync(file) && Date.now() < deadline) await sleep(200);
-    if (await gatewayRunning(port)) throw new Error('Gateway is still running.');
+    const deadline = Date.now() + STOP_LIMIT;
+    while (!over() && Date.now() < deadline) await sleep(200);
+    if (!over() && await gatewayAlive(port)) throw new Error('Gateway is still running.');
   } finally { rmSync(request, { force: true }); }
+}
+
+/** A frozen gateway on a busy machine was seen silent for 165 s; it reads the request when it comes back. */
+const STOP_LIMIT = 180_000;
+
+/**
+ * Is a gateway there, even one too busy to answer? The system accepts connections for a frozen process, so a held
+ * port that says nothing in time counts as alive. Taking silence for absence leaves the old build running.
+ */
+export async function gatewayAlive(port: number, wait = 3000): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(wait) });
+    return ((await response.json()) as { checks?: { gateway?: boolean } }).checks?.gateway === true;
+  } catch (error) { return (error as Error).name === 'TimeoutError' && await portHeld(port); }
 }
 
 /**

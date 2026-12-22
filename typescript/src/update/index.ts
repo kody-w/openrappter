@@ -21,7 +21,7 @@ import { call, unreachable } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
 import { create } from '../needs/index.js';
 import { databaseState, type DatabaseState } from '../storage/native.js';
-import { isAway, short, again, tried, storeState, updateSettings, updateState } from './state.js';
+import { isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
 export * from './state.js';
 
 const exec = promisify(execFile);
@@ -105,9 +105,24 @@ export async function check(home: string, root = installRoot(), to?: string): Pr
 /** What a paired member said about reaching it and being reached by it, before or after the change. `away`: it said it
  * restarts for an update of its own, and that word still holds. */
 export interface Reach { id: string; name: string; out: boolean; in: boolean | null; away?: boolean }
+/** This machine could not take the build for a reason of its own. That is not held against the build. */
+export class OwnTrouble extends Error {}
+const ownTrouble = (error: unknown): never => { throw new OwnTrouble(error instanceof Error ? error.message : String(error)); };
+/** Also when the system refused a file or a program here (no permission). A command that ran and failed has no `syscall`. */
+const isOwn = (error: unknown) => error instanceof OwnTrouble || typeof (error as NodeJS.ErrnoException | undefined)?.syscall === 'string';
+/**
+ * How it is remembered: the pack is not told to avoid the build, and this machine tries again by itself. A build already
+ * found bad here stays so: a forced try that never got to run it says nothing new about it.
+ */
+function passOver(s: State, to: string, reason: string) {
+  const prior = s.bad[to];
+  if (prior && !prior.own && !prior.until) return;
+  s.bad[to] = { reason, at: Date.now(), until: Date.now() + 2 * 3_600_000, own: true };
+}
+
 export interface Deps {
   say: (line: string) => void;
-  /** Build the staged checkout. Rejects when the build fails. */
+  /** Build the staged checkout. Rejects when the build fails, with OwnTrouble when its dependencies do not install. */
   build: (stageTs: string, install: boolean) => Promise<void>;
   /** Whether the native database module installed for this typescript folder opens a database. */
   database: (ts: string) => Promise<DatabaseState>;
@@ -193,6 +208,7 @@ export async function update(home: string, deps: Deps, opts: { force?: boolean; 
       const at = s.checked.newer.indexOf(done.to);
       if (at >= 0) s.checked = { ...s.checked, behind: at, ahead: 0, newer: s.checked.newer.slice(0, at) };
     }
+    if (done?.status === 'updated' && done.to && s.bad[done.to]?.own) delete s.bad[done.to]; // The trouble is over.
     if (done?.status === 'kept-local' && done.to && !s.declined.includes(done.to)) s.declined.push(done.to);
     storeState(home, s);
   }
@@ -214,7 +230,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
       `This copy has ${found.ahead} commit(s) of its own, so it stays as it is. The new build is fetched as ${short(to)}.` };
   }
   const prior = tried(updateState(home), to);
-  if (prior && !opts.force) {
+  if (prior && !prior.own && !opts.force) {
     return { status: 'bad', from, to, message:
       `Build ${short(to)} was tried here and put back: ${prior.reason}. It is tried again ${again(prior)}, or now with --force.` };
   }
@@ -252,7 +268,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     else deps.say(`better-sqlite3 here is made for another version of Node than this one (${process.version}), and it is not known which the gateway uses. ${lock ? 'The new build gets one for this version.' : 'It is left as it is.'} openrappter doctor says how it stands.`);
   }
   try {
-    await git(root, 'worktree', 'add', '--detach', stage, to);
+    await git(root, 'worktree', 'add', '--detach', stage, to).catch(ownTrouble);
     let repaired = false;
     if (!lock && database === 'missing') {
       // A fresh install may repair the module. It is worth a try, never a reason to refuse the build: the gateway runs
@@ -278,13 +294,14 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     // It works here although npm runs no install scripts: somebody built it by hand, so that is done for the new copy too.
     if (lock && database === 'opens' && await broken()) await deps.rebuild(stageTs).catch(() => {});
     if (lock && database === 'opens' && await broken()) {
-      throw new Error('better-sqlite3 opens a database in the running copy but not in the new build');
+      throw new OwnTrouble('better-sqlite3 opens a database in the running copy but not in the new build');
     }
   } catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
     const reason = `it does not build here (${detail})`;
     const s = updateState(home);
-    s.bad[to] = { reason, at: Date.now() };
+    if (isOwn(error)) passOver(s, to, reason);
+    else s.bad[to] = { reason, at: Date.now() };
     storeState(home, s);
     journal(home, { event: 'build-failed', from, to, reason });
     await cleanStage(root, stage).catch(() => {});
@@ -335,7 +352,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
       await git(root, 'reset', '--keep', from);
       const reason = `it could not be moved into place here (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : 'unknown')})`;
       const s = updateState(home);
-      s.bad[to] = { reason, at: Date.now() };
+      passOver(s, to, reason);
       storeState(home, s);
       journal(home, { event: 'not-moved', from, to, reason });
       if (wasRunning && !await deps.running()) await deps.restart().catch(() => {});
@@ -540,7 +557,12 @@ export function realDeps(home: string, say: (line: string) => void = console.log
   return {
     say,
     async build(stageTs, install) {
-      if (install) await npm(stageTs, 'ci', '--no-fund', '--no-audit');
+      if (install) await npm(stageTs, 'ci', '--no-fund', '--no-audit').catch(error => {
+        // npm ci also runs our own prepare script, which compiles. npm writes this file once every dependency is in
+        // place and before that script: with it there, it is the build that failed and not the install.
+        if (existsSync(join(stageTs, 'node_modules', '.package-lock.json'))) throw error;
+        ownTrouble(error);
+      });
       await npm(stageTs, 'run', 'build');
       await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
     },

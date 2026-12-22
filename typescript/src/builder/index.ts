@@ -1022,12 +1022,17 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     const madeUp = files.filter(path => /~(?:HEAD|[0-9a-f]{7,40})(?:_\d+)?(?:\/|$)/.test(path));
     // Held against main line by line: as many new lines as were taken out would hide it. Only what the pull request itself had
     // changed there may be missing.
-    const lost: string[] = [], back: string[] = [], altered: string[] = [];
+    const lost: string[] = [], back: string[] = [], altered: string[] = [], added: string[] = [];
+    // A test of main's that git joined without a conflict stays as git made it, to the byte: nobody asked for it to change, and
+    // there are more ways to silence a test than anybody can list.
+    const joined = mend?.unsettled?.length ? (await git('diff-tree', '-r', '--name-only', '--no-renames', '-z', mend.tree, tree)).split('\0')
+      .filter(path => path && isTest(path) && !mend.unsettled!.includes(path)) : [];
+    const touched = (await Promise.all(joined.map(path => git('cat-file', '-e', `${base}:${path}`).then(() => path, () => '')))).filter(Boolean);
     if (mend?.read || mend?.unsettled?.length) for (const path of new Set([...files, ...mend.unsettled ?? []])) {
       const show = (at: string) => git('show', `${at}:${path}`).catch(() => undefined);
       const [onMain, before, wanted] = await Promise.all([show(base), mend.fork ? show(mend.fork) : undefined, mend.fork ? show(mend.head) : undefined]);
       if (onMain === undefined) { if (before !== undefined && existsSync(join(dir, path))) back.push(path); continue; }
-      if (!existsSync(join(dir, path)) || !isTest(path)) continue;
+      if (!existsSync(join(dir, path)) || !isTest(path) || touched.includes(path)) continue;
       const may = new Map<string, number>();
       for (const line of missing(before ?? '', wanted ?? before ?? '')) may.set(line, (may.get(line) ?? 0) + 1);
       const now = textOf(path), gone = missing(onMain, now, may), settling = !!mend.unsettled?.length;
@@ -1035,6 +1040,9 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       // A test that is there and does not run is not there.
       const silenced = missing(now, `${onMain}\n${wanted ?? ''}`).some(skips);
       if (silenced || changed.length < gone.length) lost.push(path); else altered.push(...changed.map(line => `${path}: ${line.slice(0, 200)}`));
+      // Every one, also a bracket by itself: what stands around a test decides whether it runs.
+      const known = new Set(`${onMain}\n${wanted ?? ''}`.split('\n').map(line => line.trim()));
+      added.push(...now.split('\n').flatMap((line, at) => line.trim() && !known.has(line.trim()) ? [`${path}:${at + 1}: ${line.trim().slice(0, 200)}`] : []));
     }
     const leak = privateWhere(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
     const hidden = [...await ignored()].filter(x => !before.has(x));
@@ -1052,6 +1060,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       marked.length && `Git's conflict marks are still in ${marked.join(', ')}. Settle those places.`,
       madeUp.length && `${madeUp.join(', ')}: a name git made up for a conflict. Put what is needed where it belongs, and delete it.`,
       back.length && `Main has deleted or moved ${back.join(', ')}, and it is back. Leave it out, and bring what the change needs to where that is now.`,
+      touched.length && `Main has the test ${touched.join(', ')}, and it is in no conflict. Leave it as git joined it, to the byte, and put new tests into another file.`,
       lost.length && `Lines of a test that main has are gone from ${lost.join(', ')}. Put every one back as it is on main.`,
       cut.length && `The repair takes lines out of ${cut.join(', ')}, or deletes it. Keep what the pull request checked.`,
       leak && `The change or your answer contains private text. Use made-up names. It has ${leak}`,
@@ -1063,7 +1072,9 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     before = new Set([...before, ...await ignored()]); // What the tests leave behind is not the writer's doing.
     if (result.failed) { problems = [result.failed]; continue; }
     if (await snapshot() !== tree) { problems = ['Files in the checkout changed while the checks ran. A test must clean up after itself.']; continue; }
-    const noted = there && altered.length ? `${there}\n\nThese lines of tests that main has are not there as they were. Each must still be checked by what stands there now:\n${altered.map(line => `- ${line}`).join('\n')}` : there;
+    const listed = (title: string, lines: string[]) => lines.length ? `\n\n${title}\n${lines.slice(0, 80).map(line => `- ${line}`).join('\n')}${lines.length > 80 ? `\n- and ${lines.length - 80} more` : ''}` : '';
+    const noted = there && there + listed('These lines of tests that main has are not there as they were. Each must still be checked by what stands there now:', altered) +
+      listed('These lines are new in tests that main has. Make sure that none of them keeps a test from running, or turns round what it checks:', added);
     deps.log('A second reader is reading it');
     let read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran, noted, since), verdict);
     if (!read.answer && notSignedIn(read.out) && !set.reader && asked.reader[0] !== asked.writer[0]) {

@@ -1484,7 +1484,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         ['expects nothing of', line => line.replace(/toBe\(.*\)/, 'toBe(undefined)')],
       ];
       /** The pull request is settled with main; `result` is what the writer leaves in main's other test, which nobody disputes. */
-      const elsewhere = async (result: string, read: boolean) => {
+      const elsewhere = async (result: string, read: boolean, says_ = read ? 'are gone from other.test.ts' : 'Leave it as git joined it') => {
         main('other.test.ts', added);
         writer(`fs.writeFileSync('src.js','mine');fs.appendFileSync('src.test.ts','\\nmore');` + says());
         expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'opened' });
@@ -1494,12 +1494,26 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         await followPulls(home, deps());
         writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nyet more');fs.writeFileSync('other.test.ts',${JSON.stringify(result)});` + says());
         const { message } = await repair(home, deps(), read ? { id: '7', asked: true, read: 'More still.' } : { asked: true });
-        expect(message).toContain('are gone from other.test.ts');
+        expect(message).toContain(says_);
         expect(tip()).toBe(was);
       };
       it.each(ways)('%s, where there is no conflict', async (_, change) => { await elsewhere(swap(change), false); });
       it.each(ways)('%s, after an outside read', async (_, change) => { await elsewhere(swap(change), true); });
       it('has skipped', async () => { await elsewhere(`describe.skip('x', () => {\n${added}\n});`, false); });
+      it.each([
+        ['puts between marks of a comment', `/*\n${added}\n*/`], ['puts where it is never reached', `if (false) {\n${added}\n}`],
+        ['returns before', `return;\n${added}`], ['turns round', swap(line => line.replace('.toBe(', '.not.toBe('))], ['adds one line to', `${added}\nexpect(mine).toBe(1);`],
+      ])('%s, where there is no conflict', async (_, result) => { await elsewhere(result, false); });
+
+      it('changed in a conflict: the reader is shown each new line, also a bracket', async () => {
+        main('long.test.ts', `import { a } from 'x';\n${old}`);
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        const theirs = lines('theirs', 3);
+        await both('long.test.ts', `import { a, mine } from 'x';\n${old}`, `import { a, theirs } from 'x';\n${old}${theirs}`, `import { a, mine, theirs } from 'x';\n${old}/*\n${theirs}\n*/`);
+        const shown = readFileSync(join(root, 'read'), 'utf8');
+        expect(shown).toContain('Make sure that none of them keeps a test from running');
+        for (const line of ['long.test.ts:32: /*', 'long.test.ts:36: */']) expect(shown).toContain(line);
+      });
 
       it('swaps for another, while a change that main made beside it is kept', async () => {
         main('long.test.ts', `import { a } from 'x';\n${old}`);

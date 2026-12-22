@@ -1,10 +1,12 @@
 import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ShellAgent } from '../../agents/ShellAgent.js';
 import { create, readAnswer } from '../../needs/index.js';
 import { ExecSafety } from '../exec-safety.js';
+import { isProtectedFile } from '../protected-files.js';
 
 let home: string;
 beforeEach(() => {
@@ -27,19 +29,37 @@ it('does not let the file tool answer an approval card', async () => {
   expect(await readAnswer(card.id)).toBeNull();
 });
 
-it('keeps settings, sign-ins, pairings and loaded agents out of reach, and leaves other files alone', async () => {
+it('writes nothing in the home but the workspace', async () => {
   writeFileSync(join(home, 'config.json'), '{}');
-  for (const file of ['config.json', '.env', 'peers.json', 'credentials/github.json', 'lan/x.json', 'agents/new_agent.js']) {
+  for (const file of ['config.json', '.env', 'peers.json', 'credentials/github.json', 'agents/new_agent.js', 'hooks/a.js', 'skills/a/SKILL.md',
+    'notify/send.mjs', 'typescript/dist/index.js', 'anything-new', 'workspace', 'workspace-2/a']) {
     expect(await write(join(home, file)), file).toMatchObject({ status: 'error', blocked: true });
   }
   expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe('{}');
   expect(existsSync(join(home, 'agents'))).toBe(false);
-  for (const file of ['workspace/notes.md', 'needs-list.md', 'agents.md']) {
-    expect(await write(join(home, file)), file).toMatchObject({ status: 'success' });
-  }
+  expect(await write(join(home, 'workspace', 'deep', 'notes.md'))).toMatchObject({ status: 'success' });
   const cards = join(home, 'elsewhere');
   vi.stubEnv('OPENRAPPTER_NEEDS_DIR', cards);
   expect(await write(join(cards, 'a.answer.json'))).toMatchObject({ blocked: true });
+});
+
+it('does not write a file the settings name, wherever it is, nor the code that is running', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'outside files-'));
+  try {
+    const at = (name: string) => join(outside, name);
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ needs: { notify: at('send it.mjs'), standIn: {
+      command: `node "${at('judge.cjs')}" --fast`, knownMachines: at('known.json') } }, roots: [outside] }));
+    vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', at('other.mjs'));
+    for (const name of ['send it.mjs', 'judge.cjs', 'known.json', 'other.mjs']) {
+      expect(await write(at(name)), name).toMatchObject({ blocked: true });
+    }
+    // A folder the settings name is where work happens, not a program.
+    expect(await write(at('notes.md'))).toMatchObject({ status: 'success' });
+    expect(await write(fileURLToPath(new URL('../exec-safety.ts', import.meta.url)), '')).toMatchObject({ status: 'error' });
+    expect(await isProtectedFile(fileURLToPath(new URL('../exec-safety.ts', import.meta.url)))).toBe(true);
+    writeFileSync(join(home, 'config.json'), '{ not json');
+    expect(await write(at('later.md'))).toMatchObject({ blocked: true }); // Nobody can say what it names.
+  } finally { rmSync(outside, { recursive: true, force: true }); }
 });
 
 const asks = (command: string) => {

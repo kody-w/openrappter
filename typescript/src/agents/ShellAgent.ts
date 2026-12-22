@@ -238,7 +238,7 @@ export class ShellAgent extends BasicAgent {
       const resolvedPath = path.resolve(filePath.replace(/^~/, os.homedir()));
       if (await isProtectedFile(resolvedPath)) {
         return JSON.stringify({ status: 'error', blocked: true,
-          message: `Not written: ${resolvedPath} holds approvals, settings or sign-ins of OpenRappter. Only its owner changes those.` });
+          message: `Not written: ${resolvedPath} belongs to OpenRappter itself (approvals, settings, sign-ins, code). Only its owner changes that; use the workspace folder.` });
       }
       await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
       await fs.writeFile(resolvedPath, content);

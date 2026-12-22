@@ -1,14 +1,17 @@
 """An assistant's own tools must not be able to approve what it asked for."""
 
+import importlib.util
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
 from openrappter import needs
 from openrappter.agents.shell_agent import ShellAgent
 from openrappter.security.exec_safety import ExecSafety
+from openrappter.security.protected_files import is_protected_file
 
 
 @pytest.fixture
@@ -35,14 +38,42 @@ def test_the_file_tool_cannot_answer_a_card(home):
     assert needs.read_answer(card["id"]) is None
 
 
-def test_settings_and_agents_are_out_of_reach_and_other_files_are_not(home, monkeypatch):
-    for name in ["config.json", ".env", "peers.json", "credentials/github.json", "lan/x.json", "agents/new_agent.py"]:
+def test_nothing_in_the_home_but_the_workspace(home, monkeypatch):
+    for name in ["config.json", ".env", "peers.json", "credentials/github.json", "agents/new_agent.py", "hooks/a.js",
+                 "skills/a/SKILL.md", "notify/send.py", "python/x.py", "anything-new", "workspace", "workspace-2/a"]:
         assert write(home / name).get("blocked"), name
         assert not (home / name).exists()
-    for name in ["workspace/notes.md", "needs-list.md", "agents.md"]:
-        assert write(home / name)["status"] == "success", name
+    assert write(home / "workspace" / "deep" / "notes.md")["status"] == "success"
     monkeypatch.setenv("OPENRAPPTER_NEEDS_DIR", str(home / "elsewhere"))
     assert write(home / "elsewhere" / "a.answer.json")["blocked"]
+
+
+def test_no_file_the_settings_name_and_not_the_running_code(home, monkeypatch, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside files")
+    (home / "config.json").write_text(json.dumps({"needs": {"notify": str(outside / "send it.py"), "standIn": {
+        "command": f'node "{outside / "judge.cjs"}" --fast', "knownMachines": str(outside / "known.json")}},
+        "roots": [str(outside)]}))
+    monkeypatch.setenv("OPENRAPPTER_NEEDS_NOTIFY", str(outside / "other.py"))
+    for name in ["send it.py", "judge.cjs", "known.json", "other.py"]:
+        assert write(outside / name).get("blocked"), name
+    assert write(outside / "notes.md")["status"] == "success"
+    assert is_protected_file(needs.__file__)
+    (home / "config.json").write_text("{ not json")
+    assert write(outside / "later.md")["blocked"]
+
+
+def test_loaded_alone_it_writes_nothing_in_the_home(home, monkeypatch, tmp_path_factory):
+    # As the brainstem loads a single agent file: no openrappter.security there.
+    monkeypatch.setitem(sys.modules, "openrappter.security.protected_files", None)
+    source = Path(needs.__file__).parent / "agents" / "shell_agent.py"
+    spec = importlib.util.spec_from_file_location("shell_agent_alone", source)
+    alone = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(alone)
+    agent = alone.ShellAgent()
+    for name in ["needs/a.answer.json", "config.json", "workspace/notes.md"]:
+        assert json.loads(agent.perform(action="write", path=str(home / name), content="x")).get("blocked"), name
+    elsewhere = tmp_path_factory.mktemp("elsewhere") / "notes.md"
+    assert json.loads(agent.perform(action="write", path=str(elsewhere), content="x"))["status"] == "success"
 
 
 def asks(command):

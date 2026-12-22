@@ -1,18 +1,21 @@
-"""What decides who may do what here: approval cards and their answers, settings, sign-ins, who is paired, and the
-agents this copy loads and runs. An assistant's file tool that could write these could say yes to its own request.
+"""The OpenRappter home decides who may do what here: approval cards and their answers, settings, sign-ins, who is
+paired, hooks, skills, agents, the notifier, often the installed code. An assistant's file tool that could write those
+could say yes to its own request. So it writes nothing in the home except the workspace, nothing in the code that is
+running, and no file the settings name, wherever that is.
 
 Keep in step with typescript/src/security/protected-files.ts."""
 
+import json
 import os
+import re
 import sys
 from pathlib import Path
 
 from openrappter import home_dir
 
-_GUARDED = (
-    'needs', 'config.json', 'credentials', 'credentials.json', '.env', 'auth-profiles.json', 'peers.json', 'peer-id',
-    'pairing.json', 'lan-tls.json', 'lan', 'leases', 'update', 'build', 'findings', 'agents',
-)
+_CODE = Path(__file__).resolve().parents[2]
+if _CODE.name == 'python' and (_CODE.parent / 'typescript').is_dir():
+    _CODE = _CODE.parent  # A checkout: the other runtime beside this one is code too.
 
 
 def _real(path) -> str:
@@ -21,10 +24,47 @@ def _real(path) -> str:
     return text.lower() if sys.platform in ('win32', 'darwin') else text
 
 
+def _within(file: str, root: str) -> bool:
+    return file == root or file.startswith(root if root.endswith(os.sep) else root + os.sep)
+
+
+def _named(value):
+    """Every word in the settings that may be a file: a notifier, a stand-in's program, its list of known machines."""
+    if isinstance(value, str):
+        yield value
+        for word in re.findall(r"\"[^\"]*\"|'[^']*'|[^\s'\"]+", value):
+            yield re.sub(r"^(['\"])(.*)\1$", r'\2', word)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _named(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _named(item)
+
+
 def is_protected_file(path) -> bool:
-    """Whether a file is one an assistant's file tool must not write."""
-    at = _real(path)
-    places = [home_dir() / name for name in _GUARDED]
-    if os.getenv('OPENRAPPTER_NEEDS_DIR'):
-        places.append(Path(os.environ['OPENRAPPTER_NEEDS_DIR']))
-    return any(at == root or at.startswith(root + os.sep) for root in map(_real, places))
+    """Whether a file is one an assistant's file tool must not write. What cannot be checked counts as protected."""
+    try:
+        at = _real(path)
+        home = home_dir()
+        root = _real(home)
+        needs = os.getenv('OPENRAPPTER_NEEDS_DIR')
+        if needs and _within(at, _real(needs)):
+            return True
+        settings = None
+        try:
+            settings = json.loads((home / 'config.json').read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            pass
+        for word in _named([settings, os.getenv('OPENRAPPTER_NEEDS_NOTIFY')]):
+            if '\0' in word or not word.strip():
+                continue
+            place = _real(home / os.path.expanduser(word))
+            if place == at and not os.path.isdir(place):
+                return True
+        if _within(at, root):
+            workspace = os.path.join(root, 'workspace')
+            return at == workspace or not _within(at, workspace)
+        return _within(at, _real(_CODE))
+    except Exception:
+        return True

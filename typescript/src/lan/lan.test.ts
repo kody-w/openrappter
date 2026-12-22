@@ -34,7 +34,7 @@ import { call, freshToken, helloDetails, joinPack, joinWindow, pair, peerStatus,
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
 import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
-import { enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
+import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
 import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
@@ -112,6 +112,22 @@ describe('LAN peers', () => {
     vi.clearAllMocks();
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
+
+  /**
+   * Each member also checks in on its own 30-second timer. A test that drives them by hand can run longer than that on a
+   * slow machine, and a check-in in the middle of it adds requests or replaces what it is about to fold. This starts a
+   * member with that timer on a clock nobody advances.
+   */
+  async function quiet(home: string, name = settings.name) {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try { return (await startLan(home, { ...settings, name }, run, fake, host))!; }
+    finally { vi.useRealTimers(); }
+  }
+  async function byHand() {
+    await Promise.all([a.stop(), b.stop()]);
+    a = await quiet(a.local.home);
+    b = await quiet(b.local.home, 'B');
+  }
 
   async function show(server = b) {
     display = createConnection(socketPath(server.local.home));
@@ -924,6 +940,7 @@ describe('LAN peers', () => {
   });
 
   it('scans clones, folds verified branches and explicit work beside, then restores only those refs', async () => {
+    await byHand();
     const home = a.local.home;
     const left = join(root, 'left');
     const right = join(root, 'right');
@@ -1000,7 +1017,7 @@ describe('LAN peers', () => {
     const third = join(root, 'third');
     git(root, 'clone', '-q', left, third);
     git(third, 'remote', 'set-url', 'origin', 'ssh://git@example.org/pack/demo');
-    const c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    const c = await quiet(join(root, 'c'), 'C');
     try {
       put(c.local.home, 'config.json', '{"absorb":{"auto":"fold","owners":["pack"]}}');
       addRepo(c.local.home, third);
@@ -1897,15 +1914,7 @@ process.exit(${code});
 
   it('checks in both ways for thirty minutes with an open card and a multi-batch fold', async () => {
     vi.stubEnv('HOME', root);
-    // Each member also checks in on its own 30-second timer. This test drives every check-in by hand and counts the
-    // requests; on a slow machine it runs longer than 30 real seconds, and a timer firing inside the loop added pulls
-    // of its own. Start both members again with that timer on a clock nobody advances.
-    await Promise.all([a.stop(), b.stop()]);
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    try {
-      a = (await startLan(a.local.home, settings, run, fake, host))!;
-      b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
-    } finally { vi.useRealTimers(); }
+    await byHand(); // It counts the requests of every check-in.
     await relayHomes();
     const home = a.local.home;
     for (let i = 0; i < 32; i++) put(b.local.home, `agents/item${i}.py`, `print(${i})`);
@@ -2129,6 +2138,16 @@ process.exit(${code});
     expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('private task'));
   });
 
+  it('says at once that an answer is too large when the member was never reached directly', async () => {
+    run.mockResolvedValueOnce('x'.repeat(70_000));
+    const peer = await firewalled();
+    const waiting = remoteTask('B', 'big'); // Not marked as direct: calling back a member that only checks in would never end.
+    await vi.waitFor(() => expect(outbox(a.local.home, peer)).toHaveLength(1));
+    b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    await decide(1);
+    await expect(waiting).resolves.toBe(tooLarge);
+  });
+
   it('distinguishes a denial from an unanswered card and never runs either task', async () => {
     const peer = await firewalled();
     await remoteTask('B', 'deny', { wait: false });
@@ -2179,6 +2198,83 @@ process.exit(${code});
     expect((await call(b.local, sender, 'peer.pull', {}, sender.token_we_use)).result).toEqual([]);
   });
 
+  it.each([
+    ['with the longest TTL', 'Answer: keep me'],
+    ['when it is too large for a check-in', `Answer: keep me ${'x'.repeat(70_000)}`],
+  ])('keeps the reply to a direct task readable when the waiting command never gets it, %s', async (_, whole) => {
+    run.mockResolvedValueOnce(whole);
+    await pair(a.local, target(), await show());
+    vi.stubEnv('OPENRAPPTER_HOME', a.local.home);
+    await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
+    vi.spyOn(bonjour, 'find').mockResolvedValue([]);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const [peer] = peers(a.local.home);
+    // Hold B's direct reply back: the sender runs nothing more, as if its command had been stopped.
+    const end = ServerResponse.prototype.end;
+    let release: (() => void) | undefined;
+    vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse, ...args: unknown[]) {
+      const send = () => Reflect.apply(end, this, args) as ServerResponse;
+      if (release || !String(args[0]).includes('Answer: keep me')) return send();
+      release = send;
+      return this;
+    });
+    const waiting = remoteTask('B', 'keep me', { ttl: 86_400 });
+    await decide(1);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const id = /outbox read (\S+)/.exec(said.mock.calls.flat().join('\n'))?.[1] ?? '';
+    const read = async () => {
+      const cli = new Command();
+      registerLanCommand(cli);
+      log.mockClear();
+      await cli.parseAsync(['lan', 'outbox', 'read', id], { from: 'user' });
+      return log.mock.calls.flat().join('\n');
+    };
+    expect(await read()).toBe('No answer yet.');
+    // Not offered at once: a check-in must not claim the task ahead of the direct request.
+    expect(outbox(a.local.home, peer, true)).toEqual([]);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + interval);
+    if (whole.length > 65_000) {
+      // B can't be called back just now: the answer stays pending instead of becoming an error.
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const there = visible.get(b.local.id)!;
+      visible.set(b.local.id, { ...there, port: 1 });
+      await b.checkIn();
+      expect(await read()).toBe('No answer yet.');
+      visible.set(b.local.id, there);
+    }
+    await b.checkIn();
+    expect(await read()).toBe(whole);
+    expect(run).toHaveBeenCalledTimes(1);
+    release!();
+    expect(await waiting).toBe(whole);
+    expect(outbox(a.local.home, peer, true)).toEqual([]);
+  });
+
+  it('keeps an answer a check-in brought when the connection breaks after that, and still fetches a large one whole', async () => {
+    await pair(a.local, target(), await show());
+    const [peer] = peers(a.local.home);
+    const item = newClaim(3600);
+    noteDirect(a.local.home, peer, item, 'big');
+    // The acknowledgement was lost, so the member says "too large" again: the saved answer stays, and it is not asked again.
+    expect(directTask(a.local.home, peer, item.id)).toBe('big');
+    expect(complete(a.local.home, peer, { id: item.id, answer: 'whole' })).toBe(true);
+    expect(directTask(a.local.home, peer, item.id)).toBeUndefined();
+    const sender = peers(b.local.home)[0];
+    expect((await call(b.local, sender, 'peer.result', { id: item.id, answer: tooLarge }, sender.token_we_use)).result).toEqual({ ok: true });
+    expect(savedAnswer(a.local.home, item.id)).toBe('whole');
+    // Queued after a broken connection: offered at once, and still known to have been direct.
+    const again = newClaim(3600);
+    enqueue(a.local.home, peer, newTicket(again), 'big', true);
+    expect(outbox(a.local.home, peer, true).map(t => t.id)).toEqual([again.id]);
+    expect(directTask(a.local.home, peer, again.id)).toBe('big');
+    // One that was only ever queued keeps the plain limit.
+    const plain = newClaim(3600);
+    enqueue(a.local.home, peer, newTicket(plain), 'big');
+    outbox(a.local.home, peer, true);
+    expect(directTask(a.local.home, peer, plain.id)).toBeUndefined();
+  });
+
   it('does not re-run a delivered direct task or queue authentication failures', async () => {
     await pair(a.local, target(), await show());
     const [peer] = peers(a.local.home);
@@ -2198,7 +2294,8 @@ process.exit(${code});
     vi.spyOn(bonjour, 'find').mockResolvedValue([]);
     updatePeer(b.local.home, a.local.id);
     await expect(remoteTask('B', 'bad auth', { wait: false })).rejects.toThrow('403');
-    expect(outbox(a.local.home, peer)).toEqual([]);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + interval);
+    expect(outbox(a.local.home, peer, true)).toEqual([]);
   });
 
   it('pairs once, stores reciprocal private tokens and revokes immediately', async () => {
@@ -2268,6 +2365,21 @@ process.exit(${code});
     expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'busy', lastSeen: now });
     clock.mockReturnValue(now + 3 * interval);
     expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'offline', lastSeen: now });
+  });
+
+  it('tells a paired member what is open here, closes what it fixed, and tells nobody else', async () => {
+    const { note, findings } = await import('../findings/index.js');
+    const { gatherFindings, packFindings } = await import('../findings/pack.js');
+    const item = note(b.local.home, 'stall', 'check-in', 'It stalled', 1000)!;
+    await expect(call(a.local, target(), 'peer.findings', {})).rejects.toThrow('403');
+    await pair(a.local, target(), await show());
+    await gatherFindings(a.local.home, a.local);
+    expect(packFindings(a.local.home)).toMatchObject([{ id: item.id, count: 1, from: ['B'] }]);
+    await gatherFindings(a.local.home, a.local, [{ id: item.id, pr: 12, at: 2000 }]);
+    expect(packFindings(a.local.home)).toEqual([]);
+    expect(findings(b.local.home, true)[0].closed?.why).toMatch(/^fixed in #12, says /);
+    const [peer] = peers(a.local.home);
+    await expect(call(a.local, peer, 'peer.findings', { fixed: 'all' }, peer.token_we_use)).rejects.toThrow('403');
   });
 
   it('gives a transfer longer to answer than an ordinary call, and still gives up on it', async () => {

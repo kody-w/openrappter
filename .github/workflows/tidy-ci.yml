@@ -1,7 +1,11 @@
 name: Tidy CI
 
-# Part of the resting work: every hour, CI runs nobody is waiting for are cancelled (scripts/ci_tidy.py).
+# Part of the resting work: CI runs nobody is waiting for are cancelled, and a check that never got a machine is asked
+# for again (scripts/ci_tidy.py). It runs whenever CI ends; the hourly turn is a fallback, as GitHub may skip those.
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
@@ -9,6 +13,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  checks: read
   actions: write
 
 concurrency:
@@ -16,7 +21,7 @@ concurrency:
 
 jobs:
   tidy:
-    name: Cancel outdated runs
+    name: Tidy CI runs
     if: github.repository == 'kody-w/openrappter'
     runs-on: ubuntu-latest
     timeout-minutes: 10

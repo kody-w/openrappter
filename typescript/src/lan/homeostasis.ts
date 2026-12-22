@@ -19,7 +19,7 @@ import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings
 import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { follow } from '../update/follow.js';
-import { tendBuilder } from '../builder/watch.js';
+import { askPack, tendBuilder } from '../builder/watch.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
 type Rhythm = z.infer<typeof rhythm>;
@@ -152,7 +152,10 @@ async function pass(home: string, opts: Options) {
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {
     let lines: string[];
-    try { lines = tendBuilder(home); } catch { lines = ['Check the builder: openrappter builder']; }
+    try {
+      await askPack(home, local);
+      lines = tendBuilder(home);
+    } catch { lines = ['Check the builder: openrappter builder']; }
     // Kept out of the saved state while there is nothing to say: a build from before this step refuses a state that
     // names it, and a member put back to one would stop resting.
     if (lines.length) record('build', lines);

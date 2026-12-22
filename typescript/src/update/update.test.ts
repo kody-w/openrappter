@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { answer, listOpen } from '../needs/index.js';
+import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
 import { tried, stallAllowance, check, decide, regressions, rollback, short, update, updateState, storeState, type Deps, type Reach } from './index.js';
 
@@ -479,6 +479,31 @@ describe('self-update', () => {
       expect(await follow(home, local, s)).toEqual([]);
       expect(s.started).toBe(1);
       expect(await listOpen(home)).toEqual([]);
+    });
+
+    it('takes back a question about a build it already has or has gone past, and leaves others alone', async () => {
+      const first = commit(origin, 'typescript/src.txt', 'two');
+      const s = seam();
+      await follow(home, local, s);
+      const { create } = await import('../needs/index.js');
+      await create('Update the notes?', ['Yes'], { id: 'update-notes', source: 'update' }, home);
+      await create('Not from here', ['Yes'], { id: 'update-aaaaaaaa', source: 'relay:B' }, home);
+      const open = async () => (await listOpen(home)).map(c => c.id).sort();
+      expect(await open()).toEqual(['update-aaaaaaaa', `update-${short(first)}`, 'update-notes'].sort());
+      const second = commit(origin, 'typescript/src.txt', 'three'); // A newer one came out before the first was answered.
+      s.time = Date.now() + 7 * 3_600_000;
+      await follow(home, local, s);
+      expect(await open()).toEqual(['update-aaaaaaaa', 'update-notes', `update-${short(second)}`].sort());
+      expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: second }); // By hand.
+      expect(await follow(home, local, s)).toEqual([]);
+      expect(await open()).toEqual(['update-aaaaaaaa', 'update-notes']);
+      expect(await readAnswer(`update-${short(second)}`, home)).toBeNull(); // Not answered for the owner.
+      // Moved back by hand: the same build is on offer again, and asked about again.
+      await rollback(home, deps(), 'by hand', install);
+      const state = updateState(home); state.bad = {}; storeState(home, state);
+      s.time += 7 * 3_600_000;
+      expect(await follow(home, local, s)).toEqual([`Waiting for your answer: update to build ${short(second)}`]);
+      expect(await open()).toContain(`update-${short(second)}`);
     });
 
     it('updates by itself in auto mode, waits its turn, and does nothing when off', async () => {

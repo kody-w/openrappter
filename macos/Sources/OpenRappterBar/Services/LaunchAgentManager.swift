@@ -160,7 +160,8 @@ public final class LaunchAgentManager {
                 "SuccessfulExit": false,  // Restart only on crash, not clean exit
             ] as [String: Any],
             "ThrottleInterval": 15,
-            "ProcessType": "Background",
+            // Not "Background": macOS then gives it the lowest priority, and on a busy Mac other members wait minutes for it.
+            "ProcessType": "Standard",
             "StandardOutPath": logPath,
             "StandardErrorPath": errorLogPath,
             "Umask": 0o077,

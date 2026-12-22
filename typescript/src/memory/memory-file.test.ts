@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -24,6 +24,22 @@ it('never saves over memories it could not read, and says so', async () => {
   }
   expect(readFileSync(file, 'utf8')).toBe(half);
 }, 30_000);
+
+// A file link needs a privilege on Windows, so there the folder is linked, which goes through the same path.
+it('keeps a memory file that is a link a link, and saves where it leads', async () => {
+  const elsewhere = mkdtempSync(join(tmpdir(), 'memory-elsewhere-'));
+  try {
+    const real = join(elsewhere, 'memory.json');
+    if (process.platform === 'win32') {
+      symlinkSync(elsewhere, join(dir, 'linked'), 'junction');
+      file = join(dir, 'linked', 'memory.json');
+    } else symlinkSync(real, file); // Leads to a file that is not there yet.
+    for (const message of ['the first', 'the second']) await tell(agent(new MemoryAgent()), { action: 'remember', message });
+    expect(lstatSync(process.platform === 'win32' ? join(dir, 'linked') : file).isSymbolicLink()).toBe(true);
+    expect(Object.keys(JSON.parse(readFileSync(real, 'utf8')))).toHaveLength(2);
+    expect(readdirSync(elsewhere)).toEqual(['memory.json']);
+  } finally { rmSync(elsewhere, { recursive: true, force: true }); }
+});
 
 it('waits for another program that is still writing', async () => {
   const memory = agent(new MemoryAgent());

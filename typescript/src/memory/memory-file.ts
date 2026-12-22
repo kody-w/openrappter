@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /**
@@ -27,7 +27,17 @@ export async function readMemories<T>(file: string): Promise<Record<string, T>> 
   }
 }
 
-export async function writeMemories(file: string, memories: object) {
+/** Where a save goes. A memory file kept elsewhere and linked here stays a link: the file it leads to is replaced. */
+async function target(file: string): Promise<string> {
+  try { return await fs.realpath(file); }
+  catch {
+    const link = await fs.readlink(file).catch(() => undefined);
+    return link === undefined ? file : target(resolve(dirname(file), link));
+  }
+}
+
+export async function writeMemories(link: string, memories: object) {
+  const file = await target(link);
   await fs.mkdir(dirname(file), { recursive: true });
   const mode = await fs.stat(file).then(s => s.mode & 0o777, () => 0o600);
   const next = `${file}.${randomUUID()}.tmp`;

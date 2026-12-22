@@ -5,11 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+New changes are written in [changes/](changes/README.md), one file each, and moved here at a release.
+
 ## [Unreleased]
 
 ### Added
 
-- **It notices what it cannot do, and learns it.** When an answer says that an ability is missing, that is remembered in the home folder. When it is asked for again, the answer offers to learn it, and a card comes before anything new runs. The card says what the new code reaches: files, the network, other programs.
 - **How software that builds itself is grown.** `docs/growth.md`: the pattern OpenRappter is built by, for any project that AI builds: what starts a change, what attacks it, how it spreads and goes back, and what stays with the person.
 - **The builder repairs its own pull request when its checks fail on GitHub.** It asks for the check again first; when it fails twice on one commit, the writer gets what failed, on top of today's main, and the same checks and second reader follow. Two repairs at most, and none once a person has a hand in it. See `docs/builder.md`.
 - **Paired members share their work lists.** `openrappter findings --pack` shows what went wrong on every member, and a member whose builder is on tells the others what it fixed. With `builder on --pack` it also works on their faults; a person merges those. A member takes its own names and folders out of the text first. See [docs/findings.md](docs/findings.md).
@@ -18,8 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **What it learns works.** LearnNew had no model, so a learned agent only repeated its input, and nobody could use it before a restart. It now writes with the model that answers, throws away code that is no program or does not load, and the new agent can be used at once in every conversation. Packages go beside the agent, not into the folder the program was started in.
-- **Doctor names a repair that repairs.** With `better-sqlite3` not there at all it named a rebuild, which says that it worked and does nothing.
 - **Members that update at the same moment no longer blame each other's build.** A member tells the paired ones before it restarts for an update, and for a limited time its silence counts as not known instead of lost. A build that does cut a member off is still put back.
 - **An update no longer waits five minutes for a gateway that was left behind.** An old gateway process that was alive but not listening was taken for the new one coming up, so the machine was out of reach for five minutes at each update. Only a process that was not there before the stop counts now.
 - **An upgraded Node no longer costs the database.** After the machine moved to another version of Node, no update repaired `better-sqlite3` and none said so. It is repaired like a missing module, and left alone only when the gateway may still run with the other version; then the update says that.

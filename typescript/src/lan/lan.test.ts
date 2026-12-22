@@ -736,6 +736,10 @@ describe('LAN peers', () => {
     put(b.local.home, 'agents/later_agent.py', "print('later')");
     await exchange(a.local, peer);
     expect(scanned(home, peer)).toEqual(approved);
+    // A delivery is told so at once: the member is waiting on an open connection.
+    const asked = Date.now();
+    await expect(receive(home, peer, { id: approved!.checkpoint ?? randomUUID(), payloads: [] })).rejects.toThrow('Another fold is running');
+    expect(Date.now() - asked).toBeLessThan(1000);
     let done = false;
     const waiting = fold(a.local, peer).then(() => { done = true; });
     await new Promise(resolve => setTimeout(resolve, 700));

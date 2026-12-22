@@ -11,6 +11,8 @@ export type Kind = 'fold' | 'scan';
 const queues = new Map<string, { last: Promise<unknown>; folds: number }>();
 const beat = 5000;
 const sleep = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
+// Windows refuses for a moment to open or remove a file that another process is just touching.
+const busyFile = (error: unknown) => process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '');
 /** A holder keeps its lock fresh. One nobody touched for this long belongs to a process that is gone, whoever has its number now. */
 export const stale = 3 * 60_000;
 
@@ -21,6 +23,7 @@ function look(lock: string) {
     return { text, pid: Number(pid), kind, touched: statSync(lock).mtimeMs };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if (busyFile(error)) return { text: '', pid: 0, kind: '', touched: Date.now() }; // Somebody has it.
     throw error;
   }
 }
@@ -37,7 +40,9 @@ function clear(lock: string, text: string) {
     try { if (Date.now() - statSync(guard).mtimeMs > stale) rmdirSync(guard); } catch { /* Done meanwhile. */ }
     return;
   }
-  try { if (look(lock)?.text === text) rmSync(lock, { force: true }); } finally { rmdirSync(guard); }
+  try { if (look(lock)?.text === text) rmSync(lock, { force: true }); }
+  catch (error) { if (!busyFile(error)) throw error; } // The next look tries again.
+  finally { rmdirSync(guard); }
 }
 
 /** Whether a fold is running or waiting to, here or in another process. */
@@ -58,7 +63,7 @@ export async function inTurn<T>(lock: string, kind: Kind, busy: string, work: ()
     let waited = 0, unchanged = 0, seen = '';
     for (;;) {
       try { writeFileSync(lock, mine, { flag: 'wx', mode: 0o600 }); break; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST' && !busyFile(error)) throw error; }
       const other = look(lock);
       if (!other) continue;
       const now = `${other.text} ${other.touched}`;
@@ -76,7 +81,15 @@ export async function inTurn<T>(lock: string, kind: Kind, busy: string, work: ()
     try { return await work(); }
     finally {
       clearInterval(fresh);
-      if (look(lock)?.text === mine) rmSync(lock, { force: true });
+      // The work is done; a lock that will not go must not turn it into a failure. It goes stale by itself.
+      for (let i = 0; i < 20; i++) {
+        try {
+          const now = look(lock);
+          if (now?.text === mine) rmSync(lock, { force: true });
+          if (now?.text !== '') break;
+        } catch (error) { if (!busyFile(error)) throw error; }
+        await sleep(50);
+      }
     }
   });
   queue.last = turn;

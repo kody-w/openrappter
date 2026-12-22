@@ -166,8 +166,8 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
   const memory = only?.length === 1 && only[0].startsWith('memory-store:') ? only[0] : undefined;
   if (prior?.memory && (!only || memory === key(prior.memory)) &&
       available.some(i => i.sha256 === prior.memory?.sha256 && allowed(i)) && auto !== 'off') {
-    // A pull may have started on this approval meanwhile; keep the checkpoint it saved.
-    return record(home, peer, { ...prior, checkpoint: scanned(home, peer)?.checkpoint ?? prior.checkpoint, remote, missing, versions, details });
+    // The other member's answer may have come in meanwhile, or a pull started on it: go on from what is there now.
+    return record(home, peer, { ...(scanned(home, peer) ?? prior), remote, missing, versions, details });
   }
   const decisions = join(home, 'absorb', 'decisions.json');
   const deferred = new Set(stat(decisions)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(decisions, 'utf8'))) : []);
@@ -282,7 +282,11 @@ export function wanted(home: string, peer: Peer, current?: Item[]) {
 }
 
 export const delivery = z.object({ id: z.string().uuid(), payloads: z.unknown().array().max(8) });
-export const receive = (home: string, peer: Peer, input: z.infer<typeof delivery>) => turn(home, peer, 'fold', () => receiveNow(home, peer, input));
+export async function receive(home: string, peer: Peer, input: z.infer<typeof delivery>) {
+  // The member waits on an open connection for this. It brings the same again at a later check-in.
+  if (isFolding(home, peer)) throw new Error('Another fold is running');
+  return turn(home, peer, 'fold', () => receiveNow(home, peer, input));
+}
 async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delivery>) {
   const s = scanned(home, peer);
   if (!s || s.checkpoint !== input.id) throw new Error('No approved fold');

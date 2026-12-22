@@ -7,14 +7,18 @@
  * of its own, no word of the environment that is not named, and stand-ins for every program that acts on the machine. The
  * trial starts nothing before it has looked that the stand-ins are what would be found.
  *
- * What it does not see: members talking to each other, and what goes wrong later than half a minute after a start. It is no
- * sandbox: code that names a program by its full path gets the real one, as in the builder's tests.
+ * On a Mac it also runs in the system's sandbox: a program named by its full path goes past the stand-ins, and one did. There it
+ * can write only in its own folder, read nothing of the owner's home, end no process but its own, and run none of the programs
+ * above. Linux has the stand-ins only.
+ *
+ * What it does not see: members talking to each other, and what goes wrong later than half a minute after a start.
  */
 import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { request } from 'node:https';
-import { delimiter, join } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -53,12 +57,31 @@ export function memberEnv(dir: string, port: number, path = process.env.PATH ?? 
     PATH: [bin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter), TMPDIR: dir, LANG: 'C', CI: '1', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
 }
 
+/** The command as the member runs it: on a Mac inside a sandbox, which everything it starts inherits. `reads`: folders of the owner's home it needs. */
+export function boxed(dir: string, argv: string[], reads: string[] = []): string[] {
+  if (process.platform !== 'darwin') return argv;
+  const under = (paths: string[]) => paths.map(at => `(subpath ${JSON.stringify(at)})`).join(' ');
+  const programs = standIns.filter(name => name !== 'ps').flatMap(name => ['/bin', '/usr/bin', '/usr/sbin', '/sbin'].map(at => `(literal "${at}/${name}")`)).join(' ');
+  return ['/usr/bin/sandbox-exec', '-p', `(version 1)(allow default)
+    (deny process-exec ${programs})
+    (deny signal)(allow signal (target self) (target same-sandbox))
+    (deny file-write*)(allow file-write* ${under([dir, '/dev'])})
+    (deny file-read-data ${under([realpathSync(homedir())])})(allow file-read-data ${under([dir, ...reads])})
+    (deny network-outbound ${ownersPorts.map(port => `(remote tcp "localhost:${port}")`).join(' ')})`, ...argv];
+}
+
 /** Why the member may not be started, or nothing. It is asked of a shell with the member's environment, not of our own list. */
 export function unsafe(env: NodeJS.ProcessEnv, dir: string): string | undefined {
   for (const name of standIns) {
     let at = '';
     try { at = execFileSync('/bin/sh', ['-c', 'command -v "$0"', name], { env, encoding: 'utf8' }).trim(); } catch { /* Not found at all. */ }
     if (at !== join(dir, 'bin', name)) return `${name} would be the real one`;
+  }
+  if (process.platform === 'darwin') {
+    // Asked with a harmless question. It must be refused, and a program that is allowed must run.
+    const runs = (...argv: string[]) => { try { const [cmd, ...args] = boxed(dir, argv); execFileSync(cmd, args, { env, stdio: 'ignore', cwd: dir }); return true; } catch { return false; } };
+    if (runs('/bin/launchctl', 'version')) return 'the sandbox lets the real launchctl run';
+    if (!runs('/usr/bin/true')) return 'the sandbox does not work here';
   }
   for (const key of ['HOME', 'OPENRAPPTER_HOME']) if (!env[key]?.startsWith(`${dir}/`)) return `${key} is not a throwaway one`;
   if (ownersPorts.includes(Number(env.OPENRAPPTER_PORT ?? 18790))) return 'the port is one of the owner\'s';
@@ -130,7 +153,13 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
   if (why) return { ran, unsure: `not started: ${why}` };
   const bare = join(dir, 'origin.git'), ts = join(m.install, 'typescript');
   const git = async (cwd: string, ...args: string[]) => (await exec('git', ['-c', 'user.name=trial', '-c', 'user.email=trial@invalid', '-C', cwd, ...args], { env: m.env, maxBuffer: 1 << 26, timeout: left() })).stdout.trim();
-  const own = (...args: string[]) => exec(process.execPath, [join(ts, 'dist', 'index.js'), ...args], { cwd: dir, env: m.env, maxBuffer: 1 << 24, timeout: left() });
+  // Node and npm may lie in the owner's home, and the objects of main in the tree.
+  const reads = [dirname(dirname(realpathSync(process.execPath))), dirname(dirname(realpathSync(join(dir, 'bin', 'npm'))))];
+  const member = (cwd: string, argv: string[], limit = left()) => {
+    const [cmd, ...args] = boxed(dir, argv, reads);
+    return exec(cmd, args, { cwd, env: m.env, maxBuffer: 1 << 26, timeout: limit });
+  };
+  const own = (...args: string[]) => member(dir, [process.execPath, join(ts, 'dist', 'index.js'), ...args]);
   /** Doctor's own lines that say FAIL. What failed before the change is not the change's doing. */
   const sick = async () => {
     const said = await own('doctor').then(r => r.stdout, (e: { stdout?: string }) => e.stdout ?? '');
@@ -139,8 +168,8 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     return rows.filter(row => /\sFAIL\s/.test(row)).map(row => row.split(/\s+FAIL\s/)[0].trim());
   };
   /** Take what is on the member's main, and be found running it. */
-  const take = async (sha: string, what: string) => {
-    await own('update', '--soak', '30');
+  const take = async (sha: string, what: string, ...more: string[]) => {
+    await own('update', '--soak', '30', ...more);
     const runs = await answers(m, Math.min(minute, left()));
     if (runs !== sha.slice(0, 8)) throw new Error(`the gateway ${runs ? `runs build ${runs}, not ${sha.slice(0, 8)}` : 'does not answer'}`);
     if (!await packSide(m)) throw new Error('its side for the pack does not answer');
@@ -154,7 +183,9 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     // The objects of the tree are only looked at, so nothing is changed in what was read and checked.
     const ofTree = async (name: string) => (await exec('git', ['-C', tree, 'rev-parse', '--path-format=absolute', '--git-path', name], { env: m.env })).stdout.trim();
     await exec('git', ['init', '--quiet', '--bare', bare], { env: m.env });
-    writeFileSync(join(bare, 'objects', 'info', 'alternates'), `${await ofTree('objects')}\n`);
+    const objects = realpathSync(await ofTree('objects'));
+    writeFileSync(join(bare, 'objects', 'info', 'alternates'), `${objects}\n`);
+    reads.push(objects);
     if (existsSync(await ofTree('shallow'))) writeFileSync(join(bare, 'shallow'), readFileSync(await ofTree('shallow')));
     await git(bare, 'update-ref', 'refs/heads/main', base);
     await git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/main');
@@ -175,9 +206,9 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     }
 
     // Installed anew and not copied: what lies in the tree can be a link to somebody else's.
-    const install = () => exec('npm', ['ci', '--no-audit', '--no-fund'], { cwd: ts, env: m.env, maxBuffer: 1 << 26, timeout: left() });
+    const install = () => member(ts, ['npm', 'ci', '--no-audit', '--no-fund']);
     await install().catch(install).catch(install); // A connection can drop. What came is kept in the member's own cache.
-    await exec('npm', ['run', 'build'], { cwd: ts, env: m.env, maxBuffer: 1 << 26, timeout: left() });
+    await member(ts, ['npm', 'run', 'build']);
     mkdirSync(join(dir, 'h'), { recursive: true });
     writeFileSync(join(dir, 'h', 'config.json'), JSON.stringify({ callsign: 'TRIAL-1', lan: { enabled: true, port: m.lan, name: 'TRIAL-1' }, update: { mode: 'off' } }), { mode: 0o600 });
     await own('gateway', 'start').catch(() => undefined); // It waits half a minute; a slow machine is given longer.
@@ -192,20 +223,21 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     const worse = (await sick()).filter(row => !before.includes(row));
     if (worse.length) throw new Error(`doctor finds what it did not find before: ${worse.join(', ')}`);
     ran.push('doctor finds nothing that was not there before');
-    at = 'updating from the change';
-    await git(bare, 'update-ref', 'refs/heads/main', next);
-    await take(next, 'the change installed dependencies and updated itself once more');
     at = 'going back';
     await own('update', '--rollback');
-    if (await answers(m, Math.min(minute, left())) !== changed.slice(0, 8)) throw new Error('after going back the gateway does not run the build before');
-    if (!await packSide(m)) throw new Error('after going back its side for the pack does not answer');
-    ran.push('it went back to the build before');
+    if (await answers(m, Math.min(minute, left())) !== base.slice(0, 8)) throw new Error('the gateway does not run the build before');
+    if (!await packSide(m)) throw new Error('its side for the pack does not answer');
+    ran.push('it went back to main, which reads what the change wrote');
+    at = 'updating from the change';
+    await take(changed, 'main took the change again', '--force');
+    await git(bare, 'update-ref', 'refs/heads/main', next);
+    await take(next, 'the change installed dependencies and updated itself once more');
     return { ran };
   } catch (error) {
     const said = `${at}: ${last(error)}`;
     return at === setUp ? { ran, unsure: said } : { ran, failed: said };
   } finally {
-    await exec(process.execPath, [join(ts, 'dist', 'index.js'), 'gateway', 'stop'], { cwd: dir, env: m.env, timeout: 30_000 }).catch(() => undefined);
+    await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000).catch(() => undefined);
     endAll(dir);
   }
 }

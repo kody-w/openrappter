@@ -1,10 +1,10 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generate } from 'selfsigned';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askedFor, liveTrial, memberEnv, standIns, unsafe } from './trial.js';
+import { askedFor, boxed, liveTrial, memberEnv, standIns, unsafe } from './trial.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -20,11 +20,12 @@ const me = fileURLToPath(import.meta.url), root = fileURLToPath(new URL('../../'
 const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' }).trim();
 const port = Number(process.env.OPENRAPPTER_PORT), note = join(home, 'gateway-run.json');
 const [cmd, arg] = process.argv.slice(2);
-const stop = () => { if (existsSync(note)) { try { process.kill(JSON.parse(readFileSync(note)).pid) } catch {} rmSync(note) } };
+const asked = join(home, 'stop'); // By a note, as the real one: the sandbox lets nothing be ended from outside.
+const stop = () => { writeFileSync(asked, ''); for (let i = 0; i < 50 && existsSync(note); i++) execFileSync('sleep', ['0.1']); rmSync(asked, { force: true }) };
 const start = () => { try { execFileSync('launchctl', ['kickstart', 'the-owners']) } catch {} spawn(process.execPath, [me, '--daemon'], { detached: true, stdio: 'ignore' }).unref() };
 const to = sha => { const was = git('rev-parse', 'HEAD'); git('reset', '--quiet', '--hard', sha); if (git('diff', '--name-only', was, sha, '--', 'typescript/package-lock.json')) execFileSync('npm', [/*INSTALL*/'ci'], { cwd: join(root, 'typescript') }); execFileSync('npm', ['run', 'build'], { cwd: join(root, 'typescript') }); writeFileSync(join(home, 'before'), was); stop(); start() };
 const lan = () => { /*LAN*/ secure(JSON.parse(readFileSync(join(root, 'cert.json'))), (q, r) => r.end('{}')).listen(JSON.parse(readFileSync(join(home, 'config.json'))).lan.port, '127.0.0.1') };
-if (cmd === '--daemon') { /*DAEMON*/ lan(); createServer((q, r) => r.end('{"checks":{"gateway":true}}')).listen(port, '127.0.0.1', () => writeFileSync(note, JSON.stringify({ pid: process.pid, build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
+if (cmd === '--daemon') { /*DAEMON*/ setInterval(() => { if (existsSync(asked)) { rmSync(note, { force: true }); process.exit() } }, 50); lan(); createServer((q, r) => r.end('{"checks":{"gateway":true}}')).listen(port, '127.0.0.1', () => writeFileSync(note, JSON.stringify({ build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
 if (cmd === 'gateway') arg === 'stop' ? stop() : start();
 if (cmd === 'doctor') console.log('Git    PASS  there\\nKeys   FAIL  none\\n' + /*DOCTOR*/ 'Results: done');
 if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(join(home, 'before'), 'utf8')); else { git('fetch', '--quiet', 'origin', 'main'); to('FETCH_HEAD') } }
@@ -60,7 +61,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     const before = git('status', '--porcelain');
     const done = await liveTrial(tree, base, dir);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers', 'doctor finds nothing that was not there before',
-      'the change installed dependencies and updated itself once more', 'it went back to the build before'] });
+      'it went back to main, which reads what the change wrote', 'main took the change again', 'the change installed dependencies and updated itself once more'] });
     expect(existsSync(join(dir, 'install', 'new.txt'))).toBe(true);
     expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
     expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
@@ -97,6 +98,15 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
       expect(watcher.exitCode ?? watcher.signalCode).toBeNull();
       expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/install`);
     } finally { watcher.kill(); rmSync(`${root}-link`); }
+  });
+
+  it.skipIf(process.platform !== 'darwin')('keeps what goes by its full path inside', () => {
+    const env = memberEnv(dir, 20_001), out = join(root, 'out');
+    const sh = (line: string) => { const [cmd, ...args] = boxed(dir, ['/bin/sh', '-c', line]); try { return execFileSync(cmd, args, { env, cwd: dir, encoding: 'utf8', stdio: 'pipe' }); } catch { return 'refused'; } };
+    expect(sh('echo x > in && cat in')).toBe('x\n');
+    expect(sh(`echo x > '${out}'`)).toBe('refused');
+    expect(existsSync(out)).toBe(false);
+    for (const line of ['/bin/launchctl version', '/usr/bin/osascript -e 1', '/usr/bin/security list-keychains', `ls '${homedir()}'`, `kill -0 ${process.pid}`]) expect(sh(line), line).toBe('refused');
   });
 
   it('gives the member nothing of the owner\'s environment', () => {

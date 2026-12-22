@@ -16,8 +16,8 @@ check a row against its source before you build on it.
 
 | Need | Already there | In OpenRappter |
 |---|---|---|
-| An identity | rappid, minted once (RAPP/1 §6) | no |
-| A life story | frames in a body stream, `body.pulse` (RAPP/1 §7) | no |
+| An identity | rappid, minted once (RAPP/1 §6) | yes, `typescript/src/life/` |
+| A life story | frames in a body stream, `body.pulse` (RAPP/1 §7) | yes, unsigned and only at home: `openrappter life` |
 | Public and private | DOGG and GODD (Constitution, Articles XLVIII and LVI); an on-device splitter in [rapp-dog-hub](https://github.com/kody-w/rapp-dog-hub) | no |
 | A new instance | eggs, and `grown_from` as its birth record (RAPP/1 §9) | no |
 | Moving, conversation included | [rapp-brainfreeze](https://github.com/kody-w/rapp-brainfreeze) | no |

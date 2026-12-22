@@ -70,9 +70,10 @@ and says so in the same conversation; it uses what it learned only when somebody
 The trial stays in a private list beside the abilities, for exactly the code that was learned. When the ability is used some days later it is asked its trial
 once more; when the answer is wrong by then, it says so and proposes a new version with a card, and the old one stays until
 the new one has passed. A copy can take in another's agents and documents, beside its own.
-Not there yet: an identity of its
-own; and uniting two histories. A memory
-store is copied beside the other today, never merged.
+Each copy has an identity of its own by [RAPP/1](canon.md), minted once, and writes its story: born, moved to a new build,
+learned something, wrote it anew, let go of it. `openrappter life` shows both. They stay in its home folder. A move takes them
+along; a second copy made of the same folder has to be born itself, so remove `rappid.json` and `life.jsonl` there.
+Not there yet: uniting two histories. A memory store is copied beside the other today, never merged.
 
 ## One cycle
 

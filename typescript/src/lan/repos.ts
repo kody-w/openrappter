@@ -216,15 +216,17 @@ function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => 
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
-// Runtime records often live in the installation itself. They must neither
-// trigger a new offer at each check-in nor become part of a work snapshot.
+// Runtime records often live in the installation itself: chats, settings, sign-ins, questions that wait. They must neither
+// trigger a new offer at each check-in nor become part of a work snapshot. A list of what they are called forgets the next one,
+// so there only what lies in a folder of the source counts as work, and of those not the ones that have both.
 function changes(dir: string, home: string) {
   const status = run(dir, ['status', '--porcelain=v1', '-z', '-uall', '--no-renames']).toString().split('\0').filter(Boolean);
   const root = realpathSync(home);
+  const source = dir === root ? new Set(run(dir, ['ls-tree', '-d', '--name-only', '-z', 'HEAD']).toString().split('\0').filter(Boolean)) : undefined;
   return status.filter(line => {
     if (!line.startsWith('?? ')) return true;
     const name = line.slice(3);
-    if (dir === root && /^(benches|leases|homeostasis)\//.test(name)) return false;
+    if (source && (!name.includes('/') || !source.has(name.split('/')[0]))) return false;
     if (dir === join(root, 'source') && /^(memory|sessions)\.json$/i.test(name)) return false;
     return dir !== root || !/^(?:\.|absorb\/|agents\/|credentials\/|lan\/|logs\/|needs\/|node\/|skills\/|tools\/|workspace\/|(?:data|memory)\/(?:sessions|memory)\.json$|(?:memory|sessions)\.json@|[^/]*\.(?:json|pid|log)$|peer-id$)/i.test(name);
   });

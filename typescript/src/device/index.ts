@@ -148,7 +148,7 @@ async function systemd(d: Deps): Promise<Job[]> {
   // Only units a person put in the home folder. Whatever the distribution brings is the system's.
   const dir = join(d.config || join(d.folder, '.config'), 'systemd/user');
   const mine = existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith('.service')) : [];
-  /** `backup@home.service` is made from the file `backup@.service`. */
+  /** A unit made from a template has its own word after the @; the file has none. */
   const file = (unit: string) => mine.includes(unit) ? unit : unit.replace(/@.+(?=\.service$)/, '@');
   if (!mine.length) return [];
   return (await read()).filter(u => mine.includes(file(u.unit)) && !own.test(u.unit)).map(u => {

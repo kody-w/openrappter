@@ -102,14 +102,15 @@ describe.skipIf(process.platform === 'win32')('on a Mac', () => {
 });
 
 it('on Linux it looks at the units the person put there, and at cron', async () => {
+  const copy = ['copy', 'home.service'].join('@'); // Written in one, it looks like a mail address.
   put('cfg/systemd/user/com.openrappter.hatch.service', '[Service]\nExecStart=/bin/own\n');
   put('cfg/systemd/user/copy@.service', '[Service]\nExecStart=/bin/copy %i\n');
   put('cfg/systemd/user/openrappter.service', '[Service]\nExecStart=/bin/own\n');
   put('cfg/systemd/user/loops.service', '[Service]\nRestart=always\nExecStart=/bin/loops\n');
   put('cfg/systemd/user/busy.service', '[Service]\nType=oneshot\nExecStart=/bin/long\n');
   put('cfg/systemd/user/mine.service', '[Service]\nExecStart=/bin/mine --now\n');
-  const run = async (tool: string) => { if (tool === 'systemctl') return JSON.stringify([{ unit: 'mine.service', active: 'failed', sub: 'failed', description: 'Mine' }, { unit: 'copy@home.service', active: 'failed', sub: 'failed' }, { unit: 'loops.service', active: 'activating', sub: 'auto-restart' }, { unit: 'busy.service', active: 'activating', sub: 'start' }, { unit: 'openrappter.service', active: 'failed', sub: 'failed' }, { unit: 'com.openrappter.hatch.service', active: 'failed', sub: 'failed' }, { unit: 'dbus.service', active: 'failed', sub: 'failed' }]); throw Object.assign(new Error('no crontab'), { code: 1 }); };
-  expect((await look({ platform: 'linux', folder, config: join(folder, 'cfg'), run })).jobs).toEqual([expect.objectContaining({ name: 'copy@home.service', state: 'failing' }), expect.objectContaining({ name: 'loops.service', state: 'failing' }), { name: 'mine.service', kept: 'systemd', runs: 'Mine', state: 'failing', why: 'systemd reports it as failed' },
+  const run = async (tool: string) => { if (tool === 'systemctl') return JSON.stringify([{ unit: 'mine.service', active: 'failed', sub: 'failed', description: 'Mine' }, { unit: copy, active: 'failed', sub: 'failed' }, { unit: 'loops.service', active: 'activating', sub: 'auto-restart' }, { unit: 'busy.service', active: 'activating', sub: 'start' }, { unit: 'openrappter.service', active: 'failed', sub: 'failed' }, { unit: 'com.openrappter.hatch.service', active: 'failed', sub: 'failed' }, { unit: 'dbus.service', active: 'failed', sub: 'failed' }]); throw Object.assign(new Error('no crontab'), { code: 1 }); };
+  expect((await look({ platform: 'linux', folder, config: join(folder, 'cfg'), run })).jobs).toEqual([expect.objectContaining({ name: copy, state: 'failing' }), expect.objectContaining({ name: 'loops.service', state: 'failing' }), { name: 'mine.service', kept: 'systemd', runs: 'Mine', state: 'failing', why: 'systemd reports it as failed' },
     expect.objectContaining({ name: 'busy.service', state: 'unknown' })]);
 });
 

@@ -40,6 +40,8 @@ jobs:
     # The Linux job keeps its old name: branch protection may require it by name.
     name: ${{ matrix.os == 'ubuntu-latest' && format('TypeScript (Node {0})', matrix.node-version) || format('TypeScript (Node {0}, {1})', matrix.node-version, matrix.os) }}
     runs-on: ${{ matrix.os }}
+    # Takes three to five minutes. A stuck run must not hold one of the few macOS runners.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

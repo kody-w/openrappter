@@ -36,15 +36,30 @@ it('answers everything the control panel asks for', async () => {
   expect(missing).toEqual([]);
 });
 
-it('shows the settings it runs with, without secrets, and lets no window change them', async () => {
-  const kept = JSON.stringify({ callsign: 'RAPPTER-9', lan: { enabled: true }, channels: { telegram: { token: 'abc123', chat: 7 } },
-    providers: [{ name: 'x', apiKey: 'k-1', url: 'https://me:pw@example.com' }], auth: { profiles: { a: { value: 'ghp_abcdefghijklmnop' } } }, builder: { mode: 'pr' } });
-  writeFileSync(join(home, 'config.json'), kept);
+const writeSettings = (data: object) => { const text = JSON.stringify(data); writeFileSync(join(home, 'config.json'), text); return text; };
+
+it('shows what is set and known to be harmless, and lets no window change it', async () => {
+  const kept = writeSettings({ callsign: 'RAPPTER-9', lan: { enabled: true, port: 18791 }, builder: { mode: 'pr', faults: 'here', perDay: 3, repo: 'someone/rappter' },
+    update: { channel: 'main', mode: 'ask' }, channels: { telegram: { enabled: true } } });
   const { result } = await ask('config.get');
-  const shown = JSON.parse(result.raw);
-  expect(shown).toMatchObject({ callsign: 'RAPPTER-9', lan: { enabled: true }, channels: { telegram: { token: '(hidden)', chat: 7 } }, builder: { mode: 'pr' } });
-  for (const secret of ['abc123', 'k-1', 'me:pw', 'ghp_abc']) expect(JSON.stringify(result)).not.toContain(secret);
-  expect((await ask('config.set', { raw: '{}', content: '{}' })).error?.message).toContain('not changed');
+  expect(JSON.parse(result.raw)).toEqual(JSON.parse(kept));
+  expect((await ask('config.set', { raw: '{}', content: '{}', config: '{}' })).error?.message).toContain('not changed');
   expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe(kept);
   expect(readdirSync(home)).not.toContain('config.yaml');
+});
+
+it('hides every other word, whatever it is called and wherever it lies', async () => {
+  // Made up. The first try had a list of secret names and shapes; all of these came through it or stood close to one that did.
+  const names = ['pass', 'DB_PASS', 'pwd', 'passphrase', 'passcode', 'authorization', 'auth', 'bearer', 'keys', 'sshKeys', 'api-key', 'x-api-key', 'access-key', 'accessKeyId',
+    'signing.key', 'signature', 'jwt', 'code', 'pairingCode', 'joinCard', 'seed', 'mnemonic', 'sid', 'refresh', 'access', 'url', 'webhook', 'send', 'notify', 'proxy', 'note', 'token', 'pin'];
+  const values = ['hunter2', 'https://example.com/?token=hunter2', 'redis://:hunter2@host', 'https://hunter2@example.com', 'sh -c "x --token hunter2"', '{"a":"hunter2"}'];
+  const all: Record<string, unknown> = {};
+  names.forEach((name, i) => { all[name] = values[i % values.length]; all[`${name}s`] = ['--token', 'hunter2']; all[`${name}In`] = { deep: [{ er: 'hunter2' }] }; });
+  // Under names whose words are shown otherwise.
+  const long = ['123456789:AAhunter2hunter2hunter2hunter2hunt', 'AKIAhunter2HUNTER2X', 'hf_hunter2hunter2hunter2', 'sk_live_hunter2hunter2', 'https://x/hunter2', 'glpat-hunter2hunter2hunter2', 'xapp-1-hunter2hunter2'];
+  const harmless = Object.fromEntries(['model', 'channel', 'repo', 'mode', 'type', 'provider', 'version'].map((name, i) => [name, long[i]]));
+  writeSettings({ all, harmless, env: { variables: { hunter2hunter2: true, ghp_hunter2hunter2: 'x' } }, pin: 481516, code: 2342, chat: 108108 });
+  const text = JSON.stringify((await ask('config.get')).result);
+  expect(text).not.toMatch(/hunter2|481516|2342|108108/i);
+  expect(text).toContain('not shown');
 });

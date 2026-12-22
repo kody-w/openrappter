@@ -59,7 +59,7 @@ export class OpenRappterConfig extends LitElement {
     const { view } = this;
     return html`
       <h2>Settings</h2>
-      <p>What this copy runs with. Secrets are hidden. To change something, ask OpenRappter in the chat, use its
+      <p>What this copy runs with. Words that could be private are not shown, only that they are set. To change something, ask OpenRappter in the chat, use its
         commands, or edit <code>${view?.path || 'config.json'}</code>.</p>
       ${this.error ? html`<p class="error">Could not load the settings: ${this.error}</p>` : nothing}
       <div class="toolbar">

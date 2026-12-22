@@ -1,24 +1,32 @@
 import { config } from '../lan/peers.js';
 
-const secretName = /token|secret|passw|credential|cookie|private|api_?key|(^|_)key$|[a-z]Key$|pin$/i;
-const secretShape = /\b(gh[oprsu]_|github_pat_|sk-|xox[abprs]-)[\w-]{8,}|\beyJ[\w-]{10,}\.|-----BEGIN|\/\/[^/\s:@]+:[^/\s@]+@/;
-const hidden = '(hidden)';
+const hidden = '(set, not shown)';
+/** Fields whose words are shown. Everything else that is text is hidden: a list of what looks like a secret misses the next one. */
+const harmless = new Set(['callsign', 'mode', 'channel', 'model', 'defaultmodel', 'provider', 'faults', 'repo', 'schedule', 'timezone', 'language', 'locale', 'level',
+  'loglevel', 'theme', 'style', 'formation', 'policy', 'kind', 'type', 'format', 'version', 'platform']);
+/** And only when they are a short plain word or two, not something long that somebody was given. */
+const plainWords = (text: string) => /^[A-Za-z0-9][\w ./:*+-]{0,47}$/.test(text) && !text.includes('//') && !/^\d{5,}/.test(text) &&
+  text.split(/[ ./:-]/).every(part => part.length < 17 && !(part.length > 9 && /\d/.test(part) && /[A-Za-z]/.test(part)));
+/** A number can be a secret too: a PIN, a code, a chat. Only these say how much, how long or where on this machine. */
+const amount = /(port|seconds|minutes|hours|days|ms|timeout|interval|limit|count|size|max|min|perday|maxopen|temperature|retries|rounds|tokens|v|version)$/i;
+/** A name can hold one as well. These are words, as somebody names a setting. */
+const plainName = (name: string) => /^[A-Za-z_][A-Za-z_-]*\d{0,2}$/.test(name) && name.length < 33;
 
-function masked(value: unknown, name = ''): unknown {
-  if (Array.isArray(value)) return value.map(item => masked(item, name));
-  if (value && typeof value === 'object') {
-    // Everything under a secret name is hidden, however it is nested.
-    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, masked(inner, secretName.test(name) ? name : key)]));
+function shown(value: unknown, name: string): unknown {
+  if (value === null || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) return value.length && value.every(item => item && typeof item === 'object') ? value.map(item => shown(item, name)) : value.length ? hidden : value;
+  if (typeof value === 'object') {
+    let more = 0;
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => plainName(key) ? [key, shown(inner, key)] : [`(name not shown ${++more})`, hidden]));
   }
-  if (typeof value === 'boolean' || value === null) return value;
-  return secretName.test(name) || (typeof value === 'string' && secretShape.test(value)) ? hidden : value;
+  if (typeof value === 'number') return amount.test(name) ? value : hidden;
+  return harmless.has(name.toLowerCase()) && plainWords(String(value)) ? value : hidden;
 }
 
-/** The settings this copy runs with, for a window that shows them. Secrets are left out. */
+/** The settings this copy runs with, for a window that shows them: what is set, and what is known to be no secret. */
 export function settingsView(home?: string) {
   const { data, path } = config(home);
-  const raw = JSON.stringify(masked(data), null, 2);
-  return { raw, content: raw, format: 'json' as const, path };
+  return { raw: JSON.stringify(shown(data, ''), null, 2), format: 'json' as const, path };
 }
 
 /**

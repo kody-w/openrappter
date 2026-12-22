@@ -28,8 +28,9 @@ function start(home: string, e: Entry): Promise<void> {
     if (e.stopped) return;
     if (e.again) void start(home, e);
     else {
-      // Never more than a fifth of one core: a slow scan waits longer before the next.
-      e.timer = setTimeout(() => void start(home, e), Math.max(floor, e.ms * 5));
+      // Never more than a fifth of one core: a slow scan waits longer before the next. Without any scan yet this
+      // member cannot say what it holds, so that one is tried again soon.
+      e.timer = setTimeout(() => void start(home, e), e.raw ? Math.max(floor, e.ms * 5) : floor);
       e.timer.unref();
     }
   });

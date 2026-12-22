@@ -10,7 +10,7 @@ import { peers, type LocalPeer } from '../lan/peers.js';
 import { create, get, readAnswer } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
-import { decide, short, storeState, updateSettings, updateState, type Member } from './state.js';
+import { decide, short, storeState, tried, updateSettings, updateState, type Member } from './state.js';
 
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
   bad: z.string().array().optional() });
@@ -56,7 +56,7 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
   const build = short(target);
   const card = `update-${build}`;
   const answer = await readAnswer(card, home);
-  if (answer && !s.declined.includes(target) && !s.bad[target]) {
+  if (answer && !s.declined.includes(target) && !tried(s, target, now)) {
     if (answer.choice !== 1) {
       s.declined.push(target);
       storeState(home, s);

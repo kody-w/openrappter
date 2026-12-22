@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two folds from one member no longer trip over each other.** The gateway's own check-in and a fold someone started could take in the same material at once; one then failed with "No approved fold" or "Holding hash mismatch" and could undo what the other had just taken in. One now waits for the other, also between processes.
 - **A restarted member can be found on the network again.** A gateway that started while the copy it replaced was still answering heard its own name, took it for a stranger's and never announced itself, so new machines could not find it to join until another restart. It now always announces itself, and does so afresh every ten minutes in case the network went away. Another program holding the discovery port no longer ends the gateway.
 - **A number you text answers the latest question, also when two went out together.** Two questions announced in the same moment could share one file time, and the number then answered the older one. It also made a test fail now and then on Linux.
 - **Time asleep is no longer reported as a gateway stall.** The clock runs on while a Mac sleeps, so doctor reported a laptop that had slept for fifteen minutes as stalled for fifteen minutes. The sleep macOS recorded is now taken off; a gateway that was starved or stopped while the machine was awake is still reported.

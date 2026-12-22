@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { ClientRequest, ServerResponse } from 'node:http';
 import { randomUUID, X509Certificate } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -705,6 +705,38 @@ describe('LAN peers', () => {
     put(repo, '.git/worktrees/tree/commondir', '../..\n');
     expect(buildOf(tree)).toBe('a1b2c3d4');
     expect(buildOf(join(root, 'nowhere'))).toBeUndefined();
+  });
+
+  it('takes a fold in once when two workers start it together, and neither undoes the other', async () => {
+    const home = a.local.home;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    const names = Array.from({ length: 20 }, (_, n) => `m${n}_agent.py`); // Three batches.
+    for (const name of names) put(b.local.home, `agents/${name}`, `print('${name}')`);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    await exchange(a.local, peer);
+    // The gateway's own check-in, and someone at the keyboard.
+    const [one, two] = await Promise.all([fold(a.local, peer), fold(a.local, peer)]);
+    for (const name of names) expect(existsSync(join(home, 'agents', name)), name).toBe(true);
+    expect(log(home).filter(j => !j.restored)).toHaveLength(1);
+    expect(log(home)[0].files).toHaveLength(names.length);
+    expect(scanned(home, peer)?.status).toBe('absorbed');
+    expect([one.length, two.length]).toEqual([1, 0]); // The second waited and found nothing left to do.
+    expect(readdirSync(join(home, 'absorb')).filter(name => name.endsWith('.folding'))).toEqual([]);
+    // Another process holds it, then ends without letting go.
+    const lock = join(home, 'absorb', `${peer.id}.folding`);
+    const other = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
+    writeFileSync(lock, String(other.pid));
+    put(b.local.home, 'agents/late_agent.py', "print('late')");
+    await exchange(a.local, peer);
+    let done = false;
+    const waiting = fold(a.local, peer).then(() => { done = true; });
+    await new Promise(resolve => setTimeout(resolve, 700));
+    expect(done).toBe(false);
+    other.kill('SIGKILL');
+    await waiting;
+    expect(existsSync(join(home, 'agents/late_agent.py'))).toBe(true);
   });
 
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {

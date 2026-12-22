@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -267,8 +267,41 @@ export function wanted(home: string, peer: Peer, current?: Item[]) {
   return items;
 }
 
+const turns = new Map<string, Promise<unknown>>();
+/** Whether another process that still runs wrote this lock. One that is empty was made this instant. */
+function held(lock: string) {
+  try {
+    const holder = Number(readFileSync(lock, 'utf8'));
+    if (!holder) return Date.now() - statSync(lock).mtimeMs < 5000;
+    if (holder === process.pid) return false; // Turns in this process are kept above.
+    process.kill(holder, 0);
+    return true;
+  } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+}
+/**
+ * One worker takes in one member's material at a time: the gateway's check-in, a delivery, and someone at the keyboard
+ * may start together. Two at once took each other's batches for their own, and the one that failed undid the other's.
+ */
+async function inTurn<T>(home: string, peer: Peer, work: () => Promise<T>, patience = 10 * 60_000): Promise<T> {
+  const lock = join(home, 'absorb', `${peer.id}.folding`);
+  const mine = Promise.resolve(turns.get(lock)).catch(() => undefined).then(async () => {
+    mkdirSync(join(home, 'absorb'), { recursive: true, mode: 0o700 });
+    for (const until = Date.now() + patience; ;) {
+      try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); break; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      if (!held(lock)) rmSync(lock, { force: true }); // That process is gone and left it.
+      else if (Date.now() > until) throw new Error(`Another fold from ${peer.name} is still running`);
+      else await new Promise(done => setTimeout(done, 200));
+    }
+    try { return await work(); } finally { rmSync(lock, { force: true }); }
+  });
+  turns.set(lock, mine);
+  try { return await mine; } finally { if (turns.get(lock) === mine) turns.delete(lock); }
+}
+
 export const delivery = z.object({ id: z.string().uuid(), payloads: z.unknown().array().max(8) });
-export async function receive(home: string, peer: Peer, input: z.infer<typeof delivery>) {
+export const receive = (home: string, peer: Peer, input: z.infer<typeof delivery>) => inTurn(home, peer, () => receiveNow(home, peer, input));
+async function receiveNow(home: string, peer: Peer, input: z.infer<typeof delivery>) {
   const s = scanned(home, peer);
   if (!s || s.checkpoint !== input.id) throw new Error('No approved fold');
   const local = (await freshHoldings(home)).items;
@@ -331,6 +364,12 @@ async function requestMemory(local: LocalPeer, peer: Peer, s: Scan) {
 }
 
 export async function fold(local: LocalPeer, peer: Peer) {
+  const s = scanned(local.home, peer);
+  if (isTending(local.home) || s?.status !== 'approved' && !s?.memory) return [];
+  return inTurn(local.home, peer, () => foldNow(local, peer));
+}
+
+async function foldNow(local: LocalPeer, peer: Peer) {
   const home = local.home;
   if (isTending(home)) return [];
   const done = [];
@@ -344,7 +383,7 @@ export async function fold(local: LocalPeer, peer: Peer) {
       const reply = await call(local, peer, 'peer.fetch', s.memory ?? reference.parse(i), peer.token_we_use);
       payloads.push(reply.result);
     }
-    const j = await receive(home, peer, { id, payloads });
+    const j = await receiveNow(home, peer, { id, payloads });
     if (done.at(-1)?.id === id) done.pop();
     done.push(j);
   }

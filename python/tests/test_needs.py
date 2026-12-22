@@ -266,7 +266,7 @@ def test_a_numbered_choice_always_closes_a_card(folder, choice):
         needs.answer(card["id"], 2, "owner")
 
 
-@pytest.mark.parametrize("broken", ["folder", "locked", "[" * 100000])
+@pytest.mark.parametrize("broken", ["folder", "locked", "[" * 100000], ids=["folder", "locked", "deep"])
 def test_an_answer_that_cannot_be_read_closes_only_its_own_card(folder, broken):
     card, other = needs.create("Update?", ["Yes"]), needs.create("Other?", ["Yes"])
     path = folder / f"{card['id']}.answer.json"

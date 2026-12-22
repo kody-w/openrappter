@@ -116,74 +116,141 @@ it('keeps no question for later that was stopped', async () => {
 });
 
 describe('going on after a card', () => {
-  const channels = { sendMessage: vi.fn(async () => {}) } as never as Parameters<typeof goOnAfterCards>[1] & { sendMessage: ReturnType<typeof vi.fn> };
-  const server = { deliverChat: vi.fn() } as never as Parameters<typeof goOnAfterCards>[2] & { deliverChat: ReturnType<typeof vi.fn> };
-  const session = new ApprovalSession();
-  let did: string[], heard: string[];
+  const sendMessage = vi.fn(async (_: unknown) => {}), deliverChat = vi.fn((..._: unknown[]) => {});
+  let session: ApprovalSession, did: string[], result: Record<string, unknown>, during: () => Promise<void>;
   /** As LearnNew does it: asks first, and gives the same call for later. */
   const learn = async (): Promise<string> => {
-    const decision = await askFirst('create', 'Learn it?', 'code', { session, approvalPolicy: 'allowlist', waitSeconds: 3600, again: learn });
+    const decision = await askFirst('create', `Learn it? ${did.filter(x => x === 'allowed').length}`, 'code', { session, approvalPolicy: 'allowlist', again: learn });
     did.push(decision);
-    return JSON.stringify(decision === 'allowed' ? { status: 'success', message: 'Created Fax' } : { status: 'error', approval: decision });
+    if (decision !== 'allowed') return JSON.stringify({ status: 'error', approval: decision });
+    await during();
+    return JSON.stringify(result);
   };
-  const assistant = { getResponse: vi.fn(async (text: string) => {
-    heard.push(text);
-    if (text === 'learn it' || text === 'go on') return { content: await learn(), agentLogs: [] };
-    return { content: 'I can fax now.|||VOICE|||Done.', agentLogs: [] };
-  }) };
-  const ask = (channel: string, text = 'learn it') => chatReply(assistant, { channel, conversationId: '42', sessionId: `${channel}_42`, text });
+  const assistant = { getResponse: vi.fn(async () => ({ content: await learn(), agentLogs: [] })) };
+  const ask = (channel = 'webchat', to = '42', signal?: AbortSignal) => chatReply(assistant, { channel, conversationId: to, sessionId: `${channel}_${to}`, text: 'learn it' }, undefined, false, signal);
   const yes = async (choice = 1) => answer((await listOpen())[0].id, choice, 'cli');
-  const turn = () => goOnAfterCards(assistant, channels, server);
-  beforeEach(() => { did = []; heard = []; channels.sendMessage.mockClear(); server.deliverChat.mockClear(); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs')); });
-  afterEach(async () => { for (const id of ['webchat_42']) cancelDeferredChat(id); for (const card of await listOpen()) await answer(card.id, 2, 'cli'); await turn(); });
+  const turn = () => goOnAfterCards({ sendMessage }, { deliverChat } as never);
+  const said = () => deliverChat.mock.calls.map(([to, , words]) => [to, words]);
+  const done = 'Done: Fax is there now. Ask me and I use it.';
+  beforeEach(() => {
+    session = new ApprovalSession(); did = []; result = { status: 'success', agent_name: 'Fax' }; during = async () => {};
+    for (const mock of [sendMessage, deliverChat, assistant.getResponse]) mock.mockClear();
+    vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs'));
+  });
+  afterEach(() => { for (const to of ['42', '43']) cancelDeferredChat(`webchat_${to}`); });
 
-  it.each(['webchat', 'telegram'])('does what was approved and says so in the same conversation, without a word from anybody: %s', async channel => {
-    await ask(channel);
+  it('does what was approved, once, says so where it was asked for, and asks no model for more', async () => {
+    await ask();
     await turn();
     expect(did).toEqual(['pending']); // Nothing before the answer.
     await yes();
-    await turn(); await turn();
+    await Promise.all([turn(), turn()]);
+    await turn();
     expect(did).toEqual(['pending', 'allowed']);
-    expect(heard[1]).toContain('Created Fax');
-    if (channel === 'webchat') expect(server.deliverChat.mock.calls).toEqual([['webchat_42', expect.stringContaining('card_'), 'I can fax now.|||VOICE|||Done.']]);
-    else expect(channels.sendMessage.mock.calls).toEqual([[{ channelId: 'telegram', conversationId: '42', content: 'I can fax now.' }]]);
+    expect(said()).toEqual([['webchat_42', done]]);
+    expect(assistant.getResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the assistant know what was said without it, with the next message there and only once', async () => {
+    await ask();
+    await yes();
+    await turn();
+    assistant.getResponse.mockRejectedValueOnce(new Error('broken'));
+    await expect(ask()).rejects.toThrow('broken');
+    await ask('webchat', '43'); await ask(); await ask();
+    const texts = (assistant.getResponse.mock.calls as unknown as [string][]).map(([text]) => text);
+    expect(texts.map(text => text.includes(done))).toEqual([false, true, false, true, false]);
+    expect(texts[3]).toMatch(/learn it$/);
+  });
+
+  it('says it on a messenger too', async () => {
+    await ask('telegram');
+    await yes();
+    await turn();
+    expect(sendMessage.mock.calls).toEqual([[{ channelId: 'telegram', conversationId: '42', content: done }]]);
+  });
+
+  it('tells every conversation that waited for the same card', async () => {
+    await ask(); await ask(); await ask('webchat', '43');
+    expect(await listOpen()).toHaveLength(1);
+    await yes();
+    await turn();
+    expect(said()).toEqual([['webchat_42', done], ['webchat_43', done]]);
   });
 
   it('uses an answer once, also when somebody says "go on" first', async () => {
-    await ask('webchat');
+    await ask();
     await yes();
-    await ask('webchat', 'go on');
+    await ask();
     await turn();
     expect(did).toEqual(['pending', 'allowed']);
-    expect(server.deliverChat).not.toHaveBeenCalled();
-    expect(await listOpen()).toEqual([]);
+    expect(said()).toEqual([]);
   });
 
-  it('keeps quiet when it is declined, runs out, was stopped, or its conversation is gone', async () => {
-    await ask('webchat');
-    await yes(2);
+  it('does nothing on a no, and lets the owner overrule a stand-in', async () => {
+    await ask();
+    const [card] = await listOpen();
+    await answer(card.id, 2, 'cli', undefined, true);
     await turn();
-    expect(did).toEqual(['pending', 'declined']);
-    await ask('webchat');
+    expect(did).toEqual(['pending']);
+    await answer(card.id, 1, 'cli');
+    await turn();
+    expect(said()).toEqual([['webchat_42', done]]);
+  });
+
+  it('writes nothing into a conversation that was deleted, before or while it works', async () => {
+    await ask();
     cancelDeferredChat('webchat_42');
     await yes();
     await turn();
-    expect(did).toEqual(['pending', 'declined', 'pending']);
-    await ask('webchat', 'go on'); // Uses up the answer that is left.
-    const halt = new AbortController(); halt.abort();
-    await chatReply(assistant, { channel: 'webchat', conversationId: '42', sessionId: 'webchat_42', text: 'learn it' }, undefined, false, halt.signal);
+    expect(did).toEqual(['pending']);
+    await ask(); // Uses up the answer that is left.
+    await ask('webchat', '43');
+    during = async () => cancelDeferredChat('webchat_43');
     await yes();
     await turn();
-    expect(did.at(-1)).toBe('pending');
-    expect(server.deliverChat).not.toHaveBeenCalled();
-    await ask('webchat', 'go on');
+    expect(did.at(-1)).toBe('allowed');
+    expect(said()).toEqual([]);
   });
 
-  it('says plainly what came of it when no AI can say it', async () => {
-    await ask('webchat');
+  it('does not go on when the person stopped the answer', async () => {
+    const halt = new AbortController();
+    assistant.getResponse.mockImplementationOnce(async () => { const content = await learn(); halt.abort(); return { content, agentLogs: [] }; });
+    await ask('webchat', '42', halt.signal);
     await yes();
-    assistant.getResponse.mockRejectedValueOnce(new Error('HTTP 401'));
     await turn();
-    expect(server.deliverChat).toHaveBeenCalledWith('webchat_42', expect.any(String), 'Created Fax');
+    expect(did).toEqual(['pending']);
+  });
+
+  it('writes the next version of one that failed its trial, and asks for it with a card of its own', async () => {
+    await ask();
+    await yes();
+    result = { status: 'error', message: 'The new agent did not pass its trial and was taken away again: It said 4. Ask again and it is written anew, knowing this.' };
+    await turn();
+    expect(did).toEqual(['pending', 'allowed', 'pending']);
+    expect(said()).toEqual([['webchat_42', 'The new agent did not pass its trial and was taken away again: It said 4.'], ['webchat_42', 'I wrote it anew. There is a new card for it.']]);
+    result = { status: 'success', agent_name: 'Fax' };
+    await turn();
+    expect(did).toHaveLength(3); // Not without its own yes.
+    await yes();
+    await turn();
+    expect(said().at(-1)).toEqual(['webchat_42', done]);
+  });
+
+  it('is not held up by one that takes long', async () => {
+    let free = () => {};
+    during = () => new Promise(resolve => { free = resolve; });
+    await ask();
+    await yes();
+    const slow = turn();
+    await vi.waitFor(() => expect(did).toEqual(['pending', 'allowed']));
+    during = async () => {};
+    await ask('webchat', '43');
+    await yes();
+    await turn();
+    expect(said()).toEqual([['webchat_43', done]]);
+    free();
+    await slow;
+    expect(said()).toHaveLength(2);
   });
 });

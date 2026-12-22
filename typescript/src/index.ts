@@ -537,7 +537,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     }
   }
 
-  setInterval(() => void goOnAfterCards(assistant, channelRegistry, server).catch(error => console.error('Could not go on after a card:', error)), 2000).unref();
+  setInterval(() => void goOnAfterCards(channelRegistry, server).catch(error => console.error('Could not go on after a card:', error)), 2000).unref();
   void drain();
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();

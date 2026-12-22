@@ -60,7 +60,7 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   approvalPolicy?: ApprovalPolicy;
   request?: string;
   waitSeconds?: number;
-  /** Does the same once more. Given only where that is right whenever the answer comes, and not for a click on a screen. */
+  /** Does what the card names, and nothing else. Given only where that is right whenever the answer comes, not for a click on a screen. */
   again?: () => Promise<string>;
 }): Promise<Decision> {
   const waitSeconds = opts.waitSeconds ?? 300;
@@ -98,7 +98,11 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   // Only one concurrent retry can consume this answer.
   if (session.pending.get(key) !== pending) return 'declined';
   const open = card?.expires != null && card.expires > Date.now() / 1000;
-  if (open && !reply) return 'pending';
+  if (open && !reply) {
+    // Another conversation can wait for the same card.
+    if (!peer && opts.again) waitsForCard.getStore()?.({ card: id, again: opts.again });
+    return 'pending';
+  }
   session.pending.delete(key);
   used.add(id);
   // A closed card never allows: no answer means it timed out; an answer on a closed card is ignored.
@@ -109,13 +113,13 @@ export async function askFirst(kind: string, title: string, detail: string, opts
 }
 
 export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 300, goesOn = false): string {
-  const minutes = Math.round(waitSeconds / 60), long = minutes === 60 ? 'an hour' : `${minutes} minutes`;
+  const minutes = Math.round(waitSeconds / 60);
   return JSON.stringify({
     status: 'error', approval: decision,
     message: decision === 'pending'
-      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Only the card counts, not an OK in this conversation. Once you approve it I go on by myself and tell you here.' : ''}`
+      ? `Waiting for your OK on the card I just showed you.${goesOn ? ' Only the card counts, not an OK in this conversation. Once you approve it I do what the card says and tell you here. I do not use it by myself then: ask me again.' : ''}`
       : decision === 'expired'
-        ? `Nobody answered the approval card in time (${long}), so I did not do it. Ask again when someone can answer.`
+        ? `Nobody answered the approval card in time (${minutes} minutes), so I did not do it. Ask again when someone can answer.`
         : "I didn't do that because permission was declined.",
   });
 }

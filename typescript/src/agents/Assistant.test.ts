@@ -362,18 +362,18 @@ describe('Assistant (direct Copilot API)', () => {
         } finally { vi.unstubAllEnvs(); }
       });
 
-      it('waits an hour only where it goes on by itself, and five minutes elsewhere', async () => {
+      it('says that it goes on by itself only where it does', async () => {
         vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs-hour'));
         try {
-          for (const [goesOn, seconds] of [[false, 300], [true, 3600]] as const) {
+          for (const goesOn of [false, true]) {
             const learned = new LearnNewAgent(join(home, 'agents-hour'));
             learned.useProvider(model([adds("'5'")]).provider);
             const noted: string[] = [], ask = () => learn(learned, 'Adds two numbers');
             const result = goesOn ? await waitsForCard.run(({ card }) => { noted.push(card); }, ask) : await ask();
             const [card] = await listOpen();
-            expect(Math.round(card.expires! - card.created)).toBe(seconds);
+            expect(Math.round(card.expires! - card.created)).toBe(300);
             expect(noted).toEqual(goesOn ? [card.id] : []);
-            expect(String(result.message).includes('go on by myself')).toBe(goesOn);
+            expect(String(result.message).includes('I do what the card says and tell you here')).toBe(goesOn);
             await answer(card.id, 2, 'cli');
           }
         } finally { vi.unstubAllEnvs(); }

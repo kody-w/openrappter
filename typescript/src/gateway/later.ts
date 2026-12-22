@@ -45,49 +45,80 @@ async function answer(assistant: ChatAssistant, question: Question, onDelta?: (d
   }
 }
 
-/** What was asked for and waits for a card. Kept only while this runs, like the approvals themselves. */
-let waitingForCards: (Waiting & { question: Question })[] = [];
-let goingOn = false;
+/** What waits for a card, with the conversation that asked. Kept only while this runs, like the approvals themselves. */
+type Asked = Waiting & { question: Question };
+let waitingForCards: Asked[] = [];
+const atWork = new Set<string>();
+/** Said in a conversation without the assistant. It hears of it with the next message there, not in the middle of a turn. */
+const news = new Map<string, string[]>();
+const place = ({ channel, sessionId }: Question) => `${channel} ${sessionId}`;
+const wait = (one: Asked) => {
+  const same = (other: Asked) => other.card === one.card && other.question.channel === one.question.channel && other.question.sessionId === one.question.sessionId;
+  if (!waitingForCards.some(same)) waitingForCards.push(one);
+};
+
 /**
- * Go on where a card was answered: do what waited for it, let the assistant say in the same conversation what came of it, and
- * send that there. Nobody has to come back and say "go on".
+ * Once a card is approved, do what it names and say so where it was asked for. Nothing more: what was learned is not used until
+ * somebody asks. No turn of the assistant, which could fall between the words of somebody who is writing there.
  */
-export async function goOnAfterCards(assistant: ChatAssistant, channels: Pick<ChannelRegistry, 'sendMessage'>, server: Pick<GatewayServer, 'deliverChat'>) {
-  if (goingOn || !waitingForCards.length) return;
-  goingOn = true;
-  try {
-    for (const waiting of [...waitingForCards]) {
-      const { card: id, again, question } = waiting;
-      const done = () => { waitingForCards = waitingForCards.filter(other => other !== waiting); };
-      if (answerUsed(id)) { done(); continue; } // Somebody said "go on" first.
+export async function goOnAfterCards(channels: Pick<ChannelRegistry, 'sendMessage'>, server: Pick<GatewayServer, 'deliverChat'>) {
+  await Promise.all([...new Set(waitingForCards.map(({ card }) => card))].filter(id => !atWork.has(id)).map(async id => {
+    atWork.add(id); // One that takes long holds up no other.
+    try {
+      const asked = () => waitingForCards.filter(({ card }) => card === id);
+      const done = () => { waitingForCards = waitingForCards.filter(({ card }) => card !== id); };
       const [card, reply] = await Promise.all([get(id), readAnswer(id)]);
-      if (!reply) { if (!card || card.expires != null && card.expires <= Date.now() / 1000) done(); continue; }
-      if (!waitingForCards.includes(waiting) || answerUsed(id)) continue; // Its conversation was deleted meanwhile.
+      if (answerUsed(id)) return done(); // Somebody said "go on" first.
+      // A no uses nothing up: the owner can still overrule a stand-in while the card is open (docs/stand-in.md).
+      if (!reply || reply.choice !== 1 && reply.choice !== 3) { if (!card || card.expires != null && card.expires <= Date.now() / 1000) done(); return; }
+      const [first] = asked();
+      if (!first) return; // Its conversation was deleted meanwhile.
+      const next: Waiting[] = [];
+      const act = async () => {
+        try { return JSON.parse(await waitsForCard.run(waiting => { next.push(waiting); }, first.again)) as { status?: string; message?: string; agent_name?: string }; }
+        catch (error) { return { status: 'error', message: error instanceof Error ? error.message : String(error) }; }
+      };
+      const result = await act();
+      let told = 0;
+      const tell = async (said: string) => {
+        told++;
+        for (const { question } of asked()) try { // As they are now: one can have been deleted.
+          if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}_${told}`, said);
+          else await channels.sendMessage({ channelId: question.channel, conversationId: question.conversationId, content: said });
+          news.set(place(question), [...news.get(place(question)) ?? [], said].slice(-5));
+        } catch (error) { console.error(`What came of card ${id} could not be sent:`, error); }
+      };
+      if (result.status === 'success') await tell(`Done: ${result.agent_name ?? 'it'} is there now. Ask me and I use it.`);
+      else if (!/already exists/.test(result.message ?? '')) {
+        const again = /did not pass its trial/.test(result.message ?? '');
+        await tell((result.message ?? 'That did not work.').replace(again ? / Ask again and it is written anew.*$/ : /$^/, ''));
+        // Not right yet: the next version is written at once, and a card of its own asks for it.
+        if (again && asked().length) {
+          await act();
+          for (const waiting of next) for (const { question } of asked()) wait({ ...waiting, question });
+          if (next.length) await tell('I wrote it anew. There is a new card for it.');
+        }
+      }
       done();
-      const more = (next: Waiting) => { waitingForCards.push({ ...next, question }); };
-      const result = await waitsForCard.run(more, again).catch(error => JSON.stringify({ status: 'error', message: error instanceof Error ? error.message : String(error) }));
-      if (reply.choice !== 1 && reply.choice !== 3) continue; // Declined: whoever did that knows it.
-      const said = await waitsForCard.run(more, () => answer(assistant, { ...question,
-        text: `[Not typed by the person. They approved the card, and this came of it: ${result}\nIf it did not work and can be tried once more, do that now without asking: a new card asks for them. If they were waiting for something that can be done now, do it. Tell them in a sentence or two.]` }))
-        .catch(() => { try { return String((JSON.parse(result) as { message?: unknown }).message ?? result); } catch { return result; } });
-      try {
-        if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}`, said);
-        else await channels.sendMessage({ channelId: question.channel, conversationId: question.conversationId, content: said.split('|||VOICE|||')[0].trim() });
-      } catch (error) { console.error(`What came of card ${id} could not be sent:`, error); }
-    }
-  } finally { goingOn = false; }
+    } finally { atWork.delete(id); }
+  }));
 }
 
 /** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
 export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal) {
   let started = false;   // once part of a reply has streamed, "I'll answer later" would replace half an answer
   const relay = onDelta && ((delta: string) => { if (delta) started = true; onDelta(delta); });
-  const note = (waiting: Waiting) => { if (!signal?.aborted) waitingForCards.push({ ...waiting, question }); };
+  const noted: Waiting[] = [], heard = news.get(place(question));
+  news.delete(place(question));
+  const told = heard ? { ...question, text: `[Since your last answer OpenRappter told the person here: ${heard.join(' ')}]\n\n${question.text}` } : question;
   try {
-    return await (once ? answer(assistant, question, relay, signal) : waitsForCard.run(note, () => answer(assistant, question, relay, signal)));
+    return await (once ? answer(assistant, told, relay, signal) : waitsForCard.run(waiting => { noted.push(waiting); }, () => answer(assistant, told, relay, signal)));
   } catch (error) {
+    if (heard) news.set(place(question), [...heard, ...news.get(place(question)) ?? []].slice(-5)); // Not heard after all.
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
     return saveForLater(question);
+  } finally {
+    if (!signal?.aborted) for (const waiting of noted) wait({ ...waiting, question }); // Stopped: nothing goes on.
   }
 }
 
@@ -102,6 +133,7 @@ function writeEntries(path: string, rows: Entry[]) {
 }
 
 export function cancelDeferredChat(sessionId: string) {
+  news.delete(`webchat ${sessionId}`);
   waitingForCards = waitingForCards.filter(({ question }) => question.channel !== 'webchat' || question.sessionId !== sessionId);
   const path = file();
   if (!existsSync(path)) return;

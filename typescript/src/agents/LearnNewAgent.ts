@@ -17,11 +17,12 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { isBuiltin } from 'node:module';
 import fs from 'fs/promises';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'path';
 import { tmpdir } from 'node:os';
 import { HOME_DIR } from '../env.js';
 import { pathToFileURL } from 'url';
-import { BasicAgent } from './BasicAgent.js';
+import { BasicAgent, grownAgents, unfit } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
 import { ApprovalSession, approvalPolicy, askFirst, blocked } from '../security/ask-first.js';
@@ -29,12 +30,23 @@ import type { ApprovalPolicy } from '../security/approvals.js';
 
 const execFileAsync = promisify(execFile);
 
+/** Modules with which a program only works on what it was given. */
+const inside = new Set(['assert', 'buffer', 'crypto', 'events', 'path', 'querystring', 'readline', 'stream', 'string_decoder', 'timers', 'url', 'util', 'zlib', 'perf_hooks', 'punycode']);
+const known: [string, RegExp][] = [['your files', /^fs$/], ['the network', /^(https?|http2|net|tls|dgram|dns)$/], ['other programs', /^(child_process|cluster|worker_threads)$/],
+  ['your settings and sign-ins in the environment', /^process$/]];
 /** What a program can get at, by what it names. A help for whoever approves it, not a fence: code can hide what it does. */
 export function reaches(code: string): string {
-  const found = ([['your files', /['"](?:node:)?fs(?:\/promises)?['"]/], ['the network', /\bfetch\s*\(|['"](?:node:)?(?:https?|net|tls|dgram|http2)['"]|WebSocket/],
-    ['other programs', /['"](?:node:)?child_process['"]/], ['your settings and sign-ins in the environment', /process\.env|process\[/],
-    ['code it makes itself', /\beval\s*\(|new Function|['"](?:node:)?vm['"]|import\s*\(/]] as const).filter(([, sign]) => sign.test(code)).map(([name]) => name);
-  return found.join(', ') || 'nothing outside itself that shows';
+  const modules = [...code.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"]+)['"]/g)].map(([, name]) => name);
+  const found = new Set<string>();
+  for (const name of modules) {
+    const bare = name.replace(/^node:/, '').split('/')[0];
+    if (!isBuiltin(name) && !name.startsWith('.')) found.add('everything, through the packages below');
+    else if (!inside.has(bare)) found.add(known.find(([, is]) => is.test(bare))?.[0] ?? `parts of this computer (${bare})`);
+  }
+  if (/\bfetch\s*\(|WebSocket|EventSource/.test(code)) found.add('the network');
+  if (/\bprocess\b/.test(code)) found.add('your settings and sign-ins in the environment');
+  if (/\beval\b|\bFunction\s*\(|\bimport\s*\(\s*[^'"\s]|globalThis/.test(code)) found.add('code it makes itself');
+  return [...found].join(', ') || 'nothing outside itself that shows';
 }
 
 export class LearnNewAgent extends BasicAgent {
@@ -42,7 +54,12 @@ export class LearnNewAgent extends BasicAgent {
   private loadedAgents: Map<string, BasicAgent> = new Map();
   private provider: LLMProvider | null = null;
   private readonly approvals = new ApprovalSession();
-  private draft?: { name: string; description: string; code: string };
+  /** Written and waiting for their card, by name and description: what is approved is what was shown. */
+  private readonly drafts = new Map<string, string>();
+  private model?: string;
+  private taken: (name: string) => boolean = () => false;
+  /** Names whose agent was deleted while running. */
+  readonly gone = new Set<string>();
 
   /** Stop words filtered during name generation — matches Python parity */
   private readonly STOP_WORDS = new Set([
@@ -94,7 +111,7 @@ export class LearnNewAgent extends BasicAgent {
   }
 
   /** The model that writes the code. Without one there is only a frame that does nothing yet, for a person to fill in. */
-  useProvider(provider: LLMProvider): void { this.provider = provider; }
+  useProvider(provider: LLMProvider, model?: string, taken: (name: string) => boolean = () => false): void { this.provider = provider; this.model = model; this.taken = taken; }
 
   /** What was learned since the start. The Assistant takes these in, so that they can be used at once. */
   getLoadedAgents(): Map<string, BasicAgent> {
@@ -159,14 +176,17 @@ export class LearnNewAgent extends BasicAgent {
       // File doesn't exist — good
     }
 
+    if (this.taken(name)) return JSON.stringify({ status: 'error', message: `There is an ability called ${name} already, and it came with OpenRappter. Choose another name.` });
     // Do not regenerate a different LLM implementation on retry.
-    const agentCode = this.draft?.name === name && this.draft.description === description
-      ? this.draft.code : await this.generateAgentCode(description, name, className);
+    const draft = JSON.stringify([name, description]);
+    const agentCode = this.drafts.get(draft) ?? await this.generateAgentCode(description, name, className);
     const packages = this.detectMissingImports(agentCode);
     const decision = await askFirst('create', `OpenRappter wants to create and load ${name}.`,
       `${description.replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}`,
       { session: this.approvals, approvalPolicy: policy, request: agentCode });
-    this.draft = decision === 'pending' ? { name, description, code: agentCode } : undefined;
+    this.drafts.delete(draft);
+    if (decision === 'pending') this.drafts.set(draft, agentCode);
+    if (this.drafts.size > 10) this.drafts.delete(this.drafts.keys().next().value!);
     if (decision !== 'allowed') return blocked(decision);
 
     // Write agent file
@@ -284,12 +304,12 @@ export class LearnNewAgent extends BasicAgent {
 
   /** Whether Node can read it as a module. It is not run. */
   private async isProgram(code: string): Promise<boolean> {
-    const folder = await fs.mkdtemp(path.join(tmpdir(), 'learn-new-'));
+    const folder = mkdtempSync(path.join(tmpdir(), 'learn-new-'));
     try {
       const file = path.join(folder, 'agent.mjs');
-      await fs.writeFile(file, code, { mode: 0o600 });
+      writeFileSync(file, code, { mode: 0o600 });
       return await execFileAsync(process.execPath, ['--check', file], { timeout: 15_000, windowsHide: true }).then(() => true, () => false);
-    } finally { await fs.rm(folder, { recursive: true, force: true }); }
+    } finally { rmSync(folder, { recursive: true, force: true }); }
   }
 
   private async generateAgentCodeViaLLM(
@@ -316,7 +336,7 @@ Generate ONLY the code. No markdown fences. No explanation.`;
 
     const response = await this.provider.chat(
       [{ role: 'user', content: prompt }],
-      { temperature: 0.2, max_tokens: 4000 },
+      { temperature: 0.2, max_tokens: 4000, ...(this.model ? { model: this.model } : {}) },
     );
 
     if (!response.content) return null;
@@ -518,6 +538,10 @@ ${performBody}
 
       // Instantiate and register
       const instance = new AgentClass() as BasicAgent;
+      const wrong = unfit(instance) ?? (instance.metadata.name === agentName ? undefined : `it calls itself ${instance.metadata.name}, not ${agentName}`);
+      if (wrong) return { success: false, error: wrong };
+      grownAgents.add(instance);
+      this.gone.delete(agentName);
       this.loadedAgents.set(agentName, instance);
 
       const result: { success: boolean; installed_deps?: string[] } = { success: true };
@@ -681,8 +705,10 @@ ${performBody}
         filePath, { session: this.approvals, approvalPolicy: policy });
       if (decision !== 'allowed') return blocked(decision);
       await fs.unlink(filePath);
-      // Also remove from loaded agents
-      this.loadedAgents.delete(name);
+      // Also from what is in use, by the name in the file: it may have been found by a part of it.
+      for (const loaded of [...this.loadedAgents.keys(), name, this.sanitizeName(name)]) {
+        if (`${this.toSnakeCase(loaded)}_agent.js` === fileName) { this.loadedAgents.delete(loaded); this.gone.add(loaded); }
+      }
       return JSON.stringify({
         status: 'success',
         message: `Deleted agent '${name}'`,

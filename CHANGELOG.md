@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **It notices what it cannot do, and learns it.** When an answer says that an ability is missing, that is remembered in the home folder. The second time, the answer offers to learn it, and a card comes before anything new runs. The card says what the new code reaches: files, the network, other programs.
+- **It notices what it cannot do, and learns it.** When an answer says that an ability is missing, that is remembered in the home folder. When it is asked for again, the answer offers to learn it, and a card comes before anything new runs. The card says what the new code reaches: files, the network, other programs.
 - **How software that builds itself is grown.** `docs/growth.md`: the pattern OpenRappter is built by, for any project that AI builds: what starts a change, what attacks it, how it spreads and goes back, and what stays with the person.
 - **The builder repairs its own pull request when its checks fail on GitHub.** It asks for the check again first; when it fails twice on one commit, the writer gets what failed, on top of today's main, and the same checks and second reader follow. Two repairs at most, and none once a person has a hand in it. See `docs/builder.md`.
 - **Paired members share their work lists.** `openrappter findings --pack` shows what went wrong on every member, and a member whose builder is on tells the others what it fixed. With `builder on --pack` it also works on their faults; a person merges those. A member takes its own names and folders out of the text first. See [docs/findings.md](docs/findings.md).

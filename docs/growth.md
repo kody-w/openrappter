@@ -62,7 +62,7 @@ OpenRappter installs one beside itself and never edits it, so what grew on one c
 [RAPP/1](canon.md#laws-that-are-easy-to-break), histories are united in Dream-Catcher order with nothing overwritten, and two
 organisms that join make a new one while both parents stay as they are.
 
-Working today: a copy remembers what it was asked for and could not do, and the second time offers to learn it. It writes
+Working today: a copy remembers which ability it was asked for and lacks, and offers to learn it when it is asked for again. It writes
 the agent with its own model, asks with a card that says what the code reaches, uses it at once in every conversation,
 keeps it in its home folder and offers it to the others. A copy can take in another's agents and documents, beside its
 own. Not there yet: trying out what it learned before it relies on it, as LearnNew 3 and the Wish Well do; an identity of

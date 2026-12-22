@@ -34,12 +34,11 @@ export class WishAgent extends BasicAgent {
   constructor(private readonly home?: string) {
     super('Wish', {
       name: 'Wish',
-      description: 'Remembers an ability that was asked for and that no agent here has, and lists those. Not for things that were refused, or that failed for another reason.',
+      description: 'Remembers an ability that was asked for and that no agent here has. Not for things that were refused, or that failed for another reason.',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['missing', 'list'], description: 'missing (default): this was asked for and cannot be done. list: what was asked for so far, and how often.' },
-          ability: { type: 'string', description: 'The missing ability in a few plain words, for example "play music on Spotify". No names, addresses or other private details of what was asked.' },
+          ability: { type: 'string', description: 'The missing ability in two to six plain words, for example "play music on Spotify". Never for whom, about whom or what about.' },
         },
         required: [],
       },
@@ -47,8 +46,6 @@ export class WishAgent extends BasicAgent {
   }
 
   private get file() { return join(this.home ?? homeDir(), 'wishes.json'); }
-  /** What was wished for so far. Empty when the list cannot be read. */
-  known(): string[] { try { return this.all().map(w => w.ability); } catch { return []; } }
   private all(): Wish[] {
     let text: string;
     try { text = readFileSync(this.file, 'utf8'); } catch { return []; }
@@ -60,12 +57,10 @@ export class WishAgent extends BasicAgent {
   }
 
   async perform(kwargs: Record<string, unknown>): Promise<string> {
-    const ability = String(kwargs.ability ?? '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    // The first words name the ability; what comes after tends to be about whom and what.
+    const ability = String(kwargs.ability ?? '').replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ').slice(0, 60);
     let all: Wish[];
     try { all = this.all(); } catch { return JSON.stringify({ status: 'error', message: `The list of wishes cannot be read: ${this.file}` }); }
-    if (kwargs.action === 'list') {
-      return JSON.stringify({ status: 'success', wishes: all.map(w => ({ ability: w.ability, times: w.asked.length, last: new Date(w.asked.at(-1)!).toISOString() })) });
-    }
     if (!words(ability).size) return JSON.stringify({ status: 'error', message: 'Say which ability is missing, in a few plain words.' });
     const known = all.find(w => sameWish(w.ability, ability));
     const item = known ?? { ability, asked: [] };
@@ -73,6 +68,7 @@ export class WishAgent extends BasicAgent {
     item.asked = [...item.asked, Date.now()].slice(-50);
     this.keep(all);
     const times = item.asked.length;
-    return JSON.stringify({ status: 'success', ability: item.ability, times, again: times >= AGAIN, data_slush: { source_agent: this.name, missing: item.ability, times } });
+    // Its own words and not the ones kept: those can come from another conversation, with somebody else.
+    return JSON.stringify({ status: 'success', ability, times, again: times >= AGAIN, data_slush: { source_agent: this.name, missing: ability, times } });
   }
 }

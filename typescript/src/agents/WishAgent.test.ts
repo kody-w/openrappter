@@ -11,9 +11,15 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 it('remembers, and knows when the same is asked for again', async () => {
   expect(await wish({ ability: 'play music on Spotify' })).toMatchObject({ status: 'success', times: 1, again: false });
   expect(await wish({ ability: 'read the electricity meter' })).toMatchObject({ times: 1 });
-  expect(await wish({ ability: 'control Spotify music playback' })).toMatchObject({ times: 2, again: true, ability: 'play music on Spotify', data_slush: { missing: 'play music on Spotify' } });
-  expect((await wish({ action: 'list' })).wishes).toMatchObject([{ ability: 'play music on Spotify', times: 2 }, { ability: 'read the electricity meter', times: 1 }]);
+  expect(await wish({ ability: 'control Spotify music playback' })).toMatchObject({ times: 2, again: true, ability: 'control Spotify music playback' });
+  expect(JSON.parse(readFileSync(join(home, 'wishes.json'), 'utf8'))).toMatchObject([{ ability: 'play music on Spotify', asked: [expect.any(Number), expect.any(Number)] }, { ability: 'read the electricity meter' }]);
   if (process.platform !== 'win32') expect(statSync(join(home, 'wishes.json')).mode & 0o777).toBe(0o600);
+});
+
+it('keeps what the ability is, and neither about whom nor what', async () => {
+  await wish({ ability: 'send a fax to Dr Miller about my test result' });
+  expect(readFileSync(join(home, 'wishes.json'), 'utf8')).not.toMatch(/test result|about/);
+  expect(JSON.stringify(await wish({ ability: 'send fax' }))).not.toMatch(/Miller/);
 });
 
 it('keeps a list it cannot read, and wants to know what is missing', async () => {

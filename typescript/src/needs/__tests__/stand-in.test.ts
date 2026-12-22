@@ -323,6 +323,7 @@ it('leaves an unfamiliar card and an unknown joiner to the owner', async () => {
   const card = { ...odd, opts: [{ label: 'Allow' }, { label: 'Not now' }] };
   expect(rules(card, 'join', { joiner: pin, known: true, vouchedBy: ['Desk'] })).toEqual({ choice: 1, reason: 'Already paired with Desk' });
   expect(rules(card, 'join', { joiner: pin, known: false, vouchedBy: [] }).choice).toBeUndefined();
+  await vi.waitFor(() => expect(messages().sort()).toEqual([odd.id, join_.id].sort())); // The owner is told of both.
 });
 
 it('stays out of it without a pack, and when the owner says off in any of three ways', async () => {
@@ -343,6 +344,7 @@ it('stays out of it without a pack, and when the owner says off in any of three 
   expect((await listOpen()).map(c => c.id)).toEqual([alone.id, refused.id, env.id, file.id]);
   expect(await switchStandIn('on')).toBe('Stand-in on: The pack (known-reversible, built in)');
   expect(policy(home, join(home, 'needs'))).toMatchObject({ name: 'The pack', builtin: true, known: [] });
+  await vi.waitFor(() => expect(messages().sort()).toEqual([alone.id, refused.id, env.id, file.id].sort())); // The owner is told of each.
 });
 
 it('answers only its own machine\'s cards: a mirrored card is the origin\'s to decide', async () => {

@@ -1,4 +1,5 @@
 import { note } from '../findings/index.js';
+import { findingsRequest, replyFindings } from '../findings/pack.js';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -16,7 +17,7 @@ import { RateLimiter } from '../security/rate-limiter.js';
 import { BUILD, VERSION } from '../version.js';
 import { notifyCommand, type Card } from '../needs/index.js';
 import { acceptResult, cardOffers, cardResult, mirror, mirrorResults, mirrorState, offerCard, queueCard } from './cards.js';
-import { call, freshToken, helloDetails, joinSeconds, PeerError, readHello, slow, unreachable } from './client.js';
+import { call, freshToken, helloDetails, joinSeconds, PeerError, readHello, slow, task as askPeer, unreachable } from './client.js';
 import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
 import { fresh, scanStatus } from './inventory-cache.js';
@@ -34,7 +35,7 @@ import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { vouch } from './vouch.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
-import { batch, cardSeconds, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
+import { batch, cardSeconds, complete, directClaim, directTask, failedReply, interval, job, outbox, prune, receiveOnce, result, tooLarge, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
 import { create, withdraw } from '../needs/index.js';
 import { config, learnName, localPeer, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
@@ -232,7 +233,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (answer === undefined || !paired(peer)) return;
       const params = { id: item.id, answer };
       if (JSON.stringify(params).length > 65_000) {
-        params.answer = JSON.stringify({ status: 'error', message: 'Result too large for LAN delivery.' });
+        params.answer = tooLarge;
       }
       try { await call(local, peer, 'peer.result', params, peer.token_we_use); }
       catch (error) {
@@ -468,6 +469,10 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (input.data.offer) await scan(home, peer, input.data.offer);
       return reply(await freshHoldings(home, peer.id));
     }
+    if (method === 'peer.findings') {
+      const input = findingsRequest.safeParse(params);
+      return input.success ? reply(replyFindings(home, peer, input.data)) : deny();
+    }
     if (method === 'peer.fetch') {
       try { return reply(await release(home, peer, params)); }
       catch { return deny(); }
@@ -550,7 +555,20 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     }
     if (method === 'peer.result') {
       const input = result.safeParse(params);
-      if (!input.success || !complete(home, peer, input.data)) return deny();
+      if (!input.success) return deny();
+      const { id: claim } = input.data;
+      const task = input.data.answer === tooLarge ? directTask(home, peer, claim) : undefined;
+      if (task !== undefined) {
+        // A direct reply has room for it. The member knows this claim, so it sends its saved answer and runs nothing.
+        try {
+          input.data.answer = await askPeer(local, address(peer, await discovery.find(1200)), task, { id: claim, ttl: 1 });
+        } catch {
+          // Left unanswered, so the next check-in offers it again.
+          console.warn(`Could not fetch a large LAN answer from ${peer.name}; retrying next check-in.`);
+          return deny();
+        }
+      }
+      if (!complete(home, peer, input.data)) return deny();
       return reply({ ok: true });
     }
     const input = direct.safeParse(params);

@@ -240,8 +240,18 @@ instead. Tasks expire after one hour by default (`--ttl` takes 1–86400 seconds
 ```sh
 openrappter --task "What time is it?" --on Studio --no-wait --ttl 600
 openrappter lan outbox
+openrappter lan outbox read <id>
 openrappter lan outbox drop <id>
 ```
+
+Every task prints its ID when it is sent. If the waiting command is stopped,
+`read` shows the answer once it is in, until the task expires. That includes a
+task delivered directly: it is noted in the outbox before it is sent, and Studio
+hands back its saved answer at a later check-in without running the task again.
+If that answer is too large for a check-in (65,000 characters), this machine calls
+Studio back for all of it, and tries again at each check-in while Studio can't be
+reached. Keep both gateways running for this. A direct task's note lasts 15
+minutes longer than its TTL. Stopping the command doesn't cancel the task.
 
 Only tasks not yet pulled can be dropped. The list shows IDs, destinations and
 deadlines, not task text. Studio still asks its owner through the same Allow

@@ -37,7 +37,7 @@ import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } 
 import { enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, outbox, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
-import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, serveHoldings, useVersion } from './holdings.js';
+import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
 import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
@@ -899,6 +899,10 @@ describe('LAN peers', () => {
     const item = s.remote.items.find(i => i.repo)!;
     expect(item.owner).toBe('pack');
     const payload = fetchHolding(b.local.home, item);
+    let answered = false;
+    setImmediate(() => { answered = true; });
+    expect(await release(b.local.home, peers(b.local.home)[0], item)).toHaveProperty('bundle');
+    expect(answered).toBe(true);
     for (const bundle of ['YWJj', Buffer.alloc(cap + 1).toString('base64')]) {
       expect(() => importBundle(home, here, item.repo!, 'B', { ...payload, bundle })).toThrow();
     }
@@ -2259,6 +2263,8 @@ process.exit(${code});
           () => call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use),
           () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use),
         ]) worst.push((await timed(ask)).ms);
+        // Keep the probes within the member request budget even on fast loopback connections.
+        await new Promise(done => setTimeout(done, 10));
       }
       expect(worst.length).toBeGreaterThan(3);
       expect(Math.max(...worst)).toBeLessThan(750);

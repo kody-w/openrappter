@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## The Goal
 
 An adaptive digital organism that builds itself, on the bones the owner laid down. Before starting or merging anything, ask
-whether it gets us there: see [Growth](docs/growth.md#the-question-behind-every-decision).
+whether it gets us there: see [Growth](docs/growth.md#the-question-behind-every-decision). Most of it
+was designed before: read [what the owner has already laid down](docs/canon.md) before designing anything.
 
 ## Development Philosophy
 

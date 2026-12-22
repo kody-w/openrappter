@@ -35,12 +35,15 @@ const peerSessions = new Map<string, ApprovalSession>();
 
 // `key` (the peer's pinned id) scopes "Allow for this session", so two peers sharing a display name never share grants;
 // the card shows only the readable name.
-export function runPeerTask(name: string, task: string, run: () => Promise<string>, key = name): Promise<string> {
+// `waitSeconds` is how long the card stays answerable: the owner is assumed to be away, so the task's sender says how
+// long its task is worth waiting for. Left out, a card waits five minutes.
+export function runPeerTask(name: string, task: string, run: () => Promise<string>, key = name,
+  waitSeconds = 300): Promise<string> {
   let session = peerSessions.get(key);
   if (!session) peerSessions.set(key, session = new ApprovalSession());
   return peerSession.run(session, async () => {
-    const decision = await askFirst('peer.task', `Run a task from ${name}?`, task, { session });
-    return decision === 'allowed' ? run() : blocked(decision);
+    const decision = await askFirst('peer.task', `Run a task from ${name}?`, task, { session, waitSeconds });
+    return decision === 'allowed' ? run() : blocked(decision, waitSeconds);
   });
 }
 
@@ -48,7 +51,9 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   session: ApprovalSession;
   approvalPolicy?: ApprovalPolicy;
   request?: string;
+  waitSeconds?: number;
 }): Promise<Decision> {
+  const waitSeconds = opts.waitSeconds ?? 300;
   const policy = opts.approvalPolicy ?? approvalPolicy();
   const peer = peerSession.getStore();
   const session = peer ?? opts.session;
@@ -59,13 +64,13 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   let pending = session.pending.get(key);
   if (!pending) {
     pending = create(title, ['Allow', 'Not now', 'Allow for this session'], {
-      class: kind === 'delete' ? 'delete' : 'task', ctx: detail, source: kind, ttl: 300,
+      class: kind === 'delete' ? 'delete' : 'task', ctx: detail, source: kind, ttl: waitSeconds,
     });
     session.pending.set(key, pending);
     try {
       const card = await pending;
       if (!peer) return 'pending';
-      if (!await wait(card.id, 300)) {
+      if (!await wait(card.id, waitSeconds)) {
         session.pending.delete(key);
         return 'expired';
       }
@@ -89,13 +94,14 @@ export async function askFirst(kind: string, title: string, detail: string, opts
   return 'allowed';
 }
 
-export function blocked(decision: Exclude<Decision, 'allowed'>): string {
+export function blocked(decision: Exclude<Decision, 'allowed'>, waitSeconds = 300): string {
+  const minutes = Math.round(waitSeconds / 60);
   return JSON.stringify({
     status: 'error', approval: decision,
     message: decision === 'pending'
       ? 'Waiting for your OK on the card I just showed you.'
       : decision === 'expired'
-        ? 'Nobody answered the approval card in time (5 minutes), so I did not do it. Ask again when someone can answer.'
+        ? `Nobody answered the approval card in time (${minutes} minutes), so I did not do it. Ask again when someone can answer.`
         : "I didn't do that because permission was declined.",
   });
 }

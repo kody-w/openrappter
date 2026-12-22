@@ -85,3 +85,8 @@ seconds unless `--soak` says otherwise) begins when it first answers. Before
 moving anything the updater asks the gateway several times and looks at its
 port, so a machine that is busy from the build is not taken for one with no
 gateway.
+
+The same goes for the other members. One that is busy may not answer for a minute;
+the updater asks again for up to three. If a member stays silent and is still
+silent once the previous build is back, it was not the build: the others are not
+told to avoid it, and this machine may try it again after two hours.

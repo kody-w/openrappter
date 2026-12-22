@@ -9,6 +9,7 @@
  * - Graceful shutdown
  */
 
+import { waitsForCard } from '../security/ask-first.js';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -361,6 +362,23 @@ describe('Assistant (direct Copilot API)', () => {
         } finally { vi.unstubAllEnvs(); }
       });
 
+      it('waits an hour only where it goes on by itself, and five minutes elsewhere', async () => {
+        vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs-hour'));
+        try {
+          for (const [goesOn, seconds] of [[false, 300], [true, 3600]] as const) {
+            const learned = new LearnNewAgent(join(home, 'agents-hour'));
+            learned.useProvider(model([adds("'5'")]).provider);
+            const noted: string[] = [], ask = () => learn(learned, 'Adds two numbers');
+            const result = goesOn ? await waitsForCard.run(({ card }) => { noted.push(card); }, ask) : await ask();
+            const [card] = await listOpen();
+            expect(Math.round(card.expires! - card.created)).toBe(seconds);
+            expect(noted).toEqual(goesOn ? [card.id] : []);
+            expect(String(result.message).includes('go on by myself')).toBe(goesOn);
+            await answer(card.id, 2, 'cli');
+          }
+        } finally { vi.unstubAllEnvs(); }
+      });
+
       it('cannot touch a file of the person while it is tried, and that is no fault of it', async () => {
         const mine = join(home, 'mine.txt');
         writeFileSync(mine, 'mine');
@@ -402,7 +420,7 @@ describe('Assistant (direct Copilot API)', () => {
           return (await learn(shared)).status === 'success';
         };
         for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。'], ['5', '2,3,5,7'], ['1000', '1,000'], ['7', '7.0'], ['서울', '서울은 큽니다'], ['3', '2-3']]) expect(await kept(wanted, said), said).toBe(true);
-        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['3', 'It is -3.']]) expect(await kept(wanted, said), said).toBe(false);
+        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['3', 'It is -3.'], ['3', 'It is \u22123.']]) expect(await kept(wanted, said), said).toBe(false);
       });
 
       it('installs only what it takes in itself', async () => {

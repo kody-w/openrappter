@@ -1,8 +1,10 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { chatReply, drainLater, saveForLater } from './later.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { answer, listOpen } from '../needs/index.js';
+import { ApprovalSession, askFirst } from '../security/ask-first.js';
+import { cancelDeferredChat, chatReply, drainLater, goOnAfterCards, saveForLater } from './later.js';
 import { modelState } from './model-state.js';
 
 const question = { channel: 'telegram', conversationId: '42', sessionId: 'telegram_42', text: 'Hello\nthere' };
@@ -111,4 +113,77 @@ it('keeps no question for later that was stopped', async () => {
   const assistant = { getResponse: vi.fn(async () => { halt.abort(); throw new Error('Copilot API error: HTTP 401'); }) };
   await expect(chatReply(assistant, question, undefined, false, halt.signal)).rejects.toThrow('401');
   expect(existsSync(path)).toBe(false);
+});
+
+describe('going on after a card', () => {
+  const channels = { sendMessage: vi.fn(async () => {}) } as never as Parameters<typeof goOnAfterCards>[1] & { sendMessage: ReturnType<typeof vi.fn> };
+  const server = { deliverChat: vi.fn() } as never as Parameters<typeof goOnAfterCards>[2] & { deliverChat: ReturnType<typeof vi.fn> };
+  const session = new ApprovalSession();
+  let did: string[], heard: string[];
+  /** As LearnNew does it: asks first, and gives the same call for later. */
+  const learn = async (): Promise<string> => {
+    const decision = await askFirst('create', 'Learn it?', 'code', { session, approvalPolicy: 'allowlist', waitSeconds: 3600, again: learn });
+    did.push(decision);
+    return JSON.stringify(decision === 'allowed' ? { status: 'success', message: 'Created Fax' } : { status: 'error', approval: decision });
+  };
+  const assistant = { getResponse: vi.fn(async (text: string) => {
+    heard.push(text);
+    if (text === 'learn it' || text === 'go on') return { content: await learn(), agentLogs: [] };
+    return { content: 'I can fax now.|||VOICE|||Done.', agentLogs: [] };
+  }) };
+  const ask = (channel: string, text = 'learn it') => chatReply(assistant, { channel, conversationId: '42', sessionId: `${channel}_42`, text });
+  const yes = async (choice = 1) => answer((await listOpen())[0].id, choice, 'cli');
+  const turn = () => goOnAfterCards(assistant, channels, server);
+  beforeEach(() => { did = []; heard = []; channels.sendMessage.mockClear(); server.deliverChat.mockClear(); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs')); });
+  afterEach(async () => { for (const id of ['webchat_42']) cancelDeferredChat(id); for (const card of await listOpen()) await answer(card.id, 2, 'cli'); await turn(); });
+
+  it.each(['webchat', 'telegram'])('does what was approved and says so in the same conversation, without a word from anybody: %s', async channel => {
+    await ask(channel);
+    await turn();
+    expect(did).toEqual(['pending']); // Nothing before the answer.
+    await yes();
+    await turn(); await turn();
+    expect(did).toEqual(['pending', 'allowed']);
+    expect(heard[1]).toContain('Created Fax');
+    if (channel === 'webchat') expect(server.deliverChat.mock.calls).toEqual([['webchat_42', expect.stringContaining('card_'), 'I can fax now.|||VOICE|||Done.']]);
+    else expect(channels.sendMessage.mock.calls).toEqual([[{ channelId: 'telegram', conversationId: '42', content: 'I can fax now.' }]]);
+  });
+
+  it('uses an answer once, also when somebody says "go on" first', async () => {
+    await ask('webchat');
+    await yes();
+    await ask('webchat', 'go on');
+    await turn();
+    expect(did).toEqual(['pending', 'allowed']);
+    expect(server.deliverChat).not.toHaveBeenCalled();
+    expect(await listOpen()).toEqual([]);
+  });
+
+  it('keeps quiet when it is declined, runs out, was stopped, or its conversation is gone', async () => {
+    await ask('webchat');
+    await yes(2);
+    await turn();
+    expect(did).toEqual(['pending', 'declined']);
+    await ask('webchat');
+    cancelDeferredChat('webchat_42');
+    await yes();
+    await turn();
+    expect(did).toEqual(['pending', 'declined', 'pending']);
+    await ask('webchat', 'go on'); // Uses up the answer that is left.
+    const halt = new AbortController(); halt.abort();
+    await chatReply(assistant, { channel: 'webchat', conversationId: '42', sessionId: 'webchat_42', text: 'learn it' }, undefined, false, halt.signal);
+    await yes();
+    await turn();
+    expect(did.at(-1)).toBe('pending');
+    expect(server.deliverChat).not.toHaveBeenCalled();
+    await ask('webchat', 'go on');
+  });
+
+  it('says plainly what came of it when no AI can say it', async () => {
+    await ask('webchat');
+    await yes();
+    assistant.getResponse.mockRejectedValueOnce(new Error('HTTP 401'));
+    await turn();
+    expect(server.deliverChat).toHaveBeenCalledWith('webchat_42', expect.any(String), 'Created Fax');
+  });
 });

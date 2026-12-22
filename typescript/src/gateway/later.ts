@@ -6,6 +6,8 @@ import type { Assistant } from '../agents/Assistant.js';
 import type { ChannelRegistry } from '../channels/registry.js';
 import type { GatewayServer } from './server.js';
 import { markModel } from './model-state.js';
+import { get, readAnswer } from '../needs/index.js';
+import { answerUsed, waitsForCard, type Waiting } from '../security/ask-first.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
@@ -43,12 +45,46 @@ async function answer(assistant: ChatAssistant, question: Question, onDelta?: (d
   }
 }
 
+/** What was asked for and waits for a card. Kept only while this runs, like the approvals themselves. */
+let waitingForCards: (Waiting & { question: Question })[] = [];
+let goingOn = false;
+/**
+ * Go on where a card was answered: do what waited for it, let the assistant say in the same conversation what came of it, and
+ * send that there. Nobody has to come back and say "go on".
+ */
+export async function goOnAfterCards(assistant: ChatAssistant, channels: Pick<ChannelRegistry, 'sendMessage'>, server: Pick<GatewayServer, 'deliverChat'>) {
+  if (goingOn || !waitingForCards.length) return;
+  goingOn = true;
+  try {
+    for (const waiting of [...waitingForCards]) {
+      const { card: id, again, question } = waiting;
+      const done = () => { waitingForCards = waitingForCards.filter(other => other !== waiting); };
+      if (answerUsed(id)) { done(); continue; } // Somebody said "go on" first.
+      const [card, reply] = await Promise.all([get(id), readAnswer(id)]);
+      if (!reply) { if (!card || card.expires != null && card.expires <= Date.now() / 1000) done(); continue; }
+      if (!waitingForCards.includes(waiting) || answerUsed(id)) continue; // Its conversation was deleted meanwhile.
+      done();
+      const more = (next: Waiting) => { waitingForCards.push({ ...next, question }); };
+      const result = await waitsForCard.run(more, again).catch(error => JSON.stringify({ status: 'error', message: error instanceof Error ? error.message : String(error) }));
+      if (reply.choice !== 1 && reply.choice !== 3) continue; // Declined: whoever did that knows it.
+      const said = await waitsForCard.run(more, () => answer(assistant, { ...question,
+        text: `[Not typed by the person. They approved the card, and this came of it: ${result}\nIf it did not work and can be tried once more, do that now without asking: a new card asks for them. If they were waiting for something that can be done now, do it. Tell them in a sentence or two.]` }))
+        .catch(() => { try { return String((JSON.parse(result) as { message?: unknown }).message ?? result); } catch { return result; } });
+      try {
+        if (question.channel === 'webchat') server.deliverChat(question.sessionId, `card_${id}`, said);
+        else await channels.sendMessage({ channelId: question.channel, conversationId: question.conversationId, content: said.split('|||VOICE|||')[0].trim() });
+      } catch (error) { console.error(`What came of card ${id} could not be sent:`, error); }
+    }
+  } finally { goingOn = false; }
+}
+
 /** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
 export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal) {
   let started = false;   // once part of a reply has streamed, "I'll answer later" would replace half an answer
   const relay = onDelta && ((delta: string) => { if (delta) started = true; onDelta(delta); });
+  const note = (waiting: Waiting) => { if (!signal?.aborted) waitingForCards.push({ ...waiting, question }); };
   try {
-    return await answer(assistant, question, relay, signal);
+    return await (once ? answer(assistant, question, relay, signal) : waitsForCard.run(note, () => answer(assistant, question, relay, signal)));
   } catch (error) {
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
     return saveForLater(question);
@@ -66,6 +102,7 @@ function writeEntries(path: string, rows: Entry[]) {
 }
 
 export function cancelDeferredChat(sessionId: string) {
+  waitingForCards = waitingForCards.filter(({ question }) => question.channel !== 'webchat' || question.sessionId !== sessionId);
   const path = file();
   if (!existsSync(path)) return;
   const rows = entries(path);

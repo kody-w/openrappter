@@ -3,6 +3,7 @@ some subcommands, and some options. Those ask first. Everyday use (status, diff,
 
 Keep in step with typescript/src/security/git-safety.ts."""
 
+import os
 import re
 import sys
 from typing import List, Optional
@@ -31,7 +32,9 @@ _SCOPES = {'--global', '--local', '--system', '--worktree'}
 
 
 def shell_words(command: str, windows: bool = sys.platform == 'win32') -> Optional[List[str]]:
-    """The words a shell makes of a command, or None when it does not close its quotes."""
+    """The words a shell makes of a command, or None when it does not close its quotes. A git command that need not ask
+    is run from these very words, without a shell: a shell would first turn a ``*`` into file names, and a file can be
+    called --upload-pack=anything. git understands ``*`` in a path itself."""
     words, word, quote, i = [], None, '', 0
     while i < len(command):
         c = command[i]
@@ -49,6 +52,8 @@ def shell_words(command: str, windows: bool = sys.platform == 'win32') -> Option
             if word is not None:
                 words.append(word)
             word = None
+        elif c == '~' and word is None and not windows and re.match(r'[/\s]|$', command[i + 1:]):
+            word = os.path.expanduser('~')
         elif (c == '\\' and not windows) or (c == '^' and windows):
             i += 1
             word = (word or '') + command[i:i + 1]
@@ -67,6 +72,8 @@ def git_risk(command: str) -> Optional[str]:
     words = shell_words(command)
     if words is None:
         return 'this git command does not close its quotes'
+    if words[:1] != ['git']:
+        return "this sets something in git's surroundings, or names another git"
     words = words[1:]
     while words and words[0].startswith('-'):
         option = words.pop(0)

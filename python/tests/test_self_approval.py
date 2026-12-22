@@ -175,6 +175,24 @@ def test_git_starts_nothing_a_repository_names(home, out):
 
 
 @needs_git
+@pytest.mark.skipif(sys.platform == "win32", reason="a star is no file name there")
+def test_a_file_name_does_not_become_an_option(home, out, monkeypatch):
+    at = out / "planted"
+    git("init", "-q", at)
+    monkeypatch.chdir(at)
+    for name in ["--upload-pack=touch STARTED #", "--output=WRITTEN", "-c", "a.txt"]:
+        assert write(at / name)["status"] == "success"
+    assert run("git add *.txt")["status"] == "success"  # git reads the star itself.
+    assert run("git commit -m x")["status"] == "success"
+    (at / "a.txt").write_text("changed")
+    for command in ["git fetch . *", "git diff *", "git log *", "git diff [-]*", "git ls-remote . *", "git pull . *"]:
+        run(command)
+    assert not (at / "STARTED").exists() and not (at / "WRITTEN").exists()
+    for command in ["GIT_SSH_COMMAND=id git fetch", "A=b git status", "/usr/bin/git status"]:
+        assert run(command)["status"] == "error", command
+
+
+@needs_git
 def test_everyday_git_elsewhere_does_not_ask(home, out):
     for at in [out / "my work", home / "workspace" / "site"]:
         assert run(f'git init "{at}"')["status"] == "success"

@@ -150,6 +150,23 @@ describe('git is no way round', () => {
     expect(await run(`git -C "${at}" add --chmod=+x a`)).toMatchObject({ approval_required: true });
   });
 
+  it('runs exactly the words that were checked: a file name does not become an option', async () => {
+    const at = join(out, 'planted');
+    git('init', '-q', at);
+    vi.spyOn(process, 'cwd').mockReturnValue(at);
+    try {
+      for (const name of [`--upload-pack=touch STARTED #`, '--output=WRITTEN', '-c']) expect(await write(join(at, name))).toMatchObject({ status: 'success' });
+      expect(await write(join(at, 'a.txt'))).toMatchObject({ status: 'success' });
+      expect(await run('git add *.txt')).toMatchObject({ status: 'success' }); // git reads the star itself.
+      expect(git('-C', at, 'diff', '--cached', '--name-only').trim()).toBe('a.txt');
+      expect(await run('git commit -m x')).toMatchObject({ status: 'success' });
+      writeFileSync(join(at, 'a.txt'), 'changed');
+      for (const command of ['git fetch . *', 'git diff *', 'git log *', 'git diff [-]*', 'git ls-remote . *', 'git pull . *', 'git show ?-output=*']) await run(command);
+      for (const file of ['STARTED', 'WRITTEN']) expect(existsSync(join(at, file)), file).toBe(false);
+      for (const command of ['GIT_SSH_COMMAND=id git fetch', 'A=b git status', '/usr/bin/git status', "g'i't -c alias.x=!id x"]) expect(await run(command), command).toMatchObject({ status: 'error' });
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('does not get in the way of everyday work elsewhere, the workspace included', async () => {
     for (const at of [join(out, 'my work'), join(home, 'workspace', 'site')]) {
       for (const command of [`git init "${at}"`, `git -C "${at}" status`]) expect(await run(command), command).toMatchObject({ status: 'success' });

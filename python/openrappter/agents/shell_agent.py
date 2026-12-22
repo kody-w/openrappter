@@ -26,6 +26,7 @@ from openrappter.agents.basic_agent import BasicAgent
 try:
     from openrappter.security.exec_safety import ExecSafety
     from openrappter.security.git_places import git_env, git_place
+    from openrappter.security.git_safety import shell_words
 except ModuleNotFoundError:
     # The brainstem loads single-file agents in isolation. Keep non-shell
     # actions discoverable there, but fail closed if the safety module is absent.
@@ -196,14 +197,17 @@ class ShellAgent(BasicAgent):
                 })
 
         try:
+            # An approved command runs as it was approved. A git command nobody was asked about runs from the words that
+            # were checked, without a shell that could make others of them.
+            unasked = git and safety.safe and not safety.requires_approval and not place
             result = subprocess.run(
-                command,
-                shell=True,
+                shell_words(command) if unasked else command,
+                shell=not unasked,
                 capture_output=True,
                 text=True,
                 timeout=30,
                 cwd=Path.cwd(),
-                env=git_env(command) if git else None
+                env=git_env(command) if unasked else None
             )
             
             output = result.stdout or result.stderr

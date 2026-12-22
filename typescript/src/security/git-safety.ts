@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+
 // git can start other programs: through settings given on the command line (-c alias.x=!cmd), settings it stores,
 // some subcommands, and some options. Those ask first. Everyday use (status, diff, add, commit, push) does not.
 const plain = new Set(['--no-pager', '-P', '--no-optional-locks', '--literal-pathspecs', '--version', '--help', '-h', '-v']);
@@ -16,7 +18,11 @@ const short: Record<string, RegExp> = {
 };
 const reads = /^(--get|--get-all|--get-regexp|--list|-l|get|list)$/;
 
-/** The words a shell makes of a command, or undefined when it does not close its quotes. */
+/**
+ * The words a shell makes of a command, or undefined when it does not close its quotes. A git command that need not ask
+ * is run from these very words, without a shell: a shell would first turn a `*` into file names, and a file can be
+ * called --upload-pack=anything. git understands `*` in a path itself.
+ */
 export function shellWords(command: string, windows = process.platform === 'win32'): string[] | undefined {
   const words: string[] = [];
   let word: string | undefined;
@@ -29,6 +35,7 @@ export function shellWords(command: string, windows = process.platform === 'win3
       else word += c;
     } else if (c === '"' || (c === "'" && !windows)) { quote = c; word ??= ''; }
     else if (/\s/.test(c)) { if (word !== undefined) words.push(word); word = undefined; }
+    else if (c === '~' && word === undefined && !windows && /^(?:[/\s]|$)/.test(command.slice(i + 1))) word = homedir();
     else word = (word ?? '') + ((c === '\\' && !windows) || (c === '^' && windows) ? command[++i] ?? '' : c);
   }
   if (quote) return;
@@ -39,8 +46,9 @@ export function shellWords(command: string, windows = process.platform === 'win3
 /** Why this git command must ask first, or undefined when it starts nothing but git. */
 export function gitRisk(command: string): string | undefined {
   if (/\$|\{[^}]*(,|\.\.)/.test(command)) return 'the shell would fill in part of this git command';
-  const words = shellWords(command)?.slice(1);
+  const words = shellWords(command);
   if (!words) return 'this git command does not close its quotes';
+  if (words.shift() !== 'git') return 'this sets something in git\'s surroundings, or names another git';
   while (words[0]?.startsWith('-')) {
     const option = words.shift()!;
     if (option === '-C') words.shift();

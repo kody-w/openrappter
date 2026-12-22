@@ -7,7 +7,7 @@
  * Mirrors Python agents/shell_agent.py
  */
 
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs/promises';
 import path from 'path';
@@ -16,9 +16,11 @@ import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import { ExecSafety } from '../security/exec-safety.js';
 import { gitEnv, gitPlace } from '../security/git-places.js';
+import { shellWords } from '../security/git-safety.js';
 import { inGitFolder, isProtectedFile } from '../security/protected-files.js';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export class ShellAgent extends BasicAgent {
   /** Enforces injection detection, safe-binary allowlisting, and approval tokens. */
@@ -171,11 +173,13 @@ export class ShellAgent extends BasicAgent {
     }
 
     try {
-      const { stdout, stderr } = await execAsync(command, {
-        timeout: 30000,
-        cwd: process.cwd(),
-        ...(git && { env: gitEnv(command) }),
-      });
+      const options = { timeout: 30000, cwd: process.cwd() };
+      // An approved command runs as it was approved. A git command nobody was asked about runs from the words that were
+      // checked, without a shell that could make others of them.
+      const asked = !safety.safe || safety.requiresApproval || place;
+      const { stdout, stderr } = git && !asked
+        ? await execFileAsync('git', shellWords(command)!.slice(1), { ...options, env: gitEnv(command) })
+        : await execAsync(command, options);
 
       const output = stdout || stderr;
       return JSON.stringify({

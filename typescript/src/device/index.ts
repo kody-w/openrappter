@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 
@@ -131,7 +131,8 @@ async function cron(d: Deps): Promise<Job[]> {
     const named: Record<string, number> = { '@hourly': hour, '@daily': day, '@midnight': day, '@weekly': 7 * day, '@monthly': 30 * day, '@yearly': 365 * day, '@annually': 365 * day };
     const every = m[1].startsWith('@') ? named[m[1]] : cronEvery(m[1].split(/\s+/));
     // Cron keeps no record of how a run went. The log it writes to is all there is.
-    const log = /(?<!\d)>>?\s*("[^"]+"|'[^']+'|[^\s&|;]+)/.exec(m[2])?.[1].replace(/^["']|["']$/g, '').replace(/^(~|\$HOME)(?=\/)/, d.folder);
+    let log = /(?<!\d)>>?\s*("[^"]+"|'[^']+'|[^\s&|;]+)/.exec(m[2])?.[1].replace(/^["']|["']$/g, '').replace(/^(~|\$HOME)(?=\/)/, d.folder);
+    if (log && !isAbsolute(log)) log = resolve(d.folder, /^cd\s+("[^"]+"|'[^']+'|\S+)\s*(?:&&|;)/.exec(m[2])?.[1].replace(/^["']|["']$/g, '').replace(/^(~|\$HOME)(?=\/|$)/, d.folder) ?? '.', log); // Cron starts in the home folder.
     const why = log ? await cry(d, log) : undefined;
     jobs.push({ name: m[2].replace(/\s*>>?.*$/, '').slice(-80), kept: 'cron', runs: m[2], ...(every === undefined ? {} : { every }),
       ...(log ? { log } : {}), state: why ? 'failing' : why === '' ? 'well' : 'unknown', ...(why ? { why: `its log ends with: ${why}` } : {}) });
@@ -139,6 +140,7 @@ async function cron(d: Deps): Promise<Job[]> {
   return jobs;
 }
 
+const busy = 'it is running now; how long it may take is not known';
 async function systemd(d: Deps): Promise<Job[]> {
   const units = z.object({ unit: z.string(), active: z.string(), sub: z.string(), description: z.string().default('') }).array();
   const read = async () => units.parse(JSON.parse(await d.run('systemctl', '--user', 'list-units', '--type=service', '--all', '--no-pager', '--output=json')));
@@ -148,8 +150,9 @@ async function systemd(d: Deps): Promise<Job[]> {
   if (!mine.length) return [];
   return (await read()).filter(u => mine.includes(u.unit) && !own.test(u.unit)).map(u => {
     const start = /^ExecStart=\s*(.+)$/m.exec(readFileSync(join(dir, u.unit), 'utf8'))?.[1] ?? '';
-    return { name: u.unit, kept: 'systemd' as const, runs: start, state: u.active === 'failed' ? 'failing' as const : 'well' as const,
-      ...(u.active === 'failed' ? { why: 'systemd reports it as failed' } : {}) };
+    // A one-time job is `activating` for as long as it runs. Whether that is too long cannot be told here.
+    const state = u.active === 'failed' ? 'failing' as const : u.active === 'activating' ? 'unknown' as const : 'well' as const;
+    return { name: u.unit, kept: 'systemd' as const, runs: start, state, ...(state === 'failing' ? { why: 'systemd reports it as failed' } : state === 'unknown' ? { why: busy } : {}) };
   });
 }
 
@@ -158,15 +161,20 @@ const task = z.object({ name: z.string(), folder: z.string(), author: z.string()
 const taskList = z.object({ me: z.string().array(), home: z.string(), tasks: task.array() });
 /**
  * A PC may belong to an employer. Only tasks that are plainly this person's own count: they run as this person, without admin
- * rights, and this person made them. One that names no author counts when it has to do with their own folder. AppData is not that folder: programs, an
+ * rights, and this person made them. One that names no author counts when what it
+ * starts lies in their own folder. AppData is not that folder: programs, an
  * employer's among them, put themselves there. Everything else, a doubtful one included, is left out and not even listed:
  * what an employer requires is not this instance's to judge, let alone to take over.
  */
 export function plainlyTheirs(t: z.infer<typeof task>, me: string[], home: string) {
   const same = (name?: string | null) => !!name && me.some(m => m.toLowerCase() === name.toLowerCase());
-  const runs = (t.runs ?? '').toLowerCase().replaceAll('/', '\\'), base = `${home.toLowerCase()}\\`;
+  // What it starts: the program, or what follows when the program is there to run scripts. A folder that is only named further
+  // on, such as one to scan, says nothing about whose it is.
+  const words = (t.runs ?? '').toLowerCase().replaceAll('/', '\\').match(/"[^"]*"|\S+/g)?.map(w => w.replaceAll('"', '')) ?? [];
+  const script = /(^|\\)(python\d*|pythonw|py|node|powershell|pwsh|cmd|wscript|cscript|bash|sh|ruby|perl)(\.exe)?$/.test(words[0] ?? '');
+  const base = `${home.toLowerCase()}\\`, begun = words.slice(0, script ? undefined : 1).filter(w => w.startsWith(base));
   return !/^\\Microsoft\\/i.test(t.folder) && !t.admin && same(t.user) && !/openrappter/i.test(t.name) &&
-    (same(t.author) || (!t.author?.trim() && home !== '' && runs.includes(base) && !runs.includes(`${base}appdata\\`)));
+    (same(t.author) || (!t.author?.trim() && home !== '' && begun.length > 0 && !begun.some(w => w.startsWith(`${base}appdata\\`))));
 }
 async function schtasks(d: Deps): Promise<Job[]> {
   const text = await d.run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
@@ -181,8 +189,8 @@ async function schtasks(d: Deps): Promise<Job[]> {
   const { me, home, tasks } = taskList.parse(JSON.parse(text));
   return tasks.filter(t => plainlyTheirs(t, me, home)).map(t => {
     const bad = !t.running && typeof t.result === 'number' && !fine.includes(t.result);
-    return { name: t.name, kept: 'schtasks' as const, runs: t.runs ?? '', state: bad ? 'failing' as const : 'well' as const,
-      ...(bad ? { why: `its last run ended with code 0x${t.result!.toString(16)}` } : {}) };
+    return { name: t.name, kept: 'schtasks' as const, runs: t.runs ?? '', state: bad ? 'failing' as const : t.running ? 'unknown' as const : 'well' as const,
+      ...(t.running ? { why: busy } : bad ? { why: `its last run ended with code 0x${t.result!.toString(16)}` } : {}) };
   });
 }
 

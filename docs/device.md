@@ -18,10 +18,13 @@ openrappter device --json
 | --- | --- | --- |
 | macOS | your LaunchAgents, your crontab | the last exit code; a run that lasts longer than the time to the next one (never before an hour, always after six) |
 | Linux | user units in `~/.config/systemd/user`, your crontab | what systemd reports as failed |
-| Windows | scheduled tasks that are plainly yours: they run as you, without admin rights, and you made them; one that names no author, when it has to do with your own folder (`AppData` is not that) | the last result code |
+| Windows | scheduled tasks that are plainly yours: they run as you, without admin rights, and you made them; one that names no author, when what it starts lies in your own folder (`AppData` is not that) | the last result code |
 
 A PC may belong to an employer. Its management, security and update tools are left out altogether, and so is any task it is not
 sure about. A Mac's system-wide jobs in `/Library` are left out for the same reason.
+
+On Linux and Windows a job that runs right now is listed as such; whether it has hung cannot be told there. No system gets more
+than ten seconds to answer, PowerShell thirty.
 
 Cron keeps no record of how a run went. There the last line of the log counts when it is a program's cry, such as
 `KeyError: 'x'`. A job without a log is listed as leaving no trace.

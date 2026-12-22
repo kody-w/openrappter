@@ -73,6 +73,12 @@ describe.skipIf(process.platform === 'win32')('on a Mac', () => {
     expect(jobs[1].why).toContain('StopIteration');
   });
 
+  it('finds a log that is named from the folder the job starts in', async () => {
+    put('work/auto.log', "KeyError: 'x'\n"); put('home.log', 'panic: no\n');
+    tab = `0 3 * * * cd ${folder}/work && python3 auto.py >> auto.log 2>&1\n0 4 * * * /bin/y > home.log`;
+    expect((await look(deps())).jobs.map(j => j.state)).toEqual(['failing', 'failing']);
+  });
+
   it('says so when it could not look, instead of calling everything well', async () => {
     agent('a.one', { StartInterval: 60 }, ended(0));
     const mute = (which: string, code?: number) => ({ ...deps(), run: async (tool: string, ...args: string[]) => {
@@ -97,9 +103,11 @@ describe.skipIf(process.platform === 'win32')('on a Mac', () => {
 it('on Linux it looks at the units the person put there, and at cron', async () => {
   put('.config/systemd/user/com.openrappter.hatch.service', '[Service]\nExecStart=/bin/own\n');
   put('.config/systemd/user/openrappter.service', '[Service]\nExecStart=/bin/own\n');
+  put('.config/systemd/user/busy.service', '[Service]\nType=oneshot\nExecStart=/bin/long\n');
   put('.config/systemd/user/mine.service', '[Service]\nExecStart=/bin/mine --now\n');
-  const run = async (tool: string) => { if (tool === 'systemctl') return JSON.stringify([{ unit: 'mine.service', active: 'failed', sub: 'failed' }, { unit: 'openrappter.service', active: 'failed', sub: 'failed' }, { unit: 'com.openrappter.hatch.service', active: 'failed', sub: 'failed' }, { unit: 'dbus.service', active: 'failed', sub: 'failed' }]); throw Object.assign(new Error('no crontab'), { code: 1 }); };
-  expect((await look({ platform: 'linux', folder, run })).jobs).toEqual([{ name: 'mine.service', kept: 'systemd', runs: '/bin/mine --now', state: 'failing', why: 'systemd reports it as failed' }]);
+  const run = async (tool: string) => { if (tool === 'systemctl') return JSON.stringify([{ unit: 'mine.service', active: 'failed', sub: 'failed' }, { unit: 'busy.service', active: 'activating', sub: 'start' }, { unit: 'openrappter.service', active: 'failed', sub: 'failed' }, { unit: 'com.openrappter.hatch.service', active: 'failed', sub: 'failed' }, { unit: 'dbus.service', active: 'failed', sub: 'failed' }]); throw Object.assign(new Error('no crontab'), { code: 1 }); };
+  expect((await look({ platform: 'linux', folder, run })).jobs).toEqual([{ name: 'mine.service', kept: 'systemd', runs: '/bin/mine --now', state: 'failing', why: 'systemd reports it as failed' },
+    expect.objectContaining({ name: 'busy.service', state: 'unknown' })]);
 });
 
 const mine = { folder: '\\', author: 'PC\\kim', user: 'kim', admin: false, runs: 'x.exe', result: 0, running: false };
@@ -107,7 +115,7 @@ it('on Windows it reads the task list, and knows a task that has not run yet fro
   const task = (name: string, result: number, running = false) => ({ ...mine, name, result, running });
   const run = async () => JSON.stringify({ me: ['PC\\Kim', 'Kim', 'S-1-5-21-1'], home: 'C:\\Users\\Kim',
     tasks: [task('\\Mine', 1), task('\\Fresh', 0x41303), task('\\Now', 0x41301, true), task('\\Ok', 0), task('\\Crash', 0xc0000005), { ...task('\\Company agent', 1), author: 'Company' }] });
-  expect((await look({ platform: 'win32', folder, run })).jobs.map(j => [j.name, j.state])).toEqual([['\\Crash', 'failing'], ['\\Mine', 'failing'], ['\\Fresh', 'well'], ['\\Now', 'well'], ['\\Ok', 'well']]);
+  expect((await look({ platform: 'win32', folder, run })).jobs.map(j => [j.name, j.state])).toEqual([['\\Crash', 'failing'], ['\\Mine', 'failing'], ['\\Now', 'unknown'], ['\\Fresh', 'well'], ['\\Ok', 'well']]);
   expect(await look({ platform: 'win32', folder, run: async () => { throw new Error('blocked by policy'); } })).toEqual({ jobs: [], unseen: ['the task scheduler did not answer'] });
 });
 
@@ -115,10 +123,11 @@ it("leaves an employer's and every doubtful task on a PC alone", () => {
   const me = ['PC\\Kim', 'Kim', 'S-1-5-21-1'], home = 'C:\\Users\\Kim';
   const theirs = (over: object) => plainlyTheirs({ name: '\\Job', ...mine, ...over }, me, home);
   expect(theirs({})).toBe(true);
-  expect(theirs({ author: null, runs: 'python C:/Users/kim/tools/backup.py' })).toBe(true);
+  for (const runs of ['python C:/Users/kim/tools/backup.py', 'C:\\Users\\Kim\\tools\\b.exe /q', 'powershell.exe -File "C:\\Users\\Kim\\My Tools\\b.ps1"']) expect(theirs({ author: null, runs }), runs).toBe(true);
   for (const no of [{ user: 'SYSTEM' }, { user: null }, { user: 'PC\\Other' }, { admin: true }, { folder: '\\Microsoft\\Windows\\' }, { name: '\\OpenRappter Gateway' },
     { author: 'Microsoft Corporation', runs: 'C:\\Users\\Kim\\AppData\\Local\\Microsoft\\OneDrive\\OneDriveStandaloneUpdater.exe' },
-    { author: 'Company IT', runs: 'C:\\Program Files\\Company\\agent.exe' }, { author: 'Company IT', runs: 'C:\\Program Files\\Company\\agent.exe /scan C:\\Users\\Kim\\Documents' }, { author: null }, { author: '', runs: null },
+    { author: 'Company IT', runs: 'C:\\Program Files\\Company\\agent.exe' }, { author: 'Company IT', runs: 'C:\\Program Files\\Company\\agent.exe /scan C:\\Users\\Kim\\Documents' }, { author: null, runs: 'C:\\ProgramData\\Company\\agent.exe /scan C:\\Users\\Kim\\Documents' },
+    { author: null, runs: 'node C:\\Users\\Kim\\AppData\\Local\\tool\\x.js' }, { author: null }, { author: '', runs: null },
     { author: null, runs: 'C:\\Users\\Kimberly\\x.exe' }]) expect(theirs(no), JSON.stringify(no)).toBe(false);
 });
 

@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { check, realDeps, rollbackNow, short, update, updateSettings, updateState } from '../update/index.js';
+import { check, realDeps, rollbackNow, short, tried as triedHere, update, updateSettings, updateState } from '../update/index.js';
 import { homeDir } from '../lan/peers.js';
 
 const outcomes = { updated: 0, current: 0, 'kept-local': 0, refused: 75, bad: 1, 'build-failed': 1, 'rolled-back': 1, 'no-checkout': 1 };
@@ -25,7 +25,7 @@ export function registerUpdateCommand(program: Command): void {
         const found = await check(home);
         const { channel, mode } = updateSettings(home);
         if (found.status === 'no-checkout') return console.log('This copy was not installed from a checkout. Run the installer again to update it.');
-        const tried = updateState(home).bad[found.target];
+        const tried = triedHere(updateState(home), found.target);
         console.log(found.status === 'current' ? `On the newest build (${short(found.current)}, ${found.label}).`
           : found.status === 'diverged' ? `Build ${short(found.target)} is out; this copy has ${found.ahead} commit(s) of its own and stays as it is.`
             : `Build ${short(found.target)} is out: ${found.behind} commit(s) newer than ${short(found.current)}.` +

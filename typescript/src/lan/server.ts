@@ -33,7 +33,7 @@ import { askMemory, delivery, exchange, fold, memoryDecision, memoryReply, recei
 import { address, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
-import { batch, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
+import { batch, cardSeconds, complete, directClaim, failedReply, interval, job, outbox, prune, receiveOnce, result, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
 import { create, withdraw } from '../needs/index.js';
 import { config, learnName, localPeer, offer, peerId, peers, redactTokens, remember, setCallsign, type Peer, type Settings } from './peers.js';
@@ -169,7 +169,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
           throw new Error('LAN task no longer valid');
         }
         return duringTask(() => task.startsWith('brainstem-agent:') ? brainTask(home, peer, task) : run(task));
-      }, peer.id);
+      }, peer.id, cardSeconds(item));
       return redactTokens(answer, known);
     };
     return item ? receiveOnce(home, peer, item, ask) : ask();
@@ -406,7 +406,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       // A paired member also learns how long this build has run here and which builds were put back, so the pack
       // takes a new build one member at a time (update/index.ts decide).
       const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off',
-        bad: Object.keys(updateState(home).bad).map(short).slice(-8) } : {};
+        bad: Object.entries(updateState(home).bad).filter(([, b]) => !b.until).map(([sha]) => short(sha)).slice(-8) } : {};
       return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}), ...facts });
     }
     // "Can you still reach me?" A member that changed its build asks each paired member to call it back.

@@ -168,7 +168,7 @@ def answer(id: str, choice: int, by: str) -> dict:
 
 def read_answer(id: str) -> dict | None:
     result = _read(_path(id, ".answer.json"))
-    return {**result, "choice": int(result["choice"])} if _is_answer(result, id) else _archived_answer(id)
+    return result if _is_answer(result, id) else _archived_answer(id)
 
 
 def _is_answer(value: object, id: str) -> bool:

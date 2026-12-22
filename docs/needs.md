@@ -51,6 +51,8 @@ Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all 
 - **Not an answer:** a whole file beside a card without the card's id or a numbered `choice` (an assistant's note, an
   older program's label) approves nothing and closes nothing. The card stays open; when it is answered, that file is
   kept as `<id>.note-….txt`. A file that is not whole counts as being written.
+  One with a numbered choice closes the card for every reader, even when it lacks the time or `v` and so approves
+  nothing for some of them: another program may already have acted on it.
 - **Withdraw:** whoever opened a card may delete it, for example when its own timeout runs out. A withdrawn card is closed.
 - **Expire:** the issuer can move `expires` to now and set `closedReason` (for example `superseded`). This closes the card without recording a choice for the owner.
 - **Prune:** answered, withdrawn and expired cards older than 7 days may be deleted by any participant.

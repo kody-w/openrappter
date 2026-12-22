@@ -264,7 +264,7 @@ export async function reportLapse(card: Card, home?: string) {
 export async function answer(id: string, choice: number, by: string, home?: string, standIn = false): Promise<Answer> {
   const card = await get(id, home);
   const path = await pathFor(id, true, home);
-  if (card?.gateway && id.startsWith('join-') && expired(card) && !await exists(path)) {
+  if (card?.gateway && id.startsWith('join-') && expired(card) && (!await exists(path) || await onlyNote(id, home))) {
     await reportLapse(card, home);
   }
   if (!card || expired(card)) throw new NeedClosed(`Card closed or already answered: ${id}`);

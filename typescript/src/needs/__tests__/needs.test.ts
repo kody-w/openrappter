@@ -186,6 +186,14 @@ describe('gateway approval RPCs', () => {
     expect((await listOpen()).map(c => c.id)).toEqual([other.id]);
   });
 
+  it('says that a join lapsed, also when a note lies beside it', async () => {
+    const card = await create('Let it join?', ['Allow'], { id: 'join-abc', gateway: true, ttl: 60 });
+    await writeFile(join(dir, 'join-abc.json'), JSON.stringify({ ...card, expires: 1 }));
+    await writeFile(join(dir, 'join-abc.answer.json'), JSON.stringify({ id: 'join-abc', label: 'Allow' }));
+    await expect(answer('join-abc', 1, 'owner')).rejects.toThrow(/closed/i);
+    expect((await listOpen()).map(c => c.id)).toEqual(['lapsed-join-abc']);
+  });
+
   it('takes a file that is not an object for a note', async () => {
     const card = await create('Update?', ['Update', 'Later']);
     await writeFile(join(dir, `${card.id}.answer.json`), '"Update, says copilot"');

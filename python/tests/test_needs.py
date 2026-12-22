@@ -260,7 +260,8 @@ def test_a_numbered_choice_always_closes_a_card(folder, choice):
     card = needs.create("Update?", ["Update", "Later"])
     (folder / f"{card['id']}.answer.json").write_text(json.dumps({"v": 1, "id": card["id"], "choice": choice}))
     assert needs.list_open() == []
-    assert type(needs.read_answer(card["id"])["choice"]) is int
+    # As it was written: who acts on an approval asks for a whole number, and 1.0 is none.
+    assert type(needs.read_answer(card["id"])["choice"]) is type(choice)
     with pytest.raises(needs.NeedClosed):
         needs.answer(card["id"], 2, "owner")
 

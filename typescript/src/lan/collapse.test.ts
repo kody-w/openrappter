@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  rmSync(home, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 it('uses a throwaway home, blocks absolute reads and network, and bounds execution', async () => {
@@ -195,6 +195,7 @@ it('never lets a pending recommendation replace a later explicit pick', async ()
 
 it('lists same-name Brainstem stubs but never offers them for transfer', () => {
   vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home); // Where Windows reads the home folder from.
   const live = join(home, '.brainstem/src/rapp_brainstem/agents');
   const recovery = join(home, '.brainstem/recovery');
   const file = 'context_memory_agent.py';
@@ -206,7 +207,8 @@ it('lists same-name Brainstem stubs but never offers them for transfer', () => {
   expect(holdings(home).items.find(i => i.sha256 === hash('pass'))?.inPlace).toBe(true);
 });
 
-it('restores the previous active version after a stand-in selection', async () => {
+// The stand-in is off on Windows until its privacy check can read an access list (windows-pending.txt).
+it.skipIf(process.platform === 'win32')('restores the previous active version after a stand-in selection', async () => {
   put(mine, true);
   put(other);
   const tool = join(home, 'approve.cjs');

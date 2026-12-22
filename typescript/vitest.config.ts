@@ -29,6 +29,11 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     exclude: [...configDefaults.exclude, ...windowsPending()],
+    // Many tests run real git, real listeners and real programs. Five seconds is plenty on a quiet machine, and too
+    // little on a member that is busy: there a different handful failed on every run, whatever had been changed.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    setupFiles: ['./vitest.setup.ts'],
     // Never borrow the real brainstem sign-in from the machine running the tests.
     env: {
       OPENRAPPTER_BORROW_BRAINSTEM: '0',

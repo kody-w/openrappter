@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findings, note, type Finding } from '../findings/index.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, common, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, run,
+import { addedLines, assistants, build, checks, common, failedFiles, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, privateWhere, run,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -56,7 +56,7 @@ beforeEach(() => {
   writer(fixes + says());
   reader(approves);
 });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
@@ -67,6 +67,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(git(bare, 'log', '-1', '--format=%an %ae', `build/${f.id}`)).toBe('OpenRappter builder builder@openrappter.invalid');
     expect(git(bare, 'ls-tree', '-r', '--name-only', `build/${f.id}`).split('\n')).toEqual(['.gitignore', 'long.test.ts', 'old.test.ts', 'src.js', 'src.test.ts']);
     expect(did('create')[0]).not.toContain('--draft');
+    expect(readFileSync(join(home, 'build/checkout/.openrappter-build/review.md'), 'utf8')).toContain('Checks that ran: npm test.');
     expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain(`finding ${f.id}`);
     expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'opened', pr: 7, approved: true, head: git(bare, 'rev-parse', `build/${f.id}`) });
     // It is not built twice.
@@ -619,9 +620,9 @@ describe('deciding', () => {
     expect(privateIn(home, 'see /Us' + 'ers/me-laptop/x')).toBeTruthy();
     expect(privateIn(home, 'postgres://' + 'bob:hunter22@db')).toBeTruthy();
     expect(privateIn(home, 'kitchen-box-2 and test_kitchen-box_stall')).toBeTruthy();
-    save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'main' } }));
-    expect(privateIn(home, 'maintain the domain')).toBeUndefined();
-    expect(privateIn(home, 'on main it stalls')).toBeTruthy();
+    save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Otter' } }));
+    expect(privateIn(home, 'the otters')).toBeUndefined();
+    expect(privateIn(home, 'on otter it stalls')).toBeTruthy();
     save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Kitchen-Box' } }));
     expect(privateIn(home, 'AKIA' + 'A'.repeat(16))).toBeTruthy();
     expect(privateIn(home, 'RAPPTER-1 waits; see /Users/runner/work')).toBeUndefined();
@@ -642,5 +643,83 @@ describe('deciding', () => {
     expect(['node', 'dev', 'ubuntu', 'jsmith', 'maria'].filter(name => !common.test(name))).toEqual(['jsmith', 'maria']); // Else no change with "node:fs" could go out.
     writeFileSync(join(home, 'peers.json'), '{');
     expect(privateIn(home, 'anything')).toContain('peers.json is unreadable');
+  });
+});
+
+describe('what may be published', () => {
+  const [U, H] = ['/Us' + 'ers', '/ho' + 'me'];
+  beforeEach(() => save(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Kitchen-Box' } })));
+
+  it.each([`at foo\\n${U}/alice/x`, `/System/Volumes/Data${U}/alice`, `/mnt/c${U}/alice`, `/var${H}/alice`, `-I${H}/alice`, 'D:\\Us' + 'ers\\alice',
+    'postgres://bob:' + 'hunter22@test-db:5432/x', 'https://bob:' + 'hunter2!@test.acme.com/x', 'https://bob:' + 'pw!@example-corp.com', 'postgres://bob:' + 'hunter22@localhost:5432/db',
+    'redis://:' + 'hunter22@db', 'postgres://admin:' + 'S3cretPass@test:5432/app', `\${root}${U}/alice/notes`, `file://\${host}${H}/alice/x`, '192.168.' + '7.0/24', '192.168.' + '7.20/24', 'kitchen-box-2'])('not %s', text => {
+    expect(privateIn(home, text)).toBeTruthy();
+  });
+
+  it.each([`/tmp${H}/state.json`, `$OUT${H}/.openrappter`, "['10.0.0.0/8', '192.168.0.0/16']", 'https://user:private@example.org', '1+name@users.noreply.github.com',
+    '+86400000000', 'sk-skeleton-loading-indicator', `sha512-${'kw/A'.repeat(20)}==`])('but %s, which is in ordinary code', text => {
+    expect(privateIn(home, text)).toBeUndefined();
+  });
+
+  it('says where private text is, and gives up on text too large to look through instead of hanging', () => {
+    expect(privateWhere(home, 'fine\n  const host = "kitchen-box";\nfine')).toBe('a name or address of this pack, here: const host = "kitchen-box";');
+    expect(privateWhere(home, 'fine')).toBeUndefined();
+    expect(privateIn(home, 'x\n'.repeat(300_000))).toContain('more text');
+    for (const name of ['main', 'dev', 'app']) { // An ordinary word: looking for it would refuse nearly every change.
+      save(join(home, 'config.json'), JSON.stringify({ lan: { name } }));
+      expect(privateIn(home, 'on main; > /dev/null; app/x.ts'), name).toBeUndefined();
+    }
+  });
+});
+
+it.skipIf(process.platform === 'win32')('leaves a build that still runs alone, also after its lease ran out, and clears up after one that does not', async () => {
+  const f = note(home, 'stall', 'gateway', 'It stalled')!;
+  const other = spawn('sleep', ['60']);
+  const running = join(home, 'build', `clean-${other.pid}-abc`);
+  mkdirSync(running, { recursive: true });
+  expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'refused', message: 'Not building: another build is still running.' });
+  expect(existsSync(running)).toBe(true);
+  other.kill('SIGKILL');
+  await new Promise(done => other.on('close', done));
+  expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+  expect(existsSync(running)).toBe(false);
+});
+
+describe.skipIf(process.platform === 'win32')('running the tests on a busy machine', () => {
+  // npm and npx that write down how they were called; the suite fails, and the files alone do what the test says.
+  const machine = (alone: string) => {
+    const bin = join(root, 'bin');
+    const dir = join(root, 'work');
+    mkdirSync(bin); mkdirSync(join(dir, 'typescript'), { recursive: true });
+    const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${join(root, 'called')}\n${body}\n`, { mode: 0o700 });
+    tool('npm', `[ "$1" = test ] || exit 0\nprintf ' FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n Test Files  2 failed | 9 passed (11)\\n'; exit 1`);
+    tool('npx', alone);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    return dir;
+  };
+  const called = () => readFileSync(join(root, 'called'), 'utf8').trim().split('\n');
+
+  it('runs only the failed files again, and says so', async () => {
+    const dir = machine('exit 0');
+    expect(await checks(dir, ['typescript/src/x.ts'], 60_000)).toEqual({ ran: ['npm run lint', 'npm run build',
+      'npm test (2 test files passed only when run again alone: src/a.test.ts, src/b/c.test.ts)'] });
+    expect(called()).toEqual(['npm run lint', 'npm run build', 'npm test', 'npx vitest run src/a.test.ts src/b/c.test.ts']);
+  });
+
+  it('still fails when they fail alone, twice, and shows that output', async () => {
+    const dir = machine("echo 'AssertionError: broken by this change'; exit 1");
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000);
+    expect(result.failed).toContain('broken by this change');
+    expect(called().filter(line => line.startsWith('npx'))).toHaveLength(2);
+  });
+
+  it('does not call it chance when nothing says which file failed, or when very many did', () => {
+    expect(failedFiles('Error: Cannot find module')).toEqual([]);
+    expect(failedFiles(Array.from({ length: 13 }, (_, i) => ` FAIL  src/t${i}.test.ts > x`).join('\n') + '\n Test Files  13 failed (20)')).toEqual([]);
+    const one = '\x1b[31m FAIL \x1b[39m src/a.test.ts > x\n';
+    expect(failedFiles(`${one} Test Files  1 failed | 4 passed (5)`)).toEqual(['src/a.test.ts']);
+    // A real failure must not hide behind a chance one: an error outside any test, or a line lost from a long log.
+    expect(failedFiles(`${one}⎯ Unhandled Errors ⎯\nError: REAL\n Test Files  1 failed | 4 passed (5)\n     Errors  1 error`)).toEqual([]);
+    expect(failedFiles(`${one} Test Files  2 failed | 3 passed (5)`)).toEqual([]);
   });
 });

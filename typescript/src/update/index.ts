@@ -56,32 +56,48 @@ export type Check =
 
 /**
  * Where this copy stands against its channel. Fetches; changes nothing in the working tree. A build is always an
- * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag.
+ * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag. With `to` it
+ * stands against that build instead, which must be part of the channel.
  */
-export async function check(home: string, root = installRoot()): Promise<Check> {
+export async function check(home: string, root = installRoot(), to?: string): Promise<Check> {
   if (!existsSync(join(root, '.git'))) return { status: 'no-checkout', root };
   const { channel } = updateSettings(home);
   const current = await git(root, 'rev-parse', 'HEAD');
   const deepen = await git(root, 'rev-parse', '--is-shallow-repository') === 'true' ? ['--unshallow'] : [];
   let label = 'main';
+  /** On `stable` only a release is a build, not each commit between two of them. */
+  let releases: Set<string> | undefined;
   if (channel === 'stable') {
-    const tags = (await git(root, 'ls-remote', '--tags', '--refs', 'origin', 'v*')).split('\n')
+    const refs = (await git(root, 'ls-remote', '--tags', 'origin', 'v*')).split('\n');
+    const tags = refs
       .map(line => /refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/.exec(line))
       .filter((m): m is RegExpExecArray => !!m)
       .sort((a, b) => Number(b[2]) - Number(a[2]) || Number(b[3]) - Number(a[3]) || Number(b[4]) - Number(a[4]));
     if (!tags.length) throw new Error('No release is published yet; use the main channel');
     label = tags[0][1];
+    // An annotated tag is listed twice: as itself, and with ^{} as the commit it stands for. Both do no harm here.
+    releases = new Set(refs.filter(line => /refs\/tags\/v\d+\.\d+\.\d+(\^\{\})?$/.test(line)).map(line => line.split('\t')[0]));
     await git(root, 'fetch', '--no-tags', ...deepen, 'origin', `refs/tags/${label}`);
   } else {
     await git(root, 'fetch', '--no-tags', ...deepen, 'origin', 'main');
   }
-  const target = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
-  const behind = Number(await git(root, 'rev-list', '--count', `${current}..${target}`));
-  const ahead = Number(await git(root, 'rev-list', '--count', `${target}..${current}`));
+  const newest = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
+  const against = async (target: string) => ({ target, behind: Number(await git(root, 'rev-list', '--count', `${current}..${target}`)),
+    ahead: Number(await git(root, 'rev-list', '--count', `${target}..${current}`)) });
+  const now = await against(newest);
   const s = updateState(home);
-  s.checked = { at: Date.now(), target, behind, ahead };
-  if (behind) s.seen[target] ??= Date.now();
+  s.checked = { at: Date.now(), ...now, newer: (await git(root, 'rev-list', ...(releases ? [] : ['--first-parent', '--max-count=200']), `${current}..${newest}`)).split('\n')
+    .filter(sha => sha && (!releases || releases.has(sha))) };
+  if (now.behind) s.seen[newest] ??= Date.now();
   storeState(home, s);
+  let { target, behind, ahead } = now;
+  if (to !== undefined) {
+    const named = /^[a-f0-9]{7,40}$/.test(to) ? await git(root, 'rev-parse', '--verify', '--quiet', `${to}^{commit}`).catch(() => '') : '';
+    if (!named || (releases && !releases.has(named)) || !await succeeds(root, 'merge-base', '--is-ancestor', named, newest)) throw new Error(`There is no build ${to.slice(0, 40)} on ${label}`);
+    ({ target, behind, ahead } = await against(named));
+    // This copy has that build already, or is past it. Only commits the channel does not have are its own.
+    if (!behind) ahead = 0;
+  }
   return { status: !behind ? 'current' : ahead ? 'diverged' : 'behind', root, current, target, behind, ahead, label };
 }
 
@@ -154,28 +170,32 @@ async function cleanStage(root: string, stage: string) {
   await succeeds(root, 'worktree', 'prune');
 }
 
-export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string } = {}): Promise<Outcome> {
+export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string } = {}): Promise<Outcome> {
   let done: Outcome | undefined;
   try { return done = await attempt(home, deps, opts); }
   finally {
     // Whatever happened, the homeostasis step must not start this build again on stale notes.
     const s = updateState(home);
     delete s.running;
-    if (done?.status === 'updated' && done.to && s.checked?.target === done.to) s.checked = { ...s.checked, behind: 0, ahead: 0 };
+    if (done?.status === 'updated' && done.to && s.checked) {
+      const at = s.checked.newer.indexOf(done.to);
+      if (at >= 0) s.checked = { ...s.checked, behind: at, ahead: 0, newer: s.checked.newer.slice(0, at) };
+    }
     if (done?.status === 'kept-local' && done.to && !s.declined.includes(done.to)) s.declined.push(done.to);
     storeState(home, s);
   }
 }
 
-async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string }): Promise<Outcome> {
+async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string }): Promise<Outcome> {
   const root = opts.root ?? installRoot();
-  const found = await check(home, root);
+  const found = await check(home, root, opts.to);
   if (found.status === 'no-checkout') {
     return { status: 'no-checkout', message: 'This copy was not installed from a checkout. Run the installer again to update it.' };
   }
   const { current: from, target: to } = found;
   if (found.status === 'current') {
-    return { status: 'current', message: `Already on the newest build (${short(from)}, ${found.label}).`, from, to };
+    return { status: 'current', from, to, message: opts.to ? `This copy has build ${short(to)} already; it runs ${short(from)}.`
+      : `Already on the newest build (${short(from)}, ${found.label}).` };
   }
   if (found.status === 'diverged') {
     return { status: 'kept-local', from, to, message:
@@ -277,6 +297,8 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
       return { status: 'build-failed', from, to, message: `Build ${short(to)} was not installed: ${reason}. This machine is back on ${short(from)}.` };
     }
     const s = updateState(home);
+    // The build that makes way had its full trial here: the others may still take it, however fast main moves on.
+    if (wasRunning && s.applied?.to === from && Date.now() - s.applied.at >= updateSettings(home).soakMinutes * 60_000) s.proven.push(short(from));
     s.applied = { from, to, at: Date.now(), lock };
     storeState(home, s);
     journal(home, { event: 'applied', from, to });

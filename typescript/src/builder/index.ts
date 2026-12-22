@@ -180,6 +180,8 @@ ${problems.map(p => `- ${p}`).join('\n')}
 4. Do not commit, push, open anything on GitHub, delete a test, or touch files outside this folder.
 5. Never write machine names, user names, addresses or home folder paths from the fault into code, tests or your answer.
 
+The pull request shows only the final change against main, so describe that, not earlier rounds.
+
 End your answer with one JSON object and nothing after it:
 {"fixed": true, "title": "what changed, under 100 characters", "cause": "what was wrong", "change": "what you did", "left": "what is not done or not proven"}
 or

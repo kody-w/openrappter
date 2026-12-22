@@ -10,9 +10,9 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import type { AgentInfo } from './agents/types.js';
 import { ensureHomeDir, loadEnv, saveEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
-import { hasCopilotAvailable, autoAuthIfNeeded, saveGitHubToken } from './copilot-check.js';
+import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken, saveGitHubToken } from './copilot-check.js';
 import { chat, displayResult } from './chat.js';
-import { VERSION } from './version.js';
+import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, goOnAfterCards, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
@@ -26,6 +26,10 @@ import { registerBenchCommand } from './cli/bench.js';
 import { registerLeaseCommand } from './cli/lease.js';
 import { registerUpdateCommand } from './cli/update.js';
 import { registerFindingsCommand } from './cli/findings.js';
+import { registerLifeCommand } from './cli/life.js';
+import { beBorn, being, identity, pulse } from './life/index.js';
+import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
+import { homeDir } from './lan/peers.js';
 import { registerBuilderCommand } from './cli/builder.js';
 import { registerDeviceCommand } from './cli/device.js';
 import { registerPackCommand } from './cli/pack.js';
@@ -542,6 +546,26 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();
 
+  // Its own identity and story (life/index.ts). Born once, when the owner's GitHub name is known: RAPP/1 asks for it.
+  let complained: string | undefined;
+  const live = async () => {
+    try {
+      const home = homeDir();
+      if (!identity(home)) {
+        const token = await resolveGithubToken(), owner = token ? await fetchGitHubUsername(token) : undefined;
+        if (!owner) return;
+        beBorn(home, owner);
+      }
+      pulse(home, being(home, BUILD ?? VERSION));
+    } catch (error) {
+      const said = error instanceof Error ? error.message : String(error);
+      if (said !== complained) console.error('It could not write its story:', said);
+      complained = said;
+    }
+  };
+  void live();
+  setInterval(() => void live(), 5 * 60_000).unref();
+
   // ── Cron Service — load jobs and start scheduler ──
   try {
     await cronService.start({
@@ -943,6 +967,7 @@ registerBenchCommand(program);
 registerLeaseCommand(program);
 registerUpdateCommand(program);
 registerFindingsCommand(program);
+registerLifeCommand(program);
 registerBuilderCommand(program);
 registerDeviceCommand(program);
 registerPackCommand(program);

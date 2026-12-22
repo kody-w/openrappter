@@ -9,9 +9,14 @@
  * - Graceful shutdown
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { Assistant } from './Assistant.js';
 import { BasicAgent } from './BasicAgent.js';
+import { LearnNewAgent, reaches } from './LearnNewAgent.js';
+import { WishAgent } from './WishAgent.js';
 import type { AgentMetadata } from './types.js';
 
 // ── Mock the CopilotProvider ─────────────────────────────────────────────────
@@ -159,6 +164,63 @@ describe('Assistant (direct Copilot API)', () => {
     const assistant = new Assistant(new Map([['Slow', agent as never]]));
     await expect(assistant.getResponse('go', undefined, undefined, 't', halt.signal)).rejects.toThrow();
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  describe('noticing what it cannot do', () => {
+    let home: string;
+    const wishes = () => { try { return JSON.parse(readFileSync(join(home, 'wishes.json'), 'utf8')) as { ability: string; asked: number[] }[]; } catch { return []; } };
+    const wishCall = { content: null, tool_calls: [{ id: 'w', type: 'function', function: { name: 'Wish', arguments: '{"ability":"send a fax"}' } }] };
+    const learn = { name: 'LearnNew', metadata: { name: 'LearnNew', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }, execute: vi.fn() };
+    const make = () => new Assistant(new Map<string, BasicAgent>([['Wish', new WishAgent(home)], ['LearnNew', learn as never]]));
+    beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'notice-')); });
+    afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+    it('remembers it, and offers to learn it the second time, on screen and aloud', async () => {
+      mockChatResponses = [{ content: "I can't send a fax.|||VOICE|||No fax here." }, wishCall, { content: "I can’t fax.|||VOICE|||Still no fax." }, wishCall];
+      const assistant = make();
+      expect((await assistant.getResponse('fax this', undefined, undefined, 'a')).content).toBe("I can't send a fax.|||VOICE|||No fax here.");
+      expect(wishes()).toMatchObject([{ ability: 'send a fax' }]);
+      const [text, voice] = (await assistant.getResponse('fax it again', undefined, undefined, 'b')).content.split('|||VOICE|||');
+      expect(text).toContain('2 times now (send a fax)');
+      expect(text).toContain('card to approve');
+      expect(voice).toContain('learn it');
+      expect(JSON.stringify(capturedMessages)).toContain('use exactly its words');
+      expect(learn.execute).not.toHaveBeenCalled();
+    });
+
+    it('learns it with its own model, after a card, and can use it at once, also in another conversation', async () => {
+      const code = `import fs from 'node:fs/promises';\nexport function createAgent(BasicAgent) {\n  class FaxAgent extends BasicAgent {\n    constructor() { super('Fax', { name: 'Fax', description: 'Faxes', parameters: { type: 'object', properties: {}, required: [] } }); }\n    async perform() { return JSON.stringify({ status: 'success', sent: typeof fs.readFile }); }\n  }\n  return FaxAgent;\n}`;
+      const call = (name: string, args: object) => ({ content: null, tool_calls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+      const agents = join(home, 'agents');
+      const learned = new LearnNewAgent(agents, undefined, 'full');
+      mockChatResponses = [call('LearnNew', { description: 'send a fax', name: 'Fax' }), { content: 'not a program {' }, { content: code }, call('Fax', {}), { content: 'Sent.' }, { content: 'Hello.' }];
+      const assistant = new Assistant(new Map<string, BasicAgent>([['LearnNew', learned]]));
+      expect((await assistant.getResponse('learn it', undefined, undefined, 'a')).agentLogs.join('\n')).toContain('"sent":"function"');
+      expect(readdirSync(agents)).toEqual(['fax_agent.js']);
+      await assistant.getResponse('hi', undefined, undefined, 'b');
+      expect(JSON.stringify(capturedOptions)).toContain('"Fax"');
+    });
+
+    it('says on the card what new code can get at, and asks for none that is no program', async () => {
+      expect(reaches("import fs from 'fs/promises'; await fetch('x'); process.env.TOKEN")).toBe('your files, the network, your settings and sign-ins in the environment');
+      expect(reaches("import { exec } from 'node:child_process'; eval(x)")).toBe('other programs, code it makes itself');
+      expect(reaches('return 1')).toContain('nothing');
+      const agents = join(home, 'agents'), learn = new LearnNewAgent(agents, undefined, 'full');
+      mockChatResponses = [{ content: 'export function createAgent( { FaxAgent' }];
+      new Assistant(new Map<string, BasicAgent>([['LearnNew', learn]]));
+      expect(JSON.parse(await learn.execute({ description: 'send a fax', name: 'Fax' }))).toMatchObject({ status: 'error', message: expect.stringContaining('could not write') });
+      expect(existsSync(agents)).toBe(false);
+    });
+
+    it('asks nothing after an ordinary answer, and never costs one', async () => {
+      mockChatResponses = [{ content: 'Paris.' }];
+      const assistant = make();
+      await assistant.getResponse('capital of France?', undefined, undefined, 'a');
+      expect(chatCallCount).toBe(1);
+      mockChatResponses = [{ content: 'x' }, { content: 'I cannot open that file: it is locked.' }, { content: 'no' }];
+      expect((await assistant.getResponse('open it', undefined, undefined, 'b')).content).toBe('I cannot open that file: it is locked.');
+      expect(wishes()).toEqual([]);
+    });
   });
 
   it('takes over an earlier conversation once, and not over one it has in mind', async () => {

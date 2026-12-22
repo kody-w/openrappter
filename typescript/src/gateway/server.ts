@@ -301,8 +301,6 @@ export class GatewayServer {
     this.wss.on('error', (error) => console.error('Gateway server error:', error));
 
     this.registerBuiltInMethods();
-    this.startHeartbeat();
-
     await new Promise<void>((resolve, reject) => {
       this.httpServer!.listen(this.config.port, host, () => {
         const address = this.httpServer!.address();
@@ -310,7 +308,15 @@ export class GatewayServer {
         resolve();
       });
       this.httpServer!.on('error', reject);
+    }).catch(error => {
+      // Another program has the port. Hold nothing open, so the process can end and a supervisor try again: one that
+      // stayed looked alive to it for as long as it ran, and nothing took over when the other one stopped.
+      this.wss = null;
+      this.httpServer = null;
+      this.startedAt = null;
+      throw error;
     });
+    this.startHeartbeat();
 
     this.stopNeedsWatcher = await watchNeeds(added => {
       this.broadcast('needs.changed', {});

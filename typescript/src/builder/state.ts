@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { Finding } from '../findings/index.js';
+import { finding, type Finding } from '../findings/index.js';
 import { config, save } from '../lan/peers.js';
 
 const argv = z.string().min(1).array().min(1).refine(a => a.some(s => s.includes('{prompt}')), 'needs a {prompt} argument');
@@ -13,6 +13,9 @@ export const settings = z.object({
   writer: argv.optional(), reader: argv.optional(),
   perDay: z.int().min(1).max(24).default(2), maxOpen: z.int().min(1).max(20).default(2),
   minutes: z.int().min(5).max(240).default(45),
+  /** Whose faults it works on by itself: those seen here, or also what paired members say is wrong with them. The second
+   * lets another member start work here without a card, so it is the owner's to turn on. */
+  faults: z.enum(['here', 'pack']).default('here'),
   /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
   mergePaths: z.string().min(2).array().default([]),
   /** Checks that must have run and passed before it merges by itself. One that is missing or skipped is not a pass. */
@@ -35,6 +38,12 @@ const attempt = z.object({
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
   /** Its checks failed on GitHub: the commit and the jobs that were asked for again, the commit to repair, and how often it was. */
   reran: z.object({ head: z.string(), jobs: z.string().array() }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
+  /** What it was built from. */
+  fault: finding.extend({ from: z.string().array() }).optional(),
+  /** Only another member saw the fault: its words started this, so a person merges it. */
+  foreign: z.boolean().optional(),
+  /** When GitHub merged it, which can be long before it is noticed here. */
+  mergedAt: z.number().optional(),
 });
 export type Attempt = z.infer<typeof attempt>;
 const state = z.object({
@@ -59,8 +68,13 @@ const day = 86_400_000;
 const live = (a: Attempt) => a.outcome === 'opened' || a.outcome === 'draft';
 export const openPulls = (s: State) => Object.entries(s.attempts).filter(([, a]) => live(a));
 
+/** What pull requests from here fixed lately, to tell the members that wrote those faults down. With the time of the
+ * merge: a fault seen after that is not fixed. */
+export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a]) => a.outcome === 'merged' && a.pr && a.mergedAt && Date.now() - a.at < 30 * day)
+  .map(([id, a]) => ({ id, pr: a.pr!, at: a.mergedAt! })).slice(-50);
+
 /** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
-export function next(list: Finding[], s: State): Finding | undefined {
+export function next<T extends Finding>(list: T[], s: State): T | undefined {
   return list.filter(f => {
     const a = s.attempts[f.id];
     if (!a) return true;
@@ -95,13 +109,14 @@ export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> =
 export const pull = z.object({
   number: z.int(), state: z.string(), isDraft: z.boolean(), headRefOid: z.string(), mergeStateStatus: z.string(),
   files: z.object({ path: z.string() }).array(),
-  reviews: z.object({ state: z.string() }).array(), comments: z.unknown().array(),
+  reviews: z.object({ state: z.string() }).array(), comments: z.unknown().array(), mergedAt: z.string().nullish(),
   statusCheckRollup: z.object({ name: z.string().nullish(), context: z.string().nullish(), status: z.string().nullish(),
     conclusion: z.string().nullish(), state: z.string().nullish(), detailsUrl: z.string().nullish() }).array(),
 });
-/** Checks that ran to the end and failed. None while one still runs, or once somebody wrote on it or changed it: then it is theirs. */
+/** Checks that ran to the end and failed. None while one still runs, or once somebody wrote on it, reviewed it (an approval is
+ * for the commit it was given to) or changed it: then it is theirs. */
 export function failedChecks(a: Attempt, p: z.infer<typeof pull>) {
-  if (p.headRefOid !== a.head || p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return [];
+  if (p.headRefOid !== a.head || p.comments.length || p.reviews.length) return [];
   if (p.statusCheckRollup.some(c => !(c.conclusion || (c.state && c.state !== 'PENDING' && c.state !== 'EXPECTED')))) return [];
   return p.statusCheckRollup.flatMap(c => {
     const at = /\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(c.detailsUrl ?? '');
@@ -115,6 +130,7 @@ export const toRepair = (s: State) => openPulls(s).find(([, a]) => a.broken && a
 /** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
 export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {
   if (set.mode !== 'merge') return 'merging is left to a person';
+  if (a.foreign) return 'another member asked for it, so a person merges it';
   if (p.isDraft || !a.approved) return 'the second reader still has objections';
   if (p.headRefOid !== a.head) return 'it changed after the second reader read it';
   if (p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';

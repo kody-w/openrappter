@@ -47,3 +47,28 @@ describe('stopping a gateway that is too busy to answer', () => {
     expect(existsSync(join(home, `stop-${id}.json`))).toBe(false);
   }, 30_000);
 });
+
+it('ends when its port is taken, so a supervisor can try again', async () => {
+  const { spawn } = await import('node:child_process');
+  const home = mkdtempSync(join(tmpdir(), 'gateway-taken-'));
+  const holder = createServer(() => {});
+  await new Promise<void>(done => holder.listen(0, '127.0.0.1', done));
+  const port = String((holder.address() as AddressInfo).port);
+  try {
+    const child = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/index.ts', '--daemon'], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: port, OPENRAPPTER_PACK: '1', TELEGRAM_BOT_TOKEN: '1:none' },
+    });
+    let said = '';
+    child.stderr.on('data', data => { said += data; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 80_000);
+    const code = await new Promise(done => child.once('close', done));
+    clearTimeout(timer);
+    expect(said).toContain('EADDRINUSE');
+    expect(said).not.toContain('Telegram'); // It never reached for the messages the running gateway answers.
+    expect(code).toBe(1);
+  } finally {
+    await new Promise(done => holder.close(done));
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}, 90_000);

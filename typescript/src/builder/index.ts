@@ -13,11 +13,13 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { closeFinding, findings, type Finding } from '../findings/index.js';
+import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
 import { buildSettings, buildState, failedChecks, folder, holdsMerge, maxRepairs, mayStart, needsPerson, next, openPulls, pull, storeState, toRepair,
   type Attempt, type Settings } from './state.js';
 export * from './state.js';
+export { common };
 
 const exec = promisify(execFile);
 const minute = 60_000;
@@ -165,6 +167,9 @@ export function assistants(set: Settings, has = installed) {
   return writer && reader ? { writer, reader } : undefined;
 }
 
+/** What an assistant says when it is installed and nobody signed it in. Short: a long answer that mentions a login is an answer. */
+export const notSignedIn = (out: string) => out.length < 600 && /not logged in|\/login|log ?in (first|required)|not (signed in|authenticated)|no authentication|please (sign|log) ?in/i.test(out);
+
 /** The last JSON object in an answer that fits. Assistants put words, or a code fence, round it. */
 export function lastJson<T>(text: string, shape: z.ZodType<T>): T | undefined {
   const end = text.lastIndexOf('}') + 1;
@@ -200,8 +205,6 @@ function privateAddress(text: string): string | undefined {
 }
 
 const generic = /^(rappter-\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|runner|root|user|admin|openrappter)$/i;
-/** Account names that say nothing about anyone, and are words in code. */
-export const common = /^(node|dev|developer|ubuntu|debian|fedora|docker|vagrant|ec2-user|pi|git|app|web|code|test|build|home|local|default|guest|mac|me|main|runner|root|user|admin)$/i;
 /** What must not leave this machine: its own names, its peers' names, addresses and tokens, home folders, keys. */
 export function privateIn(home: string, text: string): string | undefined {
   const names = [hostname(), hostname().replace(/\..*$/, ''), homedir(), home,
@@ -387,7 +390,7 @@ async function atWork(home: string, set: Settings, id: string, work: (clean: str
 }
 
 const lookAt = async (deps: Deps, repo: string, pr: number) => pull.parse(JSON.parse(await deps.gh('pr', 'view', String(pr), '-R', repo, '--json',
-  'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments')));
+  'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments,mergedAt')));
 
 /** Build one finding. `asked` is a person running it by hand: the daily limits are for unasked runs. */
 export async function build(home: string, deps: Deps, opts: { id?: string; asked?: boolean; local?: boolean } = {}): Promise<Result> {
@@ -395,7 +398,8 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   const set = buildSettings(home);
   const why = set.invalid ? 'the builder settings in config.json are not valid' : opts.asked ? undefined : mayStart(set, buildState(home));
   if (why) return refused(why);
-  const list = findings(home);
+  // A person who names a fault may name any; by itself it keeps to what the owner allowed.
+  const list = workList(home, opts.id ? 'pack' : set.faults);
   const f = opts.id ? list.find(item => item.id.startsWith(opts.id!)) : next(list, buildState(home));
   if (!f) return { status: 'nothing', message: opts.id ? 'No open finding with that id.' : 'No open finding to build.' };
   if (openPulls(buildState(home)).some(([id]) => id === f.id)) return { status: 'nothing', message: `#${buildState(home).attempts[f.id].pr} is already open for ${f.id}.` };
@@ -463,7 +467,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       }
       claim = mine;
     }
-    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, reran: undefined, broken: undefined, repairs: undefined });
+    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, reran: undefined, broken: undefined, repairs: undefined, foreign: !f.from.includes('here'), fault: f });
     const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: claim ?? '', holds: sha => { claim = sha; }, started: () => {
       started = true;
       const s = buildState(home);
@@ -504,7 +508,9 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
   if (!found) return nothing;
   if (why) return refused(why);
   const [id, a] = found;
-  const f = findings(home, true).find(item => item.id === id);
+  // The words it was built from: a fault of another member is not on this one's own list, and may be gone from there.
+  const own = findings(home, true).find(item => item.id === id);
+  const f = a.fault ?? (own && { ...own, from: ['here'] });
   const [pair, repo] = [assistants(set), await sourceRepo(set)];
   if (!f || !a.broken || !a.head) return nothing;
   if (process.platform === 'win32' || !pair || !repo) return refused('it needs macOS or Linux, a coding assistant and a known repository');
@@ -513,28 +519,29 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
   return atWork(home, set, id, async clean => {
     const git = gitIn(clean);
     let started = false;
+    // Counted from here: whatever ends it early must not have it begin again for ever, ahead of everything else.
+    change({ repairs: (a.repairs ?? 0) + 1 });
     const gaveUp = (message: string): Result => { change({ waiting: message.slice(0, 300) }); return { status: 'gave-up', message: `#${a.pr}: ${message}` }; };
     try {
       // Somebody may have started the check again since, merged it, or taken it over. gh shows the newest attempt's log.
       const p = await lookAt(deps, repo, a.pr!);
       const failed = p.state === 'OPEN' ? failedChecks(a, p) : [];
-      if (!failed.length) { change({ broken: undefined }); return { status: 'nothing', message: `#${a.pr} has no failed check to repair any more.` }; }
+      if (!failed.length) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} has no failed check to repair any more.` }; }
       const names = failed.map(c => c.name);
       const problems: string[] = [];
       for (const c of failed) problems.push(failedThere(c.name, whatFailed(await deps.gh('run', 'view', '--job', c.job, '-R', repo, '--log-failed'))));
       await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: quiet });
       const base = (await git('rev-parse', 'HEAD')).trim();
       const there = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`).then(out => out.trim(), () => '');
-      if (there !== a.head) { change({ broken: undefined }); return { status: 'nothing', message: `#${a.pr} changed meanwhile; it is left alone.` }; }
+      if (there !== a.head) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} changed meanwhile; it is left alone.` }; }
       // GitHub checks the change together with today's main, so that is what has to be repaired.
       const joined = await git('merge-tree', '--write-tree', base, a.head!).then(out => out.trim(), () => '');
-      if (!/^[0-9a-f]{40,64}$/.test(joined)) { change({ broken: undefined }); return gaveUp('it conflicts with main; a person settles that'); }
+      if (!/^[0-9a-f]{40,64}$/.test(joined)) { change({ repairs: maxRepairs }); return gaveUp('it conflicts with main; a person settles that'); }
       const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: a.head!, holds: () => undefined,
         mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names }, started: () => {
           started = true;
           const s = buildState(home);
           if (!opts.asked) s.runs = [...s.runs, Date.now()].slice(-50);
-          s.attempts[id].repairs = (s.attempts[id].repairs ?? 0) + 1;
           storeState(home, s);
         } });
       if (stopping && done.status !== 'opened') throw new Error('stopped by hand');
@@ -542,7 +549,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       if (done.status === 'not-code') change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
       return gaveUp(done.message);
     } catch (error) {
-      if (stopping && started) { const s = buildState(home); s.attempts[id].repairs = (s.attempts[id].repairs ?? 1) - 1; if (!opts.asked) s.runs.pop(); storeState(home, s); }
+      if (stopping) { const s = buildState(home); s.attempts[id].repairs = a.repairs ?? 0; if (started && !opts.asked) s.runs.pop(); storeState(home, s); }
       return gaveUp(`could not finish the repair: ${tail(error instanceof Error ? error.message : String(error), 300)}`);
     }
   });
@@ -556,7 +563,7 @@ function remember(home: string, f: Finding, change: Partial<Attempt> & Pick<Atte
   storeState(home, s);
 }
 
-interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[] }; repo: string; f: Finding;
+interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[] }; repo: string; f: PackFinding;
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void;
   mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[] } }
 
@@ -602,10 +609,17 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   let kept: { tree: string; files: string[]; ran: string[] } | undefined;
   let files: string[] = [];
   started();
+  let asked = pair;
   for (let round = 1; round <= rounds && Date.now() < until; round++) {
     deps.log(round === 1 ? `${mend ? `Repairing #${mend.pr}` : 'Building'} ${f.id}: ${f.subject}` : `Round ${round}: ${problems.length} thing(s) to fix`);
     kept = undefined;
-    const { answer, out } = await ask(pair.writer, 'task.md', task(f, problems), report);
+    let { answer, out } = await ask(asked.writer, 'task.md', task(f, problems), report);
+    const other = !answer && notSignedIn(out) && !set.writer && !set.reader ? assistants(set, name => name !== asked.writer[0] && installed(name)) : undefined;
+    if (other) {
+      deps.log(`${asked.writer[0]} is not signed in here; ${other.writer[0]} writes and reads`);
+      asked = other;
+      ({ answer, out } = await ask(asked.writer, 'task.md', task(f, problems), report));
+    }
     if (!answer) return { status: 'gave-up', message: `The writer gave no usable answer: ${tail(out, 200)}` };
     if (!answer.fixed) return { status: 'not-code', message: `No code change: ${answer.reason}` };
     said = answer;
@@ -640,7 +654,12 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     if (result.failed) { problems = [result.failed]; continue; }
     if (await snapshot() !== tree) { problems = ['Files in the checkout changed while the checks ran. A test must clean up after itself.']; continue; }
     deps.log('A second reader is reading it');
-    const read = await ask(pair.reader, 'review.md', review(f, said, diff, result.ran), verdict);
+    let read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran), verdict);
+    if (!read.answer && notSignedIn(read.out) && !set.reader && asked.reader[0] !== asked.writer[0]) {
+      deps.log(`${asked.reader[0]} is not signed in here; ${asked.writer[0]} reads too, in a session of its own`);
+      asked = { ...asked, reader: assistants(set, name => name === asked.writer[0])?.reader ?? asked.reader };
+      read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran), verdict);
+    }
     problems = !read.answer ? ['The second reader gave no usable answer.'] : read.answer.problems.length ? read.answer.problems :
       read.answer.ok ? [] : ['The second reader objected without saying why.'];
     kept = { tree, files, ran: result.ran };
@@ -668,8 +687,8 @@ ${plain(said.change)}
 
 1. **Answers** finding ${f.id}.
 2. **Checks** run where it was built: ${kept.ran.join(', ') || 'none, no local check covers these files'}. CI's private-text check and the Mac app build were not run there.
-3. **Second reader** (${pair.reader[0].split('/').pop()}, in a session of its own): ${approved ? 'no objection left' : `still objects:\n${objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n')}`}
-4. **Not run on a live member.**${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
+3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved ? 'no objection left' : `still objects:\n${objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n')}`}
+4. **Not run on a live member.**${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}
 ${mend ? `\nRepaired after ${mend.names.join(' and ')} failed on GitHub. The words above are about the whole change as it is now.\n` : ''}
 Built by \`openrappter builder\` (docs/builder.md).
@@ -677,20 +696,24 @@ Built by \`openrappter builder\` (docs/builder.md).
   if (mend) {
     if (!approved) return { status: 'gave-up', message: `the second reader objects to the repair: ${tail(objections.join('; '), 200)}` };
     if (stopping || (!opts.asked && buildSettings(home).mode === 'off')) return { status: 'gave-up', message: 'Stopped by hand' };
-    const next = await commit(clean, kept.tree, mend.head, `${title}\n\nRepair after ${mend.names.join(', ')} failed; takes in main.\n\nfinding ${f.id}\nWritten by ${pair.writer[0].split('/').pop()}, read by ${pair.reader[0].split('/').pop()}.`, base);
+    // It took a while. Whoever wrote on it, closed it, or got the check through meanwhile has it now.
+    const now = await lookAt(deps, repo, mend.pr);
+    if (now.state !== 'OPEN' || !failedChecks(buildState(home).attempts[f.id], now).length) return { status: 'gave-up', message: 'left alone: it changed hands while it was being repaired' };
+    const next = await commit(clean, kept.tree, mend.head, `${title}\n\nRepair after ${mend.names.join(', ')} failed; takes in main.\n\nfinding ${f.id}\nWritten by ${asked.writer[0].split('/').pop()}, read by ${asked.reader[0].split('/').pop()}.`, base);
     // Only on top of the commit it knows: whoever pushed meanwhile keeps their work.
     await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${mend.head}`, deps.remote(repo), `${next}:refs/heads/${branch}`);
     const s = buildState(home);
-    Object.assign(s.attempts[f.id], { head: next, approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined, waiting: 'repaired; its checks run again' });
+    Object.assign(s.attempts[f.id], { outcome: 'opened', head: next, approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined, waiting: 'repaired; its checks run again' });
     storeState(home, s);
     const file = join(folder(home), 'body.md');
     writeFileSync(file, body);
     // In its text, not as a comment: a comment is a person's word, and leaves the rest to them.
     await deps.gh('pr', 'edit', String(mend.pr), '-R', repo, '--title', title, '--body-file', file);
+    if (now.isDraft) await deps.gh('pr', 'ready', String(mend.pr), '-R', repo); // It was a draft for objections that are settled.
     return { status: 'opened', message: `Repaired #${mend.pr} in ${repo}.` };
   }
   const head = await commit(clean, kept.tree, base,
-    `${title}\n\nfinding ${f.id}\nWritten by ${pair.writer[0].split('/').pop()}, read by ${pair.reader[0].split('/').pop()}.`);
+    `${title}\n\nfinding ${f.id}\nWritten by ${asked.writer[0].split('/').pop()}, read by ${asked.reader[0].split('/').pop()}.`);
   const local = opts.local || (!opts.asked && buildSettings(home).mode === 'off'); // Switched off while it was working.
   if (local) {
     writeFileSync(join(folder(home), 'result.md'), `# ${title}\n\n${body}`);
@@ -701,7 +724,7 @@ Built by \`openrappter builder\` (docs/builder.md).
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped by hand' }; }
   // Noted before asking for the pull request: should this copy go down now, it knows its own by the commit.
-  remember(home, f, { outcome: 'building', head, approved, files, based });
+  remember(home, f, { outcome: 'building', head, approved, files, based, foreign: !f.from.includes('here') });
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.
@@ -785,7 +808,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
       }
       if (p.state === 'MERGED') {
-        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), waiting: undefined });
+        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), mergedAt: Date.parse(p.mergedAt ?? '') || undefined, waiting: undefined });
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
       lines.push(`#${a.pr} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}`);

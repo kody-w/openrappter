@@ -14,6 +14,8 @@ openrappter builder run [id]      # build one finding now
 openrappter builder run --local   # the same, but keep it here as <home>/build/result.patch
 openrappter builder follow        # look at its open pull requests now
 openrappter builder repair [id]   # repair one whose checks failed on GitHub
+openrappter builder prove [number]   # does it now find the faults it once let through?
+openrappter builder repair <id or number> --read notes.md   # repair what an outside read of it found
 ```
 
 Ctrl-C stops a build and frees what it held.
@@ -46,12 +48,18 @@ work. So what comes of a fault only another member saw is a pull request a perso
    what ran, and what passed only then. CI adds its private-text check and the other systems.
 5. The **reader** gets the fault and the diff and looks for reasons not to merge. It is a different assistant when two
    are installed, always a session of its own, and it cannot edit.
-6. Failed checks and objections go back to the writer, three rounds at most.
-7. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
+6. When the reader has no objection left, the **breaker** tries to break the change by running it, with throwaway tests for
+   the states the change's own tests leave out. It has the writer's tools and a session of its own, and is `claude`
+   where that is installed. It works in a throwaway copy, so nothing of its
+   trials can get into the change. It must leave the
+   tests it ran and say what each showed. They are run once more: its word alone counts for nothing. Without that, twice, the change becomes a draft. With a `writer` or `reader` of your own
+   in the settings there is a breaker only if you name one (`builder.breaker`).
+7. Failed checks, objections and what broke go back to the writer, three rounds at most.
+8. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
    pack, home folder paths, common kinds of key. Binary files, links and files git ignores are refused, because nobody
    could read them. It is a search for known shapes, not a proof: a name of three letters
    or fewer is found only next to `/`, `\` or `@`, and one that is an ordinary word, such as `main` or `dev`, not at all.
-8. Opens the pull request. If the reader still objects it is a draft that lists the objections. If the checks never
+9. Opens the pull request. If the reader still objects, or the breaker still breaks it, it is a draft that lists the objections. If the checks never
    passed nothing is published.
 
 What the reader reads and what is pushed are the same git tree, taken once, and the checks ran with exactly those files in
@@ -71,6 +79,27 @@ A build runs its checks on one machine; GitHub runs them on three systems. When 
 
 After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,
 reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alone. A check no machine took is not a failure. A repair counts toward `perDay`, and comes before a new build.
+
+## When somebody reads it and finds faults
+
+Checks and the builder's own reader miss things. `openrappter builder repair <number> --read <file>` gives the writer the
+words of whoever read and tried the pull request, and the same road follows: checks, reader, breaker, and a push on top of the
+branch only without an objection. It works on a pull request this machine opened, still at the commit it made. It is asked
+for by hand, on this machine: comments on GitHub never start it, because anybody can write those. It does not count as one
+of the two repairs.
+
+Once repaired, it notes a second fault, about **itself**: which step let this through. That one is built like any other, and
+because it changes the builder's own code, a person merges it.
+
+## Whether it got better
+
+Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`), and
+one from this repository comes with every copy. `openrappter builder prove [number]` gives them to the breaker again, on the
+main of that day, with no word of the answer or of what came later in its task, in its copy or beside it. It is not locked in:
+a session that went looking through the whole machine could find both. Another session, which sees only the two texts, says
+whether it named the fault. The result goes to `<home>/build/proofs.jsonl` with the build it ran on. So a change to the builder
+can be judged by what it finds, not by how it reads. One run says that it can, not how often. It uses your assistant's plan
+and runs only when asked.
 
 ## What it merges
 

@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On Windows, a judge or healer that runs too long is ended, and a script can receive the daily digest.** The time limit signalled a process group, which Windows does not have, so the program ran on.
 - **A machine short of memory still looks after itself.** Below 4 GB free the whole resting pass was skipped, on a laptop in daily use for hours on end: no pulse, no update question, and outdated questions stayed open. Only the heavy steps are left out now.
 - **On Windows the gateway no longer opens a console for every small program it starts.** It runs without a window, so Windows made one each time, about two seconds a call. An inventory scan took 45 to 60 seconds, around the clock; it now takes about four.
+- **On Windows two programs saving a memory at once no longer lose one.** The Python memory agent locked its file on macOS and Linux only. On every system it also no longer takes a damaged file for an empty one, which erased the rest at the next save.
 
 ### Added
 

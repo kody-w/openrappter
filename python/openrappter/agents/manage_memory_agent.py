@@ -13,6 +13,7 @@ import json
 import os
 import re
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
@@ -210,7 +211,13 @@ class ManageMemoryAgent(BasicAgent):
         """Store or explicitly change disclosure of a memory."""
         with self._memory_lock:
             with self._file_transaction_lock():
-                return self._perform_locked(**kwargs)
+                try:
+                    return self._perform_locked(**kwargs)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    return json.dumps({
+                        "status": "error",
+                        "message": "The memory file is damaged, so nothing was changed."
+                    })
 
     def _perform_locked(self, **kwargs):
         action = kwargs.get("action", "remember")
@@ -261,10 +268,15 @@ class ManageMemoryAgent(BasicAgent):
     def _load_memories(self) -> dict:
         """Load memories from file."""
         if self.memory_file.exists():
-            try:
-                return json.loads(self.memory_file.read_text())
-            except json.JSONDecodeError:
-                return {}
+            # Not an empty file: saving over it would erase everything remembered. Another program may be
+            # halfway through writing it, so look again before giving up.
+            for last in (False, False, False, True):
+                try:
+                    return json.loads(self.memory_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    if last:
+                        raise
+                    time.sleep(0.1)
         return {}
     
     def _save_memories(self, memories: dict):
@@ -291,6 +303,21 @@ class ManageMemoryAgent(BasicAgent):
             except FileNotFoundError:
                 pass
 
+    @staticmethod
+    def _lock_windows(descriptor: int, patience: float = 60.0) -> None:
+        """Wait for the first byte of the lock file, as flock does for the whole file elsewhere."""
+        import msvcrt
+
+        until = time.monotonic() + patience
+        while True:
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            try:
+                return msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+            except OSError:
+                if time.monotonic() > until:
+                    raise
+                time.sleep(0.02)
+
     @contextmanager
     def _file_transaction_lock(self):
         self.memory_file.parent.mkdir(parents=True, exist_ok=True)
@@ -302,9 +329,7 @@ class ManageMemoryAgent(BasicAgent):
 
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
             except ImportError:
-                # The iMessage service is macOS-only; retain thread safety on
-                # platforms without fcntl for general OpenRappter use.
-                pass
+                self._lock_windows(descriptor)
             yield
         finally:
             try:
@@ -312,7 +337,7 @@ class ManageMemoryAgent(BasicAgent):
 
                 fcntl.flock(descriptor, fcntl.LOCK_UN)
             except ImportError:
-                pass
+                pass  # Windows lets go when the file is closed, below.
             os.close(descriptor)
     
     def _store_memory(

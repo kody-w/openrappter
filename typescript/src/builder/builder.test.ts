@@ -990,6 +990,55 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     return quiet;
   };
 
+  it('is not merged under the old words when GitHub took the new ones late and main came in between', async () => {
+    const quiet = await muted();
+    configure({ mode: 'merge', mergePaths: ['src.js', 'src.test.ts'] });
+    const s = buildState(home), own = tip(), withMain = 'c'.repeat(40), main = 'd'.repeat(40);
+    s.attempts[f.id].based = 1; // Long ago, so main is to be taken in first.
+    storeState(home, s);
+    const green = (sha: string) => ({ ...failing(sha), statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }], mergeStateStatus: 'CLEAN' });
+    pr = green(own);
+    const api = (from: Deps): Deps => ({ ...from, gh: async (...args) => {
+      calls.push(args);
+      if (args[1] === 'diff') return 'diff --git a/a b/a\n+fixed';
+      if (args.includes('PUT')) { pr = green(withMain); return ''; }
+      if (args[0] === 'api') return args[1].includes('/commits/') ? `web-flow ${own} ${main}` : args[1].endsWith(main) ? '0' : '1';
+      if (args[1] === 'merge') { pr = { ...(pr as object), state: 'MERGED' }; return ''; }
+      return from.gh(...args);
+    } });
+    expect((await followPulls(home, api(quiet)))[0]).toContain('did not take its new text');
+    expect(calls.some(c => c.includes('PUT'))).toBe(false);
+    words = '';
+    for (let look = 0; look < 3; look++) await followPulls(home, api(deps()));
+    expect(calls.some(c => c.includes('PUT'))).toBe(true);
+    expect(words).toContain('Repaired after Windows failed on GitHub');
+    const order = calls.map(c => c[1]).filter(verb => verb === 'edit' || verb === 'merge');
+    expect(order.indexOf('edit')).toBeLessThan(order.indexOf('merge'));
+    expect(mine()).toMatchObject({ outcome: 'merged' });
+  });
+
+  it('does not merge when the first look still showed the commit before the repair', async () => {
+    const before = head;
+    await muted();
+    configure({ mode: 'merge', mergePaths: ['src.js', 'src.test.ts'] });
+    const own = tip(), green = (sha: string) => ({ ...failing(sha), statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }], mergeStateStatus: 'CLEAN' });
+    pr = green(before);
+    const from = deps().gh;
+    let looks = 0;
+    const late = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && ++looks === 2) pr = green(own); return from(...args); } };
+    expect((await followPulls(home, late))[0]).toContain('does not show it yet');
+    expect(did('merge')).toEqual([]);
+    expect(mine().unsaid).toBeDefined();
+  });
+
+  it('gives a title that is the same after GitHub trimmed it', async () => {
+    writer(`fs.writeFileSync('src.js',fs.readFileSync('src.js','utf8')+' everywhere');fs.appendFileSync('src.test.ts','\\nmore');${says(",title:'" + 'x'.repeat(99) + " and more'")}`);
+    await twice();
+    await repair(home, deps(), { asked: true });
+    const edit = did('edit').at(-1)!;
+    expect(edit[edit.indexOf('--title') + 1]).toBe('x'.repeat(99));
+  });
+
   it('still sees what became of it when GitHub never takes the text', async () => {
     const quiet = await muted();
     pr = { ...failing(tip()), statusCheckRollup: [] };

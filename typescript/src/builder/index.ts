@@ -183,7 +183,7 @@ export function lastJson<T>(text: string, shape: z.ZodType<T>): T | undefined {
   }
 }
 // Too long is cut, not refused: the first real run lost a finished fix to one long sentence.
-const line = (max: number) => z.string().trim().min(1).transform(text => text.slice(0, max));
+const line = (max: number) => z.string().trim().min(1).transform(text => text.slice(0, max).trim());
 const report = z.union([
   z.object({ fixed: z.literal(true), title: line(100), cause: line(1500), change: line(2500), left: z.string().default('').transform(text => text.slice(0, 2500)) }),
   z.object({ fixed: z.literal(false), reason: line(600) }),
@@ -414,7 +414,7 @@ const lookAt = async (deps: Deps, repo: string, pr: number) => pull.parse(JSON.p
   'number,title,body,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments,mergedAt')));
 
 const wordsFor = (home: string, id: string) => join(folder(home), `words-${id}.md`);
-const wordsOf = (p: { title: string; body: string }) => createHash('sha256').update(`${p.title}\n${p.body.replaceAll('\r\n', '\n').trim()}`).digest('hex');
+const wordsOf = (p: { title: string; body: string }) => createHash('sha256').update(`${p.title.trim()}\n${p.body.replaceAll('\r\n', '\n').trim()}`).digest('hex');
 /**
  * Give a repaired pull request its new title and text, and take it out of draft: the objections it was one for are
  * settled. A draft a person made is a hold, and stays one. `p` is how it was just seen. Once a person wrote on it, changed it or closed it, the words are theirs.
@@ -826,21 +826,23 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
     const look = () => lookAt(deps, repo!, a.pr!);
     try {
       let p = await look();
-      let mute = '';
-      if (a.unsaid) {
-        try { await sayRepaired(home, deps, repo!, id, a, p); p = await look(); }
-        catch (error) { mute = `repaired; GitHub did not take its new text yet (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`; }
-      }
+      // First of all: with main taken in it is still its own, also for the words that are not said yet.
       if (p.state === 'OPEN' && a.refreshing && p.headRefOid !== a.head &&
         await onlyTookInMain(deps, repo!, a.head!, p.headRefOid) && a.patch === await patchOf(deps, repo!, a.pr!)) {
         Object.assign(a, { head: p.headRefOid, based: a.asked ?? 0, asked: undefined, refreshing: undefined, patch: undefined });
+      }
+      let mute = '';
+      if (a.unsaid) {
+        // Not said and not dropped: GitHub still showed the commit before the repair.
+        try { await sayRepaired(home, deps, repo!, id, a, p); p = await look(); if (a.unsaid) mute = 'repaired; GitHub does not show it yet'; }
+        catch (error) { mute = `repaired; GitHub did not take its new text yet (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`; }
       }
       if (p.state === 'OPEN') {
         // Behind main is the one thing GitHub can object to that taking main in settles.
         const isBehind = p.mergeStateStatus === 'BEHIND';
         let wait = holdsMerge(set, a, isBehind ? { ...p, mergeStateStatus: 'CLEAN' } : p);
         // Green on the main of days ago says nothing about today's. Take main in first; the checks then run again.
-        if (!wait && (isBehind || Date.now() - a.based > fresh)) {
+        if (!wait && !mute && (isBehind || Date.now() - a.based > fresh)) {
           const behind = await deps.gh('api', `repos/${repo}/compare/main...${a.head}`, '-q', '.behind_by');
           if (!/^\d+$/.test(behind)) throw new Error('GitHub did not say how far behind main it is');
           if (behind !== '0') {

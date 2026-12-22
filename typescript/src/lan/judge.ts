@@ -66,6 +66,44 @@ if hook is not None:
 print(json.dumps(dict(name=a.name, metadata=a.metadata, tested=hook is not None)))
 `;
 
+// One real past call, in a sandbox of its own. Exit 3 only when the version broke by its own fault. One that says it could not
+// do it is not held against. One that reaches outside itself is not tried at all: the sandbox withholds the network and files, so
+// it may trip there on what it was refused, and a version that pretends must not win by that.
+const broke = 3;
+const outside = {
+  js: /\b(?:import|require|fetch|process|globalThis|global|WebSocket|XMLHttpRequest|eval|Function)\b/,
+  py: /^\s*(?:from|import)\s+(?!(?:basic_agent|openrappter\.agents\.basic_agent|__future__|json|re|math|datetime|random|string|textwrap|collections|itertools|functools|statistics|typing)\b)|^\s*import\s.*,|\b(?:open|eval|exec|__import__)\s*\(/m,
+};
+const jsCall = `
+import { BasicAgent } from './BasicAgent.mjs';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const mod = await import(pathToFileURL(process.argv[2]));
+const Agent = mod.createAgent(BasicAgent);
+try { await new Agent().execute(JSON.parse(readFileSync(0, 'utf8'))); } catch (e) {
+  const own = [TypeError, ReferenceError, RangeError, SyntaxError].some(kind => e instanceof kind);
+  process.exit(own ? ${broke} : 0);
+}
+process.exit(0);
+`;
+const pyCall = `
+import sys, json, inspect, importlib.util, asyncio
+from openrappter.agents import basic_agent
+sys.modules['basic_agent'] = basic_agent
+spec = importlib.util.spec_from_file_location('candidate', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+cls, = [c for c in vars(mod).values() if inspect.isclass(c) and c.__module__ == mod.__name__
+        and issubclass(c, basic_agent.BasicAgent) and c.perform != basic_agent.BasicAgent.perform]
+try:
+    result = cls().execute(**json.loads(sys.stdin.read()))
+    if inspect.isawaitable(result): asyncio.run(result)
+except Exception as e:
+    own = isinstance(e, (NameError, TypeError, AttributeError, SyntaxError, RecursionError))
+    sys.exit(${broke} if own else 0)
+`;
+
 async function runtime(python: boolean) {
   const path = fileURLToPath(new URL(python ? './basic_agent.py' : '../agents/BasicAgent.js', import.meta.url));
   if (stat(path)) return readFileSync(path, 'utf8');
@@ -106,18 +144,32 @@ function stage(dir: string, c: Candidate) {
   return file;
 }
 
-export async function judge(name: string, text?: string) {
+export async function judge(name: string, text?: string, life: string[] = []) {
   const python = name.endsWith('.py');
   const base = await runtime(python);
   const tool = text === undefined ? undefined : command(text);
   const runner = python ? py : js;
   const executable = python ? command('python3') : command('node');
-  const digest = hash(JSON.stringify(['absorb-v1', hash(readFileSync(new URL(import.meta.url))), hash(base), executable.digest, tool?.digest]));
+  const digest = hash(JSON.stringify(['absorb-v2', hash(readFileSync(new URL(import.meta.url))), hash(base), executable.digest, tool?.digest]));
   function prepare(dir: string, c: Candidate) {
     const file = stage(dir, c);
     if (python) mkdirSync(join(dir, 'openrappter/agents'), { recursive: true });
     writeFileSync(join(dir, python ? 'openrappter/agents/basic_agent.py' : 'BasicAgent.mjs'), base, { flag: 'wx' });
     return file;
+  }
+  async function breaks(c: Candidate, call: string) {
+    try {
+      return await scratch(async dir => {
+        const file = prepare(dir, c);
+        const script = join(dir, python ? '_call.py' : '_call.mjs');
+        writeFileSync(script, python ? pyCall : jsCall, { flag: 'wx' });
+        return (await runIsolated(dir, [...executable.stage(dir), script, file], c.copies, call)).code === broke;
+      });
+    } catch (e) {
+      // Slow or loud may be how it is. No sandbox at all stops the judging.
+      if (e instanceof Error && /^Unable to judge: (?:timeout|too much output)$/.test(e.message)) return false;
+      throw e;
+    }
   }
   async function evaluate(c: Candidate): Promise<Verdict> {
     const loaded = await scratch(async dir => {
@@ -151,11 +203,15 @@ export async function judge(name: string, text?: string) {
       if (result.code) return { score: null, notes: `Failed ${test}` };
     }
     if (external) return external;
+    let broken = false;
+    const alone = !outside[python ? 'py' : 'js'].test(c.bytes.toString('utf8'));
+    if (alone) for (const call of life) if (await breaks(c, call)) { broken = true; break; }
     const props = Object.values(loaded.metadata.parameters.properties);
     const docs = props.filter(p => p.description?.trim()).length;
     const tested = loaded.tested || c.tests.size > 0;
-    const score = 6 + Number(tested) + 0.5 + (props.length ? 0.5 * docs / props.length : 0);
-    return { score, notes: `Loaded, described; ${docs}/${props.length} documented; ${tested ? 'tests passed' : 'no tests'}` };
+    const score = 6 + Number(tested) + 0.5 + (props.length ? 0.5 * docs / props.length : 0) - (broken ? 2 : 0);
+    // No counts here: these notes are part of the question, and one more remembered use must not ask it again.
+    return { score, notes: `${broken ? 'Broke on a past use. ' : ''}Loaded, described; ${docs}/${props.length} documented; ${tested ? 'tests passed' : 'no tests'}` };
   }
   return { digest, evaluate };
 }

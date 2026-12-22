@@ -24,6 +24,8 @@ import { tmpdir } from 'node:os';
 import { HOME_DIR } from '../env.js';
 import { pathToFileURL } from 'url';
 import { sameWish } from './WishAgent.js';
+import { forget } from '../lan/life.js';
+import { homeDir } from '../lan/peers.js';
 import { BasicAgent, grew, grownAgents, nextTurn, unfit } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
@@ -921,6 +923,7 @@ ${performBody}
       await fs.unlink(filePath);
       await fs.rm(`${filePath}.before`, { force: true });
       if (this.list()[fileName]) this.put(fileName);
+      forget(homeDir(), filePath);
       // Also from what is in use: here, and by the Assistant (takeInLearned).
       this.gone.set(filePath, nextTurn());
       for (const [loaded, agent] of this.loadedAgents) if (grownAgents.get(agent)?.file === filePath) this.loadedAgents.delete(loaded);

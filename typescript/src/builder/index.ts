@@ -13,12 +13,13 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { closeFinding, type Finding } from '../findings/index.js';
-import { packFindings } from '../findings/pack.js';
+import { common, packFindings } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
 import { buildSettings, buildState, folder, holdsMerge, mayStart, needsPerson, next, openPulls, pull, storeState,
   type Attempt, type Settings } from './state.js';
 export * from './state.js';
+export { common };
 
 const exec = promisify(execFile);
 const minute = 60_000;
@@ -204,8 +205,6 @@ function privateAddress(text: string): string | undefined {
 }
 
 const generic = /^(rappter-\d+|localhost|127\.0\.0\.1|0\.0\.0\.0|runner|root|user|admin|openrappter)$/i;
-/** Account names that say nothing about anyone, and are words in code. */
-export const common = /^(node|dev|developer|ubuntu|debian|fedora|docker|vagrant|ec2-user|pi|git|app|web|code|test|build|home|local|default|guest|mac|me|main|runner|root|user|admin)$/i;
 /** What must not leave this machine: its own names, its peers' names, addresses and tokens, home folders, keys. */
 export function privateIn(home: string, text: string): string | undefined {
   const names = [hostname(), hostname().replace(/\..*$/, ''), homedir(), home,
@@ -649,7 +648,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
   const lines: string[] = [];
   for (const [id, a] of repo ? mine : []) {
     const look = async () => pull.parse(JSON.parse(await deps.gh('pr', 'view', String(a.pr), '-R', repo!, '--json',
-      'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments')));
+      'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments,mergedAt')));
     try {
       let p = await look();
       if (p.state === 'OPEN' && a.refreshing && p.headRefOid !== a.head &&
@@ -679,7 +678,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
       }
       if (p.state === 'MERGED') {
-        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), waiting: undefined });
+        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), mergedAt: Date.parse(p.mergedAt ?? '') || undefined, waiting: undefined });
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
       lines.push(`#${a.pr} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}`);

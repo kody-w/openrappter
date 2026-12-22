@@ -33,6 +33,8 @@ const attempt = z.object({
   approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
+  /** When GitHub merged it, which can be long before it is noticed here. */
+  mergedAt: z.number().optional(),
 });
 export type Attempt = z.infer<typeof attempt>;
 const state = z.object({
@@ -57,9 +59,10 @@ const day = 86_400_000;
 const live = (a: Attempt) => a.outcome === 'opened' || a.outcome === 'draft';
 export const openPulls = (s: State) => Object.entries(s.attempts).filter(([, a]) => live(a));
 
-/** What pull requests from here fixed lately, to tell the members that wrote those faults down. */
-export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a]) => a.outcome === 'merged' && a.pr && Date.now() - a.at < 30 * day)
-  .map(([id, a]) => ({ id, pr: a.pr!, at: Math.round(a.at) })).slice(-50);
+/** What pull requests from here fixed lately, to tell the members that wrote those faults down. With the time of the
+ * merge: a fault seen after that is not fixed. */
+export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a]) => a.outcome === 'merged' && a.pr && a.mergedAt && Date.now() - a.at < 30 * day)
+  .map(([id, a]) => ({ id, pr: a.pr!, at: a.mergedAt! })).slice(-50);
 
 /** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
 export function next<T extends Finding>(list: T[], s: State): T | undefined {
@@ -97,7 +100,7 @@ export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> =
 export const pull = z.object({
   number: z.int(), state: z.string(), isDraft: z.boolean(), headRefOid: z.string(), mergeStateStatus: z.string(),
   files: z.object({ path: z.string() }).array(),
-  reviews: z.object({ state: z.string() }).array(), comments: z.unknown().array(),
+  reviews: z.object({ state: z.string() }).array(), comments: z.unknown().array(), mergedAt: z.string().nullish(),
   statusCheckRollup: z.object({ name: z.string().nullish(), context: z.string().nullish(), status: z.string().nullish(),
     conclusion: z.string().nullish(), state: z.string().nullish() }).array(),
 });

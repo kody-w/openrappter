@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as store from '../lan/peers.js';
 import { findingId, findings, note, settle } from './index.js';
-import { findingsRequest, gatherFindings, packFindings, replyFindings } from './pack.js';
+import { findingsRequest, gatherFindings, packFindings, replyFindings, without } from './pack.js';
 
 let home: string;
 const attic = { id: 'a'.repeat(43), name: 'Attic', host: '192.0.2.1', port: 1, token_we_use: 't' } as store.Peer;
@@ -27,6 +27,18 @@ it('gives what is open, without this member\'s own names, and keeps back a subje
   expect(item).toMatchObject({ kind: 'stall', subject: 'check-in', count: 1 });
   expect(item.detail).toBe('slow in ~/x on this machine');
   expect(item).not.toHaveProperty('builds');
+});
+
+it('takes names out in any case and any length, other members\' too, and never past the limit', () => {
+  const names: [string, string][] = [['/Us' + 'ers/kim', '~'], ['Kitchen-Box.local', 'this machine'], ['Kitchen-Box', 'this machine'], ['kim', 'user']];
+  expect(without('login failed for KIM on kitchen-box, in /Us' + 'ers/kim/x', names)).toBe('login failed for user on this machine, in ~/x');
+  expect(without('kimono and kitchen-boxes', names)).toBe('kimono and kitchen-boxes');
+  expect(without('kim '.repeat(300), names)).toHaveLength(600);
+  note(home, 'note', 'long', `${hostname()} `.repeat(200)); // One long one does not stop the others.
+  note(home, 'update', 'build abc', 'this machine can no longer reach cellar at 192.0.2.1; RAPPTER-1 answers');
+  note(home, 'note', 'Cellar is slow', 'x');
+  expect(open().map(i => i.subject).sort()).toEqual(['build abc', 'long']);
+  expect(open().find(i => i.kind === 'update')?.detail).toBe('this machine can no longer reach another member at its address; RAPPTER-1 answers');
 });
 
 it('closes what a member says it fixed, unless it was seen again since', () => {

@@ -45,8 +45,9 @@ closes it, unless it saw it again since. What a member said is kept for a day.
 ## What stays private
 
 A finding names machines, paths and builds. It goes to paired members at most,
-and a member first takes its own name, user name and home folder out of the text;
-one that names them in its subject stays where it is. Nothing here posts to GitHub
+and a member first takes its own names, user name, home folder and the names and
+addresses of the members it knows out of the text; one that names them in its
+subject stays where it is. Nothing here posts to GitHub
 or anywhere else. Whoever picks an item up writes the public issue or pull request
 in their own words and leaves private names out.
 

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, privateWhere, run,
+import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, plain, privateIn, privateWhere, run,
   storeState, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -455,6 +455,11 @@ describe('merging its own', () => {
     expect(did('merge')).toEqual([['pr', 'merge', '7', '-R', 'someone/rappter', '--squash', '--match-head-commit', head]]);
     expect(findings(home)).toEqual([]);
     expect(findings(home, true)[0].closed?.why).toBe('fixed in #7');
+    // Other members are told with the time of the merge, not of noticing it; without one they are not told.
+    const s = buildState(home);
+    expect(fixedHere(s)).toEqual([]);
+    s.attempts[f.id].mergedAt = 1_797_000_000_000;
+    expect(fixedHere(s)).toEqual([{ id: f.id, pr: 7, at: 1_797_000_000_000 }]);
     expect(buildState(home).attempts[f.id].tries).toBe(0);
   });
 

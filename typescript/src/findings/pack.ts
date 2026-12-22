@@ -8,7 +8,7 @@ import { homedir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { call } from '../lan/client.js';
-import { peers, save, type LocalPeer, type Peer } from '../lan/peers.js';
+import { config, peers, save, type LocalPeer, type Peer } from '../lan/peers.js';
 import { finding, findingId, findings, settle, type Finding } from './index.js';
 
 const shared = finding.omit({ builds: true, closed: true }).strip();
@@ -19,12 +19,22 @@ export const findingsRequest = z.object({
 });
 export type Fixed = z.infer<typeof findingsRequest>['fixed'];
 
-/** This member's own names, taken out of text that leaves it. */
-function without(text: string) {
-  const names: [string, string][] = [[homedir(), '~'], [hostname(), 'this machine'], [hostname().replace(/\..*$/, ''), 'this machine']];
+/** Account names that say nothing about anyone, and are words in code. */
+export const common = /^(node|dev|developer|ubuntu|debian|fedora|docker|vagrant|ec2-user|pi|git|app|web|code|test|build|home|local|default|guest|mac|me|main|runner|root|user|admin)$/i;
+/** Names of this member and of those it is paired with, taken out of text that leaves it: whole words, in any case. */
+export function without(text: string, names: [string, string][]) {
+  for (const [name, put] of names) {
+    const plain = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`(?<![\\w-])${plain}(?![\\w-])`, 'gi'), put);
+  }
+  return text.slice(0, 600);
+}
+function known(home: string) {
+  const names: [string, string][] = [[homedir(), '~'], [hostname(), 'this machine'], [hostname().replace(/\..*$/, ''), 'this machine'],
+    [config(home).lan.name, 'this machine'], ...peers(home).flatMap((p): [string, string][] => [[p.name, 'another member'], [p.host, 'its address']])];
   try { names.push([userInfo().username, 'user']); } catch { /* No name to look for. */ }
-  for (const [name, put] of names) if (name.length > 3) text = text.split(name).join(put);
-  return text;
+  // A call sign (RAPPTER-1) says nothing about anyone, and tells the reader which member is meant.
+  return names.filter(([name]) => name.length > 1 && !common.test(name) && !/^rappter-\d+$/i.test(name));
 }
 
 /** Answer a paired member: close what it fixed, unless it was seen again since, and give what is open here. */
@@ -33,9 +43,10 @@ export function replyFindings(home: string, peer: Peer, request: z.infer<typeof 
     const item = findings(home).find(f => f.id === id);
     if (item && item.last <= at) settle(home, item.kind, item.subject, `fixed in #${pr}, says ${peer.name}`);
   }
-  return findings(home).slice(0, most).map(item => shared.parse({ ...item, detail: without(item.detail) }))
-    // The id is made from the subject, and is the lock between builders: a subject that would change stays here.
-    .filter(item => without(item.subject) === item.subject);
+  const names = known(home);
+  // The id is made from the subject, and is the lock between builders: a subject that would change stays here.
+  return findings(home).filter(item => without(item.subject, names) === item.subject).slice(0, most)
+    .flatMap(item => shared.safeParse({ ...item, detail: without(item.detail, names) }).data ?? []);
 }
 
 const folder = (home: string) => join(home, 'findings', 'pack');

@@ -41,13 +41,6 @@ interface ToolInfo {
   description?: string;
 }
 
-interface AgentFileEntry {
-  name: string;
-  path: string;
-  size?: number;
-  modified?: string;
-}
-
 interface CronJob {
   id: string;
   name?: string;
@@ -60,7 +53,7 @@ interface CronJob {
   status?: string;
 }
 
-type DetailTab = 'overview' | 'skills' | 'channels' | 'tools' | 'files' | 'cron';
+type DetailTab = 'overview' | 'skills' | 'channels' | 'tools' | 'cron';
 
 /* ------------------------------------------------------------------ */
 /*  Component                                                          */
@@ -80,14 +73,6 @@ export class OpenRappterAgents extends LitElement {
   @state() private skills: SkillInfo[] = [];
   @state() private skillsLoading = false;
   @state() private skillsError = '';
-
-  @state() private filesList: AgentFileEntry[] = [];
-  @state() private filesLoading = false;
-  @state() private filesError = '';
-  @state() private activeFile: string | null = null;
-  @state() private fileContents: Record<string, string> = {};
-  @state() private fileDrafts: Record<string, string> = {};
-  @state() private fileSaving = false;
 
   @state() private cronJobs: CronJob[] = [];
   @state() private cronLoading = false;
@@ -395,45 +380,6 @@ export class OpenRappterAgents extends LitElement {
       font-family: 'SF Mono', 'Fira Code', monospace;
     }
 
-    .toggle {
-      position: relative;
-      width: 36px;
-      height: 20px;
-      flex-shrink: 0;
-    }
-
-    .toggle input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-      position: absolute;
-    }
-
-    .toggle .slider {
-      position: absolute;
-      inset: 0;
-      background: var(--bg-tertiary);
-      border-radius: 999px;
-      cursor: pointer;
-      transition: background 0.2s;
-      border: 1px solid var(--border);
-    }
-
-    .toggle .slider::before {
-      content: '';
-      position: absolute;
-      width: 14px;
-      height: 14px;
-      left: 2px;
-      top: 2px;
-      background: var(--text-secondary);
-      border-radius: 50%;
-      transition: transform 0.2s, background 0.2s;
-    }
-
-    .toggle input:checked + .slider { background: var(--accent); border-color: var(--accent); }
-    .toggle input:checked + .slider::before { transform: translateX(16px); background: white; }
-
     /* ===== channels tab ===== */
     .channel-row {
       display: flex;
@@ -548,128 +494,6 @@ export class OpenRappterAgents extends LitElement {
 
     .btn:hover { background: var(--border); }
 
-    /* ===== files tab ===== */
-    .files-layout {
-      display: flex;
-      gap: 1rem;
-      height: calc(100vh - 220px);
-      min-height: 300px;
-    }
-
-    .files-sidebar {
-      width: 220px;
-      min-width: 180px;
-      display: flex;
-      flex-direction: column;
-      background: var(--bg-secondary);
-      border: 1px solid var(--border);
-      border-radius: 0.5rem;
-      overflow: hidden;
-    }
-
-    .files-sidebar-header {
-      padding: 0.625rem 0.75rem;
-      font-size: 0.75rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--text-secondary);
-      border-bottom: 1px solid var(--border);
-    }
-
-    .files-list {
-      flex: 1;
-      overflow-y: auto;
-    }
-
-    .file-item {
-      padding: 0.5rem 0.75rem;
-      font-size: 0.8125rem;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      transition: background 0.12s;
-      border-left: 2px solid transparent;
-    }
-
-    .file-item:hover { background: var(--bg-tertiary); }
-    .file-item.active { background: var(--bg-tertiary); border-left-color: var(--accent); }
-
-    .file-item .file-icon { font-size: 0.875rem; opacity: 0.6; }
-
-    .file-item .file-name {
-      flex: 1;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      font-family: 'SF Mono', 'Fira Code', monospace;
-      font-size: 0.75rem;
-    }
-
-    .file-item .dirty-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--warning, #f59e0b);
-      flex-shrink: 0;
-    }
-
-    .file-editor {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      background: var(--bg-secondary);
-      border: 1px solid var(--border);
-      border-radius: 0.5rem;
-      overflow: hidden;
-    }
-
-    .file-editor-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0.5rem 0.75rem;
-      border-bottom: 1px solid var(--border);
-      font-size: 0.8125rem;
-    }
-
-    .file-editor-header .filename {
-      font-family: 'SF Mono', 'Fira Code', monospace;
-      font-size: 0.75rem;
-      color: var(--text-secondary);
-    }
-
-    .file-editor-actions {
-      display: flex;
-      gap: 0.375rem;
-    }
-
-    .file-editor textarea {
-      flex: 1;
-      width: 100%;
-      padding: 0.75rem;
-      background: var(--bg-primary);
-      color: var(--text-primary);
-      border: none;
-      font-family: 'SF Mono', 'Fira Code', monospace;
-      font-size: 0.75rem;
-      line-height: 1.6;
-      resize: none;
-      box-sizing: border-box;
-    }
-
-    .file-editor textarea:focus { outline: none; }
-
-    .file-no-selection {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--text-secondary);
-      font-size: 0.875rem;
-    }
-
     .btn-sm {
       padding: 0.25rem 0.625rem;
       font-size: 0.75rem;
@@ -769,58 +593,6 @@ export class OpenRappterAgents extends LitElement {
     this.skillsLoading = false;
   }
 
-  private async loadFiles() {
-    if (!this.selectedId) return;
-    this.filesLoading = true;
-    this.filesError = '';
-    try {
-      const result = await gateway.call<{ files: AgentFileEntry[] }>('agents.files.list', { agentId: this.selectedId });
-      this.filesList = result?.files ?? (Array.isArray(result) ? result as unknown as AgentFileEntry[] : []);
-    } catch (e) {
-      this.filesError = e instanceof Error ? e.message : 'Failed to load files';
-      this.filesList = [];
-    }
-    this.filesLoading = false;
-  }
-
-  private async loadFileContent(path: string) {
-    this.activeFile = path;
-    if (this.fileContents[path] != null) return;
-    try {
-      const result = await gateway.call<{ content: string }>('agents.files.read', { agentId: this.selectedId, path });
-      const content = typeof result === 'string' ? result : result?.content ?? '';
-      this.fileContents = { ...this.fileContents, [path]: content };
-      this.fileDrafts = { ...this.fileDrafts, [path]: content };
-    } catch {
-      this.fileContents = { ...this.fileContents, [path]: '// Failed to load file' };
-      this.fileDrafts = { ...this.fileDrafts, [path]: '// Failed to load file' };
-    }
-  }
-
-  private async saveFile(path: string) {
-    const content = this.fileDrafts[path];
-    if (content == null) return;
-    this.fileSaving = true;
-    try {
-      await gateway.call('agents.files.write', { agentId: this.selectedId, path, content });
-      this.fileContents = { ...this.fileContents, [path]: content };
-    } catch (e) {
-      console.error('Failed to save file:', e);
-    }
-    this.fileSaving = false;
-  }
-
-  private resetFile(path: string) {
-    const original = this.fileContents[path];
-    if (original != null) {
-      this.fileDrafts = { ...this.fileDrafts, [path]: original };
-    }
-  }
-
-  private isFileDirty(path: string): boolean {
-    return this.fileDrafts[path] != null && this.fileDrafts[path] !== this.fileContents[path];
-  }
-
   private async loadCronJobs() {
     this.cronLoading = true;
     try {
@@ -887,11 +659,6 @@ export class OpenRappterAgents extends LitElement {
     this.activeTab = 'overview';
     this.skills = [];
     this.skillsError = '';
-    this.filesList = [];
-    this.filesError = '';
-    this.activeFile = null;
-    this.fileContents = {};
-    this.fileDrafts = {};
     this.cronJobs = [];
   }
 
@@ -899,9 +666,6 @@ export class OpenRappterAgents extends LitElement {
     this.activeTab = tab;
     if (tab === 'skills' && this.skills.length === 0 && !this.skillsLoading) {
       this.loadSkills();
-    }
-    if (tab === 'files' && this.filesList.length === 0 && !this.filesLoading) {
-      this.loadFiles();
     }
     if (tab === 'cron' && this.cronJobs.length === 0 && !this.cronLoading) {
       this.loadCronJobs();
@@ -1002,7 +766,6 @@ export class OpenRappterAgents extends LitElement {
 
     const tabs: { id: DetailTab; label: string }[] = [
       { id: 'overview', label: 'Overview' },
-      { id: 'files', label: 'Files' },
       { id: 'tools', label: 'Tools' },
       { id: 'skills', label: 'Skills' },
       { id: 'channels', label: 'Channels' },
@@ -1030,7 +793,6 @@ export class OpenRappterAgents extends LitElement {
 
         <div class="tab-content">
           ${this.activeTab === 'overview' ? this.renderOverview(agent) : nothing}
-          ${this.activeTab === 'files' ? this.renderFiles() : nothing}
           ${this.activeTab === 'skills' ? this.renderSkills(agent) : nothing}
           ${this.activeTab === 'channels' ? this.renderChannels(agent) : nothing}
           ${this.activeTab === 'tools' ? this.renderTools(agent) : nothing}
@@ -1183,7 +945,7 @@ export class OpenRappterAgents extends LitElement {
         <div>
           <span style="font-size:0.875rem;font-weight:600;">Skills</span>
           <span class="chip chip-muted" style="margin-left:0.5rem;">
-            ${enabledCount}/${agentSkills.length} enabled
+            ${enabledCount}/${agentSkills.length} ready
           </span>
         </div>
         <button class="btn btn-sm" @click=${() => this.loadSkills()}>Refresh</button>
@@ -1211,14 +973,7 @@ export class OpenRappterAgents extends LitElement {
                   ${s.version
                     ? html`<span class="skill-version">v${s.version}</span>`
                     : nothing}
-                  <label class="toggle" title="${s.enabled ? 'Enabled' : 'Disabled'}">
-                    <input
-                      type="checkbox"
-                      .checked=${s.enabled}
-                      @change=${() => this.toggleSkill(s)}
-                    />
-                    <span class="slider"></span>
-                  </label>
+                  <span class="chip chip-muted">${s.enabled ? 'Ready' : 'Needs setup'}</span>
                 </div>
               `,
             )}
@@ -1226,16 +981,6 @@ export class OpenRappterAgents extends LitElement {
         `;
       })}
     `;
-  }
-
-  private async toggleSkill(skill: SkillInfo) {
-    try {
-      await gateway.call('skills.toggle', { id: skill.id, enabled: !skill.enabled });
-      skill.enabled = !skill.enabled;
-      this.requestUpdate();
-    } catch (e) {
-      console.error('Failed to toggle skill:', e);
-    }
   }
 
   /* ---- render: channels tab ---- */
@@ -1355,87 +1100,6 @@ export class OpenRappterAgents extends LitElement {
             </div>
           `
         : nothing}
-    `;
-  }
-
-  /* ---- render: files tab ---- */
-
-  private renderFiles() {
-    if (this.filesLoading) {
-      return html`<div class="loading-state">Loading files…</div>`;
-    }
-
-    if (this.filesError) {
-      return html`
-        <div class="error-banner">
-          ${this.filesError}
-          <button @click=${() => this.loadFiles()}>Retry</button>
-        </div>
-      `;
-    }
-
-    if (this.filesList.length === 0) {
-      return html`<div class="empty-tab">No workspace files for this agent.</div>`;
-    }
-
-    return html`
-      <div class="files-layout">
-        <div class="files-sidebar">
-          <div class="files-sidebar-header">Files (${this.filesList.length})</div>
-          <div class="files-list">
-            ${this.filesList.map(
-              (f) => html`
-                <div
-                  class="file-item ${this.activeFile === f.path ? 'active' : ''}"
-                  @click=${() => this.loadFileContent(f.path)}
-                >
-                  <span class="file-icon">📄</span>
-                  <span class="file-name" title=${f.path}>${f.name}</span>
-                  ${this.isFileDirty(f.path)
-                    ? html`<span class="dirty-dot" title="Unsaved changes"></span>`
-                    : nothing}
-                </div>
-              `,
-            )}
-          </div>
-        </div>
-
-        ${this.activeFile
-          ? this.renderFileEditor()
-          : html`<div class="file-no-selection">Select a file to view</div>`}
-      </div>
-    `;
-  }
-
-  private renderFileEditor() {
-    const path = this.activeFile!;
-    const draft = this.fileDrafts[path] ?? '';
-    const dirty = this.isFileDirty(path);
-
-    return html`
-      <div class="file-editor">
-        <div class="file-editor-header">
-          <span class="filename">${path}</span>
-          <div class="file-editor-actions">
-            ${dirty
-              ? html`
-                  <button class="btn btn-sm" @click=${() => this.resetFile(path)} ?disabled=${this.fileSaving}>Reset</button>
-                  <button class="btn btn-sm btn-primary" @click=${() => this.saveFile(path)} ?disabled=${this.fileSaving}>
-                    ${this.fileSaving ? 'Saving…' : 'Save'}
-                  </button>
-                `
-              : nothing}
-          </div>
-        </div>
-        <textarea
-          .value=${draft}
-          @input=${(e: Event) => {
-            const val = (e.target as HTMLTextAreaElement).value;
-            this.fileDrafts = { ...this.fileDrafts, [path]: val };
-          }}
-          spellcheck="false"
-        ></textarea>
-      </div>
     `;
   }
 

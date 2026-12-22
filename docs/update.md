@@ -58,7 +58,7 @@ While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build e
 is set once per machine in `config.json`:
 
 ```json
-{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30 } }
+{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30, "minFreeGB": 1 } }
 ```
 
 | mode | what happens when a newer build is out |
@@ -66,6 +66,9 @@ is set once per machine in `config.json`:
 | `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now |
 | `auto` | the machine updates itself |
 | `off` | nothing; run `openrappter update` yourself |
+
+By itself a machine takes a build only with `minFreeGB` of memory free, 1 GB unless you say otherwise. A yes on a card does
+not wait for that.
 
 Members take a build **one at a time**:
 

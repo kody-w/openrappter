@@ -21,6 +21,7 @@ import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings
 import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
 import { follow } from '../update/follow.js';
+import { updateSettings } from '../update/state.js';
 import { askPack, tendBuilder } from '../builder/watch.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
@@ -166,7 +167,7 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local, undefined, v.memory).catch(() => ['Check the update step: openrappter update --check']));
+    record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: openrappter update --check']));
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {

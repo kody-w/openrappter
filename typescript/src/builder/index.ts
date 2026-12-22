@@ -4,9 +4,9 @@
  * "The merge rule": what it cannot show, it leaves to a person. The assistants only edit files; every commit, push and
  * GitHub call is made here, from a second clone they are not given, after the checks and after looking for private text.
  */
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
 import { homedir, hostname, networkInterfaces, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -216,7 +216,7 @@ const report = z.union([
   z.object({ fixed: z.literal(false), reason: line(600) }),
 ]);
 const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default([]) });
-const trial = verdict.extend({ tried: line(600).array().min(1) });
+const trial = verdict.extend({ tried: line(600).array().default([]) });
 
 /** Ways to reach a person or a machine at home. Examples have their own: 192.0.2.x, name@example.com, +1 555. */
 function privateAddress(text: string): string | undefined {
@@ -624,10 +624,11 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
  * Repair a pull request of its own whose checks failed on GitHub twice on one commit. The writer gets what failed, on top
  * of today's main; the same checks and the second reader follow. Only a change the reader has no objection to is pushed.
  */
-/** By its number, else by how its finding's id begins, when that is only one. A finding's id can begin with digits too. */
+/** By its number, or by how its finding's id begins when that is only one. Digits alone are always a number: a change goes to its branch. */
 const named = <T extends [string, Attempt]>(which: string, open: T[]) => {
+  if (/^#?\d{1,9}$/.test(which)) return open.find(([, a]) => String(a.pr) === which.replace('#', ''));
   const by = open.filter(([id]) => id.startsWith(which));
-  return open.find(([, a]) => String(a.pr) === which.replace(/^#/, '')) ?? (by.length === 1 ? by[0] : undefined);
+  return by.length === 1 ? by[0] : undefined;
 };
 /** `read`: what somebody who read and tried the pull request found, given by hand on this machine. */
 export async function repair(home: string, deps: Deps, opts: { id?: string; asked?: boolean; read?: string } = {}): Promise<Result> {
@@ -712,15 +713,30 @@ interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void;
   mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[]; read?: boolean } }
 
-/** The breaker's copies. One it made unreadable stays until it can be removed, and is in nobody's way. */
+/** The breaker's copies. It may have taken away its own right to read or write in one. */
 const clearTrials = (home: string) => {
   for (const name of readdirSync(folder(home))) {
-    if (/^trials-[0-9a-f]{8}$/.test(name)) try { rmSync(join(folder(home), name), { recursive: true, force: true, maxRetries: 3 }); } catch { /* next time */ }
+    if (!/^trials-[0-9a-f]{8}$/.test(name)) continue;
+    const at = join(folder(home), name);
+    const gone = () => { try { rmSync(at, { recursive: true, force: true, maxRetries: 3 }); } catch { /* below */ } return !existsSync(at); };
+    if (!gone()) { try { execFileSync('chmod', ['-R', 'u+rwX', at], { stdio: 'ignore' }); } catch { /* What it could, it did. */ } gone(); }
   }
 };
-
-/** Whether it left a test of its own in its copy. */
-const wroteTrials = (copy: string) => (readdirSync(copy, { recursive: true }) as string[]).some(name => /(^|[\\/])(test_)?trial[^\\/]*\.(ts|tsx|js|mjs|py)$/.test(name) && !/(^|[\\/])(node_modules|dist)[\\/]/.test(name));
+/** The tests of its own that lie in its copy, each with when it was written. A folder that cannot be read holds none that count. */
+function trialsIn(copy: string): string[] {
+  const found: string[] = [];
+  const look = (dir: string) => {
+    let entries: Dirent[] = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const at = join(dir, entry.name);
+      if (entry.isDirectory()) { if (!/^(node_modules|dist|\.git|\.openrappter-build)$/.test(entry.name)) look(at); }
+      else if (/^(test_)?trial.*\.(ts|tsx|js|mjs|py)$/.test(entry.name)) try { found.push(`${at} ${statSync(at).mtimeMs}`); } catch { /* Gone again. */ }
+    }
+  };
+  look(copy);
+  return found;
+}
 
 /**
  * A session that tries to break what is in `dir`, in a copy of its own: nothing it does or leaves running can get into what was
@@ -735,9 +751,11 @@ async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: stri
     writeFileSync(join(copy, scratch, 'break.md'), text);
     const prompt = `Read ${scratch}/break.md and do exactly what it says. End with the JSON object it asks for.`;
     for (let time = 0; time < 2 && !stopping && (!time || Date.now() < until); time++) {
+      const before = trialsIn(copy); // One of the change itself, or of the attempt before, shows nothing.
       const { code, out } = await deps.run(breaker.map(a => a.replace('{prompt}', prompt)), copy, Math.max(minute, until - Date.now()), true);
       const answer = code === 0 ? lastJson(out, trial) : undefined;
-      if (answer && (answer.problems.length || wroteTrials(copy))) return answer;
+      // A fault it names counts as it stands. That all is well counts only from one that tried.
+      if (answer && (answer.problems.length || answer.tried.length && trialsIn(copy).some(file => !before.includes(file)))) return answer;
     }
   } finally { clearTrials(home); }
 }

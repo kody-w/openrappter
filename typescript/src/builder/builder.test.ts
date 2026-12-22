@@ -901,6 +901,21 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect([readFileSync(join(root, 'tries'), 'utf8'), readFileSync(join(root, 'rounds'), 'utf8')]).toEqual(['xx', 'x']);
   });
 
+  it('is heard when it names a fault without a list of what it tried, and may lock a folder', async () => {
+    writer(`fs.writeFileSync('src.test.ts','test');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
+    breaker(`fs.mkdirSync('locked/in',{recursive:true});fs.writeFileSync('locked/in/x','x');fs.chmodSync('locked',0);fs.writeFileSync('trial.test.ts','x');
+      console.log(JSON.stringify(task.includes('+fixed for two')?{ok:true,tried:['two at once: both done'],problems:[]}:{ok:false,problems:['two at once loses data']}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `${git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/build')}:src.js`)).toBe('fixed for two');
+    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('trials-'))).toEqual([]);
+  });
+
+  it('cannot point to a trial that was there before it', async () => {
+    writer(fixes + `fs.writeFileSync('trial-of-the-writer.test.ts','x');` + says());
+    breaker(`console.log(JSON.stringify({ok:true,tried:['all: fine'],problems:[]}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+  });
+
   it('is not believed when it says that all is well and has run nothing', async () => {
     breaker(`console.log(JSON.stringify({ok:true,tried:['everything: fine'],problems:[]}))`);
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
@@ -1325,7 +1340,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     s.attempts = { [id]: { ...s.attempts[f.id], pr: 99, head: 'e'.repeat(40) }, ...s.attempts };
     storeState(home, s);
     expect(await repair(home, deps(), { id: '7', asked: true, read: 'It fails with two at once.' })).toMatchObject({ status: 'opened', message: expect.stringContaining('#7') });
-    expect(await repair(home, deps(), { id: 'zz', asked: true, read: 'x' })).toMatchObject({ status: 'nothing' });
+    for (const id of ['zz', '8', '#7777']) expect(await repair(home, deps(), { id, asked: true, read: 'x' })).toMatchObject({ status: 'nothing' });
   });
 
   it('stops after two repairs, and says a person decides', async () => {

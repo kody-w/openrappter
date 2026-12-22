@@ -36,8 +36,10 @@ const attempt = z.object({
   approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
-  /** Its checks failed on GitHub: the commit and the jobs that were asked for again, the commit to repair, and how often it was. */
-  reran: z.object({ head: z.string(), jobs: z.string().array() }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
+  /** Its checks failed on GitHub: the commit, and the runs and jobs that were asked for again, the commit to repair, and how often it was. */
+  reran: z.object({ head: z.string(), runs: z.string().array(), jobs: z.string().array() }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
+  /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. */
+  unsaid: z.string().optional(),
   /** What it was built from. */
   fault: finding.extend({ from: z.string().array() }).optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */

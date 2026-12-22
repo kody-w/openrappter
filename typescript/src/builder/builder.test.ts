@@ -33,12 +33,14 @@ const deps = (): Deps => ({
     }
     if (args[1] === 'list') return JSON.stringify(args.includes('open') ? made : taken);
     if (args[1] === 'create') return 'https://github.com/someone/rappter/pull/7';
+    if (args[1] === 'edit') words = readFileSync(args.at(-1)!, 'utf8');
+    if (args[1] === 'ready') pr = { ...pr, isDraft: false };
     if (args[1] === 'merge') { pr = { ...pr, state: 'MERGED' }; return ''; }
     return JSON.stringify(pr);
   },
 });
 let taken: object[], made: object[];
-let log = '', slow = false;
+let log = '', slow = false, words = '';
 const did = (verb: string) => calls.filter(c => c[1] === verb);
 
 // Each builds with real git and real programs; a busy machine takes its time over that.
@@ -819,7 +821,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine().broken).toBeUndefined();
     expect(did('comment')).toEqual([]); // A comment is a person's word.
     expect(did('edit')).toHaveLength(1);
-    expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain('Repaired after Windows failed on GitHub');
+    expect(words).toContain('Repaired after Windows failed on GitHub');
     expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('clean-'))).toEqual([]);
     expect(existsSync(join(home, 'leases/builder.json'))).toBe(false);
   });
@@ -829,6 +831,56 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     for (let i = 0; i < 3; i++) expect(await followPulls(home, deps())).toEqual(['#7 gateway: Windows failed; asked for once more']);
     expect(calls.filter(c => c[0] === 'run')).toHaveLength(1);
     expect(mine().broken).toBeUndefined();
+  });
+
+  it('tells the writer in every round, and the reader, what failed on GitHub', async () => {
+    await twice();
+    let n = 0;
+    const checks = async () => ({ ran: ['npm test'], failed: n++ ? undefined : 'npm run lint failed: a comma' });
+    expect(await repair(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
+    const rounds = readFileSync(join(root, 'asked'), 'utf8').split('# A fault to fix in OpenRappter').slice(1);
+    expect(rounds).toHaveLength(2);
+    expect(rounds[1]).toContain('a comma');
+    for (const text of [...rounds, readFileSync(join(home, 'build/checkout/.openrappter-build/review.md'), 'utf8')]) expect(text).toContain('AssertionError: it still waits');
+  });
+
+  it('asks again when GitHub refused to run a check once more', async () => {
+    const gh = deps().gh;
+    const refuses = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'rerun') throw new Error('timed out'); return gh(...args); } };
+    expect((await followPulls(home, refuses))[0]).toContain('did not take the request');
+    expect((await followPulls(home, refuses))[0]).toContain('did not take the request');
+    expect(await followPulls(home, deps())).toEqual(['#7 gateway: Windows failed; asked for once more']);
+    expect((await followPulls(home, deps()))[0]).toContain('to be repaired');
+  });
+
+  it('says later what it could not say at once, and is repaired all the same', async () => {
+    pr = failing(head, { isDraft: true });
+    await twice();
+    const gh = deps().gh;
+    const quiet = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'edit') throw new Error('timed out'); return gh(...args); } };
+    expect(await repair(home, quiet, { asked: true })).toMatchObject({ status: 'opened' });
+    expect(mine()).toMatchObject({ outcome: 'opened', head: tip(), unsaid: 'Fix the stall' });
+    expect(did('ready')).toEqual([]);
+    pr = { ...failing(tip(), { isDraft: true }), statusCheckRollup: [] };
+    await followPulls(home, deps());
+    expect(words).toContain('Repaired after Windows failed on GitHub');
+    expect(did('ready')).toHaveLength(1);
+    expect(mine().unsaid).toBeUndefined();
+    expect(readdirSync(join(home, 'build')).filter(name => name.startsWith('words-'))).toEqual([]);
+  });
+
+  it('does not call it a conflict when git could not even try', async () => {
+    const alone = git(bare, 'commit-tree', `build/${f.id}^{tree}`, '-m', 'no history in common'); // git ends with 128 here, not with 1.
+    git(bare, 'update-ref', `refs/heads/build/${f.id}`, alone);
+    const s = buildState(home);
+    s.attempts[f.id].head = alone;
+    storeState(home, s);
+    pr = failing(alone);
+    await twice();
+    const done = await repair(home, deps(), { asked: true });
+    expect(done.message).toContain('could not finish the repair');
+    expect(done.message).not.toContain('conflict');
+    expect(mine().repairs).toBe(1);
   });
 
   it('stops after two repairs, and says a person decides', async () => {

@@ -4,7 +4,7 @@
  * nothing. Names and paths of such jobs are private: they stay in this machine's home folder and go to no other member.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -15,7 +15,7 @@ export interface Job {
   /** What the system calls it. */
   name: string;
   kept: 'launchd' | 'cron' | 'systemd' | 'schtasks';
-  /** The program and its arguments, as written. */
+  /** The program and its arguments, as written; on Linux what the unit says it is. */
   runs: string;
   /** Seconds between runs; undefined when it is meant to run all the time or nobody can say. */
   every?: number;
@@ -23,10 +23,11 @@ export interface Job {
 }
 export interface Deps {
   platform: NodeJS.Platform; folder: string;
+  /** Where Linux keeps settings, when it is not `.config` in the home folder. */
+  config?: string;
   run(tool: string, ...args: string[]): Promise<string>;
-  now(): number;
 }
-const real: Deps = { platform: process.platform, folder: homedir(), now: Date.now,
+const real: Deps = { platform: process.platform, folder: homedir(), config: process.env.XDG_CONFIG_HOME,
   // Never blocks the gateway. A program that waits on a dead drive cannot even be ended, so the wait for it ends by itself.
   run: async (tool, ...args) => {
     const limit = tool.startsWith('powershell') ? 30_000 : 10_000; // PowerShell alone takes seconds to start.
@@ -42,7 +43,7 @@ const own = /^(com\.apple\.|com\.openrappter\.(daemon|pack|pack\.imessage|imessa
 
 const when = z.object({ Minute: z.number(), Hour: z.number(), Day: z.number(), Weekday: z.number(), Month: z.number() }).partial();
 const plist = z.object({
-  Label: z.string(), Program: z.string().optional(), ProgramArguments: z.string().array().optional(), Disabled: z.boolean().optional(),
+  Label: z.string(), Program: z.string().optional(), ProgramArguments: z.string().array().optional(),
   StartInterval: z.number().positive().optional(), StartCalendarInterval: when.or(when.array()).optional(),
   KeepAlive: z.unknown().optional(), StandardOutPath: z.string().optional(), StandardErrorPath: z.string().optional(),
 });
@@ -82,7 +83,7 @@ async function launchd(d: Deps, unseen: string[]): Promise<Job[]> {
   for (const file of readdirSync(dir).filter(name => name.endsWith('.plist'))) {
     let p: z.infer<typeof plist>;
     try { p = plist.parse(JSON.parse(await d.run('/usr/bin/plutil', '-convert', 'json', '-o', '-', join(dir, file)))); } catch { unread++; continue; }
-    if (own.test(p.Label) || p.Disabled) continue;
+    if (own.test(p.Label)) continue;
     let live: string;
     try { live = await d.run('/bin/launchctl', 'print', `gui/${uid}/${p.Label}`); }
     catch (error) {
@@ -145,38 +146,30 @@ async function systemd(d: Deps): Promise<Job[]> {
   const units = z.object({ unit: z.string(), active: z.string(), sub: z.string(), description: z.string().default('') }).array();
   const read = async () => units.parse(JSON.parse(await d.run('systemctl', '--user', 'list-units', '--type=service', '--all', '--no-pager', '--output=json')));
   // Only units a person put in the home folder. Whatever the distribution brings is the system's.
-  const dir = join(d.folder, '.config/systemd/user');
+  const dir = join(d.config || join(d.folder, '.config'), 'systemd/user');
   const mine = existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith('.service')) : [];
+  /** `backup@home.service` is made from the file `backup@.service`. */
+  const file = (unit: string) => mine.includes(unit) ? unit : unit.replace(/@.+(?=\.service$)/, '@');
   if (!mine.length) return [];
-  return (await read()).filter(u => mine.includes(u.unit) && !own.test(u.unit)).map(u => {
-    const start = /^ExecStart=\s*(.+)$/m.exec(readFileSync(join(dir, u.unit), 'utf8'))?.[1] ?? '';
+  return (await read()).filter(u => mine.includes(file(u.unit)) && !own.test(u.unit)).map(u => {
     // A one-time job is `activating` for as long as it runs. Whether that is too long cannot be told here.
     const down = u.active === 'failed' ? 'systemd reports it as failed' : u.sub === 'auto-restart' ? 'it ended and systemd starts it again and again' : undefined;
     const state = down ? 'failing' as const : u.active === 'activating' ? 'unknown' as const : 'well' as const;
-    return { name: u.unit, kept: 'systemd' as const, runs: start, state, ...(state === 'failing' ? { why: down } : state === 'unknown' ? { why: busy } : {}) };
+    return { name: u.unit, kept: 'systemd' as const, runs: u.description, state, ...(state === 'failing' ? { why: down } : state === 'unknown' ? { why: busy } : {}) };
   });
 }
 
 const task = z.object({ name: z.string(), folder: z.string(), author: z.string().nullish(), user: z.string().nullish(), admin: z.boolean(),
   runs: z.string().nullish(), result: z.number().nullish(), running: z.boolean() });
-const taskList = z.object({ me: z.string().array(), home: z.string(), tasks: task.array() });
+const taskList = z.object({ me: z.string().array(), tasks: task.array() });
 /**
  * A PC may belong to an employer. Only tasks that are plainly this person's own count: they run as this person, without admin
- * rights, and this person made them. One that names no author counts when what it
- * starts lies in their own folder. AppData is not that folder: programs, an
- * employer's among them, put themselves there. Everything else, a doubtful one included, is left out and not even listed:
- * what an employer requires is not this instance's to judge, let alone to take over.
+ * rights, and name this person as the one who made them. Everything else, a task that names nobody included, is left out and
+ * not even listed: what an employer requires is not this instance's to judge, let alone to take over.
  */
-export function plainlyTheirs(t: z.infer<typeof task>, me: string[], home: string) {
+export function plainlyTheirs(t: z.infer<typeof task>, me: string[]) {
   const same = (name?: string | null) => !!name && me.some(m => m.toLowerCase() === name.toLowerCase());
-  // What it starts: the program, or the script when the program is there to run scripts. A folder that is only named further
-  // on, such as one to scan, says nothing about whose it is.
-  const words = (t.runs ?? '').toLowerCase().replaceAll('/', '\\').match(/"[^"]*"|\S+/g)?.map(w => w.replaceAll('"', '')) ?? [];
-  const script = /(^|\\)(python\d*|pythonw|py|node|powershell|pwsh|cmd|wscript|cscript|bash|sh|ruby|perl)(\.exe)?$/.test(words[0] ?? '');
-  const base = `${home.toLowerCase()}\\`, file = words.indexOf('-file');
-  const begun = (script ? file > 0 ? words[file + 1] : words.slice(1).find(w => !/^[-\\]\w/.test(w)) : words[0]) ?? '';
-  return !/^\\Microsoft\\/i.test(t.folder) && !t.admin && same(t.user) && !/openrappter/i.test(t.name) &&
-    (same(t.author) || (!t.author?.trim() && home !== '' && begun.startsWith(base) && !begun.startsWith(`${base}appdata\\`)));
+  return same(t.user) && same(t.author) && !t.admin && !/^\\Microsoft\\/i.test(t.folder) && !/openrappter/i.test(t.name);
 }
 async function schtasks(d: Deps): Promise<Job[]> {
   const text = await d.run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
@@ -185,11 +178,11 @@ async function schtasks(d: Deps): Promise<Job[]> {
     "@{ name = $_.TaskPath + $_.TaskName; folder = $_.TaskPath; author = $_.Author; user = $_.Principal.UserId; admin = ($_.Principal.RunLevel -eq 'Highest'); " +
     "runs = (@($_.Actions | ForEach-Object { [Environment]::ExpandEnvironmentVariables(($_.Execute, $_.Arguments) -join ' ') }) -join '; ').Trim(); " +
     "result = [long]$i.LastTaskResult; running = ($_.State -eq 'Running') } }); " +
-    'ConvertTo-Json -Compress -Depth 4 -InputObject @{ me = @($id.Name, $env:USERNAME, $id.User.Value); home = $env:USERPROFILE; tasks = $tasks }');
+    'ConvertTo-Json -Compress -Depth 4 -InputObject @{ me = @($id.Name, $env:USERNAME, $id.User.Value); tasks = $tasks }');
   // Ready, running, not run yet, no more runs, ended by the person, already running: none of these is a fault.
   const fine = [0, 0x41300, 0x41301, 0x41302, 0x41303, 0x41304, 0x41306, 0x41325, 0x8004131f, 0x800710e0];
-  const { me, home, tasks } = taskList.parse(JSON.parse(text));
-  return tasks.filter(t => plainlyTheirs(t, me, home)).map(t => {
+  const { me, tasks } = taskList.parse(JSON.parse(text));
+  return tasks.filter(t => plainlyTheirs(t, me)).map(t => {
     const bad = !t.running && typeof t.result === 'number' && !fine.includes(t.result);
     return { name: t.name, kept: 'schtasks' as const, runs: t.runs ?? '', state: bad ? 'failing' as const : t.running ? 'unknown' as const : 'well' as const,
       ...(t.running ? { why: busy } : bad ? { why: `its last run ended with code 0x${t.result!.toString(16)}` } : {}) };

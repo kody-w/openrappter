@@ -57,6 +57,18 @@ it('runs due gateway rhythms only while idle and stops with the gateway', async 
   expect(vitals(home)?.time).toBe(time);
 });
 
+it('keeps up the light steps when memory is short, and leaves out the heavy ones', async () => {
+  configure({ minFreeGB: 1e9 });
+  vi.useFakeTimers();
+  const stop = watchHomeostasis(home);
+  await vi.advanceTimersByTimeAsync(60_000);
+  stop();
+  expect(vitals(home)?.reason).toBe('short of memory');
+  const { last, waiting } = JSON.parse(readFileSync(join(folder(home), 'state.json'), 'utf8'));
+  expect(Object.keys(last)).toEqual(['pulse']);
+  for (const heavy of ['tidy', 'sense', 'digest', 'harvest', 'build']) expect(waiting).not.toHaveProperty(heavy);
+});
+
 it('saves nothing an older build cannot read while the builder is off', async () => {
   mkdirSync(folder(home), { recursive: true });
   writeFileSync(join(folder(home), 'state.json'), JSON.stringify({ waiting: { build: [] } }));

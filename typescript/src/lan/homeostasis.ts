@@ -269,8 +269,9 @@ export function watchHomeostasis(home: string) {
   const timer = setInterval(async () => {
     try {
       if (!enabled(home) || isTending(home)) return;
-      const { active, memory } = resources(home);
-      if (active || !memory) return;
+      // Short of memory is no reason to stop: the pass itself leaves out the steps that need it (ready() above). On a
+      // laptop in daily use memory is nearly always short, and nothing would ever be looked after.
+      if (resources(home).active) return;
       await tend({ gateway: true, stopped: () => stopped }, home);
     } catch (e) { console.warn('Homeostasis pass failed:', e instanceof Error ? e.message : 'unknown error'); }
   }, minute);

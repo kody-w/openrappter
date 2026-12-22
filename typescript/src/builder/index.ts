@@ -386,6 +386,9 @@ async function atWork(home: string, set: Settings, id: string, work: (clean: str
   }
 }
 
+const lookAt = async (deps: Deps, repo: string, pr: number) => pull.parse(JSON.parse(await deps.gh('pr', 'view', String(pr), '-R', repo, '--json',
+  'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments')));
+
 /** Build one finding. `asked` is a person running it by hand: the daily limits are for unasked runs. */
 export async function build(home: string, deps: Deps, opts: { id?: string; asked?: boolean; local?: boolean } = {}): Promise<Result> {
   const refused = (why: string): Result => ({ status: 'refused', message: `Not building: ${why}.` });
@@ -512,10 +515,13 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
     let started = false;
     const gaveUp = (message: string): Result => { change({ waiting: message.slice(0, 300) }); return { status: 'gave-up', message: `#${a.pr}: ${message}` }; };
     try {
+      // Somebody may have started the check again since, merged it, or taken it over. gh shows the newest attempt's log.
+      const p = await lookAt(deps, repo, a.pr!);
+      const failed = p.state === 'OPEN' ? failedChecks(a, p) : [];
+      if (!failed.length) { change({ broken: undefined }); return { status: 'nothing', message: `#${a.pr} has no failed check to repair any more.` }; }
+      const names = failed.map(c => c.name);
       const problems: string[] = [];
-      for (const [i, job] of a.broken!.jobs.entries()) {
-        problems.push(failedThere(a.broken!.names[i], whatFailed(await deps.gh('run', 'view', '--job', job, '-R', repo, '--log-failed'))));
-      }
+      for (const c of failed) problems.push(failedThere(c.name, whatFailed(await deps.gh('run', 'view', '--job', c.job, '-R', repo, '--log-failed'))));
       await exec('git', [...signIn, 'clone', '--quiet', '--branch', 'main', deps.remote(repo), clean], { timeout: 10 * minute, env: quiet });
       const base = (await git('rev-parse', 'HEAD')).trim();
       const there = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`).then(out => out.trim(), () => '');
@@ -524,7 +530,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       const joined = await git('merge-tree', '--write-tree', base, a.head!).then(out => out.trim(), () => '');
       if (!/^[0-9a-f]{40,64}$/.test(joined)) { change({ broken: undefined }); return gaveUp('it conflicts with main; a person settles that'); }
       const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: a.head!, holds: () => undefined,
-        mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names: a.broken!.names }, started: () => {
+        mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names }, started: () => {
           started = true;
           const s = buildState(home);
           if (!opts.asked) s.runs = [...s.runs, Date.now()].slice(-50);
@@ -734,8 +740,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
   const repo = mine.length ? await sourceRepo(set) : undefined;
   const lines: string[] = [];
   for (const [id, a] of repo ? mine : []) {
-    const look = async () => pull.parse(JSON.parse(await deps.gh('pr', 'view', String(a.pr), '-R', repo!, '--json',
-      'number,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments')));
+    const look = () => lookAt(deps, repo!, a.pr!);
     try {
       let p = await look();
       if (p.state === 'OPEN' && a.refreshing && p.headRefOid !== a.head &&
@@ -766,7 +771,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
             a.reran = a.head;
             wait = `${names} failed; asked for once more`;
           } else if ((a.repairs ?? 0) < maxRepairs) {
-            a.broken = { head: a.head!, jobs: failed.map(c => c.job), names: failed.map(c => c.name) };
+            a.broken = { head: a.head! };
             wait = `${names} failed twice; to be repaired`;
           } else wait = `${names} still fails; a person decides`;
         }

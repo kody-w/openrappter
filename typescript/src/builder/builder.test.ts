@@ -811,6 +811,13 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       expect(calls.filter(c => c[0] === 'run'), JSON.stringify(more).slice(0, 60)).toEqual([]);
       expect(mine().broken).toBeUndefined();
     }
+    // Between noticing and repairing: the check is green by now, or it was merged.
+    for (const now of [{ ...failing(head), statusCheckRollup: failing(head).statusCheckRollup.slice(0, 1) }, { ...failing(head), state: 'MERGED' }]) {
+      pr = failing(head);
+      await twice();
+      pr = now;
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: '#7 has no failed check to repair any more.' });
+    }
     // Somebody pushes after it was looked at.
     pr = failing(head);
     await twice();

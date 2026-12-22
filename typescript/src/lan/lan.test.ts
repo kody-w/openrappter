@@ -66,6 +66,31 @@ const fake: Discovery = {
   async find() { return [...visible.values()]; },
 };
 
+// A notifier that starts and does nothing. It is run directly with the card id as its one argument, never through a
+// shell. Windows has no /usr/bin/true; where.exe looks the id up as a file name, finds none and exits.
+const quietNotifier = process.platform === 'win32'
+  ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'where.exe') : '/usr/bin/true';
+
+// Windows keeps no owner-only permission bits, so the 0o600 checks apply elsewhere.
+const posixModes = process.platform !== 'win32';
+
+/**
+ * A link for the "never follow links" tests. Windows needs a privilege for symbolic links; a directory junction needs
+ * none, is the link a Windows user really has, and is reported as a link the same way. A file link without the
+ * privilege cannot be made at all, so that one step is left out there (false) and the rest of the test still runs.
+ */
+function link(target: string, path: string) {
+  try {
+    symlinkSync(target, path);
+    return true;
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) return false;
+    symlinkSync(target, path, 'junction');
+    return true;
+  }
+}
+
 describe('LAN peers', () => {
   let root: string;
   let a: NonNullable<Awaited<ReturnType<typeof startLan>>>;
@@ -142,6 +167,7 @@ describe('LAN peers', () => {
     }
     vi.stubEnv('OPENRAPPTER_HOME', home);
     vi.stubEnv('HOME', root);
+    vi.stubEnv('USERPROFILE', root);
     const first = await cli('bench', 'open', '--repo', left, '--who', 'Claude', '--intent', 'build rounds');
     put(left, 'shared.txt', 'local bytes');
     put(right, 'shared.txt', 'other bytes');
@@ -403,9 +429,9 @@ describe('LAN peers', () => {
     put(root, 'outside/memory.json', '[1]');
     put(root, 'outside/rain_agent.py', agent);
     mkdirSync(join(home, kernel), { recursive: true });
-    symlinkSync(join(root, 'outside'), join(home, 'workspace'));
-    symlinkSync(join(root, 'outside'), join(home, kernel, 'agents'));
-    symlinkSync(join(root, 'outside/memory.json'), join(home, 'memory.json'));
+    link(join(root, 'outside'), join(home, 'workspace'));
+    link(join(root, 'outside'), join(home, kernel, 'agents'));
+    link(join(root, 'outside/memory.json'), join(home, 'memory.json'));
     expect(holdings(home).items.filter(i => i.kind !== 'organ')).toEqual([]);
   });
 
@@ -422,7 +448,7 @@ describe('LAN peers', () => {
     initRepo(join(root, 'weather'), 'team');
     initRepo(join(root, 'nested/ignore'), 'other');
     put(root, 'weather/private.txt', 'not listed');
-    symlinkSync(join(root, 'weather'), join(root, 'link'));
+    link(join(root, 'weather'), join(root, 'link'));
     expect(await discoverRepos(home)).toEqual(['weather (example.org/team/weather)']);
     expect(permissions(home).repos).toEqual([]);
     expect(holdings(home, 'peer').items.some(i => i.repo)).toBe(false);
@@ -430,6 +456,26 @@ describe('LAN peers', () => {
     expect(JSON.stringify(card)).not.toMatch(/private|nested|not listed/);
     await discoverRepos(home);
     expect(permissions(home).repos).toEqual([join(root, 'weather')]);
+  });
+
+  it('skips Git while a discovery card is unanswered and rechecks the list after approval', async () => {
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('USERPROFILE', root);
+    const { home } = a.local;
+    initRepo(join(root, 'weather'), 'team');
+    await discoverRepos(home);
+    const pending = permissions(home).discovery;
+    expect(pending).toBeDefined();
+    const path = process.env.PATH;
+    vi.stubEnv('PATH', root); // No Git available during the check-in.
+    await discoverRepos(home, false);
+    expect(permissions(home).discovery).toBe(pending);
+    vi.stubEnv('PATH', path);
+    initRepo(join(root, 'another'), 'team');
+    await decide(1);
+    await discoverRepos(home, false);
+    expect(permissions(home).repos).toEqual([]);
+    expect(permissions(home).discovery).toBeUndefined();
   });
 
   it.each([1, 2, 3])('remembers owner decision %i and enforces it at fetch and on the next hop', async choice => {
@@ -472,8 +518,8 @@ describe('LAN peers', () => {
     for (let n = 0; n < 6; n++) put(home, `skills/huge/file${n}`, 'x'.repeat(1024 ** 2));
     put(home, 'agents/big.js', 'a'.repeat(1024 ** 2 + 1));
     put(home, 'agents/demo.py', 'print(1)');
-    symlinkSync(join(home, 'memory.json'), join(home, 'agents/link.py'));
-    symlinkSync(join(home, 'credentials'), join(home, 'skills/links'));
+    link(join(home, 'memory.json'), join(home, 'agents/link.py'));
+    link(join(home, 'credentials'), join(home, 'skills/links'));
     await pair(a.local, target(), await show());
     const [peer] = peers(a.local.home);
     const { items, digest } = holdings(home);
@@ -1164,9 +1210,22 @@ describe('LAN peers', () => {
   function configureRoad(server: typeof a, code = 0, needs = {}) {
     const to = join(root, 'thread');
     if (!existsSync(to)) put(root, 'thread', '');
-    put(root, 'read.sh', 'awk -v cursor="$OPENRAPPTER_CARRIER_CURSOR" \'NR > cursor\' "$OPENRAPPTER_CARRIER_TO"\n');
-    put(server.local.home, 'send.sh', `${code === 2 ? '' : 'cat >> "$OPENRAPPTER_CARRIER_TO"'}\nexit ${code}\n`);
-    const carriers = [{ name: 'imessage', to, send: 'sh "$OPENRAPPTER_HOME/send.sh"', read: `sh "${root}/read.sh"` }];
+    // Adapters are commands for the machine's own shell (sh, or cmd.exe on Windows), so the fixtures are Node scripts
+    // run by absolute path: the same on every system. send checks it was handed its own home, as "$OPENRAPPTER_HOME" did.
+    put(root, 'read.mjs', `import { readFileSync } from 'node:fs';
+const lines = readFileSync(process.env.OPENRAPPTER_CARRIER_TO, 'utf8').split('\\n');
+if (lines.at(-1) === '') lines.pop();
+for (const line of lines.slice(Number(process.env.OPENRAPPTER_CARRIER_CURSOR))) process.stdout.write(line + '\\n');
+`);
+    put(server.local.home, 'send.mjs', `import { appendFileSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+if (resolve(process.env.OPENRAPPTER_HOME) !== dirname(fileURLToPath(import.meta.url))) process.exit(3);
+${code === 2 ? '' : "appendFileSync(process.env.OPENRAPPTER_CARRIER_TO, readFileSync(0));"}
+process.exit(${code});
+`);
+    const node = (script: string) => `"${process.execPath}" "${script}"`;
+    const carriers = [{ name: 'imessage', to, send: node(join(server.local.home, 'send.mjs')), read: node(join(root, 'read.mjs')) }];
     const { name, port } = server.local;
     put(server.local.home, 'config.json', JSON.stringify({ lan: { name, port, enabled: true, carriers }, needs }));
     return to;
@@ -1210,7 +1269,7 @@ describe('LAN peers', () => {
     vi.spyOn(bonjour, 'find').mockResolvedValue([]);
     isolate(a, b);
     configureRoad(a, 0, { relay: 'B', relayId: b.local.id });
-    configureRoad(b, 0, { notify: '/usr/bin/true' });
+    configureRoad(b, 0, { notify: quietNotifier });
     const card = await create('Proceed?', ['Allow', 'No']);
     await a.checkIn();
     await b.checkIn();
@@ -1748,7 +1807,7 @@ describe('LAN peers', () => {
     vi.stubEnv('OPENRAPPTER_NEEDS_DIR', undefined);
     vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', undefined);
     await saveConfig({ lan: { ...settings, port: a.local.port } }, join(a.local.home, 'config.json'));
-    await saveConfig({ needs: { notify: '/usr/bin/true' } }, join(b.local.home, 'config.json'));
+    await saveConfig({ needs: { notify: quietNotifier } }, join(b.local.home, 'config.json'));
     const cli = new Command();
     registerNeedsCommand(cli);
     vi.spyOn(bonjour, 'find').mockResolvedValue([]);
@@ -1760,6 +1819,15 @@ describe('LAN peers', () => {
 
   it('checks in both ways for thirty minutes with an open card and a multi-batch fold', async () => {
     vi.stubEnv('HOME', root);
+    // Each member also checks in on its own 30-second timer. This test drives every check-in by hand and counts the
+    // requests; on a slow machine it runs longer than 30 real seconds, and a timer firing inside the loop added pulls
+    // of its own. Start both members again with that timer on a clock nobody advances.
+    await Promise.all([a.stop(), b.stop()]);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      a = (await startLan(a.local.home, settings, run, fake, host))!;
+      b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    } finally { vi.useRealTimers(); }
     await relayHomes();
     const home = a.local.home;
     for (let i = 0; i < 32; i++) put(b.local.home, `agents/item${i}.py`, `print(${i})`);
@@ -1879,7 +1947,7 @@ describe('LAN peers', () => {
     await answer(copy.id, 1, 'sms', b.local.home);
     b.cardsChanged([]);
     await vi.waitFor(async () => expect(await readAnswer(original.id)).toMatchObject({ by: 'sms via B' }));
-    vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', '/usr/bin/true');
+    vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', quietNotifier);
     await create('Local', ['OK']);
     vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', undefined);
     await a.checkIn();
@@ -1965,7 +2033,7 @@ describe('LAN peers', () => {
     await vi.waitFor(() => expect(outbox(a.local.home, peer)).toHaveLength(1));
     const [item] = outbox(a.local.home, peer);
     expect(item.expires - item.created).toBe(3600_000);
-    expect(statSync(join(a.local.home, 'lan', 'outbox', peer.id, `${item.id}.queued`)).mode & 0o777).toBe(0o600);
+    if (posixModes) expect(statSync(join(a.local.home, 'lan', 'outbox', peer.id, `${item.id}.queued`)).mode & 0o777).toBe(0o600);
     b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
     await vi.waitFor(async () => expect(await listOpen()).toHaveLength(1));
     expect(run).not.toHaveBeenCalled();
@@ -2066,7 +2134,7 @@ describe('LAN peers', () => {
     expect(remote.token_for_them_to_use).toBe(reverse.token_we_use);
     expect(remote.token_we_use).not.toBe(remote.token_for_them_to_use);
     for (const local of [a.local, b.local]) {
-      expect(statSync(join(local.home, 'peers.json')).mode & 0o777).toBe(0o600);
+      if (posixModes) expect(statSync(join(local.home, 'peers.json')).mode & 0o777).toBe(0o600);
       expect(readFileSync(join(local.home, 'peer-id'), 'utf8')).toBe(local.id);
       expect((await localPeer(local.home, settings)).id).toBe(local.id);
     }
@@ -2123,6 +2191,19 @@ describe('LAN peers', () => {
     expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'offline', lastSeen: now });
   });
 
+  it('has let go of its local connections when a stop ends, so it can start again at once', async () => {
+    const idle = createConnection(socketPath(b.local.home)).resume();
+    idle.on('error', () => {});
+    await once(idle, 'connect');
+    await new Promise(done => setTimeout(done, 100)); // Until the member has taken the connection too.
+    const closed = once(idle, 'close').then(() => true);
+    await b.stop();
+    // On Windows an open connection keeps the pipe's name in use.
+    expect(await Promise.race([closed, new Promise(done => setTimeout(done, 300, false))])).toBe(true);
+    b = (await startLan(b.local.home, { ...settings, name: 'B' }, run, fake, host))!;
+    expect(await call(a.local, target(), 'peer.joinInfo', {})).toBeTruthy();
+  });
+
   it('answers hello, pull and joinInfo at once while a slow inventory scan runs, and says when a member is slow', async () => {
     await pair(a.local, target(), await show());
     const home = b.local.home;
@@ -2133,7 +2214,7 @@ describe('LAN peers', () => {
     let most = 0;
     const stop = serveHoldings(home, async dir => {
       most = Math.max(most, ++running);
-      await new Promise(done => setTimeout(done, 700)); // Stands in for git across many checkouts.
+      await new Promise(done => setTimeout(done, 1500)); // Stands in for git across many checkouts.
       scans++;
       running--;
       return collect(dir);
@@ -2146,7 +2227,8 @@ describe('LAN peers', () => {
       };
       // Before the first scan ends: an answer at once, holdings unknown, never a wait.
       const early = await timed(() => helloDetails(a.local, peer, undefined));
-      expect(early.ms).toBeLessThan(250);
+      // Half a scan: a request that waited for one would take nearly all of it, and a busy test machine still fits.
+      expect(early.ms).toBeLessThan(750);
       expect(early.value.digest).toBeUndefined();
       expect(quickHoldings(home, a.local.id)).toBeUndefined();
       expect(scanStatus(home)).toMatchObject({ ready: false });
@@ -2168,7 +2250,7 @@ describe('LAN peers', () => {
         ]) worst.push((await timed(ask)).ms);
       }
       expect(worst.length).toBeGreaterThan(3);
-      expect(Math.max(...worst)).toBeLessThan(250);
+      expect(Math.max(...worst)).toBeLessThan(750);
       const next = (await freshHoldings(home, a.local.id)).digest;
       expect(next).not.toBe(first);
       expect((await helloDetails(a.local, peer, undefined)).digest).toBe(next);
@@ -2192,7 +2274,7 @@ describe('LAN peers', () => {
     late.mockRestore();
     hold.mockRestore();
     expect(ServerResponse.prototype.end).toBe(real);
-  });
+  }, 20_000);
 
   it('reports pinned throttling as busy once per minute, without claiming a pull or blocking another pairing', async () => {
     const home = a.local.home;

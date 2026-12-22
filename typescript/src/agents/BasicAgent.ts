@@ -634,8 +634,14 @@ export abstract class BasicAgent {
   }
 }
 
-/** Agents this copy grew, as against those it came with. Only these may be replaced or taken out while it runs. */
-export const grownAgents = new WeakSet<BasicAgent>();
+/**
+ * Agents this copy grew, as against those it came with, each with its file and its turn. Only these may be replaced or taken
+ * out while it runs: those from a file that was deleted after they were loaded, whatever they call themselves.
+ */
+export const grownAgents = new WeakMap<BasicAgent, { file: string; turn: number }>();
+let turns = 0;
+export const nextTurn = () => ++turns;
+export const grew = (agent: BasicAgent, file: string) => { grownAgents.set(agent, { file, turn: nextTurn() }); };
 
 /** Why an agent cannot be offered to a model, or nothing. One that is offered and is not right stops every answer. */
 export function unfit(agent: BasicAgent): string | undefined {

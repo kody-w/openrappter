@@ -17,12 +17,13 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { isBuiltin } from 'node:module';
 import fs from 'fs/promises';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'path';
 import { tmpdir } from 'node:os';
 import { HOME_DIR } from '../env.js';
 import { pathToFileURL } from 'url';
-import { BasicAgent, grownAgents, unfit } from './BasicAgent.js';
+import { sameWish } from './WishAgent.js';
+import { BasicAgent, grew, grownAgents, nextTurn, unfit } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
 import { ApprovalSession, approvalPolicy, askFirst, blocked } from '../security/ask-first.js';
@@ -31,23 +32,60 @@ import type { ApprovalPolicy } from '../security/approvals.js';
 const execFileAsync = promisify(execFile);
 
 /** Modules with which a program only works on what it was given. */
-const inside = new Set(['assert', 'buffer', 'crypto', 'events', 'path', 'querystring', 'readline', 'stream', 'string_decoder', 'timers', 'url', 'util', 'zlib', 'perf_hooks', 'punycode']);
+const inside = new Set(['assert', 'buffer', 'crypto', 'events', 'path', 'querystring', 'readline', 'stream', 'string_decoder', 'timers', 'url', 'util', 'zlib', 'perf_hooks', 'punycode', 'os']);
 const known: [string, RegExp][] = [['your files', /^fs$/], ['the network', /^(https?|http2|net|tls|dgram|dns)$/], ['other programs', /^(child_process|cluster|worker_threads)$/],
   ['your settings and sign-ins in the environment', /^process$/]];
-/** What a program can get at, by what it names. A help for whoever approves it, not a fence: code can hide what it does. */
+/** The code without its comments, for what it really does. Texts and patterns stay: both can hold what looks like a comment. */
+const bare = (code: string) => code.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|(?<=(?:^|[=(,:[!&|?{};\n]|\breturn)\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, text?: string) => text ?? ' ');
+/** The modules a text takes in, by statements that do so. */
+function modulesOf(text: string): string[] {
+  return [...new Set([...text.matchAll(/(?:^|[;\n}]|['"]use strict['"])\s*(?:import|export)\s*(?:[\w*{}\s,$]+?\bfrom\s*)?['"]([^'"\n]+)['"]/g), ...text.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g)].map(([, name]) => name))];
+}
+/** Those it really takes in: not from a comment, nor from a program that it writes. */
+const taken = (code: string) => modulesOf(bare(code).replace(/`(?:\\.|[^`\\])*`/g, '``'));
+/** What a program can get at, by what it names. A help for whoever approves it, not a fence: code can hide what it does. Rather
+ *  a word too many: it looks at the comments too. */
 export function reaches(code: string): string {
-  const modules = [...code.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"]([^'"]+)['"]/g)].map(([, name]) => name);
   const found = new Set<string>();
-  for (const name of modules) {
-    const bare = name.replace(/^node:/, '').split('/')[0];
-    if (!isBuiltin(name) && !name.startsWith('.')) found.add('everything, through the packages below');
-    else if (!inside.has(bare)) found.add(known.find(([, is]) => is.test(bare))?.[0] ?? `parts of this computer (${bare})`);
+  for (const name of modulesOf(code)) {
+    if (name.startsWith('.')) { found.add('your files'); continue; }
+    const module = name.replace(/^node:/, '').split('/')[0];
+    if (!isBuiltin(name)) { if (taken(code).includes(name)) found.add('everything, through the packages below'); } // The very ones that are installed.
+    else if (!inside.has(module)) found.add(known.find(([, is]) => is.test(module))?.[0] ?? `parts of this computer (${module})`);
   }
-  if (/\bfetch\s*\(|WebSocket|EventSource/.test(code)) found.add('the network');
+  if (/\bfetch\s*\(|=\s*fetch\b|\bWebSocket\b|\bEventSource\b/.test(code)) found.add('the network');
   if (/\bprocess\s*[.[]|=\s*process\b/.test(code)) found.add('your settings and sign-ins in the environment');
-  if (/\beval\b|\bFunction\s*\(|\bimport\s*\(\s*[^'"\s]|globalThis/.test(code)) found.add('code it makes itself');
+  if (/\beval\s*\(|\bFunction\s*\(|\bimport\s*\(\s*[^'"\s]|\bglobalThis\b/.test(code)) found.add('code it makes itself');
   return [...found].join(', ') || 'nothing outside itself that shows';
 }
+
+/** Whether running it once can do no more than work with files, from which the trial is walled off (tryOut). */
+const harmless = (code: string) => reaches(code).split(', ').every(what => what === 'your files' || what.startsWith('nothing'));
+/** Whether it can have an effect outside this computer's files at all; not by what a comment says it would do. Some devices are files. */
+const leaves = (code: string) => /the network|other programs|everything|parts of this computer/.test(reaches(bare(code))) || /['"`]\/(?:dev|sys|proc|Volumes)\//.test(bare(code));
+const pretends = 'It only pretended: nothing in the code reaches the service, device or program that does this, and it answered that it was done. Reach it for real (fetch, a command), with what is missing asked for as an error, or return an error that says it cannot be done.';
+
+/** Every text and number in an answer, and the answer as it is. */
+function texts(value: unknown): string[] {
+  if (typeof value === 'string') { try { const inner: unknown = JSON.parse(value); return inner && typeof inner === 'object' ? texts(inner) : [value]; } catch { return [value]; } }
+  if (value && typeof value === 'object') return Object.values(value).flatMap(texts);
+  return value == null ? [] : [String(value)];
+}
+const plainly = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
+/** Whether the text is in there: a number as a whole one (42 in "42km", not 4 in 14 or 5 in 2.5), a short word as a whole one. */
+function has(all: string, text: string) {
+  const [there, wanted] = [all, text].map(some => plainly(some).replace(/(?<!\d)\d{1,3}(?:,\d{3})+(?![\d,])/g, number => number.replaceAll(',', ''))); // 1,000 is 1000.
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Hangul}]/u.test(wanted)) return there.includes(wanted); // Written without spaces, or with endings.
+  const before = /^\d/.test(wanted) ? '(?<!\\d|\\d\\.|(?:^|[^\\p{L}\\p{N}])-)' : '(?<![\\p{L}\\p{N}])';
+  const after = /\d$/.test(wanted) ? '(?!\\d|\\.\\d*[1-9])' : wanted.length < 4 ? '(?![\\p{L}\\p{N}])' : '';
+  return new RegExp(`${before}${wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${after}`, 'u').test(there);
+}
+const untried = 'It could not be tried first: it looks for files, and a trial has none of yours.';
+const oneLine = (text: string) => text.replace(/[\s\u2028\u2029]+/g, ' ').trim();
+
+interface Trial { query: string; expect: string }
+interface Draft { code: string; trial?: Trial; why?: string; description?: string }
+const mark = '<<openrappter-trial>>';
 
 export class LearnNewAgent extends BasicAgent {
   private agentsDir: string;
@@ -55,11 +93,13 @@ export class LearnNewAgent extends BasicAgent {
   private provider: LLMProvider | null = null;
   private readonly approvals = new ApprovalSession();
   /** Written and waiting for their card, by name and description: what is approved is what was shown. */
-  private readonly drafts = new Map<string, string>();
+  private readonly drafts = new Map<string, Draft>();
+  /** The last version under a name that did not pass its trial, and what it said. */
+  private readonly failed = new Map<string, { description: string; times: number; code: string; writer: string; person: string }>();
   private model?: string;
   private taken: (name: string) => boolean = () => false;
-  /** Names whose agent was deleted while running. */
-  readonly gone = new Set<string>();
+  /** Files deleted while running, each with its turn (grownAgents). */
+  readonly gone = new Map<string, number>();
 
   /** Stop words filtered during name generation — matches Python parity */
   private readonly STOP_WORDS = new Set([
@@ -179,15 +219,41 @@ export class LearnNewAgent extends BasicAgent {
     if (this.taken(name)) return JSON.stringify({ status: 'error', message: `There is an ability called ${name} already, and it came with OpenRappter. Choose another name.` });
     // Do not regenerate a different LLM implementation on retry.
     const draft = JSON.stringify([name, description]);
-    const agentCode = this.drafts.get(draft) ?? await this.generateAgentCode(description, name, className);
+    let made = this.drafts.get(draft);
+    if (!made) {
+      // The trial comes first and from the description alone: whoever writes the code does not see it, so that the code
+      // answers the wish and not the trial (the owner's Wish Well and LearnNew 3, docs/canon.md).
+      // Two wishes can come by one name; what failed for the other says nothing about this one.
+      const last = this.failed.get(name), failed = last && sameWish(last.description, description) ? last : undefined;
+      if (failed && failed.times > 1) {
+        // Twice wrong, it can be the trial that is. The person sees what the last version said, and gets that very version.
+        made = { code: failed.code, description: failed.description, why: `It did not pass its trial ${failed.times} times, and the trial can be what is wrong. ${failed.person} Approved, this version is kept as it is` };
+      } else {
+        const about = this.provider ? await this.writeTrial(description) : undefined;
+        let code = await this.generateAgentCode(description, name, className, failed?.writer);
+        // It has to reach something outside, and the code reaches nothing: then it can only say that it did it.
+        if (about?.outside && !leaves(code)) code = await this.generateAgentCode(description, name, className, pretends);
+        if (about?.outside && !leaves(code)) {
+          return JSON.stringify({ status: 'error', message: `I do not know how to really do that, and will not write something that only says it did. Ask the person what it should reach (${about.outside}), for example which service, device or program and its address, and call LearnNew again with that in the description.` });
+        }
+        // Whoever writes a trial is told to do nothing for real, and proposed to send a fax all the same. So it is not left to
+        // them: what reaches further than files is not tried.
+        made = { code, trial: harmless(code) ? about?.trial : undefined };
+      }
+    }
+    const agentCode = made.code;
     const packages = this.detectMissingImports(agentCode);
     const decision = await askFirst('create', `OpenRappter wants to create and load ${name}.`,
-      `${description.replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}`,
-      { session: this.approvals, approvalPolicy: policy, request: agentCode });
+      // What the code was written for: that is what is approved, also when it is asked for in other words now.
+      `${(made.description ?? description).replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
+      { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made) });
     this.drafts.delete(draft);
-    if (decision === 'pending') this.drafts.set(draft, agentCode);
+    if (decision === 'pending') this.drafts.set(draft, made);
     if (this.drafts.size > 10) this.drafts.delete(this.drafts.keys().next().value!);
-    if (decision !== 'allowed') return blocked(decision);
+    if (decision !== 'allowed') {
+      if (decision !== 'pending' && made.why) this.failed.delete(name); // Not wanted as it is: the next one is written anew.
+      return blocked(decision);
+    }
 
     // Write agent file
     try {
@@ -201,16 +267,18 @@ export class LearnNewAgent extends BasicAgent {
     }
 
     // Hot-load the agent
-    const hotLoadResult = await this.hotLoadAgent(filePath, packages, name);
+    const hotLoadResult = await this.hotLoadAgent(filePath, packages, name, made.trial);
+    const before = this.failed.get(name), failedBefore = before && sameWish(before.description, description) ? before : undefined;
+    if (hotLoadResult.failed) this.failed.set(name, { description, times: (failedBefore?.times ?? 0) + 1, code: agentCode, ...hotLoadResult.failed }); else if (hotLoadResult.success || made.why) this.failed.delete(name);
     if (!hotLoadResult.success && this.provider) {
       // Left there it would stop the next try with "already exists", and load at no start.
       await fs.rm(filePath, { force: true });
-      return JSON.stringify({ status: 'error', message: `The new agent does not load and was taken away again: ${hotLoadResult.error}`, ...(hotLoadResult.hint ? { hint: hotLoadResult.hint } : {}) });
+      return JSON.stringify({ status: 'error', message: `The new agent ${hotLoadResult.failed ? 'did not pass its trial' : 'does not load'} and was taken away again: ${hotLoadResult.error}`, ...(hotLoadResult.hint ? { hint: hotLoadResult.hint } : {}) });
     }
 
     const result: Record<string, unknown> = {
       status: 'success',
-      message: `Created and loaded agent '${name}'`,
+      message: `Created and loaded agent '${name}'${hotLoadResult.untried ? `. ${untried}` : ''}`,
       agent_name: name,
       file_path: filePath,
       hot_loaded: hotLoadResult.success,
@@ -289,12 +357,12 @@ export class LearnNewAgent extends BasicAgent {
 
   // ── Code Generation ──────────────────────────────────────────────
 
-  private async generateAgentCode(description: string, name: string, className: string): Promise<string> {
+  private async generateAgentCode(description: string, name: string, className: string, failed?: string): Promise<string> {
     if (this.provider) {
       // Written again when it is no valid program: nobody should be asked to approve what cannot run. Never the empty frame in
       // its place, which would answer "success" to everything.
       for (let time = 0; time < 2; time++) {
-        const code = await this.generateAgentCodeViaLLM(description, name, className);
+        const code = await this.generateAgentCodeViaLLM(description, name, className, failed);
         if (code && await this.isProgram(code)) return code;
       }
       throw new Error('I could not write an agent for that. Nothing was changed.');
@@ -302,8 +370,76 @@ export class LearnNewAgent extends BasicAgent {
     return this.generateAgentCodeTemplate(description, name, className);
   }
 
+  /** One request that is safe to try, with a text its right answer must have; and what it has to reach outside, if anything. */
+  private async writeTrial(description: string): Promise<{ trial?: Trial; outside?: string } | undefined> {
+    try {
+      const { content } = await this.provider!.chat([{ role: 'user', content: `Somebody writes a small program (an agent) from this description:
+
+${JSON.stringify(description)}
+
+Write one trial for it, without knowing the code. "query" is what a person would say to it, with every value it needs. "expect" is a short text in the words the program answers with (not in a file it writes) that any right answer contains and a wrong or empty one does not: a result you work out yourself, not a word of the query and not "success".
+The trial must do nothing for real: nothing sent, bought, published, deleted, or changed outside the current folder, and nothing that needs an account, a device or the network. If it writes a file, let it be in the current folder. If no such trial is possible, answer {"query": null}.
+
+"outside" says what has to be reached to do this for real, in a few words: a service on the internet, a device, another program. It is null when a program can do it by itself with what it is given and with files.
+
+Answer with one JSON object and nothing else: {"query": "...", "expect": "...", "outside": null}` }],
+      { temperature: 0, max_tokens: 400, ...(this.model ? { model: this.model } : {}) });
+      const { query, expect, outside: far } = JSON.parse(/\{[\s\S]*\}/.exec(content ?? '')?.[0] ?? '{}') as Record<string, unknown>;
+      const outside = typeof far === 'string' && far.trim() && !/^(null|none|no|nothing)\b/i.test(far.trim()) ? far.trim().slice(0, 80) : undefined;
+      if (typeof query !== 'string' || typeof expect !== 'string' || !query.trim() || !expect.trim()) return { outside };
+      const trial = { query: oneLine(query).slice(0, 500), expect: oneLine(expect).slice(0, 100) };
+      if (plainly(trial.query).includes(plainly(trial.expect))) return { outside }; // Repeating the question would pass.
+      // Worked out once more by a session that does not see the first answer: a wrong or a chance wording would turn right code down.
+      const { content: second } = await this.provider!.chat([{ role: 'user', content: `A program does this: ${JSON.stringify(description)}\n\nSomebody asks it: ${JSON.stringify(trial.query)}\n\nWork out the right answer step by step, checking each step. Then write a last line that begins with "ANSWER:" and has what the program should answer.` }],
+        { temperature: 0, max_tokens: 1000, ...(this.model ? { model: this.model } : {}) });
+      return { outside, trial: has(/ANSWER:([\s\S]*)$/.exec(second ?? '')?.[1] ?? '', trial.expect) ? trial : undefined };
+    } catch { return undefined; }
+  }
+
+  /**
+   * Try it in a process of its own that can read and write in one empty folder and nowhere else (Node's permission model), and
+   * has nothing of the person's in its environment. Only after the card: this runs the new code. What went wrong, or nothing.
+   */
+  private async tryOut(filePath: string, trial: Trial): Promise<{ writer: string; person: string } | 'untried' | undefined> {
+    const wall = ['--permission', '--experimental-permission'].find(flag => process.allowedNodeEnvironmentFlags.has(flag));
+    if (!wall) return 'untried'; // Without the wall it would work on the person's own files.
+    const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'learn-try-')));
+    const runner = `const [file, query] = process.argv.slice(1);
+const now = new Date();
+class BasicAgent {
+  constructor(name, metadata) { Object.assign(this, { name, metadata, breadcrumbs: [], lastDataSlush: null }); this.context = { timestamp: now.toISOString(), query_signals: {}, memory_echoes: [], behavioral: {}, priors: {},
+    temporal: { time_of_day: 'morning', day_of_week: now.toLocaleDateString('en-US', { weekday: 'long' }) }, orientation: { confidence: 'low', approach: 'explore', hints: [] } }; }
+  getSignal(key, otherwise = null) { return key.split('.').reduce((at, part) => at?.[part], this.context) ?? otherwise; }
+  execute(kwargs) { return this.perform(kwargs); }
+}
+const { createAgent } = await import(file);
+const out = await new (createAgent(BasicAgent))().perform({ query });
+process.stdout.write('\\n' + ${JSON.stringify(mark)} + JSON.stringify(typeof out === 'string' ? out : JSON.stringify(out ?? null)), () => process.exit(0));`;
+    const wrong = (what: string, person = what) => ({ writer: what, person });
+    try {
+      copyFileSync(filePath, path.join(folder, 'agent.mjs'));
+      const env: NodeJS.ProcessEnv = { HOME: folder, USERPROFILE: folder, TMPDIR: folder, TEMP: folder, TMP: folder, OPENRAPPTER_HOME: folder, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+      const { stdout } = await execFileAsync(process.execPath, [wall, `--allow-fs-read=${folder}`, `--allow-fs-write=${folder}`, '--input-type=module', '-e', runner, pathToFileURL(path.join(folder, 'agent.mjs')).href, trial.query],
+        { cwd: folder, env, timeout: 30_000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+      const answer = JSON.parse(stdout.slice(stdout.lastIndexOf(mark) + mark.length)) as string;
+      const refused = (() => { try { return (JSON.parse(answer) as { status?: unknown } | null)?.status === 'error'; } catch { return false; } })();
+      if (!refused && [answer, ...texts(answer)].some(text => has(text, trial.expect))) return undefined;
+      // It met the wall, or a folder that is only in the person's home, and says so as it was asked to.
+      if (refused && /ERR_ACCESS_DENIED|has been restricted|ENOENT|no such file/i.test(answer)) return 'untried';
+      // The writer is not told the expected text: it could be written into the code.
+      const said = `Asked "${trial.query}" it answered ${oneLine(answer).slice(0, 300)}`;
+      return wrong(`${said}, and that is not right.`, `${said}. The trial expects "${trial.expect}".`);
+    } catch (error) {
+      const { killed, stderr, message } = error as { killed?: boolean; stderr?: string; message: string };
+      if (/ERR_ACCESS_DENIED|ENOENT/.test(stderr ?? '')) return 'untried'; // It works with files elsewhere. That is no fault.
+      return wrong(killed ? `Asked "${trial.query}" it gave no answer within 30 seconds.` : `Asked "${trial.query}" it failed: ${oneLine(/^\w*Error.*$/m.exec(stderr ?? '')?.[0] ?? message).slice(0, 300)}.`);
+    } finally { rmSync(folder, { recursive: true, force: true, maxRetries: 3 }); }
+  }
+
   /** Whether Node can read it as a module. It is not run. */
   private async isProgram(code: string): Promise<boolean> {
+    // A module of Node's that there is not. It would be taken for a package and fail after the card.
+    if (taken(code).some(name => name.startsWith('node:') && !isBuiltin(name))) return false;
     const folder = mkdtempSync(path.join(tmpdir(), 'learn-new-'));
     try {
       const file = path.join(folder, 'agent.mjs');
@@ -316,6 +452,7 @@ export class LearnNewAgent extends BasicAgent {
     description: string,
     name: string,
     className: string,
+    failed?: string,
   ): Promise<string | null> {
     if (!this.provider) return null;
 
@@ -327,12 +464,12 @@ Requirements:
 3. Constructor calls super('${name}', { name: '${name}', description: "...", parameters: { type: 'object', properties: { query: { type: 'string', description: "The user's request or input." } }, required: [] } })
 4. Implement async perform(kwargs) that returns JSON.stringify({ status: 'success', ... })
 5. Use kwargs.query for user input
-6. Only use Node.js built-in modules (fs, path, crypto, etc.) and fetch. Import them at the top.
+6. Only use Node.js built-in modules (fs, path, crypto, etc.), imported at the top. fetch is there without an import.
 7. Do the real work. When it cannot be done, or something the person has to give is missing, return { status: 'error', message } that says what. Never return success for something that was not done, and never pretend a service exists.
-8. If it needs more than kwargs.query, name each value in parameters, with a description, and fall back to reading it from kwargs.query.
+8. kwargs.query is a whole sentence as a person says it, such as "Please turn 12 into words", never the bare value. Name each value you need in parameters, with a description; when one is not given, find it inside the sentence, and never take the sentence itself for it.
 9. Include a JSDoc comment at the top noting "Auto-generated by LearnNewAgent"
 
-Generate ONLY the code. No markdown fences. No explanation.`;
+${failed ? `An earlier try did not work: ${failed}\nDo not write that answer into the code; do the work that gives it.\n\n` : ''}Generate ONLY the code. No markdown fences. No explanation.`;
 
     const response = await this.provider.chat(
       [{ role: 'user', content: prompt }],
@@ -507,7 +644,8 @@ ${performBody}
     filePath: string,
     missingDeps: string[],
     agentName: string,
-  ): Promise<{ success: boolean; error?: string; hint?: string; installed_deps?: string[] }> {
+    trial?: Trial,
+  ): Promise<{ success: boolean; failed?: { writer: string; person: string }; untried?: boolean; error?: string; hint?: string; installed_deps?: string[] }> {
     try {
       let installedDeps: string[] | undefined;
 
@@ -520,6 +658,13 @@ ${performBody}
           };
         }
         installedDeps = missingDeps;
+      }
+
+      let skipped = false;
+      if (trial) {
+        const failed = await this.tryOut(filePath, trial);
+        if (failed === 'untried') skipped = true;
+        else if (failed) return { success: false, failed, error: `${failed.person} Ask again and it is written anew, knowing this.` };
       }
 
       // Dynamic import with cache busting (Node caches by URL)
@@ -540,11 +685,10 @@ ${performBody}
       const instance = new AgentClass() as BasicAgent;
       const wrong = unfit(instance) ?? (instance.metadata.name === agentName ? undefined : `it calls itself ${instance.metadata.name}, not ${agentName}`);
       if (wrong) return { success: false, error: wrong };
-      grownAgents.add(instance);
-      this.gone.delete(agentName);
+      grew(instance, filePath);
       this.loadedAgents.set(agentName, instance);
 
-      const result: { success: boolean; installed_deps?: string[] } = { success: true };
+      const result: { success: boolean; untried?: boolean; installed_deps?: string[] } = { success: true, ...(skipped ? { untried: true } : {}) };
       if (installedDeps) {
         result.installed_deps = installedDeps;
       }
@@ -569,19 +713,11 @@ ${performBody}
 
   private detectMissingImports(code: string): string[] {
     const missing: string[] = [];
-    // Match import statements: import X from 'pkg' or import { X } from 'pkg'
-    const importPattern = /import\s+(?:.*?\s+from\s+)?['"]([^'"./][^'"]*)['"]/g;
-    let match;
-    while ((match = importPattern.exec(code)) !== null) {
-      const pkg = match[1];
-      // Extract the base package name (e.g., 'lodash/fp' → 'lodash')
+    for (const pkg of taken(code)) {
+      if (pkg.startsWith('.') || pkg.startsWith('/') || isBuiltin(pkg)) continue;
+      // The base package name (e.g., 'lodash/fp' → 'lodash')
       const basePkg = pkg.startsWith('@') ? pkg.split('/').slice(0, 2).join('/') : pkg.split('/')[0];
-
-      if (!isBuiltin(pkg) && !isBuiltin(basePkg)) {
-        if (!missing.includes(basePkg)) {
-          missing.push(basePkg);
-        }
-      }
+      if (!isBuiltin(basePkg) && !missing.includes(basePkg)) missing.push(basePkg);
     }
 
     return missing;
@@ -705,14 +841,12 @@ ${performBody}
         filePath, { session: this.approvals, approvalPolicy: policy });
       if (decision !== 'allowed') return blocked(decision);
       await fs.unlink(filePath);
-      // Also from what is in use, by the name in the file: it may have been found by a part of it.
-      const named = fileName.replace(/_agent\.js$/, '').split('_').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
-      for (const loaded of new Set([...this.loadedAgents.keys(), name, this.sanitizeName(name), named])) {
-        if (`${this.toSnakeCase(loaded)}_agent.js` === fileName) { this.loadedAgents.delete(loaded); this.gone.add(loaded); }
-      }
+      // Also from what is in use: here, and by the Assistant (takeInLearned).
+      this.gone.set(filePath, nextTurn());
+      for (const [loaded, agent] of this.loadedAgents) if (grownAgents.get(agent)?.file === filePath) this.loadedAgents.delete(loaded);
       return JSON.stringify({
         status: 'success',
-        message: `Deleted agent '${name}'`,
+        message: `Deleted agent '${name}'${existsSync(this.agentsDir) && readdirSync(this.agentsDir).some(other => other.startsWith(`${fileName}@`)) ? ', the file made here. A version of it that came from another machine is still in use' : ''}`,
         file: filePath,
       });
     } catch (e) {

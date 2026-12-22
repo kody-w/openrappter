@@ -247,7 +247,7 @@ it('auto-approve answers reversible cards and updates, and leaves everything els
   expect(await readAnswer(update.id)).toMatchObject({ choice: 1, by: 'Auto-approve for owner', standIn: true });
   const collapse = await create('Use it?', ['Use it', 'Keep mine'], { class: 'collapse' });
   expect(await readAnswer(collapse.id)).toMatchObject({ choice: 1 });
-  for (const kind of ['task', 'paid', 'publish', 'delete', 'create-remote', 'memory', 'invite', 'other', undefined] as const) {
+  for (const kind of ['task', 'peer-task', 'paid', 'publish', 'delete', 'create-remote', 'memory', 'invite', 'other', undefined] as const) {
     const card = await create('Approve this update', ['Yes', 'Not now'], { class: kind, source: 'update' });
     expect(await readAnswer(card.id)).toBeNull();
     await vi.waitFor(() => expect(messages()).toContain(card.id));
@@ -262,11 +262,19 @@ it('auto-approve answers reversible cards and updates, and leaves everything els
 it('auto-approve takes tasks only when asked, prefers the recommended option, and never admits an unknown machine', async () => {
   bare();
   await switchAuto('on');
-  const quiet = await create('Run a task from Desk?', ['Allow', 'Not now'], { class: 'task' });
+  const quiet = await create('Run a task from Desk?', ['Allow', 'Not now'], { class: 'peer-task' });
   expect(await readAnswer(quiet.id)).toBeNull();
   expect(await switchAuto('on', { for: '1h', tasks: true })).toMatch(/update, tasks, and joins/);
-  const task = await create('Run a task from Desk?', ['Allow', 'Not now'], { class: 'task' });
+  expect(await readAnswer(quiet.id)).toMatchObject({ choice: 1 }); // It was waiting, and is covered now.
+  const task = await create('Run a task from Desk?', ['Allow', 'Not now'], { class: 'peer-task' });
   expect(await readAnswer(task.id)).toMatchObject({ choice: 1 });
+  // A single step asks the owner, whoever started the work: a coding assistant's shell command is one of these.
+  const step = await create('Claude Code wants to run Bash', ['Allow once', 'Deny'], { class: 'task', source: 'peer.task', ctx: 'rm -rf ~/work' });
+  expect(await readAnswer(step.id)).toBeNull();
+  for (const kind of ['absorb-fold', 'collapse'] as const) {
+    const big = await create('Desk holds 2 things this machine lacks', ['Absorb them', 'Not now'], { class: kind, ctx: 'Folds now\nLarge: model (9000000 bytes)' });
+    expect(await readAnswer(big.id)).toBeNull();
+  }
   const rec = await create('Tidy?', ['Remove all', { label: 'Remove safe ones', rec: true }], { class: 'tidy' });
   expect(await readAnswer(rec.id)).toMatchObject({ choice: 2 });
   const local = await localPeer(home, { enabled: true, port: 1234, name: 'Here' });
@@ -283,10 +291,14 @@ it('auto-approve ends on time, on "off", and under "stand-in off"; turning it on
   await switchStandIn('off');
   expect(await switchAuto('on')).toMatch(/Held by "stand-in off"/);
   expect(await readAnswer(waiting.id)).toBeNull();
+  expect(auto(join(home, 'needs'))).toBeUndefined(); // Also for what a relay sends back (lan/cards.ts).
   await switchStandIn('on');
+  // A stand-in may have been asked before and left it to the owner. The card outside the switch stays unclaimed.
+  writeFileSync(join(home, 'needs', `${waiting.id}.stand-in.asked`), '');
   expect(await switchAuto('on')).toMatch(/Answered 1 card\(s\) that were waiting/);
   expect(await readAnswer(waiting.id)).toMatchObject({ choice: 1 });
   expect(await readAnswer(other.id)).toBeNull();
+  expect(existsSync(join(home, 'needs', `${other.id}.stand-in.asked`))).toBe(false);
   await switchAuto('off');
   expect(await readAnswer((await create('Update?', ['Update', 'Not now'], { class: 'update' })).id)).toBeNull();
   await switchAuto('on', { for: '1m' });
@@ -306,6 +318,8 @@ it('a relayed automatic answer needs this machine to have its own switch on', ()
   const card = { v: 1 as const, id: 'x', title: 'Update?', opts: [{ label: 'Update' }, { label: 'Not now' }], created: 0, class: 'update' as const };
   expect(permitted(card, 1, false)).toBe(false);
   expect(permitted(card, 1, false, undefined, { until: Date.now() + 1000, tasks: false })).toBe(true);
-  expect(permitted({ ...card, class: 'task' }, 1, false, undefined, { until: Date.now() + 1000, tasks: false })).toBe(false);
+  expect(permitted({ ...card, class: 'peer-task' }, 1, false, undefined, { until: Date.now() + 1000, tasks: false })).toBe(false);
+  expect(permitted({ ...card, class: 'peer-task' }, 1, false)).toBe(false);
+  expect(permitted({ ...card, class: 'task' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
   expect(permitted({ ...card, class: 'delete' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
 });

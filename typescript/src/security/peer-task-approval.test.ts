@@ -17,7 +17,9 @@ describe('peer tasks ask the person on this machine', () => {
     const run = async () => { ran++; return 'done'; };
 
     const first = runPeerTask('Kitchen Mac', 'say hi', run);
-    await answer((await nextCard('Kitchen Mac')).id, 3, 'test');
+    const card = await nextCard('Kitchen Mac');
+    expect(card.class).toBe('peer-task'); // A class of its own: auto-approve may cover it, and no other kind of task.
+    await answer(card.id, 3, 'test');
     expect(await first).toBe('done');
 
     // Same peer again: no new card, it just runs.

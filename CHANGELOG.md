@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Auto-approve mode.** `openrappter needs auto on [--for 2h] [--tasks]` is a time-boxed switch per machine. It answers fold, collapse, restart, tidy and update cards (tasks only with `--tasks`) and leaves paid, publish, delete, remote creation, memory, invitations, unknown joins and everything else to the owner. See docs/stand-in.md.
+- **Auto-approve mode.** `openrappter needs auto on [--for 2h] [--tasks]` is a time-boxed switch per machine. It answers fold, collapse, restart, tidy and update cards (tasks from paired machines only with `--tasks`) and leaves single steps such as a shell command, large items, paid, publish, delete, remote creation, memory, invitations, unknown joins and everything else to the owner. See docs/stand-in.md.
 - **Outdated CI runs are tidied away every hour.** 86 runs for closed pull requests and old commits had held the macOS runners, so nothing newer could finish. See `docs/homeostasis.md`.
 
 ### Fixed

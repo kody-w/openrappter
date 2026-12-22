@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { homeDir, identity, peers, updatePeer } from '../lan/peers.js';
 import { answer, get, listUnanswered, NeedClosed, needsDir, notifyCommand, readAnswer, type Answer, type Card } from './index.js';
 
-export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'task', 'memory',
+export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'peer-task', 'task', 'memory',
   'paid', 'publish', 'delete', 'create-remote', 'invite', 'other']).catch('other');
 export type CardClass = z.infer<typeof cardClass>;
 const settings = z.strictObject({
@@ -37,7 +37,10 @@ const autoState = z.strictObject({ until: z.number(), tasks: z.boolean().default
 export type Auto = z.infer<typeof autoState>;
 const autoFile = (dir: string) => join(dir, 'auto-approve.json');
 
-export function auto(dir: string, now = Date.now()): Auto | undefined {
+/** The switch, when it is on and nothing holds it: "stand-in off" stops every answer that is not the owner's. */
+export const auto = (dir: string, now = Date.now()) => existsSync(join(dir, 'stand-in.off')) ? undefined : autoSwitch(dir, now);
+
+function autoSwitch(dir: string, now = Date.now()): Auto | undefined {
   const file = autoFile(dir);
   if (!existsSync(file)) return;
   try {
@@ -98,7 +101,7 @@ export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: 
     rmSync(file, { force: true });
     writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
   }
-  const state = auto(dir);
+  const state = autoSwitch(dir);
   if (!state) return 'Auto-approve off';
   const until = `Auto-approve on until ${new Date(state.until).toISOString()}: fold, collapse, restart, tidy, update` +
     `${state.tasks ? ', tasks' : ''}, and joins from known machines. Everything else still asks you.`;
@@ -108,8 +111,10 @@ export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: 
   const active = policy(home, dir);
   let answered = 0;
   for (const card of active ? await listUnanswered(home) : []) {
-    if (card.source?.startsWith('relay:')) continue;
-    await ask(card, home, dir, active!);
+    // Only what the switch covers: asking claims a card, and one it leaves to the owner must still reach them.
+    const kind = cardClass.parse(card.class);
+    if (card.source?.startsWith('relay:') || large(card) || !approves(kind, active!.known.length > 0, state)) continue;
+    await ask(card, home, dir, active!, undefined, true);
     if ((await readAnswer(card.id, home))?.standIn) answered++;
   }
   return answered ? `${until}\nAnswered ${answered} card(s) that were waiting.` : until;
@@ -156,11 +161,12 @@ function claim(path: string, content = '') {
 export interface RelayFacts { relay: string; joiner?: string; asked?: boolean; decline?: number }
 
 // Which classes may be approved for the owner. Auto-approve adds an update (it undoes itself) and, only if the
-// owner asked for them, tasks. Nothing here ever covers paid, publish, delete, create-remote, memory, invite or other.
+// owner asked for them, whole tasks from paired machines (peer-task). Nothing here ever covers paid, publish, delete,
+// create-remote, memory, invite or other, nor task: that is a single step such as a shell command or an install.
 function approves(kind: CardClass, known: boolean, state?: Auto) {
   if (kind === 'join') return known;
   if (['absorb-fold', 'collapse', 'restart', 'tidy'].includes(kind)) return true;
-  return !!state && (kind === 'update' || (kind === 'task' && state.tasks));
+  return !!state && (kind === 'update' || (kind === 'peer-task' && state.tasks));
 }
 
 export function permitted(card: Card, choice: number, known: boolean, relay?: RelayFacts, state?: Auto) {
@@ -170,11 +176,17 @@ export function permitted(card: Card, choice: number, known: boolean, relay?: Re
 }
 
 type Policy = NonNullable<ReturnType<typeof policy>>;
+// Absorb asks about these even when it is set to fold by itself, so the switch does not answer them either.
+const large = (card: Card) => /^Large: /m.test(card.ctx ?? '');
 
 async function propose(card: Card, config: Policy, event: Decision, dir: string) {
   if ('auto' in config) {
     if (!approves(event.class, event.facts.known === true, config.auto)) {
       event.reason = 'Outside auto-approve';
+      return;
+    }
+    if (large(card)) {
+      event.reason = 'Large item: the owner decides';
       return;
     }
     const recommended = card.opts.findIndex(o => o.rec);
@@ -202,8 +214,9 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string)
 }
 
 // Claim before launch, even if the process dies before returning its verdict.
-export async function ask(card: Card, home: string, dir: string, config: Policy, relay?: RelayFacts) {
-  if (!claim(join(dir, `${card.id}.stand-in.asked`))) return true;
+// `again` is for a card a stand-in was asked about before the owner turned auto-approve on.
+export async function ask(card: Card, home: string, dir: string, config: Policy, relay?: RelayFacts, again = false) {
+  if (!claim(join(dir, `${card.id}.stand-in.asked`)) && !again) return true;
   const kind = cardClass.parse(card.class);
   const facts: Decision['facts'] = relay ? { relay: relay.relay } : {};
   const event: Decision = { card: card.id, class: kind, by: `${config.name} for owner`,

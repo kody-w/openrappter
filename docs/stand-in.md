@@ -96,12 +96,12 @@ cannot promote a card. OpenRappter checks the proposed option itself.
 | `join` | Only an exact known pin |
 | `absorb-fold`, `collapse`, `restart`, `tidy` | Yes |
 | `paid`, `publish`, `delete`, `create-remote` | No approval |
-| `memory`, `task`, `invite`, `other` | No approval |
+| `memory`, `peer-task`, `task`, `invite`, `other` | No approval |
 
 `join` is the admitting member's question, not the joiner's notice.
 `absorb-fold` covers the selected holdings, including explicitly selected
 work; `collapse` is the scored version choice. Memory export is `memory`.
-Hatch invitations are `invite`. Peer tasks, computer use, local agent
+Hatch invitations are `invite`. A task from a paired machine is `peer-task`. Computer use, local agent
 creation/learning and Claude permission requests are `task`. Agent deletion
 and permanent trash emptying are `delete`; reversible Tidy proposals are
 `tidy`. Repository discovery, owner-sharing permissions, use-only snapshots,
@@ -135,17 +135,22 @@ While it is on, the approving option (the recommended one, else the first) is ch
 | `absorb-fold`, `collapse`, `restart`, `tidy` | Yes |
 | `update` | Yes; an update undoes itself if the pack is worse afterwards |
 | `join` | Only an exact known pin from a configured stand-in's `knownMachines`; otherwise the owner |
-| `task` | Only with `--tasks` |
-| `paid`, `publish`, `delete`, `create-remote`, `memory`, `invite`, `other` | Never; these still ask you |
+| `peer-task` ("Run a task from …?") | Only with `--tasks` |
+| `task` (a single step: a shell command, computer use, creating or installing an agent), `paid`, `publish`, `delete`, `create-remote`, `memory`, `invite`, `other` | Never; these still ask you |
 
 - It ends by itself. The longest time is 24 hours, and a hand-edited file cannot extend it.
-- Turning it on also answers cards of those classes that were already waiting on that machine. A relayed copy is
+- Large items (a `Large:` line on the card) are left to you, as when absorb folds by itself.
+- Turning it on also answers cards of those classes that were already waiting on that machine, including ones a
+  stand-in left to you earlier. A relayed copy is
   answered on the machine that issued it, by that machine's own switch; a relay's switch cannot approve an update
   or a task for another machine.
 - `openrappter needs stand-in off` holds it, like any stand-in. `needs answer` still replaces an automatic answer.
-- Every answer is in the same log and digest, as `Auto-approve for owner`, and `undo` works the same way.
+- Every answer is in the same log and digest, as `Auto-approve for owner`. `undo` reverses a join, a fold or a
+  collapse; for an update use `openrappter update --rollback`. A restart or a finished task cannot be undone.
 - While it is on it answers in place of a configured stand-in command.
-- `--tasks` lets any paired machine run work here without asking. Use it for a short session on a pack you trust.
+- `--tasks` lets any paired machine start work here without asking. Once started, a task can write
+  files and run commands on the shell's safe list with no further card; computer use, creating an agent and deleting
+  one still ask. Use it for a short session on a pack you trust.
 - Not available on Windows yet, like any stand-in: nothing there checks that the switch file is private to you.
 
 ## Control, review and undo

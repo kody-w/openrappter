@@ -34,7 +34,7 @@ export interface Follow { check: typeof check; members: typeof members; start: t
 const real: Follow = { check, members, start, now: Date.now, installed: /[\\/]dist[\\/]update[\\/]$/.test(fileURLToPath(new URL('./', import.meta.url))) };
 
 /** One pass. -> lines for Heal's waiting list (empty when there is nothing to say). */
-export async function follow(home: string, local: LocalPeer | undefined, deps: Follow = real): Promise<string[]> {
+export async function follow(home: string, local: LocalPeer | undefined, deps: Follow = real, spare = true): Promise<string[]> {
   const { mode, soakMinutes } = updateSettings(home);
   if (mode === 'off' || !deps.installed) return [];
   const now = deps.now();
@@ -87,6 +87,8 @@ export async function follow(home: string, local: LocalPeer | undefined, deps: F
     }
     return [`Waiting for your answer: update to build ${build}`];
   }
+  // Building takes memory. By itself it waits for some; when the owner said yes, it goes ahead.
+  if (!spare && answer?.choice !== 1) return [`Build ${build} is out; it is taken when this machine has memory to spare`];
   const pid = deps.start(home);
   if (pid) {
     s.running = { pid, at: now, to: target };

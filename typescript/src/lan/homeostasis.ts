@@ -1,6 +1,7 @@
 import { statfsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { freemem } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { freemem, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { gatewayHealth } from '../cli/lan.js';
@@ -70,9 +71,26 @@ async function probe(local: LocalPeer, cached: Pulse[]) {
   }));
 }
 
+/**
+ * Memory a program could still get. macOS keeps next to nothing "free": it fills memory with cached files and gives them
+ * up when asked. Counted as free pages, a Mac with 6 GB to spare shows 1.5, and never once did a resting pass. What the
+ * system itself calls its level (kern.memorystatus_level) is no use: it counts memory programs are using as well.
+ */
+const pages = ['hw.pagesize', 'vm.page_free_count', 'vm.page_pageable_external_count', 'vm.page_purgeable_count'];
+export function availableMemory(platform = process.platform, ask = () => execFileSync('/usr/sbin/sysctl',
+  ['-n', ...pages], { encoding: 'utf8', timeout: 5000 })) {
+  if (platform !== 'darwin') return freemem();
+  try {
+    const [size, ...counts] = ask().trim().split(/\s+/).map(text => /^\d+$/.test(text) ? Number(text) : NaN);
+    const bytes = size * counts.reduce((sum, n) => sum + n, 0);
+    if (counts.length === pages.length - 1 && bytes <= totalmem()) return Math.max(freemem(), bytes);
+  } catch { /* Then only what is free is sure. */ }
+  return freemem();
+}
+
 export function resources(home: string) {
   const fs = statfsSync(stat(home) ? home : dirname(home));
-  const memoryGB = freemem() / 1024 ** 3;
+  const memoryGB = availableMemory() / 1024 ** 3;
   const diskGB = fs.bavail * fs.bsize / 1024 ** 3;
   const { minFreeGB, minDiskGB } = settings(home);
   const idle = idleSeconds();
@@ -147,7 +165,7 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local).catch(() => ['Check the update step: openrappter update --check']));
+    record('update', await follow(home, local, undefined, v.memory).catch(() => ['Check the update step: openrappter update --check']));
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {
@@ -269,8 +287,9 @@ export function watchHomeostasis(home: string) {
   const timer = setInterval(async () => {
     try {
       if (!enabled(home) || isTending(home)) return;
-      const { active, memory } = resources(home);
-      if (active || !memory) return;
+      // Short of memory is no reason to stop: the pass itself leaves out the steps that need it (ready() above). On a
+      // laptop in daily use memory is nearly always short, and nothing would ever be looked after.
+      if (resources(home).active) return;
       await tend({ gateway: true, stopped: () => stopped }, home);
     } catch (e) { console.warn('Homeostasis pass failed:', e instanceof Error ? e.message : 'unknown error'); }
   }, minute);

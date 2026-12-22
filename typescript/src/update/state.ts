@@ -20,7 +20,12 @@ const state = z.object({
   seen: z.record(z.string(), z.number()).default({}),
   declined: z.string().array().default([]),
   applied: z.object({ from: sha, to: sha, at: z.number(), lock: z.boolean().default(false) }).optional(),
-  checked: z.object({ at: z.number(), target: sha, behind: z.number(), ahead: z.number() }).optional(),
+  /** `newer`: the builds between this copy and `target`, newest first and `target` included. */
+  checked: z.object({ at: z.number(), target: sha, behind: z.number(), ahead: z.number(), newer: sha.array().default([]) }).optional(),
+  /** Builds that ran here for the trial time before a newer one took their place, short. The pack may take these. */
+  proven: z.string().array().default([]),
+  /** Per member: the build it was last seen on while a newer one was out, and since when. */
+  still: z.record(z.string(), z.object({ build: z.string(), at: z.number() })).default({}),
   running: z.object({ pid: z.number(), at: z.number(), to: sha }).optional(),
 });
 export type State = z.infer<typeof state>;
@@ -36,12 +41,13 @@ export function storeState(home: string, next: State) {
   trim(next.bad);
   trim(next.seen);
   next.declined = next.declined.slice(-16);
+  next.proven = [...new Set(next.proven)].slice(-16);
   save(join(folder(home), 'state.json'), JSON.stringify(next, null, 2));
 }
 
 // --- the pack converges, one member at a time -------------------------------------------------------------------------
 
-export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[] }
+export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[]; proven?: string[] }
 export type Decision = { action: 'none' | 'ask' | 'update' } | { action: 'wait'; line: string };
 
 /** When a build that was put back is tried again, in words. */
@@ -50,6 +56,56 @@ export const again = (b: { until?: number }) => b.until ? `after ${new Date(b.un
 /** Why this build is not taken here now, if it was tried and put back. */
 export const tried = (s: State, target: string, now = Date.now()) =>
   s.bad[target] && (s.bad[target].until ?? Infinity) > now ? s.bad[target] : undefined;
+
+/** Whether a member has run this build for the trial time, now or before it moved on. */
+const has = (m: Member, build: string, now: number, soakMs: number) =>
+  !!m.proven?.includes(build) || (m.build === build && m.since !== undefined && now - m.since >= soakMs);
+
+/** The builds this copy has yet to take, newest first. */
+const ahead = (s: State, target: string) => s.checked?.newer.includes(target) ? s.checked.newer : [target];
+
+/** Note since when each member has stayed on a build although a newer one is out, also while this copy has the newest. */
+export function watchMembers(s: State, members: Member[], now: number) {
+  const known = s.checked;
+  s.still = Object.fromEntries(members.filter(m => known && m.build !== short(known.target))
+    // One that does not answer just now has not moved, as far as anyone knows.
+    .map(m => [m.id, s.still[m.id] && (!m.build || s.still[m.id].build === m.build) ? s.still[m.id] : { build: m.build ?? '', at: now }]));
+}
+
+/**
+ * The member this one waits for: one with a lower id that has yet to take `build`. A member that has taken nothing newer
+ * for a day never moves (its owner has not answered, it is switched off) and holds up nobody.
+ */
+function lower(s: State, members: Member[], self: string, target: string, now: number): Member | undefined {
+  const newer = ahead(s, target);
+  const all = newer.map(short), at = all.indexOf(short(target));
+  const day = 24 * 3_600_000;
+  return members.find(m => {
+    if (!m.follows || m.id >= self || m.proven?.includes(short(target))) return false;
+    const on = all.indexOf(m.build ?? '');
+    if (on >= 0 && on <= at) return false; // It runs that build, or is past it.
+    const still = s.still[m.id];
+    return now - (s.seen[target] ?? now) < day && !(still && (!m.build || still.build === m.build) && now - still.at >= day);
+  });
+}
+
+/**
+ * Which build to look at. Main moves on while a member still tries a build. Were only the newest ever taken, each merge
+ * would start the trial again, and on a busy day the others would never get one. So a build that a member has proven
+ * comes before a newer one that nobody has. The newest of those that no lower member has yet to take and
+ * none is trying right now: otherwise the last of three would chase the second, which is always on to the next one.
+ */
+export function choose(s: State, members: Member[], self: string, now: number, soakMs: number): string | undefined {
+  const known = s.checked;
+  if (!known) return undefined;
+  // "Not now", a build with local work in its way, or one that failed here: wait for a newer one, never offer an older.
+  const refused = known.newer.findIndex(sha => s.declined.includes(sha) || tried(s, sha, now));
+  const open = refused < 0 ? known.newer : known.newer.slice(0, refused);
+  const proven = open.filter(sha => members.some(m => has(m, short(sha), now, soakMs)) &&
+    !members.some(m => m.bad?.includes(short(sha))));
+  const trying = (sha: string) => members.some(m => m.build === short(sha) && m.since !== undefined && now - m.since < soakMs);
+  return proven.find(sha => !lower(s, members, self, sha, now) && !trying(sha)) ?? proven[0] ?? known.target;
+}
 
 /**
  * Whether this member should take a build now. The lowest id goes first; each next member waits until every member
@@ -60,6 +116,8 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   now: number; soakMs: number }): Decision {
   const { mode, self, target, state: s, members, now, soakMs } = input;
   const build = short(target);
+  const all = ahead(s, target).map(short);
+  const proven = members.some(m => has(m, build, now, soakMs));
   if (mode === 'off') return { action: 'none' };
   const undoneHere = tried(s, target, now);
   if (undoneHere) {
@@ -68,10 +126,15 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   const undone = members.find(m => m.bad?.includes(build));
   if (undone) return { action: 'wait', line: `${undone.name} tried build ${build} and put it back; this machine stays as it is` };
   const minutes = Math.round(soakMs / 60_000);
-  const soaking = members.find(m => m.build === build && m.since !== undefined && now - m.since < soakMs);
-  if (soaking) return { action: 'wait', line: `${soaking.name} is trying build ${build}; waiting until it has run for ${minutes} minutes` };
-  const first = members.find(m => m.follows && m.id < self && m.build !== build);
-  if (first && now - (s.seen[target] ?? now) < 24 * 3_600_000) {
+  // Its own trial comes first: a build left too early proves nothing to the others.
+  if (s.applied && now - s.applied.at < soakMs && members.some(m => m.follows)) {
+    return { action: 'wait', line: `This machine is trying build ${short(s.applied.to)}; build ${build} waits until it has run for ${minutes} minutes` };
+  }
+  // A trial of another build says nothing about one that is proven already.
+  const soaking = members.find(m => m.build && (proven ? m.build === build : all.includes(m.build)) && m.since !== undefined && now - m.since < soakMs);
+  if (soaking) return { action: 'wait', line: `${soaking.name} is trying build ${soaking.build}; waiting until it has run for ${minutes} minutes` };
+  const first = lower(s, members, self, target, now);
+  if (first) {
     return { action: 'wait', line: `${first.name} takes build ${build} first; this machine follows ${minutes} minutes after it` };
   }
   if (s.declined.includes(target)) return { action: 'none' };

@@ -33,6 +33,10 @@ describe('words after openrappter', () => {
     for (const said of ['please help', 'back up', 'need help', 'watch this', 'catch up', 'please', 'back', 'watch', 'beach day', 'cable tv']) {
       expect(readWords(said.split(' '), all, under)).toEqual({ message: said });
     }
+    for (const [said, meant] of [['unpiar Studio', 'unpair Studio'], ['piar Studio', 'pair Studio'], ['pakc help', 'pack help']]) {
+      expect(readWords(said.split(' '), [...all, 'pair', 'unpair'], under).problem).toContain(`openrappter ${meant}\n`);
+    }
+    expect(readWords(['paid', 'bills'], [...all, 'pair'], under)).toEqual({ message: 'paid bills' });
     expect(readWords(['need', 'list'], all, under).problem).toContain('openrappter needs list');
   });
 

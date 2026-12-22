@@ -1017,6 +1017,20 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine()).toMatchObject({ outcome: 'merged' });
   });
 
+  it('does not merge when the first look still showed the commit before the repair', async () => {
+    const before = head;
+    await muted();
+    configure({ mode: 'merge', mergePaths: ['src.js', 'src.test.ts'] });
+    const own = tip(), green = (sha: string) => ({ ...failing(sha), statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }], mergeStateStatus: 'CLEAN' });
+    pr = green(before);
+    const from = deps().gh;
+    let looks = 0;
+    const late = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && ++looks === 2) pr = green(own); return from(...args); } };
+    expect((await followPulls(home, late))[0]).toContain('does not show it yet');
+    expect(did('merge')).toEqual([]);
+    expect(mine().unsaid).toBeDefined();
+  });
+
   it('gives a title that is the same after GitHub trimmed it', async () => {
     writer(`fs.writeFileSync('src.js',fs.readFileSync('src.js','utf8')+' everywhere');fs.appendFileSync('src.test.ts','\\nmore');${says(",title:'" + 'x'.repeat(99) + " and more'")}`);
     await twice();

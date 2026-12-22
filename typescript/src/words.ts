@@ -15,6 +15,8 @@ export function slip(a: string, b: string): boolean {
     x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2);
 }
 
+const swapped = (a: string, b: string) => a.length === b.length && [...a].sort().join('') === [...b].sort().join('');
+
 /**
  * What the words after `openrappter` mean when they are no command: something to say to it, or a command that is not
  * there (`problem`). Without this a mistyped command went to the AI, which made up an answer to it.
@@ -31,8 +33,9 @@ export function readWords(words: string[], commands: string[], under: (command: 
   }
   // Short words are one letter from too many others, and a slip seldom hits the first letter ("please" is not "lease").
   // Two words are a command only when the second is one of its own; "need help" and "back up" are said to somebody.
+  // Letters that changed places make no word at all ("unpiar Studio"), so there the second may be anything.
   const near = words.length <= 2 && first.length >= 4 ? commands.filter(name => name.length >= 4 && name[0] === first[0] &&
-    slip(first, name) && (words.length === 1 || under(name).includes(words[1]))) : [];
+    slip(first, name) && (words.length === 1 || under(name).includes(words[1]) || swapped(first, name))) : [];
   if (near.length) return { message, problem: `There is no command "${first}". Did you mean: openrappter ${[near[0], ...words.slice(1)].join(' ')}\n${say}` };
   return { message };
 }

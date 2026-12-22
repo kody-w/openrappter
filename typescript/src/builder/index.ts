@@ -833,7 +833,8 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
       }
       let mute = '';
       if (a.unsaid) {
-        try { await sayRepaired(home, deps, repo!, id, a, p); p = await look(); }
+        // Not said and not dropped: GitHub still showed the commit before the repair.
+        try { await sayRepaired(home, deps, repo!, id, a, p); p = await look(); if (a.unsaid) mute = 'repaired; GitHub does not show it yet'; }
         catch (error) { mute = `repaired; GitHub did not take its new text yet (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`; }
       }
       if (p.state === 'OPEN') {

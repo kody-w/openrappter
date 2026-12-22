@@ -92,7 +92,7 @@ export async function digestHive(home: string, members: Pulse[], now: number) {
   const command = notice && deltas.length && notifyCommand(home);
   if (command && load(join(folder(home), 'notice.json'), z.int()) !== today) {
     store(home, 'notice.json', today);
-    await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, env: {
+    await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, windowsHide: true, env: {
       ...process.env, OPENRAPPTER_DIGEST: join(folder(home), 'digest.json'),
     } });
   }

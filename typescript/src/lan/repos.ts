@@ -33,6 +33,8 @@ type Ref = z.infer<typeof refRecord>;
 
 function run(dir: string, args: string[], input?: string | Buffer, env?: NodeJS.ProcessEnv, maxBuffer = 32 * cap) {
   return execFileSync('git', ['--no-optional-locks', '--no-replace-objects', '-C', dir, ...args], {
+    // A gateway has no console window. Without this Windows makes one for every call: 2 s each, a scan makes dozens.
+    windowsHide: true,
     // The background scan holds nobody up, and on a busy machine one slow answer must not lose the whole of it.
     input, maxBuffer, timeout: isMainThread ? 30_000 : 120_000, stdio: 'pipe', env: { ...process.env, GIT_NO_LAZY_FETCH: '1', ...env },
   });

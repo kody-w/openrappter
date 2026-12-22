@@ -1,0 +1,36 @@
+/** Commands people know from the docs or from earlier versions, which this CLI does not have. */
+const elsewhere: Record<string, string> = {
+  rappterhub: 'It belongs to the Python version.',
+  clawhub: 'It belongs to the Python version.',
+  config: 'Settings are the files config.json and config.json5 in ~/.openrappter.',
+};
+
+/** Whether one slip of the finger makes `a` into `b`: a letter more, less, other, or two swapped. */
+export function slip(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  const [x, y] = [a.slice(start), b.slice(start)];
+  return x.slice(1) === y.slice(1) || x.slice(1) === y || x === y.slice(1) ||
+    x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2);
+}
+
+/**
+ * What the words after `openrappter` mean when they are no command: something to say to it, or a command that is not
+ * there (`problem`). Without this a mistyped command went to the AI, which made up an answer to it.
+ */
+export function readWords(words: string[], commands: string[]): { message?: string; problem?: string } {
+  const message = words.join(' ').trim();
+  if (!message) return {};
+  // Quoted, so meant to be said.
+  if (words.length === 1 && /\s/.test(message)) return { message };
+  const [first] = words;
+  const say = `To say it to OpenRappter instead: openrappter --task "${/["$`\\!]/.test(message) ? '...' : message}"`;
+  if (Object.hasOwn(elsewhere, first)) {
+    return { message, problem: `There is no command "${first}" here. ${elsewhere[first]}\n${say}` };
+  }
+  // Longer than two words is a sentence, and short words are one letter from too many others.
+  const near = words.length <= 2 && first.length >= 4 ? commands.filter(name => name.length >= 4 && slip(first, name)) : [];
+  if (near.length) return { message, problem: `There is no command "${first}". Did you mean: openrappter ${[near[0], ...words.slice(1)].join(' ')}\n${say}` };
+  return { message };
+}

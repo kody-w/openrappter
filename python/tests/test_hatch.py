@@ -186,6 +186,18 @@ def test_local_approval_required(devices, monkeypatch):
     assert joined.wait(1)
 
 
+@pytest.mark.parametrize("words, choice", [({"label": "Join"}, 1), ("Join", 1), ({"v": 1, "choice": 2}, 2)])
+def test_a_note_does_not_block_the_relayed_answer(devices, words, choice):
+    _, b = devices
+    b._store(b._channel("a.local"), invite(), "user")
+    b._process("a.local")
+    card, = (b.ROOT.parent / "needs").glob("*.json")
+    path = card.with_suffix(".answer.json")
+    path.write_text(json.dumps({"id": card.stem, **words} if isinstance(words, dict) else words))
+    assert b._choice(card.stem, "answer1") == choice
+    assert len(list(path.parent.glob("*.note-*.txt"))) == (choice == 1)
+
+
 def test_expired_card_cannot_queue_install(devices, monkeypatch):
     _, b = devices
     packet = invite()

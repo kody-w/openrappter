@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps } from '../builder/index.js';
+import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps, repair } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings, workList } from '../findings/pack.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
@@ -50,11 +50,19 @@ export function registerBuilderCommand(program: Command): void {
     });
   cmd.command('follow').description('Look at the pull requests this machine opened, and merge what the rule allows')
     .action(async () => console.log((await followPulls(homeDir(), realDeps())).join('\n') || 'None open.'));
+  cmd.command('repair [finding]').description('Repair a pull request of its own whose checks failed on GitHub')
+    .action(async (id: string | undefined) => {
+      const done = await repair(homeDir(), realDeps(), { id, asked: true });
+      console.log(done.message);
+      process.exitCode = done.status === 'refused' ? 75 : done.status === 'gave-up' ? 1 : 0;
+    });
   cmd.command('tick', { hidden: true }).action(async () => {
     const home = homeDir();
     const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
     if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) deps.log(text);
-    const done = await build(home, deps);
+    // Finish what is open before starting something new.
+    const mended = await repair(home, deps);
+    const done = mended.status === 'nothing' ? await build(home, deps) : mended;
     deps.log(done.message);
   });
 }

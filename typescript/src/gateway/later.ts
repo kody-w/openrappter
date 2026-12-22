@@ -43,13 +43,14 @@ async function answer(assistant: ChatAssistant, question: Question, onDelta?: (d
   }
 }
 
-export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void) {
+/** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
+export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false) {
   let started = false;   // once part of a reply has streamed, "I'll answer later" would replace half an answer
   const relay = onDelta && ((delta: string) => { if (delta) started = true; onDelta(delta); });
   try {
     return await answer(assistant, question, relay);
   } catch (error) {
-    if (!modelUnavailable(error) || started) throw error;
+    if (once || !modelUnavailable(error) || started) throw error;
     return saveForLater(question);
   }
 }

@@ -556,6 +556,8 @@ openrappter clawhub install author/skill-name
 openrappter clawhub list
 ```
 
+These two are commands of the Python version (`python3 -m openrappter.cli rappterhub list`).
+
 ## Why "openrappter"?
 
 It's a **rapp**id prototyping **agent** that's open source. Plus, who doesn't want a velociraptor in their terminal?

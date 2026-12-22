@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { chatReply, offlineReply } from '../later.js';
 import { GatewayServer } from '../server.js';
 import type { AgentRequest } from '../types.js';
 
@@ -44,6 +45,17 @@ it('says so when there is no assistant, or when it fails', async () => {
   expect((await post({ user_input: 'hello' })).status).toBe(502);
 });
 
+it('fails, and saves nothing for later, when a question that stands alone finds no AI', async () => {
+  const offline = { getResponse: async () => { throw new Error('fetch failed'); } };
+  server.setAgentHandler(async ({ message, sessionId, once }) => ({ sessionId: sessionId!,
+    content: await chatReply(offline, { text: message, channel: 'webchat', conversationId: sessionId!, sessionId: sessionId! }, undefined, once) }));
+  expect(await post({ user_input: 'one-off' })).toMatchObject({ status: 502, body: { error: 'fetch failed' } });
+  expect(existsSync(join(home, 'later.jsonl'))).toBe(false);
+  // With an id the answer has a conversation to come back to.
+  expect(await post({ user_input: 'keep it', session_id: 'app-1' })).toMatchObject({ status: 200, body: { response: offlineReply } });
+  expect(existsSync(join(home, 'later.jsonl'))).toBe(true);
+});
+
 it.each([{}, { user_input: '  ' }, { user_input: 5 }, { user_input: 'x', conversation_history: 'no' }, 'words', null])('refuses %j', async body => {
   mind();
   expect(await post(body)).toMatchObject({ status: 400, body: { error: expect.stringContaining('user_input') } });
@@ -62,7 +74,7 @@ it('keeps a conversation with an id where every window sees it', async () => {
 
 it('takes over what was said before, without the echoes of an older gateway', async () => {
   mind();
-  await post({ user_input: 'and now?', conversation_history: [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'Received: {"user_input": "first"}' },
+  await post({ user_input: 'and now?', conversation_history: [{ role: 'user', content: 'Received: parcel from Ann' }, { role: 'assistant', content: 'Received: {"user_input": "first"}' },
     { role: 'assistant', content: '', tool_calls: [] }, { role: 'tool', content: 'raw' }, { role: 'assistant', content: 'second' }] });
-  expect(asked[0].history).toEqual([{ role: 'user', content: 'first' }, { role: 'assistant', content: 'second' }]);
+  expect(asked[0].history).toEqual([{ role: 'user', content: 'Received: parcel from Ann' }, { role: 'assistant', content: 'second' }]);
 });

@@ -1214,8 +1214,8 @@ export class GatewayServer {
       id && this.appendMessage(id, { id: `msg_${randomUUID().slice(0, 8)}`, role, content, timestamp: new Date().toISOString() });
     const kept = id ? this.sessionStore.get(id)?.messages ?? [] : [];
     const history = (kept.length ? kept : told).flatMap(({ role, content }) =>
-      // What an older gateway sent back instead of an answer is no part of a conversation.
-      (role === 'user' || role === 'assistant' || role === 'system') && typeof content === 'string' && content.trim() && !content.startsWith('Received: ')
+      // What an older gateway sent back instead of an answer is no part of a conversation. What a person wrote always is.
+      (role === 'user' || role === 'assistant' || role === 'system') && typeof content === 'string' && content.trim() && !(role === 'assistant' && content.startsWith('Received: '))
         ? [{ role: role as 'system' | 'user' | 'assistant', content }] : []).slice(-40);
     const sessionId = id ?? `once_${randomUUID()}`;
     try {

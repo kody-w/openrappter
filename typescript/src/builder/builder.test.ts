@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
+import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
   storeState, sweepLive, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -24,7 +24,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, brake: async () => undefined, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -701,6 +701,36 @@ describe('merging its own', () => {
     const real = deps();
     expect((await followPulls(home, { ...real, gh: async (...args) => { const out = await real.gh(...args); if (args[1] === 'view') configure(now); return out; } }))[0]).toContain('merging is left to a person');
     expect(did('merge')).toEqual([]);
+  });
+
+  it('merges nothing while main is not well, or nobody can say, and asks only when nothing else is in the way', async () => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    let asked = 0;
+    const why = { ...deps(), brake: async () => { asked++; return 'main is broken'; } };
+    expect((await followPulls(home, why))[0]).toContain('merging is left to a person');
+    expect(asked).toBe(0);
+    configure({ mode: 'merge' });
+    expect((await followPulls(home, why))[0]).toContain('main is broken');
+    expect(did('merge')).toEqual([]);
+    expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged']);
+  });
+
+  it('does not merge what was switched off while it asked about main', async () => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    configure({ mode: 'merge' });
+    expect((await followPulls(home, { ...deps(), brake: async () => { configure({ mode: 'off' }); return undefined; } }))[0]).toContain('merging is left to a person');
+    expect(did('merge')).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('takes only a clear answer about main for a yes', async () => {
+    const says = async (text: string) => { const script = join(home, 'well.py'); writeFileSync(script, text); return brake('o/r', script); };
+    expect(await says('import sys\nassert sys.argv[1:] == ["--repo", "o/r"]\nprint("main is well.")')).toBeUndefined();
+    expect(await says('import sys\nprint("Broken: TypeScript (Node 22). It came with one of these:")\nsys.exit(1)')).toMatch(/^main is broken \(TypeScript \(Node 22\)/);
+    expect(await says('import sys\nprint("Cannot tell: no answer")\nsys.exit(2)')).toMatch(/^cannot tell whether main is well \(Cannot tell: no answer/);
+    expect(await says('raise Exception("Broken: not said")')).toMatch(/^cannot tell/);
+    expect(await brake('o/r', join(home, 'not-there.py'))).toMatch(/^cannot tell/);
   });
 
   it('needs every named check to have run and passed, not only nothing to have failed', async () => {

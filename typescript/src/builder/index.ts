@@ -54,6 +54,8 @@ export interface Deps {
   trials(copy: string, files: string[], ms: number): Promise<boolean>;
   /** Run the change, a tree in the builder's own clone, on a live member that is thrown away. */
   live(clean: string, base: string, tree: string, log: Deps['log']): Promise<Trial>;
+  /** Why nothing may be merged into main just now, or nothing when main is well. */
+  brake(repo: string): Promise<string | undefined>;
   log(line: string): void;
 }
 
@@ -238,8 +240,20 @@ export async function live(clean: string, base: string, tree: string, log: Deps[
 }
 /** What a member runs. A test or a page of text changes nothing there. */
 const runsLive = (f: string) => f.startsWith('typescript/') && !isTest(f) && !f.endsWith('.md');
+/** Asks the script every builder asks, in the copy that runs. A script or a Python that is not there is no yes. */
+export async function brake(repo: string, script = join(installRoot(), 'scripts', 'main_is_well.py')): Promise<string | undefined> {
+  try {
+    await exec(process.platform === 'win32' ? 'python' : 'python3', [script, '--repo', repo], { timeout: 5 * minute, windowsHide: true, env: await signedIn() });
+    return undefined;
+  } catch (error) {
+    const e = error as { code?: unknown; stdout?: string; stderr?: string; message?: string };
+    const said = (e.stdout ?? '').trim().split('\n')[0];
+    return e.code === 1 && said.startsWith('Broken: ') ? `main is broken (${tail(said.slice(8), 160)}); only what mends it goes in`
+      : `cannot tell whether main is well (${tail(said || e.stderr || e.message || 'no answer', 160)})`;
+  }
+}
 export const realDeps = (log: Deps['log'] = console.log): Deps => ({
-  trials, live,
+  trials, live, brake,
   run, checks, log, remote: repo => `https://github.com/${repo}.git`, installed: installRoot,
   gh: async (...args) => (await exec('gh', args, { timeout: 2 * minute, maxBuffer: 32 * 1024 ** 2,
     env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
@@ -1372,6 +1386,8 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
         // Not merged under the words of the change before.
         if (mute && !failed.length) wait = mute;
+        // On a main that is broken nothing goes in but the mend, and that is for whoever mends it.
+        if (!wait) wait = await deps.brake(repo!) ?? '';
         // Looking at GitHub takes a while. Whoever switched merging off meanwhile, or took a place back, meant this one too.
         if (!wait) wait = holdsMerge(buildSettings(home), a, isBehind ? { ...p, mergeStateStatus: 'CLEAN' } : p);
         if (wait) a.waiting = wait;

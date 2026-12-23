@@ -136,6 +136,7 @@ With `--merge` it merges its own pull request when all of this holds ([the merge
 - the second reader had no objection left, and the commit is exactly the one that was read
 - nobody commented on it or asked for changes
 - every file in it is in a place it may merge by itself
+- `main` is well (`scripts/main_is_well.py`, asked just before). While it is broken, or nobody can say, nothing goes in by itself
 
 That last list is short on purpose: logging, most terminal screens, the
 changelog and ordinary documentation (`mergeable` in `typescript/src/builder/state.ts`). Everything else waits for a

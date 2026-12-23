@@ -557,7 +557,6 @@ function rewritten(gone: string[], now: string, onMain: string, wanted: string, 
   const changed = gone.filter(line => { const at = fresh.findIndex(other => fits(line, other)); if (at >= 0) fresh.splice(at, 1); return at >= 0; });
   return settling || changed.length <= 3 ? changed : [];
 }
-/** For the session that tries to break the change. What it finds counts because it was seen, not because it reads well. */
 /** One rule for the reader and the breaker: what stops a change, and what is only said with it. */
 const weighing = (there: string) => `Weigh each one, because a change can always be read once more and something rarer found:
 - "problems" stop the change. It breaks something that works today, or does harm that does not happen without it: something
@@ -570,6 +569,7 @@ Ask of each: is anybody worse off with this change than without it? If yes, or i
 rare. That it is unlikely is not enough to make it a note.
 ${there && 'What this repair was asked to put right, above, and does not, is a problem too, also when main does the same.\n'}
 `;
+/** For the session that tries to break the change. What it finds counts because it was seen, not because it reads well. */
 const breaking = (f: Work, r: { cause: string; change: string; left: string }, diff: string, there = '', ran: string[] = []) => `# Break a change you did not write
 
 Someone else changed OpenRappter to fix a fault. The repository around you has the change applied, its own tests pass, and a

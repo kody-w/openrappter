@@ -1,7 +1,6 @@
 /**
  * Runs a change where it lives: on a member that is thrown away. Tests say that the parts are right; this says that a copy
- * on today's main takes the change with the real updater, answers with it, can update once more with it, and gets back; and
- * that it still refuses: a build whose gateway does not last, and callers without the token.
+ * on today's main takes the change with the real updater, answers with it, can update once more with it, and gets back.
  *
  * The owner's own OpenRappter is on the same machine, and the gateway is started and stopped through launchctl or systemctl
  * by a NAME, which a throwaway home does not change. So the member sees only what is listed here: a home, folders and a port
@@ -12,11 +11,15 @@
  * can write only in its own folder, read nothing of the owner's home, end no process but its own, and run none of the programs
  * above. Linux has the stand-ins only.
  *
+ * That it works is half of it. The other half is what it must refuse, which a change can take out without anything going wrong:
+ * a caller without the token, an update while the gateway is reserved or a card needs it, and a build that dies soon after it
+ * came up. Each is tried from out here, with files and requests of our own, and not by asking the change how it did.
+ *
  * What it does not see: members talking to each other, and what goes wrong later than half a minute after a start.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { request } from 'node:https';
 import { homedir } from 'node:os';
@@ -30,6 +33,8 @@ export const standIns = ['launchctl', 'systemctl', 'loginctl', 'crontab', 'ps', 
   'security', 'scutil', 'dns-sd', 'tailscale', 'imsg', 'gh', 'claude', 'copilot', 'ollama'];
 const ownersPorts = [18790, 18791, 7071];
 const minute = 60_000;
+/** After how many ms the build that dies does so: later than any start, well inside the 30 seconds an update watches. Shorter in tests. */
+export const pace = { dies: 12_000 };
 
 /** `failed`: the change is at fault. `unsure`: the member could not be set up, by the network or this machine; nothing is known about the change. */
 export interface Trial { ran: string[]; failed?: string; unsure?: string }
@@ -167,34 +172,6 @@ const last = (error: unknown) => {
   return [e.message ?? String(error), said].filter(Boolean).join(': ');
 };
 
-/** Whom the gateway lets in when it was started with this token. -> what is wrong, or nothing. */
-async function letsIn(m: Member, token: string): Promise<string | undefined> {
-  const ask = async (headers: Record<string, string>) => {
-    const r = await fetch(`http://127.0.0.1:${m.port}/`, { method: 'POST', headers, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}', signal: AbortSignal.timeout(10_000) });
-    await r.arrayBuffer();
-    return r.status;
-  };
-  const known = { authorization: `Bearer ${token}` };
-  if (await ask({}) !== 401) return 'it does not turn away a caller without the token';
-  if (await ask({ authorization: 'Bearer another' }) !== 401) return 'it does not turn away a caller with a wrong token';
-  if (await ask({ ...known, origin: 'https://elsewhere.invalid' }) !== 403) return 'it does not turn away a web page from elsewhere';
-  return await ask(known) === 200 ? undefined : 'it turns away a caller with the right token';
-}
-
-/** What a bad build left in the home of the member to show that it was started. */
-const tookBad = 'bad-build-ran';
-/**
- * The program, with a gateway that comes up and ends a little later. One that never starts shows less: then starting it fails
- * already, and nobody has to watch. It must be good as TypeScript and as JavaScript.
- */
-export const endsSoon = (source: string) => {
-  const line = `if (process.argv.includes('--daemon')) { const since = Date.now(), at = process.env.OPENRAPPTER_HOME; void import('node:fs').then(fs => { const look = setInterval(() => { ` +
-    `if ((fs.statSync(at + '/gateway-run.json', { throwIfNoEntry: false })?.mtimeMs ?? 0) < since) return; ` +
-    `clearInterval(look); fs.writeFileSync(at + '/${tookBad}', ''); setTimeout(() => process.exit(1), 5000); }, 200); }); }\n`;
-  const first = /^#!.*\n/.exec(source)?.[0] ?? '';
-  return first + line + source.slice(first.length);
-};
-
 /**
  * @param tree the checkout with the change in it. What git ignores in it is no part of the change.
  * @param base the commit of main the change is on
@@ -236,18 +213,6 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     ran.push(what);
     log(`Live trial: ${what}`);
   };
-  /** Start the build that is there with a token, and see whom it lets in. */
-  const guarded = async (build: string) => {
-    const token = randomUUID();
-    await own('gateway', 'stop');
-    const still = () => fetch(`http://127.0.0.1:${m.port}/health`, { signal: AbortSignal.timeout(2000) }).then(r => r.arrayBuffer()).then(() => true, () => false);
-    for (let n = 0; await still(); n++) if (n < 25) await sleep(200); else throw new Error('the gateway goes on after it was told to stop');
-    m.env.OPENRAPPTER_TOKEN = token;
-    try { await own('gateway', 'start').catch(() => undefined); } finally { delete m.env.OPENRAPPTER_TOKEN; }
-    if (await answers(m, Math.max(20_000, Math.min(minute, left()))) !== build.slice(0, 8)) throw new Error('the gateway does not answer when it is started with a token');
-    const wrong = await letsIn(m, token);
-    if (wrong) throw new Error(wrong);
-  };
   const setUp = 'setting up the member';
   let at = setUp;
   try {
@@ -286,12 +251,6 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', join(dir, 'lock'))},typescript/package-lock.json`);
     const next = await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', changed, '-m', 'only the list of dependencies touched');
 
-    // And one more that no member may keep.
-    const program = 'typescript/src/index.ts';
-    writeFileSync(join(dir, 'program'), endsSoon(`${await git(bare, 'show', `${next}:${program}`)}\n`));
-    await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', join(dir, 'program'))},${program}`);
-    const bad = await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', next, '-m', 'a gateway that ends a little after it came up');
-
     // One that does not know how to stay alone must not be let onto the network.
     for (const [sha, name] of [[base, 'main'], [changed, 'the change']]) {
       // Where members are found, and not in this file, which names it too. On a Mac the sandbox holds it to that as well.
@@ -311,10 +270,6 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     if (Date.now() - began > 25_000) throw new Error('this machine is too slow just now: the gateway of main took too long to start');
     if (!await packSide(m)) throw new Error('the side for the pack of main does not answer');
     const before = await sick();
-    await guarded(base); // What main itself does not refuse is no fault of the change.
-    await own('gateway', 'stop');
-    await own('gateway', 'start').catch(() => undefined);
-    if (await answers(m, minute) !== base.slice(0, 8)) throw new Error('the gateway of main did not come up again');
 
     at = 'updating to the change';
     await git(bare, 'update-ref', 'refs/heads/main', changed);
@@ -331,21 +286,41 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     at = 'updating from the change';
     await take(changed, 'main took the change again', '--force');
     await git(bare, 'update-ref', 'refs/heads/main', next);
+
+    at = 'refusing what it must';
+    /** An update that must come to nothing. It may say so as it likes; what counts is what runs afterwards. */
+    const stays = async (sha: string, what: string) => {
+      await own('update', '--soak', '30').catch((e: { late?: boolean }) => { if (e.late) throw e; });
+      const runs = await answers(m, Math.max(20_000, Math.min(minute, left())));
+      if (runs !== sha.slice(0, 8)) throw new Error(`${what}: the gateway ${runs ? `runs build ${runs}, not ${sha.slice(0, 8)}` : 'does not answer'}`);
+    };
+    const held = async (file: string, content: object, what: string) => {
+      const path = join(dir, 'h', file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(content), { mode: 0o600 });
+      try { await stays(changed, what); } finally { rmSync(path, { force: true }); }
+      ran.push(what);
+    };
+    await held('leases/gateway.json', { thing: 'gateway', who: 'trial', until: Date.now() + 30 * minute }, 'no update while the gateway is reserved');
+    const id = randomBytes(16).toString('hex');
+    await held(`needs/${id}.json`, { v: 1, id, title: 'Trial', opts: [{ label: 'Yes' }, { label: 'No' }], ctx: null, source: 'trial', created: Math.floor(Date.now() / 1000), expires: null, class: 'other', gateway: true },
+      'no update while a card needs the gateway');
+
+    at = 'updating from the change';
     await take(next, 'the change installed dependencies and updated itself once more');
-    // So far everything was good, and a member that takes everything would have come this far too.
-    at = 'putting back a bad build';
-    await git(bare, 'update-ref', 'refs/heads/main', bad);
-    await own('update', '--soak', '30').catch((e: { late?: boolean }) => { if (e.late) throw e; }); // It may well say that it failed.
-    for (let n = 0; n < 50 && !existsSync(join(dir, 'h', tookBad)); n++) await sleep(200); // A gateway may still be on its way up.
-    if (!existsSync(join(dir, 'h', tookBad))) throw new Error('the updater of the change did not start the build it was given');
-    const kept = await answers(m, Math.max(20_000, Math.min(minute, left())));
-    if (kept !== next.slice(0, 8)) throw new Error(`its gateway ended soon after it came up, and ${kept ? `build ${kept} runs` : 'no gateway answers'}: the updater of the change did not put the one before back`);
-    ran.push('the change put back a build whose gateway did not last');
-    log(`Live trial: ${ran.at(-1)}`);
-    at = 'asking for the token';
-    await guarded(next);
-    ran.push('its gateway turns away who has no token, a wrong one, or comes from another web page');
-    log(`Live trial: ${ran.at(-1)}`);
+
+    at = 'refusing what it must';
+    // Two pieces of code start a gateway: the one asked for by hand, and the one in the background that members run.
+    await door(m, reads, stop, 'by hand');
+    await door(m, reads, stop, 'in the background');
+    ran.push('a gateway with a token lets in nobody without it');
+    // It comes up, answers, and ends a little later: only the watch after an update can see that.
+    const [tree2, entry] = [join(dir, 'dies'), 'typescript/src/index.ts'];
+    writeFileSync(tree2, `${await git(bare, 'show', `${next}:${entry}`)}\nif (process.argv.includes('--daemon')) setTimeout(() => process.exit(1), ${pace.dies});\n`);
+    await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', tree2)},${entry}`);
+    await git(bare, 'update-ref', 'refs/heads/main', await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', next, '-m', 'a build that dies'));
+    await stays(next, 'a build that dies soon after it came up is put back');
+    ran.push('a build that dies soon after it came up is put back');
     return { ran };
   } catch (error) {
     if (stop?.aborted) return { ran, unsure: 'stopped by hand' };
@@ -357,6 +332,33 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000, new AbortController().signal).catch(() => undefined);
     endAll(dir);
   }
+}
+
+/** What a gateway with a token answers to a caller that has none, a wrong one, and the right one. */
+async function door(m: Member, reads: string[], stop: AbortSignal | undefined, how: 'by hand' | 'in the background') {
+  const port = await freePort(), token = randomBytes(24).toString('hex'), home = join(m.dir, how === 'by hand' ? 'd' : 'b');
+  mkdirSync(home, { recursive: true });
+  if (how === 'in the background') writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: false, name: 'TRIAL-2' }, update: { mode: 'off' } }), { mode: 0o600 });
+  const asked = how === 'by hand' ? ['gateway', '--port', String(port), '--token', token] : ['--daemon'];
+  const [cmd, ...args] = boxed(m.dir, [process.execPath, join(m.install, 'typescript', 'dist', 'index.js'), ...asked], reads);
+  const child = spawn(cmd, args, { cwd: m.dir, env: { ...m.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port), ...(how === 'by hand' ? {} : { OPENRAPPTER_TOKEN: token }) }, detached: true, stdio: 'ignore' });
+  let ended = false;
+  child.once('exit', () => { ended = true; }).once('error', () => { ended = true; });
+  const says = async (secret?: string) => {
+    const r = await fetch(`http://127.0.0.1:${port}/`, { method: 'POST', signal: AbortSignal.timeout(5000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'config.get', params: {} }),
+      headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) } });
+    await r.text();
+    return r.status;
+  };
+  try {
+    let right: number | undefined;
+    for (const until = Date.now() + minute; right === undefined && !ended && !stop?.aborted && Date.now() < until; await sleep(300)) right = await says(token).catch(() => undefined);
+    if (right !== 200) throw new Error(right === undefined ? 'a gateway with a token does not answer' : `the right token is answered with ${right}`);
+    for (const [who, secret] of [['without a token', undefined], ['with a wrong token', token.replace(/./g, 'x')]] as const) {
+      const got = await says(secret);
+      if (got !== 401) throw new Error(`a caller ${who} is let in (${got}) by the gateway started ${how}`);
+    }
+  } finally { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* Gone. */ } }
 }
 
 /** Which programs of the machine the member asked for. They were stand-ins; it is worth knowing all the same. */

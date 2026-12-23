@@ -55,9 +55,7 @@ work. So what comes of a fault only another member saw is a pull request a perso
    tests it ran and say what each showed. They are run once more: its word alone counts for nothing. Without that, twice, the change becomes a draft. With a `writer` or `reader` of your own
    in the settings there is a breaker only if you name one (`builder.breaker`).
 7. A change to what a copy runs is then run for real: a member with a home, a port and stand-ins of its own is set up on today's
-   `main`, updates itself to the change with the real updater, goes back, and updates again. Then it is tried what the change must refuse: its updater gets a build whose gateway ends
-   soon after it came up and has to put the one before back, and its gateway, started with a token, has to turn away who has none, a wrong one, or
-   comes from another web page. It is thrown away afterwards. It takes some minutes, and does not
+   `main`, updates itself to the change with the real updater, goes back, and updates again. It is thrown away afterwards. It takes some minutes, and does not
    show how members get on with each other. When no member can be set up, the pull request says so and why; that is not held against the change.
 8. Failed checks, objections, what broke and what failed there go back to the writer, three rounds at most.
 9. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its

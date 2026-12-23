@@ -200,8 +200,8 @@ to `main` as part of another pull request: its finding is closed as fixed there.
 itself: all of the change has to be there, also what went in before the pull request last took `main` in, apart from its changelog
 lines, and not taken out again. A file it made executable has to be so there too. A comment or a commit message that says so is not enough. Where the same lines were changed
 further, there or on `main` since, or a file it deleted is back, the builder cannot tell, and the close stays a no. The same goes for
-lines right beside, when some were put in or taken out there, or the pull request only took lines out at that place; one line
-changed into another is no hindrance. And for lines the pull request changed once more after it had settled a conflict in that file.
+lines right beside, when some were put in or taken out there, or the pull request left fewer lines at that place than before; one line
+changed into another is no hindrance. And for lines the pull request changed once more after it had settled a conflict in that file, and in a file with Windows line ends (CRLF).
 It looks once, when it notices the close, and what it saw then stands, also when `main` changes those lines later. So
 close the pull request only after the other one is merged. A branch that was rebased shows only
 what is left in it: what `main` had before that is not looked for.

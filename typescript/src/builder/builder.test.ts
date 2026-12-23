@@ -1033,6 +1033,50 @@ describe('merging its own', () => {
       expect(await followPulls(home, deps())).toEqual([`#7 gateway: ${there ? 'merged in #9' : 'closed'}`]);
     });
 
+    it('is a no when main still has, in other words, a line the change took out', async () => {
+      closed();
+      const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `line ${from + i}\n`).join('');
+      seed('checkout', '-q', 'fix');
+      put('Another way', '2026-12-22T10:30:00Z', { 'a.js': `${lines(0, 5)}waits less\n${lines(7, 40)}` });
+      seed('push', '-qf', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+      put(message, at, { ...whole, 'a.js': `${lines(0, 5)}waits less\nline 6 as well\n${lines(8, 40)}` });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+    });
+
+    /** Git as it is, but for joining two trees. */
+    const joins = (how: string) => {
+      const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+      mkdirSync(join(root, 'odd'));
+      writeFileSync(join(root, 'odd/git'), `#!/bin/sh\ncase " $* " in *" merge-tree "*) ${how};; esac\nexec '${real}' "$@"\n`, { mode: 0o700 });
+      vi.stubEnv('PATH', `${join(root, 'odd')}:${process.env.PATH}`);
+    };
+    it.skipIf(process.platform === 'win32')('looks again when git failed, and takes that for no answer', async () => {
+      closed(); put(message, at, whole);
+      joins(`[ -f ${join(root, 'failed')} ] || { touch ${join(root, 'failed')}; echo 'fatal: No space left on device' >&2; exit 128; }`);
+      expect((await followPulls(home, deps()))[0]).toContain('could not look');
+      expect(buildState(home).score).toEqual([]);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+    });
+    it.skipIf(process.platform === 'win32')('is a no with a git that cannot join two trees', async () => {
+      closed(); put(message, at, whole);
+      joins("echo 'usage: git merge-tree <base-tree> <branch1> <branch2>' >&2; exit 129");
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+    });
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('looks also where nobody may list the temp folder', async () => {
+      const tmp = join(root, 'tmp'); mkdirSync(tmp); closed(); put(message, at, whole);
+      vi.stubEnv('TMPDIR', tmp); chmodSync(tmp, 0o333);
+      try { expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']); } finally { chmodSync(tmp, 0o700); }
+    });
+    it('takes away what a killed look left, and not that of one that runs', async () => {
+      const tmp = join(root, 'tmp'); mkdirSync(tmp); for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, tmp);
+      const dead = Number(execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' }));
+      for (const pid of [dead, process.ppid]) mkdirSync(join(tmp, `openrappter-landed-${pid}-abc123`));
+      closed(); put(message, at, whole);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      expect(readdirSync(tmp).filter(name => name.startsWith('openrappter-landed-'))).toEqual([`openrappter-landed-${process.ppid}-abc123`]);
+    });
+
     describe('after it took main in', () => {
       /** The pull request takes main in, from either side, and has these files then. */
       const takeIn = (files: Record<string, string>, turned = false) => {

@@ -103,18 +103,22 @@ export function storeState(home: string, next: State) {
 }
 
 const day = 86_400_000;
+/** In the score: closed, and main did not have its change. */
+export const closedUnmerged = 'closed without merging';
 /**
  * Note what became of a pull request. Told from what happened to it and not from what was said about it: an objection that
  * mattered shows in a repair, in somebody else's commit or in a close.
- * @param added who put commits on top: nobody, GitHub taking main in (which can hide a person's words in a conflict), or somebody
+ * @param added who put commits on top: nobody, GitHub taking main in (which can hide a person's words in a conflict), or somebody.
+ * Or it went in as part of a bundle, not on its own: that says nothing either way
+ * @param pr its own number, where the attempt has the bundle's
  */
-export function keepScore(s: State, id: string, added: 'nobody' | 'main' | 'somebody', at = Date.now()) {
+export function keepScore(s: State, id: string, added: 'nobody' | 'main' | 'somebody' | 'bundle', at = Date.now(), pr = s.attempts[id]?.pr) {
   const a = s.attempts[id];
-  if (!a?.pr) return;
-  const why = a.outcome === 'closed' ? 'closed without merging' : !a.approved ? 'its own reader still objected' : a.mended ? a.mended :
+  if (!a || !pr) return;
+  const why = added === 'bundle' ? '' : a.outcome === 'closed' ? closedUnmerged : !a.approved ? 'its own reader still objected' : a.mended ? a.mended :
     a.broken?.read ? 'a reader held something against it' : a.broken ? 'its checks failed, or it conflicted with main, and it was not repaired' : added === 'somebody' ? 'somebody else changed it' : '';
-  const asMade = why ? 'no' as const : added === 'main' ? 'unclear' as const : 'yes' as const;
-  s.score = [...s.score.filter(x => x.pr !== a.pr), { id, pr: a.pr, at, asMade, why }].slice(-100);
+  const asMade = why ? 'no' as const : added === 'main' || added === 'bundle' ? 'unclear' as const : 'yes' as const;
+  s.score = [...s.score.filter(x => x.pr !== pr), { id, pr, at, asMade, why }].slice(-100);
 }
 /** The fault was seen again when members had had a day to take the fix: it was none. */
 export function cameBack(s: State, f: Pick<Finding, 'id' | 'last'>) {

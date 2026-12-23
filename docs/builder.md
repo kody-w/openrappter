@@ -166,7 +166,7 @@ and runs only when asked.
 `openrappter builder` also says how many of its latest pull requests in a row were merged as it first offered them, and which
 was the last that was not, and why. One counts against it when its reader still objected, its checks failed for good, an outside read
 had it repaired, somebody else changed it, it was closed, or the fault came back more than a day after the merge. When only GitHub took main in, it
-counts neither way: a conflict that a person settled there looks the same. Each machine counts its own, from this version on. The count is there
+counts neither way: a conflict that a person settled there looks the same. Neither does one that went in as part of another pull request. Each machine counts its own, from this version on. The count is there
 for you to decide by; it changes nothing about what the builder may merge.
 
 ## What it merges
@@ -198,7 +198,16 @@ that they work, not that they still refuse what they must. All of the list above
 another commit. It is off until you turn it on, and it never covers approvals, sign-in, pairing, the choice to update without asking,
 the merge rule or the builder.
 
-A pull request you close without merging is a no: that finding is not built again.
+A pull request you close without merging is a no: that finding is not built again. The exception is one whose change went
+to `main` as part of another pull request: its finding is closed as fixed there. The builder looks for that on `main`
+itself: all of the change has to be there, also what went in before the pull request last took `main` in, apart from its changelog
+lines, and not taken out again. A file it made executable has to be so there too. A comment or a commit message that says so is not enough. Where the same lines were changed
+further, there or on `main` since, or a file it deleted is back, the builder cannot tell, and the close stays a no. The same goes for
+lines right beside, when some were put in or taken out there, or the pull request only took lines out at that place; one line
+changed into another is no hindrance. And for lines the pull request changed once more after it had settled a conflict in that file.
+It looks once, when it notices the close, and what it saw then stands, also when `main` changes those lines later. So
+close the pull request only after the other one is merged. A branch that was rebased shows only
+what is left in it: what `main` had before that is not looked for.
 
 ## Limits
 

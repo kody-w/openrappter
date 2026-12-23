@@ -1132,8 +1132,9 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   if (!said || !kept) return { status: 'gave-up', message: `Not good enough after ${rounds} rounds: ${tail(problems.join('; '), 400)}` };
 
   const approved = !problems.length, failedLive = !!kept.live?.failed;
+  const heldLive = !!kept.live?.ran.length && !kept.live.failed && !kept.live.unsure; // Not knowing is not holding.
   const unsure = kept.live?.unsure && (privateIn(home, kept.live.unsure) ? 'the reason names something private, so it stays on the machine that built this' : plain(kept.live.unsure).replace(/\s+/g, ' '));
-  const person = needsPerson(files, set);
+  const person = needsPerson(files, set, set.mergeProven && heldLive);
   const objections = privateIn(home, problems.join('\n')) ? ['its words name something private, so they stay on the machine that built this'] : problems;
   const list = objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n');
   // Looked at as it was written: plain() changes an address so that the search no longer knows it.
@@ -1176,7 +1177,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     const s = buildState(home);
     // One from before its words were noted: what is there now is taken for its own.
     const known = s.attempts[f.id].words ?? [wordsOf(now)];
-    const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, words: [...known, wordsOf({ title, body })], approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
+    const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, words: [...known, wordsOf({ title, body })], approved, files, based, lived: heldLive ? next : undefined, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
       waiting: 'repaired; its checks run again', unsaid: { title, after: mend.head, read: mend.read, draft: s.attempts[f.id].outcome === 'draft' || !!s.attempts[f.id].unsaid?.draft } });
     storeState(home, s);
     // GitHub may still show the old commit for a moment; the push went through, so the new one is there.
@@ -1197,7 +1198,7 @@ Built by \`openrappter builder\` (docs/builder.md).
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped by hand' }; }
   // Noted before asking for the pull request: should this copy go down now, it knows its own by the commit.
-  remember(home, f, { outcome: 'building', head, approved, files, based, words: [wordsOf({ title, body })], foreign: !f.from.includes('here') });
+  remember(home, f, { outcome: 'building', head, approved, files, based, lived: heldLive ? head : undefined, words: [wordsOf({ title, body })], foreign: !f.from.includes('here') });
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.
@@ -1208,7 +1209,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'open', '--head', branch, '--json', 'number,headRefOid')))
     .find(p => p.headRefOid === head)?.number;
   if (!pr) { holds(head); throw refusal ?? new Error('GitHub did not say which pull request it made'); }
-  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files, based });
+  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files, based, lived: heldLive ? head : undefined });
   return { status: approved ? 'opened' : 'draft', message: `Opened #${pr} in ${repo}${approved ? '' : failedLive ? ' as a draft: it failed on a live member' : ' as a draft: the second reader still objects'}.` };
 }
 

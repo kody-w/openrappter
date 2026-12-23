@@ -20,6 +20,8 @@ export const settings = z.object({
   faults: z.enum(['here', 'pack']).default('here'),
   /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
   mergePaths: z.string().min(2).array().default([]),
+  /** With `merge`: also what ran on a live member at exactly the commit to merge, in the places such a run tries. The owner's word. */
+  mergeProven: z.boolean().default(false),
   /** Checks that must have run and passed before it merges by itself. One that is missing or skipped is not a pass. */
   mergeChecks: z.string().min(1).array().min(1).default(['Boundary check', 'TypeScript (Node 22)', 'TypeScript (Node 22, macos-latest)',
     'TypeScript (Node 22, windows-latest)', 'Python (3.10)', 'Python (3.12)']),
@@ -48,6 +50,8 @@ const attempt = z.object({
   words: z.string().array().optional(),
   /** What it was built from. */
   fault: finding.extend({ from: z.string().array() }).optional(),
+  /** The commit that ran on a live member and held, every step of it. */
+  lived: z.string().optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */
   foreign: z.boolean().optional(),
   /** When GitHub merged it, which can be long before it is noticed here. */
@@ -112,8 +116,16 @@ const mergeable = [
   /^CHANGELOG\.md$/, /^docs\/(IMESSAGE|absorb|carriers|findings|hatch|homeostasis|lan|needs|organs|pack|side-by-side|update)\.md$/,
   /^typescript\/src\/logging\/[\w./-]+\.ts$/, /^typescript\/src\/tui\/(?!gateway-client|interactive|slash-commands|bar|index)[\w-]+(\.test)?\.ts$/,
 ];
-export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> = { mergePaths: [] }) => files.filter(f =>
-  f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));
+/**
+ * What a live run really tries: the steps of an update, starting and stopping the gateway, the look at its health. Not what it
+ * only loads. Who may approve, sign in, pair or merge is in none of these files, nor is the choice whether to update without asking.
+ */
+const tried = [
+  /^changes\/[\w-]+\.md$/, /^typescript\/src\/update\/(index|detach|update\.test)\.ts$/, /^typescript\/src\/cli\/(__tests__\/)?gateway(\.test)?\.ts$/,
+  /^typescript\/src\/storage\/native(\.test)?\.ts$/, /^typescript\/src\/lan\/(activity|inventory-cache|stall-watch)(\.test)?\.ts$/,
+];
+export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> = { mergePaths: [] }, proven = false) => files.filter(f =>
+  f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || proven && tried.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));
 
 export const pull = z.object({
   number: z.int(), title: z.string().default(''), body: z.string().default(''), state: z.string(), isDraft: z.boolean(), headRefOid: z.string(), mergeStateStatus: z.string(),
@@ -152,7 +164,9 @@ export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): 
   if (p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';
   if (!p.files.length || p.files.length >= 100 || !a.files.length) return 'its file list cannot be checked';
   // GitHub shows only the new name of a renamed file; the list made while building has both.
-  const person = needsPerson([...a.files, ...p.files.map(f => f.path)], set);
+  // Bound to the commit: with main taken in it is another one, which no member has run.
+  const proven = set.mergeProven && !!a.lived && a.lived === p.headRefOid;
+  const person = needsPerson([...a.files, ...p.files.map(f => f.path)], set, proven);
   if (person.length) return `a person merges changes to ${person[0]}`;
   const name = (c: (typeof p.statusCheckRollup)[number]) => c.name ?? c.context ?? 'a check';
   const result = (c: (typeof p.statusCheckRollup)[number]) => c.conclusion || c.state || '';

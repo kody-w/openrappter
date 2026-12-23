@@ -117,6 +117,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
       expect(trees).toEqual(['fixed']);
       expect(words).toContain('**Run on a live member** that was thrown away, alone and without a pack: main updated itself to the change; it went back.');
       expect(buildState(home).attempts[f.id].approved).toBe(true);
+      expect(buildState(home).attempts[f.id].lived).toBe(git(bare, 'rev-parse', `build/${f.id}`)); // That commit and no other.
     });
 
     it('gives a failure back to the writer, and runs what comes of it again', async () => {
@@ -137,9 +138,10 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
 
     it('does not hold it against the change when no member could be set up, and does not hide it', async () => {
       writer(product + says());
-      const { done } = await built({ ran: [], unsure: 'setting up the member: npm had no network' });
+      const { f, done } = await built({ ran: ['main updated itself to the change'], unsure: 'setting up the member: npm had no network' });
       expect(done.status).toBe('opened');
       expect(words).toContain('**Not run on a live member.** It could not be: setting up the member: npm had no network.');
+      expect(buildState(home).attempts[f.id].lived).toBeUndefined(); // Not knowing is not holding.
     });
 
     it('is not started for a change no member runs', async () => {
@@ -604,6 +606,42 @@ describe('merging its own', () => {
     pr = { ...green, ...change };
     expect((await followPulls(home, deps()))[0]).toContain(why);
     expect(did('merge')).toEqual([]);
+  });
+
+  describe('what held on a live member', () => {
+    const updater = 'typescript/src/update/index.ts';
+    const opened = (lived: string | undefined, file = updater) => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      open(f);
+      const s = buildState(home);
+      Object.assign(s.attempts[f.id], { files: [file], lived });
+      storeState(home, s);
+      pr = { ...green, files: [{ path: file }] };
+    };
+    it('merges by itself only when the owner said so, and only that commit', async () => {
+      opened(head);
+      configure({ mode: 'merge' });
+      expect((await followPulls(home, deps()))[0]).toContain(`a person merges changes to ${updater}`);
+      configure({ mode: 'pr', mergeProven: true });
+      expect((await followPulls(home, deps()))[0]).toContain('merging is left to a person');
+      configure({ mode: 'merge', mergeProven: true });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged']);
+    });
+    it.each([['never ran', undefined, updater], ['another commit ran', 'b'.repeat(40), updater]])('waits for a person when %s', async (_, lived, file) => {
+      opened(lived, file);
+      configure({ mode: 'merge', mergeProven: true });
+      expect((await followPulls(home, deps()))[0]).toContain('a person merges');
+      expect(did('merge')).toEqual([]);
+    });
+    it('never covers who may approve, sign in, pair or merge, nor what nobody listed', () => {
+      const set = { mergePaths: [] };
+      const kept = ['needs/index.ts', 'lan/gate.ts', 'lan/peers.ts', 'lan/server.ts', 'lan/judge.ts', 'lan/homeostasis.ts', 'lan/discovery.ts', 'gateway/server.ts', 'gateway/later.ts', 'gateway/methods/auth-methods.ts', 'security/ask-first.ts',
+        'cli/login.ts', 'cli/lease.ts', 'cli/builder.ts', 'cli/doctor.ts', 'update/state.ts', 'update/follow.ts', 'builder/state.ts', 'builder/index.ts', 'builder/trial.ts', 'findings/index.ts', 'something/new.ts']
+        .map(f => `typescript/src/${f}`).concat('.github/workflows/ci.yml', 'typescript/package.json', 'typescript/package-lock.json', 'install.sh', 'docs/hive-protocol.md', 'docs/builder.md');
+      expect(needsPerson(kept, set, true)).toEqual(kept);
+      expect(needsPerson([updater, 'typescript/src/update/update.test.ts', 'changes/x.md'], set, true)).toEqual([]);
+      expect(needsPerson([updater], set)).toEqual([updater]);
+    });
   });
 
   it('needs every named check to have run and passed, not only nothing to have failed', async () => {

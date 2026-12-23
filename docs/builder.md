@@ -126,12 +126,18 @@ That last list is short on purpose: logging, most terminal screens, the
 changelog and ordinary documentation (`mergeable` in `typescript/src/builder/state.ts`). Everything else waits for a
 person: approvals, sign-in, the pack, the gateway, the updater, agents, installers, dependencies, CI, test settings, saved
 data, `doctor` (it writes the findings, so it must not mark its own work), the merge rule, the builder itself, and anything new nobody listed. The merge rule asks for a real run on a member or for the
-owner's own word there. The builder can now show a run on one member that is thrown away, which is not yet a reason to merge by itself. Many real faults are in the pack and the gateway, so expect to
+owner's own word there. The builder can now show a run on one member that is thrown away, which is a reason to merge by itself only when you say so (below). Many real faults are in the pack and the gateway, so expect to
 merge those yourself. To give your word once for more places, name them:
 
 ```json
 { "builder": { "mergePaths": ["typescript/src/lan/", "typescript/src/cli/pack.ts"] } }
 ```
+
+`openrappter builder on --merge --proven` lets it also merge a fix that **ran on a live member at exactly that commit and held at every
+step**, in the places such a run really tries: the steps of an update, starting and stopping the gateway, its health (`tried` in
+`state.ts`). All of the list above still holds. A run that could not be made counts as none, and a commit that took in main since is
+another commit. It is off until you turn it on, and it never covers approvals, sign-in, pairing, the choice to update without asking,
+the merge rule or the builder.
 
 A pull request you close without merging is a no: that finding is not built again.
 

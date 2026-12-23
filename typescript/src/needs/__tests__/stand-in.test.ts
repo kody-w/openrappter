@@ -333,6 +333,24 @@ it.each(['absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'peer-task'] as
   expect(await readAnswer(card.id, origin)).toBeNull();
 });
 
+it('auto-approve stays on until it is turned off only when that was asked for', async () => {
+  const dir = join(home, 'needs');
+  await expect(switchAuto('on', { always: true, for: '1h' })).rejects.toThrow('not both');
+  expect(await switchAuto('on', { always: true })).toContain('on until you turn it off');
+  const month = Date.now() + 30 * 86_400_000;
+  expect(auto(dir, month)).toEqual({ until: null, tasks: false });
+  expect((await readAnswer((await create('Fold?', ['Yes', 'Not now'], { class: 'absorb-fold' })).id))?.standIn).toBe(true);
+  // What it covers does not grow with the time.
+  for (const kind of ['peer-task', 'task', 'paid', 'publish', 'delete', 'create-remote', 'memory', 'invite', 'other'] as const) {
+    expect(await readAnswer((await create(kind, ['Yes', 'Not now'], { class: kind })).id), kind).toBeNull();
+  }
+  writeFileSync(join(dir, 'stand-in.off'), '');
+  expect(auto(dir, month)).toBeUndefined();
+  rmSync(join(dir, 'stand-in.off'));
+  expect(await switchAuto('off')).toBe('Auto-approve off');
+  expect(auto(dir)).toBeUndefined();
+});
+
 it('a relayed automatic answer needs this machine to have its own switch on', () => {
   const card = { v: 1 as const, id: 'x', title: 'Update?', opts: [{ label: 'Update' }, { label: 'Not now' }], created: 0, class: 'update' as const };
   expect(permitted(card, 1, false)).toBe(false);

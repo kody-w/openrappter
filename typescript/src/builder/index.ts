@@ -1318,6 +1318,8 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
         // Not merged under the words of the change before.
         if (mute && !failed.length) wait = mute;
+        // Looking at GitHub takes a while. Whoever switched merging off meanwhile, or took a place back, meant this one too.
+        if (!wait) wait = holdsMerge(buildSettings(home), a, isBehind ? { ...p, mergeStateStatus: 'CLEAN' } : p);
         if (wait) a.waiting = wait;
         else {
           // The exact commit that was read, or nothing. Never with admin rights.

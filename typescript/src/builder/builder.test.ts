@@ -606,6 +606,15 @@ describe('merging its own', () => {
     expect(did('merge')).toEqual([]);
   });
 
+  it.each([['switched off', { mode: 'off' }], ['left to a person', { mode: 'pr' }]])('does not merge what was %s while it was looking at GitHub', async (_, now) => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    configure({ mode: 'merge' });
+    const real = deps();
+    expect((await followPulls(home, { ...real, gh: async (...args) => { const out = await real.gh(...args); if (args[1] === 'view') configure(now); return out; } }))[0]).toContain('merging is left to a person');
+    expect(did('merge')).toEqual([]);
+  });
+
   it('needs every named check to have run and passed, not only nothing to have failed', async () => {
     open(note(home, 'stall', 'gateway', 'It stalled')!);
     pr = green;

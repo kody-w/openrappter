@@ -453,9 +453,11 @@ export const plain = (text: string) => text.replace(/@(?=[\w`-])/g, '@\u200b').r
   .replace(/\[\s*(skip\s+ci|ci\s+skip|no\s+ci|skip\s+actions|actions\s+skip)\s*\]/gi, '($1)').replace(/\bskip-checks(?=\s*:)/gi, 'skip checks')
   .replace(/\bGH-(?=\d)/gi, 'GH-\u200b').replace(/\/(issues|pull)\/(?=\d)/gi, '/$1/\u200b').replace(/<(?=[!/a-z])/gi, '&lt;');
 
+/** A failed job's log as the program wrote it: without GitHub's columns and colours. */
+const logRows = (log: string) => log.split('\n').map(row => row.replace(/^[^\t]*\t[^\t]*\t/, '').replace(/^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '').replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, '').trimEnd()); // gh writes a colour as ^[[31m.
 /** The part of a failed job's log that says what failed: from GitHub's lines, without its columns, colours and clean-up. */
 export function whatFailed(log: string, max = 6000): string {
-  const rows = log.split('\n').map(row => row.replace(/^[^\t]*\t[^\t]*\t/, '').replace(/^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '').replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, '').trimEnd()); // gh writes a colour as ^[[31m.
+  const rows = logRows(log);
   const end = rows.findIndex(row => /^Post job cleanup\.|^##\[error\]Process completed/.test(row));
   const body = end < 0 ? rows : rows.slice(0, end);
   // vitest, pytest, tsc and eslint each say it in their own way; without any of them, the end of the log has to do.
@@ -1755,4 +1757,47 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
   s.followed = Date.now();
   storeState(home, s);
   return lines;
+}
+
+const onMain = (file: string) => `${file} fails on main on GitHub`;
+const mainJobs = z.object({ jobs: z.object({ databaseId: z.number(), name: z.string(), conclusion: z.string().nullish(),
+  steps: z.object({ conclusion: z.string().nullish() }).array().nullish() }).array() });
+/**
+ * The latest finished CI run of main: each test file that failed in it is a finding of kind test, with the tests and the checks.
+ * A job that was cancelled, or failed before a step ran (it never got a runner), is no test that failed. All green settles them.
+ */
+export async function followMain(home: string, deps: Deps): Promise<string[]> {
+  const repo = await sourceRepo(buildSettings(home));
+  if (!repo) return [];
+  try {
+    const [run] = z.object({ databaseId: z.number(), conclusion: z.string().nullish() }).array().parse(JSON.parse(await deps.gh('run', 'list', '-R', repo,
+      '--workflow', 'ci.yml', '--branch', 'main', '--event', 'push', '--status', 'completed', '--limit', '1', '--json', 'databaseId,conclusion')));
+    const id = run && String(run.databaseId);
+    if (!run || buildState(home).mainRun === id) return [];
+    const lines: string[] = [];
+    if (run.conclusion === 'success') {
+      for (const item of findings(home)) if (item.kind === 'test' && item.subject.endsWith(onMain(''))) settle(home, 'test', item.subject, `all passed on main in run ${id}`);
+    } else if (run.conclusion === 'failure') {
+      const files = new Map<string, { tests: Set<string>; checks: Set<string> }>();
+      const { jobs } = mainJobs.parse(JSON.parse(await deps.gh('run', 'view', id, '-R', repo, '--json', 'jobs')));
+      for (const job of jobs.filter(j => j.conclusion === 'failure' && j.steps?.some(step => step.conclusion === 'failure'))) {
+        for (const test of failedTests(logRows(await deps.gh('run', 'view', '--job', String(job.databaseId), '-R', repo, '--log-failed')).join('\n'))) {
+          const file = test.split(' > ')[0].replace(/\s.*$/, '');
+          const at = files.get(file) ?? { tests: new Set(), checks: new Set() };
+          at.tests.add(test); at.checks.add(job.name);
+          files.set(file, at);
+        }
+      }
+      for (const [file, { tests, checks }] of files) {
+        if (privateIn(home, file) || privateIn(home, [...checks].join())) continue;
+        const named = [...tests].filter(test => !privateIn(home, test));
+        note(home, 'test', onMain(file), `Failed in the check ${[...checks].join(', ')} of CI run ${id} on main${named.length ? `: ${named.join('; ')}` : ''}`);
+        lines.push(`main: ${onMain(file)}`);
+      }
+    }
+    const s = buildState(home);
+    s.mainRun = id;
+    storeState(home, s);
+    return lines;
+  } catch (error) { return [`main: could not look (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`]; }
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
 import { steps, upNext } from '../builder/growth.js';
-import { build, buildSettings, buildState, followPulls, isStuck, mayStart, openPulls, prove, realDeps, record, repair, storeState } from '../builder/index.js';
+import { build, buildSettings, buildState, followMain, followPulls, isStuck, mayStart, openPulls, prove, realDeps, record, repair, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings } from '../findings/pack.js';
 import { resources } from '../lan/homeostasis.js';
@@ -100,6 +100,8 @@ export function registerBuilderCommand(program: Command): void {
     const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
     let blind = '';
     if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) { deps.log(text); if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.'; }
+    // What fails on main is a finding too, or nobody but a person reading failed runs sees it.
+    for (const text of await followMain(home, deps)) deps.log(text);
     // Finish what is open before starting something new.
     const mended = await repair(home, deps);
     const done = mended.status === 'nothing' ? await build(home, deps) : mended;

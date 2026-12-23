@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { finding, kinds, type Finding } from '../findings/index.js';
+import { finding, findingId, kinds, type Finding } from '../findings/index.js';
 import { config, save } from '../lan/peers.js';
 
 const argv = z.string().min(1).array().min(1).refine(a => a.some(s => s.includes('{prompt}')), 'needs a {prompt} argument');
@@ -125,6 +125,8 @@ export function record(s: State) {
   return { row: broke < 0 ? clear.length : broke, good: clear.filter(x => x.asMade === 'yes').length, all: clear.length, broke: clear[broke] };
 }
 const live = (a: Attempt) => a.outcome === 'opened' || a.outcome === 'draft';
+/** Whether an attempt is a step of growth. By its id too: a build from before there were steps drops the field. */
+export const isStep = (id: string, a: Attempt) => !!a.step || id === findingId('growth', a.subject);
 export const openPulls = (s: State) => Object.entries(s.attempts).filter(([, a]) => live(a));
 
 /** What pull requests from here fixed lately, to tell the members that wrote those faults down. With the time of the
@@ -151,7 +153,7 @@ export function next<T extends Pick<Job, 'id' | 'kind' | 'count' | 'first' | 'la
 export function mayStart(set: Settings, s: State, now = Date.now(), repair = false): string | undefined {
   if (set.mode === 'off') return 'the builder is off';
   if (s.runs.filter(at => now - at < day).length >= set.perDay) return `${set.perDay} builds in the last day`;
-  if (!repair && openPulls(s).filter(([, a]) => !a.step).length >= set.maxOpen) return `${set.maxOpen} pull requests of its own still open`;
+  if (!repair && openPulls(s).filter(([id, a]) => !isStep(id, a)).length >= set.maxOpen) return `${set.maxOpen} pull requests of its own still open`;
 }
 
 // What it may merge by itself. A list of what is allowed, so a file nobody thought of waits for a person: the merge rule
@@ -218,9 +220,12 @@ export function objection(set: Settings, a: Attempt, p: z.infer<typeof pull>) {
 export const maxRefusals = 3;
 /** The pull request to repair next, if any. */
 export const toRepair = (s: State) => {
-  const open = openPulls(s), mayAgain = (a: Attempt) => (a.repairs ?? 0) < maxRepairs;
+  const once = (a: Attempt) => (a.repairs ?? 0) < maxRepairs, all = openPulls(s);
   // One that was thought good and lacks only a check is nearer to its end than a draft.
-  return open.find(([, a]) => a.broken && a.broken.head === a.head && (a.broken.read ? (a.reads ?? 0) < maxReads : mayAgain(a))) ?? open.find(([, a]) => mayAgain(a) && ownObjections(a));
+  const first = (open: typeof all) => open.find(([, a]) => a.broken && a.broken.head === a.head && (a.broken.read ? (a.reads ?? 0) < maxReads : once(a)))
+    ?? open.find(([, a]) => once(a) && ownObjections(a));
+  // What mends comes before what grows.
+  return first(all.filter(([id, a]) => !isStep(id, a))) ?? first(all.filter(([id, a]) => isStep(id, a)));
 };
 /** What the builder itself held against a draft of its own, while that is still the commit it made. */
 export const ownObjections = (a: Attempt) => a.outcome === 'draft' && !a.approved && a.head && a.objected?.head === a.head && a.objected.problems.length ? a.objected.problems : undefined;

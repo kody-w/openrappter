@@ -1346,6 +1346,11 @@ describe('LAN peers', () => {
     }, 30_000);
 
     it('answers a join the same way while auto-approve is on: a known machine comes in, a stranger waits', async () => {
+      if (process.platform === 'win32') { // A list of its own: the switch refuses a temporary folder that others can reach, as on CI.
+        const system = (exe: string) => join(process.env.SystemRoot!, 'System32', exe);
+        const sid = /"(S-1-[\d-]+)"/.exec(execFileSync(system('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }))![1];
+        execFileSync(system('icacls.exe'), [await needsDir(), '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`], { stdio: 'ignore' });
+      }
       await ownerAdmits(c, b);
       await switchAuto('on');
       const waiting = joinPack(a.local, target());

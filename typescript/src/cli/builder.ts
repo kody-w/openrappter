@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, prove, realDeps, repair, storeState } from '../builder/index.js';
+import { build, buildSettings, buildState, followPulls, isStuck, mayStart, next, openPulls, prove, realDeps, repair, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings, workList } from '../findings/pack.js';
+import { vitals } from '../lan/rest-store.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
 
 async function setMode(home: string, mode: 'off' | 'pr' | 'merge', faults?: 'here' | 'pack') {
@@ -39,7 +40,10 @@ export function registerBuilderCommand(program: Command): void {
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
-    if (set.mode !== 'off' && s.stuck) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
+    const work = !!item || openPulls(s).length > 0, here = vitals(home);
+    if (set.mode !== 'off' && work && isStuck(s)) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
+    // It starts only in a pause of this machine. Without a word a machine that never has one looks like a builder that is well.
+    if (set.mode !== 'off' && work && !wait && here?.level === 'alive') console.log(`It starts by itself when this machine rests; now: ${here.reason}.`);
   });
   cmd.command('run [finding]').description('Build one finding now')
     .option('--local', 'Stop before pushing; leave the result in the builder\'s own checkout')

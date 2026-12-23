@@ -70,6 +70,7 @@ it('does not say that nothing is stored when only the words differ', async () =>
   writeFileSync(file, JSON.stringify({ ...all, mem_7: { message: 'The user drinks tea at five.', theme: 'fact', timestamp: '2026-02-01T00:00:00Z' } }));
   const about = await tell(memory, { action: 'recall', query: 'everything about the user' });
   expect([about.matches, about.recent[0].message]).toEqual([[], 'The user drinks tea at five.']);
+  expect(about.message).toContain('5 of 7');
   expect((await tell(memory, { action: 'recall', query: "What is the user's wife called?" })).matches).toEqual([]);
   expect((await tell(memory, { action: 'recall', query: 'tea' })).matches.map((m: { message: string }) => m.message)).toEqual(['The user drinks tea at five.', 'The user likes tea.']);
 });

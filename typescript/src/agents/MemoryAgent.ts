@@ -236,7 +236,8 @@ export class MemoryAgent extends BasicAgent {
     }
 
     // Search memories
-    const wordsOf = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter(word => !everywhere.has(word)));
+    const wordsOf = (text: string) => new Set((text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
+      .filter(word => /^(IT|US)$/.test(word) || !everywhere.has(word.toLowerCase())).map(word => word.toLowerCase()));
     const queryWords = wordsOf(query);
     const matches: Array<{ key: string; message: string; theme: string; relevance: number }> = [];
 
@@ -261,7 +262,7 @@ export class MemoryAgent extends BasicAgent {
       return JSON.stringify({
         status: 'info',
         // "Everything about the user" matches no word of what is stored, and is still no reason to say that nothing is.
-        message: `No memories found matching "${query}". What was stored last is in recent; it may be about something else.`,
+        message: `No memories found matching "${query}". What was stored last is in recent (${recent.length} of ${entries.length}); it may be about something else.${entries.length > recent.length ? ' The action list gives more.' : ''}`,
         matches: [],
         recent,
       });

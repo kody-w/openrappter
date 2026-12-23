@@ -753,12 +753,15 @@ async function lookAt(deps: Deps, repo: string, pr: number) {
   }
 }
 
+/** Git before 2.38 cannot join two trees and says so in its own way (129, a call it does not know). Any other failure is no answer: it is thrown, so somebody looks again. */
+const tooOld = (error: unknown) => { if ((error as { code?: unknown }).code !== 129) throw error; };
 /** What a change says about itself. It may be put in other words, or stand elsewhere, where changes are put together. */
 const isNote = (file: string) => /^(CHANGELOG\.md$|changes\/)/.test(file);
 /**
  * Whether main has all of a change at one place of a conflict, although git cannot join the two there. Either the change only
  * put lines in, and main has them with more before, between or after. Or main has line for line what the change wanted, but for
- * lines beside it that the change had left as they were. What it only took out leaves nothing to know it by: that is a no.
+ * lines beside it that the change had left as they were. What it took out leaves nothing to know it by, so with fewer lines than
+ * before it is a no: main could still have one of them, in other words.
  */
 function hasPlace(...sides: [main: string, was: string, wanted: string]) {
   const [main, was, wanted] = sides.map(text => text.split('\n').slice(0, -1));
@@ -769,7 +772,7 @@ function hasPlace(...sides: [main: string, was: string, wanted: string]) {
   }
   const times = (all: string[], line: string) => all.filter(other => other === line).length;
   const isNew = (line: string) => times(wanted, line) > times(was, line);
-  return main.length === wanted.length && wanted.some(isNew) && wanted.every((line, i) => line === main[i] || !isNew(line) && !was.includes(main[i]));
+  return main.length === wanted.length && wanted.length >= was.length && wanted.some(isNew) && wanted.every((line, i) => line === main[i] || !isNew(line) && !was.includes(main[i]));
 }
 /** A change of a pull request, as one commit on what it began from, and the files of it that a later part has as they became. */
 interface Part { change: string; later: Set<string> }
@@ -779,8 +782,8 @@ interface Part { change: string; later: Set<string> }
  */
 async function has(git: ReturnType<typeof gitIn>, at: string, { change, later }: Part) {
   // With what both began from between the marks.
-  const joined = await joinMain((...args) => git('-c', 'merge.conflictStyle=diff3', ...args), at, change).catch(() => undefined);
-  if (!joined) return false; // Git before 2.38 does not know how.
+  const joined = await joinMain((...args) => git('-c', 'merge.conflictStyle=diff3', ...args), at, change).catch(tooOld);
+  if (!joined) return false;
   const counts = (file: string) => !!file && !isNote(file) && !later.has(file);
   const unsettled = joined.unsettled.filter(counts);
   const changed = (await git('diff', '--name-only', '--no-renames', '-z', at, joined.tree)).split('\0').filter(counts);
@@ -804,7 +807,7 @@ async function has(git: ReturnType<typeof gitIn>, at: string, { change, later }:
 /** The files of a change made on `base` of which main as it was at `at` had nothing: taking the change out leaves them as they are. */
 async function hadNone(git: ReturnType<typeof gitIn>, clean: string, at: string, change: string, base: string, files: string[]) {
   const [there, before] = await Promise.all([at, base].map(sha => commit(clean, `${sha}^{tree}`, change, 'without it')));
-  const without = await joinMain(git, there, before).catch(() => undefined);
+  const without = await joinMain(git, there, before).catch(tooOld);
   if (!without) return [];
   const had = [...without.unsettled, ...(await git('diff', '--name-only', '--no-renames', '-z', at, without.tree)).split('\0')].filter(file => file && !isNote(file));
   // Another name: main had moved a file of it, and nothing here says which.
@@ -843,7 +846,15 @@ async function partsOf(git: ReturnType<typeof gitIn>, clean: string, head: strin
  * The change itself is looked for: a comment or a commit message that says so is not enough.
  */
 async function landed(deps: Deps, repo: string, pr: number) {
-  const clean = mkdtempSync(join(tmpdir(), 'openrappter-landed-'));
+  // What a killed look left goes now. One that still runs keeps its own. Clearing up never stops the look: some machines let
+  // nobody list the temp folder.
+  let left: string[] = [];
+  try { left = readdirSync(tmpdir()); } catch { /* It stays. */ }
+  for (const old of left) {
+    const pid = Number(/^openrappter-landed-(\d+)-\w+$/.exec(old)?.[1]);
+    if (pid && pid !== process.pid && !alive(pid)) try { rmSync(join(tmpdir(), old), { recursive: true, force: true }); } catch { /* Another user's. */ }
+  }
+  const clean = mkdtempSync(join(tmpdir(), `openrappter-landed-${process.pid}-`));
   try {
     const git = gitIn(clean);
     await download(deps, repo, clean, `pull/${pr}`, `refs/pull/${pr}/head`);

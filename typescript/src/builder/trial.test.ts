@@ -166,7 +166,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     writeFileSync(join(tree, 'typescript', 'package-lock.json'), `${readFileSync(join(tree, 'typescript', 'package-lock.json'), 'utf8')}\n`);
     change("arg === 'stop' ? stop() : start()", "arg === 'stop' ? 0 : start()"); // It does not end by itself.
     symlinkSync(root, `${root}-link`);
-    const watcher = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', join(dir, 'called.log')], { stdio: 'ignore' });
+    const watcher = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)', join(dir, 'called.log')], { stdio: 'ignore' });
     try {
       const done = await liveTrial(tree, base, join(`${root}-link`, 'm'));
       expect(done.failed).toBeUndefined();

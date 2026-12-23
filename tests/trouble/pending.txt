@@ -1,0 +1,5 @@
+# Trouble a member does not survive yet: the kind, then why. day.mjs tries each all the same, and fails when one passes that is still here.
+# With @no-service behind the kind it is so only where no service runs the gateway. With the real service of Linux it has to pass.
+update-moves The version in git moves before the files do. Broken off in between, the old files run and every later update says "already on the newest build".
+update-restarts The updater stops the gateway and starts the new one itself. When it dies in between nobody starts it: the service only does so after a crash.
+disk-start@no-service A gateway that starts while the disk is full cannot write gateway-run.json. The old one stays and names a run that is dead, so stopping asks nobody.

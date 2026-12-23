@@ -31,6 +31,10 @@ The owner's stories judge every change. They are in the canon (RAPP's `HERO_USEC
 - **Mom's Mixtape.** Someone who is not technical can do it alone.
 - **The Pizza Place.** Leave room for a life tied to a place.
 
+**How we know it is there: seven days without a hand** (the owner's yes, 23 December 2026). Someone who is not technical installs it on a
+blank computer and uses it for seven days, and nobody has to touch it. That is Mom's Mixtape as a measure. Of two pieces of work, take
+the one that brings those seven days closer.
+
 If the owner uses a name you don't know, look in the frame, then the canon. If the frame didn't hold it, say so, and change
 what makes the frame, with a check, so that the next one does.
 
@@ -123,7 +127,7 @@ store is copied beside the other today, never merged.
 
 ## One cycle
 
-1. **Feel.** A real failure in real use becomes a finding. A change answers a finding or something the person asked for;
+1. **Feel.** A real failure in real use, or in [a day of trouble](homeostasis.md#a-day-of-trouble), becomes a finding. A change answers a finding or something the person asked for;
    a builder with neither invents work.
 2. **Look first.** Search what exists before writing, here and in [the owner's canon](canon.md). Reuse, then extend, then build.
 3. **Grow one thing.** One cause, one change, one test that fails without it.

@@ -18,7 +18,7 @@ import { steps, upNext } from './growth.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
 import { buildSettings, buildState, cameBack, closedUnmerged, conflicts, failedChecks, folder, holdsMerge, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, objection, openPulls, ownObjections, pull, storeState,
-  toRepair, type Attempt, type Job as Work, type Settings } from './state.js';
+  toRepair, failsOnMain, isFailOnMain, type Attempt, type Job as Work, type Settings } from './state.js';
 import { addMiss, misses } from './misses.js';
 import { endAll, liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
@@ -38,13 +38,14 @@ export interface Checked { ran: string[]; failed?: string;
   alone?: string[] }
 /** A test that fails beside the others and passes alone is a fault of its own, whatever was being built. Not when the change
  * touches it: then it may be the change. Once all pass together, each is let
- * go: different ones fail each time, so one that passed while another failed proves nothing. */
+ * go: different ones fail each time, so one that passed while another failed proves nothing. What failed on GitHub is let go there:
+ * it may fail on another system only. */
 export function noteShaky(home: string, alone: string[], changed: string[]) {
   const subject = (file: string) => `${file} fails beside the others and passes alone`;
   for (const file of alone.filter(f => !changed.includes(`typescript/${f}`))) {
     note(home, 'test', subject(file), 'Seen while building something else. The machine may be the cause when it is busy or a system permission hangs; a time limit in the test that a busy machine cannot keep is a fault of the test.');
   }
-  if (!alone.length) for (const item of findings(home)) if (item.kind === 'test') settle(home, 'test', item.subject, 'passed with all the others');
+  if (!alone.length) for (const item of findings(home)) if (item.kind === 'test' && !isFailOnMain(item)) settle(home, 'test', item.subject, 'passed with all the others');
 }
 /** Runs a command twice in the typescript folder of an untouched main. No answers when that could not be done. */
 type OnMain = (argv: string[]) => Promise<Ran[]>;
@@ -1759,7 +1760,6 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
   return lines;
 }
 
-const onMain = (file: string) => `${file} fails on main on GitHub`;
 const mainJobs = z.object({ jobs: z.object({ databaseId: z.number(), name: z.string(), conclusion: z.string().nullish(),
   steps: z.object({ conclusion: z.string().nullish() }).array().nullish() }).array() });
 /**
@@ -1779,7 +1779,7 @@ export async function followMain(home: string, deps: Deps): Promise<string[]> {
     const looked = () => { const s = buildState(home); if (id) s.mainRun = id; storeState(home, s); return lines; };
     if (!run || buildState(home).mainRun === id) return looked();
     if (run.conclusion === 'success') {
-      for (const item of findings(home)) if (item.kind === 'test' && item.subject.endsWith(onMain(''))) settle(home, 'test', item.subject, `all passed on main in run ${id}`);
+      for (const item of findings(home)) if (isFailOnMain(item)) settle(home, 'test', item.subject, `all passed on main in run ${id}`);
     } else if (run.conclusion === 'failure') {
       const files = new Map<string, { tests: Set<string>; checks: Set<string> }>();
       const { jobs } = mainJobs.parse(JSON.parse(await deps.gh('run', 'view', id, '-R', repo, '--json', 'jobs')));
@@ -1794,8 +1794,8 @@ export async function followMain(home: string, deps: Deps): Promise<string[]> {
       for (const [file, { tests, checks }] of files) {
         if (privateIn(home, file) || privateIn(home, [...checks].join())) continue;
         const named = [...tests].filter(test => !privateIn(home, test));
-        note(home, 'test', onMain(file), `Failed in the check ${[...checks].join(', ')} of CI run ${id} on main${named.length ? `: ${named.join('; ')}` : ''}`);
-        lines.push(`main: ${onMain(file)}`);
+        note(home, 'test', failsOnMain(file), `Failed in the check ${[...checks].join(', ')} of CI run ${id} on main${named.length ? `: ${named.join('; ')}` : ''}`);
+        lines.push(`main: ${failsOnMain(file)}`);
       }
     }
     return looked();

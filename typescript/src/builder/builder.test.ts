@@ -1254,6 +1254,8 @@ describe('what fails on main on GitHub', () => {
     expect(a).toMatchObject({ kind: 'test', count: 1, detail: 'Failed in the check TypeScript (Node 20), TypeScript (Node 22) of CI run 9 on main: src/a.test.ts > waits' });
     expect(calls.filter(c => c.includes('--job')).map(c => c[c.indexOf('--job') + 1])).toEqual(['1', '2']);
     expect(await followMain(home, api)).toEqual([]); // The same run counts once.
+    noteShaky(home, [], []); // All passing here says nothing about another system.
+    expect(next(findings(home).filter(f => f.subject.endsWith('on GitHub')), buildState(home))).toMatchObject({ kind: 'test', count: 1 }); // It is built.
     expect(findings(home).find(f => f.id === a.id)!.count).toBe(1);
     await followMain(home, gh({ databaseId: 10, conclusion: 'success' }, [], {}));
     expect(findings(home).filter(f => f.kind === 'test')).toEqual([]);

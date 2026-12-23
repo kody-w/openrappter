@@ -54,11 +54,16 @@ const attempt = z.object({
   lived: z.string().optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */
   foreign: z.boolean().optional(),
+  /** Repaired after it was offered, for a fault in it and not for a conflict with main. In words for the score. */
+  mended: z.string().optional(),
   /** When GitHub merged it, which can be long before it is noticed here. */
   mergedAt: z.number().optional(),
 });
 export type Attempt = z.infer<typeof attempt>;
+/** What became of each pull request: did it go in as the builder first offered it? `unclear` counts neither way. */
+const scored = z.object({ id: z.string(), pr: z.int(), at: z.number(), asMade: z.enum(['yes', 'no', 'unclear']), why: z.string().default('') });
 const state = z.object({
+  score: scored.array().default([]),
   runs: z.number().array().default([]), followed: z.number().default(0), started: z.number().default(0),
   /** Why it could do nothing the last times it started by itself, and since when. */
   stuck: z.object({ why: z.string(), since: z.number(), times: z.int() }).optional(),
@@ -79,6 +84,30 @@ export function storeState(home: string, next: State) {
 }
 
 const day = 86_400_000;
+/**
+ * Note what became of a pull request. Told from what happened to it and not from what was said about it: an objection that
+ * mattered shows in a repair, in somebody else's commit or in a close.
+ * @param added who put commits on top: nobody, GitHub taking main in (which can hide a person's words in a conflict), or somebody
+ */
+export function keepScore(s: State, id: string, added: 'nobody' | 'main' | 'somebody', at = Date.now()) {
+  const a = s.attempts[id];
+  if (!a?.pr) return;
+  const why = a.outcome === 'closed' ? 'closed without merging' : !a.approved ? 'its own reader still objected' : a.mended ? a.mended :
+    a.broken ? 'its checks failed, or it conflicted with main, and it was not repaired' : added === 'somebody' ? 'somebody else changed it' : '';
+  const asMade = why ? 'no' as const : added === 'main' ? 'unclear' as const : 'yes' as const;
+  s.score = [...s.score.filter(x => x.pr !== a.pr), { id, pr: a.pr, at, asMade, why }].slice(-100);
+}
+/** The fault was seen again when members had had a day to take the fix: it was none. */
+export function cameBack(s: State, f: Pick<Finding, 'id' | 'last'>) {
+  const last = s.score.filter(x => x.id === f.id).sort((a, b) => a.at - b.at).at(-1);
+  if (last && last.asMade !== 'no' && f.last > last.at + day) Object.assign(last, { asMade: 'no', why: 'the fault came back' });
+}
+/** How many of the latest went in as they were made, without one between them that did not. */
+export function record(s: State) {
+  const clear = s.score.filter(x => x.asMade !== 'unclear').sort((a, b) => b.at - a.at);
+  const broke = clear.findIndex(x => x.asMade === 'no');
+  return { row: broke < 0 ? clear.length : broke, good: clear.filter(x => x.asMade === 'yes').length, all: clear.length, broke: clear[broke] };
+}
 const live = (a: Attempt) => a.outcome === 'opened' || a.outcome === 'draft';
 export const openPulls = (s: State) => Object.entries(s.attempts).filter(([, a]) => live(a));
 

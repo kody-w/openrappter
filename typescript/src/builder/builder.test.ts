@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, testsRun, whatFailed,
-  storeState, type Deps, sweepLive} from './index.js';
+import { addedLines, assistants, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
+  storeState, sweepLive, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
 
@@ -572,7 +572,7 @@ describe('merging its own', () => {
   const head = 'a'.repeat(40);
   const green = { number: 7, state: 'OPEN', isDraft: false, headRefOid: head, mergeStateStatus: 'CLEAN',
     files: [{ path: 'typescript/src/tui/a.ts' }], reviews: [{ state: 'APPROVED' }], comments: [], statusCheckRollup: [{ name: 'CI', status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'Mac', conclusion: 'SKIPPED' }] };
-  const open = (f: Finding) => storeState(home, { runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'opened', subject: f.subject, why: '', pr: 7, head, approved: true, files: ['typescript/src/tui/a.ts'], based: Date.now() } } });
+  const open = (f: Finding) => storeState(home, { score: [], runs: [], followed: 0, started: 0, attempts: { [f.id]: { at: 1, tries: 1, outcome: 'opened', subject: f.subject, why: '', pr: 7, head, approved: true, files: ['typescript/src/tui/a.ts'], based: Date.now() } } });
 
   it('merges exactly the commit that was read, closes the finding, and only when switched on', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled')!;
@@ -641,6 +641,55 @@ describe('merging its own', () => {
       expect(needsPerson(kept, set, true)).toEqual(kept);
       expect(needsPerson([updater, 'changes/x.md'], set, true)).toEqual([]);
       expect(needsPerson([updater], set)).toEqual([updater]);
+    });
+  });
+
+  describe('keeps count of what went in as it was made', () => {
+    const ended = async (change: object, attempt: object = {}, main = '') => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      open(f);
+      const s = buildState(home);
+      Object.assign(s.attempts[f.id], attempt); storeState(home, s);
+      pr = { ...green, state: 'MERGED', mergedAt: '2026-12-22T10:00:00Z', ...change };
+      await followPulls(home, { ...deps(), gh: async (...args) => args[1]?.includes('/commits/') ? main : args[1]?.includes('/compare/') ? '0' : deps().gh(...args) });
+      return { f, ...buildState(home).score[0] };
+    };
+    const other = 'b'.repeat(40);
+
+    it('merged as offered', async () => {
+      expect(await ended({})).toMatchObject({ pr: 7, asMade: 'yes', why: '', at: Date.parse('2026-12-22T10:00:00Z') });
+    });
+    it.each([
+      ['closed', { state: 'CLOSED' }, {}, 'closed without merging'],
+      ['a draft that a person merged', {}, { outcome: 'draft', approved: false }, 'its own reader still objected'],
+      ['repaired', {}, { mended: 'repaired after an outside read' }, 'repaired after an outside read'],
+      ['failed its checks', {}, { broken: { head } }, 'its checks failed'],
+      ['changed by somebody', { headRefOid: other }, {}, 'somebody else changed it'],
+    ])('not one that was %s', async (_, change, attempt, why) => {
+      expect(await ended(change, attempt)).toMatchObject({ asMade: 'no', why: expect.stringContaining(why) });
+    });
+    it('neither way when only GitHub took main in, which can hide a conflict that a person settled', async () => {
+      expect(await ended({ headRefOid: other }, {}, `web-flow ${head} ${'c'.repeat(40)}`)).toMatchObject({ asMade: 'unclear' });
+    });
+    it('not one whose fault came back after a day', async () => {
+      const { f, at } = await ended({});
+      const s = buildState(home);
+      cameBack(s, { id: f.id, last: at! + 3_600_000 });
+      expect(s.score[0].asMade).toBe('yes');
+      cameBack(s, { id: f.id, last: at! + 2 * 86_400_000 });
+      expect(s.score[0]).toMatchObject({ asMade: 'no', why: 'the fault came back' });
+    });
+    it('in a row, from the latest back, whatever order they were noticed in', () => {
+      const s = buildState(home);
+      const of = (pr: number, asMade: 'yes' | 'no' | 'unclear') => ({ id: `${pr}`, pr, at: pr, asMade, why: '' });
+      expect(record(s)).toMatchObject({ row: 0, good: 0, all: 0 });
+      s.score = [of(5, 'yes'), of(1, 'yes'), of(4, 'unclear'), of(2, 'no'), of(3, 'yes')];
+      expect(record(s)).toMatchObject({ row: 2, good: 3, all: 4, broke: { pr: 2 } });
+    });
+    it('reads a memory from before it counted', () => {
+      mkdirSync(join(home, 'build'), { recursive: true });
+      writeFileSync(join(home, 'build', 'state.json'), JSON.stringify({ runs: [], attempts: {} }));
+      expect(buildState(home).score).toEqual([]);
     });
   });
 
@@ -1161,7 +1210,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(git(bare, 'show', `build/${f.id}:other.js`)).toBe('new on main'); // and so was main.
     expect(git(bare, 'rev-parse', `build/${f.id}^1`, `build/${f.id}^2`).split('\n')).toEqual([head, git(bare, 'rev-parse', 'main')]);
     expect(git(bare, 'diff', '--name-only', 'main', `build/${f.id}`).split('\n')).toEqual(['src.js', 'src.test.ts']);
-    expect(mine()).toMatchObject({ outcome: 'opened', pr: 7, approved: true, head: tip(), repairs: 1, files: ['src.js', 'src.test.ts'] });
+    expect(mine()).toMatchObject({ outcome: 'opened', pr: 7, approved: true, head: tip(), repairs: 1, mended: 'its checks failed', files: ['src.js', 'src.test.ts'] });
     expect(mine().broken).toBeUndefined();
     expect(did('comment')).toEqual([]); // A comment is a person's word.
     expect(did('edit')).toHaveLength(1);
@@ -1455,6 +1504,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     writer(`fs.writeFileSync('seen.txt',task);fs.unlinkSync('seen.txt');fs.writeFileSync('src.js',task.includes('two at once')?'fixed for two':'fixed');` + says());
     expect(await repair(home, deps(), { id: '7', asked: true })).toMatchObject({ status: 'nothing' }); // No check failed.
     expect(await repair(home, deps(), { id: '7', asked: true, read: 'It fails with two at once.' })).toMatchObject({ status: 'opened' });
+    expect(mine().mended).toBe('repaired after an outside read');
     expect(git(bare, 'show', `${tip()}:src.js`)).toBe('fixed for two');
     expect(git(bare, 'rev-parse', `${tip()}^1`)).toBe(before);
     expect(words).toContain('Repaired after an outside read found faults');
@@ -1545,6 +1595,18 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       const { done, kept } = await both('long.test.ts', mine_, theirs, mine_);
       expect(done.message).toContain('Lines of a test that main has are gone from long.test.ts');
       expect(kept).toBe(true);
+    });
+
+    it('does not count that against the change', async () => {
+      main('src.js', 'theirs');
+      pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+      await followPulls(home, deps());
+      writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');` + says());
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+      expect(mine().mended).toBeUndefined();
+      pr = { ...failing(tip()), state: 'MERGED', mergedAt: '2026-12-22T10:00:00Z' };
+      await followPulls(home, deps());
+      expect(record(buildState(home))).toMatchObject({ row: 1, all: 1 });
     });
 
     it('may write one line from both, and shows the reader what is not there as it was', async () => {

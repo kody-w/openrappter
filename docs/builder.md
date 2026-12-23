@@ -111,6 +111,12 @@ whether it named the fault. The result goes to `<home>/build/proofs.jsonl` with 
 can be judged by what it finds, not by how it reads. One run says that it can, not how often. It uses your assistant's plan
 and runs only when asked.
 
+`openrappter builder` also says how many of its latest pull requests in a row were merged as it first offered them, and which
+was the last that was not, and why. One counts against it when its reader still objected, its checks failed for good, an outside read
+had it repaired, somebody else changed it, it was closed, or the fault came back more than a day after the merge. When only GitHub took main in, it
+counts neither way: a conflict that a person settled there looks the same. Each machine counts its own, from this version on. The count is there
+for you to decide by; it changes nothing about what the builder may merge.
+
 ## What it merges
 
 With `--merge` it merges its own pull request when all of this holds ([the merge rule](hive-protocol.md)):

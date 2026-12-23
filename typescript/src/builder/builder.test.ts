@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
-import { addedLines, assistants, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
+import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
   storeState, sweepLive, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -24,7 +24,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, brake: async () => undefined, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -117,6 +117,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
       expect(trees).toEqual(['fixed']);
       expect(words).toContain('**Run on a live member** that was thrown away, alone and without a pack: main updated itself to the change; it went back.');
       expect(buildState(home).attempts[f.id].approved).toBe(true);
+      expect(buildState(home).attempts[f.id].lived).toBe(git(bare, 'rev-parse', `build/${f.id}`)); // That commit and no other.
     });
 
     it('gives a failure back to the writer, and runs what comes of it again', async () => {
@@ -137,9 +138,10 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
 
     it('does not hold it against the change when no member could be set up, and does not hide it', async () => {
       writer(product + says());
-      const { done } = await built({ ran: [], unsure: 'setting up the member: npm had no network' });
+      const { f, done } = await built({ ran: ['main updated itself to the change'], unsure: 'setting up the member: npm had no network' });
       expect(done.status).toBe('opened');
       expect(words).toContain('**Not run on a live member.** It could not be: setting up the member: npm had no network.');
+      expect(buildState(home).attempts[f.id].lived).toBeUndefined(); // Not knowing is not holding.
     });
 
     it('is not started for a change no member runs', async () => {
@@ -606,6 +608,42 @@ describe('merging its own', () => {
     expect(did('merge')).toEqual([]);
   });
 
+  describe('what held on a live member', () => {
+    const updater = 'typescript/src/lan/activity.ts';
+    const opened = (lived: string | undefined, file = updater) => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      open(f);
+      const s = buildState(home);
+      Object.assign(s.attempts[f.id], { files: [file], lived });
+      storeState(home, s);
+      pr = { ...green, files: [{ path: file }] };
+    };
+    it('merges by itself only when the owner said so, and only that commit', async () => {
+      opened(head);
+      configure({ mode: 'merge' });
+      expect((await followPulls(home, deps()))[0]).toContain(`a person merges changes to ${updater}`);
+      configure({ mode: 'pr', mergeProven: true });
+      expect((await followPulls(home, deps()))[0]).toContain('merging is left to a person');
+      configure({ mode: 'merge', mergeProven: true });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged']);
+    });
+    it.each([['never ran', undefined, updater], ['another commit ran', 'b'.repeat(40), updater]])('waits for a person when %s', async (_, lived, file) => {
+      opened(lived, file);
+      configure({ mode: 'merge', mergeProven: true });
+      expect((await followPulls(home, deps()))[0]).toContain('a person merges');
+      expect(did('merge')).toEqual([]);
+    });
+    it('never covers who may approve, sign in, pair or merge, nor what nobody listed', () => {
+      const set = { mergePaths: [] };
+      const kept = ['needs/index.ts', 'lan/gate.ts', 'lan/peers.ts', 'lan/server.ts', 'lan/judge.ts', 'lan/homeostasis.ts', 'lan/discovery.ts', 'gateway/server.ts', 'gateway/later.ts', 'gateway/methods/auth-methods.ts', 'security/ask-first.ts',
+        'cli/login.ts', 'cli/lease.ts', 'cli/builder.ts', 'cli/doctor.ts', 'update/state.ts', 'update/follow.ts', 'update/index.ts', 'update/detach.ts', 'update/update.test.ts', 'cli/gateway.ts', 'storage/native.ts', 'lan/stall-watch.ts', 'lan/activity.test.ts', 'builder/state.ts', 'builder/index.ts', 'builder/trial.ts', 'findings/index.ts', 'something/new.ts']
+        .map(f => `typescript/src/${f}`).concat('.github/workflows/ci.yml', 'typescript/package.json', 'typescript/package-lock.json', 'install.sh', 'docs/hive-protocol.md', 'docs/builder.md');
+      expect(needsPerson(kept, set, true)).toEqual(kept);
+      expect(needsPerson([updater, 'changes/x.md'], set, true)).toEqual([]);
+      expect(needsPerson([updater], set)).toEqual([updater]);
+    });
+  });
+
   describe('keeps count of what went in as it was made', () => {
     const ended = async (change: object, attempt: object = {}, main = '') => {
       const f = note(home, 'stall', 'gateway', 'It stalled')!;
@@ -626,6 +664,7 @@ describe('merging its own', () => {
       ['a draft that a person merged', {}, { outcome: 'draft', approved: false }, 'its own reader still objected'],
       ['repaired', {}, { mended: 'repaired after an outside read' }, 'repaired after an outside read'],
       ['failed its checks', {}, { broken: { head } }, 'its checks failed'],
+      ['merged over an objection', {}, { broken: { head, read: 'It fails with two at once.' } }, 'a reader held something against it'],
       ['changed by somebody', { headRefOid: other }, {}, 'somebody else changed it'],
     ])('not one that was %s', async (_, change, attempt, why) => {
       expect(await ended(change, attempt)).toMatchObject({ asMade: 'no', why: expect.stringContaining(why) });
@@ -662,6 +701,36 @@ describe('merging its own', () => {
     const real = deps();
     expect((await followPulls(home, { ...real, gh: async (...args) => { const out = await real.gh(...args); if (args[1] === 'view') configure(now); return out; } }))[0]).toContain('merging is left to a person');
     expect(did('merge')).toEqual([]);
+  });
+
+  it('merges nothing while main is not well, or nobody can say, and asks only when nothing else is in the way', async () => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    let asked = 0;
+    const why = { ...deps(), brake: async () => { asked++; return 'main is broken'; } };
+    expect((await followPulls(home, why))[0]).toContain('merging is left to a person');
+    expect(asked).toBe(0);
+    configure({ mode: 'merge' });
+    expect((await followPulls(home, why))[0]).toContain('main is broken');
+    expect(did('merge')).toEqual([]);
+    expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged']);
+  });
+
+  it('does not merge what was switched off while it asked about main', async () => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    configure({ mode: 'merge' });
+    expect((await followPulls(home, { ...deps(), brake: async () => { configure({ mode: 'off' }); return undefined; } }))[0]).toContain('merging is left to a person');
+    expect(did('merge')).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('takes only a clear answer about main for a yes', async () => {
+    const says = async (text: string) => { const script = join(home, 'well.py'); writeFileSync(script, text); return brake('o/r', script); };
+    expect(await says('import sys\nassert sys.argv[1:] == ["--repo", "o/r"]\nprint("main is well.")')).toBeUndefined();
+    expect(await says('import sys\nprint("Broken: TypeScript (Node 22). It came with one of these:")\nsys.exit(1)')).toMatch(/^main is broken \(TypeScript \(Node 22\)/);
+    expect(await says('import sys\nprint("Cannot tell: no answer")\nsys.exit(2)')).toMatch(/^cannot tell whether main is well \(Cannot tell: no answer/);
+    expect(await says('raise Exception("Broken: not said")')).toMatch(/^cannot tell/);
+    expect(await brake('o/r', join(home, 'not-there.py'))).toMatch(/^cannot tell/);
   });
 
   it('needs every named check to have run and passed, not only nothing to have failed', async () => {
@@ -1460,6 +1529,155 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine().repairs).toBe(1);
   });
 
+  describe('when a reader holds something against it on GitHub', () => {
+    let said: { id: string; body: string; author: { login: string } }[];
+    const say = (body: string, login = 'Reader-One') => { said.push({ id: `c${said.length}`, body, author: { login } }); };
+    const listen = (readers: string[] = ['reader-one'], more = {}) => configure({ mode: 'pr', repo: 'someone/rappter', readers, ...more });
+    const follow = async () => { pr = { ...failing(tip()), statusCheckRollup: [], comments: said }; return (await followPulls(home, deps())).join(); };
+    beforeEach(() => { said = []; writer(`fs.appendFileSync('${join(root, 'asked')}',task);fs.appendFileSync('src.js',' more');fs.appendFileSync('src.test.ts','\\nmore');` + says()); });
+
+    it('repairs it by itself, once, and notes that it let the fault through', async () => {
+      listen();
+      const was = tip();
+      say(`**Not yet.** Read at ${was}. It fails with two at once.`);
+      expect(await follow()).toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      expect(readFileSync(join(root, 'asked'), 'utf8')).toContain('It fails with two at once.');
+      expect(tip()).not.toBe(was);
+      expect(findings(home).map(item => item.subject)).toContain('the builder let a fault through in #7');
+      expect(misses(home).at(-1)).toMatchObject({ pr: 7, head: was });
+      // The same words are about the commit before, and it does not merge what somebody wrote on.
+      expect(await follow()).not.toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(calls.some(args => args[1] === 'merge')).toBe(false);
+    });
+
+    it.each([
+      ['nobody is named', [], 'reader-one', (at: string) => `Not yet. ${at}`], ['it is somebody else', ['reader-one'], 'reader-one2', (at: string) => `Not yet. ${at}`],
+      ['it names no commit', ['reader-one'], 'reader-one', () => 'Not yet.'], ['it names another commit', ['reader-one'], 'reader-one', () => `Not yet. ${'a'.repeat(40)}`],
+      ['it holds nothing against it', ['reader-one'], 'reader-one', (at: string) => `**No objection.** It said "Not yet" before. ${at}`],
+    ] as const)('leaves it alone when %s', async (_, readers, login, body) => {
+      listen([...readers]);
+      const was = tip();
+      say(body(was), login);
+      expect(await follow()).not.toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(was);
+    });
+
+    describe('leaves it alone when, after the objection,', () => {
+      const ways: [string, () => void][] = [
+        ['the reader takes it back', () => say(`No objection at ${tip()}, I was wrong`)],
+        ['somebody else takes it over', () => say('I take this one over, please leave it', 'Somebody')],
+        ['somebody reviews it', () => { more = { reviews: [{ state: 'COMMENTED' }] }; }],
+        ['a person makes it a draft', () => { more = { isDraft: true }; }],
+        ['the owner names nobody any more', () => listen([])],
+      ];
+      let more: object;
+      beforeEach(() => { more = {}; listen(); say(`Not yet, at ${tip()}`); });
+      const now = () => { pr = { ...failing(tip()), statusCheckRollup: [], comments: said, ...more }; };
+      it.each(ways)('%s, before it looks', async (_, then) => {
+        const was = tip();
+        then(); now();
+        await followPulls(home, deps());
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+        expect(tip()).toBe(was);
+      });
+      it.each(ways)('%s, between the look and the repair', async (_, then) => {
+        const was = tip();
+        now();
+        expect((await followPulls(home, deps())).join()).toContain('to be repaired');
+        then(); now();
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+        expect(tip()).toBe(was);
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      });
+      it.each(ways)('%s, while the repair runs', async (_, then) => {
+        const was = tip();
+        now();
+        await followPulls(home, deps());
+        let looks = 0;
+        const later = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && args[0] === 'pr' && ++looks === 2) { then(); now(); } return deps().gh(...args); } };
+        expect((await repair(home, later)).message).toContain('left alone');
+        expect(looks).toBe(2);
+        expect(tip()).toBe(was);
+      });
+    });
+
+    it('begins again with all of it when more is held against it while the repair runs', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      const was = tip();
+      say(`Not yet, at ${was}: the first thing`);
+      await follow();
+      let looks = 0;
+      const later = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && args[0] === 'pr' && ++looks === 2) { say(`Not yet, at ${was}: the second thing`); pr = { ...pr, comments: said }; } return deps().gh(...args); } };
+      expect((await repair(home, later)).message).toContain('more was held against it meanwhile');
+      expect(tip()).toBe(was);
+      rmSync(join(root, 'asked'));
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      const task = readFileSync(join(root, 'asked'), 'utf8');
+      for (const thing of ['the first thing', 'the second thing']) expect(task).toContain(thing);
+    });
+
+    it('gives the writer all that is held against it, and tries again when only the looking failed', async () => {
+      listen();
+      say(`Not yet, at ${tip()}: the first thing`);
+      say(`Fix first, at ${tip()}: the second thing`);
+      await follow();
+      const looks = deps();
+      await repair(home, { ...looks, gh: async () => { throw new Error('no network'); } });
+      expect(mine().reads ?? 0).toBe(0);
+      expect(await repair(home, looks)).toMatchObject({ status: 'opened' });
+      const task = readFileSync(join(root, 'asked'), 'utf8');
+      for (const thing of ['the first thing', 'the second thing']) expect(task).toContain(thing);
+    });
+
+    it('notes no miss about a change that came from a miss', async () => {
+      listen();
+      const s = buildState(home);
+      s.attempts[f.id].fault = { ...f, from: ['here'], subject: 'the builder let a fault through in #3' };
+      storeState(home, s);
+      say(`Not yet, at ${tip()}`);
+      await follow();
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      expect(findings(home).filter(item => item.subject.startsWith('the builder let'))).toEqual([]);
+    });
+
+    it('stops after three, and keeps to what it may do in a day', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      for (let time = 0; time < 3; time++) {
+        say(`Fix first, at ${tip().slice(0, 8)}: number ${time}`);
+        await follow();
+        expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      }
+      const was = tip();
+      say(`Fix first, at ${was.slice(0, 8)}: once more`);
+      expect(await follow()).toContain('a person decides');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(was);
+    });
+
+    it('does not begin again for ever with one it cannot settle', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      say(`Not yet, at ${tip()}`);
+      await follow();
+      writer(`console.log(JSON.stringify({fixed:false,reason:'it is right as it is'}))`);
+      expect((await repair(home, deps())).message).toContain('it is right as it is');
+      await follow();
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+    });
+
+    it('leaves it alone when the builder is off or has done its share for the day', async () => {
+      for (const more of [{ mode: 'off' }, { perDay: 1 }]) {
+        listen(['reader-one'], more);
+        const s = buildState(home); s.runs = [Date.now()]; storeState(home, s);
+        said = []; say(`Not yet, at ${tip()}, ${JSON.stringify(more)}`);
+        await follow();
+        expect((await repair(home, deps())).status).toMatch(/refused|nothing/);
+      }
+    });
+  });
+
   it('repairs what an outside read found, though every check passed and somebody wrote on it', async () => {
     const before = tip();
     pr = { ...pr, comments: [{ id: 'c' }] };
@@ -1622,6 +1840,41 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         ['puts between marks of a comment', `/*\n${added}\n*/`], ['puts where it is never reached', `if (false) {\n${added}\n}`],
         ['returns before', `return;\n${added}`], ['turns round', swap(line => line.replace('.toBe(', '.not.toBe('))], ['adds one line to', `${added}\nexpect(mine).toBe(1);`],
       ])('%s, where there is no conflict', async (_, result) => { await elsewhere(result, false); });
+
+      it.each([['/*', '*/'], ['return;', ''], ['if (false) {', '}']])('silences with a line that the file has already (%s): the reader is shown it all the same', async (before, after) => {
+        const has = `import { a } from 'x';\n${old}${before}\n${after}\n`;
+        main('long.test.ts', has);
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        const theirs = lines('theirs', 3);
+        await both('long.test.ts', has.replace('{ a }', '{ a, mine }'), `${has.replace('{ a }', '{ a, theirs }')}${theirs}`, `${has.replace('{ a }', '{ a, mine, theirs }')}${before}\n${theirs}\n${after}`);
+        const shown = readFileSync(join(root, 'read'), 'utf8');
+        for (const at of [32, 34]) expect(shown).toContain(`long.test.ts:${at}: ${before}`);
+      });
+
+      it('is found among the brackets of a long file', async () => {
+        const many = Array.from({ length: 100 }, (_, i) => `it('does ${i}', () => {\n  expect(${i}).toBe(${i});\n});`).join('\n');
+        const own = (word: string) => `\nit('${word}', () => {\n  expect(${word}).toBe(1);\n});`;
+        main('long.test.ts', many);
+        const seen = async (result: string) => {
+          reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+          return both('long.test.ts', many + own('mine'), many + own('theirs'), result).then(() => readFileSync(join(root, 'read'), 'utf8').split('These lines are new in tests that main has')[1] ?? '');
+        };
+        const shown = await seen(`${many}${own('mine')}\nif (false) {${own('theirs')}\n}`);
+        expect(shown).toContain('if (false) {');
+        expect(shown.split('\n').filter(line => line.includes('long.test.ts:')).length).toBeLessThan(10);
+      });
+
+      it('may add a test that runs on some systems only, and is told by name of a line that skips', async () => {
+        const add = async (line: string) => {
+          writer(`fs.writeFileSync('src.js',String(Math.random()));fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('long.test.ts',fs.readFileSync('long.test.ts','utf8')+${JSON.stringify('\n')}+${JSON.stringify(line)});` + says());
+          return repair(home, deps(), { id: '7', asked: true, read: 'A test for it.' });
+        };
+        expect((await add("it.skip('x', () => {});")).message).toContain("keeps tests from running: long.test.ts: it.skip('x'");
+        for (const line of ["pytest.skip('later', allow_module_level=True)", "@unittest.skipIf(True, '')", 'ctx.skip();', "it.each([1]).skip('x', () => {});", "describe.skipIf(true)('x', () => {});", "it.runIf(false)('x', () => {});", "it.skipIf(!0)('x', () => {});", "it.fails('x', () => {});"]) {
+          expect((await add(line)).message).toContain('keeps tests from running');
+        }
+        expect(await add("it.skipIf(process.platform === 'win32')('x', () => { expect(result.fails).toBe(0); });")).toMatchObject({ status: 'opened' });
+      });
 
       it('changed in a conflict: the reader is shown each new line, also a bracket', async () => {
         main('long.test.ts', `import { a } from 'x';\n${old}`);

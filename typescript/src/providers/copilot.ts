@@ -388,7 +388,7 @@ export class CopilotProvider implements LLMProvider {
     const toolCalls: ToolCall[] | null = calls.length ? calls : null;
 
     return {
-      content: choice.message.content ?? parts.find(message => message.content)?.content ?? null,
+      content: parts.find(message => message.content)?.content ?? choice.message.content ?? null,
       tool_calls: toolCalls,
       usage: data.usage
         ? { input_tokens: data.usage.prompt_tokens, output_tokens: data.usage.completion_tokens }

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -136,4 +136,15 @@ it('says when the AI takes questions again, keeps the question, and answers it t
 it('fails with the time, and saves nothing, when nobody would hear a later answer', async () => {
   await expect(chatReply({ getResponse: vi.fn().mockRejectedValue(new ModelClosedError(Date.now() + 9e6)) }, question, undefined, true)).rejects.toThrow('until');
   expect(existsSync(path)).toBe(false);
+});
+
+it('while the AI is closed, an answer that is there already still goes out', async () => {
+  saveForLater(question);
+  saveForLater({ ...question, text: 'second' });
+  const rows = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  rows[1].answer = 'Ready';
+  writeFileSync(path, rows.map(row => JSON.stringify(row) + '\n').join(''));
+  const channels = { getStatusList: vi.fn().mockReturnValue([{ type: 'telegram', connected: true }]), sendMessage: vi.fn().mockResolvedValue(undefined) };
+  await drainLater({ isAvailable: vi.fn().mockResolvedValue(true), getResponse: vi.fn().mockRejectedValue(new ModelClosedError(Date.now() + 9e6)) }, channels, { getConnections: () => [], deliverChat: vi.fn() });
+  expect(channels.sendMessage.mock.calls.map(([sent]) => sent.content)).toEqual(['Ready']);
 });

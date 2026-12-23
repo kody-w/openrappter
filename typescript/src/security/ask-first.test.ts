@@ -200,7 +200,7 @@ it('says that only the card counts, and makes what was shown when asked again in
   const [card] = await listOpen();
   expect(card.title).toContain('create and load QuoteOfTheDay.');
   // Said in the chat, it is asked for again: the same card, and nothing is made.
-  expect((await ask('Gives an inspiring quote whenever motivation is asked for', 'QuoteOfTheDay')).approval).toBe('pending');
+  expect((await ask('An agent called QuoteOfTheDay that gives an inspiring quote for motivation')).approval).toBe('pending');
   expect(await listOpen()).toHaveLength(1);
   expect(await fs.readdir(join(root, 'agents')).catch(() => [])).toEqual([]);
   await answer(card.id, 1, 'cli');
@@ -234,4 +234,25 @@ it('takes the name the person gave, and only a name', async () => {
   const agent = new Generator(join(root, 'agents')) as unknown as { generateName(text: string): string };
   expect(['a new agent called QuoteOfTheDay that quotes', 'one named "daily" for news', 'called every morning to fetch news'].map(text => agent.generateName(text)))
     .toEqual(['QuoteOfTheDay', 'daily', 'CalledEvery']);
+});
+
+it('a wish that was put right before the answer is another card, and what is made is what its card said', async () => {
+  const agent = new Generator(join(root, 'agents'));
+  const ask = async (description: string) => JSON.parse(await agent.perform({ action: 'create', name: 'Notes', description }));
+  await ask('Sort notes by date');
+  expect((await ask('Sort notes by title')).approval).toBe('pending');
+  const card = (words: string) => listOpen().then(all => all.find(c => c.ctx?.startsWith(words))!);
+  await answer((await card('Sort notes by title')).id, 1, 'cli');
+  expect(await ask('Sort notes by title')).toMatchObject({ status: 'success', description: 'Sort notes by title' });
+});
+
+it('two cards for one name: the second cannot be made, and does not stand in the way of anything else', async () => {
+  const agent = new Generator(join(root, 'agents'));
+  const ask = async (name: string, description: string) => JSON.parse(await agent.perform({ action: 'create', name, description }));
+  await ask('Notes', 'Sort letters');
+  await ask('Notes', 'Print invoices');
+  for (const card of await listOpen()) await answer(card.id, 1, 'cli');
+  expect((await ask('Notes', 'Sort letters')).status).toBe('success');
+  expect((await ask('Dice', 'Roll dice')).approval).toBe('pending');
+  expect((await listOpen()).map(c => c.title)).toEqual([expect.stringContaining('Dice')]);
 });

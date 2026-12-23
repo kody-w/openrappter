@@ -100,8 +100,9 @@ export async function wasAllowed(session: ApprovalSession, kind: string, request
   for (const [key, pending] of session.pending) {
     const [of, , , about] = JSON.parse(key) as (string | undefined)[];
     if (of !== kind || about !== request) continue;
-    const reply = await readAnswer((await pending).id);
-    return reply?.choice === 1 || reply?.choice === 3;
+    const { id } = await pending;
+    const [card, reply] = await Promise.all([get(id), readAnswer(id)]);
+    return card?.expires != null && card.expires > Date.now() / 1000 && (reply?.choice === 1 || reply?.choice === 3);
   }
   return false;
 }

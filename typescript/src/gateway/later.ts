@@ -107,7 +107,7 @@ export async function drainLater(
   draining = true;
   try {
     const queue = entries(path);
-    let available: boolean | undefined;
+    let available: boolean | undefined, closed = false;
     for (const entry of queue) {
       const { channel, conversationId, sessionId, id } = entry;
       const connected = () => channel === 'webchat'
@@ -115,6 +115,7 @@ export async function drainLater(
         : channels.getStatusList().some(ch => (ch.type === channel || ch.id === channel) && ch.connected);
       try {
         if (!entry.answer) {
+          if (closed) continue;
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
           entry.answer = await answer(assistant, entry, undefined, undefined, logs => { entry.ran = logs; });
@@ -129,7 +130,7 @@ export async function drainLater(
           await channels.sendMessage({ channelId: channel, conversationId, content: entry.answer.split('|||VOICE|||')[0].trim() });
         }
       } catch (error) {
-        if (error instanceof ModelClosedError) break; // The others wait for the same service.
+        if (error instanceof ModelClosedError) { closed = true; continue; } // The others wait for the same service; what is answered still goes out.
         console.error(`Deferred reply ${id} failed:`, error);
         continue;
       }

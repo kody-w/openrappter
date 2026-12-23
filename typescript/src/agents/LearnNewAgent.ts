@@ -275,17 +275,17 @@ export class LearnNewAgent extends BasicAgent {
 
     if (this.taken(name)) return JSON.stringify({ status: 'error', message: `There is an ability called ${name} already, and it came with OpenRappter. Choose another name.` });
     // Do not regenerate a different LLM implementation on retry.
-    // Nor when it is asked for in other words after the card was answered: what was approved is what was shown.
-    const waiting = [...this.drafts].map(([key, made]) => ({ of: JSON.parse(key) as [string, string, string | null], made }));
-    const shown = waiting.map(({ of }) => of).find(([called, wish, fault]) => called === name && fault === (wrong ?? null) && sameWish(wish, description));
-    if (!shown) for (const { of: [called, wish, fault], made } of waiting) {
-      // Whoever asks again does not remember the words, nor always the name. What the person allowed comes first.
-      if (!await wasAllowed(this.approvals, fault ? 'mend' : 'create', JSON.stringify(made))) continue;
-      const done = JSON.parse(await this.createAgent(wish, called, policy, fault ?? undefined));
-      return JSON.stringify({ ...done, first: `This is ${called}, which the person had allowed. If something else was asked for just now, ask for that again.` });
-    }
-    if (shown) description = shown[1];
     const draft = JSON.stringify([name, description, wrong ?? null]);
+    if (!this.drafts.has(draft)) for (const [key, made] of [...this.drafts]) {
+      // Whoever asks again after the card was answered does not remember the words, nor always the name. What the person
+      // allowed comes first, and is what the card said. Before that, other words are another wish, with a card of its own.
+      const [called, wish, fault] = JSON.parse(key) as [string, string, string | null];
+      if (!await wasAllowed(this.approvals, fault ? 'mend' : 'create', JSON.stringify(made))) continue;
+      // Its name went to another one meanwhile: it can never be made, and must not stand in the way of all the others.
+      if (this.taken(called) || !fault && existsSync(path.join(this.agentsDir, `${this.toSnakeCase(called)}_agent.js`))) { this.drafts.delete(key); continue; }
+      const done = JSON.parse(await this.createAgent(wish, called, policy, fault ?? undefined));
+      return JSON.stringify({ ...done, first: `This is ${called}, which the person had allowed, for: ${wish.replace(/\s+/g, ' ').slice(0, 300)}. If something else was asked for just now, tell the person so and ask for that again.` });
+    }
     let made = this.drafts.get(draft);
     if (!made) {
       // The trial comes first and from the description alone: whoever writes the code does not see it, so that the code

@@ -8,6 +8,8 @@ on:
   schedule:
     - cron: '17 4 * * *'
   pull_request:
+    # The jobs leave a draft out, so it has its turn when it is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'macos/**'

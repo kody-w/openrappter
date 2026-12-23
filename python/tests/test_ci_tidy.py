@@ -160,3 +160,8 @@ def test_both_scripts_know_the_night_by_its_names():
     assert f"name: {ci_tidy.ON_A_MAC}\n" in night
     well = (SCRIPT.parent / "main_is_well.py").read_text(encoding="utf-8")
     assert f'NIGHT, ON_A_MAC = "{ci_tidy.NIGHT}", "{ci_tidy.ON_A_MAC}"' in well
+
+
+def test_a_draft_has_its_turn_on_a_mac_when_it_is_marked_ready():
+    night = (SCRIPT.parents[1] / ".github" / "workflows" / "mac-proof.yml").read_text(encoding="utf-8")
+    assert "!github.event.pull_request.draft" in night and "types: [opened, synchronize, reopened, ready_for_review]\n" in night

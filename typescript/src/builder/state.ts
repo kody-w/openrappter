@@ -244,7 +244,7 @@ export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): 
   if (a.foreign) return 'another member asked for it, so a person merges it';
   if (p.isDraft || !a.approved) return 'the second reader still has objections';
   if (p.headRefOid !== a.head) return 'it changed after the second reader read it';
-  if (a.noted) return 'its reader left points in the text, so somebody else merges it';
+  if (a.noted) return 'points were left in the text, so somebody else merges it';
   if (p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';
   if (!p.files.length || p.files.length >= 100 || !a.files.length) return 'its file list cannot be checked';
   // GitHub shows only the new name of a renamed file; the list made while building has both.

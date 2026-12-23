@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { finding, type Finding } from '../findings/index.js';
+import { finding, kinds, type Finding } from '../findings/index.js';
 import { config, save } from '../lan/peers.js';
 
 const argv = z.string().min(1).array().min(1).refine(a => a.some(s => s.includes('{prompt}')), 'needs a {prompt} argument');
@@ -18,6 +18,8 @@ export const settings = z.object({
   /** Whose faults it works on by itself: those seen here, or also what paired members say is wrong with them. The second
    * lets another member start work here without a card, so it is the owner's to turn on. */
   faults: z.enum(['here', 'pack']).default('here'),
+  /** When no fault is open: also take a step of growth that lies on main (growth.ts). It never merges one by itself. */
+  grow: z.boolean().default(false),
   /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
   mergePaths: z.string().min(2).array().default([]),
   /** With `merge`: also what ran on a live member at exactly the commit to merge, in the places such a run tries. The owner's word. */
@@ -35,6 +37,9 @@ export function buildSettings(home: string): Settings {
   return read.success ? read.data : { ...settings.parse({}), invalid: true };
 }
 
+/** What it works on: a fault, or a step of growth with its whole text and the file it came from. */
+export const job = finding.extend({ kind: z.enum([...kinds, 'growth']), from: z.string().array(), step: z.string().max(8000).optional(), file: z.string().optional() });
+export type Job = z.infer<typeof job>;
 const attempt = z.object({
   at: z.number(), tries: z.int().default(1),
   outcome: z.enum(['building', 'opened', 'draft', 'not-code', 'gave-up', 'stopped', 'merged', 'closed']),
@@ -52,9 +57,12 @@ const attempt = z.object({
   words: z.string().array().optional(),
   /** What it was built from. */
   fault: finding.extend({ from: z.string().array() }).optional(),
+  /** Instead of a fault: the step of growth it was built from. A build from before there were any drops this and reads the
+   * rest; it does not merge it either, as `foreign` is set too. */
+  step: job.optional(),
   /** The commit that ran on a live member and held, every step of it. */
   lived: z.string().optional(),
-  /** Only another member saw the fault: its words started this, so a person merges it. */
+  /** Only another member saw the fault, or it is a step of growth: a person merges it. */
   foreign: z.boolean().optional(),
   /** Repaired after it was offered, for a fault in it and not for a conflict with main. In words for the score. */
   mended: z.string().optional(),
@@ -121,7 +129,7 @@ export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a])
   .map(([id, a]) => ({ id, pr: a.pr!, at: a.mergedAt! })).slice(-50);
 
 /** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
-export function next<T extends Finding>(list: T[], s: State): T | undefined {
+export function next<T extends Pick<Job, 'id' | 'kind' | 'count' | 'first' | 'last'>>(list: T[], s: State): T | undefined {
   return list.filter(f => {
     if (f.kind === 'test' && f.count < 2) return false; // Once is chance.
     const a = s.attempts[f.id];
@@ -135,11 +143,11 @@ export function next<T extends Finding>(list: T[], s: State): T | undefined {
   }).sort((a, b) => b.count - a.count || a.first - b.first)[0];
 }
 
-/** Whether an unasked run may start now. */
+/** Whether an unasked run may start now. A step of growth waits for somebody to merge it, and must not hold up the mending: it is not counted. */
 export function mayStart(set: Settings, s: State, now = Date.now(), repair = false): string | undefined {
   if (set.mode === 'off') return 'the builder is off';
   if (s.runs.filter(at => now - at < day).length >= set.perDay) return `${set.perDay} builds in the last day`;
-  if (!repair && openPulls(s).length >= set.maxOpen) return `${set.maxOpen} pull requests of its own still open`;
+  if (!repair && openPulls(s).filter(([, a]) => !a.step).length >= set.maxOpen) return `${set.maxOpen} pull requests of its own still open`;
 }
 
 // What it may merge by itself. A list of what is allowed, so a file nobody thought of waits for a person: the merge rule
@@ -210,6 +218,7 @@ export const toRepair = (s: State) => openPulls(s).find(([, a]) => a.broken && a
 /** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
 export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {
   if (set.mode !== 'merge') return 'merging is left to a person';
+  if (a.step) return 'it adds something new, so somebody else judges and merges it';
   if (a.foreign) return 'another member asked for it, so a person merges it';
   if (p.isDraft || !a.approved) return 'the second reader still has objections';
   if (p.headRefOid !== a.head) return 'it changed after the second reader read it';

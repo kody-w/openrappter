@@ -553,8 +553,8 @@ const gitIn = (clean: string, tree?: string) => async (...args: string[]) => {
  * history the installed copy already has is taken from there, so only what is new since comes over the network. Git
  * computes every object's name again on the way, and which commit main is, GitHub says: nothing else of that copy counts.
  */
-async function download(deps: Deps, repo: string, clean: string, branch: string) {
-  const from = deps.remote(repo), git = gitIn(clean), ref = `refs/heads/${branch}`;
+async function download(deps: Deps, repo: string, clean: string, branch: string, ref = `refs/heads/${branch}`) {
+  const from = deps.remote(repo), git = gitIn(clean);
   await exec('git', ['init', '--quiet', clean], { env: quiet });
   await git('symbolic-ref', 'HEAD', 'refs/heads/main');
   await git('fetch', '--quiet', '--no-tags', deps.installed(), '+HEAD:refs/installed')
@@ -626,6 +626,60 @@ async function atWork(home: string, set: Settings, id: string, work: (clean: str
 const lookAt = async (deps: Deps, repo: string, pr: number) => pull.parse(JSON.parse(await deps.gh('pr', 'view', String(pr), '-R', repo, '--json',
   'number,title,body,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments,mergedAt')));
 
+/** What a change says about itself. It may be put in other words, or stand elsewhere, where changes are put together. */
+const isNote = (file: string) => /^(CHANGELOG\.md$|changes\/)/.test(file);
+/**
+ * Whether main as it was at `at` has all of a change, which is one commit on what it began from: merging it once more then
+ * changes nothing. What cannot be told, as when main changed the same lines since, is a no.
+ */
+async function has(git: ReturnType<typeof gitIn>, at: string, change: string) {
+  // With what both began from between the marks: where neither that nor the change has a line, only main has more there.
+  const joined = await joinMain((...args) => git('-c', 'merge.conflictStyle=zdiff3', ...args), at, change).catch(() => undefined);
+  if (!joined) return false; // Git before 2.38 does not know how.
+  const unsettled = joined.unsettled.filter(file => !isNote(file));
+  const changed = (await git('diff', '--name-only', '--no-renames', '-z', at, joined.tree)).split('\0').filter(file => file && !isNote(file));
+  if (changed.some(file => !unsettled.includes(file))) return false;
+  for (const file of unsettled) {
+    const [now, both] = await Promise.all([at, joined.tree].map(tree => git('show', `${tree}:${file}`).catch(() => undefined)));
+    let places = 0, sure = true;
+    const mains = both?.replace(/^<{7} .*\n([^]*?)^\|{7}.*\n([^]*?)^={7}\r?\n([^]*?)^>{7} .*\n?/gm, (_, main: string, was: string, wanted: string) => {
+      places++;
+      if (was || wanted) sure = false;
+      return main;
+    });
+    // Without a place it was deleted, renamed or is not text.
+    if (now === undefined || !places || !sure || mains!.trimEnd() !== now.trimEnd()) return false;
+  }
+  return true;
+}
+/**
+ * Where main got the change of a pull request that was closed because it went in as part of another one, if main has it.
+ * The change itself is looked for: a comment or a commit message that says so is not enough.
+ */
+async function landed(deps: Deps, repo: string, pr: number) {
+  const clean = mkdtempSync(join(tmpdir(), 'openrappter-landed-'));
+  try {
+    const git = gitIn(clean), list = async (...args: string[]) => (await git('rev-list', ...args)).split('\n').filter(Boolean);
+    await download(deps, repo, clean, `pull/${pr}`, `refs/pull/${pr}/head`);
+    const head = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/pull/${pr}`).then(out => out.trim(), () => '');
+    if (!head) return;
+    // Only main's own steps: what a merge brought along came in with the merge, not when it was written.
+    const main = await list('--first-parent', 'HEAD'), own = new Set(await list(head));
+    const from = main.findIndex(sha => own.has(sha));
+    if (from < 0 || !(await git('diff', '--name-only', '-z', main[from], head)).split('\0').some(file => file && !isNote(file))) return;
+    const change = await commit(clean, `${head}^{tree}`, main[from], `#${pr}`);
+    // Main has to have it today. From there back to where it went in for the last time.
+    let on = '';
+    for (const sha of main.slice(0, from)) {
+      if (!(await has(git, sha, change))) break;
+      on = sha;
+    }
+    if (!on) return;
+    const [at, title] = (await git('log', '-1', '--format=%cI%n%s', on)).split('\n');
+    return { at, pr: Number(/\(#(\d+)\)$|^Merge pull request #(\d+)/.exec(title)?.slice(1).find(Boolean)) || pr };
+  } finally { rmSync(clean, { recursive: true, force: true }); }
+}
+
 const wordsFor = (home: string, id: string) => join(folder(home), `words-${id}.md`);
 const wordsOf = (p: { title: string; body: string }) => createHash('sha256').update(`${p.title.trim()}\n${p.body.replaceAll('\r\n', '\n').trim()}`).digest('hex');
 /**
@@ -685,6 +739,11 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       const pulls = z.object({ number: z.int(), state: z.string(), mergedAt: z.string().nullable(), isCrossRepository: z.boolean(), headRefOid: z.string() }).array()
         .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'all', '--head', branch, '--json', 'number,state,mergedAt,isCrossRepository,headRefOid')))
         .filter(p => !p.isCrossRepository);
+      // Closed because it went in with another one: that is a merge, and no reason to leave a fault that came back.
+      for (const p of pulls) if (p.state === 'CLOSED') {
+        const on = await landed(deps, repo, p.number);
+        if (on) Object.assign(p, { state: 'MERGED', mergedAt: on.at });
+      }
       const taken = pulls.find(p => p.state !== 'MERGED' || Date.parse(p.mergedAt ?? '') > f.last);
       if (taken) {
         // The very commit this copy pushed before it went down: its own, so look after it again.
@@ -1334,11 +1393,13 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
           p = await look();
         }
       }
-      if (p.state === 'MERGED') {
-        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), mergedAt: Date.parse(p.mergedAt ?? '') || undefined, waiting: undefined });
+      const on = p.state === 'CLOSED' ? await landed(deps, repo!, a.pr) : undefined;
+      if (p.state === 'MERGED' || on) {
+        Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), mergedAt: Date.parse(on?.at ?? p.mergedAt ?? '') || undefined, waiting: undefined });
+        if (on && on.pr !== a.pr) Object.assign(a, { pr: on.pr, why: `#${a.pr} went in as part of it` });
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
-      lines.push(`#${a.pr} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}`);
+      lines.push(`#${p.number} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}${a.pr === p.number ? '' : ` in #${a.pr}`}`);
     } catch (error) { lines.push(`#${a.pr}: could not look (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`); }
     const s = buildState(home);
     // A repair can finish while this waits for GitHub. What it wrote is newer than what was looked at here.

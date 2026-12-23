@@ -702,6 +702,106 @@ describe('merging its own', () => {
     expect(next(findings(home), buildState(home))).toBeUndefined();
   });
 
+  describe('closed because it went to main as part of another one', () => {
+    const at = '2026-12-22T12:00:00Z', later = '2026-12-22T14:00:00Z';
+    const seed = (...args: string[]) => git(join(root, 'seed'), ...args);
+    /** Forty lines, some of them other ones, and what is added at the end. */
+    const text = (other: Record<number, string> = {}, end = '') => Array.from({ length: 40 }, (_, i) => `${other[i] ?? `line ${i}`}\n`).join('') + end;
+    const fix = { 5: 'waits less', 30: 'and stops' };
+    const on = (when: string, ...args: string[]) => { vi.stubEnv('GIT_COMMITTER_DATE', when); seed(...args); vi.stubEnv('GIT_COMMITTER_DATE', undefined); };
+    const push = () => seed('push', '-qf', bare, 'main');
+    const put = (message: string, when: string, files: Record<string, string>) => {
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(root, 'seed', name), body);
+      seed('add', '.'); on(when, 'commit', '-qm', message); push();
+    };
+    /** Both fixes, whose tests stand at the same place, and the one without the other. */
+    const whole = { 'a.js': text({ ...fix, 17: 'another fix' }), 'a.test.js': text({}, 'tests the other\ntests the stall\n'), 'CHANGELOG.md': 'Both\n' };
+    const without = { 'a.js': text({ 17: 'another fix' }), 'a.test.js': text({}, 'tests the other\n') };
+    const message = 'Together: two fixes (#9)\n\n* Fix the stall';
+    const closed = () => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      open(f); pr = { ...green, state: 'CLOSED', comments: [{ body: 'Landed on main as part of #9.' }] };
+      return f;
+    };
+    beforeEach(() => {
+      put('before', '2026-12-22T09:00:00Z', { 'a.js': text(), 'a.test.js': text(), 'CHANGELOG.md': 'Old\n' });
+      seed('checkout', '-qb', 'fix');
+      put('Fix the stall', '2026-12-22T10:00:00Z', { 'a.js': text(fix), 'a.test.js': text({}, 'tests the stall\n'), 'CHANGELOG.md': 'Mine\n' });
+      seed('push', '-q', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+    });
+
+    it('closes the finding as fixed there', async () => {
+      const f = closed();
+      put(message, at, whole);
+      put('Something else (#10)\n\n* Fix the stall', later, { 'b.js': 'b' });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      expect(findings(home)).toEqual([]);
+      expect(findings(home, true)[0].closed?.why).toBe('fixed in #9');
+      expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'merged', tries: 0 });
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 9, at: Date.parse(at) }]);
+    });
+
+    it('takes the time and the number of the merge that brought its commit along', async () => {
+      const f = closed();
+      put('Other work (#8)', '2026-12-22T11:00:00Z', { 'b.js': 'b' });
+      on(at, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #9 from someone/together', 'fix'); push();
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 9, at: Date.parse(at) }]);
+    });
+
+    it('takes where it went in again after it was taken out', async () => {
+      const f = closed();
+      put(message, at, whole);
+      put('Revert "Together: two fixes (#9)" (#10)', '2026-12-22T13:00:00Z', without);
+      put('Together, once more (#11)', later, whole);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #11']);
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 11, at: Date.parse(later) }]);
+    });
+
+    it.each([
+      ['closes the finding when main has its deletion of a file', false, '#7 gateway: merged in #9'],
+      ['stays a no when main has a changed form of the file back that it deleted', true, '#7 gateway: closed'],
+    ])('%s', async (_name, back, said) => {
+      closed();
+      seed('checkout', '-q', 'fix'); seed('rm', '-q', 'a.js'); seed('commit', '-qm', 'Not needed'); seed('push', '-q', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main'); seed('rm', '-q', 'a.js');
+      put(message, at, { 'a.test.js': whole['a.test.js'] });
+      if (back) put('Needed after all (#10)', later, { 'a.js': text({ 17: 'another fix' }) });
+      expect(await followPulls(home, deps())).toEqual([said]);
+      expect(findings(home)).toHaveLength(back ? 1 : 0);
+    });
+
+    it.each<[string, () => void]>([
+      ['main does not have it', () => {}],
+      ['one place of it was left out', () => put(message, at, { ...whole, 'a.js': text({ 5: fix[5], 17: 'another fix' }) })],
+      ['its test was left out', () => put(message, at, { ...whole, 'a.test.js': without['a.test.js'] })],
+      ['main has another fix in its place', () => put(message, at, { ...whole, 'a.js': text({ 5: 'waits elsewhere', 30: 'and goes on' }) })],
+      ['it was taken out again', () => { put(message, at, whole); put('Without it (#10)', later, without); }],
+      ['main changed the same lines since', () => { put(message, at, whole); put('Wait as before (#10)', later, { 'a.js': text({ ...fix, 5: 'waits as before' }) }); }],
+      ['it was taken out after main went on from there', () => { put(message, at, whole); put('More (#10)', at, { 'a.js': text({ 5: 'x', 30: 'y' }) }); put('Without it (#11)', later, without); }],
+    ])('stays a no when %s, whatever a comment or a message says', async (_name, onMain) => {
+      closed(); onMain();
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+      expect(findings(home)).toHaveLength(1);
+    });
+
+    it('looks again when GitHub does not answer', async () => {
+      const f = closed();
+      expect((await followPulls(home, { ...deps(), remote: () => join(root, 'nowhere') }))[0]).toContain('could not look');
+      expect(buildState(home).attempts[f.id].outcome).toBe('opened');
+    });
+
+    it.skipIf(process.platform === 'win32')('does not keep the fault from being built when it comes back', async () => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      taken = [{ number: 7, state: 'CLOSED', mergedAt: null, isCrossRepository: false, headRefOid: head }];
+      put(message, new Date(f.last + 60_000).toISOString(), whole);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: `#7 already covers ${f.id} (merged).` });
+      on(new Date(f.last - 60_000).toISOString(), 'commit', '-q', '--amend', '--no-edit'); push();
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+    });
+  });
+
   it('merges only listed places by itself, and looks at the old name of a renamed file', () => {
     const person = ['.github/workflows/ci.yml', '.claude/settings.json', '.husky/pre-commit', 'docs/hive-protocol.md', 'docs/builder.md', 'docs/stand-in.md', 'CLAUDE.md', 'install.sh',
       'Dockerfile', 'keeper/keeper.py', 'typescript/package.json', 'typescript/vitest.config.ts', 'typescript/src/builder/state.ts', 'typescript/src/needs/stand-in.ts',

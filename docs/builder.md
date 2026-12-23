@@ -133,7 +133,11 @@ merge those yourself. To give your word once for more places, name them:
 { "builder": { "mergePaths": ["typescript/src/lan/", "typescript/src/cli/pack.ts"] } }
 ```
 
-A pull request you close without merging is a no: that finding is not built again.
+A pull request you close without merging is a no: that finding is not built again. The exception is one whose change went
+to `main` as part of another pull request: its finding is closed as fixed there. The builder looks for that on `main`
+itself: all of the change has to be there, apart from its changelog lines, and not taken out again. A comment or a commit
+message that says so is not enough. Where the same lines were changed further, there or on `main` since, or a file it
+deleted is back, the builder cannot tell, and the close stays a no. Close the pull request only after the other one is merged.
 
 ## Limits
 

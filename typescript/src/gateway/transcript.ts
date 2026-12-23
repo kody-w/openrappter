@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { save } from '../lan/peers.js';
 import { VERSION } from '../version.js';
-import { offlineReply } from './later.js';
+import { putAside } from './later.js';
 import type { ChatMessage } from './types.js';
 
 const most = 500;
@@ -28,10 +28,10 @@ export const transcriptFile = (home: string, id: string) => join(transcripts(hom
 function inOrder(messages: ChatMessage[]) {
   const all = messages.filter(m => !m.answers);
   for (const late of messages.filter(m => m.answers)) {
-    const at = all.findIndex((m, i) => m.role === 'user' && m.content === late.answers && all[i + 1]?.content === offlineReply);
+    const at = all.findIndex((m, i) => m.role === 'user' && m.content === late.answers && putAside(all[i + 1]?.content));
     if (at < 0) all.push(late); else all[at + 1] = late;
   }
-  return all.filter(m => m.role !== 'assistant' || m.content !== offlineReply);
+  return all.filter(m => m.role !== 'assistant' || !putAside(m.content));
 }
 export function asTranscript(id: string, said: ChatMessage[]): Transcript {
   const messages = inOrder(said);

@@ -5,26 +5,36 @@ import { HOME_DIR } from '../env.js';
 import type { Assistant } from '../agents/Assistant.js';
 import type { ChannelRegistry } from '../channels/registry.js';
 import type { GatewayServer } from './server.js';
+import { ModelClosedError } from '../providers/copilot.js';
 import { markModel } from './model-state.js';
 
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
+
+/** Whether a reply is one of ours for a question that was put aside, and no answer. */
+export const putAside = (text: unknown) => typeof text === 'string' && /^I can't think right now: .+ I saved your question and I'll answer it (?:when I can|then)\.$/.test(text);
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string };
 type Entry = Question & { id: string; at: string; answer?: string; ran?: string[] };
 const file = () => join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'later.jsonl');
 
+const closedReply = (until: number) => {
+  const today = new Date(until).toDateString() === new Date().toDateString();
+  const when = new Date(until).toLocaleString([], today ? { timeStyle: 'short' } : { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+  return `I can't think right now: my AI has had too many questions and takes new ones from about ${when}. I saved your question and I'll answer it then.`;
+};
+
 export function modelUnavailable(error: unknown) {
-  return error instanceof Error &&
-    /No (?:GitHub|Copilot) token|GitHub token does not have Copilot|Copilot token|HTTP (?:401|403|5\d\d)\b|fetch failed/i.test(error.message);
+  return error instanceof ModelClosedError || error instanceof Error &&
+    /No (?:GitHub|Copilot) token|GitHub token does not have Copilot|Copilot token|HTTP (?:401|403|429|5\d\d)\b|fetch failed/i.test(error.message);
 }
 
-export function saveForLater(question: Question) {
+export function saveForLater(question: Question, why?: unknown) {
   const path = file();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const entry = { id: randomUUID(), at: new Date().toISOString(), ...question };
   appendFileSync(path, JSON.stringify(entry) + '\n', { mode: 0o600 });
   chmodSync(path, 0o600);
-  return offlineReply;
+  return why instanceof ModelClosedError ? closedReply(why.until) : offlineReply;
 }
 
 type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming'>>;
@@ -34,7 +44,7 @@ async function answer(assistant: ChatAssistant, question: Question, onDelta?: (d
     const { content, agentLogs } = onDelta && assistant.getResponseStreaming
       ? await assistant.getResponseStreaming(question.text, onDelta, question.sessionId, ...(signal ? [signal] : []))
       : await assistant.getResponse(question.text, onDelta, undefined, question.sessionId, ...(signal ? [signal] : []));
-    if (!content?.trim() || content === offlineReply) throw new Error('Empty model response');
+    if (!content?.trim() || putAside(content)) throw new Error('Empty model response');
     markModel(true);
     ran?.(agentLogs);
     return content;
@@ -52,7 +62,7 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
     return await answer(assistant, question, relay, signal, ran);
   } catch (error) {
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
-    return saveForLater(question);
+    return saveForLater(question, error);
   }
 }
 
@@ -66,11 +76,12 @@ function writeEntries(path: string, rows: Entry[]) {
   renameSync(tmp, path);
 }
 
-export function cancelDeferredChat(sessionId: string) {
+/** All that waits for this conversation, or only one question: another conversation can go by that name since. */
+export function cancelDeferredChat(sessionId: string, only?: string) {
   const path = file();
   if (!existsSync(path)) return;
   const rows = entries(path);
-  const remaining = rows.filter(row => row.channel !== 'webchat' || row.sessionId !== sessionId);
+  const remaining = rows.filter(row => row.channel !== 'webchat' || row.sessionId !== sessionId || (only !== undefined && row.text !== only));
   if (remaining.length !== rows.length) writeEntries(path, remaining);
 }
 
@@ -118,6 +129,7 @@ export async function drainLater(
           await channels.sendMessage({ channelId: channel, conversationId, content: entry.answer.split('|||VOICE|||')[0].trim() });
         }
       } catch (error) {
+        if (error instanceof ModelClosedError) break; // The others wait for the same service.
         console.error(`Deferred reply ${id} failed:`, error);
         continue;
       }

@@ -21,7 +21,7 @@ const states = Object.fromEntries(('AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,
   + 'IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,'
   + 'NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,'
   + 'UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming').split(',').map(one => [one.slice(0, 2).toLowerCase(), one.slice(3).toLowerCase()]));
-const short: Record<string, string> = { usa: 'united states', us: 'united states', 'u.s.': 'united states', 'u.s.a.': 'united states', america: 'united states', uk: 'united kingdom', ...states };
+const short: Record<string, string> = { usa: 'united states', us: 'united states', 'd.c.': 'district of columbia', 'czech republic': 'czechia', turkey: 'türkiye', turkiye: 'türkiye', 'u.s.': 'united states', 'u.s.a.': 'united states', america: 'united states', uk: 'united kingdom', ...states };
 
 export class WeatherAgent extends BasicAgent {
   constructor() {
@@ -44,9 +44,9 @@ export class WeatherAgent extends BasicAgent {
     try {
       // The search knows towns only: what comes after the comma picks among those of the same name.
       const [town, ...rest] = place.split(',').map(part => part.trim());
-      const { results = [] } = places.parse(await this.ask(`https://geocoding-api.open-meteo.com/v1/search?count=10&name=${encodeURIComponent(town)}`));
+      const { results = [] } = places.parse(await this.ask(`https://geocoding-api.open-meteo.com/v1/search?count=50&name=${encodeURIComponent(town)}`));
       const told = rest.map(part => part.toLowerCase()).filter(Boolean).map(part => short[part] ?? part);
-      const at = results.find(r => told.every(part => [r.admin1, r.country].some(name => name?.toLowerCase() === part)));
+      const at = results.find(r => told.every(part => [r.admin1, r.country].some(name => name?.toLowerCase().replace(/^(the|republic of) /, '') === part.replace(/^the /, ''))));
       // Never the weather of another town of the same name.
       if (!at) return JSON.stringify({ status: 'error', message: `No place called ${place} was found`, ...(results.length ? { did_you_mean: results.slice(0, 5).map(r => [r.name, r.admin1, r.country].filter(Boolean).join(', ')) } : {}) });
       const f = kwargs.units ? kwargs.units === 'fahrenheit' : at.country === 'United States';

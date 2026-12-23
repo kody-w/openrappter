@@ -41,7 +41,7 @@ import type { RappterManager } from './rappter-manager.js';
 import { VERSION } from '../version.js';
 import { z } from 'zod';
 import { modelState } from './model-state.js';
-import { cancelDeferredChat } from './later.js';
+import { cancelDeferredChat, putAside } from './later.js';
 import { asMessages, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
 
 const DEFAULT_PORT = 18790;
@@ -1189,14 +1189,18 @@ export class GatewayServer {
       (role === 'user' || role === 'assistant' || role === 'system') && typeof content === 'string' && content.trim() && !(role === 'assistant' && content.startsWith('Received: '))
         ? [{ role: role as 'system' | 'user' | 'assistant', content }] : []).slice(-40);
     const sessionId = id ?? `once_${randomUUID()}`;
+    // Deleted while the answer was being made, also when another one goes by that name since: it is given, and not kept.
+    let born: string | undefined;
+    const deleted = () => !!id && this.sessionStore.get(id)?.createdAt !== born;
     try {
       say('user', message);
+      born = !id ? undefined : this.sessionStore.get(id)?.createdAt;
       const { content, agentLogs, model = this.modelName() } = await this.agentHandler({ message, sessionId, history, once: !id });
       const { text, voiceText } = parseVoiceDelimiter(content || '');
       const ran = agentLogs?.join('\n') ?? '';
       if (!text) throw new Error('The assistant gave no answer');
-      // Deleted while the answer was being made: it is given, and not kept.
-      const gone = !!id && !this.sessionStore.has(id);
+      const gone = deleted();
+      if (id && gone && putAside(text)) cancelDeferredChat(id, message); // Its question was put aside for later meanwhile.
       if (!gone) say('assistant', text, { agentLogs: ran, model });
       if (!id) this.keep({ id: sessionId, messages: said }); // Not among the conversations, but still kept to run again.
       return { status: 200, answer: { response: text, session_id: sessionId, agent_logs: ran, voice_mode: !!voiceText, model, requested_model: this.modelName(),

@@ -437,7 +437,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
         const conversationId = incoming.conversationId || 'self';
         const content = modelUnavailable(err)
-          ? saveForLater({ channel: 'imessage', conversationId, sessionId: `imessage_${conversationId}`, text: incoming.content })
+          ? saveForLater({ channel: 'imessage', conversationId, sessionId: `imessage_${conversationId}`, text: incoming.content }, err)
           : `${EMOJI} Something went wrong processing that. Try again in a moment.`;
         await imessage.send(conversationId, { channel: 'imessage', content });
       }

@@ -29,7 +29,7 @@ import { homeDir } from '../lan/peers.js';
 import { BasicAgent, grew, grownAgents, nextTurn, unfit } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
 import type { LLMProvider } from '../providers/types.js';
-import { ApprovalSession, approvalPolicy, askFirst, blocked } from '../security/ask-first.js';
+import { ApprovalSession, approvalPolicy, askFirst, blocked, wasAllowed } from '../security/ask-first.js';
 import type { ApprovalPolicy } from '../security/approvals.js';
 
 const execFileAsync = promisify(execFile);
@@ -142,7 +142,7 @@ export class LearnNewAgent extends BasicAgent {
           },
           name: {
             type: 'string',
-            description: 'Name for the new agent (optional, will be generated from description).',
+            description: 'Name for the new agent. When the person gave it a name, exactly that one; else leave it out and one is made from the description.',
           },
           action: {
             type: 'string',
@@ -275,7 +275,17 @@ export class LearnNewAgent extends BasicAgent {
 
     if (this.taken(name)) return JSON.stringify({ status: 'error', message: `There is an ability called ${name} already, and it came with OpenRappter. Choose another name.` });
     // Do not regenerate a different LLM implementation on retry.
-    const draft = JSON.stringify([name, description, wrong]);
+    const draft = JSON.stringify([name, description, wrong ?? null]);
+    if (!this.drafts.has(draft)) for (const [key, made] of [...this.drafts]) {
+      // Whoever asks again after the card was answered does not remember the words, nor always the name. What the person
+      // allowed comes first, and is what the card said. Before that, other words are another wish, with a card of its own.
+      const [called, wish, fault] = JSON.parse(key) as [string, string, string | null];
+      if (!await wasAllowed(this.approvals, fault ? 'mend' : 'create', JSON.stringify(made))) continue;
+      // Its name went to another one meanwhile: it can never be made, and must not stand in the way of all the others.
+      if (this.taken(called) || !fault && existsSync(path.join(this.agentsDir, `${this.toSnakeCase(called)}_agent.js`))) { this.drafts.delete(key); continue; }
+      const done = JSON.parse(await this.createAgent(wish, called, policy, fault ?? undefined));
+      return JSON.stringify({ ...done, first: `This is ${called}, which the person had allowed, for: ${wish.replace(/\s+/g, ' ').slice(0, 300)}. If something else was asked for just now, tell the person so and ask for that again.` });
+    }
     let made = this.drafts.get(draft);
     if (!made) {
       // The trial comes first and from the description alone: whoever writes the code does not see it, so that the code
@@ -378,6 +388,11 @@ export class LearnNewAgent extends BasicAgent {
   // ── Name Generation ──────────────────────────────────────────────
 
   private generateName(description: string): string {
+    // The person gave it one: "a new agent called QuoteOfTheDay that ...".
+    // One in lower case only in quotes: "called every morning" is no name.
+    const given = /\b(?:called|named)\s+(?:["'“‘`]([A-Za-z][\w-]{1,40})|([A-Z][\w-]{1,40}))/.exec(description);
+    if (given) return given[1] ?? given[2];
+
     // Try Copilot CLI first
     try {
       const result = this.tryGenerateNameViaCopilot(description);

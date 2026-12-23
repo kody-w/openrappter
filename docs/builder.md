@@ -173,7 +173,7 @@ for you to decide by; it changes nothing about what the builder may merge.
 
 With `--merge` it merges its own pull request when all of this holds ([the merge rule](hive-protocol.md)):
 
-- every check on it finished and passed, the ones it names (`mergeChecks`: private text, TypeScript on Linux, macOS and
+- every check on it finished and passed, the ones it names (`mergeChecks`: private text, TypeScript on Linux and
   Windows, Python) really ran, and GitHub calls it clean; admin rights are never used
 - the checks ran on a `main` no more than three hours old; otherwise it takes `main` in and waits for them again
 - the second reader had no objection left, and the commit is exactly the one that was read

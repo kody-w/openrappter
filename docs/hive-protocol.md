@@ -422,7 +422,8 @@ merge put all other open pull requests in conflict.
    (`openrappter findings show <id>`, or the owner's words). No drive-by rewrites.
 2. **The checks are green** on every system CI runs. A check that failed for a
    reason outside the change is run again, never skipped or overridden with
-   admin rights.
+   admin rights. No change waits for a Mac: those tests run once a night on `main` (the owner, 23 December 2026), and
+   a red night makes `main` broken by rule 6. A change to the Mac app or the installer is still tried on a Mac first.
 3. **Someone who did not write it read it.** Another session or a person. The
    writer fixes what the reader confirms and says what was left and why.
    An objection holds the change until it is answered: by a fix that somebody who did not write it has read, or by the

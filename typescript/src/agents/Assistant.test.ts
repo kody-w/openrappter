@@ -437,7 +437,7 @@ describe('Assistant (direct Copilot API)', () => {
           for (let time = 0; time < 2; time++) {
             const said = await use();
             expect(said).toContain('Sum was learned here, and no longer answers its trial');
-            expect(said).not.toContain('43'); // Not what is expected: it would reach whoever writes it anew.
+            expect(said.replace(/learn-try-\w+/g, '')).not.toContain('43'); // Not what is expected: it would reach whoever writes it anew.
             expect(existsSync(join(home, 'life', 'sum_agent.js.jsonl'))).toBe(false); // Not a call that worked.
           }
         });

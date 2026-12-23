@@ -18,7 +18,7 @@ const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
   bad: z.string().array().optional(), passed: z.string().array().optional(), proven: z.string().array().optional(), after: z.boolean().optional(),
   // Another machine's words: one line, and nothing that moves the cursor or colours the screen.
-  asks: z.boolean().optional(), held: z.number().optional().catch(undefined), looked: z.number().optional().catch(undefined), waits: z.string().max(300).transform(oneLine).optional().catch(undefined) });
+  asks: z.boolean().optional(), looked: z.number().optional().catch(undefined), waits: z.string().max(300).transform(oneLine).optional().catch(undefined) });
 const hour = 3_600_000;
 /** How long before a machine looks for a newer build again. One that goes first by itself sets the pace of the whole pack, and
  * nobody can tell it of a new build. The others hear of one from it; and with a card for each build, looking often means asking often. */

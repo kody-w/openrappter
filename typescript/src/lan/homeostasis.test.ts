@@ -78,23 +78,20 @@ it('goes on with the light steps beside a task that does not end, takes no build
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   let end = () => {};
   const task = duringTask(() => new Promise<void>(done => { end = done; }));
-  const began = Date.now();
   const stop = watchHomeostasis(home);
   try {
     await vi.advanceTimersByTimeAsync(59 * 60_000);
     expect(vitals(home)).toBeUndefined(); // Somebody may be waiting for it: nothing gets in its way.
-    expect(says(home).held).toBeUndefined();
+    expect(says(home).waits).toBeUndefined();
     await vi.advanceTimersByTimeAsync(2 * 60_000);
-    await vi.waitFor(() => expect(says(home).waits).toContain('A task has been running here since'), 30_000);
-    expect(vitals(home)?.gateway).toBe(true);
-    expect(says(home).held).toBe(began);
+    await vi.waitFor(() => expect(vitals(home)?.gateway).toBe(true), 30_000);
+    expect(says(home).waits).toContain('A task has been running here since');
     expect(follow).not.toHaveBeenCalled(); // The restart would cut it off.
   } finally { stop(); end(); await task; }
-  expect(says(home).held).toBeUndefined();
+  expect(says(home).waits).toBeUndefined(); // At once, not when nobody is at the machine next.
   vi.useRealTimers();
   await tend({ gateway: true });
   expect(follow).toHaveBeenCalledOnce();
-  expect(says(home).waits).toBeUndefined();
 }, 60_000);
 
 it('takes a build with less free memory than the other steps need, by a limit of its own', async () => {

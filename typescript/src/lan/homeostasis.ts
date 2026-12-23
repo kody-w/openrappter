@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { gatewayHealth } from '../cli/lan.js';
 import { VERSION } from '../version.js';
 import { idleSeconds, loadVisits } from '../visits/index.js';
-import { busy, longSince, working } from './activity.js';
+import { busy, working } from './activity.js';
 import { call } from './client.js';
 import { digestHive } from './digest.js';
 import { mentions } from './find.js';
@@ -159,21 +159,17 @@ async function pass(home: string, opts: Options) {
   if (wants('heal', symptom || packsDue || !!s.waiting.heal?.length) && !v.active) {
     const issues = dry ? [] : await heal(home, v.gateway, local);
     if (!v.paired) issues.push('Check LAN pairing');
-    const packs = await healPacks(home, dry);
-    issues.push(...packs.issues);
-    result.healed = packs.did;
+    // A pack's own healer may restart a room that a long task is using.
+    const packs = busy() ? undefined : await healPacks(home, dry);
+    issues.push(...packs?.issues ?? []);
+    result.healed = packs?.did;
     record('heal', issues);
-    if (!dry && packHealers) s.last.heal = now;
+    if (!dry && packHealers && packs) s.last.heal = now;
   }
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
     record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: openrappter update --check']));
-  }
-  // A restart would cut the task off, so it is left alone. The owner and the pack are told, and nobody waits for this machine (update/state.ts).
-  const since = opts.gateway && updateSettings(home).mode !== 'off' ? longSince() : undefined;
-  if (since && wants('update', true) && !dry) {
-    record('update', [`A task has been running here since ${new Date(since).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}; updates wait until it ends`]);
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {

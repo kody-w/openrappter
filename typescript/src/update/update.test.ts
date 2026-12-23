@@ -775,14 +775,6 @@ describe('self-update', () => {
       expect(decide({ ...base, self: 'm', state: state(), members: [{ ...done, proven: [build] }, { ...pc, build, since: base.now - 60_000 }] })).toMatchObject({ action: 'wait', line: expect.stringContaining('PC is trying') });
     });
 
-    it('waits no longer than two hours for a member that a task keeps from updating', () => {
-      const first = { id: 'a', name: 'A', follows: true, after: false, build: 'old00000', since: 0 };
-      const at = (hours?: number) => decide({ ...base, self: 'm', state: state(), members: [{ ...first, ...(hours === undefined ? {} : { held: base.now - hours * 3_600_000 }) }] });
-      expect(at()).toMatchObject({ action: 'wait', line: expect.stringContaining('A takes build') });
-      expect(at(1.5)).toMatchObject({ action: 'wait', line: expect.stringContaining('A takes build') });
-      expect(at(2)).toEqual({ action: 'update' });
-    });
-
     it('names the member that goes first when it has long taken no build, and why', () => {
       const first = { id: 'a', name: 'A', follows: true, after: false, build: 'old00000', since: 0 };
       const line = (member: object, hours: number, still = 'old00000') => {

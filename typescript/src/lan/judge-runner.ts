@@ -19,6 +19,8 @@ const system32 = () => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
  */
 export function realTool(exe: string) {
   if (process.platform !== 'darwin' || exe !== '/usr/bin/python3') return exe;
+  // Without the developer tools xcrun would open a window that offers them, and nobody asked for that.
+  if (spawnSync('/usr/bin/xcode-select', ['-p'], { timeout: 10_000 }).status !== 0) return exe;
   const { status, stdout } = spawnSync('/usr/bin/xcrun', ['-f', 'python3'], { encoding: 'utf8', timeout: 10_000 });
   return status === 0 && existsSync(stdout.trim()) ? realpathSync(stdout.trim()) : exe;
 }

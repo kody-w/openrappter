@@ -385,3 +385,26 @@ class Rain(BasicAgent):
   expect(await score("import urllib.request; urllib.request.urlopen('http://127.0.0.1:9')")).toBe(pretends);
   expect(await score('return missing')).toBe(pretends - 2);
 }, 30_000);
+
+it('keeps who said yes: a stand-in first, then the person on the same card', async () => {
+  put(mine, true);
+  put(other);
+  await collapse(home, name);
+  const [card] = await listOpen(home);
+  await answer(card.id, 1, 'stand-in', home, true);
+  expect(journal().at(-1)).toMatchObject({ status: 'selected' });
+  expect(journal().at(-1)?.person).toBeUndefined();
+  await answer(card.id, 1, 'test', home);
+  expect(journal().at(-1)).toMatchObject({ status: 'selected', person: true });
+  expect(active()).toBe(join(side(other), name));
+});
+
+it('writes down a person\'s no after a stand-in\'s yes', async () => {
+  put(mine, true);
+  put(other);
+  await collapse(home, name);
+  const [card] = await listOpen(home);
+  await answer(card.id, 1, 'stand-in', home, true);
+  await answer(card.id, 2, 'test', home);
+  expect(journal().at(-1)).toMatchObject({ status: 'Keep mine', person: true });
+});

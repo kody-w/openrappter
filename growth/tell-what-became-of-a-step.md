@@ -7,11 +7,14 @@ looks as if nobody had begun, nobody learns why it failed, and another machine t
 A body that builds itself has to learn from what did not work, without a person carrying the news.
 
 ## Done when
-- After a step ends without a pull request, because the writer says no change is right or because the builder gave up on it, there is
-  one open issue in the repository that names the file in `growth/`, says which of the two it was, and gives the reason. A test shows both.
+- After a step ends without a pull request, because the writer says no change is right or because no good change came out after all
+  rounds, there is one open issue in the repository that names the file in `growth/`, says which of the two it was, and gives the reason. A test shows both.
+- Only what says something about the step opens an issue. When the machine, the network or the assistant failed, also after the writer
+  began, no issue is opened and other machines may still try. A test shows both.
 - The reason went through the same check for private text and the same cleaning of mentions as the text of a pull request. When it
   names something private, the issue says only that the reason stays on the machine. A test shows it.
-- The same step never gets a second open issue, also when two machines tried it. A test shows it.
+- The same step never gets a second open issue, also when two machines tried it. Only issues by the account the builder works with
+  count for this. A test shows both.
 - A machine that finds such an open issue for a step, written by the account it works with itself, leaves that step and may take the
   next one. An issue by anybody else does not hold a step back. A test shows both.
 - When GitHub cannot be reached for it, the step still ends as before and the reason stays in the memory as today. A test shows it.

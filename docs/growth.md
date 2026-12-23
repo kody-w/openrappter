@@ -179,8 +179,22 @@ Builders add. This is the part that takes away.
    checks and second reader as any other. A thing the owner asked for by name is not removed; it is raised with them.
    Safety checks, tests that still guard something and people's data are not cut to make a number smaller.
 4. **Say what was learnt**, in a few plain lines. This is a pulse: it records and suggests, and changes nothing by itself. "Nothing to cut" is a good result.
+5. **Write the lore.** `scripts/lineage.py lore` adds what went into `main` since the last frame, as a pull request of its own, also on
+   a night with nothing to cut. See [the lore](#the-lore).
 
 The look back judges its own past cuts and itself by the same signs.
+
+### The lore
+
+The owner asked for it on 23 December 2026: one log, as a RAPP frame, "that keeps track of exactly what's changed over the
+lifetime" of OpenRappter, from that day on. It is the stream [`lineages/lore`](lineages/lore/0.json), read as one with
+`python3 scripts/lineage.py lore read`.
+
+- **Exactly:** each entry is taken from git: the commit, when, what, the pull request, how much it added and removed, and the
+  words the change left in `changes/`. CI takes them from git again, so one that is missing, added or altered fails.
+- **One log, many frames:** a frame is never written again, so what is new goes into the next. Each is bound by hash to the one before
+  it, so the newest stands for all of them, and carries the sum.
+- **A night missed loses nothing:** the next frame begins where the last one ended.
 
 ## The membrane
 

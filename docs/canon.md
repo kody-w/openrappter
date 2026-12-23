@@ -25,7 +25,7 @@ check a row against its source before you build on it.
 | Cards, decks, seven words | [RAR](https://github.com/kody-w/RAR), `cards/CARDS.md` | yes; Keeper looks up older words only |
 | A card that carries an organism | RAR, `cards/CARDS.md` | no |
 | Uniting two histories | Dream-Catcher order (RAPP/1 §7.4), the hive profile in RAPP | its own ledger, `typescript/src/lan/ledger.ts` |
-| Growing a missing ability | Wish Well (RAR, `stacks/wish-well`), marked staging | partly: `Wish` notices it, LearnNew writes it after a card and keeps it when it passes one trial |
+| Growing a missing ability | Wish Well (RAR, `stacks/wish-well`), marked staging | partly: `Wish` notices it, LearnNew writes it after a card, keeps it when it passes one trial, and asks it that trial again when it is used days later |
 | Finding, writing and keeping an agent | LearnNew 3 (RAR, `agents/@rapp`), which keeps one only if its test passes | an older LearnNew, and Absorb |
 | Unused abilities fading | Hebbian Synapse (RAR, `stacks/brain`) | no |
 | Healing the whole | [Frame Chains](https://kody-w.github.io/frame-chains/paper.html) | partly, [homeostasis](homeostasis.md) |

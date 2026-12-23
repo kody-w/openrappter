@@ -27,6 +27,11 @@ interface MemoryEntry {
   accessed?: number;
 }
 
+/** Words that stand in nearly every memory or question, and so find nothing. */
+const everywhere = new Set(('the a an and or of to in on at for with from by as is are was were be been has have had do does did it its this that these those ' +
+  'i me my mine you your they them their he she his her we us our user s t what who whom whose which when where why how ' +
+  'about all any everything anything something know known remember remembered memory memories tell').split(' '));
+
 export class MemoryAgent extends BasicAgent {
   private memoryDir: string;
   private memoryFile: string;
@@ -45,7 +50,7 @@ export class MemoryAgent extends BasicAgent {
           },
           message: {
             type: 'string',
-            description: 'The fact to store (for remember action): all of it, in words that are clear later without this conversation. Say who it is about, for example "The user\'s name is Ana and they play the cello", not "Ana plays the cello".',
+            description: 'The fact to store (for remember action): all of it, in words that are clear later without this conversation. Say who each fact is about, the user or someone else, for example "The user\'s name is Ana and they play the cello", not "Ana plays the cello".',
           },
           query: {
             type: 'string',
@@ -231,11 +236,12 @@ export class MemoryAgent extends BasicAgent {
     }
 
     // Search memories
-    const wordsOf = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
+    const wordsOf = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter(word => !everywhere.has(word)));
     const queryWords = wordsOf(query);
     const matches: Array<{ key: string; message: string; theme: string; relevance: number }> = [];
 
-    for (const [key, entry] of entries) {
+    // Newest first, and the sort below keeps that among equals.
+    for (const [key, entry] of [...entries].sort((a, b) => (b[1].timestamp || '').localeCompare(a[1].timestamp || ''))) {
       const messageWords = wordsOf(entry.message);
       const overlap = [...queryWords].filter(w => messageWords.has(w)).length;
 

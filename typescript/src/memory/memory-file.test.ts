@@ -64,4 +64,12 @@ it('does not say that nothing is stored when only the words differ', async () =>
   await tell(memory, { action: 'remember', message: "The user's name is Ana." });
   expect(await tell(memory, { action: 'recall', query: 'who is ana?' })).toMatchObject({ status: 'success', matches: [{ message: "The user's name is Ana." }] });
   expect(await tell(memory, { action: 'recall', query: 'everything about me' })).toMatchObject({ status: 'info', matches: [], recent: [{ message: "The user's name is Ana." }] });
+  // Every fact on the user has the same first words; they find nothing by themselves, and do not bury the newest.
+  const facts = ['likes tea', 'plays the cello', 'lives in Graz', 'has a dog', 'works at night', 'reads maps'];
+  const all = Object.fromEntries(facts.map((fact, i) => [`mem_${i}`, { message: `The user ${fact}.`, theme: 'fact', timestamp: `2026-01-0${i + 1}T00:00:00Z` }]));
+  writeFileSync(file, JSON.stringify({ ...all, mem_7: { message: 'The user drinks tea at five.', theme: 'fact', timestamp: '2026-02-01T00:00:00Z' } }));
+  const about = await tell(memory, { action: 'recall', query: 'everything about the user' });
+  expect([about.matches, about.recent[0].message]).toEqual([[], 'The user drinks tea at five.']);
+  expect((await tell(memory, { action: 'recall', query: "What is the user's wife called?" })).matches).toEqual([]);
+  expect((await tell(memory, { action: 'recall', query: 'tea' })).matches.map((m: { message: string }) => m.message)).toEqual(['The user drinks tea at five.', 'The user likes tea.']);
 });

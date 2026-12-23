@@ -650,7 +650,7 @@ ${agentList}
 </available_agents>
 
 <memory_instructions>
-- When the user shares personal facts, preferences, or important information, use the Memory agent to store them: everything they said, as facts about the user. Someone who gives their name is the user, so write "The user's name is ...".
+- When the user shares personal facts, preferences, or important information, use the Memory agent to store them: everything they said, and say who each fact is about. "My name is ..." is stored as "The user's name is ..."; a fact about someone else stays about them.
 - When memories are available in <memory_context>, reference them naturally in your responses.
 - NEVER say "I can't remember" or "I don't have memory of" when relevant memories exist in your context.
 - Proactively recall stored memories when they are relevant to the conversation.

@@ -1,0 +1,47 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { ThisComputerAgent, battery } from './ThisComputerAgent.js';
+import { WeatherAgent, sky } from './WeatherAgent.js';
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it('knows the time and the free space without a command that needs an approval', async () => {
+  const said = JSON.parse(await new ThisComputerAgent().perform());
+  expect(said).toMatchObject({ status: 'success', time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, disk: { free_gb: expect.any(Number), total_gb: expect.any(Number) } });
+  expect(said.now).toContain(String(new Date().getFullYear()));
+  expect(said.disk.free_gb).toBeLessThanOrEqual(said.disk.total_gb);
+});
+
+it('reads a battery, and names none where there is none', () => {
+  expect(battery("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t87%; discharging; 5:12 remaining present: true")).toEqual({ percent: 87, state: 'discharging' });
+  expect(battery("Now drawing from 'AC Power'\n")).toBeUndefined();
+});
+
+const day = { time: ['2026-12-23'], weather_code: [61], temperature_2m_max: [55], temperature_2m_min: [41], precipitation_probability_max: [null] };
+const now = { time: '2026-12-23T14:00', temperature_2m: 51.2, apparent_temperature: 49, relative_humidity_2m: 60, weather_code: 0, wind_speed_10m: 5 };
+const town = (admin1: string, country: string, latitude: number) => ({ name: 'Paris', admin1, country, latitude, longitude: 1 });
+const net = (results?: object[]) => {
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => { asked.push(url); return Response.json(url.includes('geocoding') ? { results } : { current: now, daily: day }); });
+  return asked;
+};
+
+it('tells the weather of the place that was meant, in the units used there', async () => {
+  const asked = net([town('Île-de-France', 'France', 48.8), town('Texas', 'United States', 33.6)]);
+  const said = JSON.parse(await new WeatherAgent().perform({ place: 'Paris, Texas', days: 99 }));
+  expect(said).toMatchObject({ status: 'success', place: 'Paris, Texas, United States', units: '°F, mph', now: { sky: 'clear', temperature: 51.2 }, days: [{ sky: 'rain', chance_of_rain: '0%' }] });
+  expect(asked[0]).toMatch(/name=Paris$/);
+  expect(asked[1]).toMatch(/latitude=33\.6.*forecast_days=7.*fahrenheit/);
+  expect(JSON.parse(await new WeatherAgent().perform({ place: 'Paris' }))).toMatchObject({ place: 'Paris, Île-de-France, France', units: '°C, km/h' });
+});
+
+it('says so when there is no such place, none was named, or nobody answers', async () => {
+  net();
+  expect(JSON.parse(await new WeatherAgent().perform({ place: 'Nowhereville' }))).toMatchObject({ status: 'error', message: expect.stringContaining('Nowhereville') });
+  expect(JSON.parse(await new WeatherAgent().perform({}))).toMatchObject({ status: 'error' });
+  vi.stubGlobal('fetch', async () => new Response('', { status: 503 }));
+  expect(JSON.parse(await new WeatherAgent().perform({ place: 'Paris' }))).toMatchObject({ status: 'error', message: expect.stringContaining('503') });
+});
+
+it('has a word for every kind of sky', () => {
+  expect([0, 2, 3, 45, 53, 61, 73, 81, 86, 95].map(sky)).toEqual(['clear', 'partly cloudy', 'overcast', 'fog', 'drizzle', 'rain', 'snow', 'rain showers', 'snow showers', 'thunderstorm']);
+});

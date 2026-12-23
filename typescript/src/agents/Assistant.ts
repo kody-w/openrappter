@@ -11,6 +11,7 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
@@ -77,7 +78,9 @@ export class Assistant {
   private agents: Map<string, BasicAgent>;
   private config: AssistantConfig;
   private provider: CopilotProvider;
-  private agentLogs: string[] = [];
+  /** What ran for the answer being made now. Two people can ask at once, so it belongs to the question and not to the assistant. */
+  private readonly ran = new AsyncLocalStorage<string[]>();
+  private get agentLogs(): string[] { return this.ran.getStore() ?? []; }
   /** Maps conversation keys to message history for multi-turn continuity */
   private conversations: Map<string, Message[]> = new Map();
   private workspaceDir: string;
@@ -170,14 +173,12 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal));
+    return this.ran.run([], () => duringTask(() => this.respond(message, onDelta, memoryContext, conversationKey, signal)));
   }
 
   private async respond(
     message: string, onDelta?: (text: string) => void, memoryContext?: string, conversationKey?: string, signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    this.agentLogs = [];
-
     // Build tools from agent metadata
     let tools = this.buildTools();
 
@@ -295,7 +296,7 @@ const now = learn.getLoadedAgents();
     conversationKey?: string,
     signal?: AbortSignal,
   ): Promise<AssistantResponse> {
-    return duringTask(() => this.streamResponse(message, onDelta, conversationKey, signal));
+    return this.ran.run([], () => duringTask(() => this.streamResponse(message, onDelta, conversationKey, signal)));
   }
 
   private async streamResponse(
@@ -305,8 +306,6 @@ const now = learn.getLoadedAgents();
     if (!this.hasStreamSupport()) {
       return this.getResponse(message, onDelta, undefined, conversationKey, signal);
     }
-
-    this.agentLogs = [];
 
     let tools = this.buildTools();
 
@@ -590,11 +589,11 @@ const now = learn.getLoadedAgents();
       if (!wrong && !failed(result) && (!file || existsSync(file))) lived(homeDir(), agent, asked);
       const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
-      this.agentLogs.push(`Performed ${agentName} → ${truncate(resultStr, 200)}`);
+      this.agentLogs.push(`[${agentName}] ${truncate(resultStr, 4000)}`);
       return toolResult(resultStr, 'success');
     } catch (err) {
       const errMsg = `Error: ${err instanceof Error ? err.message : String(err)}`;
-      this.agentLogs.push(`Performed ${agentName} → ${truncate(errMsg, 200)}`);
+      this.agentLogs.push(`[${agentName}] ${truncate(errMsg, 4000)}`);
       return toolResult(errMsg, 'error');
     }
   }

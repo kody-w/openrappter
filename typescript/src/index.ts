@@ -26,6 +26,7 @@ import { registerBenchCommand } from './cli/bench.js';
 import { registerLeaseCommand } from './cli/lease.js';
 import { registerUpdateCommand } from './cli/update.js';
 import { registerFindingsCommand } from './cli/findings.js';
+import { registerRerunCommand } from './cli/rerun.js';
 import { registerStoryCommand } from './cli/story.js';
 import { beBorn, identity, learnedNow, pulse } from './story/index.js';
 import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
@@ -480,6 +481,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   server.setChannelRegistry(channelRegistry);
 
+  server.setModelName(() => assistant.getModel());
+
   // Expose agents to UI
   server.setAgentList(() => {
     const list: { id: string; type: string; description?: string }[] = [];
@@ -496,17 +499,20 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
     if (req.history) assistant.recall(conversationKey, req.history);
+    let agentLogs: string[] = [];
     const content = await chatReply(
       assistant,
       {
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
-      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal,
+      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal, logs => { agentLogs = logs; },
     ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
       content,
+      agentLogs,
+      model: assistant.getModel(),
       finishReason: 'stop' as const,
     };
   });
@@ -971,6 +977,7 @@ registerBenchCommand(program);
 registerLeaseCommand(program);
 registerUpdateCommand(program);
 registerFindingsCommand(program);
+registerRerunCommand(program);
 registerStoryCommand(program);
 registerBuilderCommand(program);
 registerDeviceCommand(program);

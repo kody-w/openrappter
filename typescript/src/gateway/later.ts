@@ -29,13 +29,14 @@ export function saveForLater(question: Question) {
 
 type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming'>>;
 
-async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, signal?: AbortSignal) {
+async function answer(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, signal?: AbortSignal, ran?: (logs: string[]) => void) {
   try {
-    const { content } = onDelta && assistant.getResponseStreaming
+    const { content, agentLogs } = onDelta && assistant.getResponseStreaming
       ? await assistant.getResponseStreaming(question.text, onDelta, question.sessionId, ...(signal ? [signal] : []))
       : await assistant.getResponse(question.text, onDelta, undefined, question.sessionId, ...(signal ? [signal] : []));
     if (!content?.trim() || content === offlineReply) throw new Error('Empty model response');
     markModel(true);
+    ran?.(agentLogs);
     return content;
   } catch (error) {
     if (modelUnavailable(error)) markModel(false);
@@ -44,11 +45,11 @@ async function answer(assistant: ChatAssistant, question: Question, onDelta?: (d
 }
 
 /** `once`: nobody is there to hear a later answer, so without an AI it fails instead of being saved. */
-export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal) {
+export async function chatReply(assistant: ChatAssistant, question: Question, onDelta?: (delta: string) => void, once = false, signal?: AbortSignal, ran?: (logs: string[]) => void) {
   let started = false;   // once part of a reply has streamed, "I'll answer later" would replace half an answer
   const relay = onDelta && ((delta: string) => { if (delta) started = true; onDelta(delta); });
   try {
-    return await answer(assistant, question, relay, signal);
+    return await answer(assistant, question, relay, signal, ran);
   } catch (error) {
     if (once || !modelUnavailable(error) || started || signal?.aborted) throw error;
     return saveForLater(question);

@@ -898,6 +898,276 @@ describe('merging its own', () => {
     expect(next(findings(home), buildState(home))).toBeUndefined();
   });
 
+  describe('closed because it went to main as part of another one', () => {
+    const at = '2026-12-22T12:00:00Z', later = '2026-12-22T14:00:00Z';
+    const seed = (...args: string[]) => git(join(root, 'seed'), ...args);
+    /** Forty lines, some of them other ones, and what is added at the end. */
+    const text = (other: Record<number, string> = {}, end = '') => Array.from({ length: 40 }, (_, i) => `${other[i] ?? `line ${i}`}\n`).join('') + end;
+    const fix = { 5: 'waits less', 30: 'and stops' };
+    const on = (when: string, ...args: string[]) => { vi.stubEnv('GIT_COMMITTER_DATE', when); seed(...args); vi.stubEnv('GIT_COMMITTER_DATE', undefined); };
+    const push = () => seed('push', '-qf', bare, 'main');
+    const put = (message: string, when: string, files: Record<string, string>) => {
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(root, 'seed', name), body);
+      seed('add', '.'); on(when, 'commit', '-qm', message); push();
+    };
+    /** Both fixes, whose tests stand at the same place, and the one without the other. */
+    const whole = { 'a.js': text({ ...fix, 17: 'another fix' }), 'a.test.js': text({}, 'tests the other\ntests the stall\n'), 'CHANGELOG.md': 'Both\n' };
+    const without = { 'a.js': text({ 17: 'another fix' }), 'a.test.js': text({}, 'tests the other\n') };
+    const message = 'Together: two fixes (#9)\n\n* Fix the stall';
+    const closed = () => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      open(f); pr = { ...green, state: 'CLOSED', comments: [{ body: 'Landed on main as part of #9.' }] };
+      return f;
+    };
+    beforeEach(() => {
+      put('before', '2026-12-22T09:00:00Z', { 'a.js': text(), 'a.test.js': text(), 'CHANGELOG.md': 'Old\n' });
+      seed('checkout', '-qb', 'fix');
+      put('Fix the stall', '2026-12-22T10:00:00Z', { 'a.js': text(fix), 'a.test.js': text({}, 'tests the stall\n'), 'CHANGELOG.md': 'Mine\n' });
+      seed('push', '-q', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+    });
+
+    it('closes the finding as fixed there', async () => {
+      const f = closed();
+      put(message, at, whole);
+      put('Something else (#10)\n\n* Fix the stall', later, { 'b.js': 'b' });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      expect(findings(home)).toEqual([]);
+      expect(findings(home, true)[0].closed?.why).toBe('fixed in #9');
+      expect(buildState(home).attempts[f.id]).toMatchObject({ outcome: 'merged', tries: 0 });
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 9, at: Date.parse(at) }]);
+    });
+
+    it('takes the time and the number of the merge that brought its commit along', async () => {
+      const f = closed();
+      put('Other work (#8)', '2026-12-22T11:00:00Z', { 'b.js': 'b' });
+      on(at, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #9 from someone/together', 'fix'); push();
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 9, at: Date.parse(at) }]);
+    });
+
+    it('takes where it went in again after it was taken out', async () => {
+      const f = closed();
+      put(message, at, whole);
+      put('Revert "Together: two fixes (#9)" (#10)', '2026-12-22T13:00:00Z', without);
+      put('Together, once more (#11)', later, whole);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #11']);
+      expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 11, at: Date.parse(later) }]);
+    });
+
+    it.each([
+      ['closes the finding when main has its deletion of a file', false, '#7 gateway: merged in #9'],
+      ['stays a no when main has a changed form of the file back that it deleted', true, '#7 gateway: closed'],
+    ])('%s', async (_name, back, said) => {
+      closed();
+      seed('checkout', '-q', 'fix'); seed('rm', '-q', 'a.js'); seed('commit', '-qm', 'Not needed'); seed('push', '-q', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main'); seed('rm', '-q', 'a.js');
+      put(message, at, { 'a.test.js': whole['a.test.js'] });
+      if (back) put('Needed after all (#10)', later, { 'a.js': text({ 17: 'another fix' }) });
+      expect(await followPulls(home, deps())).toEqual([said]);
+      expect(findings(home)).toHaveLength(back ? 1 : 0);
+    });
+
+    it.each([
+      ['closes the finding when main may run a file as the fix wants', 'a.test.js', true, '#7 gateway: merged in #9'],
+      ['stays a no when main has the lines of a file but may not run it', 'a.test.js', false, '#7 gateway: closed'],
+      ['closes the finding when both added a file that may be run', 'new.sh', true, '#7 gateway: merged in #9'],
+      ['stays a no when both added a file and main may not run it', 'new.sh', false, '#7 gateway: closed'],
+    ])('%s', async (_name, file, runs, said) => {
+      closed();
+      const mayRun = () => { seed('add', '.'); seed('update-index', '--chmod=+x', file); seed('commit', '-q', '--amend', '--no-edit'); seed('reset', '-q', '--hard'); };
+      seed('checkout', '-q', 'fix');
+      writeFileSync(join(root, 'seed', file), text({}, 'tests the stall\n')); mayRun();
+      seed('push', '-qf', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+      put(message, at, { ...whole, [file]: whole['a.test.js'] });
+      if (runs) { mayRun(); push(); }
+      expect(await followPulls(home, deps())).toEqual([said]);
+      expect(findings(home)).toHaveLength(runs ? 0 : 1);
+    });
+
+    it.each<[string, () => void]>([
+      ['main does not have it', () => {}],
+      ['one place of it was left out', () => put(message, at, { ...whole, 'a.js': text({ 5: fix[5], 17: 'another fix' }) })],
+      ['its test was left out', () => put(message, at, { ...whole, 'a.test.js': without['a.test.js'] })],
+      ['main has another fix in its place', () => put(message, at, { ...whole, 'a.js': text({ 5: 'waits elsewhere', 30: 'and goes on' }) })],
+      ['it was taken out again', () => { put(message, at, whole); put('Without it (#10)', later, without); }],
+      ['main changed the same lines since', () => { put(message, at, whole); put('Wait as before (#10)', later, { 'a.js': text({ ...fix, 5: 'waits as before' }) }); }],
+      ['it was taken out after main went on from there', () => { put(message, at, whole); put('More (#10)', at, { 'a.js': text({ 5: 'x', 30: 'y' }) }); put('Without it (#11)', later, without); }],
+    ])('stays a no when %s, whatever a comment or a message says', async (_name, onMain) => {
+      closed(); onMain();
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+      expect(findings(home)).toHaveLength(1);
+    });
+
+    it.each<[string, Record<number, string>, boolean]>([
+      ['the line after it', { 6: 'other' }, true],
+      ['the line before it', { 4: 'other' }, true],
+      ['the lines on both sides', { 4: 'other', 6: 'another' }, true],
+      ['the line after it, and put the old one back there', { 6: 'line 5' }, false],
+      ['the line after it, and not the fix', { 5: 'line 5', 6: 'other' }, false],
+    ])('knows whether the fix is there when main changed %s', async (_name, beside, there) => {
+      const files = { ...whole, 'a.js': text({ ...fix, 17: 'another fix', ...beside }) };
+      for (const since of [false, true]) {
+        closed();
+        if (since) { seed('reset', '-q', '--hard', 'HEAD^'); put(message, at, whole); put('Beside it (#10)', later, files); } else put(message, at, files);
+        expect(await followPulls(home, deps())).toEqual([`#7 gateway: ${there ? 'merged in #9' : 'closed'}`]);
+        expect(findings(home)).toHaveLength(there ? 0 : 1);
+      }
+    });
+
+    it.each<[string, string, string, boolean]>([
+      ['one line became two, both there', 'one\ntwo', 'one\ntwo\nother', true],
+      ['one line became two, one of them there', 'one\ntwo', 'one\nother', false],
+      ['a line was put in', 'line 5\none', 'line 5\none\nother', true],
+      ['a line was only taken out', '', 'other', false],
+      ['a line became another, and main has one more there', 'one', 'one\nline 5 again\nline 6', false],
+    ])('beside a changed line: %s', async (_name, wanted, onMain, there) => {
+      closed();
+      const lines = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `line ${from + i}\n`).join('');
+      seed('checkout', '-q', 'fix');
+      put('Another way', '2026-12-22T10:30:00Z', { 'a.js': `${lines(0, 5)}${wanted && `${wanted}\n`}${lines(6, 40)}` });
+      seed('push', '-qf', bare, 'fix:refs/pull/7/head');
+      seed('checkout', '-q', 'main');
+      put(message, at, { ...whole, 'a.js': `${lines(0, 5)}${onMain}\n${lines(7, 40)}` });
+      expect(await followPulls(home, deps())).toEqual([`#7 gateway: ${there ? 'merged in #9' : 'closed'}`]);
+    });
+
+    describe('after it took main in', () => {
+      /** The pull request takes main in, from either side, and has these files then. */
+      const takeIn = (files: Record<string, string>, turned = false) => {
+        const [onto, other] = turned ? ['main', 'fix'] : ['fix', 'main'];
+        seed('checkout', '-q', '--detach', onto);
+        try { seed('merge', '-q', '--no-ff', '--no-commit', other); } catch { /* In conflict: settled by what is written now. */ }
+        for (const [name, body] of Object.entries(files)) writeFileSync(join(root, 'seed', name), body);
+        seed('add', '.'); seed('commit', '-qm', 'Take main in'); seed('push', '-qf', bare, 'HEAD:refs/pull/7/head');
+        seed('checkout', '-q', 'main');
+      };
+      const half = { 'a.js': text({ 5: fix[5] }) }, mine = { 'a.js': text(fix), 'a.test.js': text({}, 'tests the stall\n') };
+
+      it.each([['', false], [', from the other side', true]])('stays a no when main took back the half it had by then%s', async (_name, turned) => {
+        closed();
+        put('One half (#8)', '2026-12-22T11:00:00Z', half);
+        takeIn(mine, turned);
+        put('Revert "One half (#8)" (#9)', at, { 'a.js': text() });
+        put('The other half (#10)', later, { ...mine, 'a.js': text({ 30: fix[30] }) });
+        expect(await followPulls(home, deps())).toEqual(['#7 gateway: closed']);
+        expect(findings(home)).toHaveLength(1);
+      });
+
+      it('closes the finding when main had both halves, one before and one after', async () => {
+        closed();
+        put('One half (#8)', '2026-12-22T11:00:00Z', half);
+        takeIn(mine);
+        put('The other half (#9)', at, mine);
+        expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      });
+
+      it('closes the finding when main had all of it by then', async () => {
+        const f = closed();
+        put(message, at, whole);
+        takeIn(whole);
+        put('Something else (#10)', later, { 'b.js': 'b' });
+        expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+        expect(fixedHere(buildState(home))).toEqual([{ id: f.id, pr: 9, at: Date.parse(at) }]);
+      });
+
+      it('looks for the change as it became when main had nothing of it by then', async () => {
+        closed();
+        put('Other work (#8)', '2026-12-22T11:00:00Z', { 'b.js': 'b' });
+        const reworked = { ...mine, 'a.js': text({ ...fix, 5: 'waits even less' }) };
+        takeIn(reworked);
+        put(message, at, reworked);
+        expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      });
+
+      it.each([
+        ['closes the finding when a line was reworked after a conflict in another file', 'waits even less', '#7 gateway: merged in #9'],
+        ['stays a no when main has only the first form of a line that was reworked later', fix[5], '#7 gateway: closed'],
+      ])('%s', async (_name, onMain, said) => {
+        closed();
+        put('Another test (#8)', '2026-12-22T11:00:00Z', { 'a.test.js': without['a.test.js'] });
+        takeIn({ ...mine, 'a.test.js': whole['a.test.js'] });
+        seed('checkout', '-q', '--detach', git(bare, 'rev-parse', 'refs/pull/7/head').trim());
+        writeFileSync(join(root, 'seed', 'a.js'), text({ ...fix, 5: 'waits even less' }));
+        seed('commit', '-qam', 'Better'); seed('push', '-qf', bare, 'HEAD:refs/pull/7/head'); seed('checkout', '-q', 'main');
+        put(message, at, { 'a.js': text({ ...fix, 5: onMain }), 'a.test.js': whole['a.test.js'] });
+        expect(await followPulls(home, deps())).toEqual([said]);
+      });
+    });
+
+    it('looks again when GitHub does not answer', async () => {
+      const f = closed();
+      expect((await followPulls(home, { ...deps(), remote: () => join(root, 'nowhere') }))[0]).toContain('could not look');
+      expect(buildState(home).attempts[f.id].outcome).toBe('opened');
+      // Nothing is counted before there is an answer, and then once.
+      expect(buildState(home).score).toEqual([]);
+      put(message, at, whole);
+      await followPulls(home, deps());
+      await followPulls(home, deps());
+      expect(buildState(home).score).toEqual([{ id: f.id, pr: 7, at: Date.parse(at), asMade: 'unclear', why: '' }]);
+    });
+
+    it('counts two that went in with one other as two, under their own numbers and neither way', async () => {
+      const f = closed(), g = note(home, 'stall', 'pack', 'It stalled too')!;
+      const s = buildState(home);
+      // Neither way also when it was repaired before.
+      s.attempts[g.id] = { ...s.attempts[f.id], subject: 'pack', pr: 8, mended: 'its checks failed' };
+      storeState(home, s);
+      seed('push', '-q', bare, 'fix:refs/pull/8/head');
+      put(message, at, whole);
+      const base = deps();
+      const both = { ...base, gh: async (...args: string[]) => args[1] === 'view' ? JSON.stringify({ ...pr, number: Number(args[2]) }) : base.gh(...args) };
+      expect((await followPulls(home, both)).sort()).toEqual(['#7 gateway: merged in #9', '#8 pack: merged in #9']);
+      expect(buildState(home).score.map(x => [x.id, x.pr, x.asMade]).sort((a, b) => Number(a[1]) - Number(b[1]))).toEqual([[f.id, 7, 'unclear'], [g.id, 8, 'unclear']]);
+    });
+
+    it('is downloaded once when it is closed for good', async () => {
+      closed();
+      let asked = 0;
+      const counted = { ...deps(), remote: () => { asked++; return bare; } };
+      expect(await followPulls(home, counted)).toEqual(['#7 gateway: closed']);
+      expect(asked).toBe(1);
+      expect(await followPulls(home, counted)).toEqual([]);
+      expect(await build(home, counted)).not.toMatchObject({ status: 'opened' });
+      expect(asked).toBe(1);
+    });
+
+    it.skipIf(process.platform === 'win32')('is not downloaded while a newer one is open', async () => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      const one = { mergedAt: null, isCrossRepository: false, headRefOid: head };
+      taken = [{ ...one, number: 8, state: 'OPEN' }, { ...one, number: 7, state: 'CLOSED' }];
+      let asked = 0;
+      expect(await build(home, { ...deps(), remote: () => { asked++; return bare; } }, { asked: true })).toMatchObject({ message: `#8 already covers ${f.id} (open).` });
+      expect(asked).toBe(0);
+    });
+
+    it.skipIf(process.platform === 'win32')('builds the fault again when main changed the fixed lines after the merge was noted', async () => {
+      const f = closed();
+      put(message, at, whole);
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: merged in #9']);
+      put('Wait as before (#10)', later, { 'a.js': text({ ...fix, 5: 'waits as before' }) });
+      note(home, 'stall', 'gateway', 'It stalled');
+      taken = [{ number: 7, state: 'CLOSED', mergedAt: null, isCrossRepository: false, headRefOid: head }];
+      const mergedAt = (when: number) => { const s = buildState(home); s.score[0].at = when; storeState(home, s); };
+      // Not seen since the merge: nothing to build, and it stays noted as merged.
+      mergedAt(Date.now() + 60_000);
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ message: `#7 already covers ${f.id} (merged).` });
+      expect(buildState(home).attempts[f.id].outcome).toBe('merged');
+      mergedAt(Date.now() - 60_000);
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+    });
+
+    it.skipIf(process.platform === 'win32')('does not keep the fault from being built when it comes back', async () => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!;
+      taken = [{ number: 7, state: 'CLOSED', mergedAt: null, isCrossRepository: false, headRefOid: head }];
+      put(message, new Date(f.last + 60_000).toISOString(), whole);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: `#7 already covers ${f.id} (merged).` });
+      on(new Date(f.last - 60_000).toISOString(), 'commit', '-q', '--amend', '--no-edit'); push();
+      expect(await build(home, deps(), { id: f.id, asked: true })).toMatchObject({ status: 'opened' });
+    });
+  });
+
   it('merges only listed places by itself, and looks at the old name of a renamed file', () => {
     const person = ['.github/workflows/ci.yml', '.claude/settings.json', '.husky/pre-commit', 'docs/hive-protocol.md', 'docs/builder.md', 'docs/stand-in.md', 'CLAUDE.md', 'install.sh',
       'Dockerfile', 'keeper/keeper.py', 'typescript/package.json', 'typescript/vitest.config.ts', 'typescript/src/builder/state.ts', 'typescript/src/needs/stand-in.ts',

@@ -23,13 +23,12 @@ import { homeDir } from '../lan/peers.js';
 import { fromDoctor } from '../findings/index.js';
 import type { Command } from 'commander';
 import { execSync } from 'child_process';
-import { existsSync, statSync } from 'fs';
-import { tmpdir } from 'os';
+import { existsSync, statfsSync, statSync } from 'fs';
 import { HOME_DIR } from '../env.js';
 import { olderBody } from '../lan/holdings.js';
 import { packChecks } from '../lan/pack-health.js';
 import { databaseState, REBUILD } from '../storage/native.js';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { createConnection } from 'net';
 
@@ -236,24 +235,11 @@ function checkMemorySystem(): CheckResult {
   };
 }
 
-function checkDiskSpace(): CheckResult {
+/** What is free where the home folder lies: builds, memories and the database go there. Asked of the system itself, since `df` is not there on Windows. */
+export function checkDiskSpace(home = HOME_DIR, ask: (path: string) => { bavail: number; bsize: number } = statfsSync): CheckResult {
   try {
-    const tmp = tmpdir();
-    // On most systems we can estimate from the fs stats
-    // Use df command as a portable way to get disk space
-    const out = execSync(`df -k "${tmp}" 2>/dev/null | tail -1`, {
-      timeout: 3000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).toString().trim();
-
-    const parts = out.split(/\s+/);
-    // df output: Filesystem 1K-blocks Used Available Use% Mountpoint
-    const availableKB = parseInt(parts[3], 10);
-    if (isNaN(availableKB)) {
-      return { name: 'Disk Space', status: 'warn', message: 'Could not determine disk space' };
-    }
-
-    const availableGB = availableKB / (1024 * 1024);
+    const { bavail, bsize } = ask(existsSync(home) ? home : dirname(home));
+    const availableGB = bavail * bsize / 1024 ** 3;
     if (availableGB < 0.5) {
       return {
         name: 'Disk Space',

@@ -27,7 +27,7 @@ export { common };
 const exec = promisify(execFile);
 const minute = 60_000;
 const scratch = '.openrappter-build';
-const maxFiles = 40, maxLines = 2000, rounds = 3;
+const maxFiles = 40, maxLines = 2000, rounds = 5;
 
 export interface Ran { code: number | null; out: string }
 export interface Checked { ran: string[]; failed?: string;
@@ -297,7 +297,8 @@ const report = z.union([
   z.object({ fixed: z.literal(true), title: line(100), cause: line(1500), change: line(2500), left: z.string().default('').transform(text => text.slice(0, 2500)) }),
   z.object({ fixed: z.literal(false), reason: line(600) }),
 ]);
-const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default([]) });
+const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default([]),
+  /** True, and no reason to stop the change: it is as bad without it. Said in the pull request. */ notes: line(1500).array().default([]) });
 const trial = verdict.extend({ tried: line(600).array().default([]) });
 
 /** Ways to reach a person or a machine at home. Examples have their own: 192.0.2.x, name@example.com, +1 555. */
@@ -522,8 +523,19 @@ works? Does the new test fail without the fix? Does it weaken a check, an approv
 anything that was not asked? Is it far larger than the fault it answers, so that less would do? Then say what to take out.
 Report only defects you can point to in a file. No style remarks.
 
+Weigh each one, because a change can always be read once more and something rarer found:
+- "problems" stop the change. It breaks something that works today, or does harm that does not happen without it: something
+  lost, let in, told wrongly, or done that nobody asked for. It hides the fault, or does not put it right in the way the fault
+  says it happens. It weakens a check, an approval, a limit, a refusal or a test.
+- "notes" do not stop it. They are true, but it is just as bad without the change: a rarer way to the same fault that stays
+  as it was, or a case the writer names as left. Look up in the code what main does in that very case, and end the note with
+  "On main today: " and what happens there. A note without that counts as a problem.
+Ask of each: is anybody worse off with this change than without it? If yes, or if you are not sure, it is a problem, however
+rare. That it is unlikely is not enough to make it a note.
+
 End your answer with one JSON object and nothing after it:
-{"ok": true, "problems": []} or {"ok": false, "problems": ["file: what is wrong and when it happens"]}
+{"ok": true, "problems": [], "notes": ["file: what stays as it was, and when. On main today: what happens in the same case"]} or
+{"ok": false, "problems": ["file: what is wrong and when it happens"], "notes": []}
 
 \`\`\`diff
 ${diff}
@@ -1034,11 +1046,14 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   let problems: string[] = mend ? [mend.read ? 'What the outside read found, above.' : mend.conflict ? 'The conflict with main, above.' : 'The checks that failed on GitHub, above.'] : [];
   const there = mend?.problems.join('\n\n'); // In every round: each is a session of its own and knows only what it is given.
   let said: Extract<z.infer<typeof report>, { fixed: true }> | undefined;
-  let kept: { tree: string; files: string[]; ran: string[]; tried?: string; states?: string[]; live?: Trial } | undefined;
+  let kept: { tree: string; files: string[]; ran: string[]; tried?: string; states?: string[]; notes?: string[]; live?: Trial } | undefined;
   let files: string[] = [];
   started();
   let asked = pair;
-  for (let round = 1; round <= rounds && Date.now() < until; round++) {
+  // A fourth and a fifth only while it is the reader who still sees something: that is a change getting better. One that keeps
+  // failing its checks, the breaker or the live run is not, and those take the most time.
+  const reading = () => !!kept && !kept.tried && !kept.live;
+  for (let round = 1; round <= (reading() ? rounds : 3) && Date.now() < until; round++) {
     deps.log(round === 1 ? `${mend ? `Repairing #${mend.pr}` : 'Building'} ${f.id}: ${f.subject}` : `Round ${round}: ${problems.length} thing(s) to fix`);
     kept = undefined;
     let { answer, out } = await ask(asked.writer, 'task.md', task(f, problems, there), report);
@@ -1136,9 +1151,12 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       asked = { ...asked, reader: only?.reader ?? asked.reader, breaker: only?.breaker };
       read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran, noted, since), verdict);
     }
-    problems = !read.answer ? ['The second reader gave no usable answer.'] : read.answer.problems.length ? read.answer.problems :
+    // "As bad without it" is only believed with what main does then.
+    const shown = (text: string) => /\bon main today: *\S.{8}/i.test(text);
+    const against = read.answer ? [...read.answer.problems, ...read.answer.notes.filter(n => !shown(n))] : [];
+    problems = !read.answer ? ['The second reader gave no usable answer.'] : against.length ? against :
       read.answer.ok ? [] : ['The second reader objected without saying why.'];
-    kept = { tree, files, ran: result.ran };
+    kept = { tree, files, ran: result.ran, notes: read.answer?.notes.filter(shown) };
     if (problems.length) continue;
     if (asked.breaker) {
       deps.log('Another session tries to break it');
@@ -1158,7 +1176,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   }
   // Told to stop while the reader was reading: nothing half-read is published.
   if (stopping) return { status: 'gave-up', message: 'Stopped by hand' };
-  if (!said || !kept) return { status: 'gave-up', message: `Not good enough after ${rounds} rounds: ${tail(problems.join('; '), 400)}` };
+  if (!said || !kept) return { status: 'gave-up', message: `Not good enough after ${kept ? rounds : 3} rounds: ${tail(problems.join('; '), 400)}` };
 
   const approved = !problems.length, failedLive = !!kept.live?.failed;
   const unsure = kept.live?.unsure && (privateIn(home, kept.live.unsure) ? 'the reason names something private, so it stays on the machine that built this' : plain(kept.live.unsure).replace(/\s+/g, ' '));
@@ -1169,6 +1187,9 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   const trialWords = (kept.states ?? []).slice(0, 12);
   const states = privateIn(home, trialWords.join('\n')) ? '   - (its words name something private, so they stay on the machine that built this)'
     : trialWords.map(line => `   - ${plain(line).replace(/\s*\n\s*/g, ' ')}`).join('\n');
+  const noteWords = (kept.notes ?? []).slice(0, 8);
+  const notes = !noteWords.length ? '' : `\nWhat the reader saw that is as bad without this change, so it did not stop it:\n${privateIn(home, noteWords.join('\n'))
+    ? '- (its words name something private, so they stay on the machine that built this)' : noteWords.map(line => `- ${plain(line).replace(/\s*\n\s*/g, ' ')}`).join('\n')}\n`;
   const title = plain(said.title.replace(/\s+/g, ' '));
   const body = `## Why
 
@@ -1187,7 +1208,7 @@ ${plain(said.change)}
 3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved || kept.tried || failedLive ? 'no objection left' : `still objects:\n${list}`}${kept.tried ? `. Then another session (${kept.tried}) tried to break it by running it${approved || failedLive ? ` and found nothing. What it tried:\n${states}` : `:\n${list}`}` : ''}
 4. ${failedLive ? `**It failed on a live member** that was thrown away:\n${list}\n  ` : kept.live?.ran.length && !unsure ? `**Run on a live member** that was thrown away, alone and without a pack: ${kept.live.ran.join('; ')}.` :
     `**Not run on a live member.**${unsure ? ` It could not be: ${unsure}.` : ''}`}${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
-${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}
+${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}${notes}
 ${mend ? `\n${mend.read ? 'Repaired after an outside read found faults' : mend.conflict ? 'Settled with main, which had changed the same places' : `Repaired after ${mend.names.join(' and ')} failed on GitHub`}. The words above are about the whole change as it is now.\n` : ''}
 Built by \`openrappter builder\` (docs/builder.md).
 `;
@@ -1205,7 +1226,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     const s = buildState(home);
     // One from before its words were noted: what is there now is taken for its own.
     const known = s.attempts[f.id].words ?? [wordsOf(now)];
-    const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, words: [...known, wordsOf({ title, body })], approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
+    const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, words: [...known, wordsOf({ title, body })], approved, files, based, noted: !!kept.notes?.length, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
       mended: mend.read ? 'repaired after an outside read' : mend.conflict ? s.attempts[f.id].mended : 'its checks failed',
       waiting: 'repaired; its checks run again', unsaid: { title, after: mend.head, read: mend.read, draft: s.attempts[f.id].outcome === 'draft' || !!s.attempts[f.id].unsaid?.draft } });
     storeState(home, s);
@@ -1227,7 +1248,7 @@ Built by \`openrappter builder\` (docs/builder.md).
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped by hand' }; }
   // Noted before asking for the pull request: should this copy go down now, it knows its own by the commit.
-  remember(home, f, { outcome: 'building', head, approved, files, based, words: [wordsOf({ title, body })], foreign: !f.from.includes('here') });
+  remember(home, f, { outcome: 'building', head, approved, files, based, noted: !!kept.notes?.length, words: [wordsOf({ title, body })], foreign: !f.from.includes('here') });
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.
@@ -1238,7 +1259,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'open', '--head', branch, '--json', 'number,headRefOid')))
     .find(p => p.headRefOid === head)?.number;
   if (!pr) { holds(head); throw refusal ?? new Error('GitHub did not say which pull request it made'); }
-  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files, based });
+  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files, based, noted: !!kept.notes?.length });
   return { status: approved ? 'opened' : 'draft', message: `Opened #${pr} in ${repo}${approved ? '' : failedLive ? ' as a draft: it failed on a live member' : ' as a draft: the second reader still objects'}.` };
 }
 

@@ -57,7 +57,9 @@ work. So what comes of a fault only another member saw is a pull request a perso
 7. A change to what a copy runs is then run for real: a member with a home, a port and stand-ins of its own is set up on today's
    `main`, updates itself to the change with the real updater, goes back, and updates again. It is thrown away afterwards. It takes some minutes, and does not
    show how members get on with each other. When no member can be set up, the pull request says so and why; that is not held against the change.
-8. Failed checks, objections, what broke and what failed there go back to the writer, three rounds at most.
+8. Failed checks, objections, what broke and what failed there go back to the writer, three rounds at most, and up to five while it is only the reader who still sees something.
+   The reader says which of its points must stop the change, and which are true but as bad without it. For
+   those it has to say what main does in the same case. They are named in the pull request, and the builder does not merge such a change by itself.
 9. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
    pack, home folder paths, common kinds of key. Binary files, links and files git ignores are refused, because nobody
    could read them. It is a search for known shapes, not a proof: a name of three letters

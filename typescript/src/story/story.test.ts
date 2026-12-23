@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ import { beBorn, canonical, identity, learnedNow, mint, pulse, story } from './i
 let home: string;
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'story-')); });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
-const file = () => join(home, 'story.jsonl');
+const dir = () => join(home, 'story'), file = (seq: number) => join(dir(), `${String(seq).padStart(9, '0')}.json`);
 const told = () => story(home).map(({ payload }) => payload.happened);
 
 describe('who it is', () => {
@@ -57,47 +57,60 @@ describe('its story', () => {
     const [first, second] = story(home);
     expect(first).toMatchObject({ spec: 'rapp/1', kind: 'body.pulse', stream_id: identity(home)!.rappid, seq: 0, prev: null, prev_wave: null, sig: null });
     expect(second.prev).toBe(first.payload_hash);
-    if (process.platform !== 'win32') expect(statSync(file()).mode & 0o077).toBe(0);
-    expect(readdirSync(home).sort()).toEqual(['rappid.json', 'story.jsonl']);
+    if (process.platform !== 'win32') expect(statSync(file(0)).mode & 0o077).toBe(0);
+    expect(readdirSync(home).sort()).toEqual(['rappid.json', 'story']);
+    expect(readdirSync(dir()).sort()).toEqual(['000000000.json', '000000001.json', '000000002.json']);
   });
 
-  it('goes on after a line that was never finished, and with a clock that went back', () => {
+  it('keeps the last time when the clock went back', () => {
     beBorn(home, 'kody-w');
     pulse(home, {}, 'a', new Date('2027-01-02T00:00:00Z'));
-    appendFileSync(file(), '{"spec":"rapp/1","kin');
     pulse(home, {}, 'b', new Date('2027-01-01T00:00:00Z'));
-    expect(told()).toEqual([['born'], ['moved from build a to b']]);
     expect(story(home)[1].utc).toBe('2027-01-02T00:00:00.000Z');
   });
 
   it('that was changed is neither believed nor written on', () => {
     beBorn(home, 'kody-w');
     for (const build of ['a', 'b', 'c']) pulse(home, {}, build);
-    const lines = readFileSync(file(), 'utf8');
-    for (const other of [lines.replace('build a to b', 'build a to x'), lines.split('\n').filter((_, at) => at !== 1).join('\n'), lines.replaceAll(identity(home)!.rappid, mint('kody-w')), 'null\n', '{"private words\n', 'no end', '']) {
-      writeFileSync(file(), other);
+    const was = [0, 1, 2].map(seq => readFileSync(file(seq), 'utf8'));
+    const [first, second] = was;
+    for (const [seq, other] of [[1, second.replace('build a to b', 'build a to x')], [1, first], [2, second], [1, second.replaceAll(identity(home)!.rappid, mint('kody-w'))], [2, 'null\n'], [0, '{"private words'], [1, '']] as const) {
+      writeFileSync(file(seq), other);
       expect(() => pulse(home, {}, 'd')).toThrow('left as it is');
       expect(() => pulse(home, {}, 'd')).not.toThrow('private');
-      expect(readFileSync(file(), 'utf8')).toBe(other);
+      expect(readFileSync(file(seq), 'utf8')).toBe(other);
+      expect(readdirSync(dir())).toHaveLength(3);
+      writeFileSync(file(seq), was[seq]);
     }
-    truncateSync(file(), 21 * 1024 * 1024);
-    expect(() => pulse(home, {}, 'd')).toThrow('far too large');
+    rmSync(file(1));
+    expect(() => pulse(home, {}, 'd')).toThrow('is missing');
+    truncateSync(file(2), 21 * 1024 * 1024);
+    expect(() => story(home)).toThrow('left as it is');
   });
 
-  it('is written by one at a time, and a lock that was left behind does not hold it for ever', () => {
+  it('is never written over: one that was stopped in the middle comes too late', () => {
     beBorn(home, 'kody-w');
-    writeFileSync(join(home, 'story.lock'), '1');
-    expect(pulse(home, {}, 'a')).toBeUndefined();
-    const then = new Date(Date.now() - 120_000);
-    utimesSync(join(home, 'story.lock'), then, then);
-    expect(pulse(home, {}, 'a')).toMatchObject({ seq: 0 });
+    pulse(home, {}, 'a');
+    // Somebody else writes the same entry between the look and the writing of this one.
+    const other = join(home, 'other'); mkdirSync(other);
+    writeFileSync(join(other, 'rappid.json'), readFileSync(join(home, 'rappid.json')));
+    cpSync(dir(), join(other, 'story'), { recursive: true });
+    pulse(other, {}, 'theirs');
+    const clock = { toISOString: () => { linkSync(join(other, 'story', '000000001.json'), file(1)); return new Date().toISOString(); } } as Date;
+    expect(pulse(home, {}, 'mine', clock)).toBeUndefined();
+    expect(told()).toEqual([['born'], ['moved from build a to theirs']]);
+    rmSync(join(home, 'rappid.json')); rmSync(dir(), { recursive: true });
+    const theirs = readFileSync(join(other, 'rappid.json'), 'utf8');
+    const late = { toISOString: () => { writeFileSync(join(home, 'rappid.json'), theirs); return ''; } } as Date;
+    expect(beBorn(home, 'kody-w', late)).toEqual(JSON.parse(theirs)); // The one that was there first.
+    expect(readdirSync(home).filter(name => name.endsWith('.tmp'))).toEqual([]);
   });
 
-  it('holds when many processes tell it at once', async () => {
-    beBorn(home, 'kody-w');
-    const code = `import { pulse } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)}; for (let i = 0; i < 40; i++) pulse(${JSON.stringify(home)}, { ['A' + process.argv[1] + i]: 'x' }, 'b');`;
+  it('holds when many processes are born and tell it at once', async () => {
+    const code = `import { beBorn, pulse } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)}; const home = ${JSON.stringify(home)}; beBorn(home, 'kody-w'); for (let i = 0; i < 25; i++) pulse(home, { ['A' + process.argv[1] + i]: 'x' }, 'b');`;
     await Promise.all([1, 2, 3].map(n => promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code, String(n)], { cwd: fileURLToPath(new URL('../..', import.meta.url)) })));
     expect(story(home).length).toBeGreaterThan(3); // Reading it checks each entry.
+    expect(readdirSync(dir()).filter(name => name.endsWith('.tmp'))).toEqual([]);
   }, 60_000);
 
   it('has names and fingerprints of the abilities that lie here, and nothing else', () => {
@@ -105,6 +118,11 @@ describe('its story', () => {
     mkdirSync(join(home, 'agents', 'rain_agent.js@0123456789ab'), { recursive: true });
     for (const name of ['fax_agent.js', '.learned.json', 'fax_agent.js.before', 'notes.txt', 'rain_agent.js@0123456789ab/rain_agent.js']) writeFileSync(join(home, 'agents', name), 'Dr Miller');
     expect(learnedNow(home)).toEqual({ fax: createHash('sha256').update('Dr Miller').digest('hex') });
+
+    // Where the home folder is the checkout, what came with the source was not learned.
+    writeFileSync(join(home, 'agents', 'morning_agent.js'), 'of the source');
+    for (const args of [['init', '-q'], ['add', 'agents/morning_agent.js']]) execFileSync('git', args, { cwd: home });
+    expect(Object.keys(learnedNow(home))).toEqual(['fax']);
   });
 
   it('is written in the one form that has one fingerprint', () => {

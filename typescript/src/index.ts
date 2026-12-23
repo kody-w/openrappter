@@ -546,16 +546,20 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   laterTimer.unref();
 
   // Its own identity and story (story/index.ts). Born once, when the owner's GitHub name is known: RAPP/1 asks for it.
-  let complained: string | undefined, build: string | undefined = BUILD ?? VERSION, owner: string | undefined;
+  let complained: string | undefined, build: string | undefined = BUILD ?? VERSION, owner: string | undefined, seen: string | undefined;
   const live = async () => {
     try {
       const home = homeDir();
       if (!identity(home)) {
         const token = owner ? undefined : await resolveGithubToken();
         owner ??= token ? await fetchGitHubUsername(token) : undefined;
-        if (!owner || !beBorn(home, owner)) return;
+        if (!owner) return;
+        beBorn(home, owner);
       }
-      if (pulse(home, learnedNow(home), build) !== undefined) build = undefined; // Said once, at the start.
+      // Only what two looks in a row see: LearnNew puts an ability there before it is tried, and takes it away when it fails.
+      const learned = learnedNow(home), now = JSON.stringify(learned), same = now === seen;
+      seen = now;
+      if (same && pulse(home, learned, build) !== undefined) build = undefined; // The build is told once, at the start.
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);
       if (said !== complained) console.error('It could not write its story:', said);
@@ -563,6 +567,7 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     }
   };
   void live();
+  setTimeout(() => void live(), 60_000).unref();
   setInterval(() => void live(), 5 * 60_000).unref();
 
   // ── Cron Service — load jobs and start scheduler ──

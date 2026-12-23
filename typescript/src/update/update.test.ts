@@ -1061,11 +1061,21 @@ describe('who takes a new build first', () => {
     expect(await builds(home, async () => [low])).toEqual([]);
   });
 
-  it('is said in words, also when it is nobody', async () => {
+  it('is said in words, on lines that fit a phone, and says of the pack only what every machine told', async () => {
+    const said = async (...others: Member[]) => buildLines(await builds(home, async () => others));
     here({ mode: 'auto', onlyProven: true });
-    const lines = buildLines(await builds(home, async () => [{ ...low, after: true }, { ...high, follows: false }, { id: '}', name: 'Mute' }]));
-    expect(lines).toEqual(['Low: aaaaaaaa', 'waits until another has proven it', expect.stringMatching(/^Here \(here\): /), 'waits until another has proven it',
-      'Mute: does not say', 'High: bbbbbbbb', 'is updated by hand', 'No machine takes a new build first,', 'so none of them gets one.']);
-    expect(lines.every(text => text.length <= 40)).toBe(true);
+    const waits = 'waits until another has proven it', unknown = ['Which one goes first is not known:', 'not every machine says.'];
+    const lines = await said({ ...low, after: true }, { ...high, follows: false }, { id: '}', name: 'Mute' });
+    expect(lines).toEqual(['Low: aaaaaaaa', waits, expect.stringMatching(/^Here \(here\): /), waits, 'Mute: does not say', 'High: bbbbbbbb', 'is updated by hand', ...unknown]);
+    // An older one says its build and not whether it follows: it may be the one that goes first.
+    expect((await said({ ...low, follows: undefined })).slice(-2)).toEqual(unknown);
+    const nobody = await said({ ...high, follows: false });
+    expect(nobody.slice(-2)).toEqual(['No machine tries a new build by itself.', 'Update one by hand; the others follow.']);
+    expect((await said(high)).slice(-1)).toEqual(['is first in line for a new build']);
+    here({ mode: 'ask' });
+    const asks = await said(high, { id: '}', name: 'N'.repeat(60), build: 'cccccccc', follows: true });
+    expect(asks[1]).toBe('is first in line, and asks you');
+    expect(asks[2]).toBe(`${'N'.repeat(29)}\u2026: cccccccc`);
+    for (const text of [...lines, ...nobody, ...asks]) expect(text.length).toBeLessThanOrEqual(40);
   });
 });

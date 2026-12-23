@@ -29,6 +29,8 @@ const state = z.object({
   bad: z.record(z.string(), z.object({ reason: z.string(), at: z.number(), until: z.number().optional(), own: z.boolean().optional() })).default({}),
   seen: z.record(z.string(), z.number()).default({}),
   declined: z.string().array().default([]),
+  /** Builds whose card was answered with "Always": it counts once, so that setting `mode` back by hand holds. */
+  always: z.string().array().default([]),
   applied: z.object({ from: sha, to: sha, at: z.number(), lock: z.boolean().default(false) }).optional(),
   /** `newer`: the builds between this copy and `target`, newest first and `target` included. */
   checked: z.object({ at: z.number(), target: sha, behind: z.number(), ahead: z.number(), newer: sha.array().default([]) }).optional(),
@@ -51,6 +53,7 @@ export function storeState(home: string, next: State) {
   trim(next.bad);
   trim(next.seen);
   next.declined = next.declined.slice(-16);
+  next.always = next.always.slice(-16);
   next.proven = [...new Set(next.proven)].slice(-16);
   save(join(folder(home), 'state.json'), JSON.stringify(next, null, 2));
 }

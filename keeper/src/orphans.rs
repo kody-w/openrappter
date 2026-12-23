@@ -877,13 +877,25 @@ pub fn cmd_log(ctx: &Ctx, args: &Args) -> Out {
     Out::ok(lines.join("\n"), json!({"entries": recent}))
 }
 
+/// What `undo` can put back. Anything else in the log says so instead of claiming it did.
+pub const UNDOABLE: [&str; 6] = ["file", "move-aside", "connect", "deck-use", "summon", "carry-restore"];
+
 /// Undo one logged change: remove the files it filed (and their index entries), or put back what it moved aside.
 pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
     let mut all = log_entries(ctx);
     let want = args.opt("id").map(String::from).or_else(|| args.cmd.get(1).cloned());
     let pos = match &want {
-        Some(id) => all.iter().position(|e| e["id"].as_str() == Some(id.as_str())),
-        None if args.flag("last") || want.is_none() => all.iter().rposition(|e| e["undone"] != true),
+        Some(id) => {
+            // Older versions could give two changes one id: the newest that isn't undone is meant.
+            let is = |e: &Value| e["id"].as_str() == Some(id.as_str());
+            all.iter().rposition(|e| is(e) && e["undone"] != true).or_else(|| all.iter().position(is))
+        }
+        None if args.flag("last") || want.is_none() => (0..all.len()).rev().find(|&n| {
+            let e = &all[n];
+            // Restarts and bundles changed nothing that can go back, so the last change is the one before them.
+            let a = e["action"].as_str().unwrap_or("");
+            e["undone"] != true && (UNDOABLE.contains(&a) || a == "update" && !all[n + 1..].iter().any(|l| l["action"] == "rollback"))
+        }),
         None => None,
     };
     let Some(i) = pos else { return Out::err(2, "There's nothing to undo with that id. rar-keeper log shows the list.") };
@@ -891,15 +903,37 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
         return Out::ok("That one is already undone.", json!({"id": all[i]["id"], "undone": true}));
     }
     let e = all[i].clone();
+    let action = e["action"].as_str().unwrap_or("");
+    if !UNDOABLE.contains(&action) {
+        let how = match action {
+            "update" => "That was a Brainstem update: rar-keeper brainstem rollback goes back to the version before. To undo something else, give its id from rar-keeper log.",
+            _ => "There's nothing to put back for that one. Nothing changed.",
+        };
+        return Out::err(1, how);
+    }
+    let mut data = json!({"id": e["id"], "undone": true});
+    let (mut more, mut whole, mut gone) = (String::new(), true, false);
+    if ["deck-use", "summon", "carry-restore"].contains(&action) {
+        // Undone out of order, an older copy would land on top of a newer change.
+        let mine = crate::cards::touched(&e);
+        let later = all[i + 1..].iter().rev().find(|l| l["undone"] != true && crate::cards::touched(l).iter().any(|p| mine.contains(p)));
+        if let Some(id) = later.and_then(|l| l["id"].as_str()) {
+            return Out::err(
+                1,
+                format!("A later change ({id}) touched the same files. Undo that one first: rar-keeper undo {id}. Nothing changed."),
+            );
+        }
+    }
     if ctx.dry_run {
         return Out::ok(format!("Would undo {}.", e["id"].as_str().unwrap_or("")), json!({"would_undo": e}));
     }
-    match e["action"].as_str().unwrap_or("") {
+    match action {
         "file" => {
             let tree = PathBuf::from(e["tree"].as_str().unwrap_or(""));
+            let files: Vec<Value> = e["files"].as_array().cloned().unwrap_or_default();
+            gone = !tree.is_dir();
             let idx_path = tree.join("orphans/index.json");
             let mut idx = util::read_json(&idx_path).unwrap_or_else(|| json!({"orphans": []}));
-            let files: Vec<Value> = e["files"].as_array().cloned().unwrap_or_default();
             for f in &files {
                 if f["replaced"] != true {
                     let _ = std::fs::remove_file(tree.join(f["file"].as_str().unwrap_or("-")));
@@ -911,7 +945,9 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
                     list.retain(|o| o["file"] != f["file"]);
                 }
             }
-            let _ = util::write_atomic(&idx_path, (serde_json::to_string_pretty(&idx).unwrap_or_default() + "\n").as_bytes());
+            if !gone {
+                let _ = util::write_atomic(&idx_path, (serde_json::to_string_pretty(&idx).unwrap_or_default() + "\n").as_bytes());
+            }
             if let Some(py) = util::which("python3") {
                 if tree.join("build_registry.py").exists() {
                     let _ = util::run(
@@ -955,21 +991,51 @@ pub fn cmd_undo(ctx: &Ctx, args: &Args) -> Out {
                 return o;
             }
         }
-        "deck-use" | "summon" => crate::cards::undo(ctx, &e),
-        _ => {}
+        _ => {
+            let done = if action == "carry-restore" { crate::carry::undo(ctx, &e) } else { crate::cards::undo(ctx, &e) };
+            let done = match done {
+                Ok(d) => d,
+                Err(err) => return Out::err(1, format!("I couldn't finish that: {err}. It's still in the log, so you can try again.")),
+            };
+            if !done.changed.is_empty() {
+                let n = done.changed.len();
+                let files = if n == 1 { "One file had".into() } else { format!("{n} files had") };
+                more.push_str(&format!(" {files} changed since, so I kept a copy in {}.", ctx.show(&ctx.p("undone"))));
+            }
+            if let Some(r) = &done.rar {
+                more.push_str(&format!(" The RAR that came with it is in {}.", ctx.show(r)));
+            }
+            if !done.lost.is_empty() {
+                whole = false;
+                let names: Vec<String> = done.lost.iter().map(|p| ctx.show(p)).collect();
+                more.push_str(&format!(" An older RarKeeper kept no copy of {}, so that stays as it is.", names.join(", ")));
+            }
+            if action == "carry-restore" && !e["written"].is_array() {
+                whole = false;
+                more.push_str(" An older RarKeeper didn't note which files it added, so those are still there.");
+            }
+            data["changed_since"] = json!(done.changed);
+            data["partly"] = json!(!whole);
+        }
     }
     all[i]["undone"] = json!(true);
     let _ = log_rewrite(ctx, &all);
-    Out::ok(
-        format!("Undone. {} is back the way it was.", if e["action"] == "file" { "Your RAR" } else { "Everything" }),
-        json!({"id": e["id"], "undone": true}),
-    )
+    let said = match (action, whole) {
+        (_, false) => "Partly undone. What was kept is back.",
+        ("file", _) if gone => "Undone. The RAR it was filed in isn't here, so the copy there stays; the agent can be filed again.",
+        ("file", _) => "Undone. Your RAR is back the way it was.",
+        _ => "Undone. Everything it changed is back the way it was.",
+    };
+    Out::ok(format!("{said}{more}"), data)
 }
 
 /// Record a change made by something other than filing (moving a broken agent aside, connecting an AI), so it has
 /// an id in `log` and an undo.
 pub fn record(ctx: &Ctx, action: &str, said: &str, extra: Value) -> String {
-    let id = format!("{}-{}", &action[..1], util::stamp(util::now_secs()));
+    let base = format!("{}-{}", &action[..1], util::stamp(util::now_secs()));
+    let taken: Vec<String> = log_entries(ctx).iter().filter_map(|e| e["id"].as_str().map(String::from)).collect();
+    let id =
+        (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|id| !taken.contains(id)).unwrap_or(base.clone());
     let mut e = json!({"id": id, "at": util::iso(util::now_secs()), "action": action, "said": said, "undone": false});
     if let (Some(o), Some(x)) = (e.as_object_mut(), extra.as_object()) {
         for (k, v) in x {
@@ -987,11 +1053,18 @@ mod tests {
         let t = std::env::temp_dir().join(format!("rk-cards-{}", std::process::id()));
         let home = t.join("x/homes/0d95b0f2-0ff4-448a-9265-33ffb316f6f4");
         let kernel = t.join("k");
-        for (d, f) in [(&home, "soul.md"), (&home, "beta.card.html"), (&kernel, "brainstem.py"), (&kernel.join(".brainstem_data"), "alpha.card.html"), (&t.join("loose"), "stray.card.html")] {
+        for (d, f) in [
+            (&home, "soul.md"),
+            (&home, "beta.card.html"),
+            (&kernel, "brainstem.py"),
+            (&kernel.join(".brainstem_data"), "alpha.card.html"),
+            (&t.join("loose"), "stray.card.html"),
+        ] {
             std::fs::create_dir_all(d).unwrap();
             std::fs::write(d.join(f), b"x").unwrap();
         }
-        let mut got: Vec<String> = scan(&[t.clone()]).rar_cards.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        let mut got: Vec<String> =
+            scan(&[t.clone()]).rar_cards.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
         got.sort();
         let _ = std::fs::remove_dir_all(&t);
         assert_eq!(got, vec!["alpha.card.html", "beta.card.html"]);

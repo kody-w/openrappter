@@ -421,6 +421,9 @@ merge put all other open pull requests in conflict.
    admin rights.
 3. **Someone who did not write it read it.** Another session or a person. The
    writer fixes what the reader confirms and says what was left and why.
+   An objection holds the change until it is answered: by a fix that somebody who did not write it has read, or by the
+   owner's word. Closing the pull request, or taking the change into one with others, does not answer it. Whoever puts
+   changes together reads the comments on each first, and names every objection and what became of it.
 4. **It ran for real where it matters.** A change to the pack, the gateway or the
    updater is run on one member (or a throwaway home) before it is called done;
    the pull request says what was run and what was not.

@@ -113,8 +113,12 @@ alone, behind a wall that keeps it from everything of the person's; what cannot 
 The trial stays in a private list beside the abilities, for exactly the code that was learned. When the ability is used some
 days later it is asked its trial once more; when the answer is wrong by then, it says so and proposes a new version with a
 card, and the old one stays until the new one has passed. A copy can take in another's agents and documents, beside its own.
-Not there yet: an identity of its
-own; and uniting two histories. A memory
+Each copy has an identity of its own by [RAPP/1](canon.md), minted once, and writes its story: born, moved to a new build,
+learned something, wrote it anew, let go of it. `openrappter story` shows both. They stay in its home folder. A move takes them
+along; a second copy made of the same folder has to be born itself, so remove `rappid.json` and the folder `story` there. The name in it
+is that of the GitHub account it is signed in with at its birth, and stays.
+Not there yet: noticing that an older story was put back, which
+has to come before any of it is shared; and uniting two histories. A memory
 store is copied beside the other today, never merged.
 
 ## One cycle

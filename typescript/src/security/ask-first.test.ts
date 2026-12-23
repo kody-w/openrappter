@@ -145,6 +145,26 @@ it('puts a deleted ability away without a card, and brings it back with one, as 
   expect((await ask({ action: 'restore', name: 'Never' })).status).toBe('error');
 });
 
+it('puts what was known of an ability away with it, and brings that back too', async () => {
+  const agent = new LearnNewAgent(root);
+  const file = join(root, 'notes_agent.js'), list = join(root, '.learned.json');
+  const known = { name: 'Notes', description: 'Sort notes', code: 'x', right: 1 }, other = { ...known, name: 'Other' };
+  await fs.writeFile(file, `export function createAgent(BasicAgent) { return class NotesAgent extends BasicAgent {
+    constructor() { super('Notes', { name: 'Notes', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }); }
+    async perform() { return '{}'; } }; }`);
+  await fs.writeFile(`${file}.before`, 'one version back');
+  await fs.writeFile(list, JSON.stringify({ 'notes_agent.js': known, 'other_agent.js': other }));
+  await agent.perform({ action: 'delete', name: 'Notes' });
+  expect(JSON.parse(await fs.readFile(list, 'utf8'))).toEqual({ 'other_agent.js': other });
+  expect((await fs.readdir(root)).filter(name => name.startsWith('notes'))).toEqual([]);
+  await agent.perform({ action: 'restore', name: 'Notes' });
+  await answer((await listOpen())[0].id, 1, 'cli');
+  expect(JSON.parse(await agent.perform({ action: 'restore', name: 'Notes' })).status).toBe('success');
+  expect(JSON.parse(await fs.readFile(list, 'utf8'))).toEqual({ 'notes_agent.js': known, 'other_agent.js': other });
+  expect(await fs.readFile(`${file}.before`, 'utf8')).toBe('one version back');
+  expect(await fs.readdir(join(root, '.put-away'))).toEqual([]);
+});
+
 it('does not bring back code that is another one than the card was for', async () => {
   const agent = new LearnNewAgent(root);
   await fs.mkdir(join(root, '.put-away'));

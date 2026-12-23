@@ -15,10 +15,10 @@
 
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { createHash } from 'node:crypto';
 import { isBuiltin } from 'node:module';
 import fs from 'fs/promises';
-import { constants, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'path';
 import { tmpdir } from 'node:os';
 import { HOME_DIR } from '../env.js';
@@ -74,7 +74,7 @@ function texts(value: unknown): string[] {
   if (value && typeof value === 'object') return Object.values(value).flatMap(texts);
   return value == null ? [] : [String(value)];
 }
-const plainly = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
+const plainly = (text: string) => text.toLowerCase().replace(/\u2212/g, '-').replace(/\s+/g, ' ').trim();
 /** Whether the text is in there: a number as a whole one (42 in "42km", not 4 in 14 or 5 in 2.5), a short word as a whole one. */
 function has(all: string, text: string) {
   const [there, wanted] = [all, text].map(some => plainly(some).replace(/(?<!\d)\d{1,3}(?:,\d{3})+(?![\d,])/g, number => number.replaceAll(',', ''))); // 1,000 is 1000.
@@ -89,6 +89,15 @@ const oneLine = (text: string) => text.replace(/[\s\u2028\u2029]+/g, ' ').trim()
 interface Trial { query: string; expect: string }
 interface Draft { code: string; trial?: Trial; why?: string; description?: string }
 const mark = '<<openrappter-trial>>';
+/**
+ * What was learned here: for what, the trial it passed, when it was last right, and the fingerprint of the very code. Not in the
+ * file of the ability, which is offered to other machines: these are the person's own words, and what comes from another
+ * machine must not bring a trial along. One that was changed since is no longer this copy's to look after.
+ */
+interface Learned { name: string; description: string; code: string; right: number; trial?: Trial }
+const fingerprint = (code: string) => createHash('sha256').update(code).digest('hex');
+/** How long an ability is taken to work before it is asked its trial again, when somebody uses it. */
+const lookAfter = 3 * 24 * 3600_000;
 
 export class LearnNewAgent extends BasicAgent {
   private agentsDir: string;
@@ -137,8 +146,8 @@ export class LearnNewAgent extends BasicAgent {
           },
           action: {
             type: 'string',
-            description: 'Action to perform. delete puts an ability away; restore brings back one that was put away.',
-            enum: ['create', 'list', 'delete', 'restore'],
+            description: 'Action to perform. "mend" writes an ability that was learned (name) anew because it gives wrong answers; description then says what is wrong. "delete" puts an ability away; "restore" brings back one that was put away.',
+            enum: ['create', 'mend', 'list', 'delete', 'restore'],
           },
           query: {
             type: 'string',
@@ -180,6 +189,7 @@ export class LearnNewAgent extends BasicAgent {
       if (policy === 'deny') return blocked('declined');
       return action === 'delete' ? await this.deleteAgent(name || description)
         : action === 'restore' ? await this.restoreAgent(name || description, policy)
+        : action === 'mend' ? await this.mend(name, description, policy)
         : await this.createAgent(description, name, policy);
     } catch (error) {
       return JSON.stringify({ status: 'error', message: (error as Error).message });
@@ -188,7 +198,51 @@ export class LearnNewAgent extends BasicAgent {
 
   // ── Create ───────────────────────────────────────────────────────
 
-  private async createAgent(description: string, name: string, policy: ApprovalPolicy): Promise<string> {
+  private get listFile() { return path.join(this.agentsDir, '.learned.json'); }
+  private list(): Record<string, Learned> {
+    try { const list: unknown = JSON.parse(readFileSync(this.listFile, 'utf8')); return list && typeof list === 'object' && !Array.isArray(list) ? list as Record<string, Learned> : {}; } catch { return {}; }
+  }
+  /** In one go, so that two at once in this process cannot lose each other's. */
+  private put(file: string, learned?: Learned) {
+    const { [file]: _, ...list } = this.list();
+    // One that cannot be read is set aside, not written over: what it knew can still be looked up.
+    try { JSON.parse(readFileSync(this.listFile, 'utf8')); } catch (e) { if (e instanceof SyntaxError) renameSync(this.listFile, `${this.listFile}.broken`); }
+    const next = `${this.listFile}.${randomUUID()}`;
+    try {
+      writeFileSync(next, JSON.stringify(learned ? { ...list, [file]: learned } : list, null, 1), { mode: 0o600, flag: 'wx' });
+      renameSync(next, this.listFile);
+    } finally { rmSync(next, { force: true }); }
+  }
+  /** What is known of one, when it was learned here and is still that very code. */
+  private known(file: string): Learned | undefined {
+    try {
+      const learned = this.list()[path.basename(file)];
+      return typeof learned?.description === 'string' && learned.code === fingerprint(readFileSync(file, 'utf8')) ? learned : undefined;
+    } catch { return undefined; }
+  }
+
+  /** Write one that was learned anew. The one that is there stays until the new one was approved and has passed. */
+  private async mend(name: string, wrong: string, policy: ApprovalPolicy): Promise<string> {
+    const learned = this.known(path.join(this.agentsDir, `${this.toSnakeCase(this.sanitizeName(name))}_agent.js`));
+    if (!learned || learned.name !== this.sanitizeName(name)) return JSON.stringify({ status: 'error', message: `There is no ability called ${name} that I learned here and that is still as I wrote it. I leave others as they are.` });
+    return this.createAgent(learned.description, name, policy, oneLine(wrong).slice(0, 500) || 'it gives wrong answers');
+  }
+
+  /**
+   * Whether one that was learned still answers its trial: what is around it changes, and so do the days. Looked at when somebody
+   * uses it and it was last right some days ago, behind the same wall as the first time. What is wrong, or nothing.
+   */
+  async noLongerRight(agent: BasicAgent): Promise<string | undefined> {
+    const file = grownAgents.get(agent)?.file, learned = file && path.dirname(file) === this.agentsDir ? this.known(file) : undefined;
+    if (!file || !learned?.trial || Date.now() - learned.right < lookAfter) return undefined;
+    const wrong = await this.tryOut(file, learned.trial, 5_000);
+    if (wrong && wrong !== 'untried' && !wrong.late) return wrong.writer; // Said each time, until it is right again. Not what was expected: whoever mends it could write that down.
+    // Meanwhile it can have been written anew or deleted.
+    try { if (this.known(file)?.code === learned.code) this.put(path.basename(file), { ...learned, right: Date.now() }); } catch { /* Looked at again next time. */ }
+    return undefined;
+  }
+
+  private async createAgent(description: string, name: string, policy: ApprovalPolicy, wrong?: string): Promise<string> {
     if (!description) {
       return JSON.stringify({
         status: 'error',
@@ -209,7 +263,7 @@ export class LearnNewAgent extends BasicAgent {
     const filePath = path.join(this.agentsDir, fileName);
 
     // Check if agent already exists
-    try {
+    if (!wrong) try {
       await fs.access(filePath);
       return JSON.stringify({
         status: 'error',
@@ -221,7 +275,7 @@ export class LearnNewAgent extends BasicAgent {
 
     if (this.taken(name)) return JSON.stringify({ status: 'error', message: `There is an ability called ${name} already, and it came with OpenRappter. Choose another name.` });
     // Do not regenerate a different LLM implementation on retry.
-    const draft = JSON.stringify([name, description]);
+    const draft = JSON.stringify([name, description, wrong]);
     let made = this.drafts.get(draft);
     if (!made) {
       // The trial comes first and from the description alone: whoever writes the code does not see it, so that the code
@@ -233,7 +287,7 @@ export class LearnNewAgent extends BasicAgent {
         made = { code: failed.code, description: failed.description, why: `It did not pass its trial ${failed.times} times, and the trial can be what is wrong. ${failed.person} Approved, this version is kept as it is` };
       } else {
         const about = this.provider ? await this.writeTrial(description) : undefined;
-        let code = await this.generateAgentCode(description, name, className, failed?.writer);
+        let code = await this.generateAgentCode(description, name, className, [wrong, failed?.writer].filter(Boolean).join(' ') || undefined);
         // It has to reach something outside, and the code reaches nothing: then it can only say that it did it.
         if (about?.outside && !leaves(code)) code = await this.generateAgentCode(description, name, className, pretends);
         if (about?.outside && !leaves(code)) {
@@ -246,9 +300,9 @@ export class LearnNewAgent extends BasicAgent {
     }
     const agentCode = made.code;
     const packages = this.detectMissingImports(agentCode);
-    const decision = await askFirst('create', `OpenRappter wants to create and load ${name}.`,
+    const decision = await askFirst(wrong ? 'mend' : 'create', wrong ? `OpenRappter wants to write ${name} anew and load it.` : `OpenRappter wants to create and load ${name}.`,
       // What the code was written for: that is what is approved, also when it is asked for in other words now.
-      `${(made.description ?? description).replace(/\s+/g, ' ')}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
+      `${(made.description ?? description).replace(/\s+/g, ' ')}${wrong ? `\nWhat is wrong: ${wrong}\nThe one there now stays until the new one is in` : ''}\nIts code reaches: ${reaches(agentCode)}\nPackages to install: ${packages.join(', ') || 'none'}${!this.provider ? '' : `\n${made.why ?? (made.trial ? `Tried first with "${made.trial.query}"; kept only if the answer has "${made.trial.expect}"` : 'It is not tried first: whether it works shows when it is used')}`}`,
       { session: this.approvals, approvalPolicy: policy, request: JSON.stringify(made) });
     this.drafts.delete(draft);
     if (decision === 'pending') this.drafts.set(draft, made);
@@ -258,10 +312,12 @@ export class LearnNewAgent extends BasicAgent {
       return blocked(decision);
     }
 
-    // Write agent file
+    // Write agent file. One that is written anew waits beside the old one, under a name that nothing loads at a start.
+    const newPath = wrong ? path.join(this.agentsDir, `.${fileName}.new.mjs`) : filePath;
     try {
       await fs.mkdir(this.agentsDir, { recursive: true });
-      await fs.writeFile(filePath, agentCode, { flag: 'wx' });
+      if (wrong) await fs.rm(newPath, { force: true });
+      await fs.writeFile(newPath, agentCode, { flag: 'wx' });
     } catch (e) {
       return JSON.stringify({
         status: 'error',
@@ -270,22 +326,40 @@ export class LearnNewAgent extends BasicAgent {
     }
 
     // Hot-load the agent
-    const hotLoadResult = await this.hotLoadAgent(filePath, packages, name, made.trial);
+    const hotLoadResult = await this.hotLoadAgent(newPath, packages, name, made.trial, !wrong);
     const before = this.failed.get(name), failedBefore = before && sameWish(before.description, description) ? before : undefined;
     if (hotLoadResult.failed) this.failed.set(name, { description, times: (failedBefore?.times ?? 0) + 1, code: agentCode, ...hotLoadResult.failed }); else if (hotLoadResult.success || made.why) this.failed.delete(name);
     if (!hotLoadResult.success && this.provider) {
       // Left there it would stop the next try with "already exists", and load at no start.
-      await fs.rm(filePath, { force: true });
+      await fs.rm(newPath, { force: true });
       return JSON.stringify({ status: 'error', message: `The new agent ${hotLoadResult.failed ? 'did not pass its trial' : 'does not load'} and was taken away again: ${hotLoadResult.error}`, ...(hotLoadResult.hint ? { hint: hotLoadResult.hint } : {}) });
+    }
+
+    if (wrong) {
+      try {
+        await fs.copyFile(filePath, `${filePath}.before`); // Kept, one version back.
+        await fs.rename(newPath, filePath);
+      } catch (e) {
+        await fs.rm(newPath, { force: true });
+        return JSON.stringify({ status: 'error', message: `The new version of ${name} could not take the place of the old one, which stays: ${(e as Error).message}` });
+      }
+      grew(hotLoadResult.agent!, filePath);
+      this.loadedAgents.set(name, hotLoadResult.agent!); // In use only now.
+    }
+    if (this.provider && hotLoadResult.success) {
+      // A trial that the person overruled, or that could not be run, is not asked again.
+      const trial = made.why || hotLoadResult.untried ? undefined : made.trial;
+      try { this.put(fileName, { name, description: made.description ?? description, code: fingerprint(agentCode), right: Date.now(), ...(trial ? { trial } : {}) }); }
+      catch (e) { console.error(`${name} works, but will not be looked at again:`, e); }
     }
 
     const result: Record<string, unknown> = {
       status: 'success',
-      message: `Created and loaded agent '${name}'${hotLoadResult.untried ? `. ${untried}` : ''}`,
+      message: `${wrong ? `Wrote agent '${name}' anew and loaded it` : `Created and loaded agent '${name}'`}${hotLoadResult.untried ? `. ${untried}` : ''}`,
       agent_name: name,
       file_path: filePath,
       hot_loaded: hotLoadResult.success,
-      description: description.slice(0, 200),
+      description: (made.description ?? description).slice(0, 200),
     };
 
     if (hotLoadResult.installed_deps) {
@@ -380,7 +454,7 @@ export class LearnNewAgent extends BasicAgent {
 
 ${JSON.stringify(description)}
 
-Write one trial for it, without knowing the code. "query" is what a person would say to it, with every value it needs. "expect" is a short text in the words the program answers with (not in a file it writes) that any right answer contains and a wrong or empty one does not: a result you work out yourself, not a word of the query and not "success".
+Write one trial for it, without knowing the code. "query" is what a person would say to it, with every value it needs. "expect" is a short text in the words the program answers with (not in a file it writes) that any right answer contains and a wrong or empty one does not: a result you work out yourself, not a word of the query and not "success". It must be just as right in a year: nothing that depends on today's date or on news.
 The trial must do nothing for real: nothing sent, bought, published, deleted, or changed outside the current folder, and nothing that needs an account, a device or the network. If it writes a file, let it be in the current folder. If no such trial is possible, answer {"query": null}.
 
 "outside" says what has to be reached to do this for real, in a few words: a service on the internet, a device, another program. It is null when a program can do it by itself with what it is given and with files.
@@ -403,7 +477,7 @@ Answer with one JSON object and nothing else: {"query": "...", "expect": "...", 
    * Try it in a process of its own that can read and write in one empty folder and nowhere else (Node's permission model), and
    * has nothing of the person's in its environment. Only after the card: this runs the new code. What went wrong, or nothing.
    */
-  private async tryOut(filePath: string, trial: Trial): Promise<{ writer: string; person: string } | 'untried' | undefined> {
+  private async tryOut(filePath: string, trial: Trial, timeout = 30_000): Promise<{ writer: string; person: string; late?: boolean } | 'untried' | undefined> {
     const wall = ['--permission', '--experimental-permission'].find(flag => process.allowedNodeEnvironmentFlags.has(flag));
     if (!wall) return 'untried'; // Without the wall it would work on the person's own files.
     const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'learn-try-')));
@@ -423,7 +497,7 @@ process.stdout.write('\\n' + ${JSON.stringify(mark)} + JSON.stringify(typeof out
       copyFileSync(filePath, path.join(folder, 'agent.mjs'));
       const env: NodeJS.ProcessEnv = { HOME: folder, USERPROFILE: folder, TMPDIR: folder, TEMP: folder, TMP: folder, OPENRAPPTER_HOME: folder, PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
       const { stdout } = await execFileAsync(process.execPath, [wall, `--allow-fs-read=${folder}`, `--allow-fs-write=${folder}`, '--input-type=module', '-e', runner, pathToFileURL(path.join(folder, 'agent.mjs')).href, trial.query],
-        { cwd: folder, env, timeout: 30_000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+        { cwd: folder, env, timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, windowsHide: true });
       const answer = JSON.parse(stdout.slice(stdout.lastIndexOf(mark) + mark.length)) as string;
       const refused = (() => { try { return (JSON.parse(answer) as { status?: unknown } | null)?.status === 'error'; } catch { return false; } })();
       if (!refused && [answer, ...texts(answer)].some(text => has(text, trial.expect))) return undefined;
@@ -435,7 +509,7 @@ process.stdout.write('\\n' + ${JSON.stringify(mark)} + JSON.stringify(typeof out
     } catch (error) {
       const { killed, stderr, message } = error as { killed?: boolean; stderr?: string; message: string };
       if (/ERR_ACCESS_DENIED|ENOENT/.test(stderr ?? '')) return 'untried'; // It works with files elsewhere. That is no fault.
-      return wrong(killed ? `Asked "${trial.query}" it gave no answer within 30 seconds.` : `Asked "${trial.query}" it failed: ${oneLine(/^\w*Error.*$/m.exec(stderr ?? '')?.[0] ?? message).slice(0, 300)}.`);
+      return { late: killed, ...wrong(killed ? `Asked "${trial.query}" it gave no answer within ${timeout / 1000} seconds.` : `Asked "${trial.query}" it failed: ${oneLine(/^\w*Error.*$/m.exec(stderr ?? '')?.[0] ?? message).slice(0, 300)}.`) };
     } finally { rmSync(folder, { recursive: true, force: true, maxRetries: 3 }); }
   }
 
@@ -648,7 +722,8 @@ ${performBody}
     missingDeps: string[],
     agentName?: string,
     trial?: Trial,
-  ): Promise<{ success: boolean; failed?: { writer: string; person: string }; untried?: boolean; error?: string; hint?: string; installed_deps?: string[] }> {
+    use = true,
+  ): Promise<{ success: boolean; agent?: BasicAgent; failed?: { writer: string; person: string }; untried?: boolean; error?: string; hint?: string; installed_deps?: string[] }> {
     try {
       let installedDeps: string[] | undefined;
 
@@ -688,10 +763,12 @@ ${performBody}
       const instance = new AgentClass() as BasicAgent;
       const wrong = unfit(instance) ?? (!agentName || instance.metadata.name === agentName ? undefined : `it calls itself ${instance.metadata.name}, not ${agentName}`);
       if (wrong) return { success: false, error: wrong };
-      grew(instance, filePath);
-      this.loadedAgents.set(agentName ?? instance.metadata.name, instance);
+      if (use) {
+        grew(instance, filePath);
+        this.loadedAgents.set(agentName ?? instance.metadata.name, instance);
+      }
 
-      const result: { success: boolean; untried?: boolean; installed_deps?: string[] } = { success: true, ...(skipped ? { untried: true } : {}) };
+      const result: { success: boolean; agent: BasicAgent; untried?: boolean; installed_deps?: string[] } = { success: true, agent: instance, ...(skipped ? { untried: true } : {}) };
       if (installedDeps) {
         result.installed_deps = installedDeps;
       }
@@ -815,7 +892,12 @@ ${performBody}
       await fs.rm(filePath, { force: true }); // What was put away still lies there.
       return error(`'${name}' does not load any more and stays put away: ${loaded.error}`);
     }
-    await fs.rm(from, { force: true });
+    // Its trial comes back too, so it is still looked at again; known() takes it for exactly this code only.
+    try {
+      if (existsSync(`${from}.before`)) await fs.rename(`${from}.before`, `${filePath}.before`);
+      if (existsSync(`${from}.learned`)) this.put(wanted, JSON.parse(readFileSync(`${from}.learned`, 'utf8')) as Learned);
+    } catch (e) { console.error(`${name} is back, but will not be looked at again:`, e); }
+    for (const rest of ['', '.learned', '.before']) await fs.rm(from + rest, { force: true });
     return JSON.stringify({ status: 'success', message: `'${name}' is back.`, file: filePath });
   }
 
@@ -867,9 +949,13 @@ ${performBody}
     }
 
     try {
-      // Put away and not erased, so it can be undone and needs no card.
+      // Put away and not erased, so it can be undone and needs no card. What was known of it, and the version before, go with it.
       await fs.mkdir(this.putAway(), { recursive: true });
-      await fs.rename(filePath, path.join(this.putAway(), `${Date.now()}-${fileName}`));
+      const kept = path.join(this.putAway(), `${Date.now()}-${fileName}`), learned = this.list()[fileName];
+      if (learned) writeFileSync(`${kept}.learned`, JSON.stringify(learned), { mode: 0o600 });
+      await fs.rename(filePath, kept);
+      if (existsSync(`${filePath}.before`)) await fs.rename(`${filePath}.before`, `${kept}.before`);
+      if (learned) this.put(fileName);
       forget(homeDir(), filePath);
       // Also from what is in use: here, and by the Assistant (takeInLearned).
       this.gone.set(filePath, nextTurn());

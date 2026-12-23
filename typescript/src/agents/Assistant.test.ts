@@ -9,7 +9,7 @@
  * - Graceful shutdown
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
@@ -199,7 +199,7 @@ describe('Assistant (direct Copilot API)', () => {
       mockChatResponses = [call('LearnNew', { description: 'send a fax', name: 'Fax' }), noTrial, { content: 'not a program {' }, { content: code }, call('Fax', { to: 'Oslo' }), { content: 'Sent.' }, { content: 'Hello.' }];
       const assistant = new Assistant(new Map<string, BasicAgent>([['LearnNew', learned]]));
       expect((await assistant.getResponse('learn it', undefined, undefined, 'a')).agentLogs.join('\n')).toContain('"sent":"function"');
-      expect(readdirSync(agents)).toEqual(['fax_agent.js']);
+      expect(readdirSync(agents)).toEqual(['.learned.json', 'fax_agent.js']);
       expect(readdirSync(join(home, 'life'))).toEqual(['fax_agent.js.jsonl']); // Its life starts now, not after a restart.
       expect(readFileSync(join(home, 'life', 'fax_agent.js.jsonl'), 'utf8')).toBe('{"to":"Oslo"}\n');
       await assistant.getResponse('hi', undefined, undefined, 'b');
@@ -365,6 +365,148 @@ describe('Assistant (direct Copilot API)', () => {
         } finally { vi.unstubAllEnvs(); }
       });
 
+      describe('some days later', () => {
+        afterEach(() => rmSync('here.txt', { force: true })); // Each use after the trial ran here.
+        const sum = "query.match(/\\d+/g).reduce((sum, n) => sum + Number(n), 0)";
+        const file = () => join(home, 'agents', 'sum_agent.js'), list = () => join(home, 'agents', '.learned.json');
+        const known = (change?: object) => {
+          const all = JSON.parse(readFileSync(list(), 'utf8'));
+          if (change) writeFileSync(list(), JSON.stringify({ 'sum_agent.js': { ...all['sum_agent.js'], ...change } }));
+          return all['sum_agent.js'];
+        };
+        const later = (days: number) => known({ right: Date.now() - days * 24 * 3600_000 });
+        /** Learns it, then breaks what is there, as a change around it would. */
+        const learnt = async (...codes: string[]) => {
+          const { shared, say, call } = grow();
+          const { provider, asked } = model([adds(sum), ...codes]);
+          shared.useProvider(provider);
+          expect(await learn(shared)).toMatchObject({ status: 'success' });
+          const use = async () => (await say(call('Sum', { query: 'add 2 and 3' }), { content: 'ok' })).agentLogs.join();
+          return { shared, asked, use, mend: async (wrong = 'it says 41') => { shared.useProvider(provider); return JSON.parse(await shared.execute({ action: 'mend', name: 'Sum', description: wrong })); } };
+        };
+        /** The same code, and what it gives is not right any more. */
+        const spoil = () => known({ trial: { query: 'add 19 and 23', expect: '43' } });
+
+        it('keeps the trial and the words of the person apart from the file, which other machines can get', async () => {
+          await learnt();
+          expect(readFileSync(file(), 'utf8')).toBe(adds(sum));
+          expect(known()).toMatchObject({ name: 'Sum', description: 'add numbers', trial: { query: 'add 19 and 23', expect: '42' } });
+          if (process.platform !== 'win32') expect(statSync(list()).mode & 0o077).toBe(0);
+        });
+
+        it('is asked its trial again when it is used, not before three days, and says it each time while it is wrong', async () => {
+          const { use } = await learnt();
+          spoil();
+          expect(await use()).not.toContain('no longer');
+          rmSync(join(home, 'life', 'sum_agent.js.jsonl')); // That call did work, as far as anybody knew.
+          later(4);
+          for (let time = 0; time < 2; time++) {
+            const said = await use();
+            expect(said).toContain('Sum was learned here, and no longer answers its trial');
+            expect(said).not.toContain('43'); // Not what is expected: it would reach whoever writes it anew.
+            expect(existsSync(join(home, 'life', 'sum_agent.js.jsonl'))).toBe(false); // Not a call that worked.
+          }
+        });
+
+        it('that is still right is left alone for the next days', async () => {
+          const { use } = await learnt();
+          later(4);
+          expect(await use()).not.toContain('no longer');
+          expect(Date.now() - known().right).toBeLessThan(60_000);
+        });
+
+        it('that is deleted while it is looked at stays out of the list', async () => {
+          const { shared } = await learnt();
+          later(4);
+          const looking = shared.noLongerRight(shared.getLoadedAgents().get('Sum')!);
+          await shared.execute({ action: 'delete', name: 'Sum' });
+          await looking;
+          expect(readFileSync(list(), 'utf8')).toBe('{}');
+        });
+
+        it('leaves no past calls behind when it is deleted while it is looked at', async () => {
+          const { shared, use } = await learnt();
+          later(4);
+          const look = shared.noLongerRight.bind(shared);
+          vi.spyOn(shared, 'noLongerRight').mockImplementationOnce(async agent => { await shared.execute({ action: 'delete', name: 'Sum' }); return look(agent); });
+          await use();
+          expect(existsSync(file())).toBe(false);
+          expect(existsSync(join(home, 'life', 'sum_agent.js.jsonl'))).toBe(false);
+        });
+
+        it('sets a list that is damaged aside', async () => {
+          const { shared } = await learnt();
+          writeFileSync(list(), '{"sum_agent.js": {"na');
+          await shared.execute({ action: 'delete', name: 'Sum' });
+          await learn(shared);
+          expect(readFileSync(`${list()}.broken`, 'utf8')).toBe('{"sum_agent.js": {"na');
+          expect(known()).toMatchObject({ name: 'Sum' });
+        });
+
+        it('looks after nothing that was changed since, or came from elsewhere with a trial of its own', async () => {
+          const { use, mend } = await learnt();
+          spoil(); later(4);
+          writeFileSync(file(), `${adds(sum)}\n// from another machine`);
+          expect(await use()).not.toContain('no longer');
+          expect((await mend()).message).toContain('I leave others as they are');
+        });
+
+        it('is written anew, and the old one stays until the new one has passed', async () => {
+          const { mend, asked, shared } = await learnt(adds('43'), adds(sum));
+          const old = readFileSync(file(), 'utf8');
+          expect((await mend()).message).toContain('did not pass its trial');
+          expect(readFileSync(file(), 'utf8')).toBe(old);
+          expect(shared.getLoadedAgents().has('Sum')).toBe(true);
+          expect(await mend()).toMatchObject({ status: 'success', message: "Wrote agent 'Sum' anew and loaded it" });
+          expect(asked.at(-1)).toContain('it says 41');
+          expect(readFileSync(file(), 'utf8')).toContain(sum);
+          expect(readFileSync(`${file()}.before`, 'utf8')).toBe(old);
+          expect(readdirSync(join(home, 'agents')).sort()).toEqual(['.learned.json', 'sum_agent.js', 'sum_agent.js.before']);
+          expect(JSON.parse(await shared.getLoadedAgents().get('Sum')!.execute({ query: 'add 2 and 3' }))).toMatchObject({ answer: 5 });
+          expect((await learn(shared)).message).toContain('already exists');
+          expect(JSON.parse(await shared.execute({ action: 'delete', name: 'Sum' }))).toMatchObject({ status: 'success' });
+          expect(readdirSync(join(home, 'agents')).sort()).toEqual(['.learned.json', '.put-away']);
+          expect(readFileSync(list(), 'utf8')).toBe('{}');
+          // What was known of it, and the version before, lie beside it.
+          expect(readdirSync(join(home, 'agents', '.put-away')).map(name => name.replace(/^\d+-/, '')).sort()).toEqual(['sum_agent.js', 'sum_agent.js.before', 'sum_agent.js.learned']);
+        });
+
+        it('goes on using the old one when the new one cannot take its place', async () => {
+          const { mend, shared } = await learnt(`${adds(sum)}\n// new`);
+          const old = shared.getLoadedAgents().get('Sum');
+          mkdirSync(`${file()}.before`);
+          expect((await mend()).message).toContain('could not take the place of the old one');
+          expect(shared.getLoadedAgents().get('Sum')).toBe(old);
+          expect(readFileSync(file(), 'utf8')).toBe(adds(sum));
+          expect(readdirSync(join(home, 'agents')).filter(name => name.includes('.new.'))).toEqual([]);
+        });
+
+        it('asks with a card that says what is wrong, and a yes to "create" for the session is none for this', async () => {
+          vi.stubEnv('OPENRAPPTER_HOME', home); vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(home, 'needs-mend'));
+          try {
+            const shared = new LearnNewAgent(join(home, 'agents'));
+            shared.useProvider(model([adds(sum)]).provider);
+            await learn(shared);
+            await answer((await listOpen())[0].id, 3, 'cli');
+            expect(await learn(shared)).toMatchObject({ status: 'success' });
+            const old = readFileSync(file(), 'utf8');
+            const mend = async () => JSON.parse(await shared.execute({ action: 'mend', name: 'Sum', description: 'it says\n41' }));
+            expect(await mend()).toMatchObject({ approval: 'pending' });
+            const [card] = await listOpen();
+            expect(card.title).toBe('OpenRappter wants to write Sum anew and load it.');
+            expect(card.ctx).toMatch(/^add numbers\nWhat is wrong: it says 41\nThe one there now stays/);
+            await answer(card.id, 2, 'cli');
+            expect(await mend()).toMatchObject({ approval: 'declined' });
+            expect(readFileSync(file(), 'utf8')).toBe(old);
+          } finally { vi.unstubAllEnvs(); }
+        });
+
+        it('mends only what was learned here', async () => {
+          const { shared } = await learnt();
+          for (const name of ['Shell', '', 'Fax']) expect(JSON.parse(await shared.execute({ action: 'mend', name, description: 'x' })).message).toMatch(/no ability called/);
+        });
+      });
+
       it('cannot touch a file of the person while it is tried, and that is no fault of it', async () => {
         const mine = join(home, 'mine.txt');
         writeFileSync(mine, 'mine');
@@ -406,7 +548,7 @@ describe('Assistant (direct Copilot API)', () => {
           return (await learn(shared)).status === 'success';
         };
         for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。'], ['5', '2,3,5,7'], ['1000', '1,000'], ['7', '7.0'], ['서울', '서울은 큽니다'], ['3', '2-3']]) expect(await kept(wanted, said), said).toBe(true);
-        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['3', 'It is -3.']]) expect(await kept(wanted, said), said).toBe(false);
+        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['3', 'It is -3.'], ['3', 'It is \u22123.']]) expect(await kept(wanted, said), said).toBe(false);
       });
 
       it('installs only what it takes in itself', async () => {

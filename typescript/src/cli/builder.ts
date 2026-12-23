@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, prove, realDeps, repair } from '../builder/index.js';
+import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, prove, realDeps, record, repair, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings, workList } from '../findings/pack.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
@@ -35,10 +35,13 @@ export function registerBuilderCommand(program: Command): void {
     for (const [id, a] of Object.entries(s.attempts)) {
       console.log(`${id}  ${a.outcome.padEnd(8)}  ${a.pr ? `#${a.pr}  ` : ''}${a.subject}${a.waiting ? ` (${a.waiting})` : a.why ? ` (${a.why})` : ''}`);
     }
+    const { row, good, all, broke } = record(s);
+    if (all) console.log(`In a row as it made them: ${row}. Of the last ${all}: ${good}.${broke ? ` Last that was not: #${broke.pr} (${broke.why}).` : ''}`);
     const item = next(workList(home, set.faults), s);
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
+    if (set.mode !== 'off' && s.stuck) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
   });
   cmd.command('run [finding]').description('Build one finding now')
     .option('--local', 'Stop before pushing; leave the result in the builder\'s own checkout')
@@ -74,10 +77,16 @@ export function registerBuilderCommand(program: Command): void {
   cmd.command('tick', { hidden: true }).action(async () => {
     const home = homeDir();
     const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
-    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) deps.log(text);
+    let blind = '';
+    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) { deps.log(text); if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.'; }
     // Finish what is open before starting something new.
     const mended = await repair(home, deps);
     const done = mended.status === 'nothing' ? await build(home, deps) : mended;
     deps.log(done.message);
+    // Nobody is there to read this. Said where the owner looks, or a builder that is on and never builds looks like one that is well.
+    const why = /no coding assistant found|gh is not signed in/.test(done.message) ? done.message : blind;
+    const s = buildState(home);
+    s.stuck = why ? { why, since: s.stuck?.since ?? Date.now(), times: (s.stuck?.times ?? 0) + 1 } : undefined;
+    storeState(home, s);
   });
 }

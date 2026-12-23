@@ -6,7 +6,7 @@
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
+import { appendFileSync, constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
 import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from 'node:os';
 import { delimiter, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -16,8 +16,8 @@ import { closeFinding, findings, note, settle, type Finding } from '../findings/
 import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
-import { buildSettings, buildState, conflicts, failedChecks, folder, holdsMerge, maxRefusals, maxRepairs, mayStart, needsPerson, next, openPulls, pull, storeState, toRepair,
-  maxReads, objection, type Attempt, type Settings } from './state.js';
+import { buildSettings, buildState, cameBack, conflicts, failedChecks, folder, holdsMerge, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, next, objection, openPulls, pull, storeState,
+  toRepair, type Attempt, type Settings } from './state.js';
 import { addMiss, misses } from './misses.js';
 import { endAll, liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
@@ -196,15 +196,22 @@ async function trials(copy: string, files: string[], ms: number) {
  * says which builder made it, and only one whose builder is gone is taken away.
  */
 export function sweepLive(where = tmpdir()) {
+  // The folder for such things can be everybody's: only real folders of this user, no links that lead to somebody else's.
+  const mine = (at: string) => { const is = lstatSync(at, { throwIfNoEntry: false }); return !!is?.isDirectory() && is.uid === process.getuid?.(); };
   for (const name of readdirSync(where)) {
     if (!/^live-\w{6}$/.test(name)) continue;
-    const at = join(where, name);
-    let pid = 0;
-    try { pid = Number(readFileSync(join(at, 'builder'), 'utf8')); } catch { continue; } // Not one of these, or not ours to read.
-    if (!Number.isInteger(pid) || pid < 2) continue;
-    try { process.kill(pid, 0); continue; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }
-    try { endAll(realpathSync(join(at, 'm'))); } catch { /* It had not got to its member. */ }
-    try { rmSync(at, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* The next one tries again. */ }
+    const at = join(where, name), member = join(at, 'm');
+    try {
+      if (!mine(at)) continue;
+      const pid = Number(readFileSync(join(at, 'builder'), 'utf8'));
+      if (!Number.isInteger(pid) || pid < 2) continue;
+      try { process.kill(pid, 0); continue; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }
+      // While something of it still runs, the folder stays: it is what the next sweep finds it by.
+      if (mine(member) && !endAll(realpathSync(member))) continue;
+      const all = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
+      for (const inside of readdirSync(at)) if (inside !== 'builder') rmSync(join(at, inside), all);
+      rmSync(at, all); // The note goes last, for the same reason.
+    } catch { /* Not one of these, or the next one tries again. */ }
   }
 }
 
@@ -715,7 +722,10 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
       }
       claim = mine;
     }
-    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, reran: undefined, broken: undefined, repairs: undefined, unsaid: undefined, words: undefined, foreign: !f.from.includes('here'), fault: f });
+    const seen = buildState(home);
+    cameBack(seen, f);
+    storeState(home, seen);
+    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, reran: undefined, broken: undefined, repairs: undefined, unsaid: undefined, words: undefined, mended: undefined, foreign: !f.from.includes('here'), fault: f });
     const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: claim ?? '', holds: sha => { claim = sha; }, started: () => {
       started = true;
       const s = buildState(home);
@@ -1229,6 +1239,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     // One from before its words were noted: what is there now is taken for its own.
     const known = s.attempts[f.id].words ?? [wordsOf(now)];
     const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, words: [...known, wordsOf({ title, body })], approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
+      mended: mend.read ? 'repaired after an outside read' : mend.conflict ? s.attempts[f.id].mended : 'its checks failed',
       waiting: 'repaired; its checks run again', unsaid: { title, after: mend.head, read: mend.read, draft: s.attempts[f.id].outcome === 'draft' || !!s.attempts[f.id].unsaid?.draft } });
     storeState(home, s);
     // GitHub may still show the old commit for a moment; the push went through, so the new one is there.
@@ -1293,6 +1304,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
     if (!a?.pr) continue;
     const was = JSON.stringify(a);
     const look = () => lookAt(deps, repo!, a.pr!);
+    let ended: 'nobody' | 'main' | 'somebody' | undefined;
     try {
       let p = await look();
       // First of all: with main taken in it is still its own, also for the words that are not said yet.
@@ -1359,6 +1371,8 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
         // Not merged under the words of the change before.
         if (mute && !failed.length) wait = mute;
+        // Looking at GitHub takes a while. Whoever switched merging off meanwhile, or took a place back, meant this one too.
+        if (!wait) wait = holdsMerge(buildSettings(home), a, isBehind ? { ...p, mergeStateStatus: 'CLEAN' } : p);
         if (wait) a.waiting = wait;
         else {
           // The exact commit that was read, or nothing. Never with admin rights.
@@ -1366,6 +1380,8 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
           p = await look();
         }
       }
+      // Without an answer about who added what, it is not counted for the builder.
+      if (p.state !== 'OPEN') ended = p.headRefOid === a.head ? 'nobody' : await onlyTookInMain(deps, repo!, a.head!, p.headRefOid).catch(() => false) ? 'main' : 'somebody';
       if (p.state === 'MERGED') {
         Object.assign(a, { outcome: 'merged', tries: 0, at: Date.now(), mergedAt: Date.parse(p.mergedAt ?? '') || undefined, waiting: undefined });
         closeFinding(home, id, `fixed in #${a.pr}`);
@@ -1376,6 +1392,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
     // A repair can finish while this waits for GitHub. What it wrote is newer than what was looked at here.
     if (JSON.stringify(s.attempts[id]) !== was) continue;
     s.attempts[id] = a;
+    if (ended) keepScore(s, id, ended, a.mergedAt);
     storeState(home, s);
     if (!a.unsaid) rmSync(wordsFor(home, id), { force: true });
   }

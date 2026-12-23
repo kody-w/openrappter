@@ -125,11 +125,13 @@ export const pull = z.object({
   statusCheckRollup: z.object({ name: z.string().nullish(), context: z.string().nullish(), status: z.string().nullish(),
     conclusion: z.string().nullish(), state: z.string().nullish(), detailsUrl: z.string().nullish() }).array(),
 });
+/** A person made it a draft, to hold it. */
+const heldAsDraft = (a: Attempt, p: z.infer<typeof pull>) => p.isDraft && a.outcome !== 'draft' && !a.unsaid?.draft;
 /** Checks that ran to the end and failed. None while one still runs, or once somebody wrote on it, reviewed it (an approval is
  * for the commit it was given to) or changed it: then it is theirs. */
 /** Still the builder's own: at the commit it made, and nobody wrote on it or holds it. */
 const untouched = (a: Attempt, p: z.infer<typeof pull>) => p.headRefOid === a.head && !p.comments.length && !p.reviews.length &&
-  !(p.isDraft && a.outcome !== 'draft' && !a.unsaid?.draft); // A person made it a draft, to hold it.
+  !heldAsDraft(a, p);
 /** It conflicts with main. GitHub runs no checks then, so nothing ever fails and it would wait for good, in the way of the next. */
 export const conflicts = (a: Attempt, p: z.infer<typeof pull>) => p.state === 'OPEN' && p.mergeStateStatus === 'DIRTY' && untouched(a, p);
 export function failedChecks(a: Attempt, p: z.infer<typeof pull>) {
@@ -144,14 +146,17 @@ export const maxRepairs = 2;
 /** How often an objection on GitHub may start a repair of one pull request, so that a reader and a writer who differ do not go on for ever. */
 export const maxReads = 3;
 /**
- * The newest objection on its own pull request that it may act on. Anybody can write there, so only in one form: from an account the
- * owner named, beginning with "Not yet" or "Fix first", and naming the very commit that lies there now. The rest is for a person.
+ * What readers hold against its own pull request, when it may act on that. Anybody can write there, so only in one form: from an
+ * account the owner named, beginning with "Not yet" or "Fix first", and naming the very commit that lies there now. And only when
+ * that is the last word: after "I was wrong", "I take this over", a review, or when a person holds it as a draft, it is theirs.
  */
 export function objection(set: Settings, a: Attempt, p: z.infer<typeof pull>) {
-  if (p.state !== 'OPEN' || !a.head || p.headRefOid !== a.head) return undefined;
+  if (p.state !== 'OPEN' || !a.head || p.headRefOid !== a.head || p.reviews.length || heldAsDraft(a, p)) return undefined;
   const readers = set.readers.map(name => name.toLowerCase());
-  return p.comments.filter(({ id, body, author }) => id && readers.includes((author?.login ?? '').toLowerCase()) &&
-    /^[\s*_#>]*(?:not yet|fix first)\b/i.test(body) && new RegExp(`\\b${a.head!.slice(0, 7)}`).test(body)).at(-1);
+  const holds = ({ id, body, author }: (typeof p.comments)[number]) => !!id && readers.includes((author?.login ?? '').toLowerCase()) &&
+    /^[\s*_#>]*(?:not yet|fix first)\b/i.test(body) && new RegExp(`\\b${a.head!.slice(0, 7)}`).test(body);
+  const last = p.comments.at(-1), against = p.comments.filter(holds);
+  return last && holds(last) ? { ids: against.map(({ id }) => id), words: against.map(({ body }) => body).join('\n\n---\n\n') } : undefined;
 }
 /** How often GitHub may refuse to run a check again before a person is told. */
 export const maxRefusals = 3;

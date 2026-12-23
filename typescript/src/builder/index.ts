@@ -742,7 +742,8 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
   if (!found) return nothing;
   if (why) return refused(why);
   const [id, a] = found;
-  if (!opts.id && a.broken?.read) opts = { ...opts, read: a.broken.read };
+  const heard = !opts.id && !!a.broken?.read; // Not given by hand: an objection on GitHub.
+  if (heard) opts = { ...opts, read: a.broken!.read };
   // The words it was built from: a fault of another member is not on this one's own list, and may be gone from there.
   const own = findings(home, true).find(item => item.id === id);
   const f = a.fault ?? (own && { ...own, from: ['here'] });
@@ -758,11 +759,17 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
     let started = false;
     // Counted from here: whatever ends it early must not have it begin again for ever, ahead of everything else.
     if (!opts.read) change({ repairs: (a.repairs ?? 0) + 1 });
-    else if (a.broken?.read) change({ reads: (a.reads ?? 0) + 1, broken: undefined });
     const gaveUp = (message: string): Result => { change({ waiting: message.slice(0, 300) }); return { status: 'gave-up', message: `#${a.pr}: ${message}` }; };
     try {
       // Somebody may have started the check again since, merged it, or taken it over. gh shows the newest attempt's log.
       const p = await lookAt(deps, repo, a.pr!);
+      if (heard) {
+        // Since then it can have been taken back, or taken over, or the owner no longer names who said it.
+        const against = objection(buildSettings(home), a, p);
+        if (!against) { change({ broken: undefined }); return { status: 'nothing', message: `#${a.pr}: the objection does not stand any more, or somebody holds it; it is left alone.` }; }
+        opts = { ...opts, read: against.words };
+        change({ reads: (a.reads ?? 0) + 1, broken: undefined, heard: [...new Set([...a.heard ?? [], ...against.ids])].slice(-50) });
+      }
       if (opts.read && (p.state !== 'OPEN' || p.headRefOid !== a.head)) return { status: 'nothing', message: `#${a.pr} is not open at the commit this machine made; it is left alone.` };
       const failed = p.state === 'OPEN' && !opts.read ? failedChecks(a, p) : [];
       const conflict = !opts.read && conflicts(a, p);
@@ -796,7 +803,8 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       if (done.status === 'opened') {
         // What it let through is a fault of its own, and worth more than this change: every later one goes the same way.
         if (opts.read && missed) addMiss(home, { ...missed, found: opts.read });
-        if (opts.read && thoughtGood) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
+        // Not about a change that itself came from such a miss: one would call for the next for ever.
+        if (opts.read && thoughtGood && !f.subject.startsWith('the builder let a fault through')) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
         return done;
       }
       if (done.status === 'not-code' && !opts.read) change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
@@ -1277,11 +1285,12 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
           } else if (isBehind) wait = 'GitHub says it is behind main';
         }
         const failed = failedChecks(a, p), against = objection(set, a, p);
+        if (!against && a.broken?.read) a.broken = undefined; // Taken back, or somebody holds it now.
         if (against) {
           // Once for each. What it does about it, and what it may merge, are as for words given by hand.
-          if (!a.heard?.includes(against.id)) {
-            a.heard = [...a.heard ?? [], against.id].slice(-50);
-            if ((a.reads ?? 0) < maxReads) a.broken = { head: a.head!, read: against.body };
+          if (against.ids.some(one => !a.heard?.includes(one))) {
+            a.heard = [...new Set([...a.heard ?? [], ...against.ids])].slice(-50);
+            if ((a.reads ?? 0) < maxReads) a.broken = { head: a.head!, read: against.words };
           }
           wait = a.broken?.read ? 'a reader holds something against it; to be repaired' : 'a reader holds something against it; a person decides';
         } else if (conflicts(a, p)) {

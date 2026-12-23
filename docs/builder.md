@@ -102,8 +102,9 @@ for by hand, on this machine. Comments on GitHub do not start it, because anybod
 ```
 
 Then a comment on its own pull request starts the repair when it comes from that account, begins with "Not yet" or "Fix first", and
-names the commit that lies there now. At most three times for one pull request, and each counts toward `perDay`. Name only accounts
-whose every comment you would act on yourself: their words go to your assistant. What it may merge does not change: once somebody
+names the commit that lies there now. It has to be the last word: once anybody writes something else, reviews it or makes it a
+draft, it is theirs. At most three times for one pull request, and each counts toward `perDay`. Name only accounts whose every
+comment you would act on yourself: their words go to your assistant. An AI that is signed in as you writes under your name. What it may merge does not change: once somebody
 wrote on it, a person merges it. None of this counts as one of the two repairs.
 
 Once repaired, it notes a second fault, about **itself**: which step let this through. That one is built like any other, and

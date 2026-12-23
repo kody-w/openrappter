@@ -777,7 +777,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
   const branch = `build/${id}`;
   return atWork(home, set, id, async clean => {
     const git = gitIn(clean);
-    let started = false;
+    let started = false, ids: string[] | undefined;
     // Counted from here: whatever ends it early must not have it begin again for ever, ahead of everything else.
     if (!opts.read) change({ repairs: (a.repairs ?? 0) + 1 });
     const gaveUp = (message: string): Result => { change({ waiting: message.slice(0, 300) }); return { status: 'gave-up', message: `#${a.pr}: ${message}` }; };
@@ -789,6 +789,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
         const against = objection(buildSettings(home), a, p);
         if (!against) { change({ broken: undefined }); return { status: 'nothing', message: `#${a.pr}: the objection does not stand any more, or somebody holds it; it is left alone.` }; }
         opts = { ...opts, read: against.words };
+        ids = against.ids;
         change({ reads: (a.reads ?? 0) + 1, broken: undefined, heard: [...new Set([...a.heard ?? [], ...against.ids])].slice(-50) });
       }
       if (opts.read && (p.state !== 'OPEN' || p.headRefOid !== a.head)) return { status: 'nothing', message: `#${a.pr} is not open at the commit this machine made; it is left alone.` };
@@ -814,7 +815,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       const thoughtGood = a.approved && a.outcome === 'opened';
       const missed = opts.read && thoughtGood ? { pr: a.pr!, head: a.head!, base: (await git('merge-base', base, a.head!)).trim(), fault: { kind: f.kind, subject: f.subject, detail: f.detail }, said: { cause: p.title, change: p.title, left: '' } } : undefined;
       const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: a.head!, holds: () => undefined,
-        mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names, read: !!opts.read, unsettled, conflict, fork }, started: () => {
+        mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names, read: !!opts.read, heard: ids, unsettled, conflict, fork }, started: () => {
           started = true;
           const s = buildState(home);
           if (!opts.asked) s.runs = [...s.runs, Date.now()].slice(-50);
@@ -847,7 +848,7 @@ function remember(home: string, f: Finding, change: Partial<Attempt> & Pick<Atte
 
 interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[]; breaker?: string[] }; repo: string; f: PackFinding;
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void;
-  mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[]; read?: boolean; unsettled?: string[]; conflict?: boolean; fork?: string } }
+  mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[]; read?: boolean; /** The objections on GitHub that this repair answers. */ heard?: string[]; unsettled?: string[]; conflict?: boolean; fork?: string } }
 
 /**
  * The breaker's copies lie outside the home folder: what the builder knows and has written down is not next to them. Each is in
@@ -1207,6 +1208,17 @@ Built by \`openrappter builder\` (docs/builder.md).
     if (stopping || (!opts.asked && buildSettings(home).mode === 'off')) return { status: 'gave-up', message: 'Stopped by hand' };
     // It took a while. Whoever wrote on it, closed it, or got the check through meanwhile has it now.
     const now = await lookAt(deps, repo, mend.pr);
+    if (mend.heard) {
+      const a = buildState(home).attempts[f.id], against = objection(buildSettings(home), a, now);
+      if (!against) return { status: 'gave-up', message: 'left alone: the objection was taken back, or somebody holds it now' };
+      if (against.ids.some(one => !mend.heard!.includes(one))) {
+        // More is held against it by now. This repair does not know of that, and after it the words would name an old commit.
+        const s = buildState(home);
+        if ((a.reads ?? 0) < maxReads) Object.assign(s.attempts[f.id], { broken: { head: mend.head, read: against.words } });
+        storeState(home, s);
+        return { status: 'gave-up', message: 'more was held against it meanwhile; to be repaired with all of it' };
+      }
+    }
     if (now.state !== 'OPEN' || now.headRefOid !== mend.head || !mend.read && !failedChecks(buildState(home).attempts[f.id], now).length && !conflicts(buildState(home).attempts[f.id], now)) return { status: 'gave-up', message: 'left alone: it changed hands while it was being repaired' };
     const next = await commit(clean, kept.tree, mend.head, `${title}\n\n${mend.read ? 'Repair after an outside read' : mend.conflict ? 'Settle a conflict with main' : `Repair after ${mend.names.join(', ')} failed`}; takes in main.\n\nfinding ${f.id}\nWritten by ${asked.writer[0].split('/').pop()}, read by ${asked.reader[0].split('/').pop()}.`, base);
     // Only on top of the commit it knows: whoever pushed meanwhile keeps their work.

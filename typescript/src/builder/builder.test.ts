@@ -1465,6 +1465,31 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         expect(tip()).toBe(was);
         expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
       });
+      it.each(ways)('%s, while the repair runs', async (_, then) => {
+        const was = tip();
+        now();
+        await followPulls(home, deps());
+        let looks = 0;
+        const later = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && args[0] === 'pr' && ++looks === 2) { then(); now(); } return deps().gh(...args); } };
+        expect((await repair(home, later)).message).toContain('left alone');
+        expect(looks).toBe(2);
+        expect(tip()).toBe(was);
+      });
+    });
+
+    it('begins again with all of it when more is held against it while the repair runs', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      const was = tip();
+      say(`Not yet, at ${was}: the first thing`);
+      await follow();
+      let looks = 0;
+      const later = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && args[0] === 'pr' && ++looks === 2) { say(`Not yet, at ${was}: the second thing`); pr = { ...pr, comments: said }; } return deps().gh(...args); } };
+      expect((await repair(home, later)).message).toContain('more was held against it meanwhile');
+      expect(tip()).toBe(was);
+      rmSync(join(root, 'asked'));
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      const task = readFileSync(join(root, 'asked'), 'utf8');
+      for (const thing of ['the first thing', 'the second thing']) expect(task).toContain(thing);
     });
 
     it('gives the writer all that is held against it, and tries again when only the looking failed', async () => {

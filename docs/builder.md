@@ -84,7 +84,7 @@ A pull request that conflicts with main gets no checks from GitHub at all. The w
 both sides, with what git says of each, and the same road follows. A test of
 main's that git joined without a conflict stays as git made it, to the byte. Where it is in conflict it must keep its lines,
 whatever is added beside them: only one may become part of a longer line that has both changes, and the reader is shown each
-line that is new there. An outside read can ask for up to three lines of a test to be changed.
+line that is new there; whether a line still means what it did is for the reader to see. An outside read can ask for up to three lines of a test to be changed.
 What main deleted stays deleted.
 
 After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,
@@ -95,8 +95,17 @@ reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alo
 Checks and the builder's own reader miss things. `openrappter builder repair <number> --read <file>` gives the writer the
 words of whoever read and tried the pull request, and the same road follows: checks, reader, breaker, and a push on top of the
 branch only without an objection. It works on a pull request this machine opened, still at the commit it made. It is asked
-for by hand, on this machine: comments on GitHub never start it, because anybody can write those. It does not count as one
-of the two repairs.
+for by hand, on this machine. Comments on GitHub do not start it, because anybody can write those, until the owner names whose do:
+
+```json
+{ "builder": { "readers": ["your-github-name"] } }
+```
+
+Then a comment on its own pull request starts the repair when it comes from that account, begins with "Not yet" or "Fix first", and
+names the commit that lies there now. It has to be the last word: once anybody writes something else, reviews it or makes it a
+draft, it is theirs. At most three times for one pull request, and each counts toward `perDay`. Name only accounts whose every
+comment you would act on yourself: their words go to your assistant. An AI that is signed in as you writes under your name. What it may merge does not change: once somebody
+wrote on it, a person merges it. None of this counts as one of the two repairs.
 
 Once repaired, it notes a second fault, about **itself**: which step let this through. That one is built like any other, and
 because it changes the builder's own code, a person merges it.

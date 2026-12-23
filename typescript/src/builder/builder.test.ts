@@ -1498,6 +1498,155 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine().repairs).toBe(1);
   });
 
+  describe('when a reader holds something against it on GitHub', () => {
+    let said: { id: string; body: string; author: { login: string } }[];
+    const say = (body: string, login = 'Reader-One') => { said.push({ id: `c${said.length}`, body, author: { login } }); };
+    const listen = (readers: string[] = ['reader-one'], more = {}) => configure({ mode: 'pr', repo: 'someone/rappter', readers, ...more });
+    const follow = async () => { pr = { ...failing(tip()), statusCheckRollup: [], comments: said }; return (await followPulls(home, deps())).join(); };
+    beforeEach(() => { said = []; writer(`fs.appendFileSync('${join(root, 'asked')}',task);fs.appendFileSync('src.js',' more');fs.appendFileSync('src.test.ts','\\nmore');` + says()); });
+
+    it('repairs it by itself, once, and notes that it let the fault through', async () => {
+      listen();
+      const was = tip();
+      say(`**Not yet.** Read at ${was}. It fails with two at once.`);
+      expect(await follow()).toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      expect(readFileSync(join(root, 'asked'), 'utf8')).toContain('It fails with two at once.');
+      expect(tip()).not.toBe(was);
+      expect(findings(home).map(item => item.subject)).toContain('the builder let a fault through in #7');
+      expect(misses(home).at(-1)).toMatchObject({ pr: 7, head: was });
+      // The same words are about the commit before, and it does not merge what somebody wrote on.
+      expect(await follow()).not.toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(calls.some(args => args[1] === 'merge')).toBe(false);
+    });
+
+    it.each([
+      ['nobody is named', [], 'reader-one', (at: string) => `Not yet. ${at}`], ['it is somebody else', ['reader-one'], 'reader-one2', (at: string) => `Not yet. ${at}`],
+      ['it names no commit', ['reader-one'], 'reader-one', () => 'Not yet.'], ['it names another commit', ['reader-one'], 'reader-one', () => `Not yet. ${'a'.repeat(40)}`],
+      ['it holds nothing against it', ['reader-one'], 'reader-one', (at: string) => `**No objection.** It said "Not yet" before. ${at}`],
+    ] as const)('leaves it alone when %s', async (_, readers, login, body) => {
+      listen([...readers]);
+      const was = tip();
+      say(body(was), login);
+      expect(await follow()).not.toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(was);
+    });
+
+    describe('leaves it alone when, after the objection,', () => {
+      const ways: [string, () => void][] = [
+        ['the reader takes it back', () => say(`No objection at ${tip()}, I was wrong`)],
+        ['somebody else takes it over', () => say('I take this one over, please leave it', 'Somebody')],
+        ['somebody reviews it', () => { more = { reviews: [{ state: 'COMMENTED' }] }; }],
+        ['a person makes it a draft', () => { more = { isDraft: true }; }],
+        ['the owner names nobody any more', () => listen([])],
+      ];
+      let more: object;
+      beforeEach(() => { more = {}; listen(); say(`Not yet, at ${tip()}`); });
+      const now = () => { pr = { ...failing(tip()), statusCheckRollup: [], comments: said, ...more }; };
+      it.each(ways)('%s, before it looks', async (_, then) => {
+        const was = tip();
+        then(); now();
+        await followPulls(home, deps());
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+        expect(tip()).toBe(was);
+      });
+      it.each(ways)('%s, between the look and the repair', async (_, then) => {
+        const was = tip();
+        now();
+        expect((await followPulls(home, deps())).join()).toContain('to be repaired');
+        then(); now();
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+        expect(tip()).toBe(was);
+        expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      });
+      it.each(ways)('%s, while the repair runs', async (_, then) => {
+        const was = tip();
+        now();
+        await followPulls(home, deps());
+        let looks = 0;
+        const later = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && args[0] === 'pr' && ++looks === 2) { then(); now(); } return deps().gh(...args); } };
+        expect((await repair(home, later)).message).toContain('left alone');
+        expect(looks).toBe(2);
+        expect(tip()).toBe(was);
+      });
+    });
+
+    it('begins again with all of it when more is held against it while the repair runs', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      const was = tip();
+      say(`Not yet, at ${was}: the first thing`);
+      await follow();
+      let looks = 0;
+      const later = { ...deps(), gh: async (...args: string[]) => { if (args[1] === 'view' && args[0] === 'pr' && ++looks === 2) { say(`Not yet, at ${was}: the second thing`); pr = { ...pr, comments: said }; } return deps().gh(...args); } };
+      expect((await repair(home, later)).message).toContain('more was held against it meanwhile');
+      expect(tip()).toBe(was);
+      rmSync(join(root, 'asked'));
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      const task = readFileSync(join(root, 'asked'), 'utf8');
+      for (const thing of ['the first thing', 'the second thing']) expect(task).toContain(thing);
+    });
+
+    it('gives the writer all that is held against it, and tries again when only the looking failed', async () => {
+      listen();
+      say(`Not yet, at ${tip()}: the first thing`);
+      say(`Fix first, at ${tip()}: the second thing`);
+      await follow();
+      const looks = deps();
+      await repair(home, { ...looks, gh: async () => { throw new Error('no network'); } });
+      expect(mine().reads ?? 0).toBe(0);
+      expect(await repair(home, looks)).toMatchObject({ status: 'opened' });
+      const task = readFileSync(join(root, 'asked'), 'utf8');
+      for (const thing of ['the first thing', 'the second thing']) expect(task).toContain(thing);
+    });
+
+    it('notes no miss about a change that came from a miss', async () => {
+      listen();
+      const s = buildState(home);
+      s.attempts[f.id].fault = { ...f, from: ['here'], subject: 'the builder let a fault through in #3' };
+      storeState(home, s);
+      say(`Not yet, at ${tip()}`);
+      await follow();
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      expect(findings(home).filter(item => item.subject.startsWith('the builder let'))).toEqual([]);
+    });
+
+    it('stops after three, and keeps to what it may do in a day', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      for (let time = 0; time < 3; time++) {
+        say(`Fix first, at ${tip().slice(0, 8)}: number ${time}`);
+        await follow();
+        expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      }
+      const was = tip();
+      say(`Fix first, at ${was.slice(0, 8)}: once more`);
+      expect(await follow()).toContain('a person decides');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(was);
+    });
+
+    it('does not begin again for ever with one it cannot settle', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      say(`Not yet, at ${tip()}`);
+      await follow();
+      writer(`console.log(JSON.stringify({fixed:false,reason:'it is right as it is'}))`);
+      expect((await repair(home, deps())).message).toContain('it is right as it is');
+      await follow();
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+    });
+
+    it('leaves it alone when the builder is off or has done its share for the day', async () => {
+      for (const more of [{ mode: 'off' }, { perDay: 1 }]) {
+        listen(['reader-one'], more);
+        const s = buildState(home); s.runs = [Date.now()]; storeState(home, s);
+        said = []; say(`Not yet, at ${tip()}, ${JSON.stringify(more)}`);
+        await follow();
+        expect((await repair(home, deps())).status).toMatch(/refused|nothing/);
+      }
+    });
+  });
+
   it('repairs what an outside read found, though every check passed and somebody wrote on it', async () => {
     const before = tip();
     pr = { ...pr, comments: [{ id: 'c' }] };
@@ -1660,6 +1809,41 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         ['puts between marks of a comment', `/*\n${added}\n*/`], ['puts where it is never reached', `if (false) {\n${added}\n}`],
         ['returns before', `return;\n${added}`], ['turns round', swap(line => line.replace('.toBe(', '.not.toBe('))], ['adds one line to', `${added}\nexpect(mine).toBe(1);`],
       ])('%s, where there is no conflict', async (_, result) => { await elsewhere(result, false); });
+
+      it.each([['/*', '*/'], ['return;', ''], ['if (false) {', '}']])('silences with a line that the file has already (%s): the reader is shown it all the same', async (before, after) => {
+        const has = `import { a } from 'x';\n${old}${before}\n${after}\n`;
+        main('long.test.ts', has);
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        const theirs = lines('theirs', 3);
+        await both('long.test.ts', has.replace('{ a }', '{ a, mine }'), `${has.replace('{ a }', '{ a, theirs }')}${theirs}`, `${has.replace('{ a }', '{ a, mine, theirs }')}${before}\n${theirs}\n${after}`);
+        const shown = readFileSync(join(root, 'read'), 'utf8');
+        for (const at of [32, 34]) expect(shown).toContain(`long.test.ts:${at}: ${before}`);
+      });
+
+      it('is found among the brackets of a long file', async () => {
+        const many = Array.from({ length: 100 }, (_, i) => `it('does ${i}', () => {\n  expect(${i}).toBe(${i});\n});`).join('\n');
+        const own = (word: string) => `\nit('${word}', () => {\n  expect(${word}).toBe(1);\n});`;
+        main('long.test.ts', many);
+        const seen = async (result: string) => {
+          reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+          return both('long.test.ts', many + own('mine'), many + own('theirs'), result).then(() => readFileSync(join(root, 'read'), 'utf8').split('These lines are new in tests that main has')[1] ?? '');
+        };
+        const shown = await seen(`${many}${own('mine')}\nif (false) {${own('theirs')}\n}`);
+        expect(shown).toContain('if (false) {');
+        expect(shown.split('\n').filter(line => line.includes('long.test.ts:')).length).toBeLessThan(10);
+      });
+
+      it('may add a test that runs on some systems only, and is told by name of a line that skips', async () => {
+        const add = async (line: string) => {
+          writer(`fs.writeFileSync('src.js',String(Math.random()));fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('long.test.ts',fs.readFileSync('long.test.ts','utf8')+${JSON.stringify('\n')}+${JSON.stringify(line)});` + says());
+          return repair(home, deps(), { id: '7', asked: true, read: 'A test for it.' });
+        };
+        expect((await add("it.skip('x', () => {});")).message).toContain("keeps tests from running: long.test.ts: it.skip('x'");
+        for (const line of ["pytest.skip('later', allow_module_level=True)", "@unittest.skipIf(True, '')", 'ctx.skip();', "it.each([1]).skip('x', () => {});", "describe.skipIf(true)('x', () => {});", "it.runIf(false)('x', () => {});", "it.skipIf(!0)('x', () => {});", "it.fails('x', () => {});"]) {
+          expect((await add(line)).message).toContain('keeps tests from running');
+        }
+        expect(await add("it.skipIf(process.platform === 'win32')('x', () => { expect(result.fails).toBe(0); });")).toMatchObject({ status: 'opened' });
+      });
 
       it('changed in a conflict: the reader is shown each new line, also a bracket', async () => {
         main('long.test.ts', `import { a } from 'x';\n${old}`);

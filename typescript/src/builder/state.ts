@@ -61,6 +61,8 @@ const scored = z.object({ id: z.string(), pr: z.int(), at: z.number(), asMade: z
 const state = z.object({
   score: scored.array().default([]),
   runs: z.number().array().default([]), followed: z.number().default(0), started: z.number().default(0),
+  /** Why it could do nothing the last times it started by itself, and since when. */
+  stuck: z.object({ why: z.string(), since: z.number(), times: z.int() }).optional(),
   attempts: z.record(z.string(), attempt).default({}),
 });
 export type State = z.infer<typeof state>;

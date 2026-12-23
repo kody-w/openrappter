@@ -84,7 +84,7 @@ A pull request that conflicts with main gets no checks from GitHub at all. The w
 both sides, with what git says of each, and the same road follows. A test of
 main's that git joined without a conflict stays as git made it, to the byte. Where it is in conflict it must keep its lines,
 whatever is added beside them: only one may become part of a longer line that has both changes, and the reader is shown each
-line that is new there. An outside read can ask for up to three lines of a test to be changed.
+line that is new there; whether a line still means what it did is for the reader to see. An outside read can ask for up to three lines of a test to be changed.
 What main deleted stays deleted.
 
 After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,
@@ -95,8 +95,17 @@ reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alo
 Checks and the builder's own reader miss things. `openrappter builder repair <number> --read <file>` gives the writer the
 words of whoever read and tried the pull request, and the same road follows: checks, reader, breaker, and a push on top of the
 branch only without an objection. It works on a pull request this machine opened, still at the commit it made. It is asked
-for by hand, on this machine: comments on GitHub never start it, because anybody can write those. It does not count as one
-of the two repairs.
+for by hand, on this machine. Comments on GitHub do not start it, because anybody can write those, until the owner names whose do:
+
+```json
+{ "builder": { "readers": ["your-github-name"] } }
+```
+
+Then a comment on its own pull request starts the repair when it comes from that account, begins with "Not yet" or "Fix first", and
+names the commit that lies there now. It has to be the last word: once anybody writes something else, reviews it or makes it a
+draft, it is theirs. At most three times for one pull request, and each counts toward `perDay`. Name only accounts whose every
+comment you would act on yourself: their words go to your assistant. An AI that is signed in as you writes under your name. What it may merge does not change: once somebody
+wrote on it, a person merges it. None of this counts as one of the two repairs.
 
 Once repaired, it notes a second fault, about **itself**: which step let this through. That one is built like any other, and
 because it changes the builder's own code, a person merges it.
@@ -111,6 +120,12 @@ whether it named the fault. The result goes to `<home>/build/proofs.jsonl` with 
 can be judged by what it finds, not by how it reads. One run says that it can, not how often. It uses your assistant's plan
 and runs only when asked.
 
+`openrappter builder` also says how many of its latest pull requests in a row were merged as it first offered them, and which
+was the last that was not, and why. One counts against it when its reader still objected, its checks failed for good, an outside read
+had it repaired, somebody else changed it, it was closed, or the fault came back more than a day after the merge. When only GitHub took main in, it
+counts neither way: a conflict that a person settled there looks the same. Each machine counts its own, from this version on. The count is there
+for you to decide by; it changes nothing about what the builder may merge.
+
 ## What it merges
 
 With `--merge` it merges its own pull request when all of this holds ([the merge rule](hive-protocol.md)):
@@ -121,17 +136,24 @@ With `--merge` it merges its own pull request when all of this holds ([the merge
 - the second reader had no objection left, and the commit is exactly the one that was read
 - nobody commented on it or asked for changes
 - every file in it is in a place it may merge by itself
+- `main` is well (`scripts/main_is_well.py`, asked just before). While it is broken, or nobody can say, nothing goes in by itself
 
 That last list is short on purpose: logging, most terminal screens, the
 changelog and ordinary documentation (`mergeable` in `typescript/src/builder/state.ts`). Everything else waits for a
 person: approvals, sign-in, the pack, the gateway, the updater, agents, installers, dependencies, CI, test settings, saved
 data, `doctor` (it writes the findings, so it must not mark its own work), the merge rule, the builder itself, and anything new nobody listed. The merge rule asks for a real run on a member or for the
-owner's own word there. The builder can now show a run on one member that is thrown away, which is not yet a reason to merge by itself. Many real faults are in the pack and the gateway, so expect to
+owner's own word there. The builder can now show a run on one member that is thrown away, which is a reason to merge by itself only when you say so (below). Many real faults are in the pack and the gateway, so expect to
 merge those yourself. To give your word once for more places, name them:
 
 ```json
 { "builder": { "mergePaths": ["typescript/src/lan/", "typescript/src/cli/pack.ts"] } }
 ```
+
+`openrappter builder on --merge --proven` lets it also merge a fix that **ran on a live member at exactly that commit and held at every
+step**, in the few places where such a run says enough (`tried` in `state.ts`). The updater and the gateway are not among them: a run shows
+that they work, not that they still refuse what they must. All of the list above still holds. A run that could not be made counts as none, and a commit that took in main since is
+another commit. It is off until you turn it on, and it never covers approvals, sign-in, pairing, the choice to update without asking,
+the merge rule or the builder.
 
 A pull request you close without merging is a no: that finding is not built again.
 

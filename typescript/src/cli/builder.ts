@@ -1,45 +1,63 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, prove, realDeps, repair, storeState } from '../builder/index.js';
+import { build, buildSettings, buildState, followPulls, isStuck, mayStart, next, openPulls, prove, realDeps, record, repair, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings, workList } from '../findings/pack.js';
+import { resources } from '../lan/homeostasis.js';
+import { enabled } from '../lan/rest-store.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
 
-async function setMode(home: string, mode: 'off' | 'pr' | 'merge', faults?: 'here' | 'pack') {
+async function setMode(home: string, mode: 'off' | 'pr' | 'merge', faults?: 'here' | 'pack', mergeProven = false) {
   const { data, path } = config(home);
   const old = typeof data.builder === 'object' ? data.builder : {};
-  await saveConfig({ ...data, builder: { ...old, mode, ...(faults ? { faults } : {}) } }, path);
+  await saveConfig({ ...data, builder: { ...old, mode, mergeProven, ...(faults ? { faults } : {}) } }, path);
 }
 const words = { off: 'Builder off.', pr: 'Builder on: it opens pull requests; a person merges them.',
   merge: 'Builder on: it opens pull requests and merges the ones the merge rule allows.' };
+
+/** What would hold the builder back in a pause, asked at this moment and not read from the last look. */
+async function cannotRest(home: string) {
+  if (!enabled(home)) return 'resting is switched off (homeostasis in config.json), and the builder is part of it';
+  const { memory, disk, memoryGB, diskGB } = await resources(home);
+  return !memory ? `this machine is short of memory (${memoryGB.toFixed(1)} GB to spare)` : !disk ? `this machine is short of disk (${Math.floor(diskGB)} GB left)` : undefined;
+}
 
 export function registerBuilderCommand(program: Command): void {
   const cmd = program.command('builder').description('Fix what this copy noticed going wrong with itself: one finding, one pull request');
   cmd.command('on').description('Build by itself while the machine is idle (uses your coding assistant\'s plan)')
     .option('--merge', 'Also merge its own pull requests when every line of the merge rule holds')
+    .option('--proven', 'With --merge: also what ran on a live throwaway member, in the places such a run tries')
     .option('--pack', 'Also work on what paired members say is wrong with them. They can then start work here without a card')
-    .action(async (opts: { merge?: boolean; pack?: boolean }) => {
+    .action(async (opts: { merge?: boolean; proven?: boolean; pack?: boolean }) => {
       if (process.platform === 'win32') {
         process.exitCode = 75;
         return console.error('The builder runs on macOS and Linux. Turn it on on a paired member there; it covers this machine\'s kind of fault too.');
       }
-      await setMode(homeDir(), opts.merge ? 'merge' : 'pr', opts.pack ? 'pack' : 'here');
-      console.log(`${words[opts.merge ? 'merge' : 'pr']} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}`);
+      if (opts.proven && !opts.merge) { process.exitCode = 64; return console.error('--proven goes with --merge.'); }
+      await setMode(homeDir(), opts.merge ? 'merge' : 'pr', opts.pack ? 'pack' : 'here', !!opts.proven);
+      console.log(`${words[opts.merge ? 'merge' : 'pr']}${opts.proven ? ' Also what held on a live member.' : ''} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}`);
     });
   cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
-  cmd.command('status', { isDefault: true }).action(() => {
+  cmd.command('status', { isDefault: true }).action(async () => {
     const home = homeDir();
     const set = buildSettings(home);
     const s = buildState(home);
-    console.log(set.invalid ? 'Builder off: its settings in config.json are not valid.' : words[set.mode]);
+    console.log(set.invalid ? 'Builder off: its settings in config.json are not valid.' : `${words[set.mode]}${set.mode === 'merge' && set.mergeProven ? ' Also what held on a live member.' : ''}`);
     for (const [id, a] of Object.entries(s.attempts)) {
       console.log(`${id}  ${a.outcome.padEnd(8)}  ${a.pr ? `#${a.pr}  ` : ''}${a.subject}${a.waiting ? ` (${a.waiting})` : a.why ? ` (${a.why})` : ''}`);
     }
+    const { row, good, all, broke } = record(s);
+    if (all) console.log(`In a row as it made them: ${row}. Of the last ${all}: ${good}.${broke ? ` Last that was not: #${broke.pr} (${broke.why}).` : ''}`);
     const item = next(workList(home, set.faults), s);
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
-    if (set.mode !== 'off' && s.stuck) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
+    const work = !!item || openPulls(s).length > 0;
+    if (set.mode !== 'off' && work && isStuck(s)) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
+    // It starts only in a pause of this machine. Without a word a machine that never has one looks like a builder that is well.
+    if (set.mode === 'off' || !work || wait) return;
+    const why = await cannotRest(home).catch(() => undefined); // What cannot be told is left out.
+    console.log(`It starts by itself once nobody has used this machine for a minute.${why ? ` Now it would not: ${why}.` : ''}`);
   });
   cmd.command('run [finding]').description('Build one finding now')
     .option('--local', 'Stop before pushing; leave the result in the builder\'s own checkout')

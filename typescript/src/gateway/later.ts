@@ -11,11 +11,15 @@ import { markModel } from './model-state.js';
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
 /** Whether a reply is one of ours for a question that was put aside, and no answer. */
-export const putAside = (text: unknown) => typeof text === 'string' && /^I can't think right now: .+ I saved your question and I'll answer it (?:when I can|then)\.$/.test(text);
+export const putAside = (text: unknown) => typeof text === 'string' && /^I can't think right now: .+ (?:I saved your question and I'll answer it (?:when I can|then)|I keep \d+ questions of this chat already, and did not save this one)\.$/.test(text);
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string };
 type Entry = Question & { id: string; at: string; answer?: string; ran?: string[] };
 const file = () => join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'later.jsonl');
+
+/** So many wait for one chat: a program that asks in a loop would use up the AI again as soon as it opens. */
+const keeps = 10;
+const chatOf = (q: Pick<Question, 'channel' | 'sessionId'>) => `${q.channel} ${q.sessionId}`;
 
 const closedReply = (until: number) => {
   const today = new Date(until).toDateString() === new Date().toDateString();
@@ -30,11 +34,16 @@ export function modelUnavailable(error: unknown) {
 
 export function saveForLater(question: Question, why?: unknown) {
   const path = file();
+  const reply = why instanceof ModelClosedError ? closedReply(why.until) : offlineReply;
+  const before = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  if (parse(before).filter(row => chatOf(row) === chatOf(question)).length >= keeps) {
+    return `${reply.slice(0, reply.indexOf(' I saved your question'))} I keep ${keeps} questions of this chat already, and did not save this one.`;
+  }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const entry = { id: randomUUID(), at: new Date().toISOString(), ...question };
-  appendFileSync(path, JSON.stringify(entry) + '\n', { mode: 0o600 });
+  appendFileSync(path, (before && !before.endsWith('\n') ? '\n' : '') + JSON.stringify(entry) + '\n', { mode: 0o600 });
   chmodSync(path, 0o600);
-  return why instanceof ModelClosedError ? closedReply(why.until) : offlineReply;
+  return reply;
 }
 
 type ChatAssistant = Pick<Assistant, 'getResponse'> & Partial<Pick<Assistant, 'getResponseStreaming'>>;
@@ -66,9 +75,13 @@ export async function chatReply(assistant: ChatAssistant, question: Question, on
   }
 }
 
-function entries(path: string): Entry[] {
-  return readFileSync(path, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+/** A line that was cut off while it was written holds no question any more. It does not keep the others from being answered. */
+function parse(text: string): Entry[] {
+  return text.split('\n').flatMap(line => {
+    try { return line ? [JSON.parse(line)] : []; } catch { return []; }
+  });
 }
+const entries = (path: string) => parse(readFileSync(path, 'utf8'));
 
 function writeEntries(path: string, rows: Entry[]) {
   const tmp = `${path}.${randomUUID()}.tmp`;
@@ -106,7 +119,13 @@ export async function drainLater(
   if (draining || !existsSync(path)) return;
   draining = true;
   try {
-    const queue = entries(path);
+    // One of each chat in turn: whoever saved many does not use up the AI before the others had theirs.
+    const nth = new Map<string, number>();
+    const queue = entries(path).map(entry => {
+      const turn = nth.get(chatOf(entry)) ?? 0;
+      nth.set(chatOf(entry), turn + 1);
+      return { entry, turn };
+    }).sort((a, b) => a.turn - b.turn).map(({ entry }) => entry);
     let available: boolean | undefined, closed = false;
     for (const entry of queue) {
       const { channel, conversationId, sessionId, id } = entry;

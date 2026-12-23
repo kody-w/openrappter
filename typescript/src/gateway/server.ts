@@ -41,7 +41,8 @@ import type { RappterManager } from './rappter-manager.js';
 import { VERSION } from '../version.js';
 import { z } from 'zod';
 import { modelState } from './model-state.js';
-import { cancelDeferredChat, putAside } from './later.js';
+import { cancelDeferredChat, modelUnavailable, putAside } from './later.js';
+import { Shares } from './share.js';
 import { asMessages, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
 
 const DEFAULT_PORT = 18790;
@@ -123,6 +124,7 @@ export class GatewayServer {
   private onAuthTokenUpdate?: (token: string) => void;
 
   // External handlers
+  private readonly shares = new Shares();
   private agentHandler?: (
     request: AgentRequest,
     stream?: StreamCallback
@@ -981,7 +983,7 @@ export class GatewayServer {
       'agent',
       async (params: AgentRequest & { stream?: boolean }, conn) => {
         if (!this.agentHandler) throw new Error('Agent handler not configured');
-        const result = await this.agentHandler(params);
+        const result = await this.askCounted(this.shares.take(`agent ${params.sessionId || params.conversationId || ''}`, 60), params);
         this.broadcastEvent(GatewayEvents.AGENT, {
           sessionId: result.sessionId,
           connectionId: conn.id,
@@ -1173,6 +1175,14 @@ export class GatewayServer {
     const { conversation_history: told, session_id: id } = read.data;
     const message = (read.data.user_input ?? read.data.message ?? read.data.query)!.trim();
     if (!this.agentHandler) return { status: 503, answer: { error: 'No assistant is running in this gateway yet' } };
+    // The menu bar app and a voice talk through here too, so there is more room than for the plain `agent` method.
+    // Questions that stand alone have no name to count by: they share one count.
+    let giveBack: () => void;
+    try {
+      giveBack = this.shares.take(`chat ${id ?? ''}`, 120);
+    } catch (error) {
+      return { status: 429, answer: { error: (error as Error).message } };
+    }
     const said: ChatMessage[] = [];
     const say = (role: 'user' | 'assistant', content: string, more: Pick<ChatMessage, 'agentLogs' | 'model'> = {}) => {
       const one: ChatMessage = { id: `msg_${randomUUID().slice(0, 8)}`, role, content, ...more, timestamp: new Date().toISOString() };
@@ -1195,7 +1205,7 @@ export class GatewayServer {
     try {
       say('user', message);
       born = !id ? undefined : this.sessionStore.get(id)?.createdAt;
-      const { content, agentLogs, model = this.modelName() } = await this.agentHandler({ message, sessionId, history, once: !id });
+      const { content, agentLogs, model = this.modelName() } = await this.askCounted(giveBack, { message, sessionId, history, once: !id });
       const { text, voiceText } = parseVoiceDelimiter(content || '');
       const ran = agentLogs?.join('\n') ?? '';
       if (!text) throw new Error('The assistant gave no answer');
@@ -1207,6 +1217,18 @@ export class GatewayServer {
         ...(voiceText ? { voice_response: voiceText } : {}) } };
     } catch (error) {
       return { status: 502, answer: { error: error instanceof Error ? error.message : 'The assistant could not answer' } };
+    }
+  }
+
+  /** Asks for a program. Its question does not count when the AI was closed and nothing reached it. */
+  private async askCounted(giveBack: () => void, request: AgentRequest): Promise<AgentResponse> {
+    try {
+      const result = await this.agentHandler!(request);
+      if (putAside(result.content)) giveBack();
+      return result;
+    } catch (error) {
+      if (modelUnavailable(error)) giveBack();
+      throw error;
     }
   }
 

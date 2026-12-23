@@ -5,6 +5,7 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
 import { homeDir, identity, peers, updatePeer } from '../lan/peers.js';
 import { launch } from './launch.js';
+import { privateOnWindows } from './windows-private.js';
 import { answer, get, listUnanswered, NeedClosed, needsDir, notifyCommand, readAnswer, type Answer, type Card } from './index.js';
 
 export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'peer-task', 'task', 'memory',
@@ -26,7 +27,10 @@ function privateJson(file: string, config = false) {
     if (!info.isFile()) throw new Error('not a file');
     const value = JSON.parse(readFileSync(fd, 'utf8'));
     if (config && value?.needs?.standIn === undefined) return;
-    if (info.uid !== process.getuid?.() || (info.mode & 0o7777) !== 0o600) throw new Error('unsafe permissions');
+    // Windows has no owner uid or mode bits; its access list says it. A configured command stays off there: nothing contains it.
+    if (process.platform === 'win32' && !config) {
+      if (!privateOnWindows(file, fd)) throw new Error('unsafe permissions');
+    } else if (info.uid !== process.getuid?.() || (info.mode & 0o7777) !== 0o600) throw new Error('unsafe permissions');
     return config ? value.needs.standIn : value;
   } finally { closeSync(fd); }
 }
@@ -46,7 +50,6 @@ function autoSwitch(dir: string, now = Date.now()): Auto | undefined {
   const file = autoFile(dir);
   if (!existsSync(file)) return;
   try {
-    // Windows has no owner uid or mode bits, so privateJson refuses there and the switch stays off, like any stand-in.
     const state = autoState.parse(privateJson(file));
     return state.until === null || state.until > now && state.until - now <= maxAuto ? state : undefined;
   } catch { return undefined; }
@@ -100,11 +103,14 @@ export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: 
   const file = autoFile(dir);
   if (action === 'off') rmSync(file, { force: true });
   if (action === 'on') {
-    if (process.platform === 'win32') throw new Error('Auto-approve is not available on Windows yet: it cannot check there that the switch file is private to you');
     if (opts.always && opts.for) throw new Error('Choose --for or --always, not both');
     const state: Auto = { until: opts.always ? null : Date.now() + duration(opts.for ?? '2h'), tasks: !!opts.tasks };
     rmSync(file, { force: true });
     writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
+    if (!autoSwitch(dir)) {
+      rmSync(file, { force: true });
+      throw new Error(`Auto-approve stays off: could not make sure that only you can reach ${file}`);
+    }
   }
   const state = autoSwitch(dir);
   if (!state) return 'Auto-approve off';

@@ -30,13 +30,16 @@ def test_goes_by_the_last_real_answer(answers, expected):
     assert well.verdicts(commits, checks) == {"Mac": expected}
 
 
-def github(*merges):
+def github(*merges, nights=()):
     """Each merge, newest first, is {check: [its conclusion in attempt 1, 2, ...]}."""
     def gh(path, pick):
         if "/jobs" in path:
             assert "filter=all" in path  # Without it GitHub hides what an earlier attempt said.
-            merge = merges[int(path.split("/runs/")[1].split("/")[0])]
+            run = path.split("/runs/")[1].split("/")[0]
+            merge = nights[int(run[5:])][1] if run.startswith("night") else merges[int(run)]
             return [{"name": name, "conclusion": said, "attempt": n} for name, tries in merge.items() for n, said in enumerate(tries, 1)]
+        if "mac-proof.yml" in path:
+            return [{"id": f"night{i}", "sha": f"{at:08}"} for i, (at, _) in enumerate(nights)]
         return [{"id": i, "sha": f"{i:08}", "title": f"change {i}"} for i in range(len(merges))]
     return gh
 
@@ -62,6 +65,31 @@ GOOD = {"Linux": ["success"], "Mac": ["success"]}
 ])
 def test_the_exit_code_says_whether_to_merge(monkeypatch, capsys, merges, code, says):
     monkeypatch.setattr(well, "gh", github(*merges))
+    monkeypatch.setattr("sys.argv", ["main_is_well.py"])
+    assert well.main() == code
+    assert says in capsys.readouterr().out
+
+
+LINUX = {"Linux": ["success"]}
+
+
+@pytest.mark.parametrize("merges, nights, code, says", [
+    # Which merge each night ran on, newest first, and what it said.
+    ([LINUX] * 3, [(1, ["success"])], 0, "macos-latest): 00000001, 1"),
+    ([LINUX] * 20, [(18, ["success"])], 0, "macos-latest): 00000018, 18"),  # Beyond the first look.
+    ([LINUX] * 9, [(2, ["failure"]), (5, ["success"])], 1, "00000004 change 4"),  # Any since the last good night.
+    ([LINUX] * 9, [(0, ["success"]), (2, ["failure"])], 0, "main is well"),  # Mended.
+    ([LINUX] * 9, [(2, ["success"]), (2, ["failure"])], 0, "main is well"),  # The same commit, tried again.
+    ([LINUX] * 9, [(2, [None]), (2, ["failure"])], 1, "Broken"),
+    ([LINUX] * 9, [(2, ["failure", "success"])], 0, "main is well"),
+    ([LINUX] * 9, [(0, [None]), (3, ["success"])], 0, "main is well"),
+    ([LINUX] * 20, [(0, ["cancelled"])], 2, "Cannot tell"),
+    ([LINUX, {**LINUX, well.ON_A_MAC: ["success"]}], [], 0, "main is well"),  # From before there were nights.
+])
+def test_a_red_night_on_a_mac_is_a_broken_main(monkeypatch, capsys, merges, nights, code, says):
+    # The rest of the night says nothing about whether to merge.
+    nights = [(at, {well.ON_A_MAC: said, "Start the Mac app": ["failure"]}) for at, said in nights]
+    monkeypatch.setattr(well, "gh", github(*merges, nights=nights))
     monkeypatch.setattr("sys.argv", ["main_is_well.py"])
     assert well.main() == code
     assert says in capsys.readouterr().out
@@ -117,6 +145,8 @@ def opened(monkeypatch, repo, answers, before=(), works=True):
         if "/pulls?" in path:
             assert "state=all&head=o:undo/" in path
             return list(before)
+        if "mac-proof.yml" in path:
+            return []
         return [{"id": i, "sha": sha, "title": f"change {i}"} for i, sha in enumerate(repo)]
     monkeypatch.setattr(well.subprocess, "run", run)
     monkeypatch.setattr(well, "gh", gh)

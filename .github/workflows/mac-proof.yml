@@ -1,7 +1,9 @@
 name: Mac proof
 
-# CI builds the menu bar app only when it changed. Here a Mac nobody uses installs OpenRappter from nothing and starts the
-# app, every night: the installer, the gateway and Apple's tools change also when the app does not.
+# The Macs' turn, once a night instead of at every change (the owner, 23 December 2026). A Mac nobody uses runs the TypeScript
+# tests on main, installs OpenRappter from nothing and starts the menu bar app. A change to the app or the installer has
+# those two tried before it goes in. When the tests fail, main counts as broken (scripts/main_is_well.py), and
+# scripts/ci_tidy.py asks again. To try any branch on a Mac: start this workflow on it by hand.
 on:
   schedule:
     - cron: '17 4 * * *'
@@ -23,6 +25,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  typescript:
+    # main_is_well.py and ci_tidy.py know it by this name.
+    name: TypeScript (Node 22, macos-latest)
+    if: github.repository == 'kody-w/openrappter' && github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: typescript/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
   fresh-install:
     name: Install on a fresh Mac
     if: github.repository == 'kody-w/openrappter' && !github.event.pull_request.draft

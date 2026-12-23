@@ -8,6 +8,9 @@ that may have done it are those after the last good answer, up to the failed one
 Exit code 0: well; a check that only some changes ask for, and that never answered, is named. 1: broken. 2: cannot tell,
 which is not a yes.
 
+The TypeScript tests on a Mac run once a night, not at every merge. What the night says counts for the merge it ran on, so a red
+night is a broken main too, and all merges since the last good night may have done it.
+
 With --undo, and only when one merge alone can have broken it, the undo is opened as a pull request. It is a proposal: it is
 read, checked and merged like any other, and nothing is merged here. When several may have done it, none is guessed.
 """
@@ -21,6 +24,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 BROKEN = ("failure", "timed_out", "startup_failure", "action_required")
+NIGHT, ON_A_MAC = "mac-proof.yml", "TypeScript (Node 22, macos-latest)"
 STEP = 15  # Merges asked at once.
 
 
@@ -70,17 +74,27 @@ def look(base, most):
     # CI's own runs on main, newest first. The tidy job and the like are not about the code.
     runs = gh(f"{base}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page={most}",
               ".workflow_runs[]|{id,sha:.head_sha,title:.display_title}")
+    # The Macs' turn: by the clock, or started by hand. Those of pull requests are not about main.
+    nights = gh(f"{base}/actions/workflows/{NIGHT}/runs?branch=main&per_page={most}",
+                '.workflow_runs[]|select(.event=="schedule" or .event=="workflow_dispatch")|{id,sha:.head_sha}')
     titles, checks, names, found = {}, {}, None, {}
+
+    def jobs_of(run):
+        return gh(f"{base}/actions/runs/{run['id']}/jobs?filter=all&per_page=100", ".jobs[]|{name,conclusion,attempt:.run_attempt}")
+
     with ThreadPoolExecutor(8) as pool:
         for at in range(0, len(runs), STEP):
             some = runs[at:at + STEP]
-            for run, jobs in zip(some, pool.map(lambda run: gh(
-                    f"{base}/actions/runs/{run['id']}/jobs?filter=all&per_page=100",
-                    ".jobs[]|{name,conclusion,attempt:.run_attempt}"), some)):
+            for run, jobs in zip(some, pool.map(jobs_of, some)):
                 titles.setdefault(run["sha"], run["title"])
                 checks.setdefault(run["sha"], []).extend(answers(jobs))
+            for sha in {run["sha"] for run in some}:
+                # Newest first. Only the newest real answer about a commit counts: a good one clears a failure by chance.
+                said = [end for night in nights if night["sha"] == sha for name, end in answers(jobs_of(night)) if name == ON_A_MAC]
+                real = [end for end in said if end in ("success", *BROKEN)]
+                checks[sha] += [(ON_A_MAC, end) for end in (real or said)[:1]]
             # A check that only older merges had is gone or has another name.
-            names = names or {name for said in checks.values() for name, _ in said}
+            names = names or {name for said in checks.values() for name, _ in said} | ({ON_A_MAC} if nights else set())
             found = verdicts(list(titles), checks, names)
             # For a broken one that is the merge where it was last good: any since then may have done it.
             if all(state == "well" or state == "broken" and any((name, "success") in said for said in checks.values())

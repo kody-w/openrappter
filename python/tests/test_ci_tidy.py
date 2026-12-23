@@ -37,6 +37,10 @@ def answers(calls, fail=None, ended={}):
             raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 500")
         if "/cancel" in path or "/rerun" in path:
             return ""
+        if "mac-proof.yml/runs" in path:
+            return ended.get("night", "")
+        if "/dispatches" in path:
+            return ""
         if "status=completed" in path or "/jobs?" in path or "/annotations" in path:
             return ended.get(path.split("/")[-1].split("?")[0].split(" ")[0] if "head_sha" not in path
                              else path.split("head_sha=")[1].split("&")[0], "")
@@ -115,3 +119,33 @@ def test_leaves_a_run_that_passed_alone(monkeypatch):
     monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r"])
     ci_tidy.main()
     assert reruns(calls) == []
+
+
+@pytest.mark.parametrize("sha, status, attempt, said, runner, expected", [
+    ("tip", "completed", 1, "success", "a", None),
+    ("old", "completed", 1, "success", "a", None),
+    ("tip", "completed", 1, "failure", "a", "jobs/93/rerun"),
+    ("tip", "completed", 2, "failure", "a", None),  # Not by chance. It waits for a mend.
+    ("old", "completed", 2, "failure", "a", "workflows/mac-proof.yml/dispatches"),  # The mend may be in.
+    ("old", "in_progress", 1, None, "a", None),
+    ("old", "completed", 1, "cancelled", "", "jobs/93/rerun"),
+    ("old", "completed", 5, "cancelled", "", None),
+])
+def test_a_red_night_is_asked_again_without_waiting_for_the_next(monkeypatch, sha, status, attempt, said, runner, expected):
+    calls = []
+    night = {"night": json.dumps({"id": 8, "status": status, "run_attempt": attempt, "head_sha": sha}), "annotations": GAVE_UP,
+             "jobs": "\n".join(json.dumps(job) for job in [
+                 {"id": 94, "name": "Start the Mac app", "conclusion": "failure", "runner": "a"},
+                 {"id": 93, "name": ci_tidy.ON_A_MAC, "conclusion": said, "runner": runner}])}
+    monkeypatch.setattr(ci_tidy, "gh", answers(calls, ended=night))
+    monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r"])
+    ci_tidy.main()
+    asked = [args[2] for args in calls if args[:2] == ("-X", "POST") and not args[2].endswith("/cancel")]
+    assert asked == ([f"repos/o/r/actions/{expected}"] if expected else [])
+
+
+def test_both_scripts_know_the_night_by_its_names():
+    night = (SCRIPT.parents[1] / ".github" / "workflows" / "mac-proof.yml").read_text(encoding="utf-8")
+    assert f"name: {ci_tidy.ON_A_MAC}\n" in night
+    well = (SCRIPT.parent / "main_is_well.py").read_text(encoding="utf-8")
+    assert f'NIGHT, ON_A_MAC = "{ci_tidy.NIGHT}", "{ci_tidy.ON_A_MAC}"' in well

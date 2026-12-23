@@ -66,6 +66,8 @@ const state = z.object({
   attempts: z.record(z.string(), attempt).default({}),
 });
 export type State = z.infer<typeof state>;
+/** From the second time on: once can be a moment without the network. */
+export const isStuck = (s: State): s is State & { stuck: NonNullable<State['stuck']> } => (s.stuck?.times ?? 0) > 1;
 export const folder = (home: string) => join(home, 'build');
 /** A state file that cannot be read is an error, not a fresh start: it holds the limits and what is already open. */
 export function buildState(home: string): State {

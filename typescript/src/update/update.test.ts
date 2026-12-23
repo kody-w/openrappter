@@ -1063,10 +1063,9 @@ describe('who takes a new build first', () => {
 
   it('is said in words, also when it is nobody', async () => {
     here({ mode: 'auto', onlyProven: true });
-    const lines = buildLines(await builds(home, async () => [{ ...low, after: true }, { ...high, follows: false }, { id: 'M', name: 'Mute' }]));
-    expect(lines).toContain('Low: build aaaaaaaa, waits until another one has proven it');
-    expect(lines).toContain('High: build bbbbbbbb, updated by hand');
-    expect(lines).toContain('Mute: does not say');
-    expect(lines.at(-1)).toBe('Nobody takes a new build first, so nobody gets one.');
+    const lines = buildLines(await builds(home, async () => [{ ...low, after: true }, { ...high, follows: false }, { id: '}', name: 'Mute' }]));
+    expect(lines).toEqual(['Low: aaaaaaaa', 'waits until another has proven it', expect.stringMatching(/^Here \(here\): /), 'waits until another has proven it',
+      'Mute: does not say', 'High: bbbbbbbb', 'is updated by hand', 'No machine takes a new build first,', 'so none of them gets one.']);
+    expect(lines.every(text => text.length <= 40)).toBe(true);
   });
 });

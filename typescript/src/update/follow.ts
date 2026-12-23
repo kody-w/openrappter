@@ -43,10 +43,11 @@ export async function builds(home: string, ask = members): Promise<Build[]> {
   const first = all.find(m => m.follows && !m.after);
   return all.map(({ name, build, follows, after, here, id }) => ({ name, build, follows, after, here, first: id === first?.id }));
 }
-/** The same in words, one line for each. */
+/** The same in words, two lines for each: a line has to fit on a phone (40 signs). */
 export const buildLines = (all: Build[]) => [
-  ...all.map(m => `${m.name}${m.here ? ' (here)' : ''}: ${m.build ? `build ${m.build}` : 'does not say'}${m.first ? ', takes a new build first' : m.follows === false ? ', updated by hand' : m.after ? ', waits until another one has proven it' : m.follows ? ', follows' : ''}`),
-  ...(all.length > 1 && !all.some(m => m.first) ? ['Nobody takes a new build first, so nobody gets one.'] : [])];
+  ...all.flatMap(m => [`${m.name}${m.here ? ' (here)' : ''}: ${m.build ?? 'does not say'}`,
+    ...(m.first ? ['takes a new build first'] : m.follows === false ? ['is updated by hand'] : m.after ? ['waits until another has proven it'] : m.follows ? ['follows'] : [])]),
+  ...(all.length > 1 && !all.some(m => m.first) ? ['No machine takes a new build first,', 'so none of them gets one.'] : [])];
 
 /** Start `openrappter update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
  * not one that came out since. */

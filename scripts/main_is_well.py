@@ -47,7 +47,9 @@ def verdicts(commits, checks, names=None):
             said = [conclusion for check, conclusion in checks[sha] if check == name]
             if any(conclusion in BROKEN for conclusion in said):
                 since = next((i for i in range(at + 1, len(commits)) if (name, "success") in checks[commits[i]]), len(commits))
-                found[name] = ("broken", commits[at:since])
+                # It broke at the oldest failure since then; what failed later only came after it.
+                first = max(i for i in range(at, since) if any((name, bad) in checks[commits[i]] for bad in BROKEN))
+                found[name] = ("broken", commits[first:since])
                 break
             if "success" in said:
                 found[name] = ("well", [sha])
@@ -91,28 +93,39 @@ def git(*args, cwd=None):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True, encoding="utf-8", cwd=cwd, timeout=300).stdout.strip()
 
 
-def undo(repo, sha, title, broken):
-    """Open the undo of one merge as a pull request, from a folder of its own. Says what it did."""
+def undo(repo, sha, good, title, broken):
+    """Open the undo of one merge as a pull request, from a folder of its own. `good` is the merge before it. Says what it did."""
     branch = f"undo/{sha[:8]}"
-    git("fetch", "--quiet", "origin", "main")
+    for offered in gh(f"repos/{repo}/pulls?state=all&head={repo.split('/')[0]}:{branch}", ".[]|.html_url|tojson"):
+        return f"The undo of {sha[:8]} was offered before: {offered}"
+    main = "+refs/heads/main:refs/remotes/origin/main"  # By its full name: a clone of one other branch does not follow it.
+    git("fetch", "--quiet", "origin", main)
+    if git("rev-parse", "--is-shallow-repository") == "true":
+        git("fetch", "--quiet", "--deepen=100", "origin", main)
     if git("log", "--format=%h", f"--grep=This reverts commit {sha}", f"{sha}..origin/main"):
         return f"{sha[:8]} is undone on main already; its checks have to answer first."
-    if git("ls-remote", "--heads", "origin", branch):
-        return f"The undo of {sha[:8]} was offered already, on the branch {branch}."
     parents = git("show", "--no-patch", "--format=%P", sha).split()
-    with tempfile.TemporaryDirectory() as home:
-        tree = os.path.join(home, "undo")
-        git("worktree", "add", "--quiet", "--detach", tree, "origin/main")
-        try:
+    # At the edge of a shallow clone a commit shows no parent. Undone from there, it would take every file with it.
+    if parents[:1] != [good]:
+        return f"No undo offered: {sha[:8]} does not follow straight on {good[:8]}, which was good, so more than this commit came in."
+    if not git("ls-remote", "--heads", "origin", branch):
+        with tempfile.TemporaryDirectory() as home:
+            tree = os.path.join(home, "undo")
+            git("worktree", "add", "--quiet", "--detach", tree, "origin/main")
             try:
-                git("revert", "--no-edit", *(["-m", "1"] if len(parents) > 1 else []), sha, cwd=tree)
-            except subprocess.CalledProcessError:
-                return f"{sha[:8]} cannot be undone by itself: later changes build on it. It needs a mend, or an undo by hand."
-            git("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}", cwd=tree)
-        finally:
-            git("worktree", "remove", "--force", tree)
+                try:
+                    git("revert", "--no-edit", *(["-m", "1"] if len(parents) > 1 else []), sha, cwd=tree)
+                except subprocess.CalledProcessError:
+                    if git("ls-files", "--unmerged", cwd=tree):
+                        return f"{sha[:8]} cannot be undone by itself: later changes build on it. It needs a mend, or an undo by hand."
+                    if not git("status", "--porcelain", cwd=tree):
+                        return f"What {sha[:8]} changed is gone from main already; its checks have to answer first."
+                    raise
+                git("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}", cwd=tree)
+            finally:
+                git("worktree", "remove", "--force", tree)
     body = "\n".join([
-        f"**main is broken:** {', '.join(broken)} failed, and was good on the merge before {sha}. So this undoes that one change.",
+        f"**main is broken:** {', '.join(broken)} failed, and was good on the merge before {sha}, so this undoes that one change.",
         "", "Written by `scripts/main_is_well.py --undo`; no one has read it yet. It goes in by the merge rule like any other change.",
         "", "- **Failed by chance?** Run the check again on main. If it is good then, close this.",
         "- **A mend is ready sooner?** Take that and close this. The undone change is not lost: revert this one to bring it back."])
@@ -144,13 +157,16 @@ def main():
         print("Renamed or taken away since? Look at the merges after that alone: --most <how many>.")
         print("Merge nothing but the mend or the undo. To undo one, on a branch from main: git revert <commit>  (a merge commit: git revert -m 1 <commit>)")
         if args.undo:
-            alone = {name: found[name][1][0] for name in having["broken"]
-                     if len(found[name][1]) == 1 and found[name][1][0] != list(titles)[-1]}
-            if not alone:
-                print("No undo offered: more than one merge may have done it. Run the check on those between to find which.")
-            for sha in dict.fromkeys(alone.values()):
+            order, alone = list(titles), {}
+            for name in having["broken"]:
+                suspects = found[name][1]
+                if len(suspects) > 1 or suspects[0] == order[-1]:
+                    print(f"No undo offered for {name}: more than one merge may have done it. Run the check on those between to find which.")
+                else:
+                    alone.setdefault(suspects[0], []).append(name)
+            for sha, names in alone.items():
                 try:
-                    print(undo(args.repo, sha, titles[sha], [name for name in alone if alone[name] == sha]))
+                    print(undo(args.repo, sha, order[order.index(sha) + 1], titles[sha], names))
                 except (subprocess.SubprocessError, OSError) as error:
                     print(f"No undo offered for {sha[:8]}: {(getattr(error, 'stderr', None) or str(error)).strip()}")
         return 1

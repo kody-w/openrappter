@@ -2724,26 +2724,26 @@ process.exit(${code});
     let scans = 0;
     let running = 0;
     let most = 0;
+    // Stands in for git across many checkouts. It ends when the test says so: a request that waited for it would never be answered,
+    // on a quick machine and on a busy one.
+    let go = () => {};
+    let slow = Promise.resolve();
+    const pause = () => { slow = new Promise(done => { go = done; }); };
+    pause();
     const stop = serveHoldings(home, async dir => {
       most = Math.max(most, ++running);
-      await new Promise(done => setTimeout(done, 1500)); // Stands in for git across many checkouts.
+      await slow;
       scans++;
       running--;
       return collect(dir);
     })!;
     try {
-      const timed = async <T>(ask: () => Promise<T>) => {
-        const began = performance.now();
-        const value = await ask();
-        return { value, ms: performance.now() - began };
-      };
-      // Before the first scan ends: an answer at once, holdings unknown, never a wait.
-      const early = await timed(() => helloDetails(a.local, peer, undefined));
-      // Half a scan: a request that waited for one would take nearly all of it, and a busy test machine still fits.
-      expect(early.ms).toBeLessThan(750);
-      expect(early.value.digest).toBeUndefined();
+      // Before the first scan ends: an answer, holdings unknown, never a wait.
+      expect((await helloDetails(a.local, peer, undefined)).digest).toBeUndefined();
       expect(quickHoldings(home, a.local.id)).toBeUndefined();
       expect(scanStatus(home)).toMatchObject({ ready: false });
+      expect(running).toBe(1);
+      go();
       const first = (await freshHoldings(home, a.local.id)).digest;
       expect(scans).toBe(1);
       expect((await helloDetails(a.local, peer, undefined)).digest).toBe(first);
@@ -2751,26 +2751,24 @@ process.exit(${code});
       // A change is not seen by a request; an invalidation rescans in the background, one scan at a time.
       put(home, 'skills/second/SKILL.md', 'description: second');
       expect((await helloDetails(a.local, peer, undefined)).digest).toBe(first);
+      pause();
       invalidate(home);
       invalidate(home);
-      const worst: number[] = [];
-      while (scans < 2) {
-        for (const ask of [
-          (): Promise<unknown> => helloDetails(a.local, peer, undefined),
-          () => call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use),
-          () => call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use),
-        ]) worst.push((await timed(ask)).ms);
-        // Keep the probes within the member request budget even on fast loopback connections.
-        await new Promise(done => setTimeout(done, 10));
+      await vi.waitFor(() => expect(running).toBe(1), { timeout: 5000 });
+      for (let round = 0; round < 3; round++) {
+        expect((await helloDetails(a.local, peer, undefined)).digest).toBe(first);
+        await call(a.local, peer, 'peer.pull', { name: 'A', digest: first }, peer.token_we_use);
+        await call(a.local, peer, 'peer.joinInfo', {}, peer.token_we_use);
       }
-      expect(worst.length).toBeGreaterThan(3);
-      expect(Math.max(...worst)).toBeLessThan(750);
+      expect({ scans, running }).toEqual({ scans: 1, running: 1 });
+      go();
       const next = (await freshHoldings(home, a.local.id)).digest;
       expect(next).not.toBe(first);
       expect((await helloDetails(a.local, peer, undefined)).digest).toBe(next);
       expect(most).toBe(1);
       expect(scanStatus(home)).toMatchObject({ ready: true });
     } finally {
+      go();
       stop();
     }
     // Stopped serving: scans are inline again.

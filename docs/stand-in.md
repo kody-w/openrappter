@@ -230,7 +230,8 @@ While it is on, the approving option (the recommended one, else the first) is ch
 - `--tasks` lets any paired machine start work here without asking. Once started, a task can write
   files and run commands on the shell's safe list with no further card; computer use, creating an agent and bringing
   back a deleted one still ask. Use it on a pack you trust, and with `--always` only if you would let each of its machines do that at any time.
-- Not available on Windows yet, like any stand-in: nothing there checks that the switch file is private to you.
+- On Windows it works too: the switch counts only while its owner and access list let nobody in but you, the system and
+  the administrators of that computer. A configured stand-in command is still not available there.
 
 ## Control, review and undo
 

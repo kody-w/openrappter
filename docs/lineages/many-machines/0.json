@@ -1,0 +1,4149 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.lineage",
+ "stream_id": "rappid:@kody-w/openrappter-many-machines:edf5f6dd46cfdc270cea7de72dabae56db4cffd6b85d40dcbbcec1372282cd4b",
+ "seq": 0,
+ "utc": "2026-12-22T19:07:05.000Z",
+ "payload": {
+  "schema": "openrappter-lineage/1",
+  "lineage": "many-machines",
+  "ancestor": "f1b45cb6bfbfce15f47e9e1a5edfab31d9d54163",
+  "began": "20996cc16d90a6b146fc24d801067f37d876f7d4",
+  "tip": "262ea354529af60091865da807dd83f4caab384f",
+  "commits": 131,
+  "code": [
+   {
+    "path": "docs/install.ps1",
+    "blob": "ac74d2a7a8844045bd924ad69f64fb8261fd99a7",
+    "lines": 1404,
+    "grew": false,
+    "says": "Requires -Version 5.1",
+    "offers": [],
+    "why": "Windows installs from main; LAN toggles live; firewall help (#619)"
+   },
+   {
+    "path": "docs/install.sh",
+    "blob": "01cd0e360d65acd324b26259d7c0a3a1dd8aae70",
+    "lines": 3066,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Installer: --dry-run changes nothing; a fresh Mac without Homebrew or Node.js now installs (#612)"
+   },
+   {
+    "path": "install.ps1",
+    "blob": "ac74d2a7a8844045bd924ad69f64fb8261fd99a7",
+    "lines": 1404,
+    "grew": false,
+    "says": "Requires -Version 5.1",
+    "offers": [],
+    "why": "Windows installs from main; LAN toggles live; firewall help (#619)"
+   },
+   {
+    "path": "install.sh",
+    "blob": "01cd0e360d65acd324b26259d7c0a3a1dd8aae70",
+    "lines": 3066,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Installer: --dry-run changes nothing; a fresh Mac without Homebrew or Node.js now installs (#612)"
+   },
+   {
+    "path": "keeper/cards/rapp_cards_shim.py",
+    "blob": "2410f0e4ef888a31bc3d71b6c4586904e957288b",
+    "lines": 56,
+    "grew": true,
+    "says": "RarKeeper's bridge to RAPP's own card code (rapp_sdk.py from the RAR repo, pinned and run unmodified).",
+    "offers": [
+     "load",
+     "main"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/fakes/brainstem/fake_brainstem.py",
+    "blob": "9fbbf88139c8da7c30511a990fec34336c4e94d5",
+    "lines": 81,
+    "grew": true,
+    "says": "A recorded fake of the Brainstem's HTTP API (contracts/brainstem-api.v1.md), for consumer contract tests.",
+    "offers": [
+     "agents",
+     "mind",
+     "H",
+     "log_message",
+     "send",
+     "do_GET",
+     "do_POST"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/install.ps1",
+    "blob": "2c88df110ce30399cc9e6b73e1386cec3baa3849",
+    "lines": 22,
+    "grew": true,
+    "says": "Your AI lives on. RarKeeper: everything in its place. One line: irm https://kody-w.github.io/rar-keeper/install.ps1 | iex",
+    "offers": [],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/install.sh",
+    "blob": "8bdf130c0531d4e1159e27d0330263cc4d6a74b5",
+    "lines": 41,
+    "grew": true,
+    "says": "Your AI lives on. RarKeeper: everything in its place. One line: curl -fsSL https://kody-w.github.io/rar-keeper/install.sh | sh Installs the rar-keeper program (checksum-checked), then `rar-keeper init`, which sets up your Brainstem if you don't have one, makes your RAR, files your agents and starts the keeper. Ends with one \"All set.\" line. Options (environment): RAR_KEEPER_VERSION=vX.Y.Z  RAR_KEEPER_BIN_DIR=~/.local/bin  RAR_KEEPER_NO_INIT=1",
+    "offers": [],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/reference/orphans_ref.py",
+    "blob": "a8e4903a80d97f314b756a0f438cbbee34612ef5",
+    "lines": 236,
+    "grew": true,
+    "says": "Reference: the orphan classification of the Python RarKeeper (1.4.0), kept verbatim so the Rust port can be checked against it (tests/parity.py). Only the scan and classification are here: noise rules, structural rules, Brainstem detection, sha256 accounting and grouping. Paths and names private to one machine were removed.",
+    "offers": [
+     "noise_rule",
+     "scan",
+     "classify",
+     "group_orphans"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/scripts/brand_lint.py",
+    "blob": "7d4d5c0ba766ad3d9623cfe84e809da0cfc8df81",
+    "lines": 84,
+    "grew": true,
+    "says": "Brand lint (brand/FAMILY.md rule 1: credit points down only).",
+    "offers": [
+     "files",
+     "check_text",
+     "binary_says",
+     "main"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/scripts/contract.py",
+    "blob": "d04397e058399070256c764df946c381edaa8e30",
+    "lines": 109,
+    "grew": true,
+    "says": "Build contracts/rar-keeper.v1.json from what the binary itself says (help --json and MCP tools/list), plus the fixed parts: the envelope, exit codes and the data every listed command promises. `--check` fails when the committed contract and the binary disagree, so the contract can't drift.",
+    "offers": [
+     "run",
+     "build",
+     "main"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/scripts/coverage_gate.py",
+    "blob": "24be002962746b9ba42316773d079c787ba67a8f",
+    "lines": 20,
+    "grew": true,
+    "says": "Coverage gate (ENGINEERING.md §3, ADR 0005): line coverage on the core modules must be at least 85%. Usage: cargo llvm-cov --json --summary-only --output-path cov.json && python3 scripts/coverage_gate.py cov.json",
+    "offers": [],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/scripts/docs_check.py",
+    "blob": "8f0f907a396ccc9215de631dfc9c76a6ebcdd2b7",
+    "lines": 19,
+    "grew": true,
+    "says": "Docs gate (ENGINEERING.md §3): a change to a command, flag or contract must update the docs and CHANGELOG in the same change. Usage: docs_check.py <base-ref>   (compares base...HEAD)",
+    "offers": [],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/scripts/installer_pin_check.py",
+    "blob": "0fb9347f084134eb715e7050f3daee5363506ab7",
+    "lines": 71,
+    "grew": true,
+    "says": "Pin and drift check for the Brainstem installer RarKeeper runs (it is never modified, never patched).",
+    "offers": [
+     "get",
+     "raw",
+     "headless_problems",
+     "main"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/scripts/privacy_check.py",
+    "blob": "ae1d17adea817081d417bb919fb245e4c10d6682",
+    "lines": 77,
+    "grew": true,
+    "says": "Privacy gate: fails when any tracked file holds a personal path, an email, a token or a private name.",
+    "offers": [
+     "files",
+     "findings",
+     "main"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/scripts/rapp_pin_check.py",
+    "blob": "12b5a01bb4dd2c7fe06f7fe9ff0ca3c14e299788",
+    "lines": 39,
+    "grew": true,
+    "says": "Pin and drift check for RAPP's card code (kody-w/RAR rapp_sdk.py), which RarKeeper runs unmodified. Checks the pinned commit's sha256 and, with --upstream, whether main changed the functions RarKeeper calls (extract_card, mint_card, seed_to_words, words_to_seed) or the seven-word list. Exit 1 on drift.",
+    "offers": [
+     "surface"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/brainstem.rs",
+    "blob": "241cd095677e56dd1189ae528650792febcf9909",
+    "lines": 806,
+    "grew": true,
+    "says": "The Brainstem steward: find the global Brainstem, install it from scratch with the official installer (pinned and checksum-checked, never modified), keep it running, updated, backed up and signed in, and use it as RarKeeper's brain for `ask` and `do`. RarKeeper never binds a port and never patches kernel files.",
+    "offers": [
+     "kernel_dir",
+     "agents_dir",
+     "env_setting",
+     "url",
+     "present",
+     "health",
+     "keeper",
+     "status",
+     "register_wrapper",
+     "ensure",
+     "install",
+     "start"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/cards.rs",
+    "blob": "4bd0f30f64d424382c5d1e23dfe2cf5bb07836a4",
+    "lines": 544,
+    "grew": true,
+    "says": "Cards and decks (RAPP L0 formats, see RAR's CONSTITUTION and `contracts/rapp.v1.md`).",
+    "offers": [
+     "shed",
+     "has_card",
+     "card_name",
+     "reshell",
+     "all_cards",
+     "cmd_deck",
+     "deck_list",
+     "undo",
+     "cmd_summon"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/carry.rs",
+    "blob": "624f2d5746f5ebca86e81e65f94bbbbeabe1c4ff",
+    "lines": 488,
+    "grew": true,
+    "says": "`carry`: your AI lives on. Your home RAR is your AI: its soul, agents and memory, in RAPP files you own. `carry` moves the whole of it. `carry export` writes one portable bundle (open formats, no secrets) with the home RAR and the Brainstem's soul, memory and agents; `carry restore <bundle|RAR>` puts it all back on any computer: it ensures a Brainstem, brings back the home RAR, restores the soul, agents and memory, and checks the agents answer.",
+    "offers": [
+     "cmd"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/commands.rs",
+    "blob": "cebf962d0f16a8ed231067e60d79989f89809352",
+    "lines": 166,
+    "grew": true,
+    "says": "The command list (one table feeds `help`, `help --json` and the MCP tools) and `do`, which turns a plain request into commands using the host Brainstem's reasoning.",
+    "offers": [
+     "Spec",
+     "help",
+     "cmd_do"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/connect.rs",
+    "blob": "4151496e089a79b6f5b9368f17fb8e9f833c6967",
+    "lines": 433,
+    "grew": true,
+    "says": "`connect` / `disconnect`: add RarKeeper to the AIs a person already uses (as an MCP server plus a short skill note), merged into each AI's own config without touching anything else, and taken out again byte for byte.",
+    "offers": [
+     "Target",
+     "cmd_connect",
+     "undo_entry",
+     "connected"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/face.rs",
+    "blob": "01e1f29b0d6534d4ead8b7abdbf14732b7a9bff8",
+    "lines": 112,
+    "grew": true,
+    "says": "The needs queue: how RarKeeper reaches a person when something truly needs them (a real choice, a sign-in). Questions wait in `~/.rar-keeper/needs.json`; any face picks them up (`needs --json`, or the `needs` MCP tool), asks the person, and answers with `decide`. RarKeeper never knows or cares which face that is.",
+    "offers": [
+     "ask",
+     "cmd_needs",
+     "cmd_decide"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/main.rs",
+    "blob": "59cca235208ca47868b2a1f7b9558c3c1ebae629",
+    "lines": 212,
+    "grew": true,
+    "says": "rar-keeper: everything in its place. One headless binary that files every agent and Brainstem on a computer into a RAR, looks after the global Brainstem, and plugs into any AI over MCP. It is layer L1 (LAYERS.md): it needs nothing above it and uses the Brainstem (L0) only through its published interface.",
+    "offers": [
+     "Out",
+     "ok",
+     "err",
+     "Args",
+     "parse",
+     "flag",
+     "opt",
+     "rest",
+     "emit",
+     "envelope",
+     "run"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/mcp.rs",
+    "blob": "0d0ad90d67abef2f72aa5411ef483390436e67af",
+    "lines": 133,
+    "grew": true,
+    "says": "`rar-keeper mcp`: the same commands as MCP tools over stdio (JSON-RPC 2.0, one message per line), so Copilot, Claude, Codex, Gemini, Cursor and others can call RarKeeper natively. Each tool's description says when to use it.",
+    "offers": [
+     "tools",
+     "to_args",
+     "handle",
+     "serve_stdio"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/orphans.rs",
+    "blob": "38ceb4e3a4486ba20b466716ed1a97e47f1f3c38",
+    "lines": 1026,
+    "grew": true,
+    "says": "Every agent and Brainstem on this computer, and whether some RAR accounts for it; filing the ones that aren't (adopt) into the user's own RAR, with a log line and an undo for each.",
+    "offers": [
+     "noise_rule",
+     "noise_rule_with",
+     "secret_text",
+     "slug",
+     "Found",
+     "scan",
+     "Accounted",
+     "accounted",
+     "report",
+     "group",
+     "roots",
+     "run_scan"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/rapp.rs",
+    "blob": "6a428b357c07b443ad7177ec5c1c5d1f7ee6b6af",
+    "lines": 143,
+    "grew": true,
+    "says": "RAPP (L0, the standard): a static check that an agent file follows it, as described in `contracts/rapp.v1.md`. RarKeeper only reads the standard; it never changes it. Nothing here runs the agent: the file is read as text.",
+    "offers": [
+     "problems",
+     "verdict",
+     "literal_span"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/rars.rs",
+    "blob": "16cbbe83b0568cac4a82b67b560735678c533bb9",
+    "lines": 994,
+    "grew": true,
+    "says": "The RARs RarKeeper keeps track of: reading each registry (GitHub first, then any local copy, sha256-checked), finding more (this computer, GitHub code search, federation upstreams), and what is in them.",
+    "offers": [
+     "load",
+     "save",
+     "home_entry",
+     "home",
+     "checkout",
+     "label",
+     "watch",
+     "read",
+     "is_registry",
+     "registry",
+     "config_of",
+     "upstream"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/serve.rs",
+    "blob": "464acfc7e961043d1ebdb019fe9b1cc32574d2ab",
+    "lines": 341,
+    "grew": true,
+    "says": "The always-on keeper (`serve`), its login service, and the daily sweep (`morning`, `digest`).",
+    "offers": [
+     "watch_roots",
+     "pass",
+     "cmd_serve",
+     "cmd_morning",
+     "cmd_digest",
+     "exe",
+     "service_file",
+     "install_service",
+     "service_status",
+     "cmd_service"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/setup.rs",
+    "blob": "4e3e16da7405dea3a551be31262d3b194a069ae0",
+    "lines": 470,
+    "grew": true,
+    "says": "Setting up and looking after RarKeeper itself: `init`, `doctor` (with the north-star measures), `uninstall`, `update-self`, `new-rar`, `publish`, and copying in state from an earlier RarKeeper (config `legacy_state`).",
+    "offers": [
+     "migrate_state",
+     "new_rar",
+     "cmd_new_rar",
+     "cmd_publish",
+     "cmd_init",
+     "cmd_doctor",
+     "cmd_uninstall",
+     "cmd_update_self",
+     "state_dir"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/src/util.rs",
+    "blob": "b74f24cacc7d74b9acc843607551e5d69428311d",
+    "lines": 341,
+    "grew": true,
+    "says": "Small shared pieces: where things live, JSON files, sha256, running other programs, local HTTP, time.",
+    "offers": [
+     "Ctx",
+     "from_env",
+     "p",
+     "rars_path",
+     "seen_path",
+     "config_path",
+     "log_path",
+     "cache",
+     "config",
+     "save_config",
+     "write_json",
+     "write_bytes"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/template/build_registry.py",
+    "blob": "4414b488ca30090a829979260795b0f2be8ef95e",
+    "lines": 63,
+    "grew": true,
+    "says": "Builds registry.json from each agent's __manifest__ (read by AST; nothing is run), plus an `orphans` section from orphans/index.json with every sha256 checked against its file. `python3 build_registry.py --check` fails when registry.json is out of date.",
+    "offers": [
+     "manifest",
+     "build"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "keeper/wrapper/rar_keeper_agent.py",
+    "blob": "1891a4e48f5b94b5677e6af1656753dda836fc3f",
+    "lines": 85,
+    "grew": true,
+    "says": "RarKeeper keeps every agent and Brainstem on this computer filed in your RAR.",
+    "offers": [
+     "find_binary",
+     "call",
+     "RarKeeperAgent",
+     "perform"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Core/AppConstants.swift",
+    "blob": "c2f99f69a56a0237af821fb5c709aa70d6acbd87",
+    "lines": 79,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Core/DependencyContainer.swift",
+    "blob": "6b826ee198d210449268669b8816546797d427eb",
+    "lines": 74,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "connect",
+     "disconnect",
+     "sendRequest",
+     "getState",
+     "getConnectionId",
+     "setEventHandler",
+     "setStateHandler",
+     "getStatus",
+     "getHealth",
+     "ping",
+     "sendChat",
+     "listMethods"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Core/DinoStatusIcon.swift",
+    "blob": "a1570edb4e9735d0506921f95af70609d7ac6329",
+    "lines": 193,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "DinoStatusIcon",
+     "attach",
+     "poke",
+     "setRestingMood",
+     "stop"
+    ],
+    "why": "The menu bar 🦖 shows its real state: needs you (open approval cards), hungry (no AI connected or sign-in failing), speaking, busy and thinking, picked by one pure priority function (#596)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Core/KeychainHelper.swift",
+    "blob": "0415922e8369db3acadfcc0014a9425db8be60c3",
+    "lines": 87,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Models/ChannelModels.swift",
+    "blob": "90dca034f3a6155f132b756e8e359a26c57dd8b5",
+    "lines": 78,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "Channel",
+     "ChannelMessage"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Models/GatewayStatus.swift",
+    "blob": "3e1b118bd36f1d5ab9dc9f7ec6e5aa7a68b638cc",
+    "lines": 115,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "GatewayStatusResponse",
+     "HealthResponse",
+     "HealthChecks",
+     "ChatAccepted",
+     "ChatEventPayload",
+     "HelloOkPayload",
+     "ServerInfo",
+     "PingResponse"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Services/GatewayConnection.swift",
+    "blob": "1123d11f2a4105a3f0bce4922666468c861de0c6",
+    "lines": 481,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "send",
+     "receive",
+     "cancel",
+     "URLSessionWebSocket",
+     "getState",
+     "getConnectionId",
+     "setEventHandler",
+     "setStateHandler",
+     "connect",
+     "disconnect",
+     "sendRequest",
+     "scheduleReconnect"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Services/GitHubAuthService.swift",
+    "blob": "25058860a81dd544499cf2270716c389efb311ad",
+    "lines": 409,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "GitHubAuthService",
+     "checkAuthStatus",
+     "login",
+     "cancelLogin",
+     "logout"
+    ],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Services/LaunchAgentManager.swift",
+    "blob": "2babe13f7c537fb6164608536ea7156b93689fad",
+    "lines": 264,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "LaunchAgentManager",
+     "install",
+     "uninstall",
+     "load",
+     "unload",
+     "setEnabled"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Services/NetworkDiscovery.swift",
+    "blob": "6146c8b7b72380e89f5114212bb4a05fe01b98a7",
+    "lines": 136,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "claim",
+     "NetworkDiscovery",
+     "DiscoveredGateway",
+     "startDiscovery",
+     "stopDiscovery"
+    ],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Services/ProcessManager.swift",
+    "blob": "7a1bdfe339b53e5ea3160974056874d5382ff708",
+    "lines": 543,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ProcessManager",
+     "appendVersionedBins",
+     "isPortInUse",
+     "detectRunningGateway",
+     "start",
+     "stop",
+     "stopProcess",
+     "checkHealth",
+     "resolveNodePath",
+     "simulateExternallyDetectedGateway",
+     "adoptForTesting"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Services/RpcClient.swift",
+    "blob": "f385814c7caf0b51915aa78f30a50f7688f23d9f",
+    "lines": 744,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "NeedCard",
+     "Option",
+     "RpcClient",
+     "getStatus",
+     "getHealth",
+     "ping",
+     "sendChat",
+     "listMethods",
+     "listSessions",
+     "getSessionMessages",
+     "deleteSession",
+     "resetSession"
+    ],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/AccountViewModel.swift",
+    "blob": "8417e562a2c71bd3fdd294640f807fda3330e821",
+    "lines": 30,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "AccountViewModel",
+     "configure",
+     "restartGatewayAfterAuth"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/AppViewModel.swift",
+    "blob": "14b65980bc8b6f3aaea6d5ac9a39c183260fa9f2",
+    "lines": 766,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ActivityItem",
+     "AppViewModel",
+     "detectAndConnect",
+     "connectToGateway",
+     "disconnectFromGateway",
+     "sendMessage",
+     "startGateway",
+     "stopGateway",
+     "restartGatewayAfterAuthentication",
+     "shutdown",
+     "fetchStatus",
+     "answerNeed"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/ApprovalViewModel.swift",
+    "blob": "76c83714775745847734b2eae7a0994b3791c8fc",
+    "lines": 90,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ApprovalViewModel",
+     "configure",
+     "clearConfiguration",
+     "loadPending",
+     "approve",
+     "deny",
+     "handleApprovalEvent"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/ChannelsViewModel.swift",
+    "blob": "8bade442ed8d935068e72d31e8caad5b6e79c4fa",
+    "lines": 81,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ChannelsViewModel",
+     "configure",
+     "clearConfiguration",
+     "loadChannels",
+     "enableChannel",
+     "disableChannel",
+     "testChannel"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/ChatViewModel.swift",
+    "blob": "3963b98662d5880154b76fe3727619133cd9a873",
+    "lines": 326,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ChatViewModel",
+     "configure",
+     "clearConfiguration",
+     "resetRun",
+     "sendMessage",
+     "abortChat",
+     "handleChatEvent",
+     "authFlowFinished",
+     "switchToSession",
+     "clearMessages",
+     "newSession",
+     "addSystemMessage"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/CronViewModel.swift",
+    "blob": "a357fda278c14d83e1d6a62212f414ec2923089b",
+    "lines": 110,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "CronViewModel",
+     "configure",
+     "clearConfiguration",
+     "loadJobs",
+     "createJob",
+     "deleteJob",
+     "toggleJob",
+     "runJobNow",
+     "loadLogs"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/SessionsViewModel.swift",
+    "blob": "54b78b2532504393b88e308938ea073608adf9e1",
+    "lines": 87,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "SessionsViewModel",
+     "configure",
+     "clearConfiguration",
+     "loadCached",
+     "syncFromGateway",
+     "deleteSession",
+     "resetSession"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/SettingsViewModel.swift",
+    "blob": "b71bf916e23023a108105eb51cb6b413b55045b4",
+    "lines": 85,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "SettingsViewModel",
+     "configure",
+     "clearConfiguration",
+     "configureAccount",
+     "loadConfig",
+     "saveConfig"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/ViewModels/SkillsViewModel.swift",
+    "blob": "2d1e26901bf1165c3c6a71f86736d4598ddbd359",
+    "lines": 60,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "SkillsViewModel",
+     "configure",
+     "clearConfiguration",
+     "loadSkills",
+     "installSkill",
+     "toggleSkill"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Views/Chat/ChatContainerView.swift",
+    "blob": "43e3f319bcf8679cc691b2ad0dae5b8e6285c9d2",
+    "lines": 377,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ChatContainerView",
+     "SidebarSessionRow"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Views/Chat/ChatWindowManager.swift",
+    "blob": "54a96b55efac906ce90c462cc63dc33c8670b862",
+    "lines": 301,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "FloatingPanel",
+     "ChatWindowManager",
+     "tearDown",
+     "togglePanel",
+     "showPanel",
+     "hidePanel",
+     "openFullWindow"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBar/Views/Settings/ChannelsSettingsView.swift",
+    "blob": "d10f646a1a72a41db04205e6da022513fb5a1e91",
+    "lines": 149,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ChannelsSettingsView",
+     "ChannelRow"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Sources/OpenRappterBarApp/AppDelegate.swift",
+    "blob": "0dcac8ec6d1b876fe9e55fa9156f27da5325861a",
+    "lines": 370,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "AppDelegate",
+     "applicationDidFinishLaunching",
+     "applicationShouldTerminate",
+     "application"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/AppConstantsTests.swift",
+    "blob": "9e761fb7ce29aa0a4c222ae17073c478548e7bf2",
+    "lines": 31,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "runAppConstantsTests"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/AppViewModelTests.swift",
+    "blob": "4afbc739e2ecb0893c5a3ebfcdc44449eb299c7a",
+    "lines": 493,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "runAppViewModelTests"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/DinoStatusIconTests.swift",
+    "blob": "99dd04c25c092875b157c3071832556cc57aa79e",
+    "lines": 37,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "runDinoStatusIconTests",
+     "mood"
+    ],
+    "why": "The menu bar 🦖 shows its real state: needs you (open approval cards), hungry (no AI connected or sign-in failing), speaking, busy and thinking, picked by one pure priority function (#596)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/GatewayConnectionTests.swift",
+    "blob": "c484ef1a243858e2de0865b4ecf6f7087689f081",
+    "lines": 427,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "append",
+     "runGatewayConnectionTests"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/Mocks/MockWebSocket.swift",
+    "blob": "771bf3938dde4836334f67bd919b0310b6b63dc2",
+    "lines": 353,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "MockWebSocketWaitError",
+     "MockWebSocket",
+     "send",
+     "waitForSentCount",
+     "receive",
+     "cancel",
+     "enqueueReceive",
+     "enqueueFailure",
+     "lastSentJSON",
+     "MockTransportFactory",
+     "make",
+     "MockRpcClient"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/ProcessManagerTests.swift",
+    "blob": "25aa53eedc0c550c97bcbd11ba894f80422ac120",
+    "lines": 304,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "spawnTrapFixture",
+     "runProcessManagerTests"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/RpcClientContractTests.swift",
+    "blob": "b165c1309e2f57ec91371b3d9f59ae50d4c65cf5",
+    "lines": 519,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "runRpcClientContractTests"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/TestHarness.swift",
+    "blob": "cbfd126e72497bd2ccae2adb82b41df937712685",
+    "lines": 308,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "append",
+     "waitForCount",
+     "wait",
+     "waitUntilEntered",
+     "open",
+     "sleep",
+     "waitForScheduledCount",
+     "waitForCancellationCount",
+     "resumeNext",
+     "suite",
+     "test",
+     "AssertionError"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/TestHarnessTests.swift",
+    "blob": "ca69379d206d00c47b0e4ff0bfb1e79196a82af4",
+    "lines": 43,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "runTestHarnessTests"
+    ],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/Tests/OpenRappterBarTests/main.swift",
+    "blob": "3cfcde44243fd128e92a50bb426d8f8792942800",
+    "lines": 18,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/scripts/build-mac-app.sh",
+    "blob": "3b94423c63c3a96d29a5e366264b7b3f3054d5db",
+    "lines": 148,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "macos/scripts/codesign-mac-app.sh",
+    "blob": "229931e51d9ce93849d03b270174322408fc1bfe",
+    "lines": 32,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Restore the menu bar app to v1.10.4, the version running on Kody's Mac (#595)"
+   },
+   {
+    "path": "macos/scripts/create-dmg.sh",
+    "blob": "439814ebc84b869edba8e997a8bfdc41da8c1246",
+    "lines": 40,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
+   },
+   {
+    "path": "organs/hatch/hatch_agent.py",
+    "blob": "e7951c9646627c40fbd7dbf6b9ecba5b0092d171",
+    "lines": 1008,
+    "grew": true,
+    "says": "Drop-in Brainstem LAN agent. Installation and serving are local CLI actions only.",
+    "offers": [
+     "do_POST",
+     "do_GET",
+     "get_request",
+     "HatchAgent",
+     "perform",
+     "main"
+    ],
+    "why": "Organs: the table and Hatch become part of OpenRappter; one map of every organ (#620)"
+   },
+   {
+    "path": "organs/hatch/serve.mjs",
+    "blob": "29e09ba9482e19ad28d9ffacdfd8c4e96cd6d6bc",
+    "lines": 62,
+    "grew": true,
+    "says": "",
+    "offers": [],
+    "why": "Organs: the table and Hatch become part of OpenRappter; one map of every organ (#620)"
+   },
+   {
+    "path": "organs/table/table.py",
+    "blob": "6a4f13a8db19bc2a10f5427de7bcd63432b03cf0",
+    "lines": 200,
+    "grew": true,
+    "says": "table: brainstems that live side by side on this Mac, one per model (species) or per part of life.",
+    "offers": [
+     "cfg",
+     "find",
+     "home",
+     "sha",
+     "prepare",
+     "listening",
+     "pid_of",
+     "up",
+     "down",
+     "chat",
+     "memory_size",
+     "names"
+    ],
+    "why": "Organs: the table and Hatch become part of OpenRappter; one map of every organ (#620)"
+   },
+   {
+    "path": "python/openrappter/__init__.py",
+    "blob": "b6ea03f99e353c8c1c6eb5021a4fab51cd22e450",
+    "lines": 10,
+    "grew": false,
+    "says": "openrappter - Local-first AI agent powered by GitHub Copilot SDK",
+    "offers": [
+     "home_dir"
+    ],
+    "why": "Release 3.9.1: restored local baseline"
+   },
+   {
+    "path": "python/openrappter/agents/absorb_agent.py",
+    "blob": "e9bec94eda528b39d90f8ea2e2943cf2211afac0",
+    "lines": 241,
+    "grew": true,
+    "says": "Stage Python agents for review; only discovery imports installed code.",
+    "offers": [
+     "AbsorbAgent",
+     "perform"
+    ],
+    "why": "AbsorbAgent searches the RAR registry, stages an agent, and installs it only after an approval card is answered, with receipts and undo (#598)"
+   },
+   {
+    "path": "python/openrappter/agents/computer_use_agent.py",
+    "blob": "9e2f18e9cad32a5dbc9f84187e4e37f917d52503",
+    "lines": 572,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ComputerUseAgent",
+     "perform"
+    ],
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
+   },
+   {
+    "path": "python/openrappter/agents/learn_new_agent.py",
+    "blob": "dfa87e832c627a1378bc777034ffd014420c5d7e",
+    "lines": 603,
+    "grew": false,
+    "says": "LearnNewAgent - Meta-agent that creates new agents from natural language.",
+    "offers": [
+     "LearnNewAgent",
+     "perform"
+    ],
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
+   },
+   {
+    "path": "python/openrappter/agents/manage_memory_agent.py",
+    "blob": "0fd70f16e2b9cf9eedd406b7fd186614f0051d04",
+    "lines": 858,
+    "grew": false,
+    "says": "ManageMemoryAgent - Memory storage agent for persisting facts and preferences.",
+    "offers": [
+     "ManageMemoryAgent",
+     "perform",
+     "retrieve_by_tags",
+     "retrieve_recent",
+     "delete_memory"
+    ],
+    "why": "Together: consent, memories kept safe, Windows consoles, builder checks, two pack tests (#739)"
+   },
+   {
+    "path": "python/openrappter/agents/shell_agent.py",
+    "blob": "881722e10a6b9e4880ed84ca1813f81fb050bddb",
+    "lines": 343,
+    "grew": false,
+    "says": "ShellAgent - Shell command and file operations agent.",
+    "offers": [
+     "is_protected_file",
+     "real",
+     "ShellAgent",
+     "get_exec_safety",
+     "perform"
+    ],
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
+   },
+   {
+    "path": "python/openrappter/agents/tidy_agent.py",
+    "blob": "310fca1b2b797cee4f5d267cdb05c9d0595dfd07",
+    "lines": 37,
+    "grew": true,
+    "says": "Disk usage and approval cards, never settlement from chat.",
+    "offers": [
+     "TidyAgent",
+     "perform"
+    ],
+    "why": "Tidy: find disk exhaust, suggest cold storage, act on yes (#599)"
+   },
+   {
+    "path": "python/openrappter/brainstem.py",
+    "blob": "436861f1afa1d3687d3f102bd4615f778076c445",
+    "lines": 848,
+    "grew": false,
+    "says": "OpenRappter Brainstem — the local-device-first rappter.",
+    "offers": [
+     "LocalStorageManager",
+     "read_json",
+     "write_json",
+     "update_json",
+     "set_memory_context",
+     "ensure_directory_exists",
+     "register_shims",
+     "load_agents",
+     "to_tool",
+     "load_soul",
+     "read_borrowed_brainstem_token",
+     "refresh_github_token"
+    ],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "python/openrappter/cli.py",
+    "blob": "9c7b0e55e03021611830e0f37de9aa2bb41f0eba",
+    "lines": 929,
+    "grew": false,
+    "says": "🦖 openrappter — rapp Agent Orchestrator",
+    "offers": [
+     "AgentRegistry",
+     "discover_agents",
+     "get_agent",
+     "get_all_agents",
+     "get_agent_metadata_tools",
+     "list_agents",
+     "CopilotProvider",
+     "is_available",
+     "chat",
+     "on_event",
+     "Assistant",
+     "get_system_prompt"
+    ],
+    "why": "Add approval cards: one question, answered from any channel (#592)"
+   },
+   {
+    "path": "python/openrappter/imessage/cli.py",
+    "blob": "49ede0aa47b0b88616f6f85738ad860c85881fd8",
+    "lines": 233,
+    "grew": false,
+    "says": "Command-line entry point for the canonical OpenRappter iMessage service.",
+    "offers": [
+     "main"
+    ],
+    "why": "Carriers: a wide road between paired members when no direct call works (#659)"
+   },
+   {
+    "path": "python/openrappter/imessage/service.py",
+    "blob": "fbe9234db7711f02add921d0a8fef3aeb16438c0",
+    "lines": 891,
+    "grew": false,
+    "says": "iMessage-first OpenRappter service backed by one supervised ``imsg rpc`` child.",
+    "offers": [
+     "carrier_line",
+     "IMessageServiceError",
+     "IMessageService",
+     "preflight",
+     "start",
+     "run_forever",
+     "stop",
+     "status",
+     "process_message"
+    ],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "python/openrappter/imessage/state.py",
+    "blob": "c4198893d792b0da10a882b2e1c4b66bf4097fd1",
+    "lines": 706,
+    "grew": false,
+    "says": "SQLite-backed, privacy-preserving state for the iMessage transport.",
+    "offers": [
+     "StateError",
+     "IMessageState",
+     "cursor_rowid",
+     "watch_resume_rowid",
+     "owner_principal_id",
+     "principal_id_for_handle",
+     "owner_session_key",
+     "dm_session_key",
+     "group_session_key",
+     "bind_group_identifiers",
+     "transport_event_id",
+     "named_group_audiences"
+    ],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "python/openrappter/needs.py",
+    "blob": "a99406d3dcc7899d52355fd4aea90442244992b4",
+    "lines": 426,
+    "grew": true,
+    "says": "File-backed approval cards shared by OpenRappter clients (docs/needs.md).",
+    "offers": [
+     "NeedError",
+     "NeedClosed",
+     "needs_dir",
+     "create",
+     "get",
+     "list_open",
+     "answer",
+     "read_answer",
+     "wait",
+     "withdraw",
+     "prune",
+     "format_card_text"
+    ],
+    "why": "Add approval cards: one question, answered from any channel (#592)"
+   },
+   {
+    "path": "python/openrappter/security/ask_first.py",
+    "blob": "e8bdbf6853809d4cfb61f1e6314a8396c60b992e",
+    "lines": 67,
+    "grew": true,
+    "says": "Non-blocking approval cards, scoped to the requesting agent instance.",
+    "offers": [
+     "approval_policy",
+     "ApprovalSession",
+     "ask_first",
+     "blocked"
+    ],
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
+   },
+   {
+    "path": "python/openrappter/security/exec_safety.py",
+    "blob": "b46d6c604aaad534bffae083afb219790ae29d79",
+    "lines": 286,
+    "grew": false,
+    "says": "ExecSafety — shell command safety checks with injection detection, single-use approval tokens, and audit logging.",
+    "offers": [
+     "SafetyCheckResult",
+     "AuditEntry",
+     "ApprovalToken",
+     "ApprovalConsumeResult",
+     "ExecSafety",
+     "normalize_command",
+     "check_command",
+     "add_safe_bin",
+     "remove_safe_bin",
+     "list_safe_bins",
+     "is_safe_bin",
+     "issue_approval_token"
+    ],
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
+   },
+   {
+    "path": "python/openrappter/security/git_places.py",
+    "blob": "101c9a61013f9dffc2246bdf6320b9a6a151c0c8",
+    "lines": 131,
+    "grew": true,
+    "says": "git_safety asks what a git command may start. This asks where it writes and what the repository there starts: a pull into the OpenRappter home writes an answer to an approval card as surely as the file tool would.",
+    "offers": [
+     "git_env",
+     "git_place"
+    ],
+    "why": "git is no way round an approval (#715)"
+   },
+   {
+    "path": "python/openrappter/security/git_safety.py",
+    "blob": "42900a176cd36240645b07fd1c985abb94937012",
+    "lines": 102,
+    "grew": true,
+    "says": "git can start other programs: through settings given on the command line (``-c alias.x=!cmd``), settings it stores, some subcommands, and some options. Those ask first. Everyday use (status, diff, add, commit, push) does not.",
+    "offers": [
+     "shell_words",
+     "git_risk"
+    ],
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
+   },
+   {
+    "path": "python/openrappter/security/protected_files.py",
+    "blob": "567b437f571355f300a2d87992f657b5cf4df582",
+    "lines": 91,
+    "grew": true,
+    "says": "The OpenRappter home decides who may do what here: approval cards and their answers, settings, sign-ins, who is paired, hooks, skills, agents, the notifier, often the installed code. An assistant's file tool that could write those could say yes to its own request. So it writes nothing in the home except the workspace, nothing in the code that is running, and no file the settings name, wherever that is.",
+    "offers": [
+     "in_git_folder",
+     "holds_protected",
+     "is_protected_file"
+    ],
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
+   },
+   {
+    "path": "python/openrappter/tidy.py",
+    "blob": "ccb148a28764ba4be282c03a247a837f95a37d0b",
+    "lines": 989,
+    "grew": true,
+    "says": "Find disk exhaust and request approval. Only settle() can move anything.",
+    "offers": [
+     "scan",
+     "suggest",
+     "settle",
+     "status",
+     "watch",
+     "install_launchd",
+     "add_commands",
+     "run"
+    ],
+    "why": "Tidy: find disk exhaust, suggest cold storage, act on yes (#599)"
+   },
+   {
+    "path": "scripts/boundary_check.py",
+    "blob": "93f17ead97ba92f44e7911addc2a1a946db9e8c8",
+    "lines": 71,
+    "grew": true,
+    "says": "Check only lines added since the merge base of BASE and HEAD for private material.",
+    "offers": [
+     "rules",
+     "check_diff",
+     "main"
+    ],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "scripts/ci_tidy.py",
+    "blob": "0ac2256a20fc745ce59c66ca17c72859c326f666",
+    "lines": 102,
+    "grew": true,
+    "says": "Cancel CI runs nobody is waiting for, so the few macOS runners go to work that still matters, and ask again for a check that never got a machine.",
+    "offers": [
+     "outdated",
+     "unserved",
+     "ask_again",
+     "gh",
+     "lines",
+     "main"
+    ],
+    "why": "Outdated CI runs are tidied away every hour (#696)"
+   },
+   {
+    "path": "typescript/bin/openrappter.mjs",
+    "blob": "61467edd19e1e2b76fa8f01f1423865923217a97",
+    "lines": 26,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Workbenches and leases: workers side by side (#656)"
+   },
+   {
+    "path": "typescript/scripts/auth-egg.mjs",
+    "blob": "7dd22c195d173943031602f2ac6943af6da938c7",
+    "lines": 86,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
+   },
+   {
+    "path": "typescript/scripts/build-page.mjs",
+    "blob": "fffcba2094ac9fa678beecf02c63fa596b7e1ab1",
+    "lines": 44,
+    "grew": true,
+    "says": "The control panel: the web page the gateway shows (ui/), built into dist/ui, so that it is swapped, kept and put back together with the program it belongs to. Part of `npm run build`. A machine that cannot build it (no network) still gets its gateway: then the page of before is used, or none, and this says so. With --must it fails instead.",
+    "offers": [],
+    "why": "The control panel works: it is there, jobs run, Stop stops (#753)"
+   },
+   {
+    "path": "typescript/src/agents/AgentRegistry.ts",
+    "blob": "fe1fa19dbd7520f21dc76f63000e8b694751a9db",
+    "lines": 149,
+    "grew": false,
+    "says": "AgentRegistry - Dynamic agent discovery and management.",
+    "offers": [
+     "loadUserAgent",
+     "AgentRegistry"
+    ],
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
+   },
+   {
+    "path": "typescript/src/agents/Assistant.ts",
+    "blob": "cab0c4735e9703e1a074bad016466aa7eb9d2046",
+    "lines": 619,
+    "grew": false,
+    "says": "Assistant — LLM-powered agent orchestration via direct Copilot API.",
+    "offers": [
+     "AssistantConfig",
+     "AssistantResponse",
+     "Assistant"
+    ],
+    "why": "Unknown programs must be approved before using the gateway, and with no AI connected OpenRappter says so plainly and answers later (#597)"
+   },
+   {
+    "path": "typescript/src/agents/ComputerUseAgent.ts",
+    "blob": "0858c29bd294382fe364206f42ee6746b66807ef",
+    "lines": 769,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "ComputerUseAgent"
+    ],
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
+   },
+   {
+    "path": "typescript/src/agents/DailyTipAgent.ts",
+    "blob": "ff61e1e9d0132e5ca3c6602318766897c8876bfc",
+    "lines": 272,
+    "grew": false,
+    "says": "DailyTipAgent - Onboarding drip campaign via native notifications.",
+    "offers": [
+     "DailyTipAgent"
+    ],
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
+   },
+   {
+    "path": "typescript/src/agents/DreamAgent.ts",
+    "blob": "325c1a6cbac431d5ab7651af2cfebf652918bea6",
+    "lines": 275,
+    "grew": false,
+    "says": "DreamAgent - Offline memory consolidation.",
+    "offers": [
+     "DreamAgent"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/agents/GitAgent.ts",
+    "blob": "10166956bd9abebbe8b6ab4a74656d943bf1654b",
+    "lines": 313,
+    "grew": false,
+    "says": "GitAgent - Git operations agent.",
+    "offers": [
+     "ExecFn",
+     "GitAgent"
+    ],
+    "why": "Together: consent, memories kept safe, Windows consoles, builder checks, two pack tests (#739)"
+   },
+   {
+    "path": "typescript/src/agents/LearnNewAgent.ts",
+    "blob": "fa88a41606c814a4eee275e660c41db5d9239388",
+    "lines": 678,
+    "grew": false,
+    "says": "LearnNewAgent - Meta-agent that creates new agents from natural language.",
+    "offers": [
+     "LearnNewAgent",
+     "createAgent"
+    ],
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
+   },
+   {
+    "path": "typescript/src/agents/MemoryAgent.ts",
+    "blob": "2535b987af8bca546b7ae5deef1a68af5e7c3282",
+    "lines": 342,
+    "grew": false,
+    "says": "MemoryAgent - Memory storage and recall agent.",
+    "offers": [
+     "MemoryAgent"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/agents/MessageAgent.ts",
+    "blob": "646e4a80e6c375dedee82449bd65ffb9f44b50f7",
+    "lines": 245,
+    "grew": false,
+    "says": "MessageAgent - Multi-channel messaging agent.",
+    "offers": [
+     "MessageAgent"
+    ],
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
+   },
+   {
+    "path": "typescript/src/agents/ShellAgent.ts",
+    "blob": "5fdac9f7ad32e9fe55d7d38c2855d1d72321f0fb",
+    "lines": 313,
+    "grew": false,
+    "says": "ShellAgent - Shell command and file operations agent.",
+    "offers": [
+     "ShellAgent"
+    ],
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
+   },
+   {
+    "path": "typescript/src/agents/UpdateAgent.ts",
+    "blob": "8c2112a7b396d21cbd37313b4e30a93bb70d4a4e",
+    "lines": 226,
+    "grew": false,
+    "says": "UpdateAgent - Self-update agent for openrappter.",
+    "offers": [
+     "UpdateAgent"
+    ],
+    "why": "Absorb divergent repos: every checkout is a holding, folded beside under refs/absorbed (#647)"
+   },
+   {
+    "path": "typescript/src/agents/workspace.ts",
+    "blob": "8787a897eff5ab1f3134518d02a836a3a5033285",
+    "lines": 405,
+    "grew": false,
+    "says": "Workspace identity & session management.",
+    "offers": [
+     "WorkspaceOnboardingState",
+     "WorkspaceFile",
+     "AgentIdentity",
+     "WORKSPACE_DIR",
+     "WORKSPACE_FILES",
+     "parseIdentityMarkdown",
+     "identityHasValues",
+     "truncateContent",
+     "writeFileIfMissing",
+     "readOnboardingState",
+     "writeOnboardingState",
+     "isOnboardingCompleted"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/auth/profiles.ts",
+    "blob": "acb5123d39b2dc0a32830d6f7fbcd1cb071c918f",
+    "lines": 145,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "AuthProfile",
+     "AuthProfileStore"
+    ],
+    "why": "Remote-first: sign in from the phone, pairing code to the phone, Windows gateway autostart without admin (#623)"
+   },
+   {
+    "path": "typescript/src/builder/index.ts",
+    "blob": "2fde473f96441b401152db032b6702740049bccb",
+    "lines": 945,
+    "grew": true,
+    "says": "The builder: takes one open finding, has a coding assistant fix it in a checkout of its own, runs the checks, has a second assistant that did not write it read the change, and opens a pull request. It follows docs/hive-protocol.md \"The merge rule\": what it cannot show, it leaves to a person. The assistants only edit files; every commit, push and GitHub call is made here, from a second clone they are not given, after the checks and after looking for private text.",
+    "offers": [
+     "Ran",
+     "Checked",
+     "Deps",
+     "run",
+     "failedFiles",
+     "checks",
+     "signedIn",
+     "realDeps",
+     "assistants",
+     "notSignedIn",
+     "lastJson",
+     "privateIn"
+    ],
+    "why": "The builder: OpenRappter fixes what it noticed going wrong with itself (#689)"
+   },
+   {
+    "path": "typescript/src/builder/state.ts",
+    "blob": "88bbbda88c500de8eb90f14650209f4f6ebad8f4",
+    "lines": 159,
+    "grew": true,
+    "says": "Builder settings and memory, and the two decisions that need no network: what to build next, and what may merge.",
+    "offers": [
+     "settings",
+     "Settings",
+     "buildSettings",
+     "Attempt",
+     "State",
+     "folder",
+     "buildState",
+     "storeState",
+     "openPulls",
+     "fixedHere",
+     "next",
+     "mayStart"
+    ],
+    "why": "The builder: OpenRappter fixes what it noticed going wrong with itself (#689)"
+   },
+   {
+    "path": "typescript/src/builder/watch.ts",
+    "blob": "80eab5f7b3e6a212c30ccd96838287fcd2f77e60",
+    "lines": 37,
+    "grew": true,
+    "says": "The resting step that makes the pack build itself: while the machine is idle, look after open pull requests every half hour and build the next finding. It runs in a process of its own, so a gateway restart does not stop it.",
+    "offers": [
+     "startBuild",
+     "askPack",
+     "tendBuilder"
+    ],
+    "why": "The builder: OpenRappter fixes what it noticed going wrong with itself (#689)"
+   },
+   {
+    "path": "typescript/src/channels/imessage-proxy.ts",
+    "blob": "ef0388c069ba9ee401230b8828095bfda3e56307",
+    "lines": 93,
+    "grew": false,
+    "says": "Thin consumer-plane proxy for the canonical Python iMessage sidecar.",
+    "offers": [
+     "IMessageProxyChannel"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/channels/imessage.ts",
+    "blob": "9a7b841422aa8b8614d0f1c43e9a3bd89d169d5b",
+    "lines": 868,
+    "grew": false,
+    "says": "iMessage Channel (macOS only) Uses AppleScript or BlueBubbles API for iMessage integration",
+    "offers": [
+     "IMessageConfig",
+     "IMessageChannel",
+     "createIMessageChannel"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/chat.ts",
+    "blob": "5d157a2c905f2351dcfba0fd26adf155d45d2a66",
+    "lines": 275,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "resetChatProvider",
+     "getChatProvider",
+     "chat",
+     "matchAndExecuteAgent",
+     "displayResult"
+    ],
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
+   },
+   {
+    "path": "typescript/src/cli/absorb.ts",
+    "blob": "27e2198d4e10add0590d6e9b1072df2aa80526e8",
+    "lines": 118,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "registerAbsorbCommand"
+    ],
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
+   },
+   {
+    "path": "typescript/src/cli/bar.ts",
+    "blob": "8c554cf9e83e5602bfb381c9c99d0f98b8c4f0f0",
+    "lines": 197,
+    "grew": false,
+    "says": "CLI command: `openrappter bar`",
+    "offers": [
+     "BAR_OPEN_COMMAND",
+     "resolveAppPath",
+     "isBarRunning",
+     "installBarApp",
+     "BarOptions",
+     "launchBar"
+    ],
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
+   },
+   {
+    "path": "typescript/src/cli/bench.ts",
+    "blob": "757c79da433f0cf5781555f0a3577d4b5b6448ef",
+    "lines": 35,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "registerBenchCommand"
+    ],
+    "why": "Workbenches and leases: workers side by side (#656)"
+   },
+   {
+    "path": "typescript/src/cli/builder.ts",
+    "blob": "5bcbd8b4e928d5a3b8bc4723715ae20e9f6e2673",
+    "lines": 68,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "registerBuilderCommand"
+    ],
+    "why": "The builder: OpenRappter fixes what it noticed going wrong with itself (#689)"
+   },
+   {
+    "path": "typescript/src/cli/channels.ts",
+    "blob": "9d90e8588c40cbfb8a679d71e935a71c82e845a0",
+    "lines": 48,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "registerChannelsCommand"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/cli/config.ts",
+    "blob": "3e4387188a81e868edd5a4cfc24bc7e3c5910652",
+    "lines": 205,
+    "grew": false,
+    "says": "Configuration Management Command CLI interface for viewing, modifying, and validating openrappter configuration.",
+    "offers": [
+     "getNestedValue",
+     "setNestedValue",
+     "redactSecrets",
+     "registerConfigCommand"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/cli/cron.ts",
+    "blob": "4bd92315ef333941ca02840b4003dc15be394591",
+    "lines": 72,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "registerCronCommand"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/cli/doctor.ts",
+    "blob": "ca189af4d28b22fda43685649dea20eccedbd40b",
+    "lines": 396,
+    "grew": false,
+    "says": "Doctor Command System diagnostics and health checks for openrappter.",
+    "offers": [
+     "CheckStatus",
+     "CheckResult",
+     "checkDatabase",
+     "runDoctorChecks",
+     "registerDoctorCommand"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/cli/findings.ts",
+    "blob": "67bbeb73e1bf696e46b197e654cbc0755654e949",
+    "lines": 59,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "registerFindingsCommand"
+    ],
+    "why": "Findings: a work list that fills itself, and a written merge rule (#685)"
+   },
+   {
+    "path": "typescript/src/cli/gateway.ts",
+    "blob": "efa160afabcd1b0f9b3dded3207e7bf90c7004cc",
+    "lines": 396,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "autostartInstalled",
+     "gatewaysNode",
+     "ownsGatewayService",
+     "gatewayAutostart",
+     "recordCrashes",
+     "crashNote",
+     "watchGatewayStop",
+     "stopGateway",
+     "gatewayAlive",
+     "restartGateway",
+     "startGateway",
+     "registerGatewayCommand"
+    ],
+    "why": "Unknown programs must be approved before using the gateway, and with no AI connected OpenRappter says so plainly and answers later (#597)"
+   },
+   {
+    "path": "typescript/src/cli/hatch.ts",
+    "blob": "adff53f6d1f5ab33fb9c03cbe08fcc1fe26fc285",
+    "lines": 219,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "verifiedAgent",
+     "atFence",
+     "hatchStatus",
+     "runHatch",
+     "registerHatchCommand"
+    ],
+    "why": "Organs: the table and Hatch become part of OpenRappter; one map of every organ (#620)"
+   },
+   {
+    "path": "typescript/src/cli/index.ts",
+    "blob": "45c9e37d50e4f22d97178d4a270c5a13e19907b2",
+    "lines": 17,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
+   },
+   {
+    "path": "typescript/src/cli/keeper.ts",
+    "blob": "56dc688b6b73f569d072a3c073188cffdc787c92",
+    "lines": 44,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "registerKeeperCommand",
+     "runKeeper"
+    ],
+    "why": "RAR Keeper becomes part of OpenRappter: keeper, deck, carry (#610)"
+   },
+   {
+    "path": "typescript/src/cli/lan.ts",
+    "blob": "76b237f3ae0382998cccf31babab07541d3bc0aa",
+    "lines": 356,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "paired",
+     "remoteTask",
+     "leadFormation",
+     "listFormations",
+     "listPeers",
+     "joinLooks",
+     "gatewayHealth",
+     "gatewayRunning",
+     "registerLanCommand"
+    ],
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
+   },
+   {
+    "path": "typescript/src/cli/lease.ts",
+    "blob": "b6775c2ea66611700ca7381bfc8f7b1181db8ec3",
+    "lines": 104,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "withGatewayLease",
+     "takeLease",
+     "releaseLease",
+     "allowGateway",
+     "registerLeaseCommand"
+    ],
+    "why": "Workbenches and leases: workers side by side (#656)"
+   },
+   {
+    "path": "typescript/src/cli/login.ts",
+    "blob": "c687b73f98e26b673be956c917deb27335dc4596",
+    "lines": 140,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "remoteLogin",
+     "registerLoginCommand"
+    ],
+    "why": "Remote-first: sign in from the phone, pairing code to the phone, Windows gateway autostart without admin (#623)"
+   },
+   {
+    "path": "typescript/src/cli/needs.ts",
+    "blob": "087339f598f1dfaf72f514ad1754a030cce838da",
+    "lines": 75,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "registerNeedsCommand"
+    ],
+    "why": "Approval cards reach the person: notify hook + needs CLI (#621)"
+   },
+   {
+    "path": "typescript/src/cli/pack.ts",
+    "blob": "5090e1a90bf608e5c4de853d15fd07eaccd7cb8b",
+    "lines": 96,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "registerPackCommand"
+    ],
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
+   },
+   {
+    "path": "typescript/src/cli/rpc-client.ts",
+    "blob": "e20a1688fce87c34d4c226bf65a76702989f8857",
+    "lines": 61,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "RpcClient"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/cli/send.ts",
+    "blob": "1a8370df1c1789495bbefc63d67b9efa277b61e8",
+    "lines": 98,
+    "grew": false,
+    "says": "Send Command Send messages from the CLI to one or all connected channels.",
+    "offers": [
+     "registerSendCommand"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/cli/sessions.ts",
+    "blob": "5685f34c390343c6cf4f479c57fc48f7e336a729",
+    "lines": 56,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "registerSessionsCommand"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/cli/table.ts",
+    "blob": "bd85b6f2c0e5dbc41afb8e8561278ce1e324733a",
+    "lines": 42,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "tableRunner",
+     "tablePython",
+     "runTable",
+     "registerTableCommand"
+    ],
+    "why": "Organs: the table and Hatch become part of OpenRappter; one map of every organ (#620)"
+   },
+   {
+    "path": "typescript/src/cli/update.ts",
+    "blob": "2d62c6b872c9143e2dcaee9ca268575978a24829",
+    "lines": 62,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "registerUpdateCommand"
+    ],
+    "why": "openrappter update: build beside, swap, check the pack both ways, undo by itself; the pack converges one member at a time (#677)"
+   },
+   {
+    "path": "typescript/src/cli/visit.ts",
+    "blob": "1f8e07615db22860556b8754b9878c853c63b302",
+    "lines": 58,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "wrapLine",
+     "line",
+     "registerVisitCommand"
+    ],
+    "why": "Remote-first design: the owner is assumed away; hands-on steps queue as visits per machine (#622)"
+   },
+   {
+    "path": "typescript/src/config/loader.ts",
+    "blob": "96e8216e3123b624863615ea0fb4cd656476ffd2",
+    "lines": 108,
+    "grew": false,
+    "says": "Configuration loader - reads and parses config files",
+    "offers": [
+     "substituteEnvVars",
+     "getConfigPath",
+     "parseConfigContent",
+     "loadConfig",
+     "saveConfig",
+     "mergeConfigs"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/config/schema.ts",
+    "blob": "c57eedc6cb50c03296c1872f87b77f29a1921c58",
+    "lines": 127,
+    "grew": false,
+    "says": "Configuration schema validation using Zod",
+    "offers": [
+     "modelProviderSchema",
+     "authTypeSchema",
+     "modelConfigSchema",
+     "agentConfigSchema",
+     "channelConfigSchema",
+     "gatewayConfigSchema",
+     "memoryConfigSchema",
+     "openRappterConfigSchema",
+     "ValidatedConfig",
+     "validateConfig",
+     "getConfigJsonSchema"
+    ],
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
+   },
+   {
+    "path": "typescript/src/config/sections/experimental.ts",
+    "blob": "94bd978dfb596e0ffaccaf4a69b0cb2773d6bf64",
+    "lines": 110,
+    "grew": false,
+    "says": "Experimental features configuration schema.",
+    "offers": [
+     "experimentalConfigSchema",
+     "ExperimentalConfig",
+     "experimentalFeatureDescriptions"
+    ],
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
+   },
+   {
+    "path": "typescript/src/config/types.ts",
+    "blob": "635357f4fd519c15ed58ef21344826852193880c",
+    "lines": 73,
+    "grew": false,
+    "says": "Configuration system types",
+    "offers": [
+     "ModelProvider",
+     "AuthType",
+     "BindMode",
+     "AuthMode",
+     "MemoryProvider",
+     "ModelConfig",
+     "AgentConfig",
+     "ChannelConfig",
+     "GatewayConfig",
+     "MemoryConfig",
+     "OpenRappterConfig",
+     "ConfigWatcherOptions"
+    ],
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
+   },
+   {
+    "path": "typescript/src/config/watcher.ts",
+    "blob": "dcb5885ce878b1051e5764a515eb24746328fe44",
+    "lines": 56,
+    "grew": false,
+    "says": "Configuration file watcher - detects changes and reloads",
+    "offers": [
+     "ConfigWatcher"
+    ],
+    "why": "Windows installs from main; LAN toggles live; firewall help (#619)"
+   },
+   {
+    "path": "typescript/src/copilot-check.ts",
+    "blob": "463b3329ec1ac655a6faf5ccf088a7d743656df8",
+    "lines": 264,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "loadCachedGitHubToken",
+     "loadAuthProfileToken",
+     "saveGitHubToken",
+     "saveDeviceLogin",
+     "hasCopilotAvailable",
+     "lastResolvedTokenSource",
+     "resolveGithubToken",
+     "autoAuthIfNeeded",
+     "validateTelegramToken"
+    ],
+    "why": "Borrow the global brainstem's Copilot sign-in instead of failing (#594)"
+   },
+   {
+    "path": "typescript/src/cron/service.ts",
+    "blob": "da30ea688e337c587d9f912c375c54e442cd82b8",
+    "lines": 376,
+    "grew": false,
+    "says": "Cron service - manages scheduled jobs",
+    "offers": [
+     "resolveSchedule",
+     "validateCronExpression",
+     "CronService"
+    ],
+    "why": "Cron: a saved job with no or a broken schedule is skipped, never crashes the gateway (#615)"
+   },
+   {
+    "path": "typescript/src/env.ts",
+    "blob": "e96d7ee788c4856bc961aec4d4a7f0c76bb2e2a5",
+    "lines": 70,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "HOME_DIR",
+     "CONFIG_FILE",
+     "ENV_FILE",
+     "ensureHomeDir",
+     "loadEnv",
+     "parseEnv",
+     "saveEnv",
+     "loadConfig",
+     "saveConfig"
+    ],
+    "why": "Remote-first: sign in from the phone, pairing code to the phone, Windows gateway autostart without admin (#623)"
+   },
+   {
+    "path": "typescript/src/findings/index.ts",
+    "blob": "8eb82b1df2ec9444a0e5cd15eeb6efd08e558a3c",
+    "lines": 109,
+    "grew": true,
+    "says": "Findings: what this copy noticed going wrong with itself, kept as a work list.",
+    "offers": [
+     "kinds",
+     "finding",
+     "Finding",
+     "findingId",
+     "note",
+     "settle",
+     "findings",
+     "closeFinding",
+     "fromDoctor"
+    ],
+    "why": "Findings: a work list that fills itself, and a written merge rule (#685)"
+   },
+   {
+    "path": "typescript/src/findings/pack.ts",
+    "blob": "d847fa45e15d8c159c21c89ee46b9ad9cc19674e",
+    "lines": 93,
+    "grew": true,
+    "says": "The pack's work list. A fault is written down by the member it happens on, and often another member is the one that can fix it: it is idle, it has the assistants, it has the sign-in. So paired members hand each other what is open, and say what has been fixed. Only paired members ask or are told, and a member takes its own names out of the text first.",
+    "offers": [
+     "findingsRequest",
+     "Fixed",
+     "common",
+     "without",
+     "replyFindings",
+     "gatherFindings",
+     "PackFinding",
+     "packFindings",
+     "workList"
+    ],
+    "why": "Land #711, #720, #723 and #725 together (#727)"
+   },
+   {
+    "path": "typescript/src/gateway/cron-jobs.ts",
+    "blob": "bfba97462b2644d2dfa229f48b5082974eff23d8",
+    "lines": 139,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "CronJobs",
+     "scheduleFrom",
+     "jobFrom",
+     "cronJobs"
+    ],
+    "why": "The control panel works: it is there, jobs run, Stop stops (#753)"
+   },
+   {
+    "path": "typescript/src/gateway/doors.ts",
+    "blob": "a9b444a6c07584f506c409ab0441607ac85c89e6",
+    "lines": 78,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "doorsEnabled",
+     "checkDoor"
+    ],
+    "why": "Unknown programs must be approved before using the gateway, and with no AI connected OpenRappter says so plainly and answers later (#597)"
+   },
+   {
+    "path": "typescript/src/gateway/later.ts",
+    "blob": "32d13e60419369111067c2a2f5416bec442f286a",
+    "lines": 128,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "offlineReply",
+     "modelUnavailable",
+     "saveForLater",
+     "chatReply",
+     "cancelDeferredChat",
+     "drainLater"
+    ],
+    "why": "Unknown programs must be approved before using the gateway, and with no AI connected OpenRappter says so plainly and answers later (#597)"
+   },
+   {
+    "path": "typescript/src/gateway/methods/chat-methods.ts",
+    "blob": "c517df91d1e1abedf2b57b02c6025a3c84129c5d",
+    "lines": 139,
+    "grew": false,
+    "says": "Chat-related RPC methods",
+    "offers": [
+     "ChatMessage",
+     "ChatSession",
+     "ChatSessionSummary",
+     "ChatMethodsDeps",
+     "registerChatMethods"
+    ],
+    "why": "Fix three things dogfooding found in the gateway (#600)"
+   },
+   {
+    "path": "typescript/src/gateway/methods/experimental-methods.ts",
+    "blob": "0191481fcf3856002adb5599d52f690f2477035d",
+    "lines": 152,
+    "grew": false,
+    "says": "Experimental features RPC methods.",
+    "offers": [
+     "registerExperimentalMethods"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/gateway/methods/index.ts",
+    "blob": "ad0a576a84e6cba99861b199ef0ecb6f00743546",
+    "lines": 103,
+    "grew": false,
+    "says": "Gateway RPC methods registry",
+    "offers": [
+     "registerAllMethods"
+    ],
+    "why": "Add approval cards: one question, answered from any channel (#592)"
+   },
+   {
+    "path": "typescript/src/gateway/methods/needs-methods.ts",
+    "blob": "cf101905e7d024bb05be8866b9b6641b616b1010",
+    "lines": 54,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "registerNeedsMethods",
+     "watchNeeds"
+    ],
+    "why": "Add approval cards: one question, answered from any channel (#592)"
+   },
+   {
+    "path": "typescript/src/gateway/model-state.ts",
+    "blob": "604806472395a7d5b2799a76a652d4b6b6f9e443",
+    "lines": 14,
+    "grew": true,
+    "says": "Whether a model actually answered recently. Health and the menu bar's hungry mood read this, so it reports what happened, not whether a sign-in callback happens to be registered.",
+    "offers": [
+     "markModel",
+     "modelState"
+    ],
+    "why": "Fix three things dogfooding found in the gateway (#600)"
+   },
+   {
+    "path": "typescript/src/gateway/server.ts",
+    "blob": "7c79e38ac0081a2f22eafc04540325218fd43771",
+    "lines": 1369,
+    "grew": false,
+    "says": "WebSocket Gateway Server openclaw-compatible protocol: connect handshake, frame-based messaging, chat.send → agent wiring, event broadcasting",
+    "offers": [
+     "GatewayServer",
+     "createGatewayServer"
+    ],
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
+   },
+   {
+    "path": "typescript/src/gateway/settings-view.ts",
+    "blob": "64e5ff8d69d153e13aa67f4b57a6243419c07009",
+    "lines": 50,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "settingsView",
+     "settingsStay"
+    ],
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
+   },
+   {
+    "path": "typescript/src/gateway/soul-store.ts",
+    "blob": "e4f5158fb56975c368b88509227c3b3aee03ca32",
+    "lines": 104,
+    "grew": false,
+    "says": "Soul Config Persistence — save/load rappter soul configs as JSON files.",
+    "offers": [
+     "isValidSoulId",
+     "SoulStore"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/gateway/types.ts",
+    "blob": "580c6fe55cb050453f16689a574a928a7c98f9ae",
+    "lines": 238,
+    "grew": false,
+    "says": "Gateway types",
+    "offers": [
+     "RpcRequest",
+     "RpcResponse",
+     "RpcError",
+     "RpcEvent",
+     "RPC_ERROR",
+     "GatewayConfig",
+     "GatewayStatus",
+     "ConnectionInfo",
+     "RpcMethodHandler",
+     "RpcMethod",
+     "StreamingResponse",
+     "ToolOutput"
+    ],
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
+   },
+   {
+    "path": "typescript/src/hooks/loader.ts",
+    "blob": "29fffb11eff95a44fe4a1013b85a4041163a3944",
+    "lines": 270,
+    "grew": false,
+    "says": "Hook Loader",
+    "offers": [
+     "HookLoader"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/index.ts",
+    "blob": "3179430633e1ff6442e99da3084a595a197410e0",
+    "lines": 1652,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
+   },
+   {
+    "path": "typescript/src/infra/backup.ts",
+    "blob": "b02d1f42ffc149bd1385b24bc3ff10e872dbc0b4",
+    "lines": 228,
+    "grew": false,
+    "says": "Backup & Restore — protects ~/.openrappter/ user data before updates.",
+    "offers": [
+     "BackupInfo",
+     "BackupManifest",
+     "createBackup",
+     "restoreBackup",
+     "listBackups",
+     "deleteBackup"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/infra/brainstem-keepalive.ts",
+    "blob": "a578ca7980f69c3bcc53ae5dc7f317af6fc91c03",
+    "lines": 128,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "keepaliveDecision",
+     "launchdKeepsBrainstem",
+     "startBrainstemKeepalive"
+    ],
+    "why": "First install sets up the global Brainstem and the gateway keeps it alive (#613)"
+   },
+   {
+    "path": "typescript/src/infra/channel.ts",
+    "blob": "a5f845a778dc0b6726ff057796f1e95ed65f33dc",
+    "lines": 202,
+    "grew": false,
+    "says": "Release Channel — Switch between production and experimental branches.",
+    "offers": [
+     "ChannelConfig",
+     "loadChannelConfig",
+     "saveChannelConfig",
+     "ChannelStatus",
+     "channelStatus",
+     "switchChannel",
+     "promoteToStable",
+     "enablePromote"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/infra/diagnostic.ts",
+    "blob": "25b0e0947d52fd906532e116d23cda3f1d26e4cf",
+    "lines": 150,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "DiagnosticCheck",
+     "runDiagnostics"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/infra/gateway-lock.ts",
+    "blob": "5137f24ab454e1b6f07a3c4126ae28ff735af6c8",
+    "lines": 55,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "acquireLock",
+     "releaseLock",
+     "isGatewayRunning"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/infra/hatch-service.ts",
+    "blob": "584353f53073db8858d0730ab121b97820cc4ecc",
+    "lines": 79,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "serviceFile",
+     "service"
+    ],
+    "why": "Organs: the table and Hatch become part of OpenRappter; one map of every organ (#620)"
+   },
+   {
+    "path": "typescript/src/lan/abilities.ts",
+    "blob": "9e847e7a9730c80a95bb37fad99c85053c3bc174",
+    "lines": 56,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "ability",
+     "abilityList",
+     "capabilities",
+     "Capabilities",
+     "abilities",
+     "bestMember"
+    ],
+    "why": "Homeostasis: the pack tends itself while it waits (#660)"
+   },
+   {
+    "path": "typescript/src/lan/absorb.ts",
+    "blob": "95907e5f47dbb782ccf9cd1d05df500716a459cc",
+    "lines": 436,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "policy",
+     "memoryReply",
+     "scanned",
+     "packBenches",
+     "counts",
+     "locations",
+     "isFolding",
+     "scan",
+     "wanted",
+     "delivery",
+     "receive",
+     "askMemory"
+    ],
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
+   },
+   {
+    "path": "typescript/src/lan/activity.ts",
+    "blob": "058e100f6005fcaa4c982fa852b40c84dc319a3f",
+    "lines": 8,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "busy",
+     "duringTask"
+    ],
+    "why": "Homeostasis: the pack tends itself while it waits (#660)"
+   },
+   {
+    "path": "typescript/src/lan/benches.ts",
+    "blob": "1f8b3698cbbf75161f367981f672257c7a510f4c",
+    "lines": 110,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "bench",
+     "Bench",
+     "benchHash",
+     "openBenches",
+     "declare",
+     "updateBench",
+     "benchLines",
+     "overlap",
+     "meanwhile"
+    ],
+    "why": "Workbenches and leases: workers side by side (#656)"
+   },
+   {
+    "path": "typescript/src/lan/cards.ts",
+    "blob": "9c053f9cf684217531abcb689fdfc3d9063de90c",
+    "lines": 182,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "offerCard",
+     "cardResult",
+     "relaySetting",
+     "queueCard",
+     "cardOffers",
+     "acceptResult",
+     "mirror",
+     "mirrorState",
+     "mirrorResults"
+    ],
+    "why": "Card relay: a machine with no phone notifier sends its approval cards through a paired peer that has one (#628)"
+   },
+   {
+    "path": "typescript/src/lan/carrier-state.ts",
+    "blob": "c646df593f499d975077f609f760810d50e590e9",
+    "lines": 110,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "Carrier",
+     "advert",
+     "statePath",
+     "carrierState",
+     "recordAdvert",
+     "lastAdvert",
+     "loanOffer",
+     "wideRoute",
+     "runAdapter",
+     "reserve",
+     "outcome",
+     "submit"
+    ],
+    "why": "Carriers: a wide road between paired members when no direct call works (#659)"
+   },
+   {
+    "path": "typescript/src/lan/carriers.ts",
+    "blob": "f5614b32b6ef49c6ad605f85fdf6442f5d33664c",
+    "lines": 236,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "carryBatch",
+     "queueWide",
+     "carryOffers",
+     "carrierService"
+    ],
+    "why": "Carriers: a wide road between paired members when no direct call works (#659)"
+   },
+   {
+    "path": "typescript/src/lan/channels.ts",
+    "blob": "907b40882530b50ddba41c52bebf7f0767ad3f95",
+    "lines": 75,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "channelLine",
+     "channels",
+     "acceptChannel",
+     "watchChannels"
+    ],
+    "why": "Carriers: a wide road between paired members when no direct call works (#659)"
+   },
+   {
+    "path": "typescript/src/lan/choices.ts",
+    "blob": "f61ff8ec419b9d81f0ef403505fe953db80e0b24",
+    "lines": 49,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "Choice",
+     "choiceLog",
+     "choices"
+    ],
+    "why": "Collapse on merit: a public judge contract, a plain default judge and a seam for a collapser (#658)"
+   },
+   {
+    "path": "typescript/src/lan/client.ts",
+    "blob": "8e7849a6c7afa1c92ab1435d9e3d6191d928eb0f",
+    "lines": 278,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "freshToken",
+     "joinSeconds",
+     "automatic",
+     "unreachable",
+     "slow",
+     "PeerError",
+     "call",
+     "joinWindow",
+     "joinPack",
+     "pair",
+     "helloDetails",
+     "readHello"
+    ],
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
+   },
+   {
+    "path": "typescript/src/lan/collapse.ts",
+    "blob": "4d2af1de40fb810a3a63eaa11ad24020faa70f9a",
+    "lines": 287,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "collapseEvidence",
+     "versions",
+     "applyCollapseAnswer",
+     "undoCollapse",
+     "collapse"
+    ],
+    "why": "Collapse on merit: a public judge contract, a plain default judge and a seam for a collapser (#658)"
+   },
+   {
+    "path": "typescript/src/lan/digest.ts",
+    "blob": "dbd458922436c9e0fef5875f45523d6e24489b8e",
+    "lines": 104,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "proposals",
+     "audit",
+     "digestHive"
+    ],
+    "why": "Homeostasis: the pack tends itself while it waits (#660)"
+   },
+   {
+    "path": "typescript/src/lan/discovery.ts",
+    "blob": "3d25a27e8dd5a906f0269a41d8d62daad337a953",
+    "lines": 87,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "Found",
+     "Discovery",
+     "address",
+     "renewal",
+     "bonjour"
+    ],
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
+   },
+   {
+    "path": "typescript/src/lan/envelope.ts",
+    "blob": "a56ca325ceadeec2ae26242f38f20e6979388199",
+    "lines": 48,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "maxLine",
+     "envelopeLine",
+     "seal",
+     "inspectEnvelope",
+     "unseal"
+    ],
+    "why": "Carriers: a wide road between paired members when no direct call works (#659)"
+   },
+   {
+    "path": "typescript/src/lan/find.ts",
+    "blob": "917a18387bbdd017096cb55915c60c62794aa751",
+    "lines": 355,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "findRequest",
+     "findBatch",
+     "mentions",
+     "findOffers",
+     "receiveFind",
+     "syncFind",
+     "packFind"
+    ],
+    "why": "Pack find: ask the whole pack where something is (#657)"
+   },
+   {
+    "path": "typescript/src/lan/firewall.ts",
+    "blob": "c888e402936ebca530b81459aa1eb9ad15224a44",
+    "lines": 60,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "offerFirewall"
+    ],
+    "why": "Windows installs from main; LAN toggles live; firewall help (#619)"
+   },
+   {
+    "path": "typescript/src/lan/fold.ts",
+    "blob": "98a6fd145a5aebe0cae4cb48f27e60b5be6c52d5",
+    "lines": 189,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "hotAgents",
+     "log",
+     "restore",
+     "checkpoint",
+     "install"
+    ],
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
+   },
+   {
+    "path": "typescript/src/lan/formation.ts",
+    "blob": "8e45a15a9c77df4832e6c3599ad7016e917491ea",
+    "lines": 108,
+    "grew": true,
+    "says": "Formations: the shapes a pack takes to do work. The machine that gives the order leads (the alpha); any member can lead, because every member can send a task to every member it is paired with. Each member still asks its own owner before it runs anything.",
+    "offers": [
+     "formations",
+     "Formation",
+     "Outcome",
+     "Send",
+     "formation",
+     "form",
+     "report"
+    ],
+    "why": "Formations: any member can lead the pack as a pack, flock, swarm or hive (#671)"
+   },
+   {
+    "path": "typescript/src/lan/gate.ts",
+    "blob": "a61b16e6f2080e15943150325f9ee2744264ea89",
+    "lines": 115,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "joining",
+     "joinPin",
+     "atGate",
+     "requestJoin",
+     "restoreGate"
+    ],
+    "why": "Patient cards: a join waits a day for its owner (#662)"
+   },
+   {
+    "path": "typescript/src/lan/harvest.ts",
+    "blob": "4bad8ee739a2c44204c710067b41c0c96d054adf",
+    "lines": 169,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "job",
+     "harvestList",
+     "eligible",
+     "harvest",
+     "external",
+     "dig"
+    ],
+    "why": "Homeostasis: the pack tends itself while it waits (#660)"
+   },
+   {
+    "path": "typescript/src/lan/healers.ts",
+    "blob": "95d4624033ee7f79074a2e66bac377bffd22bc72",
+    "lines": 60,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "HEAL_TIMEOUT",
+     "synapse",
+     "healers",
+     "heal"
+    ],
+    "why": "Keep every Rar: RarKeeper keeps RAR cards, and Heal runs pack healers (#665)"
+   },
+   {
+    "path": "typescript/src/lan/holding-files.ts",
+    "blob": "fca0fa81494334bce4dafee373cf3270809c3e4d",
+    "lines": 179,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "stat",
+     "list",
+     "secret",
+     "workspace",
+     "store",
+     "python",
+     "readRegular",
+     "oversized",
+     "brainAgents",
+     "installedPath",
+     "entryCount",
+     "declaresAgent"
+    ],
+    "why": "Absorb more kinds: Brainstem agents, workspace docs, memory by its own card, versions, owners (#651)"
+   },
+   {
+    "path": "typescript/src/lan/holdings-worker.mjs",
+    "blob": "d9524e09c6be3f50f1950c663b4375003760223e",
+    "lines": 4,
+    "grew": true,
+    "says": "Source runs have tsx but no compiled worker.",
+    "offers": [],
+    "why": "Fix finding e23442c0da6b: stall fault (#713)"
+   },
+   {
+    "path": "typescript/src/lan/holdings-worker.ts",
+    "blob": "4e36d71f458827b9e5ebdf0e913b0bd2306a1967",
+    "lines": 6,
+    "grew": true,
+    "says": "Keep inventory scans and repository transfers off the gateway's event loop.",
+    "offers": [],
+    "why": "Pack stays whole under load: background inventory scan, per-member check-in budget, busy and slow are named (#674)"
+   },
+   {
+    "path": "typescript/src/lan/holdings.ts",
+    "blob": "949a0ba2c3bdee4b0d2cfefcb4f9961f6b519a09",
+    "lines": 458,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "digest",
+     "reference",
+     "memoryRequest",
+     "item",
+     "Item",
+     "listDigest",
+     "key",
+     "arrived",
+     "route",
+     "localAbilities",
+     "inventory",
+     "Inventory"
+    ],
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
+   },
+   {
+    "path": "typescript/src/lan/homeostasis.ts",
+    "blob": "866a931df37aae4d09420c4a434f11812c1f6acd",
+    "lines": 299,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "rhythm",
+     "restState",
+     "ladder",
+     "availableMemory",
+     "resources",
+     "tend",
+     "watchHomeostasis"
+    ],
+    "why": "Homeostasis: the pack tends itself while it waits (#660)"
+   },
+   {
+    "path": "typescript/src/lan/inventory-cache.ts",
+    "blob": "19c11139d7c310ebcbfc25b988cd7c698fd6a896",
+    "lines": 86,
+    "grew": true,
+    "says": "One cached inventory scan per home for a long-running gateway. No imports from holdings: fold and collapse invalidate through here without a cycle.",
+    "offers": [
+     "Builder",
+     "floor",
+     "serve",
+     "seed",
+     "serving",
+     "cached",
+     "invalidate",
+     "fresh",
+     "scanStatus"
+    ],
+    "why": "Pack stays whole under load: background inventory scan, per-member check-in budget, busy and slow are named (#674)"
+   },
+   {
+    "path": "typescript/src/lan/judge-runner.ts",
+    "blob": "259341e456867b7bd4a20e097c6cca22dc8470d2",
+    "lines": 131,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "scratch",
+     "command",
+     "Idle",
+     "runIsolated",
+     "runCommand",
+     "sandbox"
+    ],
+    "why": "Collapse on merit: a public judge contract, a plain default judge and a seam for a collapser (#658)"
+   },
+   {
+    "path": "typescript/src/lan/judge.ts",
+    "blob": "a7f98b51a1abb3daede162057dbf473935c575be",
+    "lines": 180,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "Candidate",
+     "Verdict",
+     "parseVerdict",
+     "judge",
+     "weld"
+    ],
+    "why": "Collapse on merit: a public judge contract, a plain default judge and a seam for a collapser (#658)"
+   },
+   {
+    "path": "typescript/src/lan/ledger.ts",
+    "blob": "6f2351ba003a9e44e2b1080a9a1e07579e1896dc",
+    "lines": 133,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "holding",
+     "delta",
+     "Delta",
+     "Holding",
+     "label",
+     "merge",
+     "changes",
+     "history",
+     "append",
+     "deltaRequest",
+     "replyDeltas",
+     "exchangeDeltas"
+    ],
+    "why": "Homeostasis: the pack tends itself while it waits (#660)"
+   },
+   {
+    "path": "typescript/src/lan/outbox.ts",
+    "blob": "7e281811a6dfb7f69db6bc7d2b17c84eaa07eba3",
+    "lines": 269,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "interval",
+     "directTimeout",
+     "job",
+     "ticket",
+     "directClaim",
+     "queued",
+     "batch",
+     "result",
+     "tooLarge",
+     "Ticket",
+     "Claim",
+     "folder"
+    ],
+    "why": "Remote-first: firewalled peers pull their tasks; direct first, outbox on failure, approval unchanged (#624)"
+   },
+   {
+    "path": "typescript/src/lan/pack-health.ts",
+    "blob": "3e57d7e5b3dd510e1885fd84e3fa602b177cbb38",
+    "lines": 115,
+    "grew": true,
+    "says": "Pack health, as doctor reports it: is this machine's LAN listener up, does each paired member answer, is it advertising, and is anyone on the network not paired yet. Read-only: it asks members only for public identity.",
+    "offers": [
+     "PackCheck",
+     "packChecks"
+    ],
+    "why": "Doctor checks the pack, and members say which build they run (#667)"
+   },
+   {
+    "path": "typescript/src/lan/pack-types.ts",
+    "blob": "5b1fcbb1b1449f42a8c0adf9e31476627af6f508",
+    "lines": 37,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "Gate",
+     "FindResults",
+     "gateLabel",
+     "holds",
+     "PackStatus"
+    ],
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
+   },
+   {
+    "path": "typescript/src/lan/pack.ts",
+    "blob": "ea5bc7ae5abc9200ecec883d39235c0b8eba7f23",
+    "lines": 121,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "resting",
+     "packStatus"
+    ],
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
+   },
+   {
+    "path": "typescript/src/lan/peers.ts",
+    "blob": "db688f99e7e0b9ac4e54e5902cc9e3ec903273ee",
+    "lines": 157,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "homeDir",
+     "defaultPort",
+     "token",
+     "identity",
+     "offer",
+     "carrier",
+     "Peer",
+     "Address",
+     "Settings",
+     "callsign",
+     "config",
+     "fingerprint"
+    ],
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
+   },
+   {
+    "path": "typescript/src/lan/repos.ts",
+    "blob": "1169febff010f2c2f842588261f07099e8d1c53e",
+    "lines": 404,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "hash",
+     "cap",
+     "oid",
+     "repository",
+     "Repo",
+     "sameRepo",
+     "repoHash",
+     "refRecord",
+     "git",
+     "mergeBase",
+     "gitNames",
+     "ownerName"
+    ],
+    "why": "Absorb divergent repos: every checkout is a holding, folded beside under refs/absorbed (#647)"
+   },
+   {
+    "path": "typescript/src/lan/rest-store.ts",
+    "blob": "f78d1bb2f2b30ef802761b5e62b39ba416d77068",
+    "lines": 79,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "day",
+     "settings",
+     "enabled",
+     "pulse",
+     "Pulse",
+     "folder",
+     "ensure",
+     "read",
+     "load",
+     "store",
+     "vitals",
+     "isTending"
+    ],
+    "why": "Homeostasis: the pack tends itself while it waits (#660)"
+   },
+   {
+    "path": "typescript/src/lan/sandbox-fixture.ts",
+    "blob": "10cf701ca5ab520be5f77f3733424ccda8abae31",
+    "lines": 24,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "unavailable",
+     "isolateNodeFixtures"
+    ],
+    "why": "Pack stays whole under load: background inventory scan, per-member check-in budget, busy and slow are named (#674)"
+   },
+   {
+    "path": "typescript/src/lan/server.ts",
+    "blob": "0f29ba38771024c5935b2f21b5836dcd41af378e",
+    "lines": 623,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "socketPath",
+     "pairKeyPath",
+     "readPairKey",
+     "watchLan",
+     "startLan"
+    ],
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
+   },
+   {
+    "path": "typescript/src/lan/stall-watch.ts",
+    "blob": "6ea87baaee548764934f9464560d8e693a791b33",
+    "lines": 85,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "Sleep",
+     "lastSleep",
+     "windowsSleep",
+     "windowsSleeps",
+     "watchStalls"
+    ],
+    "why": "Take only sleep that macOS recorded off a gateway stall; report starved or stopped gateways (#691)"
+   },
+   {
+    "path": "typescript/src/lan/turns.ts",
+    "blob": "4fb37e2e2655aa63c4d60e77fc41ffb7ad787304",
+    "lines": 107,
+    "grew": true,
+    "says": "One worker at a time on what this machine takes from one member: the gateway's check-in, a delivery, and someone at the keyboard may start together, in different processes. Two folds at once took each other's batches for their own, and the one that failed undid the other's; a scan in the middle replaced the approval a fold was reading.",
+    "offers": [
+     "Kind",
+     "stale",
+     "folding",
+     "inTurn"
+    ],
+    "why": "Two folds from one member no longer trip over each other (#718)"
+   },
+   {
+    "path": "typescript/src/lan/upkeep.ts",
+    "blob": "633787fb8b211f43f3036c5a59e8c9fb8d4db516",
+    "lines": 85,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "tidy",
+     "checkShelf",
+     "heal"
+    ],
+    "why": "Homeostasis: the pack tends itself while it waits (#660)"
+   },
+   {
+    "path": "typescript/src/lan/visits.ts",
+    "blob": "3f57e4ae05ecbc6793ed39fedbebf0f1eb75bd98",
+    "lines": 118,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "visitRequest",
+     "visitBatch",
+     "visitOffers",
+     "receiveVisit",
+     "syncVisits",
+     "deliverVisit",
+     "packVisits"
+    ],
+    "why": "Visits travel: a visit for another pack machine reaches it; 'visit list --all' shows the whole pack (#629)"
+   },
+   {
+    "path": "typescript/src/memory/memory-file.ts",
+    "blob": "c9c6227596de0876f3792c267e562419671ef310",
+    "lines": 67,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "MemoryUnreadable",
+     "readMemories",
+     "writeMemories",
+     "memoryTurn"
+    ],
+    "why": "Together: consent, memories kept safe, Windows consoles, builder checks, two pack tests (#739)"
+   },
+   {
+    "path": "typescript/src/needs/index.ts",
+    "blob": "fbf796a17b7af31cd63135884403a1f1affd3d16",
+    "lines": 403,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "NeedError",
+     "NeedClosed",
+     "Option",
+     "Card",
+     "Answer",
+     "CreateOptions",
+     "markGateway",
+     "needsDir",
+     "create",
+     "dispatchExternal",
+     "notifyCommand",
+     "recordText"
+    ],
+    "why": "Add approval cards: one question, answered from any channel (#592)"
+   },
+   {
+    "path": "typescript/src/needs/launch.ts",
+    "blob": "6ea39e3b6647042693961f7416f4ed0dd075a329",
+    "lines": 17,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "launch"
+    ],
+    "why": "Six more test files pass on Windows; a script can be the notifier there (#692)"
+   },
+   {
+    "path": "typescript/src/needs/stand-in.ts",
+    "blob": "b980536e6940b7ba66b1eb648c7ba28a54641ca9",
+    "lines": 302,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "cardClass",
+     "CardClass",
+     "Auto",
+     "auto",
+     "policy",
+     "switchStandIn",
+     "switchAuto",
+     "history",
+     "override",
+     "RelayFacts",
+     "permitted",
+     "ask"
+    ],
+    "why": "Stand-in approver: a helper the owner named may answer cards within his scope (#668)"
+   },
+   {
+    "path": "typescript/src/providers/borrowed-token.ts",
+    "blob": "b6816900c14ca9192907d5115137a527f45e4d29",
+    "lines": 41,
+    "grew": true,
+    "says": "Borrow the global RAPP Brainstem's Copilot sign-in.",
+    "offers": [
+     "borrowedTokenPath",
+     "brainstemSharingEnabled",
+     "readBorrowedBrainstemToken"
+    ],
+    "why": "Borrow the global brainstem's Copilot sign-in instead of failing (#594)"
+   },
+   {
+    "path": "typescript/src/providers/copilot-auth.ts",
+    "blob": "17decc14b0af16a3e1254df8fcb908ebe831c2ef",
+    "lines": 193,
+    "grew": false,
+    "says": "GitHub Copilot device code authentication flow.",
+    "offers": [
+     "GITHUB_CLIENT_ID",
+     "DeviceCodeExpired",
+     "DeviceCodeResponse",
+     "requestDeviceCode",
+     "pollForAccessToken",
+     "deviceCodeLogin"
+    ],
+    "why": "Remote-first: sign in from the phone, pairing code to the phone, Windows gateway autostart without admin (#623)"
+   },
+   {
+    "path": "typescript/src/providers/copilot-token.ts",
+    "blob": "a0f2121f82ceecb8f6f95e91c1f5d6a86cd5ff22",
+    "lines": 239,
+    "grew": false,
+    "says": "Direct GitHub Copilot token exchange — no CLI dependency.",
+    "offers": [
+     "DEFAULT_COPILOT_API_BASE_URL",
+     "CopilotAccessDenied",
+     "CachedCopilotToken",
+     "ResolvedCopilotToken",
+     "clearCachedCopilotToken",
+     "deriveCopilotApiBaseUrl",
+     "resolveCopilotApiToken"
+    ],
+    "why": "Restore the July fixes that still apply to 1.9.8 (#591)"
+   },
+   {
+    "path": "typescript/src/providers/copilot.ts",
+    "blob": "479201fd3b89544ae29394745b46bd231c093394",
+    "lines": 428,
+    "grew": false,
+    "says": "GitHub Copilot provider — direct API integration, no CLI dependency.",
+    "offers": [
+     "COPILOT_DEFAULT_MODELS",
+     "COPILOT_DEFAULT_MODEL",
+     "CopilotProvider",
+     "createCopilotProvider"
+    ],
+    "why": "Borrow the global brainstem's Copilot sign-in instead of failing (#594)"
+   },
+   {
+    "path": "typescript/src/providers/messages.ts",
+    "blob": "1e1d84e4994d0e8a49d7450fd07159d3d6309765",
+    "lines": 404,
+    "grew": false,
+    "says": "Message sanitization utilities for safe history truncation.",
+    "offers": [
+     "DEFAULT_ASSISTANT_REQUEST_BYTES",
+     "DEFAULT_PROVIDER_REQUEST_BYTES",
+     "MINIMUM_REQUEST_BYTES",
+     "MAX_STORED_TOOL_RESULT_BYTES",
+     "MessageCompactionResult",
+     "sanitizeMessages",
+     "truncateHistory",
+     "utf8ByteLength",
+     "jsonByteLength",
+     "truncateTextToBytes",
+     "nextSmallerRequestBudget",
+     "isRequestTooLargeError"
+    ],
+    "why": "Request-size guard: compact history and tool results to a byte budget, retry smaller when Copilot says too large (#609)"
+   },
+   {
+    "path": "typescript/src/providers/types.ts",
+    "blob": "d047f61633bd41604367941055e67215e6dc48af",
+    "lines": 110,
+    "grew": false,
+    "says": "Provider types for LLM integration",
+    "offers": [
+     "Message",
+     "ToolCall",
+     "Tool",
+     "ProviderResponse",
+     "ChatOptions",
+     "StreamDelta",
+     "EmbeddingOptions",
+     "LLMProvider",
+     "ProviderConfig"
+    ],
+    "why": "Request-size guard: compact history and tool results to a byte budget, retry smaller when Copilot says too large (#609)"
+   },
+   {
+    "path": "typescript/src/security/ask-first.ts",
+    "blob": "7709caa8ff1002b483c2913dc7fa349ed726774f",
+    "lines": 107,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "approvalPolicy",
+     "ApprovalSession",
+     "runPeerTask",
+     "askFirst",
+     "blocked"
+    ],
+    "why": "ComputerUse and LearnNew ask the person first (approval cards) (#616)"
+   },
+   {
+    "path": "typescript/src/security/audit.ts",
+    "blob": "1ffd3dc8056d10175076c606f12860292e187bf8",
+    "lines": 304,
+    "grew": false,
+    "says": "Security Auditor Performs security checks and returns findings",
+    "offers": [
+     "AuditFinding",
+     "SecurityAuditor"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/security/dm-pairing.ts",
+    "blob": "7202204f26977f26eba493fb966e92a348af93c1",
+    "lines": 151,
+    "grew": false,
+    "says": "DM Pairing Manager Manages pairing codes for direct message authentication",
+    "offers": [
+     "PairingCode",
+     "newPairingCode",
+     "expired",
+     "DMPairingManager"
+    ],
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
+   },
+   {
+    "path": "typescript/src/security/exec-safety.ts",
+    "blob": "383e5e0a84bb044c80901d92bebb19459aa61a2b",
+    "lines": 507,
+    "grew": false,
+    "says": "Exec Safety Shell command safety checks with injection detection, approval workflow, and audit logging.",
+    "offers": [
+     "SafetyCheckResult",
+     "AuditEntry",
+     "PendingApproval",
+     "ApprovalToken",
+     "ApprovalConsumeResult",
+     "DUAL_USE_BINS",
+     "ExecSafetyOptions",
+     "ExecSafety",
+     "createExecSafety"
+    ],
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
+   },
+   {
+    "path": "typescript/src/security/git-places.ts",
+    "blob": "6cc9e0ce1e458f99c6222c1786d5a5a7ad446682",
+    "lines": 89,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "gitEnv",
+     "gitPlace"
+    ],
+    "why": "git is no way round an approval (#715)"
+   },
+   {
+    "path": "typescript/src/security/git-safety.ts",
+    "blob": "e6517df6c8e217a86482946920d80d42002befad",
+    "lines": 69,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "shellWords",
+     "gitRisk"
+    ],
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
+   },
+   {
+    "path": "typescript/src/security/protected-files.ts",
+    "blob": "981e467fc89d5a03d99764141234851d0b4792aa",
+    "lines": 68,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "inGitFolder",
+     "holdsProtected",
+     "isProtectedFile"
+    ],
+    "why": "An assistant's own tools cannot approve what it asked for (#710)"
+   },
+   {
+    "path": "typescript/src/security/safe-compare.ts",
+    "blob": "6adc19bdcaa2efe3d234fa7ef9c97d7c2b83145b",
+    "lines": 13,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "safeCompare"
+    ],
+    "why": "LAN peers: find nearby OpenRappters, pair with a code, send tasks (#617)"
+   },
+   {
+    "path": "typescript/src/skills/registry.ts",
+    "blob": "2b0b4c98910743433166ce33514ba26212a64382",
+    "lines": 484,
+    "grew": false,
+    "says": "Skills Registry Manages skill discovery, installation, and loading from ClawHub",
+    "offers": [
+     "Skill",
+     "SkillTool",
+     "SkillPrompt",
+     "SkillExample",
+     "SkillConfig",
+     "SkillManifest",
+     "InstalledSkill",
+     "SkillSearchResult",
+     "SkillsRegistry",
+     "createSkillsRegistry"
+    ],
+    "why": "Absorb on arrival: holdings exchange, one card, checkpointed fold, restore (#643)"
+   },
+   {
+    "path": "typescript/src/storage/native.ts",
+    "blob": "aac9e38f9dc63511447a20856025de8992c7e8e7",
+    "lines": 43,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "DatabaseState",
+     "REBUILD",
+     "databaseState"
+    ],
+    "why": "Together: the builder signs in with gh's own sign-in, a missing database module is noticed (#755)"
+   },
+   {
+    "path": "typescript/src/tui/bar.ts",
+    "blob": "41a86e9d9140981cb14888d847ebaa62ab377acb",
+    "lines": 626,
+    "grew": false,
+    "says": "TUI-based OpenRappter",
+    "offers": [
+     "TuiBarOptions",
+     "startTuiBar"
+    ],
+    "why": "Ship the menu bar app as plain \"OpenRappter\" with its living dinosaur (#593)"
+   },
+   {
+    "path": "typescript/src/tui/index.ts",
+    "blob": "94fb9fa8417953cc1fbb62dd0842f1b0c3f098bb",
+    "lines": 53,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "TuiOptions",
+     "startTUI"
+    ],
+    "why": "Second body: install beside a living install without touching it (#649)"
+   },
+   {
+    "path": "typescript/src/update/detach.ts",
+    "blob": "20a0e46b70de9107932d6c1b691901a767cc5e5e",
+    "lines": 32,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "unitArgs",
+     "detach"
+    ],
+    "why": "The builder: OpenRappter fixes what it noticed going wrong with itself (#689)"
+   },
+   {
+    "path": "typescript/src/update/follow.ts",
+    "blob": "00b4f35d5529c35dfa75ef63d9b37669e3dd9351",
+    "lines": 119,
+    "grew": true,
+    "says": "The homeostasis step that keeps a pack on one build without anyone carrying it round by hand. When a newer build is out, members take it one at a time (state.ts decide): in `ask` mode the owner gets one card per build, in `auto` the machine updates itself while idle. The update runs in its own process because it restarts the gateway.",
+    "offers": [
+     "recheck",
+     "members",
+     "startUpdate",
+     "Follow",
+     "follow"
+    ],
+    "why": "openrappter update: build beside, swap, check the pack both ways, undo by itself; the pack converges one member at a time (#677)"
+   },
+   {
+    "path": "typescript/src/update/index.ts",
+    "blob": "690f19e6b4ec2f486fab30e1fd5ab0aba1dc5d75",
+    "lines": 604,
+    "grew": true,
+    "says": "Self-update, the way a careful person does it by hand: build the new commit beside the running one, check nothing is waiting on the gateway, swap, restart, then prove the machine still answers and the pack still reaches it in both directions. If any of that fails, put the previous build back and say why. Nothing here resets local work: a copy with its own commits or conflicting edits is left alone and reported.",
+    "offers": [
+     "installRoot",
+     "Check",
+     "check",
+     "Reach",
+     "Deps",
+     "Outcome",
+     "regressions",
+     "update",
+     "rollbackNow",
+     "rollback",
+     "stallAllowance",
+     "realDeps"
+    ],
+    "why": "openrappter update: build beside, swap, check the pack both ways, undo by itself; the pack converges one member at a time (#677)"
+   },
+   {
+    "path": "typescript/src/update/state.ts",
+    "blob": "1bb0e3e048856626480c583dee9dcde016601d4a",
+    "lines": 142,
+    "grew": true,
+    "says": "Update settings and what this machine remembers about builds. Kept free of gateway imports: the LAN server reads it.",
+    "offers": [
+     "short",
+     "settings",
+     "Settings",
+     "updateSettings",
+     "State",
+     "updateState",
+     "storeState",
+     "Member",
+     "Decision",
+     "again",
+     "tried",
+     "watchMembers"
+    ],
+    "why": "openrappter update: build beside, swap, check the pack both ways, undo by itself; the pack converges one member at a time (#677)"
+   },
+   {
+    "path": "typescript/src/version.ts",
+    "blob": "bc66fa891365c060668b23b4f7636cfe0ba32c32",
+    "lines": 55,
+    "grew": false,
+    "says": "",
+    "offers": [
+     "VERSION",
+     "buildOf",
+     "BUILD"
+    ],
+    "why": "Doctor checks the pack, and members say which build they run (#667)"
+   },
+   {
+    "path": "typescript/src/visits/index.ts",
+    "blob": "11c81b5f5867e40ed98d41d7c7edfeda8fa6c43a",
+    "lines": 118,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "Visit",
+     "visitText",
+     "thisMachine",
+     "loadVisits",
+     "saveVisits",
+     "linked",
+     "addVisit",
+     "listVisits",
+     "atMachine",
+     "finishVisit",
+     "idleSeconds",
+     "checklist"
+    ],
+    "why": "Remote-first design: the owner is assumed away; hands-on steps queue as visits per machine (#622)"
+   },
+   {
+    "path": "typescript/src/visits/presence.ts",
+    "blob": "70369e7581baf852bab85815c7d7e85e44dac17c",
+    "lines": 46,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "watchPresence"
+    ],
+    "why": "Remote-first design: the owner is assumed away; hands-on steps queue as visits per machine (#622)"
+   },
+   {
+    "path": "typescript/src/words.ts",
+    "blob": "abb3307c98dc8f54986bb1b8786acba679832ea8",
+    "lines": 41,
+    "grew": true,
+    "says": "Commands people know from the docs or from earlier versions, which this CLI does not have.",
+    "offers": [
+     "slip",
+     "readWords"
+    ],
+    "why": "Together: the builder repairs its own pull requests, notes close no cards, the CLI hears every word, two chat faults (#743)"
+   },
+   {
+    "path": "typescript/ui/src/components/agents.ts",
+    "blob": "0314affcaaa4d866051f4e8e6fee1db5e59ea3f5",
+    "lines": 1150,
+    "grew": false,
+    "says": "Agents View Component Agent management dashboard with sidebar list and tabbed detail panel.",
+    "offers": [
+     "OpenRappterAgents"
+    ],
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
+   },
+   {
+    "path": "typescript/ui/src/components/app.ts",
+    "blob": "2575afb068ac3150b4d858d6af4d5183f2c75300",
+    "lines": 248,
+    "grew": false,
+    "says": "Main App Component",
+    "offers": [
+     "OpenRappterApp"
+    ],
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
+   },
+   {
+    "path": "typescript/ui/src/components/chat.ts",
+    "blob": "7bab5e755eb1fe20a75fbb827e575bf75b61f641",
+    "lines": 1684,
+    "grew": false,
+    "says": "Chat Component Interactive chat interface with markdown rendering, streaming, session picker, message grouping, tool sidebar, focus mode, and attachments.",
+    "offers": [
+     "OpenRappterChat"
+    ],
+    "why": "Make streamed replies visible, and never repeat or replace half a reply (#608)"
+   },
+   {
+    "path": "typescript/ui/src/components/config.ts",
+    "blob": "fb543137120d29097330fba6dedb5aef35eae8dc",
+    "lines": 86,
+    "grew": false,
+    "says": "Settings: what this copy runs with. They are shown, not changed: they say who may approve and what runs by itself.",
+    "offers": [
+     "OpenRappterConfig"
+    ],
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
+   },
+   {
+    "path": "typescript/ui/src/components/cron.ts",
+    "blob": "038fe47c37752fb6a0f3b5de6b66972a04cad41e",
+    "lines": 1059,
+    "grew": false,
+    "says": "Cron Jobs View Component Manage scheduled tasks with create form, scheduler status, and run history.",
+    "offers": [
+     "OpenRappterCron"
+    ],
+    "why": "The control panel works: it is there, jobs run, Stop stops (#753)"
+   },
+   {
+    "path": "typescript/ui/src/components/debug.ts",
+    "blob": "7e50ab21eb924e66c2be3016ea1e2d40ff1ba46a",
+    "lines": 480,
+    "grew": false,
+    "says": "Debug View Component RPC test console, status/health cards, and real-time event log",
+    "offers": [
+     "OpenRappterDebug"
+    ],
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
+   },
+   {
+    "path": "typescript/ui/src/components/pack.ts",
+    "blob": "dfe1fb30334fa0d60e44cacee4754687b813d195",
+    "lines": 200,
+    "grew": true,
+    "says": "",
+    "offers": [
+     "OpenRappterPack"
+    ],
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
+   },
+   {
+    "path": "typescript/ui/src/components/sidebar.ts",
+    "blob": "92f9d506dc3875b48d14167189367cc8a71edf85",
+    "lines": 220,
+    "grew": false,
+    "says": "Sidebar Navigation Component",
+    "offers": [
+     "View",
+     "OpenRappterSidebar"
+    ],
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
+   },
+   {
+    "path": "typescript/ui/src/components/skills.ts",
+    "blob": "057f319508739e2134d8399a313f1f4a10e90df0",
+    "lines": 252,
+    "grew": false,
+    "says": "Skills View Component View installed skills with search, enable/disable, and install from ClawHub.",
+    "offers": [
+     "OpenRappterSkills"
+    ],
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
+   },
+   {
+    "path": "typescript/ui/src/main.ts",
+    "blob": "f35c6244ce30a275ffee7f36a1f9045a8476fcc6",
+    "lines": 22,
+    "grew": false,
+    "says": "OpenRappter UI Entry Point",
+    "offers": [],
+    "why": "Pack view: the machines in your pack as a control room, in one phone column (#631)"
+   },
+   {
+    "path": "typescript/ui/src/services/config.ts",
+    "blob": "44e292c729bee117316ff4a13335e773a5a86663",
+    "lines": 10,
+    "grew": false,
+    "says": "Settings: what this copy runs with, as the gateway shows it. Secrets are left out there.",
+    "offers": [
+     "ConfigView",
+     "loadConfig"
+    ],
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
+   },
+   {
+    "path": "typescript/ui/src/types.ts",
+    "blob": "2c86e24204180e8c53385a2f749119e1423034ac",
+    "lines": 245,
+    "grew": false,
+    "says": "Gateway RPC types for the OpenRappter UI. Mirrors the server-side types from typescript/src/gateway/types.ts",
+    "offers": [
+     "RpcRequest",
+     "RpcResponse",
+     "RpcError",
+     "RpcEvent",
+     "StreamingResponse",
+     "RPC_ERROR",
+     "AgentRequest",
+     "AgentResponse",
+     "AgentOptions",
+     "Attachment",
+     "ToolOutput",
+     "ToolCallResult"
+    ],
+    "why": "Together: after a Node upgrade the update repairs the database module; the settings page shows the settings (#765)"
+   },
+   {
+    "path": "typescript/ui/vite.config.ts",
+    "blob": "d1d795da829b1f7887478824f23a4b89d916e606",
+    "lines": 30,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Lock the local gateway to its own origin and scrub personal details (#590)"
+   },
+   {
+    "path": "typescript/vitest.config.ts",
+    "blob": "3bed3982a5b0aa8bba55c67e3aa6f3b7d8276fe1",
+    "lines": 51,
+    "grew": false,
+    "says": "",
+    "offers": [],
+    "why": "Borrow the global brainstem's Copilot sign-in instead of failing (#594)"
+   },
+   {
+    "path": "typescript/vitest.setup.ts",
+    "blob": "ccdb4caf40b420269cb1214d45ea1aaac1a40c79",
+    "lines": 6,
+    "grew": true,
+    "says": "",
+    "offers": [],
+    "why": "Tests: time enough on a busy machine (#706)"
+   }
+  ],
+  "docs": [
+   {
+    "path": "AGENTS.md",
+    "blob": "e4f146b75e56a09ffdc5011fbb5e05399d3f4cf8",
+    "title": "Working side by side"
+   },
+   {
+    "path": "CHANGELOG.md",
+    "blob": "eb15bc832c1917ac1600fa54a18a7f574ba52b8c",
+    "title": "Changelog"
+   },
+   {
+    "path": "CLAUDE.md",
+    "blob": "a98aa63c6138e6b091aeee61563438adf7bb10e8",
+    "title": "CLAUDE.md"
+   },
+   {
+    "path": "CONTRIBUTING.md",
+    "blob": "553b7040b22f7e47ba1d60eac96fae02d666e620",
+    "title": "Contributing to openrappter"
+   },
+   {
+    "path": "README.md",
+    "blob": "156f5bd873d387141bbd06e05788a88aba7e6468",
+    "title": "openrappter"
+   },
+   {
+    "path": "docs/IMESSAGE.md",
+    "blob": "5e4660284f4a3321fabbe9b746ac8c9e2980d3ed",
+    "title": "iMessage: OpenRappter's primary external channel"
+   },
+   {
+    "path": "docs/absorb.md",
+    "blob": "6ec93d62e91509d302ade3abf1f9d5fc3706a5bd",
+    "title": "Absorb"
+   },
+   {
+    "path": "docs/builder.md",
+    "blob": "afa11567e500b563a3b8a8cb899535fd9ac2f203",
+    "title": "The builder: OpenRappter fixes itself"
+   },
+   {
+    "path": "docs/canon.md",
+    "blob": "4a4b54b9628f3d4ed7fbbe72d430eca17665ad2f",
+    "title": "What the owner has already laid down"
+   },
+   {
+    "path": "docs/carriers.md",
+    "blob": "75e6b2a9dd7d7535e27954ddc026a98784f3a41e",
+    "title": "Pack carriers"
+   },
+   {
+    "path": "docs/findings.md",
+    "blob": "27a7408fee24a25590b88b0ef294f70ad688c7cf",
+    "title": "Findings: the work list that fills itself"
+   },
+   {
+    "path": "docs/growth.md",
+    "blob": "3cf7912f7c1e0851d2d448e71140237c3de2789b",
+    "title": "Growth: how software that builds itself is grown"
+   },
+   {
+    "path": "docs/hatch.md",
+    "blob": "1e1ce5a1b3dcda8d0120e98032f3324ea15793cc",
+    "title": "Hatch: exchange text on a trusted LAN"
+   },
+   {
+    "path": "docs/hive-operations.md",
+    "blob": "b24670d1951ef19c553484b0fc918cad304c6236",
+    "title": "Hive operations: field notes"
+   },
+   {
+    "path": "docs/hive-protocol.md",
+    "blob": "170c6e7b9defead39a1e87d0f278680cd71b094a",
+    "title": "Hive protocol"
+   },
+   {
+    "path": "docs/homeostasis.md",
+    "blob": "df0f4ce9b46dab756628e4dd8d7b15783d740c8c",
+    "title": "Resting with the pack"
+   },
+   {
+    "path": "docs/lan.md",
+    "blob": "0bbbbfd5934cd2dbbe42ee08bb4f89e6c55388ce",
+    "title": "Two OpenRappters on one Wi-Fi"
+   },
+   {
+    "path": "docs/needs.md",
+    "blob": "f9ea81ad906c7effe337ac03aab0e0c45e0d8068",
+    "title": "Approval cards (`needs/`)"
+   },
+   {
+    "path": "docs/organs.md",
+    "blob": "45bcd27986d1308d4b511dce4519fdfbfbc99431",
+    "title": "OpenRappter organ map"
+   },
+   {
+    "path": "docs/pack.md",
+    "blob": "14ce0e38127e4c82750a503ebe9ce6403069b6bd",
+    "title": "Pack"
+   },
+   {
+    "path": "docs/remote-first.md",
+    "blob": "6492cae6813a4c732470fa514f343c5cca55005e",
+    "title": "Remote-first design"
+   },
+   {
+    "path": "docs/side-by-side.md",
+    "blob": "64748da62f16add53962609c7323636efbd2043b",
+    "title": "Side by side"
+   },
+   {
+    "path": "docs/stand-in.md",
+    "blob": "c74345c382fb882c1d3ea90dc2efaa9f1f54f257",
+    "title": "A stand-in for approval cards"
+   },
+   {
+    "path": "docs/update.md",
+    "blob": "ee5ed93beaae53735784f8c58af7f69c19af00fc",
+    "title": "Updating"
+   },
+   {
+    "path": "keeper/.github/copilot-instructions.md",
+    "blob": "dd05f9f8a0de64057278f7a411371ee7a18d7c0e",
+    "title": "RarKeeper, for AI agents"
+   },
+   {
+    "path": "keeper/AGENTS.md",
+    "blob": "dd05f9f8a0de64057278f7a411371ee7a18d7c0e",
+    "title": "RarKeeper, for AI agents"
+   },
+   {
+    "path": "keeper/CHANGELOG.md",
+    "blob": "0ffaa81d59e3d3cb0a4c8f5eed6b8fafd5927775",
+    "title": "Changelog"
+   },
+   {
+    "path": "keeper/CLAUDE.md",
+    "blob": "dd05f9f8a0de64057278f7a411371ee7a18d7c0e",
+    "title": "RarKeeper, for AI agents"
+   },
+   {
+    "path": "keeper/ENGINEERING.md",
+    "blob": "6a2c345beffc934e55b4ceb2c9c681f1c0bf70d5",
+    "title": "Engineering standard"
+   },
+   {
+    "path": "keeper/LAYERS.md",
+    "blob": "5936338e31581a411ba8c87e4465c016588eb0a3",
+    "title": "The layer contract"
+   },
+   {
+    "path": "keeper/NORTHSTAR.md",
+    "blob": "e89f5064be1605f069ef7e86bd3cef9328724f4e",
+    "title": "RarKeeper north star"
+   },
+   {
+    "path": "keeper/PRODUCT.md",
+    "blob": "093611b385a06ba17540b5ae4d50ef317a1ffb5e",
+    "title": "RarKeeper — product definition (v1.0, approved to build 2026-12-14)"
+   },
+   {
+    "path": "keeper/README.md",
+    "blob": "6e5826abe1e3cc6bede4990db1632de77f81061a",
+    "title": "Your AI lives on."
+   },
+   {
+    "path": "keeper/SECURITY.md",
+    "blob": "a17dabd46b1fd971d6b6c91a1068cb58ab8047ad",
+    "title": "Security"
+   },
+   {
+    "path": "keeper/SKILL.md",
+    "blob": "329c0d76e5f1c5bdc9afc6163f5f2f24092ab412",
+    "title": "RarKeeper"
+   },
+   {
+    "path": "keeper/brand/BRAND.md",
+    "blob": "32d9c413e17098e87184c0af485e3654d2f5ecfb",
+    "title": "RarKeeper brand"
+   },
+   {
+    "path": "keeper/brand/FAMILY.md",
+    "blob": "703e3360fedea6d9cd88dc2e0143ad77b3b876be",
+    "title": "Family brand rules (the same in every layer's repo)"
+   },
+   {
+    "path": "keeper/contracts/brainstem-api.v1.md",
+    "blob": "4f418131e9be1ec1fc945e00785df38a9685dabc",
+    "title": "Brainstem API, v1: the \"userspace\" RarKeeper relies on"
+   },
+   {
+    "path": "keeper/contracts/rapp.v1.md",
+    "blob": "2695289741b32532edec0e31df44569e80a57778",
+    "title": "RAPP, v1 (as RarKeeper reads it)"
+   },
+   {
+    "path": "keeper/docs/adr/0001-record-architecture-decisions.md",
+    "blob": "d15bff9b708788ba494c93e46543ccf4ac98a54f",
+    "title": "1. Record architecture decisions"
+   },
+   {
+    "path": "keeper/docs/adr/0002-layers-point-down.md",
+    "blob": "dff1f5c3097f5b0f6b59c672233cdb755375440e",
+    "title": "2. Layers point down, and lower layers are never edited"
+   },
+   {
+    "path": "keeper/docs/adr/0003-headless-installer-and-distributions.md",
+    "blob": "1288a74f584cfa7b512bdf76083192f422753bf8",
+    "title": "3. Run the Brainstem installer headless; update within the Brainstem's own distribution"
+   },
+   {
+    "path": "keeper/docs/adr/0004-cards-use-rapp-sdk.md",
+    "blob": "a5ec1c7abd34b8bb2a3850e5cf1e9067825fe03a",
+    "title": "4. Cards and decks use RAPP's own card code"
+   },
+   {
+    "path": "keeper/docs/adr/0005-coverage-scope.md",
+    "blob": "78e9e748f5604e9d68bbb38bb0059ebd28cf61cc",
+    "title": "5. What \"core\" means for the 85% coverage gate"
+   },
+   {
+    "path": "keeper/runbooks/brainstem-down.md",
+    "blob": "12da9d29ad6d453d9067d2760192528806ab40ac",
+    "title": "Runbook: the Brainstem isn't answering"
+   },
+   {
+    "path": "keeper/runbooks/carry-restore-failed.md",
+    "blob": "2ce5474085d44d75264d9168720640a34e28f231",
+    "title": "Runbook: a carry restore didn't answer"
+   },
+   {
+    "path": "keeper/runbooks/filing-stuck.md",
+    "blob": "8c3134af27a7ea5fab97d81bf1c66184a930569b",
+    "title": "Runbook: new agents aren't being filed"
+   },
+   {
+    "path": "keeper/runbooks/update-failed.md",
+    "blob": "5ee0243988de6040be28b5c30d8ccbb396d4632c",
+    "title": "Runbook: a Brainstem update failed"
+   },
+   {
+    "path": "keeper/template/AGENTS.md",
+    "blob": "4a6b87d1322415b1f3d48ea050908bb29a43b34b",
+    "title": "This RAR is kept by RarKeeper"
+   },
+   {
+    "path": "keeper/template/README.md",
+    "blob": "5204899700529c1acb95b779d24adf7482ca348d",
+    "title": "{{REPO}}"
+   },
+   {
+    "path": "organs/table/souls/business.md",
+    "blob": "c009cee4916f7fee952adca0b683f73c98e9943c",
+    "title": "Business brainstem"
+   },
+   {
+    "path": "organs/table/souls/personal.md",
+    "blob": "f020218812b68d1a3de3255dfdb3de317da955e8",
+    "title": "Personal brainstem"
+   },
+   {
+    "path": "organs/table/souls/species.md",
+    "blob": "a02708a775bcedf73295c2770433861c772c9058",
+    "title": "A species brainstem"
+   },
+   {
+    "path": "typescript/skills/request-size-guard/SKILL.md",
+    "blob": "7d06e1ec26666c6ed0a3ce6b59a868028007dc29",
+    "title": "Request Size Guard"
+   }
+  ],
+  "tests": [
+   "keeper/contracts/tests/run.sh",
+   "keeper/template/tests/test_contract.py",
+   "keeper/tests/cli.rs",
+   "keeper/tests/parity.py",
+   "python/tests/conftest.py",
+   "python/tests/test_absorb.py",
+   "python/tests/test_ask_first.py",
+   "python/tests/test_borrowed_brainstem_token.py",
+   "python/tests/test_brainstem_compliance.py",
+   "python/tests/test_ci_tidy.py",
+   "python/tests/test_cli.py",
+   "python/tests/test_computer_use_security.py",
+   "python/tests/test_hatch.py",
+   "python/tests/test_imessage_core.py",
+   "python/tests/test_imessage_needs.py",
+   "python/tests/test_learn_new_agent.py",
+   "python/tests/test_needs.py",
+   "python/tests/test_openrappter_brainstem.py",
+   "python/tests/test_self_approval.py",
+   "python/tests/test_tidy.py",
+   "python/tests/test_workflows.py",
+   "tests/install/docker/git-method/Dockerfile",
+   "tests/install/docker/nonroot/Dockerfile",
+   "tests/install/rehearse-fresh-mac.sh",
+   "tests/install/run-docker-tests.sh",
+   "tests/install/windows.ps1",
+   "tests/test_install.sh",
+   "typescript/src/__tests__/helpers/free-port.ts",
+   "typescript/src/__tests__/integration/cron.test.ts",
+   "typescript/src/__tests__/integration/gateway.test.ts",
+   "typescript/src/__tests__/parity/edge-sync-pii.test.ts",
+   "typescript/src/__tests__/parity/gateway-rpc-methods.test.ts",
+   "typescript/src/__tests__/parity/learn-new-agent.test.ts",
+   "typescript/src/__tests__/parity/learn-new-llm.test.ts",
+   "typescript/src/__tests__/parity/rappsignal-integration.test.ts",
+   "typescript/src/__tests__/unit/borrowed-never-copied.test.ts",
+   "typescript/src/__tests__/unit/chat.test.ts",
+   "typescript/src/__tests__/unit/gateway-web.test.ts",
+   "typescript/src/__tests__/unit/no-console-window.test.ts",
+   "typescript/src/__tests__/unit/test-home.test.ts",
+   "typescript/src/agents/Assistant.test.ts",
+   "typescript/src/agents/ComputerUseAgent.test.ts",
+   "typescript/src/builder/builder.test.ts",
+   "typescript/src/cli/__tests__/findings.test.ts",
+   "typescript/src/cli/__tests__/gateway-crash.test.ts",
+   "typescript/src/cli/__tests__/gateway-node.test.ts",
+   "typescript/src/cli/__tests__/gateway-restart.test.ts",
+   "typescript/src/cli/__tests__/gateway-stop.test.ts",
+   "typescript/src/cli/__tests__/hatch.test.ts",
+   "typescript/src/cli/__tests__/keeper.test.ts",
+   "typescript/src/cli/__tests__/remote.test.ts",
+   "typescript/src/cli/__tests__/table.test.ts",
+   "typescript/src/cli/__tests__/visit-wrap.test.ts",
+   "typescript/src/findings/findings.test.ts",
+   "typescript/src/findings/pack.test.ts",
+   "typescript/src/gateway/__tests__/chat-http.test.ts",
+   "typescript/src/gateway/__tests__/cron-jobs.test.ts",
+   "typescript/src/gateway/__tests__/http-security.test.ts",
+   "typescript/src/gateway/__tests__/model-state.test.ts",
+   "typescript/src/gateway/__tests__/page-calls.test.ts",
+   "typescript/src/gateway/gateway.protocol.test.ts",
+   "typescript/src/gateway/later.test.ts",
+   "typescript/src/infra/brainstem-keepalive.test.ts",
+   "typescript/src/lan/callsign-guard.test.ts",
+   "typescript/src/lan/collapse.test.ts",
+   "typescript/src/lan/discovery.test.ts",
+   "typescript/src/lan/firewall.test.ts",
+   "typescript/src/lan/formation.test.ts",
+   "typescript/src/lan/healers.test.ts",
+   "typescript/src/lan/homeostasis.test.ts",
+   "typescript/src/lan/lan.test.ts",
+   "typescript/src/lan/stall-watch.test.ts",
+   "typescript/src/lan/turns.test.ts",
+   "typescript/src/memory/memory-file.test.ts",
+   "typescript/src/needs/__tests__/launch.test.ts",
+   "typescript/src/needs/__tests__/needs.test.ts",
+   "typescript/src/needs/__tests__/notify.test.ts",
+   "typescript/src/needs/__tests__/stand-in.test.ts",
+   "typescript/src/providers/__tests__/borrowed-token.test.ts",
+   "typescript/src/providers/__tests__/copilot-size.test.ts",
+   "typescript/src/providers/__tests__/copilot.test.ts",
+   "typescript/src/providers/__tests__/messages.test.ts",
+   "typescript/src/providers/__tests__/request-size-guard.integration.test.ts",
+   "typescript/src/security/__tests__/self-approval.test.ts",
+   "typescript/src/security/ask-first.test.ts",
+   "typescript/src/security/peer-task-approval.test.ts",
+   "typescript/src/storage/native.test.ts",
+   "typescript/src/update/detach.test.ts",
+   "typescript/src/update/page.test.ts",
+   "typescript/src/update/update.test.ts",
+   "typescript/src/visits/visits.test.ts",
+   "typescript/src/words.test.ts",
+   "typescript/ui/src/__tests__/controllers.test.ts",
+   "typescript/ui/src/__tests__/gateway.test.ts",
+   "typescript/ui/src/__tests__/pack.test.ts",
+   "typescript/ui/src/__tests__/parity.test.ts"
+  ]
+ },
+ "payload_hash": "52e0db1770a893a5a79a1471db4ec4538f3b0b6d768c3d5e38c68dd5fdade79f",
+ "prev": null,
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "a0cb54eefe78f2aa8329976c69543a970775494b2b7b5dad7721912ef446716f"
+}

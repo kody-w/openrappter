@@ -3,6 +3,7 @@
  * Uses AppleScript or BlueBubbles API for iMessage integration
  */
 
+import { appleScript, asText, speakToFile } from './speak.js';
 import { EventEmitter } from 'events';
 import { exec } from 'child_process';
 import { promisify } from 'util';
@@ -262,13 +263,13 @@ export class IMessageChannel extends EventEmitter {
     const script = `
       tell application "Messages"
         set targetService to 1st account whose service type = iMessage
-        set targetBuddy to participant "${conversationId}" of targetService
+        set targetBuddy to participant "${asText(conversationId)}" of targetService
         send "${escapedContent}" to targetBuddy
       end tell
     `;
 
     try {
-      await execAsync(`osascript -e '${script.replace(/'/g, "'\\''")}'`);
+      await appleScript(script);
     } catch (error) {
       throw new Error(`Failed to send iMessage: ${(error as Error).message}`);
     }
@@ -510,7 +511,7 @@ export class IMessageChannel extends EventEmitter {
         end tell
       `;
 
-      const { stdout } = await execAsync(`osascript -e '${script.replace(/'/g, "'\\''")}'`, { timeout: 10000 });
+      const { stdout } = await appleScript(script, 10000);
       if (!stdout.trim()) return;
 
       const lines = stdout.trim().split('\n').filter(Boolean);
@@ -819,24 +820,18 @@ export class IMessageChannel extends EventEmitter {
 
       if (cleaned.length < 5) return false;
 
-      // Generate AIFF with macOS say
-      await execAsync(`say -v Samantha -o "${aiffPath}" "${cleaned}"`, { timeout: 30000 });
-
-      // Convert to M4A (iMessage-native format)
-      await execAsync(
-        `ffmpeg -i "${aiffPath}" -c:a aac -b:a 64k -ar 22050 -ac 1 "${m4aPath}" -y -loglevel error`,
-        { timeout: 30000 }
-      );
+      // M4A is what iMessage takes.
+      await speakToFile(cleaned, aiffPath, m4aPath, ['-c:a', 'aac', '-b:a', '64k', '-ar', '22050']);
 
       // Send file via AppleScript
       const script = `
         tell application "Messages"
           set targetService to 1st account whose service type = iMessage
-          set targetBuddy to participant "${conversationId}" of targetService
+          set targetBuddy to participant "${asText(conversationId)}" of targetService
           send POSIX file "${m4aPath}" to targetBuddy
         end tell
       `;
-      await execAsync(`osascript -e '${script.replace(/'/g, "'\\''")}'`, { timeout: 15000 });
+      await appleScript(script, 15000);
       return true;
     } catch (err) {
       console.error('iMessage voice clip error:', (err as Error).message);

@@ -263,6 +263,23 @@ earns nothing. Passing earns 6 points, plus 0.5 for the description, up to
 0.5 proportional to documented parameters and 1 for passing a hook or tests.
 This is evidence of loadability, **not** proof that code is safe to run.
 
+### Your life is the test
+
+For an agent grown here (a file in `agents/`, not a built-in one) OpenRappter remembers the last ten different calls that
+worked, and tries every version on them, each in the same sandbox. A version that breaks on one loses 2 points: more than tests
+and documentation can earn. Without a past, or when nothing breaks, the score is as before. A `--judge` of your own decides alone.
+
+- Kept in `life/<agent file>.jsonl` in the OpenRappter home, readable by you only. It is not a holding, so no other machine can
+  list or fetch it. Only what was asked is kept, never the answer; nothing over 4 KB, and nothing that looks like a key.
+  Keys are known by common English words and by the shape of well-known ones, so a password in another language or a bare code can
+  get through. Deleting the agent, or the file, forgets it here; a backup made before still has it.
+- "Breaks" means a fault of its own, such as calling something that is not there. A version that says it could not do it loses
+  nothing. Too slow is not counted.
+- An agent that reaches outside itself (files, the network, other programs, most modules) is not tried: the sandbox has none of
+  that, and a version that pretends must not beat one that stumbles there. The text is what is looked at, comments included, so a
+  version can go untried for a word in a comment.
+- So it finds a version that crashes, among agents that work by themselves. It cannot tell whether an answer was right, or whether it was made up.
+
 ## Bring your own collapser
 
 No mutation engine is included. Set `absorb.collapser` in `config.json` to

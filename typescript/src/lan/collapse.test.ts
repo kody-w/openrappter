@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { runIsolated, scratch } from './judge-runner.js';
+import { realTool, runIsolated, sandbox, scratch } from './judge-runner.js';
 import { isolateNodeFixtures, unavailable } from './sandbox-fixture.js';
 import { judge, parseVerdict } from './judge.js';
+import { grew, type BasicAgent } from '../agents/BasicAgent.js';
+import { lived, pastCalls } from './life.js';
 import { answer, listOpen } from '../needs/index.js';
 import { history, undo } from '../needs/stand-in.js';
 import { choices } from './choices.js';
@@ -288,3 +290,95 @@ it('fetches verified peer bytes for judging only and rechecks the pairing on app
     expect(readFileSync(join(home, 'agents', name), 'utf8')).toBe(mine);
   } finally { await server.stop(); }
 });
+
+it('keeps what a grown agent was really asked, and nothing that must not be kept', () => {
+  const grown = {} as BasicAgent, builtin = {} as BasicAgent;
+  grew(grown, join(home, 'agents', side(mine), name));
+  lived(home, builtin, { query: 'x' });
+  expect(existsSync(join(home, 'life'))).toBe(false);
+  for (let n = 0; n < 14; n++) lived(home, grown, { query: `Q${n}` });
+  lived(home, grown, { query: 'Q9' });
+  lived(home, grown, { query: 'password=hunter2' });
+  lived(home, grown, { body: '{"password":"hunter2"}' });
+  lived(home, grown, { body: JSON.stringify({ inner: '{"db_passwd": "hunter2"}' }) });
+  lived(home, grown, { query: 'my wifi password is hunter2' });
+  lived(home, grown, { query: 'my PIN is hunter2' });
+  for (const query of ['AKIA' + 'ABCDEFGHIJKLMNOP', 'AIza' + 'b'.repeat(35), 'xoxb-' + '1234567890-abcdef', 'eyJhbGciOiJI.eyJzdWIiOiIx.c2ln',
+    'pwd=hunter2', 'my otp is 482913', 'postgres://me:hunter2@db.example.com/x']) {
+    lived(home, grown, { query });
+    expect(pastCalls(home, name).join(), query).not.toContain(query);
+  }
+  lived(home, grown, { headers: { Authorization: 'Basic hunter2' } });
+  lived(home, grown, { query: 'x'.repeat(5000) });
+  const calls = pastCalls(home, name);
+  expect(calls).toHaveLength(10);
+  expect(calls.at(-1)).toBe('{"query":"Q9"}');
+  expect(calls.join()).not.toMatch(/hunter2|xxx/);
+  if (process.platform !== 'win32') expect(statSync(join(home, 'life', `${name}.jsonl`)).mode & 0o777).toBe(0o600);
+  expect(listDigest(holdings(home).items)).toBe(listDigest(holdings(mkdtempSync(join(home, 'empty-'))).items));
+});
+
+const evaluate = async (file: string, text: string | Buffer, life: string[]) => {
+  const tool = await judge(file, undefined, life);
+  return { digest: tool.digest, ...await tool.evaluate({ name: file, bytes: Buffer.from(text), copies: 1, tests: new Map() }) };
+};
+const past = ['Oslo', 'Bonn'].map(query => JSON.stringify({ query }));
+const doing = (body: string) => source('').toString().replace("perform() { return '{}'", `async perform() { ${body}`);
+
+it('prefers a version that does not break on real past uses over a better documented one', async () => {
+  const breaks = source('A place, by its name').toString().replace("return '{}'", "if (arguments[0].query === 'Oslo') missing(); return '{}'");
+  const works = source('');
+  put(breaks, true);
+  put(works);
+  configure({ auto: 'fold' });
+  await collapse(home, name);
+  expect(active()).toBe(name);
+  const agent = {} as BasicAgent;
+  grew(agent, name);
+  for (const query of ['Oslo', 'Paris']) lived(home, agent, { query });
+  await collapse(home, name);
+  expect(active()).toBe(join(side(works), name));
+  expect(versions(home, name).join('\n')).toContain('Broke on a past use');
+}, 30_000);
+
+it('never lets a version that pretends beat one that says it could not', async () => {
+  const pretends = await evaluate(name, doing("return 'Sunny'"), past);
+  for (const honest of [
+    `return '{"status":"error"}'`,
+    "throw new Error('No network')",
+    "await fetch('http://127.0.0.1:9'); return 'ok'",
+    "await fetch('https://weather.invalid/'); return 'ok'",
+    "const r = await fetch('http://127.0.0.1:9').catch(() => null); return (await r.json()).x",
+    "let c; try { c = JSON.parse((await import('node:fs')).readFileSync('/nowhere/x', 'utf8')) } catch {} return c.city",
+    "(await import('node:fs')).readFileSync('/nowhere/at/all'); return 'ok'",
+  ]) expect((await evaluate(name, doing(honest), past)).score, honest).toBe(pretends.score);
+  expect((await evaluate(name, doing('return arguments[0].place.trim()'), past)).score).toBe(pretends.score! - 2);
+}, 30_000);
+
+it('gives the same verdict when one more use is remembered, so an answer to its card stands', async () => {
+  for (const text of [doing("return 'Sunny'"), doing('missing()')]) {
+    expect(await evaluate(name, text, past)).toEqual(await evaluate(name, text, past.slice(1)));
+  }
+  expect(await evaluate(name, doing("return 'Sunny'"), past)).toEqual(await evaluate(name, doing("return 'Sunny'"), []));
+}, 30_000);
+
+it.runIf(process.platform === 'darwin')('names the real Python and not the stand-in of Apple, which stops in the sandbox', () => {
+  expect(realTool('/usr/bin/python3')).not.toBe('/usr/bin/python3');
+  for (const other of ['/opt/homebrew/bin/python3', '/usr/bin/git']) expect(realTool(other)).toBe(other);
+});
+
+it.skipIf(process.platform === 'win32')('tries Python agents on their past uses too', async () => {
+  // This fixture is ours, and the stand-in sandbox for tests runs Node only.
+  if (unavailable) vi.spyOn(sandbox, 'launch').mockImplementation((_dir, argv) => argv);
+  const score = async (body: string) => (await evaluate('rain_agent.py', `from basic_agent import BasicAgent
+class Rain(BasicAgent):
+    def __init__(self):
+        super().__init__('Rain', {'name': 'Rain', 'description': 'Forecast', 'parameters': {'type': 'object', 'properties': {}}})
+    def perform(self, **kwargs):
+        ${body}
+`, past.slice(1))).score!;
+  const pretends = await score("return 'Sunny'");
+  expect(await score("return '{\"status\": \"error\"}'")).toBe(pretends);
+  expect(await score("import urllib.request; urllib.request.urlopen('http://127.0.0.1:9')")).toBe(pretends);
+  expect(await score('return missing')).toBe(pretends - 2);
+}, 30_000);

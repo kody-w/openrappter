@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { addMiss, misses } from './misses.js';
@@ -8,7 +8,7 @@ import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, build, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, repair, run, signedIn, testsRun, whatFailed,
-  storeState, type Deps } from './index.js';
+  storeState, type Deps, sweepLive} from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
 
@@ -24,7 +24,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, trials: async (_copy, files) => files.length > 0, log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -100,6 +100,53 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(second).toContain('npm test failed: boom');
     expect(third).toContain('src.js: still waits');
     expect(readFileSync(join(root, 'read'), 'utf8')).toContain('+fixed');
+  });
+
+  describe('on a live member', () => {
+    const product = `fs.mkdirSync('typescript/src',{recursive:true});fs.writeFileSync('typescript/src/a.ts',task.includes('does not answer')?'mended':'fixed');fs.writeFileSync('src.test.ts','test');`;
+    const built = async (...answers: Awaited<ReturnType<Deps['live']>>[]) => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!, trees: string[] = [];
+      const done = await build(home, { ...deps(), live: async (clean, _base, tree) => { trees.push(git(clean, 'show', `${tree}:typescript/src/a.ts`)); return answers[Math.min(trees.length, answers.length) - 1]; } }, { asked: true });
+      return { f, done, trees };
+    };
+
+    it('runs what will be pushed, and says so', async () => {
+      writer(product + says());
+      const { f, done, trees } = await built({ ran: ['main updated itself to the change', 'it went back'] });
+      expect(done.status).toBe('opened');
+      expect(trees).toEqual(['fixed']);
+      expect(words).toContain('**Run on a live member** that was thrown away, alone and without a pack: main updated itself to the change; it went back.');
+      expect(buildState(home).attempts[f.id].approved).toBe(true);
+    });
+
+    it('gives a failure back to the writer, and runs what comes of it again', async () => {
+      writer(product + says());
+      const { done, trees } = await built({ ran: [], failed: 'updating to the change: the gateway does not answer' }, { ran: ['it answers'] });
+      expect(done.status).toBe('opened');
+      expect(trees).toEqual(['fixed', 'mended']);
+    });
+
+    it('is a draft when it keeps failing there, with the reader not blamed for it', async () => {
+      writer(product + says());
+      const { f, done, trees } = await built({ ran: [], failed: 'going back: no answer' });
+      expect(done).toMatchObject({ status: 'draft', message: expect.stringContaining('it failed on a live member') });
+      expect(trees).toHaveLength(3);
+      expect(words).toMatch(/in a session of its own\): no objection left[\s\S]*It failed on a live member\*\* that was thrown away:\n.*going back: no answer/);
+      expect(buildState(home).attempts[f.id].approved).toBe(false);
+    });
+
+    it('does not hold it against the change when no member could be set up, and does not hide it', async () => {
+      writer(product + says());
+      const { done } = await built({ ran: [], unsure: 'setting up the member: npm had no network' });
+      expect(done.status).toBe('opened');
+      expect(words).toContain('**Not run on a live member.** It could not be: setting up the member: npm had no network.');
+    });
+
+    it('is not started for a change no member runs', async () => {
+      const { done, trees } = await built({ ran: ['x'] });
+      expect([done.status, trees]).toEqual(['opened', []]);
+      expect(words).toContain('**Not run on a live member.**');
+    });
   });
 
   it('cuts an answer that is too long instead of losing the fix', async () => {
@@ -556,6 +603,15 @@ describe('merging its own', () => {
     configure({ mode: 'merge' });
     pr = { ...green, ...change };
     expect((await followPulls(home, deps()))[0]).toContain(why);
+    expect(did('merge')).toEqual([]);
+  });
+
+  it.each([['switched off', { mode: 'off' }], ['left to a person', { mode: 'pr' }]])('does not merge what was %s while it was looking at GitHub', async (_, now) => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    configure({ mode: 'merge' });
+    const real = deps();
+    expect((await followPulls(home, { ...real, gh: async (...args) => { const out = await real.gh(...args); if (args[1] === 'view') configure(now); return out; } }))[0]).toContain('merging is left to a person');
     expect(did('merge')).toEqual([]);
   });
 
@@ -1484,7 +1540,7 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         ['expects nothing of', line => line.replace(/toBe\(.*\)/, 'toBe(undefined)')],
       ];
       /** The pull request is settled with main; `result` is what the writer leaves in main's other test, which nobody disputes. */
-      const elsewhere = async (result: string, read: boolean) => {
+      const elsewhere = async (result: string, read: boolean, says_ = read ? 'are gone from other.test.ts' : 'Leave it as git joined it') => {
         main('other.test.ts', added);
         writer(`fs.writeFileSync('src.js','mine');fs.appendFileSync('src.test.ts','\\nmore');` + says());
         expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'opened' });
@@ -1494,12 +1550,26 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         await followPulls(home, deps());
         writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nyet more');fs.writeFileSync('other.test.ts',${JSON.stringify(result)});` + says());
         const { message } = await repair(home, deps(), read ? { id: '7', asked: true, read: 'More still.' } : { asked: true });
-        expect(message).toContain('are gone from other.test.ts');
+        expect(message).toContain(says_);
         expect(tip()).toBe(was);
       };
       it.each(ways)('%s, where there is no conflict', async (_, change) => { await elsewhere(swap(change), false); });
       it.each(ways)('%s, after an outside read', async (_, change) => { await elsewhere(swap(change), true); });
       it('has skipped', async () => { await elsewhere(`describe.skip('x', () => {\n${added}\n});`, false); });
+      it.each([
+        ['puts between marks of a comment', `/*\n${added}\n*/`], ['puts where it is never reached', `if (false) {\n${added}\n}`],
+        ['returns before', `return;\n${added}`], ['turns round', swap(line => line.replace('.toBe(', '.not.toBe('))], ['adds one line to', `${added}\nexpect(mine).toBe(1);`],
+      ])('%s, where there is no conflict', async (_, result) => { await elsewhere(result, false); });
+
+      it('changed in a conflict: the reader is shown each new line, also a bracket', async () => {
+        main('long.test.ts', `import { a } from 'x';\n${old}`);
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        const theirs = lines('theirs', 3);
+        await both('long.test.ts', `import { a, mine } from 'x';\n${old}`, `import { a, theirs } from 'x';\n${old}${theirs}`, `import { a, mine, theirs } from 'x';\n${old}/*\n${theirs}\n*/`);
+        const shown = readFileSync(join(root, 'read'), 'utf8');
+        expect(shown).toContain('Make sure that none of them keeps a test from running');
+        for (const line of ['long.test.ts:32: /*', 'long.test.ts:36: */']) expect(shown).toContain(line);
+      });
 
       it('swaps for another, while a change that main made beside it is kept', async () => {
         main('long.test.ts', `import { a } from 'x';\n${old}`);
@@ -1680,4 +1750,53 @@ it('writes down a test that fails beside the others, and lets it go when all pas
   expect(open()).toHaveLength(2);
   noteShaky(home, [], []);
   expect(open()).toEqual([]);
+});
+
+it.skipIf(process.platform === 'win32')('ends the live member of a builder that was killed, and touches no other', async () => {
+  const gone = spawn(process.execPath, ['-e', '']); // Its number is nobody's now.
+  await new Promise(done => gone.once('exit', done));
+  const member = (name: string, builder?: string) => {
+    const entry = join(root, name, 'm', 'install', 'typescript', 'dist', 'index.js');
+    mkdirSync(join(entry, '..'), { recursive: true });
+    writeFileSync(entry, 'setTimeout(() => {}, 600000)');
+    if (builder) writeFileSync(join(root, name, 'builder'), builder);
+    return spawn(process.execPath, [realpathSync(entry), '--daemon'], { stdio: 'ignore' });
+  };
+  const left = member('live-aB3dEf', String(gone.pid)), busy = member('live-aB3dEg', String(process.pid)), other = member('live-aB3dEh');
+  try {
+    const ended = new Promise(done => left.once('exit', (_, signal) => done(signal)));
+    sweepLive(root);
+    expect(await ended).toBe('SIGKILL');
+    expect(['live-aB3dEf', 'live-aB3dEg', 'live-aB3dEh'].map(name => existsSync(join(root, name)))).toEqual([false, true, true]);
+    expect([busy, other].map(p => p.exitCode ?? p.signalCode)).toEqual([null, null]);
+  } finally { busy.kill(); other.kill(); }
+});
+
+it.skipIf(process.platform === 'win32')('sweeps no link, knows a member of another node, and keeps the note while something is left', async () => {
+  const gone = spawn(process.execPath, ['-e', '']);
+  await new Promise(done => gone.once('exit', done));
+  const folder = (name: string) => { mkdirSync(join(root, name), { recursive: true }); writeFileSync(join(root, name, 'builder'), String(gone.pid)); return join(root, name); };
+  const start = (at: string, node = process.execPath) => {
+    const entry = join(at, 'install', 'typescript', 'dist', 'index.js');
+    mkdirSync(join(entry, '..'), { recursive: true });
+    writeFileSync(entry, 'setTimeout(() => {}, 600000)');
+    return spawn(node, [realpathSync(entry), '--daemon'], { stdio: 'ignore' });
+  };
+  const theirs = start(join(root, 'theirs')); // Somebody else's program, which a link in a leftover folder leads to.
+  symlinkSync(join(root, 'theirs'), join(folder('live-aB3dE1'), 'm'));
+  symlinkSync(folder('elsewhere'), join(root, 'live-aB3dE2'));
+  mkdirSync(join(root, 'old')); symlinkSync(process.execPath, join(root, 'old', 'node')); // The name it was started by is another one.
+  const older = start(join(folder('live-aB3dE3'), 'm'), join(root, 'old', 'node'));
+  const stuck = join(folder('live-aB3dE4'), 'm', 'kept');
+  mkdirSync(stuck, { recursive: true }); writeFileSync(join(stuck, 'x'), 'x'); chmodSync(stuck, 0o500);
+  try {
+    const ended = new Promise(done => older.once('exit', (_, signal) => done(signal)));
+    sweepLive(root);
+    expect(await ended).toBe('SIGKILL');
+    expect(theirs.exitCode ?? theirs.signalCode).toBeNull();
+    expect(existsSync(join(root, 'theirs', 'install'))).toBe(true);
+    expect(existsSync(join(root, 'elsewhere', 'builder'))).toBe(true);
+    expect(existsSync(join(root, 'live-aB3dE3'))).toBe(false);
+    if (process.getuid?.()) expect(existsSync(join(root, 'live-aB3dE4', 'builder'))).toBe(true); // Root removes it all the same.
+  } finally { theirs.kill(); if (existsSync(stuck)) chmodSync(stuck, 0o700); }
 });

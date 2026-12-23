@@ -51,12 +51,13 @@ it('runs due gateway rhythms only while idle and stops with the gateway', async 
   await duringTask(() => vi.advanceTimersByTimeAsync(60_000));
   expect(existsSync(folder(home))).toBe(false);
   await vi.advanceTimersByTimeAsync(60_000);
-  await vi.waitFor(() => expect(vitals(home)?.gateway).toBe(true), 10_000);
+  // A first pass takes over eight seconds on a busy Windows runner, also when all is well.
+  await vi.waitFor(() => expect(vitals(home)?.gateway).toBe(true), 30_000);
   const time = vitals(home)?.time;
   stop();
   await vi.advanceTimersByTimeAsync(day);
   expect(vitals(home)?.time).toBe(time);
-});
+}, 60_000);
 
 it('keeps up the light steps when memory is short, and leaves out the heavy ones', async () => {
   configure({ minFreeGB: 1e9 });

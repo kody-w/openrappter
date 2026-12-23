@@ -11,8 +11,11 @@
  * Uses direct GitHub token → Copilot API token exchange (no copilot binary needed).
  */
 
+import { existsSync } from 'node:fs';
 import { CopilotProvider, COPILOT_DEFAULT_MODEL } from '../providers/copilot.js';
 import { duringTask } from '../lan/activity.js';
+import { failed, lived } from '../lan/life.js';
+import { homeDir } from '../lan/peers.js';
 import {
   compactMessagesToBudget,
   DEFAULT_ASSISTANT_REQUEST_BYTES,
@@ -577,9 +580,14 @@ const now = learn.getLoadedAgents();
         params = { query: tc.function.arguments };
       }
 
+      const asked = { ...params };
       const result = await agent.execute(params);
       const learn = this.agents.get('LearnNew');
       const wrong = learn instanceof LearnNewAgent ? await learn.noLongerRight(agent) : undefined;
+      // A call that gave a wrong answer is none to try the next version on.
+      // Nor one of an ability that was deleted while it was looked at: its past went with it.
+      const file = grownAgents.get(agent)?.file;
+      if (!wrong && !failed(result) && (!file || existsSync(file))) lived(homeDir(), agent, asked);
       const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
       this.agentLogs.push(`Performed ${agentName} → ${truncate(resultStr, 200)}`);

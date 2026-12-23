@@ -21,6 +21,50 @@ in [the owner's canon](canon.md): there "bones" are an organism's public skeleto
 | **Homeostasis** | Limits on speed, cost and number of open changes. Growth without them is a tumour. | [resting steps](homeostasis.md), `perDay`, `maxOpen` |
 | **Membrane** | What the person decides. Nothing inside may open it further; the person can, for stated kinds of question, until they close it again. | [approval cards](needs.md), and [stand-ins](stand-in.md) the owner turned on |
 
+## What it must still do
+
+The owner's stories judge every change. They are in the canon (RAPP's `HERO_USECASE.md`) and in the grail frame.
+
+- **Charizard in the woods.** Two friends, no internet, a device each. The agent passes from one to the other and runs there.
+  So: **sneakernet first.** Design for a file handed over with no network, then add the network.
+- **The Dream Catcher.** Lives that parted can still come together.
+- **Mom's Mixtape.** Someone who is not technical can do it alone.
+- **The Pizza Place.** Leave room for a life tied to a place.
+
+If the owner uses a name you don't know, look in the frame, then the canon. If the frame didn't hold it, say so, and change
+what makes the frame, with a check, so that the next one does.
+
+## One card to start from
+
+The newest `body.grail` in `docs/lineages/genus` is the grail: one frame with all it takes to go on. `cards/build.py` encloses it in one RAR card
+with the whole organism beside it (`cards/body.py`, which makes the same bytes on any day: every version in it is pinned). `rebuild` brings that to life on a blank device with no network, and
+`hand` passes the card to a device nearby. The card itself is about 12 MB and is not kept in git.
+
+## What self-building means
+
+> It's all just RAPP frames being dream caught back as individual instances of these same genus living out their lives all by
+> design to keep it as simple as possible.
+>
+> The owner, 22 December 2026
+
+1. **Live.** An instance grows from the genus in its own way, for its own person, machine and need.
+2. **Frame.** What it became is written as a static RAPP frame on its own stream.
+3. **Read together.** The frames of several instances are loaded side by side.
+4. **Catch.** What several grew by themselves shows a real need. The best of each goes back into the genus, as a frame bound
+   to the ones it came from. Where they disagree, both answers are kept.
+5. **Prove.** A caught trait enters `main` as an ordinary change, under the merge rule. One that decides who may approve,
+   or lets AI act on more by itself, is not ordinary: it waits for the owner by name, as everywhere else.
+6. **Go on.** Every instance keeps living and may take the new trait. None is merged over, and none is "the drifted one".
+
+**Nothing goes away, so trying is cheap.** Any frame can be resumed. A dead end costs one instance some time, never the genus.
+That holds while frames are only added, and while the bytes they name can still be reached. It does not open
+[the membrane](#the-membrane): a message sent, money spent or a private thing made public does not come back with a frame.
+
+The full meaning is [a frame on the genus's stream](lineages/genus/1.json). The first catch, from two lineages, is
+[the frame before it](lineages/genus/0.json), told in [One mechanism](one-mechanism.md#two-lineages-one-genus). The
+[cycle below](#one-cycle) is how one change is made inside step 5. Frames are written and caught by a session today; no copy does
+it by itself yet.
+
 ## The question behind every decision
 
 The owner's goal, and the test they set for every choice made here (22 December 2026): "does this get us to our final
@@ -65,13 +109,18 @@ organisms that join make a new one while both parents stay as they are.
 Working today: a copy remembers which ability it was asked for and lacks, and offers to learn it when it is asked for again. It writes
 the agent with its own model, asks with a card that says what the code reaches, uses it at once in every conversation,
 keeps it in its home folder and offers it to the others. Before it is kept it has to pass a trial written from the wish
-alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so. Once the card is approved it does what the card names
+alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so.
+Once the card is approved it does what the card names
 and says so in the same conversation; it uses what it learned only when somebody asks.
-The trial stays in a private list beside the abilities, for exactly the code that was learned. When the ability is used some days later it is asked its trial
-once more; when the answer is wrong by then, it says so and proposes a new version with a card, and the old one stays until
-the new one has passed. A copy can take in another's agents and documents, beside its own.
-Not there yet: an identity of its
-own; and uniting two histories. A memory
+The trial stays in a private list beside the abilities, for exactly the code that was learned. When the ability is used some
+days later it is asked its trial once more; when the answer is wrong by then, it says so and proposes a new version with a
+card, and the old one stays until the new one has passed. A copy can take in another's agents and documents, beside its own.
+Each copy has an identity of its own by [RAPP/1](canon.md), minted once, and writes its story: born, moved to a new build,
+learned something, wrote it anew, let go of it. `openrappter story` shows both. They stay in its home folder. A move takes them
+along; a second copy made of the same folder has to be born itself, so remove `rappid.json` and the folder `story` there. The name in it
+is that of the GitHub account it is signed in with at its birth, and stays.
+Not there yet: noticing that an older story was put back, which
+has to come before any of it is shared; and uniting two histories. A memory
 store is copied beside the other today, never merged.
 
 ## One cycle
@@ -153,9 +202,10 @@ reported in terms of what it changes for them.
 
 1. List every version, also those on one disk only, and save copies of unsaved work before touching anything.
 2. For each ability: where it is, whether it works, and what has it today. Read the code; a changelog promises more.
-3. Choose one body to keep. One window, one mind, one history, one updater. Two of a kind fight over the same files and ports.
+3. If a version lived a life of its own, it is a lineage: write its frame and [catch the best of it](#what-self-building-means).
+   It goes on. Only on one machine must one of them own each port, file and format, or two of a kind fight over them.
 4. Port, do not merge. Bring the idea, its tests and its traps into the body that lives.
-5. Write down what is left behind, and why, so nobody digs it up again.
+5. Write down what stays in its lineage, and why. It is not lost, and can be resumed.
 
 ## Starting this in another project
 

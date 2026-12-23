@@ -4,15 +4,13 @@
  * long message splitting, and command handling.
  */
 
+import { speakToFile } from './speak.js';
 import { BaseChannel } from './base.js';
 import type { OutgoingMessage, IncomingMessage, Attachment } from './types.js';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { exec } from 'child_process';
-import { promisify } from 'util';
 
-const execAsync = promisify(exec);
 
 export interface TelegramConfig {
   token: string;
@@ -191,14 +189,8 @@ export class TelegramChannel extends BaseChannel {
 
       if (cleaned.length < 5) return false;
 
-      // Generate AIFF with macOS say
-      await execAsync(`say -v Samantha -o "${aiffPath}" "${cleaned}"`, { timeout: 30000 });
-
-      // Convert to OGG/Opus for Telegram voice messages
-      await execAsync(
-        `ffmpeg -i "${aiffPath}" -c:a libopus -b:a 48k -ar 24000 -ac 1 "${oggPath}" -y -loglevel error`,
-        { timeout: 30000 }
-      );
+      // OGG/Opus is what Telegram takes as a voice message.
+      await speakToFile(cleaned, aiffPath, oggPath, ['-c:a', 'libopus', '-b:a', '48k', '-ar', '24000']);
 
       // Upload via multipart form data
       const fileData = fs.readFileSync(oggPath);

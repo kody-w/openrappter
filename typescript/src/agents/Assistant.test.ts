@@ -177,8 +177,8 @@ describe('Assistant (direct Copilot API)', () => {
     const wishCall = { content: null, tool_calls: [{ id: 'w', type: 'function', function: { name: 'Wish', arguments: '{"ability":"send a fax"}' } }] };
     const learn = { name: 'LearnNew', metadata: { name: 'LearnNew', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }, execute: vi.fn() };
     const make = () => new Assistant(new Map<string, BasicAgent>([['Wish', new WishAgent(home)], ['LearnNew', learn as never]]));
-    beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'notice-')); });
-    afterEach(() => rmSync(home, { recursive: true, force: true }));
+    beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'notice-')); vi.stubEnv('OPENRAPPTER_HOME', home); });
+    afterEach(() => { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
 
     it('remembers it, and offers to learn it the second time, on screen and aloud', async () => {
       mockChatResponses = [{ content: "I can't send a fax.|||VOICE|||No fax here." }, wishCall, { content: "I can’t fax.|||VOICE|||Still no fax." }, wishCall];
@@ -197,12 +197,16 @@ describe('Assistant (direct Copilot API)', () => {
       const call = (name: string, args: object) => ({ content: null, tool_calls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
       const agents = join(home, 'agents');
       const learned = new LearnNewAgent(agents, undefined, 'full');
-      mockChatResponses = [call('LearnNew', { description: 'send a fax', name: 'Fax' }), noTrial, { content: 'not a program {' }, { content: code }, call('Fax', {}), { content: 'Sent.' }, { content: 'Hello.' }];
+      mockChatResponses = [call('LearnNew', { description: 'send a fax', name: 'Fax' }), noTrial, { content: 'not a program {' }, { content: code }, call('Fax', { to: 'Oslo' }), { content: 'Sent.' }, { content: 'Hello.' }];
       const assistant = new Assistant(new Map<string, BasicAgent>([['LearnNew', learned]]));
       expect((await assistant.getResponse('learn it', undefined, undefined, 'a')).agentLogs.join('\n')).toContain('"sent":"function"');
       expect(readdirSync(agents)).toEqual(['.learned.json', 'fax_agent.js']);
+      expect(readdirSync(join(home, 'life'))).toEqual(['fax_agent.js.jsonl']); // Its life starts now, not after a restart.
+      expect(readFileSync(join(home, 'life', 'fax_agent.js.jsonl'), 'utf8')).toBe('{"to":"Oslo"}\n');
       await assistant.getResponse('hi', undefined, undefined, 'b');
       expect(JSON.stringify(capturedOptions)).toContain('"Fax"');
+      expect(JSON.parse(await learned.execute({ action: 'delete', name: 'Fax' })).status).toBe('success');
+      expect(readdirSync(join(home, 'life'))).toEqual([]);
     });
 
     it('says on the card what new code can get at, and asks for none that is no program', async () => {
@@ -395,11 +399,13 @@ describe('Assistant (direct Copilot API)', () => {
           const { use } = await learnt();
           spoil();
           expect(await use()).not.toContain('no longer');
+          rmSync(join(home, 'life', 'sum_agent.js.jsonl')); // That call did work, as far as anybody knew.
           later(4);
           for (let time = 0; time < 2; time++) {
             const said = await use();
             expect(said).toContain('Sum was learned here, and no longer answers its trial');
             expect(said).not.toContain('43'); // Not what is expected: it would reach whoever writes it anew.
+            expect(existsSync(join(home, 'life', 'sum_agent.js.jsonl'))).toBe(false); // Not a call that worked.
           }
         });
 
@@ -417,6 +423,16 @@ describe('Assistant (direct Copilot API)', () => {
           await shared.execute({ action: 'delete', name: 'Sum' });
           await looking;
           expect(readFileSync(list(), 'utf8')).toBe('{}');
+        });
+
+        it('leaves no past calls behind when it is deleted while it is looked at', async () => {
+          const { shared, use } = await learnt();
+          later(4);
+          const look = shared.noLongerRight.bind(shared);
+          vi.spyOn(shared, 'noLongerRight').mockImplementationOnce(async agent => { await shared.execute({ action: 'delete', name: 'Sum' }); return look(agent); });
+          await use();
+          expect(existsSync(file())).toBe(false);
+          expect(existsSync(join(home, 'life', 'sum_agent.js.jsonl'))).toBe(false);
         });
 
         it('sets a list that is damaged aside', async () => {

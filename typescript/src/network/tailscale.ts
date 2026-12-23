@@ -3,7 +3,7 @@
  * Remote access via Tailscale Serve/Funnel
  */
 
-import { exec, spawn, ChildProcess } from 'child_process';
+import { exec, execFile, spawn, ChildProcess } from 'child_process';
 import { promisify } from 'util';
 
 const execAsync = promisify(exec);
@@ -270,7 +270,7 @@ export class TailscaleClient {
    */
   async ping(target: string): Promise<{ reachable: boolean; latency?: number }> {
     try {
-      const { stdout } = await execAsync(`${this.cliPath} ping --c 1 ${target}`);
+      const { stdout } = await promisify(execFile)(this.cliPath, ['ping', '--c', '1', '--', target]);
       const match = stdout.match(/in ([\d.]+) ?ms/);
       return {
         reachable: true,

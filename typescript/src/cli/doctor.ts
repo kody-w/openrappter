@@ -25,6 +25,7 @@ import type { Command } from 'commander';
 import { execSync } from 'child_process';
 import { existsSync, statfsSync, statSync } from 'fs';
 import { HOME_DIR } from '../env.js';
+import { loadAuthProfileToken, loadCachedGitHubToken } from '../copilot-check.js';
 import { olderBody } from '../lan/holdings.js';
 import { packChecks } from '../lan/pack-health.js';
 import { databaseState, REBUILD } from '../storage/native.js';
@@ -141,7 +142,7 @@ function checkCopilot(): CheckResult {
   }
 }
 
-function checkApiKeys(): CheckResult {
+export function checkApiKeys(): CheckResult {
   const providers = [
     { name: 'Anthropic', key: 'ANTHROPIC_API_KEY' },
     { name: 'OpenAI', key: 'OPENAI_API_KEY' },
@@ -149,12 +150,16 @@ function checkApiKeys(): CheckResult {
   ];
 
   const configured = providers.filter((p) => process.env[p.key]);
+  // The usual way in. Only whether one is saved: whether GitHub still takes it is not asked here.
+  if (loadCachedGitHubToken() || loadAuthProfileToken()) {
+    return { name: 'API Keys', status: 'pass', message: 'Not needed: a GitHub sign-in is saved', ...(configured.length ? { detail: `Also set: ${configured.map(p => p.name).join(', ')}` } : {}) };
+  }
   if (configured.length === 0) {
     return {
       name: 'API Keys',
       status: 'warn',
-      message: 'No API keys configured',
-      detail: 'Set ANTHROPIC_API_KEY, OPENAI_API_KEY, or GITHUB_TOKEN',
+      message: 'No sign-in is saved and no API key is set',
+      detail: 'Run openrappter onboard to sign in with GitHub, or set ANTHROPIC_API_KEY, OPENAI_API_KEY, or GITHUB_TOKEN',
     };
   }
   return {
@@ -205,12 +210,8 @@ export async function checkDatabase(install = fileURLToPath(new URL('../../', im
         detail: dbPath,
       };
     }
-    return {
-      name: 'SQLite Database',
-      status: 'warn',
-      message: 'Database not yet created',
-      detail: 'Will be created on first run',
-    };
+    // Nothing makes this file by itself, so it is not missing. What counts is that a database can be opened.
+    return { name: 'SQLite Database', status: 'pass', message: 'A database can be opened' };
   } catch (err) {
     return {
       name: 'SQLite Database',

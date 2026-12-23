@@ -5,10 +5,13 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # A draft that is marked ready is checked again, then on a Mac too.
+    types: [opened, synchronize, reopened, ready_for_review]
 
-# A newer push to a pull request replaces its older run. Every commit on main keeps its own.
+# A newer push to a pull request replaces its older run. Every commit on main keeps its own. Marking a draft ready leaves
+# the draft's run alone: cancelled checks would stay on that commit and read as failed.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -65,6 +68,9 @@ jobs:
         # On Windows the files in typescript/windows-pending.txt are left out until they are fixed.
         os: [ubuntu-latest, macos-latest, windows-latest]
         node-version: [22]
+        # A draft does not ask for one of the few Macs: it cannot be merged, and marking it ready starts the full run.
+        exclude:
+          - os: ${{ github.event.pull_request.draft && 'macos-latest' || 'nothing' }}
     defaults:
       run:
         working-directory: typescript
@@ -93,7 +99,7 @@ jobs:
 
   macos-menu-bar:
     needs: boundary
-    if: needs.boundary.outputs.macos == 'true'
+    if: needs.boundary.outputs.macos == 'true' && !github.event.pull_request.draft
     name: macOS Menu Bar App
     runs-on: macos-latest
     # Builds in under a minute on a Mac. Without a limit one stuck build held a runner for almost three hours.

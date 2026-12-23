@@ -844,6 +844,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
     try {
       // Somebody may have started the check again since, merged it, or taken it over. gh shows the newest attempt's log.
       const p = await lookAt(deps, repo, a.pr!);
+      if (stopping) throw new Error('stopped by hand'); // It can have waited for GitHub, and "nothing to repair" would have a build begin.
       if (heard) {
         // Since then it can have been taken back, or taken over, or the owner no longer names who said it.
         const against = objection(buildSettings(home), a, p);
@@ -859,11 +860,12 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       }
       const failed = p.state === 'OPEN' && !opts.read && !own ? failedChecks(a, p) : [];
       const conflict = !opts.read && !own && conflicts(a, p);
-      if (!opts.read && !own && !failed.length && !conflict && p.mergeStateStatus === 'UNKNOWN' && conflicts(a, { ...p, mergeStateStatus: 'DIRTY' })) {
-        change({ repairs: a.repairs }); // The note that it is to be repaired stays for the next time.
-        return { status: 'nothing', message: `GitHub has not said yet whether #${a.pr} fits main; asked again next time.` };
+      if (!opts.read && !own && !failed.length && !conflict) {
+        change({ broken: undefined, repairs: a.repairs });
+        // Without the note the next one gets its turn. The next look at this one finds the conflict again.
+        const unsaid = p.mergeStateStatus === 'UNKNOWN' && conflicts(a, { ...p, mergeStateStatus: 'DIRTY' });
+        return { status: 'nothing', message: unsaid ? `GitHub has not said yet whether #${a.pr} fits main; asked again next time.` : `#${a.pr} has no failed check to repair any more.` };
       }
-      if (!opts.read && !own && !failed.length && !conflict) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} has no failed check to repair any more.` }; }
       const names = conflict ? ['a merge with main'] : failed.map(c => c.name);
       const problems: string[] = opts.read ? [outsideRead(opts.read.length > 30_000 ? `${opts.read.slice(0, 30_000)}\n(The rest is left out.)` : opts.read)] : [];
       if (held) problems.push(ownRead(held)); // Also beside an outside read, a failed check or a conflict: a new reader need not see it again.

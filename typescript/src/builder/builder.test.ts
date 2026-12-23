@@ -2005,14 +2005,22 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       expect(tip()).toBe(head);
     });
 
-    it('does not say there is nothing to repair when GitHub gives no answer, and keeps the note', async () => {
+    it('does not say there is nothing to repair when GitHub gives no answer, lets the next one have its turn, and finds it again', async () => {
       await followPulls(home, deps());
       expect(await repair(home, unknown(Infinity).deps, { asked: true })).toMatchObject({ status: 'nothing', message: expect.stringContaining('GitHub has not said yet') });
-      expect(mine().broken).toEqual({ head });
+      expect(mine().broken).toBeUndefined();
       expect(mine().repairs ?? 0).toBe(0);
+      await followPulls(home, deps());
+      expect(mine().broken).toEqual({ head });
       pr = { ...pr, comments: [{}] }; // Somebody has it now, whatever GitHub says about main.
       expect(await repair(home, unknown(Infinity).deps, { asked: true })).toMatchObject({ status: 'nothing', message: expect.stringContaining('no failed check') });
-      expect(mine().broken).toBeUndefined();
+    });
+
+    it('is stopped, not done, when it is stopped by hand while it waits at the start', async () => {
+      await followPulls(home, deps());
+      expect(await repair(home, { ...unknown(Infinity).deps, wait: async () => process.emit('SIGINT') }, { asked: true })).toMatchObject({ status: 'gave-up', message: expect.stringMatching(/stopped by hand/i) });
+      expect(mine().repairs ?? 0).toBe(0);
+      expect(mine().broken).toEqual({ head });
     });
 
     it.each([['somebody wrote on it', { comments: [{}] }], ['somebody closed it', { state: 'CLOSED' }]])('still leaves it alone when %s meanwhile', async (_, more) => {

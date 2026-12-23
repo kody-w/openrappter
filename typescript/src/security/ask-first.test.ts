@@ -116,16 +116,45 @@ it('shows the install plan and only writes and installs the approved draft', asy
   expect(agent.installDependencies).toHaveBeenCalledWith(['one', '@org/two']);
 });
 
-it('lists freely but asks before deleting the matched file', async () => {
+it('puts a deleted ability away without a card, and brings it back with one, as it was', async () => {
   const agent = new LearnNewAgent(root);
-  await fs.writeFile(join(root, 'notes_agent.js'), '');
-  expect(JSON.parse(await agent.perform({ action: 'list' })).count).toBe(1);
+  const code = (says: string) => `export function createAgent(BasicAgent) { return class NotesAgent extends BasicAgent {
+    constructor() { super('Notes', { name: 'Notes', description: 'd', parameters: { type: 'object', properties: {}, required: [] } }); }
+    async perform() { return JSON.stringify({ status: 'success', says: '${says}' }); } }; }`;
+  const file = join(root, 'notes_agent.js');
+  const ask = async (args: Record<string, unknown>) => JSON.parse(await agent.perform(args));
+  const remove = { action: 'delete', name: 'Notes' }, back = { action: 'restore', name: 'Notes' };
+  await fs.writeFile(file, code('older'));
+  expect(await ask(remove)).toMatchObject({ status: 'success', message: expect.stringContaining('brought back') });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await fs.writeFile(file, code('newer'));
+  await ask(remove);
   expect(await listOpen()).toEqual([]);
-  const remove = { action: 'delete', name: 'Notes' };
-  await agent.perform(remove);
-  expect(await fs.readdir(root)).toContain('notes_agent.js');
+  expect(await fs.readdir(root)).not.toContain('notes_agent.js');
+  expect((await ask({ action: 'list' })).count).toBe(0);
+  expect(await fs.readdir(join(root, '.put-away'))).toHaveLength(2);
+
+  // It loads code that somebody wanted gone: that is for a person to say.
+  expect(await ask(back)).toMatchObject({ approval: 'pending' });
+  expect(await fs.readdir(root)).not.toContain('notes_agent.js');
   await answer((await listOpen())[0].id, 1, 'cli');
-  expect(JSON.parse(await agent.perform(remove)).status).toBe('success');
+  expect((await ask(back)).status).toBe('success');
+  expect(await fs.readFile(file, 'utf8')).toBe(code('newer'));
+  expect(JSON.parse(await agent.getLoadedAgents().get('Notes')!.perform({})).says).toBe('newer');
+  expect((await ask(back)).message).toContain('Delete that one first'); // The older one never takes its place unasked.
+  expect((await ask({ action: 'restore', name: 'Never' })).status).toBe('error');
+});
+
+it('does not bring back code that is another one than the card was for', async () => {
+  const agent = new LearnNewAgent(root);
+  await fs.mkdir(join(root, '.put-away'));
+  const kept = join(root, '.put-away', '1000-notes_agent.js');
+  await fs.writeFile(kept, 'first');
+  const back = { action: 'restore', name: 'Notes' };
+  await agent.perform(back);
+  await answer((await listOpen())[0].id, 1, 'cli');
+  await fs.writeFile(kept, 'second');
+  expect(JSON.parse(await agent.perform(back))).toMatchObject({ approval: 'pending' }); // Asks anew.
   expect(await fs.readdir(root)).not.toContain('notes_agent.js');
 });
 

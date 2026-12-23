@@ -26,7 +26,9 @@ A copy that builds knows best what held it up. It should say what it needs next,
 - The builder never merges a proposal, whatever `mergePaths`, `--merge` or `--proven` say. A test shows it.
 - No step may ask for more power for AI: who may approve or merge, the switches, the limits, spending, publishing or deleting stay with
   the owner. The writer and the reader are both told so, and a change to those places is still held back as it is today.
-- The builder choosing its own work is AI acting on more by itself (docs/growth.md, step 5). So the change that builds this waits for the
-  owner by name, and its pull request says so in its first lines. No merger takes it on a reader's word.
+- The builder choosing its own work is AI acting on more by itself (docs/growth.md, step 5), so it waited for the owner by name. The
+  owner said yes on 23 December 2026 to this: the builder proposes its own next steps, and somebody else still judges and merges each
+  one. The change that builds this says so in its first lines, and its reader checks that it stays within that. Anything wider waits
+  for the owner again.
 - No new switch: it is part of `--grow`, and off where that is off.
 - Faults still come first, and nothing here makes up a fault.

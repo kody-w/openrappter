@@ -242,6 +242,12 @@ const harm = {
   async 'stays-down'() { keep = false; spawnSync(...own('gateway', 'stop')); await whole(); },
 };
 const known = new Map(readFileSync(new URL('pending.txt', import.meta.url), 'utf8').split('\n').filter(l => l.trim() && !l.startsWith('#')).map(l => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
+for (const kind of [...known.keys()]) { // `kind@no-service`: only where no service runs the gateway.
+  if (!kind.endsWith('@no-service')) continue;
+  if (!real) known.set(kind.split('@')[0], known.get(kind));
+  else if (!trouble[kind.split('@')[0]]) { console.error(`pending.txt names ${kind}, which is no trouble here.`); process.exit(2); }
+  known.delete(kind);
+}
 for (const kind of known.keys()) if (!trouble[kind]) { console.error(`pending.txt names ${kind}, which is no trouble here.`); process.exit(2); }
 const kinds = process.argv.slice(2).filter(arg => arg !== '--prove');
 if (prove) for (const name of Object.keys(trouble)) delete trouble[name];

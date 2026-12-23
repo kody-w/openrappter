@@ -7,12 +7,12 @@ survive (tests/trouble/pending.txt). An updater can die at any moment: the syste
 1. The checkout names the new build before the built files are moved in. Cut short in between, the old files run, and every later update
    says "already on the newest build". That machine is never updated again and tells the pack a build it does not run.
 2. The updater stops the gateway and starts the new one itself. Cut short in between, no gateway runs until somebody starts it.
-3. A gateway that starts while the disk is full cannot write `gateway-run.json`. The file of the run before stays, so stopping asks a run that
+3. Only where no service runs the gateway: one that starts while the disk is full cannot write `gateway-run.json`. The file of the run before stays, so stopping asks a run that
    is dead, waits three minutes, and every update is put back until somebody ends the process by hand.
 
 ## Done when
-- `node tests/trouble/day.mjs update-builds update-moves update-restarts disk-start` passes, and all three lines
-  are gone from tests/trouble/pending.txt.
+- `node tests/trouble/day.mjs update-builds update-moves update-restarts disk-start` passes with the real service and without one, and all
+  three lines are gone from tests/trouble/pending.txt.
 - A copy whose built files are of another build than its checkout is seen by the next update, `openrappter update --check` and doctor, and
   the next update puts it right without `--force`. A test shows it.
 - After an updater died, the gateway answers again within two minutes with the build whose files lie there, with a service and without

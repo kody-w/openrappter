@@ -15,7 +15,9 @@ A copy that builds knows best what held it up. It should say what it needs next,
 - The file passes the same reading as every step (`readStep`). The second reader gets it together with `docs/growth.md` and is asked
   the question behind every decision there, whether each thing under "Done when" can be shown by a test or a live run, and
   whether the thing exists already. An objection it keeps means that nothing is opened. A test shows each.
-- It proposes at most once a day, and that counts in `perDay`. A proposal that was closed without a merge is not made again. Tests show both.
+- It proposes at most once a day, and that counts in `perDay`. Each proposal is tied to the one source it names (the
+  file and line in `docs/`, or the id of the finding, miss or build). When one was closed without a merge, nothing is proposed from that
+  source again, in whatever words. Tests show both.
 - The text goes through the same check for private text and the same cleaning of mentions as every pull request. A test shows it.
 - `docs/builder.md` says in the part on steps of growth who may write one now, and how to turn it down.
 
@@ -24,5 +26,7 @@ A copy that builds knows best what held it up. It should say what it needs next,
 - The builder never merges a proposal, whatever `mergePaths`, `--merge` or `--proven` say. A test shows it.
 - No step may ask for more power for AI: who may approve or merge, the switches, the limits, spending, publishing or deleting stay with
   the owner. The writer and the reader are both told so, and a change to those places is still held back as it is today.
+- The builder choosing its own work is AI acting on more by itself (docs/growth.md, step 5). So the change that builds this waits for the
+  owner by name, and its pull request says so in its first lines. No merger takes it on a reader's word.
 - No new switch: it is part of `--grow`, and off where that is off.
 - Faults still come first, and nothing here makes up a fault.

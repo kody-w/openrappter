@@ -1,0 +1,45 @@
+name: A day of trouble
+
+# Every night a throwaway member is used, broken on purpose and has to come back by itself (tests/trouble/day.mjs). It costs
+# nothing: Linux, and a stand-in for the model. A change to the updater, or to this, has it before it goes in.
+on:
+  schedule:
+    - cron: '47 4 * * *'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/trouble/**'
+      - 'typescript/src/update/**'
+      - 'typescript/src/cli/gateway.ts'
+      - 'typescript/src/infra/hatch-service.ts'
+      - '.github/workflows/trouble.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trouble-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  day:
+    name: A day of trouble
+    if: github.repository == 'kody-w/openrappter'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: typescript/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: typescript
+      # On GitHub's own Linux the service that brings the gateway back is the real one. Without it this would show less than it says.
+      - run: systemctl --user show-environment > /dev/null
+      - run: node tests/trouble/day.mjs --prove
+      - run: node tests/trouble/day.mjs

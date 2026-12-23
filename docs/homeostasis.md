@@ -84,6 +84,13 @@ for again, up to five attempts. The TypeScript tests on a Mac run once a night o
 more, and again when `main` has moved on, so a mend is proven without waiting for the next night. If GitHub leaves any question unanswered, that pass cancels nothing.
 `python3 scripts/ci_tidy.py --dry-run` shows what it would do.
 
+## A day of trouble
+
+Every night `.github/workflows/trouble.yml` runs `tests/trouble/day.mjs` on a machine that is thrown away. A member is used as a person
+uses it, with a stand-in for the model, and then broken on purpose: killed in the middle of an answer, without its model, with
+a full disk, and with an update cut off at three moments. After each it must answer by itself within two minutes and still know what it was told
+and what it learned. What it does not survive yet is in `tests/trouble/pending.txt`. A fault found this way gets a mend, and its line leaves the list.
+
 ## Changes, not replacement
 
 The Dream Catcher rule: parallel streams produce deltas; only the view supersedes.

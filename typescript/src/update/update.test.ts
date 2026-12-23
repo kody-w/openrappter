@@ -769,8 +769,10 @@ describe('self-update', () => {
       const done = { ...tester, build, since: base.now - 31 * 60_000 };
       expect(decide({ ...base, self: 'a', onlyProven: true, state: state(), members: [{ ...tester, build, since: base.now - 60_000 }] })).toMatchObject({ action: 'wait' });
       expect(decide({ ...base, self: 'a', onlyProven: true, state: state(), members: [done] })).toEqual({ action: 'update' });
-      // Once it is proven, the usual order holds among those who follow.
-      expect(decide({ ...base, self: 'm', onlyProven: true, state: state(), members: [done, pc] })).toMatchObject({ action: 'wait', line: expect.stringContaining('PC takes build') });
+      // Once it is proven nobody waits for the PC either: it may see only the machine that would wait for it.
+      for (const onlyProven of [true, false]) expect(decide({ ...base, self: 'm', onlyProven, state: state(), members: [done, pc] })).toEqual({ action: 'update' });
+      // Still one at a time: not while the PC is trying this build.
+      expect(decide({ ...base, self: 'm', state: state(), members: [{ ...done, proven: [build] }, { ...pc, build, since: base.now - 60_000 }] })).toMatchObject({ action: 'wait', line: expect.stringContaining('PC is trying') });
     });
 
     it('names the member that goes first when it has long taken no build, and why', () => {

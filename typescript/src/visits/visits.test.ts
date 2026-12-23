@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addVisit, finishVisit, idleSeconds, listVisits } from './index.js';
 import { watchPresence } from './presence.js';
-import { listOpen } from '../needs/index.js';
+import { answer, listOpen } from '../needs/index.js';
 
 beforeEach(() => {
   const root = mkdtempSync(join(tmpdir(), 'visits-'));
@@ -39,6 +39,34 @@ it('raises one card when someone returns to a machine with visits, and none whil
   await stop.tick();                              // still here: no repeat
   expect(await listOpen()).toHaveLength(1);
   stop();
+});
+
+it('hears the answer after the gateway started anew, asks once, and holds up no update', async () => {
+  const visit = addVisit('Click Allow', { machine: 'mini' });
+  const watch = () => watchPresence({ every: 3_600_000, idle: () => 5, machine: 'mini' });
+  const before = watch(); await before.tick(); before();
+  const [card] = await listOpen();
+  expect(card.gateway).toBeUndefined(); // Only a card that needs this very gateway keeps an update waiting.
+  const after = watch();
+  await after.tick();
+  expect(await listOpen()).toHaveLength(1); // The same one, no second.
+  addVisit('Plug in the drive', { machine: 'mini' }); // Not on the card, so not done by its answer.
+  await answer(card.id, 1, 'owner');
+  await after.tick();
+  expect(finishVisit(visit.id)).toBeNull();
+  expect(listVisits({ machine: 'mini' }).map(v => v.what)).toEqual(['Plug in the drive']);
+  after();
+});
+
+it('keeps the visits on "Later", and gets over a note it cannot read', async () => {
+  addVisit('Click Allow', { machine: 'mini' });
+  const watch = watchPresence({ every: 3_600_000, idle: () => 5, machine: 'mini' });
+  writeFileSync(join(process.env.OPENRAPPTER_HOME!, 'visits-card.json'), '{');
+  await watch.tick();
+  await answer((await listOpen())[0].id, 2, 'owner');
+  await watch.tick();
+  expect(listVisits({ machine: 'mini' })).toHaveLength(1);
+  watch();
 });
 
 it.skipIf(process.platform === 'win32')('keeps the gateway answering while a slow machine is asked for its last input', async () => {

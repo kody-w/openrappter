@@ -28,6 +28,7 @@ import {
 import type { Message, Tool, ToolCall } from '../providers/types.js';
 import { grownAgents, unfit, type BasicAgent } from './BasicAgent.js';
 import { LearnNewAgent } from './LearnNewAgent.js';
+import { pythonContext, takeInPython } from './python.js';
 import { MemoryAgent } from './MemoryAgent.js';
 import { ensureWorkspace, loadWorkspaceFiles, buildWorkspaceContext, parseIdentityMarkdown, isOnboardingCompleted, WORKSPACE_DIR } from './workspace.js';
 import type { AgentIdentity } from './workspace.js';
@@ -139,6 +140,17 @@ const now = learn.getLoadedAgents();
     for (const [name, agent] of now) if (mayGo(name)) this.agents.set(name, agent);
   }
 
+  /** Agent files (agent.py) as they are at this message, and what they want known for it. Nothing about them stops an answer. */
+  private async takeInFiles(): Promise<string> {
+    try {
+      await takeInPython(this.agents);
+      return await pythonContext(this.agents);
+    } catch (error) {
+      console.warn(`The agent files were not read: ${error instanceof Error ? error.message : String(error)}`);
+      return '';
+    }
+  }
+
   /** Update the GitHub token at runtime (e.g. after device-code login) */
   setGithubToken(token: string): void {
     this.config.githubToken = token;
@@ -203,7 +215,7 @@ const now = learn.getLoadedAgents();
     }
 
     // Build system prompt
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext);
+    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles());
 
     // Get or create conversation history
     const key = conversationKey ?? 'default';
@@ -322,7 +334,7 @@ const now = learn.getLoadedAgents();
     const workspaceContext = buildWorkspaceContext(workspaceFiles, onboardingDone);
 
     const memoryContext = await this.loadMemoryContext();
-    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext);
+    const systemContent = this.buildSystemPrompt(memoryContext, workspaceContext, await this.takeInFiles());
 
     const key = conversationKey ?? 'default';
     const add = this.adder(key, signal);
@@ -613,7 +625,7 @@ const now = learn.getLoadedAgents();
   }
 
   /** Build the system prompt content */
-  private buildSystemPrompt(memoryContext?: string, workspaceContext?: string): string {
+  private buildSystemPrompt(memoryContext?: string, workspaceContext?: string, filesContext?: string): string {
     const displayName = this.cachedIdentity?.name || this.config.name;
 
     const agentList = Array.from(this.agents.values())
@@ -632,7 +644,7 @@ const now = learn.getLoadedAgents();
     return `<identity>
 You are ${displayName}, ${this.config.description}.
 </identity>
-${workspaceBlock}${memoryBlock}
+${workspaceBlock}${memoryBlock}${filesContext ? `\n<agent_context>\nWhat your agents know and want you to use:\n${filesContext}\n</agent_context>\n` : ''}
 <available_agents>
 ${agentList}
 </available_agents>

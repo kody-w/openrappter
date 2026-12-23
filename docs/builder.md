@@ -111,8 +111,8 @@ A build runs its checks on one machine; GitHub runs them on three systems. When 
 
 A pull request that conflicts with main gets no checks from GitHub at all. The writer then gets the files with git's marks from
 both sides, with what git says of each, and the same road follows. A test of
-main's that git joined without a conflict stays as git made it, to the byte, unless an outside read or its own reader asked for more
-than the conflict: a test for that may go in beside main's. There, and where it is in conflict, it must keep its lines,
+main's that git joined without a conflict stays as git made it, to the byte, unless somebody who read it, outside or inside,
+asked for more than the conflict: a test for that may go in beside main's, whose lines stay as they are. Where it is in conflict it must keep its lines,
 whatever is added beside them: only one may become part of a longer line that has both changes, and the reader is shown each
 line that is new there; whether a line still means what it did is for the reader to see. An outside read can ask for up to three lines of a test to be changed.
 What main deleted stays deleted.

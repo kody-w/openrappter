@@ -23,13 +23,17 @@ function ask(exe: string, args: string[], env: NodeJS.ProcessEnv = {}) {
   return execFileSync(join(root, 'System32', exe), args,
     { encoding: 'utf8', windowsHide: true, timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], env: { SystemRoot: root, ...env } });
 }
+// Its module by its full path: looking for the one that knows Get-Acl reads every module installed, for many seconds on some computers.
+const listOf = (file: string) => ask(join('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command',
+  "$PSModuleAutoLoadingPreference = 'None'; Import-Module \"$PSHOME\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1\"; (Get-Acl -LiteralPath $env:ASKED).Sddl"], { ASKED: file });
 let sid: string | undefined;
 const me = () => sid ??= /"(S-1-[\d-]+)"\s*$/.exec(ask('whoami.exe', ['/user', '/fo', 'csv', '/nh']))?.[1];
 
-const seen = new Map<string, { at: string; ours: boolean }>();
+const seen = new Map<string, { at: string; ours: boolean; until?: number }>();
 
 /** The same for the open file `fd` at `file`. Asking takes half a second, so an answer is kept until the file changes in
- * any way: its access list counts as part of it. Throws when Windows cannot be asked. */
+ * any way: its access list counts as part of it. When Windows does not answer it counts as open, and is asked again after a
+ * minute: this holds up the whole gateway, so not for every card. */
 export function privateOnWindows(file: string, fd: number): boolean {
   const at = (info: { ino: bigint; ctimeNs: bigint }) => `${info.ino}:${info.ctimeNs}`;
   const open = at(fstatSync(fd, { bigint: true }));
@@ -37,11 +41,13 @@ export function privateOnWindows(file: string, fd: number): boolean {
   const same = () => { const info = lstatSync(file, { bigint: true }); return info.isFile() && at(info) === open; };
   if (!same()) return false;
   const known = seen.get(file);
-  if (known?.at === open) return known.ours;
-  const user = me();
-  const ours = !!user && onlyOurs(ask(join('WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-Command', '(Get-Acl -LiteralPath $env:ASKED).Sddl'], { ASKED: file }), user);
+  if (known?.at === open && !(known.until && known.until <= Date.now())) return known.ours;
+  let ours = false, until: number | undefined;
+  try {
+    const user = me();
+    ours = !!user && onlyOurs(listOf(file), user);
+  } catch { until = Date.now() + 60_000; }
   if (!same()) return false;
-  seen.set(file, { at: open, ours });
+  seen.set(file, { at: open, ours, until });
   return ours;
 }

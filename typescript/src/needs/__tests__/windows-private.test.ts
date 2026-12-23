@@ -75,6 +75,18 @@ describe.runIf(process.platform === 'win32')('on Windows itself', () => {
     expect(look(open)).toBe(true);
   }, 30_000);
 
+  it('counts as open when Windows does not answer, and asks again only after a while', () => {
+    const file = join(home, 'a.json');
+    writeFileSync(file, '{}');
+    vi.stubEnv('SystemRoot', join(home, 'nothing-here'));
+    expect(look(file)).toBe(false);
+    vi.unstubAllEnvs();
+    expect(look(file)).toBe(false);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    expect(look(file)).toBe(true);
+    vi.restoreAllMocks();
+  }, 30_000);
+
   it('auto-approve answers what can be undone, and only while the switch is private', async () => {
     const dir = join(home, 'needs'), file = join(dir, 'auto-approve.json');
     const card = async (kind: 'update' | 'delete' | 'task') => readAnswer((await create(kind, ['Yes', 'Not now'], { class: kind })).id);

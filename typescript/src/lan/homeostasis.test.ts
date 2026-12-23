@@ -38,11 +38,11 @@ beforeEach(() => {
   vi.spyOn(visits, 'idleSeconds').mockResolvedValue(600);
   configure({});
 });
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 8000 });
 });
 
 it('runs due gateway rhythms only while idle and stops with the gateway', async () => {

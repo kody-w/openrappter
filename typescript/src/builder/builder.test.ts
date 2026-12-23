@@ -26,7 +26,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, brake: async () => undefined, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, wait: async () => {}, brake: async () => undefined, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -1959,6 +1959,54 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(git(bare, 'merge-base', 'main', tip())).toBe(git(bare, 'rev-parse', 'main')); // Main is in it now.
     expect(words).toContain('Settled with main');
     expect(mine()).toMatchObject({ repairs: 1, head: tip() });
+  });
+
+  describe('when main has just moved, and GitHub does not know yet whether it fits', () => {
+    const unknown = (times: number, from = 1) => {
+      let looks = 0;
+      const waited: number[] = [];
+      return { waited, deps: { ...deps(), wait: async (ms: number) => { waited.push(ms); }, gh: async (...args: string[]) => {
+        const said = await deps().gh(...args);
+        return args[0] === 'pr' && args[1] === 'view' && ++looks >= from && looks < from + times ? JSON.stringify({ ...JSON.parse(said), mergeStateStatus: 'UNKNOWN' }) : said;
+      } } };
+    };
+    beforeEach(() => { main('src.js', 'main says otherwise'); pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] }); });
+
+    it('asks again, and sees the conflict', async () => {
+      const late = unknown(2);
+      expect(await followPulls(home, late.deps)).toEqual(['#7 gateway: it conflicts with main; to be repaired']);
+      expect(late.waited).toEqual([5000, 5000]);
+    });
+
+    it('stops asking after a while, and merges nothing', async () => {
+      pr = { ...failing(head), mergeStateStatus: 'CLEAN', statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }] };
+      configure({ mode: 'merge', mergePaths: ['src.js', 'src.test.ts'] });
+      const never = unknown(Infinity);
+      expect((await followPulls(home, never.deps))[0]).toContain('GitHub says it cannot merge yet (unknown)');
+      expect(never.waited).toHaveLength(3);
+      expect(pr).toMatchObject({ state: 'OPEN' });
+    });
+
+    it.each([['answers late', 2, 2], ['never answers', Infinity, 3]])('keeps a finished repair when GitHub %s', async (_, times, waits) => {
+      await followPulls(home, deps());
+      writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');${says()}`);
+      const late = unknown(times, 2); // The first look is the one it starts with.
+      expect(await repair(home, late.deps, { asked: true })).toMatchObject({ status: 'opened' });
+      expect(late.waited.length).toBeGreaterThanOrEqual(waits);
+      expect(git(bare, 'show', `${tip()}:src.js`)).toBe('main says otherwise, and fixed');
+    });
+
+    it.each([['somebody wrote on it', { comments: [{}] }], ['somebody closed it', { state: 'CLOSED' }]])('still leaves it alone when %s meanwhile', async (_, more) => {
+      await followPulls(home, deps());
+      writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');${says()}`);
+      let looks = 0;
+      const late = { ...deps(), gh: async (...args: string[]) => {
+        const said = await deps().gh(...args);
+        return args[0] === 'pr' && args[1] === 'view' && ++looks > 1 ? JSON.stringify({ ...JSON.parse(said), mergeStateStatus: 'UNKNOWN', ...more }) : said;
+      } };
+      expect(await repair(home, late, { asked: true })).toMatchObject({ status: 'gave-up', message: expect.stringContaining('changed hands') });
+      expect(tip()).toBe(head);
+    });
   });
 
   it('settles one in code that does not compile while git\'s marks are in it, though installing compiles it', async () => {

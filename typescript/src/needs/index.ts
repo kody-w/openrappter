@@ -286,6 +286,7 @@ export async function answer(id: string, choice: number, by: string, home?: stri
     await publish(path, result);
     override(await needsDir(home), card, prior, result);
   }
+  if (!standIn && card.class === 'join' && choice !== 1) await (await import('../lan/gate.js')).refused(home ?? homeDir(), id);
   if (card.source === 'absorb' && id.startsWith('collapse-')) {
     const { applyCollapseAnswer } = await import('../lan/collapse.js');
     await applyCollapseAnswer(home ?? homeDir(), result);

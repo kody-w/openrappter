@@ -13,12 +13,12 @@ card OpenRappter itself issues, and each one can be [undone](#control-review-and
 | Card | The pack answers | Only when |
 |---|---|---|
 | `<member> holds N things this machine lacks` | **Absorb them** | That member is known (below) |
-| `<name>: version … scores higher` | **Use it** | Every member is known |
-| `<name> wants to join the pack` | **Allow** | Another member is paired with that exact certificate |
+| `<name>: version … scores higher` | **Use it** | Every member is known, and there is a version to go back to |
+| `<name> wants to join the pack` | **Allow** | A known member is paired with that exact certificate |
 
 **Known.** A member is known when the owner answered its join card on
-this machine, or when another member is paired with it. One new peer by
-itself is never enough: the single member a fresh install just joined
+this machine, or when another member that the owner paired here is
+paired with it. One new peer by itself is never enough: the single member a fresh install just joined
 still needs the owner's answer before its code is taken in.
 
 **Vouching.** To find out, the machine asks each member it can reach
@@ -26,10 +26,13 @@ still needs the owner's answer before its code is taken in.
 certificate ID. The owner approved that pairing once, so the pack does
 not ask again for the same machine.
 
+- A member the pack let in speaks for nobody. For a machine the owner did
+  not pair here, the member that speaks has to be known itself, so two
+  machines cannot let each other in.
 - A name, a fingerprint prefix or the machine's own word never counts.
 - A member does not pass on a pairing a stand-in made, only one the owner made.
 - A machine the owner declined (**Not now**) or unpaired here, including
-  by `undo`, is never admitted by the pack again. Pairing it again
+  by `undo` or by changing the pack's yes to **Not now**, is never admitted by the pack again. Pairing it again
   yourself lifts that.
 - Quiet, pull-only and older members don't vouch; with no voucher the
   card goes to the owner as before.
@@ -38,7 +41,7 @@ A paired member is trusted to answer `peer.vouch` honestly, as it is
 already trusted with the pack's work. Pair only machines you trust.
 
 **Left to the owner.** Large items and unsaved work, which absorb asks
-about even when set to fold by itself. Tasks, memory, spending,
+about even when set to fold by itself. Anything the owner took back before. Tasks, memory, spending,
 publishing, deleting, invitations, restarts, Tidy, notices, and any card
 the pack does not recognise. The pack never chooses a decline, and it
 answers only its own machine's cards: a card mirrored from another
@@ -51,7 +54,8 @@ earlier day that has pack answers, listing only those: the notifier's
 with neither a notifier nor a relay cannot report; its answers stay in
 `needs stand-in log`.
 
-**Turning it off.** Any one of these, and the owner answers everything:
+**Turning it off.** Any one of these, and the pack answers nothing. The
+first and the last hold [auto-approve](#auto-approve) too:
 
 ```sh
 openrappter needs stand-in off        # writes needs/stand-in.off
@@ -210,7 +214,7 @@ While it is on, the approving option (the recommended one, else the first) is ch
 | `task` (a single step: a shell command, computer use, creating or installing an agent), `paid`, `publish`, `delete`, `create-remote`, `memory`, `invite`, `other` | Never; these still ask you |
 
 - It ends by itself. The longest time is 24 hours, and a hand-edited file cannot extend it.
-- Large items (a `Large:` line on the card) are left to you, as when absorb folds by itself.
+- Large items (a `Large:` line on the card) are left to you, as when absorb folds by itself, and so is what you took back before.
 - Turning it on also answers cards of those classes that were already waiting on that machine, including ones a
   stand-in left to you earlier. A relayed copy is
   answered on the machine that issued it, by that machine's own switch; a relay's switch

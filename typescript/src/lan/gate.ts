@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { create, expire, get, readAnswer, reportLapse } from '../needs/index.js';
 import { automatic, freshToken } from './client.js';
-import { fingerprint, identity, nextCallsign, offer, peers, remember, save, type LocalPeer, turnAway } from './peers.js';
+import { fingerprint, identity, nextCallsign, offer, peers, remember, save, turnAway, updatePeer, type LocalPeer } from './peers.js';
 import { day, load } from './rest-store.js';
 
 const cardId = z.string().regex(/^join-[\w-]{43}$/);
@@ -20,6 +20,14 @@ const idFor = (g: Pick<z.infer<typeof entry>, 'caller' | 'member' | 'firstSeen' 
 
 function recent(home: string) {
   return (load(path(home), entry.array()) ?? []).filter(g => g.firstSeen + day > Date.now());
+}
+
+/** The owner said no to this join card, also after a stand-in said yes: unpaired if it was paired, and not let in by the pack. */
+export function refused(home: string, card: string) {
+  const paired = peers(home).find(p => p.joinCard === card);
+  if (paired) return updatePeer(home, paired.id);
+  const pin = joinPin(home, card);
+  if (pin) turnAway(home, pin);
 }
 
 export function joinPin(home: string, card: string) {

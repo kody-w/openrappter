@@ -79,7 +79,7 @@ function builtIn(home: string): Policy | undefined {
 export function declined(home: string, dir: string) {
   if (process.env.OPENRAPPTER_STAND_IN === 'off' || existsSync(join(dir, 'stand-in.off'))) return true;
   const file = join(home, 'config.json');
-  try { return existsSync(file) && privateJson(file, true) === false; } catch { return false; }
+  try { return existsSync(file) && privateJson(file, true) === false; } catch { return true; /* Unreadable is no yes. */ }
 }
 
 /** Auto-approve, while it is on, stands on top of what would answer without it: a named stand-in, or the pack. */
@@ -210,7 +210,9 @@ const large = (card: Card) => /^Large: /m.test(card.ctx ?? '');
 
 // What the pack says yes to by itself. Each is the first option of a card this product issues, and each can be undone.
 const packYes: Partial<Record<CardClass, string>> = { join: 'Allow', 'absorb-fold': 'Absorb them', collapse: 'Use it' };
-const routine = / holds \d+ things? this machine lacks$/;
+const routine = /^ holds \d+ things? this machine lacks$/;
+/** The member a fold card is about. The whole title has to be its own: a name can hold the words of the title too. */
+const holder = (home: string, title: string) => peers(home).find(p => title.startsWith(p.name) && routine.test(title.slice(p.name.length)));
 
 /** The built-in pack stand-in: fixed rules, no model and no command. Anything it does not know goes to the owner.
  * `facts.known` says the machine concerned is one the owner admitted here or another member is paired with. */
@@ -219,8 +221,10 @@ export function rules(card: Card, kind: CardClass, facts: Decision['facts']): { 
   if (!label) return { reason: 'The owner decides this kind of card' };
   if (card.opts[0]?.label !== label) return { reason: 'Unfamiliar card' };
   // The same things absorb asks about even when it is set to fold by itself.
-  if (kind === 'absorb-fold' && !routine.test(card.title)) return { reason: 'Unsaved work: the owner decides' };
+  if (kind === 'absorb-fold' && !/ holds \d+ things? this machine lacks$/.test(card.title)) return { reason: 'Unsaved work: the owner decides' };
   if (kind !== 'join' && /^Large: /m.test(card.ctx ?? '')) return { reason: 'Large item: the owner decides' };
+  if (kind === 'absorb-fold' && /^Taken back before: /m.test(card.ctx ?? '')) return { reason: 'You took this back before' };
+  if (kind === 'collapse' && /^First version: /m.test(card.ctx ?? '')) return { reason: 'Cannot be undone: the first version' };
   if (!facts.known) return { reason: kind === 'join' ? 'No pack member knows this machine' : 'From a member only this machine knows' };
   const who = facts.vouchedBy?.join(', ') || 'the pack';
   return { choice: 1, reason: (kind === 'join' ? `Already paired with ${who}` : `Known to ${who}; can be undone`).slice(0, 200) };
@@ -233,7 +237,7 @@ async function packFacts(card: Card, kind: CardClass, home: string, facts: Decis
   if (kind === 'join') {
     facts.vouchedBy = facts.joiner ? await vouchers(home, facts.joiner) : [];
   } else if (kind === 'absorb-fold') {
-    const from = peers(home).find(p => card.title.startsWith(`${p.name} holds `));
+    const from = holder(home, card.title);
     facts.from = from?.id;
     facts.vouchedBy = from ? await trusted(home, from) : [];
   } else if (kind === 'collapse') {
@@ -244,15 +248,15 @@ async function packFacts(card: Card, kind: CardClass, home: string, facts: Decis
   facts.known = facts.vouchedBy.length > 0;
 }
 
-/** Whether a stand-in, not the owner, admitted the machine behind this join card. */
-export async function admittedByStandIn(home: string, card: string) {
+/** Whether the last word on this join card is the owner's yes. Not when a stand-in gave it, nor when the owner took it back. */
+export async function ownerSaidYes(home: string, card: string) {
   const reply = await readAnswer(card, home);
-  if (reply) return reply.standIn === true;
+  if (reply) return !reply.standIn && reply.choice === 1;
   const path = log(await needsDir(home));
-  if (!existsSync(path)) return false;
-  const rows = readFileSync(path, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Decision)
-    .filter(r => r.card === card && (r.decision === 'accepted' || r.decision === 'override'));
-  return rows.at(-1)?.decision === 'accepted';
+  if (!existsSync(path)) return true;
+  const last = readFileSync(path, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Decision)
+    .filter(r => r.card === card && (r.decision === 'accepted' || r.decision === 'override')).at(-1);
+  return !last || last.decision === 'override' && last.choice === 1;
 }
 
 async function packAnswers(card: Card, event: Decision, home: string) {
@@ -277,8 +281,8 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string,
       if (config.builtin && event.class === 'join') await packAnswers(card, event, home);
       return;
     }
-    if (large(card)) {
-      event.reason = 'Large item: the owner decides';
+    if (large(card) || /^Taken back before: /m.test(card.ctx ?? '')) {
+      event.reason = large(card) ? 'Large item: the owner decides' : 'You took this back before';
       return;
     }
     const recommended = card.opts.findIndex(o => o.rec);
@@ -289,7 +293,7 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string,
   if (config.builtin) {
     // The pack answers its own machine's cards only. A mirrored card is the origin's to decide, whatever it runs.
     event.hash = 'built-in';
-    if (relay) event.reason = 'Left to the machine that asked';
+    if (relay || card.source?.startsWith('relay:')) event.reason = 'Left to the machine that asked';
     else await packAnswers(card, event, home);
     return;
   }
@@ -389,7 +393,7 @@ async function reportDay(home: string, dir: string, day: string, rows: (Decision
   const short = (s: string) => s.replace(/\s+/g, ' ').slice(0, 36);
   const lines = await Promise.all(rows.map(async r => {
     const card = await get(r.card, home);
-    return `${short(card?.title ?? r.card)}\n${short(card?.opts[r.choice! - 1]?.label ?? `#${r.choice}`)}`;
+    return `${short(card?.title ?? r.card)}\n${short(card?.opts[r.choice! - 1]?.label ?? `#${r.choice}`)}\n${r.card}`;
   }));
   const title = `The pack answered ${rows.length} card${rows.length === 1 ? '' : 's'} for you on ${day}`;
   const text = [title, ...lines.slice(0, 8), ...(lines.length > 8 ? [`and ${lines.length - 8} more`] : []),

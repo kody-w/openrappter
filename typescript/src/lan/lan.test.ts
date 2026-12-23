@@ -26,7 +26,7 @@ import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
 import { history as decisions, switchAuto } from '../needs/stand-in.js';
-import { vouch, vouchers } from './vouch.js';
+import { trusted, vouch, vouchers } from './vouch.js';
 import { registerLoginCommand } from '../cli/login.js';
 import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
@@ -1354,6 +1354,20 @@ describe('LAN peers', () => {
         expect((await decisions()).filter(d => d.class === 'join').at(-1)).toMatchObject({ decision: 'accepted', by: 'The pack for owner', hash: 'built-in',
           facts: { joiner: other.local.id, known: true } });
       } finally { await other.stop(); }
+    }, 30_000);
+
+    it('two machines cannot let each other in past the owner', async () => {
+      await ownerAdmits(b, c); // b joined c, and nobody else knows c.
+      await ownerAdmits(a, c);
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join').at(-1)).toMatchObject({ card: card.id, decision: 'deferred',
+        reason: 'No pack member knows this machine', facts: { joiner: a.local.id, vouchedBy: [] } }));
+      await answer(card.id, 1, 'The pack for owner', undefined, true); // Had it been let in all the same,
+      await waiting.catch(() => {}); // b got a new name when it joined c, which its listener here does not know yet.
+      expect(peers(b.local.home).map(p => p.id)).toContain(a.local.id);
+      const [first] = peers(b.local.home).filter(p => p.id === c.local.id);
+      expect(await trusted(b.local.home, first)).toEqual([]); // its word would count for nothing.
     }, 30_000);
 
     it('leaves a machine no member knows to the owner', async () => {

@@ -239,6 +239,9 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
     for (const i of available) {
       if (i.kind !== 'memory-store' && i.description === 'too large') lines.push(`Large: ${i.name}, use there only`);
     }
+    // A change on the other machine asks again. What the owner took back is theirs to decide then, not the pack's.
+    const back = new Set(log(home).filter(j => j.restored).flatMap(j => j.items.map(i => i.sha256)));
+    for (const i of candidates) if (back.has(i.sha256)) lines.push(`Taken back before: ${i.name}`);
     if (candidates.some(i => i.kind === 'brainstem-agent') && !brainAgents(home)) lines.push('Keep under absorb/held/ until Brainstem is installed.');
     if (candidates.some(i => i.kind === 'workspace-doc')) lines.push('Keep workspace copies beside yours.');
     if (snapshot) lines.push(`Metadata only: ${snapshot.description}`);

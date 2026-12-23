@@ -22,7 +22,7 @@ import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
 import { fresh, scanStatus } from './inventory-cache.js';
 import { watchStalls } from './stall-watch.js';
-import { noteAway, updateSettings, updateState, verdicts } from '../update/state.js';
+import { follows, noteAway, updateSettings, updateState, verdicts } from '../update/state.js';
 import { says } from '../update/says.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
@@ -404,7 +404,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (req.headers.authorization !== undefined && !sender) return deny();
       // A paired member also learns how long this build has run here and which builds were put back, so the pack
       // takes a new build one member at a time (update/index.ts decide).
-      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off', after: updateSettings(home).onlyProven,
+      const facts = sender ? { since: started, follows: follows(home), after: updateSettings(home).onlyProven,
         ...verdicts(updateState(home)), ...says(home) } : {};
       return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}), ...facts });
     }

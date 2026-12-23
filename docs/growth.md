@@ -127,19 +127,7 @@ store is copied beside the other today, never merged.
 
 ## One cycle
 
-**The growth loop is the anti-fragile loop** (the owner, 23 December 2026). They are not two things. What breaks is what it grows
-from, so the loop does three things with trouble:
-
-- **It goes looking for it.** [A day of trouble](homeostasis.md#a-day-of-trouble) breaks a throwaway copy on purpose every night, because
-  waiting for a person to be hurt by a fault is the slow and costly way to find it.
-- **It ends up stronger, not only mended.** A mend counts when the trouble that caused it is tried again from then on. The list of what is
-  not survived yet gets shorter, and new kinds of trouble are added when it is empty.
-- **It keeps trouble small.** It is made in throwaway copies, a new build goes to one machine first, and a bad one goes back. What can
-  be lost there is little, and what is learnt goes to all.
-
-So of two steps, take the one that lets it survive more. A step that adds something which nothing tries to break is not finished.
-
-1. **Feel.** A real failure in real use, or in a day of trouble, becomes a finding. A change answers a finding or something the person asked for;
+1. **Feel.** A real failure in real use, or in [a day of trouble](homeostasis.md#a-day-of-trouble), becomes a finding. A change answers a finding or something the person asked for;
    a builder with neither invents work.
 2. **Look first.** Search what exists before writing, here and in [the owner's canon](canon.md). Reuse, then extend, then build.
 3. **Grow one thing.** One cause, one change, one test that fails without it.

@@ -137,8 +137,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   // A gateway that stops answering must say so. Stalls are synchronous work; name what ran for most of the gap.
   // That is known only from what ran when: the report comes after the gap, when something else may be running.
   let section = 'start';
-  let ran = [{ at: Date.now(), section }];
-  const enter = (next: string) => { section = next; ran = [...ran.slice(-99), { at: Date.now(), section }]; };
+  let ran = [{ at: performance.now(), section }]; // Not the wall clock: that can be set back in the middle.
+  const enter = (next: string) => { section = next; ran = [...ran.slice(-99), { at: performance.now(), section }]; };
   const during = (gap: { from: number; to: number }) => {
     const spent = new Map<string, number>();
     ran.forEach((r, i) => {

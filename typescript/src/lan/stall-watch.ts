@@ -63,7 +63,7 @@ const sleeps = () => process.platform === 'win32' ? windowsSleeps() : lastSleep;
 
 /**
  * Report each time the event loop did not run for a second or more, less any time the machine is known to have slept.
- * The gap's wall clock start and end go with it, as the report itself comes later.
+ * The gap's start and end by performance.now() go with it, as the report itself comes later.
  */
 export function watchStalls(stalled: (ms: number, gap: { from: number; to: number }) => void, slept: (end: number, gap: number) => Promise<Sleep | undefined> = sleeps()) {
   let last = performance.now();
@@ -77,7 +77,7 @@ export function watchStalls(stalled: (ms: number, gap: { from: number; to: numbe
     void slept(end, gap).then(sleep => {
       const asleep = sleep ? Math.max(0, Math.min(end, sleep.to) - Math.max(end - gap, sleep.from)) : 0;
       const ms = Math.round(gap - asleep);
-      if (!stopped && ms >= 1000) stalled(ms, { from: end - gap, to: end });
+      if (!stopped && ms >= 1000) stalled(ms, { from: now - gap, to: now });
     });
   }, 100);
   beat.unref();

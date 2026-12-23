@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { buildLines, builds, follow, type Follow } from './follow.js';
+import { says } from './says.js';
 import { OwnTrouble, isAway, noteAway, tried, verdicts, stallAllowance, check, choose, watchMembers, decide, realDeps, regressions, rollback, short, update, updateSettings, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
 
 // Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
@@ -1038,6 +1039,27 @@ describe('self-update', () => {
   });
 });
 
+describe('what the others are told of updating here', () => {
+  let home: string;
+  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'says-')); });
+  afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+  it('is when it looked and what it waits for, and nothing when there is nothing or it cannot be read', () => {
+    const rest = (text: string) => { mkdirSync(join(home, 'homeostasis'), { recursive: true }); writeFileSync(join(home, 'homeostasis', 'state.json'), text); };
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { mode: 'auto' } }));
+    expect(says(home)).toEqual({});
+    const s = updateState(home);
+    s.checked = { at: 5, target: 'a'.repeat(40), behind: 1, ahead: 0, newer: [] };
+    storeState(home, s);
+    rest(JSON.stringify({ waiting: { heal: [{ text: 'not for them', since: 1 }], update: [{ text: 'Low is trying build', since: 1 }] } }));
+    expect(says(home)).toEqual({ looked: 5, waits: 'Low is trying build' });
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { mode: 'ask' } }));
+    expect(says(home)).toMatchObject({ asks: true });
+    rest('{"waiting": {"upd');
+    expect(says(home)).toEqual({ asks: true, looked: 5 });
+  });
+});
+
 describe('who takes a new build first', () => {
   let home: string;
   beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'first-')); });
@@ -1072,6 +1094,13 @@ describe('who takes a new build first', () => {
     const nobody = await said({ ...high, follows: false });
     expect(nobody.slice(-2)).toEqual(['No machine tries a new build by itself.', 'Update one by hand; the others follow.']);
     expect((await said(high)).slice(-1)).toEqual(['is first in line for a new build']);
+    // Why one stays on its build, in its own words: nobody has to go there and look.
+    const now = Date.now(), why = `Build 0123abcd is out; it is taken when this machine has memory to spare ${'x'.repeat(50)}`;
+    const told = buildLines(await builds(home, async () => [{ ...low, looked: now - 7 * 3_600_000, waits: why, asks: true }]), now);
+    expect(told.slice(0, 4)).toEqual(['Low: aaaaaaaa', 'is first in line, and asks you', 'looked for a build 7 h ago', 'Build 0123abcd is out; it is taken when']);
+    expect(told.join('')).toContain('x'.repeat(40));
+    for (const text of told) expect(text.length).toBeLessThanOrEqual(40);
+    expect(buildLines([{ name: 'A', here: false, first: true, follows: true, looked: now - 60_000 }], now)[2]).toBe('looked for a build 1 min ago');
     here({ mode: 'ask' });
     const asks = await said(high, { id: '}', name: 'N'.repeat(60), build: 'cccccccc', follows: true });
     expect(asks[1]).toBe('is first in line, and asks you');

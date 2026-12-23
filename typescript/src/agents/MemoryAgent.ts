@@ -45,7 +45,7 @@ export class MemoryAgent extends BasicAgent {
           },
           message: {
             type: 'string',
-            description: 'The fact or information to store (for remember action).',
+            description: 'The fact to store (for remember action): all of it, in words that are clear later without this conversation. Say who it is about, for example "The user\'s name is Ana and they play the cello", not "Ana plays the cello".',
           },
           query: {
             type: 'string',
@@ -213,17 +213,16 @@ export class MemoryAgent extends BasicAgent {
       });
     }
 
-    if (!query) {
-      // Return recent memories
-      const recent = entries
-        .sort((a, b) => (b[1].timestamp || '').localeCompare(a[1].timestamp || ''))
-        .slice(0, 5)
-        .map(([key, entry]) => ({
-          key,
-          message: entry.message,
-          theme: entry.theme,
-        }));
+    const recent = [...entries]
+      .sort((a, b) => (b[1].timestamp || '').localeCompare(a[1].timestamp || ''))
+      .slice(0, 5)
+      .map(([key, entry]) => ({
+        key,
+        message: entry.message,
+        theme: entry.theme,
+      }));
 
+    if (!query) {
       return JSON.stringify({
         status: 'success',
         message: 'Recent memories:',
@@ -232,13 +231,14 @@ export class MemoryAgent extends BasicAgent {
     }
 
     // Search memories
-    const queryWords = new Set(query.toLowerCase().split(/\s+/));
+    const wordsOf = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
+    const queryWords = wordsOf(query);
     const matches: Array<{ key: string; message: string; theme: string; relevance: number }> = [];
 
     for (const [key, entry] of entries) {
-      const messageWords = new Set(entry.message.toLowerCase().split(/\s+/));
+      const messageWords = wordsOf(entry.message);
       const overlap = [...queryWords].filter(w => messageWords.has(w)).length;
-      
+
       if (overlap > 0) {
         matches.push({
           key,
@@ -254,8 +254,10 @@ export class MemoryAgent extends BasicAgent {
     if (matches.length === 0) {
       return JSON.stringify({
         status: 'info',
-        message: `No memories found matching "${query}"`,
+        // "Everything about the user" matches no word of what is stored, and is still no reason to say that nothing is.
+        message: `No memories found matching "${query}". What was stored last is in recent; it may be about something else.`,
         matches: [],
+        recent,
       });
     }
 

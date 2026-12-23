@@ -58,3 +58,10 @@ it('keeps every memory of many saved at once, by more than one agent, and leaves
   expect(readdirSync(dir)).toEqual(['memory.json']);
   if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
 });
+
+it('does not say that nothing is stored when only the words differ', async () => {
+  const memory = agent(new MemoryAgent());
+  await tell(memory, { action: 'remember', message: "The user's name is Ana." });
+  expect(await tell(memory, { action: 'recall', query: 'who is ana?' })).toMatchObject({ status: 'success', matches: [{ message: "The user's name is Ana." }] });
+  expect(await tell(memory, { action: 'recall', query: 'everything about me' })).toMatchObject({ status: 'info', matches: [], recent: [{ message: "The user's name is Ana." }] });
+});

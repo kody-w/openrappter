@@ -472,7 +472,7 @@ ${JSON.stringify(description)}
 Write one trial for it, without knowing the code. "query" is what a person would say to it, with every value it needs. "expect" is a short text in the words the program answers with (not in a file it writes) that any right answer contains and a wrong or empty one does not: a result you work out yourself, not a word of the query and not "success". It must be just as right in a year: nothing that depends on today's date or on news.
 The trial must do nothing for real: nothing sent, bought, published, deleted, or changed outside the current folder, and nothing that needs an account, a device or the network. If it writes a file, let it be in the current folder. If no such trial is possible, answer {"query": null}.
 
-"outside" says what has to be reached to do this for real, in a few words: a service on the internet, a device, another program. It is null when a program can do it by itself with what it is given and with files.
+"outside" says what has to be reached to do this for real, in a few words: a service on the internet, a device, another program. It is null when a program can do it by itself: with what it is given, with files, or with what can stand in its own code, such as a word list or a set of rules.
 
 Answer with one JSON object and nothing else: {"query": "...", "expect": "...", "outside": null}` }],
       { temperature: 0, max_tokens: 400, ...(this.model ? { model: this.model } : {}) });

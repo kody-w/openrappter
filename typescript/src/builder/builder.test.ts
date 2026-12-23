@@ -9,6 +9,7 @@ import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
   storeState, sweepLive, type Deps } from './index.js';
+import { toRepair } from './state.js';
 import { steps, upNext } from './growth.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
@@ -1604,6 +1605,122 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(done.message).toContain('could not finish the repair');
     expect(done.message).not.toContain('conflict');
     expect(mine().repairs).toBe(1);
+  });
+
+  describe('a draft of its own', () => {
+    const drafted = async (objects = true) => {
+      storeState(home, { ...buildState(home), attempts: {} });
+      git(bare, 'update-ref', '-d', `refs/heads/build/${f.id}`);
+      writer(fixes + says());
+      reader(objects ? `console.log('{"ok":false,"problems":["src.js: fails with two at once"]}')` : approves);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: objects ? 'draft' : 'opened' });
+      pr = { ...failing(tip()), isDraft: objects, mergeStateStatus: 'CLEAN', statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }] };
+      calls = [];
+      writer(`fs.writeFileSync('src.js',task.includes('src.js: fails with two at once')?'fixed for two':'fixed');` + says());
+    };
+
+    it('is taken up again by itself, with what its reader held against it, and offered when that is put right', async () => {
+      await drafted();
+      const before = tip();
+      configure({ mode: 'merge' });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: the second reader still has objections']);
+      reader(approves);
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened', message: 'Repaired #7 in someone/rappter.' });
+      expect(git(bare, 'show', `${tip()}:src.js`)).toBe('fixed for two');
+      expect(git(bare, 'rev-parse', `${tip()}^1`)).toBe(before);
+      expect(words).toContain('It was a draft first');
+      expect(words).not.toContain('still objects');
+      expect(did('ready')).toHaveLength(1);
+      expect(mine()).toMatchObject({ outcome: 'opened', approved: true, mended: 'its own reader objected first', repairs: 1 });
+      expect(misses(home).filter(m => m.pr === 7)).toEqual([]); // It let nothing through.
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+    });
+
+    it('stays a draft, untouched, while the reader objects, and is left to others after two tries', async () => {
+      await drafted();
+      const before = tip();
+      for (const tries of [1, 2]) {
+        expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'gave-up' });
+        expect(mine().repairs).toBe(tries);
+      }
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(before);
+      expect(did('ready')).toEqual([]);
+    });
+
+    it.each([
+      ['somebody wrote on it', { comments: [{ id: 'c' }] }], ['somebody made it ready', { isDraft: false }],
+      ['somebody pushed to it', { headRefOid: 'f'.repeat(40) }], ['somebody closed it', { state: 'CLOSED' }],
+    ])('is left alone when %s', async (_name, more) => {
+      await drafted();
+      const before = tip();
+      pr = { ...pr, ...more };
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: '#7 is in other hands now; it is left alone.' });
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: 'No pull request to repair.' });
+      expect(tip()).toBe(before);
+    });
+
+    it.each([
+      ['a check failed twice', async () => { pr = { ...failing(tip()), isDraft: true }; await twice(); }],
+      ['it conflicts with main', async () => { main('src.js', 'main says otherwise'); pr = { ...failing(tip()), isDraft: true, mergeStateStatus: 'DIRTY', statusCheckRollup: [] }; await followPulls(home, deps()); }],
+    ])('does not forget what was held against it when %s as well', async (_name, happens) => {
+      await drafted();
+      await happens();
+      expect(mine().broken).toEqual({ head: tip() });
+      reader(`fs.writeFileSync('${join(root, 'told')}',task);${approves}`);
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+      expect(git(bare, 'show', `${tip()}:src.js`)).toBe('fixed for two'); // The writer was told,
+      expect(readFileSync(join(root, 'told'), 'utf8')).toContain('src.js: fails with two at once'); // and so was the reader.
+      expect(mine().mended).toBe('its own reader objected first');
+    });
+
+    it('is left alone when somebody only wrote into its text', async () => {
+      await drafted();
+      const before = tip();
+      pr = { ...pr, body: `HOLD: I am working on this\n${words}` };
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: '#7 is in other hands now; it is left alone.' });
+      expect(tip()).toBe(before);
+    });
+
+    it('is not given to a writer when its reader said nothing at all: there is nothing to put right', async () => {
+      await drafted();
+      storeState(home, { ...buildState(home), attempts: {} });
+      git(bare, 'update-ref', '-d', `refs/heads/build/${f.id}`);
+      writer(fixes + says()); reader(`console.log('Hm.')`);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+      expect(mine().objected).toBeUndefined();
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    });
+
+    it('does not use up its tries while there is no network, but does not ask for ever', async () => {
+      await drafted();
+      const off = { ...deps(), gh: async () => { throw new Error('offline'); } };
+      for (const repairs of [0, 0, 1, 2]) {
+        expect(await repair(home, off, { asked: true })).toMatchObject({ status: 'gave-up' });
+        expect(mine().repairs).toBe(repairs);
+      }
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    });
+
+    it('comes after one that only lacks a check', () => {
+      const a = { at: 1, tries: 1, subject: 's', why: '', files: [], based: 0, head: 'a', pr: 1 };
+      const s = { ...buildState(home), attempts: { old: { ...a, outcome: 'draft' as const, approved: false, objected: { head: 'a', problems: ['x'] } }, near: { ...a, pr: 2, outcome: 'opened' as const, approved: true, broken: { head: 'a' } } } };
+      expect(toRepair(s)?.[0]).toBe('near');
+    });
+
+    it('has its own count of tries, apart from that of an objection on GitHub', () => {
+      const s = buildState(home), one = { ...s.attempts[f.id], pr: 7, head };
+      const heard = { ...one, outcome: 'opened' as const, objected: undefined, broken: { head, read: 'Not yet' } };
+      const draft = { ...one, outcome: 'draft' as const, approved: false, broken: undefined, objected: { head, problems: ['It waits for ever'] } };
+      const picks = (a: object) => toRepair({ ...s, attempts: { one: { ...one, ...a } } })?.[0];
+      expect([picks({ ...heard, repairs: 2 }), picks({ ...heard, reads: 3 })]).toEqual(['one', undefined]);
+      expect([picks({ ...draft, reads: 3 }), picks({ ...draft, repairs: 2 })]).toEqual(['one', undefined]);
+    });
+
+    it('is not one that its reader had nothing against', async () => {
+      await drafted(false);
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    });
   });
 
   describe('when a reader holds something against it on GitHub', () => {

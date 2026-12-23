@@ -49,6 +49,8 @@ const attempt = z.object({
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
   /** Its checks failed on GitHub: the commit, and the checks (and their jobs) that were asked for again, the commit to repair, and how often it was. */
   reran: z.object({ head: z.string(), names: z.string().array(), jobs: z.string().array(), refused: z.int().default(0) }).optional(), broken: z.object({ head: z.string(), /** What a reader held against it. */ read: z.string().optional() }).optional(), heard: z.string().array().optional(), reads: z.int().optional(), repairs: z.int().optional(),
+  /** How often the repair of a draft of its own ended before its writer had begun, as without a network. The first two are no tries. */
+  stalled: z.int().optional(),
   /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `after` is the commit before
    * it, which GitHub may still show; `draft` whether it was a draft of the builder's own making, which the repair settles. */
   unsaid: z.object({ title: z.string(), after: z.string(), draft: z.boolean().default(false),
@@ -64,6 +66,8 @@ const attempt = z.object({
   lived: z.string().optional(),
   /** Only another member saw the fault, or it is a step of growth: a person merges it. */
   foreign: z.boolean().optional(),
+  /** What its own reader or breaker still held against this commit when it was offered as a draft: to be put right at a later pass. */
+  objected: z.object({ head: z.string(), problems: z.string().array() }).optional(),
   /** Repaired after it was offered, for a fault in it and not for a conflict with main. In words for the score. */
   mended: z.string().optional(),
   /** When GitHub merged it, which can be long before it is noticed here. */
@@ -213,7 +217,13 @@ export function objection(set: Settings, a: Attempt, p: z.infer<typeof pull>) {
 /** How often GitHub may refuse to run a check again before a person is told. */
 export const maxRefusals = 3;
 /** The pull request to repair next, if any. */
-export const toRepair = (s: State) => openPulls(s).find(([, a]) => a.broken && a.broken.head === a.head && (a.broken.read ? (a.reads ?? 0) < maxReads : (a.repairs ?? 0) < maxRepairs));
+export const toRepair = (s: State) => {
+  const open = openPulls(s), mayAgain = (a: Attempt) => (a.repairs ?? 0) < maxRepairs;
+  // One that was thought good and lacks only a check is nearer to its end than a draft.
+  return open.find(([, a]) => a.broken && a.broken.head === a.head && (a.broken.read ? (a.reads ?? 0) < maxReads : mayAgain(a))) ?? open.find(([, a]) => mayAgain(a) && ownObjections(a));
+};
+/** What the builder itself held against a draft of its own, while that is still the commit it made. */
+export const ownObjections = (a: Attempt) => a.outcome === 'draft' && !a.approved && a.head && a.objected?.head === a.head && a.objected.problems.length ? a.objected.problems : undefined;
 
 /** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
 export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {

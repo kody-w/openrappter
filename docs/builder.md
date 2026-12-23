@@ -118,6 +118,12 @@ What main deleted stays deleted.
 After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,
 reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alone. A check no machine took is not a failure. A repair counts toward `perDay`, and comes before a new build.
 
+A draft that its own reader or trial still held something against goes the same way: at a later pass the writer gets those
+objections, on top of the branch, and when nobody inside has anything against it any more it is offered as ready. Such a try is
+one of the two; for such a draft, one that ended before its writer had begun, as without a network, is none the first two times. A finished pull
+request that only lacks a check comes first. Whoever comments, reviews, pushes, changes its text or marks it as ready has it. A
+draft whose reader or trial gave no answer at all is not taken up: there is nothing for a writer to put right.
+
 ## When somebody reads it and finds faults
 
 Checks and the builder's own reader miss things. `openrappter builder repair <number> --read <file>` gives the writer the

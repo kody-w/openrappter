@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generate } from 'selfsigned';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askedFor, boxed, liveTrial, memberEnv, standIns, unsafe } from './trial.js';
+import { askedFor, boxed, endsSoon, liveTrial, memberEnv, standIns, unsafe } from './trial.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -24,18 +24,22 @@ const asked = join(home, 'stop'); // By a note, as the real one: the sandbox let
 const stop = () => { writeFileSync(asked, ''); for (let i = 0; i < 50 && existsSync(note); i++) execFileSync('sleep', ['0.1']); rmSync(asked, { force: true }) };
 const start = () => { try { execFileSync('launchctl', ['kickstart', 'the-owners']) } catch {} spawn(process.execPath, [me, '--daemon'], { detached: true, stdio: 'ignore' }).unref() };
 const to = sha => { const was = git('rev-parse', 'HEAD'); git('reset', '--quiet', '--hard', sha); if (git('diff', '--name-only', was, sha, '--', 'typescript/package-lock.json')) execFileSync('npm', [/*INSTALL*/'ci'], { cwd: join(root, 'typescript') }); execFileSync('npm', ['run', 'build'], { cwd: join(root, 'typescript') }); writeFileSync(join(home, 'before'), was); stop(); start() };
+const token = process.env.OPENRAPPTER_TOKEN;
+const lets = h => h.origin /*ORIGIN*/ ? 403 : token /*TOKEN*/ && h.authorization !== 'Bearer ' + token ? 401 : 200;
+const watch = () => { /*WATCH*/ if (!readFileSync(me, 'utf8').startsWith('if (process.argv')) return; // Only that build is worth the wait here.
+  for (let i = 0, up = false; i < 100; i++) { if (existsSync(note)) up = true; else if (up) return true; execFileSync('sleep', ['0.1']) } };
 const lan = () => { /*LAN*/ secure(JSON.parse(readFileSync(join(root, 'cert.json'))), (q, r) => r.end('{}')).listen(JSON.parse(readFileSync(join(home, 'config.json'))).lan.port, '127.0.0.1') };
-if (cmd === '--daemon') { /*DAEMON*/ setInterval(() => { if (existsSync(asked)) { rmSync(note, { force: true }); process.exit() } }, 50); lan(); createServer((q, r) => r.end('{"checks":{"gateway":true}}')).listen(port, '127.0.0.1', () => writeFileSync(note, JSON.stringify({ build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
+if (cmd === '--daemon') { /*DAEMON*/ setInterval(() => { if (existsSync(asked)) { rmSync(note, { force: true }); process.exit() } }, 50); lan(); createServer((q, r) => { if (q.method === 'POST') r.statusCode = lets(q.headers); r.end('{"checks":{"gateway":true}}') }).listen(port, '127.0.0.1', () => { process.on('exit', () => rmSync(note, { force: true })); writeFileSync(note, JSON.stringify({ build: git('rev-parse', 'HEAD').slice(0, 8) })) }) }
 if (cmd === 'gateway') arg === 'stop' ? stop() : start();
 if (cmd === 'doctor') console.log('Git    PASS  there\\nKeys   FAIL  none\\n' + /*DOCTOR*/ 'Results: done');
-if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(join(home, 'before'), 'utf8')); else { git('fetch', '--quiet', 'origin', 'main'); to('FETCH_HEAD') } }
+if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(join(home, 'before'), 'utf8')); else { git('fetch', '--quiet', 'origin', 'main'); to('FETCH_HEAD'); if (watch()) to(readFileSync(join(home, 'before'), 'utf8')) } }
 `;
 
 describe.skipIf(process.platform === 'win32')('a live trial', () => {
   let root: string, tree: string, dir: string, base: string, cert: string;
   beforeAll(async () => { const made = await generate([{ name: 'commonName', value: 'x' }], { keySize: 2048 }); cert = JSON.stringify({ key: made.private, cert: made.cert }); });
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', tree, ...args], { encoding: 'utf8' }).trim();
-  const source = () => join(tree, 'typescript', 'program.mjs');
+  const source = () => join(tree, 'typescript', 'src', 'index.ts');
   const change = (what: string, into: string) => writeFileSync(source(), readFileSync(source(), 'utf8').replace(what, into));
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 't-')));
@@ -47,7 +51,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     mkdirSync(dir);
     writeFileSync(join(tree, '.gitignore'), 'node_modules/\ndist\n');
     writeFileSync(join(tree, 'typescript', 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', type: 'module',
-      scripts: { build: 'mkdir -p dist "$OPENRAPPTER_HOME" && cp program.mjs dist/index.js' } }));
+      scripts: { build: 'mkdir -p dist "$OPENRAPPTER_HOME" && cp src/index.ts dist/index.js' } }));
     writeFileSync(source(), program);
     execFileSync('git', ['init', '-q', '-b', 'main', tree]);
     git('add', '-A'); git('commit', '-qm', 'main');
@@ -63,7 +67,8 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     const before = git('status', '--porcelain');
     const done = await liveTrial(tree, base, dir);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers', 'doctor finds nothing that was not there before',
-      'it went back to main, which reads what the change wrote', 'main took the change again', 'the change installed dependencies and updated itself once more'] });
+      'it went back to main, which reads what the change wrote', 'main took the change again', 'the change installed dependencies and updated itself once more',
+      'the change put back a build whose gateway did not last', 'its gateway turns away who has no token, a wrong one, or comes from another web page'] });
     expect(['new.txt', 'scratch.txt'].map(file => existsSync(join(dir, 'install', file)))).toEqual([true, false]);
     expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
     expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
@@ -104,6 +109,11 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     ['a change that would go onto the network', '', '', /^setting up the member: the change does not know how to stay alone/],
     ['an updater that does nothing', '/*UPDATE*/', 'if (arg !== "--rollback") process.exit(0);', /^updating from the change: .*runs build/],
     ['an updater that cannot go back', '/*UPDATE*/', 'if (arg === "--rollback") process.exit(1);', /^going back: /],
+    ['an updater that never puts back', '/*WATCH*/', 'return;', /^putting back a bad build: .*did not put the one before back/],
+    ['an updater that passes over the build it was given', '/*UPDATE*/', 'if (arg !== "--rollback" && git("log", "-1", "--format=%s").startsWith("only")) process.exit(0);', /^putting back a bad build: .*did not start the build/],
+    ['a gateway that asks for no token', 'token /*TOKEN*/', 'false', /^asking for the token: .*a caller without the token/],
+    ['a gateway that takes any token', "h.authorization !== 'Bearer ' + token", '!h.authorization', /^asking for the token: .*a wrong token/],
+    ['a gateway that lets any web page in', 'h.origin /*ORIGIN*/', 'false', /^asking for the token: .*a web page from elsewhere/],
   ])('fails for %s', async (_, what, into, says) => {
     if (what) change(what, into); else writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '');
     const done = await liveTrial(tree, base, dir, 25_000);
@@ -121,7 +131,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     const watcher = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', join(dir, 'called.log')], { stdio: 'ignore' });
     try {
       const done = await liveTrial(tree, base, join(`${root}-link`, 'm'));
-      expect(done.failed).toBeUndefined();
+      expect(done.failed).toMatch(/^asking for the token: the gateway goes on after it was told to stop/);
       expect(existsSync(join(others, 'precious'))).toBe(true);
       expect(watcher.exitCode ?? watcher.signalCode).toBeNull();
       expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/install`);
@@ -142,6 +152,17 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     const done = await liveTrial(tree, base, dir, 60_000, () => stop.abort(), stop.signal);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers'], unsure: 'stopped by hand' });
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+  });
+
+  it('says nothing about the change when main itself lets anybody in', async () => {
+    change('token /*TOKEN*/', 'false');
+    git('commit', '-qam', 'main lets anybody in');
+    const done = await liveTrial(tree, git('rev-parse', 'HEAD'), dir);
+    expect(done).toEqual({ ran: [], unsure: expect.stringMatching(/^setting up the member: it does not turn away a caller without the token/) });
+  });
+
+  it('keeps the first line first in the build that does not last', () => {
+    expect(endsSoon('#!/usr/bin/env node\nrest\n')).toMatch(/^#!\/usr\/bin\/env node\nif \(process.*\nrest\n$/);
   });
 
   it('gives the member nothing of the owner\'s environment', () => {

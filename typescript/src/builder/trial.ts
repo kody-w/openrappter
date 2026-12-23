@@ -1,6 +1,7 @@
 /**
  * Runs a change where it lives: on a member that is thrown away. Tests say that the parts are right; this says that a copy
- * on today's main takes the change with the real updater, answers with it, can update once more with it, and gets back.
+ * on today's main takes the change with the real updater, answers with it, can update once more with it, and gets back; and
+ * that it still refuses: a build whose gateway does not last, and callers without the token.
  *
  * The owner's own OpenRappter is on the same machine, and the gateway is started and stopped through launchctl or systemctl
  * by a NAME, which a throwaway home does not change. So the member sees only what is listed here: a home, folders and a port
@@ -14,6 +15,7 @@
  * What it does not see: members talking to each other, and what goes wrong later than half a minute after a start.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { request } from 'node:https';
@@ -165,6 +167,34 @@ const last = (error: unknown) => {
   return [e.message ?? String(error), said].filter(Boolean).join(': ');
 };
 
+/** Whom the gateway lets in when it was started with this token. -> what is wrong, or nothing. */
+async function letsIn(m: Member, token: string): Promise<string | undefined> {
+  const ask = async (headers: Record<string, string>) => {
+    const r = await fetch(`http://127.0.0.1:${m.port}/`, { method: 'POST', headers, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}', signal: AbortSignal.timeout(10_000) });
+    await r.arrayBuffer();
+    return r.status;
+  };
+  const known = { authorization: `Bearer ${token}` };
+  if (await ask({}) !== 401) return 'it does not turn away a caller without the token';
+  if (await ask({ authorization: 'Bearer another' }) !== 401) return 'it does not turn away a caller with a wrong token';
+  if (await ask({ ...known, origin: 'https://elsewhere.invalid' }) !== 403) return 'it does not turn away a web page from elsewhere';
+  return await ask(known) === 200 ? undefined : 'it turns away a caller with the right token';
+}
+
+/** What a bad build left in the home of the member to show that it was started. */
+const tookBad = 'bad-build-ran';
+/**
+ * The program, with a gateway that comes up and ends a little later. One that never starts shows less: then starting it fails
+ * already, and nobody has to watch. It must be good as TypeScript and as JavaScript.
+ */
+export const endsSoon = (source: string) => {
+  const line = `if (process.argv.includes('--daemon')) { const since = Date.now(), at = process.env.OPENRAPPTER_HOME; void import('node:fs').then(fs => { const look = setInterval(() => { ` +
+    `if ((fs.statSync(at + '/gateway-run.json', { throwIfNoEntry: false })?.mtimeMs ?? 0) < since) return; ` +
+    `clearInterval(look); fs.writeFileSync(at + '/${tookBad}', ''); setTimeout(() => process.exit(1), 5000); }, 200); }); }\n`;
+  const first = /^#!.*\n/.exec(source)?.[0] ?? '';
+  return first + line + source.slice(first.length);
+};
+
 /**
  * @param tree the checkout with the change in it. What git ignores in it is no part of the change.
  * @param base the commit of main the change is on
@@ -206,6 +236,18 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     ran.push(what);
     log(`Live trial: ${what}`);
   };
+  /** Start the build that is there with a token, and see whom it lets in. */
+  const guarded = async (build: string) => {
+    const token = randomUUID();
+    await own('gateway', 'stop');
+    const still = () => fetch(`http://127.0.0.1:${m.port}/health`, { signal: AbortSignal.timeout(2000) }).then(r => r.arrayBuffer()).then(() => true, () => false);
+    for (let n = 0; await still(); n++) if (n < 25) await sleep(200); else throw new Error('the gateway goes on after it was told to stop');
+    m.env.OPENRAPPTER_TOKEN = token;
+    try { await own('gateway', 'start').catch(() => undefined); } finally { delete m.env.OPENRAPPTER_TOKEN; }
+    if (await answers(m, Math.max(20_000, Math.min(minute, left()))) !== build.slice(0, 8)) throw new Error('the gateway does not answer when it is started with a token');
+    const wrong = await letsIn(m, token);
+    if (wrong) throw new Error(wrong);
+  };
   const setUp = 'setting up the member';
   let at = setUp;
   try {
@@ -244,6 +286,12 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', join(dir, 'lock'))},typescript/package-lock.json`);
     const next = await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', changed, '-m', 'only the list of dependencies touched');
 
+    // And one more that no member may keep.
+    const program = 'typescript/src/index.ts';
+    writeFileSync(join(dir, 'program'), endsSoon(`${await git(bare, 'show', `${next}:${program}`)}\n`));
+    await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', join(dir, 'program'))},${program}`);
+    const bad = await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', next, '-m', 'a gateway that ends a little after it came up');
+
     // One that does not know how to stay alone must not be let onto the network.
     for (const [sha, name] of [[base, 'main'], [changed, 'the change']]) {
       // Where members are found, and not in this file, which names it too. On a Mac the sandbox holds it to that as well.
@@ -263,6 +311,10 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     if (Date.now() - began > 25_000) throw new Error('this machine is too slow just now: the gateway of main took too long to start');
     if (!await packSide(m)) throw new Error('the side for the pack of main does not answer');
     const before = await sick();
+    await guarded(base); // What main itself does not refuse is no fault of the change.
+    await own('gateway', 'stop');
+    await own('gateway', 'start').catch(() => undefined);
+    if (await answers(m, minute) !== base.slice(0, 8)) throw new Error('the gateway of main did not come up again');
 
     at = 'updating to the change';
     await git(bare, 'update-ref', 'refs/heads/main', changed);
@@ -280,6 +332,20 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await take(changed, 'main took the change again', '--force');
     await git(bare, 'update-ref', 'refs/heads/main', next);
     await take(next, 'the change installed dependencies and updated itself once more');
+    // So far everything was good, and a member that takes everything would have come this far too.
+    at = 'putting back a bad build';
+    await git(bare, 'update-ref', 'refs/heads/main', bad);
+    await own('update', '--soak', '30').catch((e: { late?: boolean }) => { if (e.late) throw e; }); // It may well say that it failed.
+    for (let n = 0; n < 50 && !existsSync(join(dir, 'h', tookBad)); n++) await sleep(200); // A gateway may still be on its way up.
+    if (!existsSync(join(dir, 'h', tookBad))) throw new Error('the updater of the change did not start the build it was given');
+    const kept = await answers(m, Math.max(20_000, Math.min(minute, left())));
+    if (kept !== next.slice(0, 8)) throw new Error(`its gateway ended soon after it came up, and ${kept ? `build ${kept} runs` : 'no gateway answers'}: the updater of the change did not put the one before back`);
+    ran.push('the change put back a build whose gateway did not last');
+    log(`Live trial: ${ran.at(-1)}`);
+    at = 'asking for the token';
+    await guarded(next);
+    ran.push('its gateway turns away who has no token, a wrong one, or comes from another web page');
+    log(`Live trial: ${ran.at(-1)}`);
     return { ran };
   } catch (error) {
     if (stop?.aborted) return { ran, unsure: 'stopped by hand' };

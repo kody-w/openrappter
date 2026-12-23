@@ -42,9 +42,9 @@ export function registerNeedsCommand(program: Command): void {
   });
   standIn.command('digest').action(async () => console.log(await digest()));
   standIn.command('undo <card>').action(async (id: string) => console.log(await undo(id)));
-  const auto = needs.command('auto').description('Auto-approve reversible cards for a limited time');
-  auto.command('on').option('--for <time>', 'How long, 1m to 24h', '2h').option('--tasks', 'Also approve tasks from paired machines')
-    .action(async (opts: { for: string; tasks?: boolean }) => console.log(await switchAuto('on', opts)));
+  const auto = needs.command('auto').description('Auto-approve reversible cards, for a time or until you turn it off');
+  auto.command('on').option('--for <time>', 'How long, 1m to 24h (2h when you say nothing)').option('--always', 'Until you turn it off').option('--tasks', 'Also approve tasks from paired machines')
+    .action(async (opts: { for?: string; always?: boolean; tasks?: boolean }) => console.log(await switchAuto('on', opts)));
   for (const action of ['off', 'status'] as const) auto.command(action).action(async () => console.log(await switchAuto(action)));
   needs.command('relay [peer]').description('Show the approval relay, choose a paired peer, or turn it off').action(relay);
   needs.command('list').description('Open approval cards').action(async () => {

@@ -192,12 +192,13 @@ reverse side effects. Only delegate on a pack you trust.
 
 ## Auto-approve
 
-For when you want the pack to move without waiting on your phone. It is a switch you turn on for a limited
-time on each machine that should answer for itself; no command or assistant is involved.
+For when you want the pack to move without waiting on your phone. It is a switch you turn on, for a time or
+until you turn it off, on each machine that should answer for itself; no command or assistant is involved.
 
 ```sh
 openrappter needs auto on              # two hours
 openrappter needs auto on --for 30m    # 1m to 24h
+openrappter needs auto on --always     # until you turn it off
 openrappter needs auto on --tasks      # also approve tasks from paired machines
 openrappter needs auto status
 openrappter needs auto off
@@ -213,7 +214,8 @@ While it is on, the approving option (the recommended one, else the first) is ch
 | `peer-task` ("Run a task from …?") | Only with `--tasks` |
 | `task` (a single step: a shell command, computer use, creating or installing an agent), `paid`, `publish`, `delete`, `create-remote`, `memory`, `invite`, `other` | Never; these still ask you |
 
-- It ends by itself. The longest time is 24 hours, and a hand-edited file cannot extend it.
+- It ends by itself, after 24 hours at the latest, and a time further off in the file counts as none. Only `--always` stays
+  on, until `auto off`; `auto status` says which it is.
 - Large items (a `Large:` line on the card) are left to you, as when absorb folds by itself, and so is what you took back before.
 - Turning it on also answers cards of those classes that were already waiting on that machine, including ones a
   stand-in left to you earlier. A relayed copy is
@@ -226,7 +228,7 @@ While it is on, the approving option (the recommended one, else the first) is ch
 - While it is on it answers in place of a configured stand-in command.
 - `--tasks` lets any paired machine start work here without asking. Once started, a task can write
   files and run commands on the shell's safe list with no further card; computer use, creating an agent and deleting
-  one still ask. Use it for a short session on a pack you trust.
+  one still ask. Use it on a pack you trust, and with `--always` only if you would let each of its machines do that at any time.
 - Not available on Windows yet, like any stand-in: nothing there checks that the switch file is private to you.
 
 ## Control, review and undo

@@ -69,11 +69,11 @@ class GitAgent(BasicAgent):
         self._cwd = cwd or os.getcwd()
         self._exec_fn = exec_fn or self._default_exec
 
-    def _default_exec(self, cmd, cwd=None):
-        """Default exec using subprocess."""
+    def _default_exec(self, program, args, cwd=None):
+        """The program with its arguments, never a line for a shell: a message with a semicolon or a quote stays a message."""
         try:
             result = subprocess.run(
-                cmd, shell=True,
+                [program, *args],
                 capture_output=True, text=True,
                 cwd=cwd or self._cwd,
                 timeout=30
@@ -122,7 +122,7 @@ class GitAgent(BasicAgent):
             })
 
     def _git_status(self):
-        result = self._exec_fn('git status --porcelain', self._cwd)
+        result = self._exec_fn('git', ['status', '--porcelain'], self._cwd)
         stdout = result.get('stdout', '')
         files = []
 
@@ -147,8 +147,8 @@ class GitAgent(BasicAgent):
         })
 
     def _git_diff(self):
-        stat_result = self._exec_fn('git diff --stat', self._cwd)
-        diff_result = self._exec_fn('git diff', self._cwd)
+        stat_result = self._exec_fn('git', ['diff', '--stat'], self._cwd)
+        diff_result = self._exec_fn('git', ['diff'], self._cwd)
 
         diff = diff_result.get('stdout', '')
         truncated = len(diff) > 10000
@@ -168,20 +168,18 @@ class GitAgent(BasicAgent):
         })
 
     def _git_log(self, kwargs):
-        count = kwargs.get('count', 10)
-        fmt = '--pretty=format:{"hash":"%H","short":"%h","author":"%an","date":"%ai","subject":"%s"}'
-        result = self._exec_fn(f'git log -{count} {fmt}', self._cwd)
-        stdout = result.get('stdout', '')
-
-        commits = []
-        if stdout:
-            for line in stdout.split('\n'):
-                line = line.strip()
-                if line:
-                    try:
-                        commits.append(json.loads(line))
-                    except json.JSONDecodeError:
-                        pass
+        try:
+            count = int(kwargs.get('count', 10))
+        except (TypeError, ValueError):
+            count = 0
+        if count < 1:
+            return json.dumps({"status": "error", "message": "count must be a whole number above 0"})
+        # Set apart by a character that no subject has. As JSON written by git, a subject with a quote in it was lost
+        # without a word.
+        names = ('hash', 'short', 'author', 'date', 'subject')
+        result = self._exec_fn('git', ['log', f'-{count}', '--pretty=format:%H%x1f%h%x1f%an%x1f%ai%x1f%s'], self._cwd)
+        rows = [line.split('\x1f') for line in result.get('stdout', '').split('\n')]
+        commits = [dict(zip(names, row)) for row in rows if len(row) == len(names)]
 
         data_slush = self.slush_out(
             signals={'commit_count': len(commits)}
@@ -199,11 +197,11 @@ class GitAgent(BasicAgent):
         name = kwargs.get('name')
 
         if not name:
-            result = self._exec_fn('git branch --format="%(refname:short)"', self._cwd)
+            result = self._exec_fn('git', ['branch', '--format=%(refname:short)'], self._cwd)
             stdout = result.get('stdout', '')
             branches = [b.strip() for b in stdout.split('\n') if b.strip()]
 
-            current_result = self._exec_fn('git branch --show-current', self._cwd)
+            current_result = self._exec_fn('git', ['branch', '--show-current'], self._cwd)
             current = current_result.get('stdout', '').strip()
 
             data_slush = self.slush_out(
@@ -219,7 +217,9 @@ class GitAgent(BasicAgent):
             })
 
         # Create branch
-        result = self._exec_fn(f'git checkout -b {name}', self._cwd)
+        if str(name).startswith('-'):
+            return json.dumps({"status": "error", "message": "A branch name cannot begin with a hyphen"})
+        result = self._exec_fn('git', ['checkout', '-b', str(name)], self._cwd)
 
         data_slush = self.slush_out(
             signals={'branch_created': name}
@@ -244,10 +244,9 @@ class GitAgent(BasicAgent):
             })
 
         if files:
-            file_list = ' '.join(files)
-            self._exec_fn(f'git add {file_list}', self._cwd)
+            self._exec_fn('git', ['add', '--', *map(str, files)], self._cwd)
 
-        result = self._exec_fn(f'git commit -m "{message}"', self._cwd)
+        result = self._exec_fn('git', ['commit', '-m', str(message)], self._cwd)
 
         data_slush = self.slush_out(
             signals={'committed': True, 'message': message}
@@ -272,11 +271,8 @@ class GitAgent(BasicAgent):
                 "message": "title is required for pr"
             })
 
-        body_flag = f' --body "{body}"' if body else ''
         result = self._exec_fn(
-            f'gh pr create --title "{title}"{body_flag} --base {base}',
-            self._cwd
-        )
+            'gh', ['pr', 'create', f'--title={title}', *([f'--body={body}'] if body else []), f'--base={base}'], self._cwd)
 
         data_slush = self.slush_out(
             signals={'pr_title': title, 'base': base}

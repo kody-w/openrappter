@@ -347,7 +347,8 @@ it('does not take in again by itself what the owner took back, also with auto-ap
   const items = wanted(home, desk);
   await receive(home, desk, { id: scanned(home, desk)!.checkpoint!, payloads: items.map(i => fetchHolding(there, i)) });
   await undo(card!);
-  writeFileSync(join(there, 'workspace', 'USER.md'), 'new');
+  rmSync(join(home, 'absorb', 'checkpoints'), { recursive: true }); // As Tidy does after a month.
+  writeFileSync(join(there, 'workspace', 'SOUL.md'), 'beside, changed a little');
   const again = await scan(home, desk, holdings(there));
   expect((await scan(home, desk, holdings(there))).status).toBe('waiting for an answer');
   expect(wanted(home, desk)).toEqual([]);
@@ -439,6 +440,14 @@ it('OPENRAPPTER_STAND_IN=off holds auto-approve too', async () => {
   expect(await switchAuto('status')).toContain('Held by');
   const card = await create('Restart?', ['Yes', 'Not now'], { class: 'restart' });
   expect(await readAnswer(card.id)).toBeNull();
+  await vi.waitFor(() => expect(messages()).toContain(card.id));
+});
+
+it('leaves a mirrored card alone also when it is found later', async () => {
+  await packOnly();
+  const card = await create('rain: version ab12 scores higher', ['Use it', 'Keep mine', 'Show why'], { class: 'collapse', source: 'relay:Desk' });
+  expect(await readAnswer(card.id)).toBeNull();
+  expect((await history()).filter(r => r.decision === 'accepted')).toEqual([]);
   await vi.waitFor(() => expect(messages()).toContain(card.id));
 });
 

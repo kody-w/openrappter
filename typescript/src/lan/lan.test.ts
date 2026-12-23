@@ -1370,6 +1370,26 @@ describe('LAN peers', () => {
       expect(await trusted(b.local.home, first)).toEqual([]); // its word would count for nothing.
     }, 30_000);
 
+    it('a member the pack let in speaks for nobody, also when it is known itself', async () => {
+      const d = (await startLan(join(root, 'd'), { ...settings, name: 'D' }, run, fake, host))!;
+      try {
+        await ownerAdmits(c, d);
+        await ownerAdmits(c, a);
+        await ownerAdmits(c, b);
+        await joinPack(d.local, target());
+        const inB = (id: string) => peers(b.local.home).find(p => p.id === id)!;
+        expect(await vouchers(b.local.home, a.local.id)).toEqual([inB(c.local.id).name]);
+        // Now as if the owner had admitted d here, and the pack c.
+        for (const [id, standIn] of [[d.local.id, undefined], [c.local.id, true]] as const) {
+          const card = inB(id).joinCard!;
+          writeFileSync(join(await needsDir(), `${card}.answer.json`), JSON.stringify({ v: 1, id: card, choice: 1,
+            label: 'Allow', by: 'somebody', answered: Date.now() / 1000, standIn }));
+        }
+        expect(await trusted(b.local.home, inB(c.local.id))).toEqual([inB(d.local.id).name]);
+        expect(await vouchers(b.local.home, a.local.id)).toEqual([]);
+      } finally { await d.stop(); }
+    }, 30_000);
+
     it('leaves a machine no member knows to the owner', async () => {
       await ownerAdmits(c, b);
       const waiting = joinPack(a.local, target());

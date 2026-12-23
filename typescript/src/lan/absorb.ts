@@ -240,8 +240,8 @@ async function compare(home: string, peer: Peer, remote: Inventory, only?: strin
       if (i.kind !== 'memory-store' && i.description === 'too large') lines.push(`Large: ${i.name}, use there only`);
     }
     // A change on the other machine asks again. What the owner took back is theirs to decide then, not the pack's.
-    const back = new Set(log(home).filter(j => j.restored).flatMap(j => j.items.map(i => i.sha256)));
-    for (const i of candidates) if (back.has(i.sha256)) lines.push(`Taken back before: ${i.name}`);
+    const back = takenBack(home);
+    for (const i of candidates) if (back.has(key(i))) lines.push(`Taken back before: ${i.name}`);
     if (candidates.some(i => i.kind === 'brainstem-agent') && !brainAgents(home)) lines.push('Keep under absorb/held/ until Brainstem is installed.');
     if (candidates.some(i => i.kind === 'workspace-doc')) lines.push('Keep workspace copies beside yours.');
     if (snapshot) lines.push(`Metadata only: ${snapshot.description}`);
@@ -395,8 +395,17 @@ async function foldNow(local: LocalPeer, peer: Peer) {
   return done;
 }
 
+const backFile = (home: string) => join(home, 'absorb', 'taken-back.json');
+/** What the owner took back, by kind and name: another version of it is theirs to decide too. Tidy removes old checkpoints, not this. */
+function takenBack(home: string) {
+  const file = backFile(home);
+  const noted = stat(file)?.isFile() ? z.string().array().parse(JSON.parse(readFileSync(file, 'utf8'))) : [];
+  return new Set([...noted, ...log(home).filter(j => j.restored).flatMap(j => j.items.map(key))]);
+}
+
 export function undo(home: string, id?: string) {
   const j = restore(home, id);
+  save(backFile(home), JSON.stringify([...takenBack(home)]));
   const peer = peers(home).find(p => p.id === j.peer && p.paired_at === j.paired);
   const s = peer && scanned(home, peer);
   if (peer && s) {

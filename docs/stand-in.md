@@ -41,7 +41,7 @@ A paired member is trusted to answer `peer.vouch` honestly, as it is
 already trusted with the pack's work. Pair only machines you trust.
 
 **Left to the owner.** Large items and unsaved work, which absorb asks
-about even when set to fold by itself. Anything the owner took back before. Tasks, memory, spending,
+about even when set to fold by itself. Anything the owner took back before, in any version. Tasks, memory, spending,
 publishing, deleting, invitations, restarts, Tidy, notices, and any card
 the pack does not recognise. The pack never chooses a decline, and it
 answers only its own machine's cards: a card mirrored from another
@@ -222,7 +222,7 @@ While it is on, the approving option (the recommended one, else the first) is ch
   includes cards of other machines that a stand-in named at the relay would have answered.
 - `openrappter needs stand-in off` holds it, like any stand-in, and so does `OPENRAPPTER_STAND_IN=off`. `needs answer` still replaces an automatic answer.
 - Every answer is in the same log and digest, as `Auto-approve for owner`. `undo` reverses a join, a fold or a
-  collapse; for an update use `openrappter update --rollback`. A restart or a finished task cannot be undone.
+  collapse (not the first version of something: there is none to go back to); for an update use `openrappter update --rollback`. A restart or a finished task cannot be undone.
 - While it is on it answers in place of a configured stand-in command.
 - `--tasks` lets any paired machine start work here without asking. Once started, a task can write
   files and run commands on the shell's safe list with no further card; computer use, creating an agent and deleting

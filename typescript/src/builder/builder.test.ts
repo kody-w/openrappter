@@ -1061,7 +1061,7 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
     const dir = join(root, 'work');
     mkdirSync(bin); mkdirSync(join(dir, 'typescript'), { recursive: true });
     const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${join(root, 'called')}\n${body}\n`, { mode: 0o700 });
-    tool('npm', `[ "$1" = test ] || exit 0\nprintf '⎯⎯ Failed Tests 3 ⎯⎯\\n FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n Test Files  2 failed | 9 passed (11)\\n'; ${end}`);
+    tool('npm', `[ "$1" = test ] || exit 0\nprintf '⎯⎯ Failed Tests 3 ⎯⎯\\n FAIL  src/a.test.ts > waits\\nError: x\\n FAIL  src/a.test.ts > waits more\\nError: x\\n FAIL  src/b/c.test.ts > x\\nError: x\\n Test Files  2 failed | 9 passed (11)\\n'; ${end}`);
     tool('npx', alone);
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     return dir;
@@ -1167,6 +1167,58 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
     const result = await checks(machine(show(twice)), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: twice })));
     expect(result.failed).toBeUndefined();
     expect(result.ran.at(-1)).toContain('fails on main without this change too: src/a.test.ts > waits;');
+  });
+
+  const how = (why: string) => failing(waits).replace('Error: x', () => why);
+  const late = 'Error: Test timed out in 5000ms.', wrong = "AssertionError: expected 'a' to be 'b'", broken = "TypeError: Cannot read properties of undefined (reading 'x')";
+  it.each([['main was only out of time', wrong, late], ['it fails with another error there', broken, wrong]])('holds a test against the change when %s', async (_, here, there) => {
+    const result = await checks(machine(show(how(here))), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: how(there) })));
+    expect(result.failed).toContain(here);
+    expect(result.failed).not.toContain('Not of this change');
+  });
+
+  it.each([['the same error with other words', wrong, "AssertionError: expected 'c' to be 'b'"], ['out of time in both', late, 'Error: Hook timed out in 10000ms.']])('still excuses %s', async (_, here, there) => {
+    const result = await checks(machine(show(how(here))), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: how(there) })));
+    expect(result.failed).toBeUndefined();
+    expect(result.ran.at(-1)).toContain('fails on main without this change too: src/a.test.ts > waits;');
+  });
+
+  it.each([['excuses', wrong, true], ['still holds', broken, false]])('%s a test when main was out of time in one run only and failed with words in the other', async (_, here, excused) => {
+    const main = async () => [wrong, late].map(why => ({ code: 1, out: how(why) }));
+    const result = await checks(machine(show(how(here))), ['typescript/src/x.ts'], 60_000, main);
+    expect(result.failed === undefined).toBe(excused);
+  });
+
+  it('excuses an old failure that was out of time in one of the runs alone here', async () => {
+    const once = join(root, 'once');
+    const dir = machine(`if [ ! -f ${once} ]; then touch ${once}\n${show(how(late))}\nfi\n${show(how(wrong))}`);
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: how(wrong) })));
+    expect(result.failed).toBeUndefined();
+    expect(result.ran.at(-1)).toContain('fails on main without this change too: src/a.test.ts > waits;');
+  });
+
+  it('knows how each failed when several have one and the same error, printed below them all', async () => {
+    const both = failing(waits, more).replace('Error: x\n', '');
+    const main = failing(waits, more).replace('Error: x', () => late);
+    const result = await checks(machine(show(both)), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: main })));
+    expect(result.failed).toContain('Not of this change, it fails on main too: src/a.test.ts > waits more\n');
+    expect(result.failed).toContain(`FAIL  ${waits}`);
+  });
+
+  it('never excuses the test whose failing is the fault itself', async () => {
+    const asked: string[][] = [];
+    const onMain = async (argv: string[]) => { asked.push(argv); return onlyWaits(); };
+    const result = await checks(machine(show(failing(waits))), ['typescript/src/x.ts'], 60_000, onMain, ['src/a.test.ts']);
+    expect(result.failed).toContain(waits);
+    expect(asked).toEqual([]);
+  });
+
+  it('is told which test the fault is about, from the finding itself', async () => {
+    noteShaky(home, ['src/a.test.ts'], []);
+    const seen: unknown[] = [];
+    await build(home, { ...deps(), checks: async (_dir, _files, _ms, _onMain, fault) => { seen.push(fault); return { ran: ['npm test'] }; } }, { id: findings(home).find(item => item.kind === 'test')!.id, asked: true });
+    await build(home, { ...deps(), checks: async (_dir, _files, _ms, _onMain, fault) => { seen.push(fault); return { ran: ['npm test'] }; } }, { id: note(home, 'stall', 'gateway', 'It stalled')!.id, asked: true });
+    expect(seen).toEqual([['src/a.test.ts'], []]);
   });
 
   it('runs it on a main that lacks the change, and takes that away again', async () => {

@@ -81,7 +81,8 @@ Members take a build **one at a time**:
 
 - With `onlyProven` a machine is never the first: it takes a build only after another one has run it for `soakMinutes`, also when
   that one is out of reach. Set it on every machine where nothing new should be tried, such as an employer's PC, and leave it
-  off on at least one. `openrappter update` by hand goes at once, as always.
+  off on at least one. `openrappter update` by hand goes at once, as always. When the member that goes first has taken
+  nothing for three hours, the waiting line of the others names it, says since when, and gives its reason if it told one.
 - Among the others the member with the lowest id goes first. Each next member waits until every member before it has run the build for
   `soakMinutes`.
 - Nobody moves while another member is still trying that build, and a member finishes its own trial before it moves on.

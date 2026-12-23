@@ -125,7 +125,7 @@ const packSide = (m: Member) => new Promise<boolean>(done => {
 });
 
 /** Ends the member's own gateways and what they started, and nothing that merely names its folder, as an editor or a shell does. */
-function endAll(dir: string) {
+export function endAll(dir: string) {
   try {
     const rows = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', timeout: 10_000, maxBuffer: 1 << 26 }).split('\n')
       .map(row => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row)).filter(row => !!row).map(([, pid, up, command]) => ({ pid: Number(pid), up: Number(up), command }));

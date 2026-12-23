@@ -42,10 +42,10 @@ def unserved(jobs, notes):
     return [job for job in jobs if job["conclusion"] == "cancelled" and not job["runner"] and NO_MACHINE in notes(job["id"])]
 
 
-def ask_again(base, shas, dry):
+def ask_again(base, shas, dry, workflow=WORKFLOW):
     asked = 0
     for sha in sorted(shas):
-        for run in lines(f"{base}/actions/workflows/{WORKFLOW}/runs?head_sha={sha}&status=completed&per_page=100",
+        for run in lines(f"{base}/actions/workflows/{workflow}/runs?head_sha={sha}&status=completed&per_page=100",
                          ".workflow_runs[]|{id,conclusion,run_attempt,head_branch}"):
             if run["conclusion"] not in ("cancelled", "failure") or run["run_attempt"] >= ATTEMPTS:
                 continue
@@ -129,7 +129,8 @@ def main():
             done += 1
         except subprocess.CalledProcessError as error:  # Finished by itself since we looked.
             print(f"  not cancelled: {error.stderr.strip()}")
-    asked = ask_again(base, heads | {tip}, args.dry_run) + after_the_night(base, tip, args.dry_run)
+    # A pull request that touches the Mac app or the installer has a Mac run of its own. The one on main is seen to after the night.
+    asked = ask_again(base, heads | {tip}, args.dry_run) + ask_again(base, heads - {tip}, args.dry_run, NIGHT) + after_the_night(base, tip, args.dry_run)
     print(f"{len(runs)} unfinished, {len(picked)} outdated, {done} cancelled, {asked} asked for again")
 
 

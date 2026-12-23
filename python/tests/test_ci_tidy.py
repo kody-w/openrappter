@@ -37,6 +37,8 @@ def answers(calls, fail=None, ended={}):
             raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 500")
         if "/cancel" in path or "/rerun" in path:
             return ""
+        if "mac-proof.yml/runs?head_sha=" in path:
+            return ended.get("own " + path.split("head_sha=")[1].split("&")[0], "")
         if "mac-proof.yml/runs" in path:
             return ended.get("night", "")
         if "/dispatches" in path:
@@ -109,6 +111,15 @@ def test_asks_again_only_for_a_check_no_machine_took(monkeypatch, attempt, note,
     calls = []
     monkeypatch.setattr(ci_tidy, "gh", answers(calls, ended={**finished(attempt), "annotations": note}))
     monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r", *flags])
+    ci_tidy.main()
+    assert reruns(calls) == expected
+
+
+@pytest.mark.parametrize("sha, expected", [("open", ["repos/o/r/actions/jobs/92/rerun"]), ("tip", [])])  # Main has its night.
+def test_asks_again_for_the_mac_run_of_a_pull_request(monkeypatch, sha, expected):
+    calls, ended = [], finished()
+    monkeypatch.setattr(ci_tidy, "gh", answers(calls, ended={f"own {sha}": ended["open"], "jobs": ended["jobs"], "annotations": GAVE_UP}))
+    monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r"])
     ci_tidy.main()
     assert reruns(calls) == expected
 

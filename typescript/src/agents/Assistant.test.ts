@@ -566,7 +566,8 @@ describe('Assistant (direct Copilot API)', () => {
       });
 
       it('drops a trial whose answer somebody else works out differently, or that only repeats the question', async () => {
-        for (const [says, second] of [[trial.content, 'ANSWER: 41'], [trial.content, 'no idea'], ['{"query":"say 42","expect":"42"}', 'ANSWER: 42']]) {
+        for (const [says, second] of [[trial.content, 'ANSWER: 41'], [trial.content, 'no idea'], ['{"query":"say 42","expect":"42"}', 'ANSWER: 42'],
+          ['{"query":"cheer me up","expect":"varies"}', 'Many would do.\nANSWER: VARIES'], ['{"query":"quote","expect":"\\""}', 'ANSWER: "x"']]) {
           rmSync(join(home, 'agents'), { recursive: true, force: true });
           const { shared } = grow();
           shared.useProvider(model([adds("'wrong'")], says, second).provider);
@@ -581,8 +582,8 @@ describe('Assistant (direct Copilot API)', () => {
           shared.useProvider(model([answers(`return ${JSON.stringify(said)};`)], JSON.stringify({ query: 'q', expect: expect_ }), `ANSWER: ${expect_}`).provider);
           return (await learn(shared)).status === 'success';
         };
-        for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。'], ['5', '2,3,5,7'], ['1000', '1,000'], ['7', '7.0'], ['서울', '서울은 큽니다'], ['3', '2-3']]) expect(await kept(wanted, said), said).toBe(true);
-        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['3', 'It is -3.'], ['3', 'It is \u22123.']]) expect(await kept(wanted, said), said).toBe(false);
+        for (const [wanted, said] of [['42', '42km'], ['5 euro', 'That is 5 euros.'], ['3.5', 'about 3.5.'], ['星期二', '那天是星期二。'], ['5', '2,3,5,7'], ['1000', '1,000'], ['7', '7.0'], ['서울', '서울은 큽니다'], ['3', '2-3'], ['6.21', '10 km are 6.21371 miles']]) expect(await kept(wanted, said), said).toBe(true);
+        for (const [wanted, said] of [['4', '14'], ['5', '2.5'], ['5', '5.25'], ['no', 'nothing'], ['1,000', '21,000'], ['2.5', '2.57'], ['6.21', '-6.21371'], ['6.21', '16.21371'], ['3', 'It is -3.'], ['3', 'It is \u22123.']]) expect(await kept(wanted, said), said).toBe(false);
       });
 
       it('installs only what it takes in itself', async () => {

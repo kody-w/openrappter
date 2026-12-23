@@ -79,6 +79,9 @@ const plainly = (text: string) => text.toLowerCase().replace(/\u2212/g, '-').rep
 function has(all: string, text: string) {
   const [there, wanted] = [all, text].map(some => plainly(some).replace(/(?<!\d)\d{1,3}(?:,\d{3})+(?![\d,])/g, number => number.replaceAll(',', ''))); // 1,000 is 1000.
   if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Hangul}]/u.test(wanted)) return there.includes(wanted); // Written without spaces, or with endings.
+  // More exact than was asked for is right as well: 6.21371 is 6.21, and 2.57 is not 2.5.
+  const places = /^\d+\.(\d+)$/.exec(wanted)?.[1].length;
+  if (places && [...there.matchAll(/(?<![\d.]|(?:^|[^\p{L}\p{N}])-)\d+\.\d+(?!\.?\d)/gu)].some(([number]) => number.split('.')[1].length > places && Number(number).toFixed(places) === wanted)) return true;
   const before = /^\d/.test(wanted) ? '(?<!\\d|\\d\\.|(?:^|[^\\p{L}\\p{N}])-)' : '(?<![\\p{L}\\p{N}])';
   const after = /\d$/.test(wanted) ? '(?!\\d|\\.\\d*[1-9])' : wanted.length < 4 ? '(?![\\p{L}\\p{N}])' : '';
   return new RegExp(`${before}${wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${after}`, 'u').test(there);
@@ -480,10 +483,12 @@ Answer with one JSON object and nothing else: {"query": "...", "expect": "...", 
       const outside = typeof far === 'string' && far.trim() && !/^(null|none|no|nothing)\b/i.test(far.trim()) ? far.trim().slice(0, 80) : undefined;
       if (typeof query !== 'string' || typeof expect !== 'string' || !query.trim() || !expect.trim()) return { outside };
       const trial = { query: oneLine(query).slice(0, 500), expect: oneLine(expect).slice(0, 100) };
+      if (!/[\p{L}\p{N}]/u.test(trial.expect)) return { outside }; // A quotation mark tells nothing.
       if (plainly(trial.query).includes(plainly(trial.expect))) return { outside }; // Repeating the question would pass.
       // Worked out once more by a session that does not see the first answer: a wrong or a chance wording would turn right code down.
-      const { content: second } = await this.provider!.chat([{ role: 'user', content: `A program does this: ${JSON.stringify(description)}\n\nSomebody asks it: ${JSON.stringify(trial.query)}\n\nWork out the right answer step by step, checking each step. Then write a last line that begins with "ANSWER:" and has what the program should answer.` }],
+      const { content: second } = await this.provider!.chat([{ role: 'user', content: `A program does this: ${JSON.stringify(description)}\n\nSomebody asks it: ${JSON.stringify(trial.query)}\n\nWork out the right answer step by step, checking each step. Then write a last line that begins with "ANSWER:" and has what the program should answer. If programs that all do this rightly could give quite different answers, as with a joke or a poem, write only "ANSWER: VARIES" instead.` }],
         { temperature: 0, max_tokens: 1000, ...(this.model ? { model: this.model } : {}) });
+      if (/ANSWER:\W*VARIES\W*$/.test(second ?? '')) return { outside };
       return { outside, trial: has(/ANSWER:([\s\S]*)$/.exec(second ?? '')?.[1] ?? '', trial.expect) ? trial : undefined };
     } catch { return undefined; }
   }

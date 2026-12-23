@@ -86,6 +86,8 @@ const state = z.object({
   stuck: z.object({ why: z.string(), since: z.number(), times: z.int() }).optional(),
   /** The last finished CI run of main that was looked at, so that one run counts once. */
   mainRun: z.string().optional(),
+  /** When it last looked. */
+  mainLooked: z.number().optional(),
   attempts: z.record(z.string(), attempt).default({}),
 });
 export type State = z.infer<typeof state>;

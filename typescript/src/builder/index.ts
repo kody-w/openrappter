@@ -1773,8 +1773,9 @@ export async function followMain(home: string, deps: Deps): Promise<string[]> {
     const [run] = z.object({ databaseId: z.number(), conclusion: z.string().nullish() }).array().parse(JSON.parse(await deps.gh('run', 'list', '-R', repo,
       '--workflow', 'ci.yml', '--branch', 'main', '--event', 'push', '--status', 'completed', '--limit', '1', '--json', 'databaseId,conclusion')));
     const id = run && String(run.databaseId);
-    if (!run || buildState(home).mainRun === id) return [];
     const lines: string[] = [];
+    const looked = () => { const s = buildState(home); s.mainLooked = Date.now(); if (id) s.mainRun = id; storeState(home, s); return lines; };
+    if (!run || buildState(home).mainRun === id) return looked();
     if (run.conclusion === 'success') {
       for (const item of findings(home)) if (item.kind === 'test' && item.subject.endsWith(onMain(''))) settle(home, 'test', item.subject, `all passed on main in run ${id}`);
     } else if (run.conclusion === 'failure') {
@@ -1795,9 +1796,6 @@ export async function followMain(home: string, deps: Deps): Promise<string[]> {
         lines.push(`main: ${onMain(file)}`);
       }
     }
-    const s = buildState(home);
-    s.mainRun = id;
-    storeState(home, s);
-    return lines;
+    return looked();
   } catch (error) { return [`main: could not look (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`]; }
 }

@@ -1259,6 +1259,25 @@ describe('what fails on main on GitHub', () => {
     expect(findings(home).filter(f => f.kind === 'test')).toEqual([]);
   });
 
+  it('is looked at every two hours by itself, also when there is nothing else to do', async () => {
+    configure({ mode: 'pr' });
+    const start = vi.fn(), hour = 3_600_000, now = Date.now();
+    tendBuilder(home, start, now, true);
+    tendBuilder(home, start, now + hour, true);
+    expect(start).not.toHaveBeenCalled();
+    tendBuilder(home, start, now + 2 * hour, true);
+    expect(start).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers({ toFake: ['Date'], now: now + 2 * hour });
+    try { await followMain(home, gh({ databaseId: 9, conclusion: 'success' }, [], {})); } finally { vi.useRealTimers(); }
+    tendBuilder(home, start, now + 3 * hour, true); // It has looked.
+    expect(start).toHaveBeenCalledTimes(1);
+    tendBuilder(home, start, now + 4 * hour, true); // The same run is no news, and looking counts all the same.
+    expect(start).toHaveBeenCalledTimes(2);
+    configure({ mode: 'off' });
+    tendBuilder(home, start, now + 9 * hour, true);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
   it('takes no private text into a finding', async () => {
     const api = gh({ databaseId: 9, conclusion: 'failure' }, [{ databaseId: 1, name: 'TypeScript', conclusion: 'failure', steps: ran }],
       { 1: at('⎯⎯ Failed Tests 1 ⎯⎯\n FAIL  src/a.test.ts > reaches Kitchen-Box\nError: x\n Test Files  1 failed | 9 passed (10)') });

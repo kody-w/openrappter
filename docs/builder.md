@@ -81,7 +81,7 @@ A pull request that conflicts with main gets no checks from GitHub at all. The w
 both sides, with what git says of each, and the same road follows. A test of
 main's that git joined without a conflict stays as git made it, to the byte. Where it is in conflict it must keep its lines,
 whatever is added beside them: only one may become part of a longer line that has both changes, and the reader is shown each
-line that is new there. An outside read can ask for up to three lines of a test to be changed.
+line that is new there; whether a line still means what it did is for the reader to see. An outside read can ask for up to three lines of a test to be changed.
 What main deleted stays deleted.
 
 After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,

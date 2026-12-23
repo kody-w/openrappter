@@ -1505,6 +1505,25 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         ['returns before', `return;\n${added}`], ['turns round', swap(line => line.replace('.toBe(', '.not.toBe('))], ['adds one line to', `${added}\nexpect(mine).toBe(1);`],
       ])('%s, where there is no conflict', async (_, result) => { await elsewhere(result, false); });
 
+      it.each([['/*', '*/'], ['return;', ''], ['if (false) {', '}']])('silences with a line that the file has already (%s): the reader is shown it all the same', async (before, after) => {
+        const has = `import { a } from 'x';\n${old}${before}\n${after}\n`;
+        main('long.test.ts', has);
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        const theirs = lines('theirs', 3);
+        await both('long.test.ts', has.replace('{ a }', '{ a, mine }'), `${has.replace('{ a }', '{ a, theirs }')}${theirs}`, `${has.replace('{ a }', '{ a, mine, theirs }')}${before}\n${theirs}\n${after}`);
+        const shown = readFileSync(join(root, 'read'), 'utf8');
+        for (const at of [32, 34]) expect(shown).toContain(`long.test.ts:${at}: ${before}`);
+      });
+
+      it('may add a test that runs on some systems only, and is told by name of a line that skips', async () => {
+        const add = async (line: string) => {
+          writer(`fs.writeFileSync('src.js',String(Math.random()));fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('long.test.ts',fs.readFileSync('long.test.ts','utf8')+${JSON.stringify('\n')}+${JSON.stringify(line)});` + says());
+          return repair(home, deps(), { id: '7', asked: true, read: 'A test for it.' });
+        };
+        expect((await add("it.skip('x', () => {});")).message).toContain("keeps tests from running: long.test.ts: it.skip('x'");
+        expect(await add("it.skipIf(process.platform === 'win32')('x', () => { expect(result.fails).toBe(0); });")).toMatchObject({ status: 'opened' });
+      });
+
       it('changed in a conflict: the reader is shown each new line, also a bracket', async () => {
         main('long.test.ts', `import { a } from 'x';\n${old}`);
         reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);

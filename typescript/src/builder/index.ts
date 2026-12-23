@@ -370,7 +370,8 @@ ${kinds.map(kind => `- ${kind}`).join('\n')}
 Where both changed the same lines, they lie in the checkout with git's marks. Between <<<<<<< and ======= is main as it is
 today, between ======= and >>>>>>> what this pull request wanted. Read both sides in full first. Settle each so that main
 keeps everything it does now, every line of a test above all, and the change still does what it is for. What main deleted
-or moved stays so; bring over there what the change needs. Leave no mark, and no file whose name git made up.
+or moved stays so; bring over there what the change needs. Leave no mark, and no file whose name git made up. A test of main's that has no mark stays as it lies there, to the byte, even if
+somebody asked for it to change: say so then.
 What lies there without a mark may be right as it is. If main has made the change needless, say {"fixed": false} and why.`;
 /**
  * Main and the pull request as one tree, as GitHub would merge them. The files they do not agree on lie in it with git's marks,
@@ -392,7 +393,7 @@ const linesOf = (text: string) => { const all = new Map<string, number>(); for (
 /** The lines of `was` that are not in `now`, but for those in `may`. */
 const missing = (was: string, now: string, may = new Map<string, number>()) => { const there = linesOf(now); return [...linesOf(was)].flatMap(([line, times]) => Array<string>(Math.max(0, times - (there.get(line) ?? 0) - (may.get(line) ?? 0))).fill(line)); };
 const wordsIn = (line: string) => new Set(line.match(/[\p{L}\p{N}_$]+/gu));
-const skips = (line: string) => /\.(?:skip|skipIf|runIf|todo|fails|only)\b|^x(?:it|test|describe)\b/.test(line);
+const skips = (line: string) => /\b(?:it|test|describe|suite|mark)(?:\.\w+)*\.(?:skip|todo|fails|only)\b|^x(?:it|test|describe)\b/.test(line);
 /**
  * The lines of a test of main's that are gone, but for those that stand there changed: for each a new line that neither main nor
  * the pull request had, and that is no comment. While a conflict is settled nobody asked for main's tests to change, so there the
@@ -1022,7 +1023,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     const madeUp = files.filter(path => /~(?:HEAD|[0-9a-f]{7,40})(?:_\d+)?(?:\/|$)/.test(path));
     // Held against main line by line: as many new lines as were taken out would hide it. Only what the pull request itself had
     // changed there may be missing.
-    const lost: string[] = [], back: string[] = [], altered: string[] = [], added: string[] = [];
+    const lost: string[] = [], back: string[] = [], altered: string[] = [], added: string[] = [], silenced: string[] = [];
     // A test of main's that git joined without a conflict stays as git made it, to the byte: nobody asked for it to change, and
     // there are more ways to silence a test than anybody can list.
     const joined = mend?.unsettled?.length ? (await git('diff-tree', '-r', '--name-only', '--no-renames', '-z', mend.tree, tree)).split('\0')
@@ -1038,11 +1039,14 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       const now = textOf(path), gone = missing(onMain, now, may), settling = !!mend.unsettled?.length;
       const changed = rewritten(gone, now, onMain, wanted ?? before ?? '', settling);
       // A test that is there and does not run is not there.
-      const silenced = missing(now, `${onMain}\n${wanted ?? ''}`).some(skips);
-      if (silenced || changed.length < gone.length) lost.push(path); else altered.push(...changed.map(line => `${path}: ${line.slice(0, 200)}`));
+      silenced.push(...missing(now, `${onMain}\n${wanted ?? ''}`).filter(skips).map(line => `${path}: ${line.slice(0, 200)}`));
+      if (changed.length < gone.length) lost.push(path); else altered.push(...changed.map(line => `${path}: ${line.slice(0, 200)}`));
       // Every one, also a bracket by itself: what stands around a test decides whether it runs.
-      const known = new Set(`${onMain}\n${wanted ?? ''}`.split('\n').map(line => line.trim()));
-      added.push(...now.split('\n').flatMap((line, at) => line.trim() && !known.has(line.trim()) ? [`${path}:${at + 1}: ${line.trim().slice(0, 200)}`] : []));
+      // One that is there more often than on either side is shown wherever it stands: nobody can say which is the new one.
+      const count = (text: string) => { const all = new Map<string, number>(); for (const line of text.split('\n')) all.set(line.trim(), (all.get(line.trim()) ?? 0) + 1); return all; };
+      const [here, mains, prs] = [now, onMain, wanted ?? ''].map(count);
+      const isNew = (line: string) => !!line && here.get(line)! > Math.max(mains.get(line) ?? 0, prs.get(line) ?? 0);
+      added.push(...now.split('\n').flatMap((line, at) => isNew(line.trim()) ? [`${path}:${at + 1}: ${line.trim().slice(0, 200)}`] : []));
     }
     const leak = privateWhere(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
     const hidden = [...await ignored()].filter(x => !before.has(x));
@@ -1061,6 +1065,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       madeUp.length && `${madeUp.join(', ')}: a name git made up for a conflict. Put what is needed where it belongs, and delete it.`,
       back.length && `Main has deleted or moved ${back.join(', ')}, and it is back. Leave it out, and bring what the change needs to where that is now.`,
       touched.length && `Main has the test ${touched.join(', ')}, and it is in no conflict. Leave it as git joined it, to the byte, and put new tests into another file.`,
+      silenced.length && `A new line in a test that main has keeps tests from running: ${silenced.join('; ')}. Leave it out.`,
       lost.length && `Lines of a test that main has are gone from ${lost.join(', ')}. Put every one back as it is on main.`,
       cut.length && `The repair takes lines out of ${cut.join(', ')}, or deletes it. Keep what the pull request checked.`,
       leak && `The change or your answer contains private text. Use made-up names. It has ${leak}`,

@@ -3,7 +3,8 @@ import type { Command } from 'commander';
 import { build, buildSettings, buildState, followPulls, isStuck, mayStart, next, openPulls, prove, realDeps, repair, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings, workList } from '../findings/pack.js';
-import { vitals } from '../lan/rest-store.js';
+import { resources } from '../lan/homeostasis.js';
+import { enabled } from '../lan/rest-store.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
 
 async function setMode(home: string, mode: 'off' | 'pr' | 'merge', faults?: 'here' | 'pack') {
@@ -13,6 +14,13 @@ async function setMode(home: string, mode: 'off' | 'pr' | 'merge', faults?: 'her
 }
 const words = { off: 'Builder off.', pr: 'Builder on: it opens pull requests; a person merges them.',
   merge: 'Builder on: it opens pull requests and merges the ones the merge rule allows.' };
+
+/** What would hold the builder back in a pause, asked at this moment and not read from the last look. */
+async function cannotRest(home: string) {
+  if (!enabled(home)) return 'resting is switched off (homeostasis in config.json), and the builder is part of it';
+  const { memory, disk, memoryGB, diskGB } = await resources(home);
+  return !memory ? `this machine is short of memory (${memoryGB.toFixed(1)} GB to spare)` : !disk ? `this machine is short of disk (${Math.floor(diskGB)} GB left)` : undefined;
+}
 
 export function registerBuilderCommand(program: Command): void {
   const cmd = program.command('builder').description('Fix what this copy noticed going wrong with itself: one finding, one pull request');
@@ -28,7 +36,7 @@ export function registerBuilderCommand(program: Command): void {
       console.log(`${words[opts.merge ? 'merge' : 'pr']} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}`);
     });
   cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
-  cmd.command('status', { isDefault: true }).action(() => {
+  cmd.command('status', { isDefault: true }).action(async () => {
     const home = homeDir();
     const set = buildSettings(home);
     const s = buildState(home);
@@ -40,10 +48,12 @@ export function registerBuilderCommand(program: Command): void {
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
-    const work = !!item || openPulls(s).length > 0, here = vitals(home);
+    const work = !!item || openPulls(s).length > 0;
     if (set.mode !== 'off' && work && isStuck(s)) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
     // It starts only in a pause of this machine. Without a word a machine that never has one looks like a builder that is well.
-    if (set.mode !== 'off' && work && !wait && here?.level === 'alive') console.log(`It starts by itself when this machine rests; now: ${here.reason}.`);
+    if (set.mode === 'off' || !work || wait) return;
+    const why = await cannotRest(home).catch(() => undefined); // What cannot be told is left out.
+    console.log(`It starts by itself once nobody has used this machine for a minute.${why ? ` Now it would not: ${why}.` : ''}`);
   });
   cmd.command('run [finding]').description('Build one finding now')
     .option('--local', 'Stop before pushing; leave the result in the builder\'s own checkout')

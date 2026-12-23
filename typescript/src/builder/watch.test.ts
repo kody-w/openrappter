@@ -35,12 +35,22 @@ describe('the builder that starts by itself', () => {
     expect(ownPath(system).split(delimiter)).toContain(join(homedir(), '.local/bin'));
   });
 
-  it('says what it waits for when this machine has no pause', async () => {
+  it('says what would hold it back, as it is at this moment', async () => {
+    const set = (homeostasis: object) => writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { name: 'A', enabled: false }, builder: { mode: 'pr', repo: 'nobody/none' }, homeostasis }));
+    expect(await command('status')).toContain('once nobody has used this machine for a minute');
+    set({ minFreeGB: 1e6 });
+    expect(await command('status')).toMatch(/Now it would not: this machine is short of memory \([\d.]+ GB to spare\)/);
+    set({ minFreeGB: 0.001, minDiskGB: 1e9 });
+    expect(await command('status')).toContain('short of disk');
+    set({ enabled: false });
+    expect(await command('status')).toContain('resting is switched off');
+    // What the last look wrote down is not asked, so it cannot mislead, nor stop the command when it is damaged.
+    set({ minFreeGB: 0.001, minDiskGB: 0.001 });
     mkdirSync(join(home, 'homeostasis'));
-    writeFileSync(join(home, 'homeostasis', 'vitals.json'), JSON.stringify({ id: 'a'.repeat(43), name: 'A', level: 'alive', reason: 'short of memory', time: 1, gateway: true, pairings: [], signIn: true, version: '1', memoryGB: 1, diskGB: 9, abilities: [], specialties: [] }));
-    expect(await command('status')).toContain('now: short of memory');
+    writeFileSync(join(home, 'homeostasis', 'vitals.json'), '{"level":"alive","reas');
+    expect(await command('status')).not.toContain('would not');
     closeFinding(home, id);
-    expect(await command('status')).not.toContain('short of memory');
+    expect(await command('status')).not.toContain('nobody has used');
   });
 
   it.skipIf(process.platform === 'win32')('says where the owner looks that it cannot start, how often and why, until it can', async () => {

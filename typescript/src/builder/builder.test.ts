@@ -1535,6 +1535,20 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine()).toMatchObject({ repairs: 1, head: tip() });
   });
 
+  it('settles one in code that does not compile while git\'s marks are in it, though installing compiles it', async () => {
+    const seed = join(root, 'seed');
+    mkdirSync(join(seed, 'typescript'));
+    const compiles = `node -e "if(/<{7}/.test(require('fs').readFileSync('../src.js','utf8')))process.exit(2)"`;
+    writeFileSync(join(seed, 'typescript/package.json'), JSON.stringify({ name: 'x', version: '1.0.0', scripts: { prepare: compiles } }));
+    writeFileSync(join(seed, 'typescript/package-lock.json'), JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'x', version: '1.0.0' } } }));
+    main('typescript/.gitignore', 'node_modules/\n');
+    main('src.js', 'main says otherwise');
+    pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+    await followPulls(home, deps());
+    writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');` + says());
+    expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(git(bare, 'show', `${tip()}:src.js`)).toBe('main says otherwise, and fixed');
+  });
   describe('while it settles a conflict', () => {
     const lines = (word: string, n: number) => Array.from({ length: n }, (_, i) => `expect(${word}${i}).toBe(${i});`).join('\n');
     /** The pull request and main both change `file`; the writer leaves `result` there. */

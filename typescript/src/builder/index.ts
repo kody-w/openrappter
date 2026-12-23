@@ -1009,9 +1009,11 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   }
   mkdirSync(join(dir, scratch, 'home'), { recursive: true });
   for (const at of [clean, dir]) writeFileSync(join(at, '.git', 'info', 'exclude'), `${scratch}/\n`);
-  if (existsSync(join(dir, 'typescript', 'package-lock.json'))) {
-    const { code, out } = await deps.run(['npm', 'ci', '--no-audit', '--no-fund'], join(dir, 'typescript'), 10 * minute);
-    if (code !== 0) throw new Error(`npm ci failed: ${tail(out, 300)}`);
+  // npm ci also compiles this package (its prepare script). What is to be repaired may not compile yet, with git's marks in it above
+  // all: then only the scripts of what is installed run, and the checks compile once the writer is done.
+  if (existsSync(join(dir, 'typescript', 'package-lock.json'))) for (const step of mend ? [['ci', '--no-audit', '--no-fund', '--ignore-scripts'], ['rebuild']] : [['ci', '--no-audit', '--no-fund']]) {
+    const { code, out } = await deps.run(['npm', ...step], join(dir, 'typescript'), 10 * minute);
+    if (code !== 0) throw new Error(`npm ${step[0]} failed: ${tail(out, 300)}`);
   }
   const based = Date.now();
   const until = based + set.minutes * minute;

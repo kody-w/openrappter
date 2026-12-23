@@ -117,13 +117,12 @@ const mergeable = [
   /^typescript\/src\/logging\/[\w./-]+\.ts$/, /^typescript\/src\/tui\/(?!gateway-client|interactive|slash-commands|bar|index)[\w-]+(\.test)?\.ts$/,
 ];
 /**
- * What a live run really tries: the steps of an update, starting and stopping the gateway, the look at its health. Not what it
- * only loads. Who may approve, sign in, pair or merge is in none of these files, nor is the choice whether to update without asking.
+ * Where a live run says enough. The updater, the gateway's start, the database module and the stall watch are NOT here although a
+ * run goes through them: it sees that they work, not that they still refuse. An outside reader took out the gateway's sign-in, the
+ * watch behind the automatic way back, and the respect for open cards, and neither the tests nor the run noticed. They can come
+ * here once the run itself tries what must be refused.
  */
-const tried = [
-  /^changes\/[\w-]+\.md$/, /^typescript\/src\/update\/(index|detach|update\.test)\.ts$/, /^typescript\/src\/cli\/(__tests__\/)?gateway(\.test)?\.ts$/,
-  /^typescript\/src\/storage\/native(\.test)?\.ts$/, /^typescript\/src\/lan\/(activity|inventory-cache|stall-watch)(\.test)?\.ts$/,
-];
+const tried = [/^changes\/[\w-]+\.md$/, /^typescript\/src\/lan\/(activity|inventory-cache)\.ts$/];
 export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> = { mergePaths: [] }, proven = false) => files.filter(f =>
   f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || proven && tried.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));
 

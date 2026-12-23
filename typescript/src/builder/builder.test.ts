@@ -609,7 +609,7 @@ describe('merging its own', () => {
   });
 
   describe('what held on a live member', () => {
-    const updater = 'typescript/src/update/index.ts';
+    const updater = 'typescript/src/lan/activity.ts';
     const opened = (lived: string | undefined, file = updater) => {
       const f = note(home, 'stall', 'gateway', 'It stalled')!;
       open(f);
@@ -636,10 +636,10 @@ describe('merging its own', () => {
     it('never covers who may approve, sign in, pair or merge, nor what nobody listed', () => {
       const set = { mergePaths: [] };
       const kept = ['needs/index.ts', 'lan/gate.ts', 'lan/peers.ts', 'lan/server.ts', 'lan/judge.ts', 'lan/homeostasis.ts', 'lan/discovery.ts', 'gateway/server.ts', 'gateway/later.ts', 'gateway/methods/auth-methods.ts', 'security/ask-first.ts',
-        'cli/login.ts', 'cli/lease.ts', 'cli/builder.ts', 'cli/doctor.ts', 'update/state.ts', 'update/follow.ts', 'builder/state.ts', 'builder/index.ts', 'builder/trial.ts', 'findings/index.ts', 'something/new.ts']
+        'cli/login.ts', 'cli/lease.ts', 'cli/builder.ts', 'cli/doctor.ts', 'update/state.ts', 'update/follow.ts', 'update/index.ts', 'update/detach.ts', 'update/update.test.ts', 'cli/gateway.ts', 'storage/native.ts', 'lan/stall-watch.ts', 'lan/activity.test.ts', 'builder/state.ts', 'builder/index.ts', 'builder/trial.ts', 'findings/index.ts', 'something/new.ts']
         .map(f => `typescript/src/${f}`).concat('.github/workflows/ci.yml', 'typescript/package.json', 'typescript/package-lock.json', 'install.sh', 'docs/hive-protocol.md', 'docs/builder.md');
       expect(needsPerson(kept, set, true)).toEqual(kept);
-      expect(needsPerson([updater, 'typescript/src/update/update.test.ts', 'changes/x.md'], set, true)).toEqual([]);
+      expect(needsPerson([updater, 'changes/x.md'], set, true)).toEqual([]);
       expect(needsPerson([updater], set)).toEqual([updater]);
     });
   });

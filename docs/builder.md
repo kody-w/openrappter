@@ -134,8 +134,8 @@ merge those yourself. To give your word once for more places, name them:
 ```
 
 `openrappter builder on --merge --proven` lets it also merge a fix that **ran on a live member at exactly that commit and held at every
-step**, in the places such a run really tries: the steps of an update, starting and stopping the gateway, its health (`tried` in
-`state.ts`). All of the list above still holds. A run that could not be made counts as none, and a commit that took in main since is
+step**, in the few places where such a run says enough (`tried` in `state.ts`). The updater and the gateway are not among them: a run shows
+that they work, not that they still refuse what they must. All of the list above still holds. A run that could not be made counts as none, and a commit that took in main since is
 another commit. It is off until you turn it on, and it never covers approvals, sign-in, pairing, the choice to update without asking,
 the merge rule or the builder.
 

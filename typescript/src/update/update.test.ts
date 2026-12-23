@@ -725,7 +725,7 @@ describe('self-update', () => {
       const minute = 60_000, sha = (n: number) => String(n).padStart(8, '0') + 'd'.repeat(32);
       const pack = Array.from({ length: count }, (_, i) => ({ id: `m${i}`, at: 0, since: -1e9, applied: -1e9, proven: [] as string[], moved: [] as number[], s: state() }));
       const silent = { id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 };
-      const day = 24 * 60, end = stuck ? 2 * day : day, from = stuck ? day : 0;
+      const day = 24 * 60, end = stuck ? 2 * day : day, from = stuck ? 3 * 60 : 0;
       let tip = 0;
       for (let t = 0; t < end; t++) {
         if (t % 7 === 0) tip++;
@@ -814,7 +814,8 @@ describe('self-update', () => {
         .toMatchObject({ action: 'wait', line: expect.stringContaining('it stalled') });
       expect(decide({ ...base, state: { ...state(), declined: [target] }, members: [] })).toEqual({ action: 'none' });
       const stuck = { id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 };
-      expect(decide({ ...base, state: { ...state(), seen: { [target]: base.now - 25 * 3_600_000 } }, members: [stuck] })).toEqual({ action: 'update' });
+      expect(decide({ ...base, state: { ...state(), seen: { [target]: base.now - 2.9 * 3_600_000 } }, members: [stuck] })).toMatchObject({ action: 'wait' });
+      expect(decide({ ...base, state: { ...state(), seen: { [target]: base.now - 3.1 * 3_600_000 } }, members: [stuck] })).toEqual({ action: 'update' });
     });
   });
 
@@ -982,13 +983,15 @@ describe('self-update', () => {
       expect(updateState(home).bad[to]).toMatchObject({ reason: 'by hand' });
     });
 
-    it('waits a day for a member that never moves, and not another day for each build', async () => {
+    it('waits three hours for a member that does not move, and not three more for each build', async () => {
       writeFileSync(join(home, 'config.json'), JSON.stringify({ update: { mode: 'auto' } }));
       const s = seam({ members: async () => [{ id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 }] });
       const hour = 3_600_000;
       let to = commit(origin, 'typescript/src.txt', 'two');
       expect(await follow(home, local, s)).toEqual([expect.stringContaining('A takes build')]);
-      s.time += 25 * hour;
+      s.time += 2 * hour;
+      expect(await follow(home, local, s)).toEqual([expect.stringContaining('A takes build')]);
+      s.time += 1.1 * hour;
       expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]);
       expect(await update(home, deps(), { root: install, to })).toMatchObject({ status: 'updated' });
       s.time += hour;

@@ -49,6 +49,8 @@ GOOD = {"Linux": ["success"], "Mac": ["success"]}
     ([{"Mac": ["failure", "cancelled"]}, GOOD], 1, "Broken: Mac"),
     ([{"Mac": ["failure", "success"]}, GOOD], 0, "main is well"),
     ([*[{"Linux": ["success"], "Mac": ["cancelled"]}] * 20, {"Mac": ["failure"]}, GOOD], 1, "00000020 change 20"),
+    # Any merge since it was last good may have done it, also those beyond the first look.
+    ([*[{"Mac": ["cancelled"]}] * 14, {"Mac": ["failure"]}, *[{"Mac": ["cancelled"]}] * 5, GOOD], 1, "00000019 change 19"),
     ([*[{"Linux": ["success"], "Mac": ["cancelled"]}] * 20], 2, "20 merges from Mac"),
     ([{**GOOD, "App": ["cancelled"]}, {**GOOD, "App": ["skipped"]}], 0, "last 2 merges: App"),
     ([GOOD] * 20 + [{"Old name": ["failure"]}], 0, "main is well"),

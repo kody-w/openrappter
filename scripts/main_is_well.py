@@ -60,7 +60,7 @@ def gh(path, pick):
 
 
 def look(base, most):
-    """Ask the newest merges first, and older ones only while a check has no answer."""
+    """Ask the newest merges first, and older ones only while a check has no good answer."""
     # CI's own runs on main, newest first. The tidy job and the like are not about the code.
     runs = gh(f"{base}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page={most}",
               ".workflow_runs[]|{id,sha:.head_sha,title:.display_title}")
@@ -76,7 +76,9 @@ def look(base, most):
             # A check that only older merges had is gone or has another name.
             names = names or {name for said in checks.values() for name, _ in said}
             found = verdicts(list(titles), checks, names)
-            if all(state in ("well", "broken") for state, _ in found.values()):
+            # For a broken one that is the merge where it was last good: any since then may have done it.
+            if all(state == "well" or state == "broken" and any((name, "success") in said for said in checks.values())
+                   for name, (state, _) in found.items()):
                 break
     return titles, found
 
@@ -98,6 +100,7 @@ def main():
             print(f"  {sha[:8]} {titles[sha]}")
     if having["broken"]:
         print("Failed by chance? Run that check again; a good answer clears it.")
+        print("Renamed or taken away since? Look at the merges after that alone: --most <how many>.")
         print("Merge nothing but the mend or the undo. To undo one, on a branch from main: git revert <commit>  (a merge commit: git revert -m 1 <commit>)")
         return 1
     if having["unknown"] or not having["well"]:

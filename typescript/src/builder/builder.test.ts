@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { addMiss, misses } from './misses.js';
@@ -653,6 +653,15 @@ describe('merging its own', () => {
       writeFileSync(join(home, 'build', 'state.json'), JSON.stringify({ runs: [], attempts: {} }));
       expect(buildState(home).score).toEqual([]);
     });
+  });
+
+  it.each([['switched off', { mode: 'off' }], ['left to a person', { mode: 'pr' }]])('does not merge what was %s while it was looking at GitHub', async (_, now) => {
+    open(note(home, 'stall', 'gateway', 'It stalled')!);
+    pr = green;
+    configure({ mode: 'merge' });
+    const real = deps();
+    expect((await followPulls(home, { ...real, gh: async (...args) => { const out = await real.gh(...args); if (args[1] === 'view') configure(now); return out; } }))[0]).toContain('merging is left to a person');
+    expect(did('merge')).toEqual([]);
   });
 
   it('needs every named check to have run and passed, not only nothing to have failed', async () => {
@@ -1823,4 +1832,33 @@ it.skipIf(process.platform === 'win32')('ends the live member of a builder that 
     expect(['live-aB3dEf', 'live-aB3dEg', 'live-aB3dEh'].map(name => existsSync(join(root, name)))).toEqual([false, true, true]);
     expect([busy, other].map(p => p.exitCode ?? p.signalCode)).toEqual([null, null]);
   } finally { busy.kill(); other.kill(); }
+});
+
+it.skipIf(process.platform === 'win32')('sweeps no link, knows a member of another node, and keeps the note while something is left', async () => {
+  const gone = spawn(process.execPath, ['-e', '']);
+  await new Promise(done => gone.once('exit', done));
+  const folder = (name: string) => { mkdirSync(join(root, name), { recursive: true }); writeFileSync(join(root, name, 'builder'), String(gone.pid)); return join(root, name); };
+  const start = (at: string, node = process.execPath) => {
+    const entry = join(at, 'install', 'typescript', 'dist', 'index.js');
+    mkdirSync(join(entry, '..'), { recursive: true });
+    writeFileSync(entry, 'setTimeout(() => {}, 600000)');
+    return spawn(node, [realpathSync(entry), '--daemon'], { stdio: 'ignore' });
+  };
+  const theirs = start(join(root, 'theirs')); // Somebody else's program, which a link in a leftover folder leads to.
+  symlinkSync(join(root, 'theirs'), join(folder('live-aB3dE1'), 'm'));
+  symlinkSync(folder('elsewhere'), join(root, 'live-aB3dE2'));
+  mkdirSync(join(root, 'old')); symlinkSync(process.execPath, join(root, 'old', 'node')); // The name it was started by is another one.
+  const older = start(join(folder('live-aB3dE3'), 'm'), join(root, 'old', 'node'));
+  const stuck = join(folder('live-aB3dE4'), 'm', 'kept');
+  mkdirSync(stuck, { recursive: true }); writeFileSync(join(stuck, 'x'), 'x'); chmodSync(stuck, 0o500);
+  try {
+    const ended = new Promise(done => older.once('exit', (_, signal) => done(signal)));
+    sweepLive(root);
+    expect(await ended).toBe('SIGKILL');
+    expect(theirs.exitCode ?? theirs.signalCode).toBeNull();
+    expect(existsSync(join(root, 'theirs', 'install'))).toBe(true);
+    expect(existsSync(join(root, 'elsewhere', 'builder'))).toBe(true);
+    expect(existsSync(join(root, 'live-aB3dE3'))).toBe(false);
+    if (process.getuid?.()) expect(existsSync(join(root, 'live-aB3dE4', 'builder'))).toBe(true); // Root removes it all the same.
+  } finally { theirs.kill(); if (existsSync(stuck)) chmodSync(stuck, 0o700); }
 });

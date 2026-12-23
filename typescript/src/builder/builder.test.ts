@@ -4,12 +4,13 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { addMiss, misses } from './misses.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { findingId, findings, note, type Finding } from '../findings/index.js';
+import { closeFinding, findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
   storeState, sweepLive, type Deps } from './index.js';
 import { toRepair } from './state.js';
+import { steps, upNext } from './growth.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
 
@@ -192,6 +193,82 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(holdsMerge(buildSettings(home), a, {} as never)).toBe('another member asked for it, so a person merges it');
     configure({});
     expect(await build(home, deps(), { asked: true, id: 'ffff' })).toMatchObject({ status: 'nothing' });
+  });
+
+  it('takes a step of growth from main when nothing is broken and the owner allows it, and never merges that by itself', async () => {
+    const step = '# It greets a new neighbour\n\n## Why\nThey meet.\n\n## Done when\nA test shows it.\n\n## Leave alone\nWho may approve.\n';
+    const installed = join(root, 'installed');
+    git(root, 'clone', '-q', bare, installed);
+    const lies = (name: string, text?: string) => {
+      mkdirSync(join(installed, 'growth'), { recursive: true });
+      if (text === undefined) rmSync(join(installed, name)); else writeFileSync(join(installed, name), text);
+      git(installed, 'add', '-A'); git(installed, 'commit', '-qm', 'a step'); git(installed, 'push', '-q', 'origin', 'main');
+    };
+    lies('growth/greet.md', step);
+    lies('growth/vague.md', '# Be better\n\n## Why\n\n## Done when\nIt is.\n');
+    expect(steps(installed)).toMatchObject([{ job: { subject: 'It greets a new neighbour' } }, { file: 'growth/vague.md', wrong: 'it says nothing under "## Why" and "## Leave alone"' }]);
+    const start = vi.fn();
+    const tend = () => tendBuilder(home, start, Date.now(), true, () => installed);
+    configure({ mode: 'merge' });
+    tend();
+    expect(start).not.toHaveBeenCalled();
+    expect(await build(home, deps())).toMatchObject({ status: 'nothing' });
+
+    configure({ mode: 'merge', grow: true });
+    // A fault comes first.
+    const fault = note(home, 'stall', 'gateway', 'It stalled')!;
+    expect(upNext(home, buildSettings(home), buildState(home), installed)?.id).toBe(fault.id);
+    closeFinding(home, fault.id, 'gone');
+    tend();
+    expect(start).toHaveBeenCalledTimes(1);
+    writer(`if(task.includes('Take growth/greet.md away: what lies'))fs.rmSync('growth/greet.md');fs.writeFileSync('told.txt',task);` + fixes + says());
+    expect(await build(home, deps())).toMatchObject({ status: 'opened' });
+    const [id, a] = Object.entries(buildState(home).attempts)[0];
+    expect(git(bare, 'show', `build/${id}:told.txt`)).toContain('> A test shows it.');
+    expect(git(bare, 'ls-tree', '--name-only', `build/${id}`, 'growth/')).toBe('growth/vague.md');
+    expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain('**Answers** the step in `growth/greet.md`');
+    expect(readFileSync(join(home, 'build/body.md'), 'utf8')).toContain('it is a step of growth, and the builder never merges one');
+    expect(holdsMerge(buildSettings(home), a, {} as never)).toBe('it adds something new, so somebody else judges and merges it');
+    // A build from before there were steps knows neither this kind nor the field. It can read the rest, and leaves the merge to a person.
+    expect(a).toMatchObject({ foreign: true, step: { kind: 'growth' } });
+    expect(a.fault).toBeUndefined();
+    expect(holdsMerge(buildSettings(home), { ...a, step: undefined }, {} as never)).toContain('a person merges it');
+
+    // One at a time, and the one that waits does not stand in the way of a fault.
+    lies('growth/later.md', step.replace('greets', 'visits'));
+    configure({ mode: 'merge', grow: true, maxOpen: 1, perDay: 9 });
+    expect(upNext(home, buildSettings(home), buildState(home), installed)).toBeUndefined();
+    const second = note(home, 'stall', 'gateway', 'It stalled again')!;
+    writer(fixes + says());
+    expect(await build(home, deps())).toMatchObject({ status: 'opened' });
+    expect(buildState(home).attempts[second.id].outcome).toBe('opened');
+    expect(await build(home, deps())).toMatchObject({ status: 'refused', message: expect.stringContaining('1 pull requests of its own') });
+
+    // Taken back on main: its pull request is not repaired by itself any more.
+    lies('growth/greet.md');
+    const s = buildState(home);
+    s.attempts[id].broken = { head: s.attempts[id].head! };
+    storeState(home, s);
+    pr = { number: 7, title: 't', body: 'b', state: 'OPEN', isDraft: false, headRefOid: s.attempts[id].head, mergeStateStatus: 'DIRTY', files: [{ path: 'src.js' }], reviews: [], comments: [], statusCheckRollup: [] };
+    expect(await repair(home, deps())).toMatchObject({ status: 'nothing', message: expect.stringContaining('growth/greet.md is not on main any more') });
+    expect(buildState(home).attempts[id].broken).toBeUndefined();
+    if (process.env.KEEP_STATE) writeFileSync(process.env.KEEP_STATE, readFileSync(join(home, 'build/state.json')));
+  });
+
+  it('leaves a step that was changed or taken back on main since this copy was installed', async () => {
+    const installed = join(root, 'installed');
+    git(root, 'clone', '-q', bare, installed);
+    mkdirSync(join(installed, 'growth'));
+    writeFileSync(join(installed, 'growth/greet.md'), '# Greet\n\n## Why\nw\n\n## Done when\nd\n\n## Leave alone\nl\n');
+    git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'never on main');
+    const other = join(installed, 'growth/other.md'), text = '# Other\r\n\r\n## Why\r\n\r\nw\r\n\r\n## Done when\r\nd\r\n\r\n## Leave alone\r\nl\r\n'; // As Windows writes it.
+    configure({ mode: 'pr', grow: true });
+    expect(await build(home, deps())).toEqual({ status: 'nothing', message: 'growth/greet.md is not on main any more as it was; nothing to build.' });
+    expect(did('create')).toEqual([]);
+    // The one behind it has its turn.
+    writeFileSync(other, text);
+    git(installed, 'add', '.'); git(installed, 'commit', '-qm', 'another');
+    expect(upNext(home, buildSettings(home), buildState(home), installed)?.file).toBe('growth/other.md');
   });
 
   it('opens a draft that says so when the reader still objects', async () => {

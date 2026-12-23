@@ -1767,6 +1767,8 @@ const mainJobs = z.object({ jobs: z.object({ databaseId: z.number(), name: z.str
  * A job that was cancelled, or failed before a step ran (it never got a runner), is no test that failed. All green settles them.
  */
 export async function followMain(home: string, deps: Deps): Promise<string[]> {
+  // Looking counts also when it fails, or a copy that cannot reach GitHub would start a tick every half hour for good.
+  const begun = buildState(home); begun.mainLooked = Date.now(); storeState(home, begun);
   const repo = await sourceRepo(buildSettings(home));
   if (!repo) return [];
   try {
@@ -1774,7 +1776,7 @@ export async function followMain(home: string, deps: Deps): Promise<string[]> {
       '--workflow', 'ci.yml', '--branch', 'main', '--event', 'push', '--status', 'completed', '--limit', '1', '--json', 'databaseId,conclusion')));
     const id = run && String(run.databaseId);
     const lines: string[] = [];
-    const looked = () => { const s = buildState(home); s.mainLooked = Date.now(); if (id) s.mainRun = id; storeState(home, s); return lines; };
+    const looked = () => { const s = buildState(home); if (id) s.mainRun = id; storeState(home, s); return lines; };
     if (!run || buildState(home).mainRun === id) return looked();
     if (run.conclusion === 'success') {
       for (const item of findings(home)) if (item.kind === 'test' && item.subject.endsWith(onMain(''))) settle(home, 'test', item.subject, `all passed on main in run ${id}`);

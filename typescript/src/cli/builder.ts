@@ -99,9 +99,10 @@ export function registerBuilderCommand(program: Command): void {
     const home = homeDir();
     const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
     let blind = '';
-    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) { deps.log(text); if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.'; }
+    const say = (text: string) => { deps.log(text); if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.'; };
+    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) say(text);
     // What fails on main is a finding too, or nobody but a person reading failed runs sees it.
-    for (const text of await followMain(home, deps)) deps.log(text);
+    for (const text of await followMain(home, deps)) say(text);
     // Finish what is open before starting something new.
     const mended = await repair(home, deps);
     const done = mended.status === 'nothing' ? await build(home, deps) : mended;

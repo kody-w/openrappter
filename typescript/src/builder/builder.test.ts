@@ -1278,6 +1278,19 @@ describe('what fails on main on GitHub', () => {
     expect(start).toHaveBeenCalledTimes(2);
   });
 
+  it('waits two hours again also when it could not look', async () => {
+    configure({ mode: 'pr' });
+    const start = vi.fn(), hour = 3_600_000, now = Date.now();
+    tendBuilder(home, start, now - 2 * hour, true);
+    const none: Deps = { ...deps(), gh: async () => { throw new Error('spawn gh ENOENT'); } };
+    expect(await followMain(home, none)).toEqual([expect.stringContaining('spawn gh ENOENT')]);
+    expect(buildState(home).mainRun).toBeUndefined();
+    tendBuilder(home, start, now + hour, true);
+    expect(start).not.toHaveBeenCalled();
+    tendBuilder(home, start, now + 2.1 * hour, true);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
   it('takes no private text into a finding', async () => {
     const api = gh({ databaseId: 9, conclusion: 'failure' }, [{ databaseId: 1, name: 'TypeScript', conclusion: 'failure', steps: ran }],
       { 1: at('⎯⎯ Failed Tests 1 ⎯⎯\n FAIL  src/a.test.ts > reaches Kitchen-Box\nError: x\n Test Files  1 failed | 9 passed (10)') });

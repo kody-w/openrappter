@@ -5,8 +5,8 @@ Every CI check has a last real answer on main. A cancelled or unfinished check i
 asked. If the last answer of any check is a failure, main is broken: merge nothing but the mend or the undo. The commits
 that may have done it are those after the last good answer, up to the failed one.
 
-Exit code 0: nothing is known to be broken; a check without any answer is named. 1: broken. 2: cannot tell, which is not
-a yes.
+Exit code 0: well; a check that only some changes ask for, and that never answered, is named. 1: broken. 2: cannot tell,
+which is not a yes.
 """
 
 import argparse
@@ -17,15 +17,27 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 BROKEN = ("failure", "timed_out", "startup_failure", "action_required")
+STEP = 15  # Merges asked at once.
 
 
-def verdicts(commits, checks):
+def answers(jobs):
+    """One (name, conclusion) for each job of a run: its newest real answer. A check that is being run again has none yet,
+    so what it said before still stands."""
+    said = {}
+    for job in sorted(jobs, key=lambda job: job["attempt"]):
+        if job["conclusion"] in ("success", *BROKEN) or job["name"] not in said:
+            said[job["name"]] = job["conclusion"]
+    return list(said.items())
+
+
+def verdicts(commits, checks, names=None):
     """The last real answer of every check. `commits` is newest first; `checks` maps a sha to its (name, conclusion) pairs.
 
-    Gives {name: (state, commits that may have done it, newest first)}; state is well, broken or unknown.
+    Gives {name: (state, commits)}. well: the commit that answered. broken: those that may have done it, newest first.
+    unknown: none. unneeded: no answer, and skipped at least once, so it is one that only some changes ask for.
     """
     found = {}
-    for name in sorted({name for sha in commits for name, _ in checks[sha]}):
+    for name in sorted(names or {name for sha in commits for name, _ in checks[sha]}):
         found[name] = ("unknown", [])
         for at, sha in enumerate(commits):
             said = [conclusion for check, conclusion in checks[sha] if check == name]
@@ -34,56 +46,69 @@ def verdicts(commits, checks):
                 found[name] = ("broken", commits[at:since])
                 break
             if "success" in said:
-                found[name] = ("well", [])
+                found[name] = ("well", [sha])
                 break
-        # A check that was only ever skipped was not needed.
-        if found[name][0] == "unknown" and all(c == "skipped" for sha in commits for n, c in checks[sha] if n == name):
-            del found[name]
+        if found[name][0] == "unknown" and any((name, "skipped") in checks[sha] for sha in commits):
+            found[name] = ("unneeded", [])
     return found
 
 
 def gh(path, pick):
-    out = subprocess.run(["gh", "api", path, "--jq", pick], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    out = subprocess.run(["gh", "api", path, "--jq", pick], check=True, capture_output=True, text=True, encoding="utf-8",
+                         timeout=60).stdout
     return [json.loads(line) for line in out.splitlines() if line]
+
+
+def look(base, most):
+    """Ask the newest merges first, and older ones only while a check has no answer."""
+    # CI's own runs on main, newest first. The tidy job and the like are not about the code.
+    runs = gh(f"{base}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page={most}",
+              ".workflow_runs[]|{id,sha:.head_sha,title:.display_title}")
+    titles, checks, names, found = {}, {}, None, {}
+    with ThreadPoolExecutor(8) as pool:
+        for at in range(0, len(runs), STEP):
+            some = runs[at:at + STEP]
+            for run, jobs in zip(some, pool.map(lambda run: gh(
+                    f"{base}/actions/runs/{run['id']}/jobs?filter=all&per_page=100",
+                    ".jobs[]|{name,conclusion,attempt:.run_attempt}"), some)):
+                titles.setdefault(run["sha"], run["title"])
+                checks.setdefault(run["sha"], []).extend(answers(jobs))
+            # A check that only older merges had is gone or has another name.
+            names = names or {name for said in checks.values() for name, _ in said}
+            found = verdicts(list(titles), checks, names)
+            if all(state in ("well", "broken") for state, _ in found.values()):
+                break
+    return titles, found
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "kody-w/openrappter"))
-    parser.add_argument("--commits", type=int, default=15, help="how many merges to look back (default 15)")
+    parser.add_argument("--most", type=int, default=60, help="how many merges to look back at most (default 60)")
     args = parser.parse_args()
-    base = f"repos/{args.repo}"
     try:
-        # CI's own runs on main, newest first. The tidy job and the like are not about the code.
-        runs = gh(f"{base}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page={args.commits}",
-                  ".workflow_runs[]|{id,sha:.head_sha,title:.display_title}")
-        with ThreadPoolExecutor(5) as pool:
-            jobs = list(pool.map(lambda run: gh(f"{base}/actions/runs/{run['id']}/jobs?per_page=100", ".jobs[]|{name,conclusion}"), runs))
-        titles, checks = {}, {}
-        for run, ran in zip(runs, jobs):
-            titles.setdefault(run["sha"], run["title"])
-            checks.setdefault(run["sha"], []).extend((job["name"], job["conclusion"]) for job in ran)
-    except (subprocess.CalledProcessError, OSError) as error:
+        titles, found = look(f"repos/{args.repo}", args.most)
+    except (subprocess.SubprocessError, OSError) as error:
         print(f"Cannot tell: {(getattr(error, 'stderr', None) or str(error)).strip()}")
         return 2
-    found = verdicts(list(titles), checks)
-    broken = {name: suspects for name, (state, suspects) in found.items() if state == "broken"}
-    unknown = [name for name, (state, _) in found.items() if state == "unknown"]
-    for name, suspects in broken.items():
+    having = {state: [name for name in found if found[name][0] == state] for state in ("well", "broken", "unknown", "unneeded")}
+    for name in having["broken"]:
         print(f"Broken: {name}. It came with one of these:")
-        for sha in suspects:
+        for sha in found[name][1]:
             print(f"  {sha[:8]} {titles[sha]}")
-    if broken:
+    if having["broken"]:
         print("Failed by chance? Run that check again; a good answer clears it.")
         print("Merge nothing but the mend or the undo. To undo one, on a branch from main: git revert <commit>  (a merge commit: git revert -m 1 <commit>)")
         return 1
-    good = len(found) - len(unknown)
-    if not good:
-        print("Cannot tell: no check has an answer yet")
+    if having["unknown"] or not having["well"]:
+        print(f"Cannot tell: no answer in the last {len(titles)} merges from {', '.join(having['unknown']) or 'any check'}")
         return 2
-    print(f"main is well: {good} checks, last real answer good")
-    if unknown:
-        print(f"No answer in the last {len(titles)} merges from: {', '.join(unknown)}")
+    print("main is well. The last real answers, and how many merges ago:")
+    for name in having["well"]:
+        sha = found[name][1][0]
+        print(f"  {name}: {sha[:8]}, {list(titles).index(sha)}")
+    if having["unneeded"]:
+        print(f"Not asked for, or cancelled, in the last {len(titles)} merges: {', '.join(having['unneeded'])}")
     return 0
 
 

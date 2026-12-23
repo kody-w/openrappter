@@ -279,7 +279,7 @@ Web dashboard page for browsing and running the 20 Power Prompts demos in the br
 
 ### RPC Methods
 
-Registered in both the method registry (`methods/index.ts`) and directly in the gateway server's built-in methods (`server.ts`):
+Registered by the gateway server (`server.ts`) from `methods/showcase-methods.ts`:
 
 - **`showcase.list`** — Returns `{ demos: DemoInfo[] }` with metadata for all 20 demos (id, name, description, category, agentTypes)
 - **`showcase.run`** — Takes `{ demoId: string }`, runs the demo with inline mock agents, returns `{ demoId, name, status, steps[], totalDurationMs, summary, error? }`

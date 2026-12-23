@@ -3,10 +3,12 @@
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gatherFindings, workList } from '../findings/pack.js';
+import { gatherFindings } from '../findings/pack.js';
 import type { LocalPeer } from '../lan/peers.js';
 import { detach } from '../update/detach.js';
-import { buildSettings, buildState, fixedHere, mayStart, next, openPulls, storeState } from './state.js';
+import { installRoot } from '../update/index.js';
+import { upNext } from './growth.js';
+import { buildSettings, buildState, fixedHere, mayStart, openPulls, storeState } from './state.js';
 
 // A copy run from source (a workbench, a test) never builds by itself.
 const isInstalled = /[\\/]dist[\\/]builder[\\/]$/.test(fileURLToPath(new URL('./', import.meta.url)));
@@ -32,13 +34,13 @@ export async function askPack(home: string, local: LocalPeer | undefined, gather
 }
 
 /** One pass. -> lines for the waiting list. */
-export function tendBuilder(home: string, start = startBuild, now = Date.now(), installed = isInstalled): string[] {
+export function tendBuilder(home: string, start = startBuild, now = Date.now(), installed = isInstalled, root = installRoot): string[] {
   const set = buildSettings(home);
   if (set.invalid) return ['Check the builder settings in config.json; the builder is off until they are right'];
   if (set.mode === 'off' || !installed) return [];
   const s = buildState(home);
-  const wants = !mayStart(set, s, now) && next(workList(home, set.faults, now), s) || openPulls(s).length > 0;
-  if (wants && now - Math.max(s.started, s.followed) >= 30 * 60_000) {
+  const wants = () => !mayStart(set, s, now) && upNext(home, set, s, root(), now) || openPulls(s).length > 0;
+  if (now - Math.max(s.started, s.followed) >= 30 * 60_000 && wants()) {
     s.started = now;
     storeState(home, s);
     start(home);

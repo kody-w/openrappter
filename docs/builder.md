@@ -8,6 +8,7 @@ the new build by itself ([updating](update.md)). That closes the loop.
 openrappter builder on            # start builds while idle; a person merges
 openrappter builder on --merge    # also merge what the merge rule allows
 openrappter builder on --pack     # also work on faults of paired members (see below)
+openrappter builder on --grow     # when nothing is broken, also take a step of growth (see below)
 openrappter builder off
 openrappter builder               # what it did, what is next, what it waits for
 openrappter builder run [id]      # build one finding now
@@ -32,6 +33,31 @@ them ([findings](findings.md)). Know what that agrees to: a task from another me
 this one does not. The text a member sends becomes the job of an assistant that edits code and runs tests here. The
 member is yours and paired, and the assistant is told the text is data; still, a member that was taken over could give it
 work. So what comes of a fault only another member saw is a pull request a person merges, also with `--merge`.
+
+## Steps of growth
+
+Mending keeps it well; it does not make it more than it is. With `--grow` the builder also takes a step towards
+[the goal](growth.md), when no fault is open. Somebody who looks at the goal chooses the step and puts it on `main` as `growth/<name>.md`:
+
+```markdown
+# The step in one line, 120 signs at most
+
+## Why
+How it serves the goal.
+
+## Done when
+What a test or a live run can show. What cannot be put so is not ready for the builder.
+
+## Leave alone
+What it must not touch.
+```
+
+- **Only from `main`**, where a step is read like any change before it goes in. Never from an issue, a comment or a branch: more
+  people can write those. A step that is not on `main` any more as it was is left.
+- **The change takes the file away.** What lies in `growth/` is what is still open, and the branch `build/<id>` says who is at it.
+- **It never merges one by itself**, also with `--merge`: somebody else judges whether this is the growth that was meant.
+- It takes the usual road (writer, checks, reader, breaker, live run) inside `perDay` and `maxOpen`, once. For another try, change the first line.
+- `openrappter builder` names a file that lacks a part. Off until the owner turns it on, like the rest: AI does more by itself with it.
 
 ## One build
 

@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { finding, type Finding } from '../findings/index.js';
+import { finding, kinds, type Finding } from '../findings/index.js';
 import { config, save } from '../lan/peers.js';
 
 const argv = z.string().min(1).array().min(1).refine(a => a.some(s => s.includes('{prompt}')), 'needs a {prompt} argument');
@@ -18,6 +18,8 @@ export const settings = z.object({
   /** Whose faults it works on by itself: those seen here, or also what paired members say is wrong with them. The second
    * lets another member start work here without a card, so it is the owner's to turn on. */
   faults: z.enum(['here', 'pack']).default('here'),
+  /** When no fault is open: also take a step of growth that lies on main (growth.ts). It never merges one by itself. */
+  grow: z.boolean().default(false),
   /** More paths it may merge by itself: a file, or a folder ending in "/". The owner's word, given once. */
   mergePaths: z.string().min(2).array().default([]),
   /** Checks that must have run and passed before it merges by itself. One that is missing or skipped is not a pass. */
@@ -31,6 +33,9 @@ export function buildSettings(home: string): Settings {
   return read.success ? read.data : { ...settings.parse({}), invalid: true };
 }
 
+/** What it works on: a fault, or a step of growth with its whole text and the file it came from. */
+export const job = finding.extend({ kind: z.enum([...kinds, 'growth']), from: z.string().array(), step: z.string().max(8000).optional(), file: z.string().optional() });
+export type Job = z.infer<typeof job>;
 const attempt = z.object({
   at: z.number(), tries: z.int().default(1),
   outcome: z.enum(['building', 'opened', 'draft', 'not-code', 'gave-up', 'stopped', 'merged', 'closed']),
@@ -47,7 +52,7 @@ const attempt = z.object({
   /** Hashes of the titles and texts the builder gave it. Any other is a person's, and stays. */
   words: z.string().array().optional(),
   /** What it was built from. */
-  fault: finding.extend({ from: z.string().array() }).optional(),
+  fault: job.optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */
   foreign: z.boolean().optional(),
   /** Repaired after it was offered, for a fault in it and not for a conflict with main. In words for the score. */
@@ -113,7 +118,7 @@ export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a])
   .map(([id, a]) => ({ id, pr: a.pr!, at: a.mergedAt! })).slice(-50);
 
 /** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
-export function next<T extends Finding>(list: T[], s: State): T | undefined {
+export function next<T extends Pick<Job, 'id' | 'kind' | 'count' | 'first' | 'last'>>(list: T[], s: State): T | undefined {
   return list.filter(f => {
     if (f.kind === 'test' && f.count < 2) return false; // Once is chance.
     const a = s.attempts[f.id];
@@ -178,6 +183,7 @@ export const toRepair = (s: State) => openPulls(s).find(([, a]) => a.broken && a
 export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {
   if (set.mode !== 'merge') return 'merging is left to a person';
   if (a.foreign) return 'another member asked for it, so a person merges it';
+  if (a.fault?.kind === 'growth') return 'it adds something new, so somebody else judges and merges it';
   if (p.isDraft || !a.approved) return 'the second reader still has objections';
   if (p.headRefOid !== a.head) return 'it changed after the second reader read it';
   if (p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';

@@ -1,14 +1,16 @@
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, prove, realDeps, record, repair, storeState } from '../builder/index.js';
+import { steps, upNext } from '../builder/growth.js';
+import { build, buildSettings, buildState, followPulls, mayStart, openPulls, prove, realDeps, record, repair, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
-import { gatherFindings, workList } from '../findings/pack.js';
+import { gatherFindings } from '../findings/pack.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
+import { installRoot } from '../update/index.js';
 
-async function setMode(home: string, mode: 'off' | 'pr' | 'merge', faults?: 'here' | 'pack') {
+async function setMode(home: string, mode: 'off' | 'pr' | 'merge', more: { faults?: 'here' | 'pack'; grow?: boolean } = {}) {
   const { data, path } = config(home);
   const old = typeof data.builder === 'object' ? data.builder : {};
-  await saveConfig({ ...data, builder: { ...old, mode, ...(faults ? { faults } : {}) } }, path);
+  await saveConfig({ ...data, builder: { ...old, mode, ...more } }, path);
 }
 const words = { off: 'Builder off.', pr: 'Builder on: it opens pull requests; a person merges them.',
   merge: 'Builder on: it opens pull requests and merges the ones the merge rule allows.' };
@@ -18,13 +20,14 @@ export function registerBuilderCommand(program: Command): void {
   cmd.command('on').description('Build by itself while the machine is idle (uses your coding assistant\'s plan)')
     .option('--merge', 'Also merge its own pull requests when every line of the merge rule holds')
     .option('--pack', 'Also work on what paired members say is wrong with them. They can then start work here without a card')
-    .action(async (opts: { merge?: boolean; pack?: boolean }) => {
+    .option('--grow', 'When nothing is broken, also take a step of growth that lies on main (growth/<name>.md). Somebody else merges those')
+    .action(async (opts: { merge?: boolean; pack?: boolean; grow?: boolean }) => {
       if (process.platform === 'win32') {
         process.exitCode = 75;
         return console.error('The builder runs on macOS and Linux. Turn it on on a paired member there; it covers this machine\'s kind of fault too.');
       }
-      await setMode(homeDir(), opts.merge ? 'merge' : 'pr', opts.pack ? 'pack' : 'here');
-      console.log(`${words[opts.merge ? 'merge' : 'pr']} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}`);
+      await setMode(homeDir(), opts.merge ? 'merge' : 'pr', { faults: opts.pack ? 'pack' : 'here', grow: !!opts.grow });
+      console.log(`${words[opts.merge ? 'merge' : 'pr']} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}${opts.grow ? ' When none is open it takes a step of growth from main; somebody else merges those.' : ''}`);
     });
   cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
   cmd.command('status', { isDefault: true }).action(() => {
@@ -37,8 +40,9 @@ export function registerBuilderCommand(program: Command): void {
     }
     const { row, good, all, broke } = record(s);
     if (all) console.log(`In a row as it made them: ${row}. Of the last ${all}: ${good}.${broke ? ` Last that was not: #${broke.pr} (${broke.why}).` : ''}`);
-    const item = next(workList(home, set.faults), s);
+    const item = upNext(home, set, s, installRoot());
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
+    if (set.grow) for (const step of steps(installRoot())) if ('wrong' in step) console.log(`Not taken: ${step.file}: ${step.wrong}.`);
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
     if (set.mode !== 'off' && s.stuck) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);

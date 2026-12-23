@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Say whether main is well, before anything more is merged into it. It only reads.
+"""Say whether main is well, before anything more is merged into it. It only reads, unless asked for the undo.
 
 Every CI check has a last real answer on main. A cancelled or unfinished check is no answer, so the commit before it is
 asked. If the last answer of any check is a failure, main is broken: merge nothing but the mend or the undo. The commits
@@ -7,6 +7,9 @@ that may have done it are those after the last good answer, up to the failed one
 
 Exit code 0: well; a check that only some changes ask for, and that never answered, is named. 1: broken. 2: cannot tell,
 which is not a yes.
+
+With --undo, and only when one merge alone can have broken it, the undo is opened as a pull request. It is a proposal: it is
+read, checked and merged like any other, and nothing is merged here. When several may have done it, none is guessed.
 """
 
 import argparse
@@ -14,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 BROKEN = ("failure", "timed_out", "startup_failure", "action_required")
@@ -83,10 +87,45 @@ def look(base, most):
     return titles, found
 
 
+def git(*args, cwd=None):
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, encoding="utf-8", cwd=cwd, timeout=300).stdout.strip()
+
+
+def undo(repo, sha, title, broken):
+    """Open the undo of one merge as a pull request, from a folder of its own. Says what it did."""
+    branch = f"undo/{sha[:8]}"
+    git("fetch", "--quiet", "origin", "main")
+    if git("log", "--format=%h", f"--grep=This reverts commit {sha}", f"{sha}..origin/main"):
+        return f"{sha[:8]} is undone on main already; its checks have to answer first."
+    if git("ls-remote", "--heads", "origin", branch):
+        return f"The undo of {sha[:8]} was offered already, on the branch {branch}."
+    parents = git("show", "--no-patch", "--format=%P", sha).split()
+    with tempfile.TemporaryDirectory() as home:
+        tree = os.path.join(home, "undo")
+        git("worktree", "add", "--quiet", "--detach", tree, "origin/main")
+        try:
+            try:
+                git("revert", "--no-edit", *(["-m", "1"] if len(parents) > 1 else []), sha, cwd=tree)
+            except subprocess.CalledProcessError:
+                return f"{sha[:8]} cannot be undone by itself: later changes build on it. It needs a mend, or an undo by hand."
+            git("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}", cwd=tree)
+        finally:
+            git("worktree", "remove", "--force", tree)
+    body = "\n".join([
+        f"**main is broken:** {', '.join(broken)} failed, and was good on the merge before {sha}. So this undoes that one change.",
+        "", "Written by `scripts/main_is_well.py --undo`; no one has read it yet. It goes in by the merge rule like any other change.",
+        "", "- **Failed by chance?** Run the check again on main. If it is good then, close this.",
+        "- **A mend is ready sooner?** Take that and close this. The undone change is not lost: revert this one to bring it back."])
+    made = subprocess.run(["gh", "api", f"repos/{repo}/pulls", "-f", f"title=Undo: {title}", "-f", f"head={branch}", "-f", "base=main",
+                           "-f", f"body={body}", "--jq", ".html_url"], check=True, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    return f"The undo is offered: {made.stdout.strip()}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "kody-w/openrappter"))
     parser.add_argument("--most", type=int, default=60, help="how many merges to look back at most (default 60)")
+    parser.add_argument("--undo", action="store_true", help="when one merge alone can have broken it, open its undo as a pull request")
     args = parser.parse_args()
     try:
         titles, found = look(f"repos/{args.repo}", args.most)
@@ -95,13 +134,25 @@ def main():
         return 2
     having = {state: [name for name in found if found[name][0] == state] for state in ("well", "broken", "unknown", "unneeded")}
     for name in having["broken"]:
-        print(f"Broken: {name}. It came with one of these:")
-        for sha in found[name][1]:
+        suspects = found[name][1]
+        older = suspects[-1] == list(titles)[-1]
+        print(f"Broken: {name}. It came with one of these{', or an older one' if older else ''}:")
+        for sha in suspects:
             print(f"  {sha[:8]} {titles[sha]}")
     if having["broken"]:
         print("Failed by chance? Run that check again; a good answer clears it.")
         print("Renamed or taken away since? Look at the merges after that alone: --most <how many>.")
         print("Merge nothing but the mend or the undo. To undo one, on a branch from main: git revert <commit>  (a merge commit: git revert -m 1 <commit>)")
+        if args.undo:
+            alone = {name: found[name][1][0] for name in having["broken"]
+                     if len(found[name][1]) == 1 and found[name][1][0] != list(titles)[-1]}
+            if not alone:
+                print("No undo offered: more than one merge may have done it. Run the check on those between to find which.")
+            for sha in dict.fromkeys(alone.values()):
+                try:
+                    print(undo(args.repo, sha, titles[sha], [name for name in alone if alone[name] == sha]))
+                except (subprocess.SubprocessError, OSError) as error:
+                    print(f"No undo offered for {sha[:8]}: {(getattr(error, 'stderr', None) or str(error)).strip()}")
         return 1
     if having["unknown"] or not having["well"]:
         print(f"Cannot tell: no answer in the last {len(titles)} merges from {', '.join(having['unknown']) or 'any check'}")

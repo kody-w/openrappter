@@ -72,3 +72,91 @@ def test_no_answer_from_github_is_not_a_yes(monkeypatch, capsys, error):
     monkeypatch.setattr("sys.argv", ["main_is_well.py"])
     assert well.main() == 2
     assert "Cannot tell" in capsys.readouterr().out
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """A main with four merges on a server of its own; the third is the one that can be undone. Gives a git and the commits."""
+    for name in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
+        monkeypatch.setenv(name, "Test")
+    for name in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.setenv(name, "test@example.invalid")
+    here = tmp_path / "here"
+    well.git("init", "--quiet", "--bare", "--initial-branch=main", str(tmp_path / "server"))
+    well.git("clone", "--quiet", str(tmp_path / "server"), str(here))
+    monkeypatch.chdir(here)
+    well.git("switch", "--quiet", "-c", "main")
+    commits = []
+    for file, text in (("a", "one"), ("b", "one"), ("bad", "x"), ("a", "two")):
+        (here / file).write_text(text)
+        well.git("add", ".")
+        well.git("commit", "--quiet", "-m", f"{file} {text}")
+        commits.insert(0, well.git("rev-parse", "HEAD"))
+    well.git("push", "--quiet", "origin", "main")
+    return commits  # Newest first.
+
+
+def opened(monkeypatch, repo, answers):
+    """Run --undo with these answers of one check, newest first. Gives the exit code and what was asked of GitHub."""
+    asked, real = [], subprocess.run
+
+    def run(args, **kwargs):
+        if args[0] == "gh":
+            asked.append(args)
+            return subprocess.CompletedProcess(args, 0, "https://example.invalid/pull/1\n", "")
+        return real(args, **kwargs)
+
+    def gh(path, pick):
+        if "/jobs" in path:
+            return [{"name": "Mac", "conclusion": answers[int(path.split("/runs/")[1].split("/")[0])], "attempt": 1}]
+        return [{"id": i, "sha": sha, "title": f"change {i}"} for i, sha in enumerate(repo)]
+    monkeypatch.setattr(well.subprocess, "run", run)
+    monkeypatch.setattr(well, "gh", gh)
+    monkeypatch.setattr("sys.argv", ["main_is_well.py", "--repo", "o/r", "--undo"])
+    return well.main(), asked
+
+
+def test_offers_the_undo_of_the_one_merge_that_did_it(monkeypatch, capsys, repo):
+    code, asked = opened(monkeypatch, repo, [None, "failure", "success", "success"])
+    branch = f"undo/{repo[1][:8]}"
+    assert code == 1  # Main stays broken until the undo is merged.
+    assert "The undo is offered: https://example.invalid/pull/1" in capsys.readouterr().out
+    assert len(asked) == 1 and f"head={branch}" in asked[0] and "title=Undo: change 1" in asked[0]
+    assert well.git("diff", "--name-status", "origin/main", f"origin/{branch}") == "D\tbad"
+    assert well.git("rev-parse", "origin/main") == repo[0]
+    assert len(well.git("worktree", "list").splitlines()) == 1
+    # Asked again, it is not offered twice.
+    code, asked = opened(monkeypatch, repo, [None, "failure", "success", "success"])
+    assert (code, asked) == (1, [])
+    assert "offered already" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answers, says", [
+    (["failure", None, "success", "success"], "more than one merge"),
+    ([None, None, None, "failure"], "more than one merge"),  # The oldest one seen: an older one may have done it.
+    ([None, None, "failure", "success"], "undo is offered"),
+    ([None, None, None, "success"], "main is well"),
+])
+def test_guesses_no_merge(monkeypatch, capsys, repo, answers, says):
+    _, asked = opened(monkeypatch, repo, answers)
+    assert says in capsys.readouterr().out
+    assert len(asked) == (says == "undo is offered")
+
+
+def test_an_undo_that_does_not_fit_is_left_to_somebody(monkeypatch, capsys, repo):
+    Path("bad").write_text("y")
+    well.git("commit", "--quiet", "-am", "builds on it")
+    well.git("push", "--quiet", "origin", "main")
+    code, asked = opened(monkeypatch, repo, [None, "failure", "success", "success"])
+    assert (code, asked) == (1, [])
+    assert "needs a mend" in capsys.readouterr().out
+    assert not well.git("ls-remote", "--heads", "origin", "undo/*")
+    assert len(well.git("worktree", "list").splitlines()) == 1
+
+
+def test_an_undo_that_is_in_already_is_waited_for(monkeypatch, capsys, repo):
+    well.git("revert", "--no-edit", repo[1])
+    well.git("push", "--quiet", "origin", "main")
+    code, asked = opened(monkeypatch, repo, [None, "failure", "success", "success"])
+    assert (code, asked) == (1, [])
+    assert "undone on main already" in capsys.readouterr().out

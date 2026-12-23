@@ -2086,6 +2086,16 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         await repair(home, deps(), { id: '7', asked: true, read: 'src.js: no test for two' });
         expect(readFileSync(join(root, 'read'), 'utf8')).toContain('other.test.ts:1: return;');
       });
+      it.each([['beside a conflict', true], ['without one', false]])('has lost the end of a comment before, %s: the reader is told', async (_, conflict) => {
+        main('other.test.ts', `/* about\n*/\n${added}\n/* the end */\n`);
+        if (conflict) main('src.js', 'theirs');
+        pr = failing(head, conflict ? { mergeStateStatus: 'DIRTY', statusCheckRollup: [] } : {});
+        await followPulls(home, deps());
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('other.test.ts',${JSON.stringify(`/* about\n${added}\n/* the end */\nexpect(two).toBe(2);\n`)});` + says());
+        await repair(home, deps(), { id: '7', asked: true, read: 'src.js: no test for two' });
+        expect(readFileSync(join(root, 'read'), 'utf8')).toContain('other.test.ts: */');
+      });
       it('changes in one line, when only its own reader objected, which no conflict calls for', async () => {
         main('other.test.ts', added);
         main('src.js', 'theirs');

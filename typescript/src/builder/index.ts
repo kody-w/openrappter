@@ -1159,8 +1159,8 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       const may = new Map<string, number>();
       for (const line of missing(before ?? '', wanted ?? before ?? '')) may.set(line, (may.get(line) ?? 0) + 1);
       const now = textOf(path), gone = missing(onMain, now, may), settling = !!mend.unsettled?.includes(path);
-      // Where nothing is in conflict, only an outside read can ask for a line of main's to become another.
-      const changed = settling || mend.read ? rewritten(gone, now, onMain, wanted ?? before ?? '', settling) : [];
+      // Beside a conflict, only an outside read can ask for a line of main's in another file to become another.
+      const changed = settling || mend.read || !mend.unsettled?.length ? rewritten(gone, now, onMain, wanted ?? before ?? '', settling) : [];
       // A test that is there and does not run is not there.
       silenced.push(...missing(now, `${onMain}\n${wanted ?? ''}`).filter(skips).map(line => `${path}: ${line.slice(0, 200)}`));
       if (changed.length < gone.length) lost.push(path); else altered.push(...changed.map(line => `${path}: ${line.slice(0, 200)}`));
@@ -1175,8 +1175,12 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       };
       // A line that only moved is there as often as before, and can end a test just the same.
       const moved = new Set<number>();
-      if (!settling) for (const [, at, n = '1'] of (await git('diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', mend.tree, tree, '--', path)).matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm))
-        for (let i = 0; i < Number(n); i++) moved.add(Number(at) + i);
+      if (!settling) {
+        const diff = await git('diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', mend.tree, tree, '--', path);
+        for (const [, at, n = '1'] of diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) for (let i = 0; i < Number(n); i++) moved.add(Number(at) + i);
+        // Without the end of a comment, what follows it is one too. Such a line has no word, so it is not looked for above.
+        altered.push(...diff.split('\n').filter(line => /^-(?!--)/.test(line) && line.slice(1).trim() && !/[\p{L}\p{N}]/u.test(line)).map(line => `${path}: ${line.slice(1).trim().slice(0, 200)}`));
+      }
       added.push(...now.split('\n').flatMap((line, at) => isNew(line.trim()) || line.trim() && moved.has(at + 1) ? [`${path}:${at + 1}: ${line.trim().slice(0, 200)}`] : []));
     }
     const leak = privateWhere(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));

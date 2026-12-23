@@ -417,7 +417,9 @@ const linesOf = (text: string) => { const all = new Map<string, number>(); for (
 /** The lines of `was` that are not in `now`, but for those in `may`. */
 const missing = (was: string, now: string, may = new Map<string, number>()) => { const there = linesOf(now); return [...linesOf(was)].flatMap(([line, times]) => Array<string>(Math.max(0, times - (there.get(line) ?? 0) - (may.get(line) ?? 0))).fill(line)); };
 const wordsIn = (line: string) => new Set(line.match(/[\p{L}\p{N}_$]+/gu));
-const skips = (line: string) => /\b(?:it|test|describe|suite|mark)(?:\.\w+)*\.(?:skip|todo|fails|only)\b|^x(?:it|test|describe)\b/.test(line);
+/** Whether a line keeps a test from running. Two things look like it and are not: a condition that depends on something, and a field. */
+const skips = (line: string) => /\.(?:skip|skipIf|runIf|todo|fails|only)\b|^x(?:it|test|describe)\b/.test(line
+  .replace(/\.(?:skipIf|runIf)\((?!\s*(?:true|false|none|null|undefined|!|[\d'"`,)]))/gi, '(').replace(/\.fails\b(?!\s*[.(])/g, ''));
 /**
  * The lines of a test of main's that are gone, but for those that stand there changed: for each a new line that neither main nor
  * the pull request had, and that is no comment. While a conflict is settled nobody asked for main's tests to change, so there the
@@ -1066,10 +1068,14 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       silenced.push(...missing(now, `${onMain}\n${wanted ?? ''}`).filter(skips).map(line => `${path}: ${line.slice(0, 200)}`));
       if (changed.length < gone.length) lost.push(path); else altered.push(...changed.map(line => `${path}: ${line.slice(0, 200)}`));
       // Every one, also a bracket by itself: what stands around a test decides whether it runs.
-      // One that is there more often than on either side is shown wherever it stands: nobody can say which is the new one.
+      // One that is there more often than when both sides are simply joined is shown wherever it stands: nobody can say which is
+      // the new one. Against each side alone every bracket of a long file would be new, and hide the one that matters.
       const count = (text: string) => { const all = new Map<string, number>(); for (const line of text.split('\n')) all.set(line.trim(), (all.get(line.trim()) ?? 0) + 1); return all; };
-      const [here, mains, prs] = [now, onMain, wanted ?? ''].map(count);
-      const isNew = (line: string) => !!line && here.get(line)! > Math.max(mains.get(line) ?? 0, prs.get(line) ?? 0);
+      const [here, mains, prs, fork] = [now, onMain, wanted ?? '', before ?? ''].map(count);
+      const isNew = (line: string) => {
+        const [there, own, start] = [mains, prs, fork].map(all => all.get(line) ?? 0);
+        return !!line && here.get(line)! > Math.max(there, own, there + own - start);
+      };
       added.push(...now.split('\n').flatMap((line, at) => isNew(line.trim()) ? [`${path}:${at + 1}: ${line.trim().slice(0, 200)}`] : []));
     }
     const leak = privateWhere(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));

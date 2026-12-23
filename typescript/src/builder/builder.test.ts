@@ -664,6 +664,7 @@ describe('merging its own', () => {
       ['a draft that a person merged', {}, { outcome: 'draft', approved: false }, 'its own reader still objected'],
       ['repaired', {}, { mended: 'repaired after an outside read' }, 'repaired after an outside read'],
       ['failed its checks', {}, { broken: { head } }, 'its checks failed'],
+      ['merged over an objection', {}, { broken: { head, read: 'It fails with two at once.' } }, 'a reader held something against it'],
       ['changed by somebody', { headRefOid: other }, {}, 'somebody else changed it'],
     ])('not one that was %s', async (_, change, attempt, why) => {
       expect(await ended(change, attempt)).toMatchObject({ asMade: 'no', why: expect.stringContaining(why) });

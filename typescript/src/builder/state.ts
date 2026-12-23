@@ -95,7 +95,7 @@ export function keepScore(s: State, id: string, added: 'nobody' | 'main' | 'some
   const a = s.attempts[id];
   if (!a?.pr) return;
   const why = a.outcome === 'closed' ? 'closed without merging' : !a.approved ? 'its own reader still objected' : a.mended ? a.mended :
-    a.broken ? 'its checks failed, or it conflicted with main, and it was not repaired' : added === 'somebody' ? 'somebody else changed it' : '';
+    a.broken?.read ? 'a reader held something against it' : a.broken ? 'its checks failed, or it conflicted with main, and it was not repaired' : added === 'somebody' ? 'somebody else changed it' : '';
   const asMade = why ? 'no' as const : added === 'main' ? 'unclear' as const : 'yes' as const;
   s.score = [...s.score.filter(x => x.pr !== a.pr), { id, pr: a.pr, at, asMade, why }].slice(-100);
 }

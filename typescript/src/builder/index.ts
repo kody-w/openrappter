@@ -17,7 +17,7 @@ import { common, workList } from '../findings/pack.js';
 import { steps, upNext } from './growth.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
-import { buildSettings, buildState, cameBack, conflicts, failedChecks, folder, holdsMerge, keepScore, maxRefusals, maxRepairs, mayStart, needsPerson, next, openPulls, pull, storeState, toRepair,
+import { buildSettings, buildState, cameBack, conflicts, failedChecks, folder, holdsMerge, keepScore, maxRefusals, maxRepairs, mayStart, needsPerson, openPulls, pull, storeState, toRepair,
   type Attempt, type Job as Work, type Settings } from './state.js';
 import { addMiss, misses } from './misses.js';
 import { endAll, liveTrial, type Trial } from './trial.js';

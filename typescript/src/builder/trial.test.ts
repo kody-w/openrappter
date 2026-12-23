@@ -6,7 +6,7 @@ import { generate } from 'selfsigned';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { askedFor, boxed, liveTrial, memberEnv, pace, standIns, unsafe } from './trial.js';
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 120_000 }); // Above what a trial may take on a busy machine: up to 60 s of its own, 20 s for a last answer and 30 s to stop its gateway.
 pace.dies = 1500;
 
 /** A small program with the commands the trial uses: it updates with git, and its gateway answers with its build. */

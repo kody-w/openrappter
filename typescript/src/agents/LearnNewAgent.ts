@@ -79,6 +79,9 @@ const plainly = (text: string) => text.toLowerCase().replace(/\u2212/g, '-').rep
 function has(all: string, text: string) {
   const [there, wanted] = [all, text].map(some => plainly(some).replace(/(?<!\d)\d{1,3}(?:,\d{3})+(?![\d,])/g, number => number.replaceAll(',', ''))); // 1,000 is 1000.
   if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Hangul}]/u.test(wanted)) return there.includes(wanted); // Written without spaces, or with endings.
+  // More exact than was asked for is right as well: 6.21371 is 6.21, and 2.57 is not 2.5.
+  const places = /^\d+\.(\d+)$/.exec(wanted)?.[1].length;
+  if (places && [...there.matchAll(/(?<![\d.]|(?:^|[^\p{L}\p{N}])-)\d+\.\d+(?!\.?\d)/gu)].some(([number]) => number.split('.')[1].length > places && Number(number).toFixed(places) === wanted)) return true;
   const before = /^\d/.test(wanted) ? '(?<!\\d|\\d\\.|(?:^|[^\\p{L}\\p{N}])-)' : '(?<![\\p{L}\\p{N}])';
   const after = /\d$/.test(wanted) ? '(?!\\d|\\.\\d*[1-9])' : wanted.length < 4 ? '(?![\\p{L}\\p{N}])' : '';
   return new RegExp(`${before}${wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${after}`, 'u').test(there);
@@ -470,9 +473,9 @@ export class LearnNewAgent extends BasicAgent {
 ${JSON.stringify(description)}
 
 Write one trial for it, without knowing the code. "query" is what a person would say to it, with every value it needs. "expect" is a short text in the words the program answers with (not in a file it writes) that any right answer contains and a wrong or empty one does not: a result you work out yourself, not a word of the query and not "success". It must be just as right in a year: nothing that depends on today's date or on news.
-The trial must do nothing for real: nothing sent, bought, published, deleted, or changed outside the current folder, and nothing that needs an account, a device or the network. If it writes a file, let it be in the current folder. If no such trial is possible, answer {"query": null}.
+The trial must do nothing for real: nothing sent, bought, published, deleted, or changed outside the current folder, and nothing that needs an account, a device or the network. If it writes a file, let it be in the current folder. Where many different answers are right, as with a joke, a poem or an idea, no word can be expected of them and no such trial is possible. If no such trial is possible, answer {"query": null}.
 
-"outside" says what has to be reached to do this for real, in a few words: a service on the internet, a device, another program. It is null when a program can do it by itself with what it is given and with files.
+"outside" says what has to be reached to do this for real, in a few words: a service on the internet, a device, another program. It is null when a program can do it by itself: with what it is given, with files, or with what can stand in its own code, such as a word list or a set of rules. What changes, such as prices, rates, news or opening hours, has to be reached.
 
 Answer with one JSON object and nothing else: {"query": "...", "expect": "...", "outside": null}` }],
       { temperature: 0, max_tokens: 400, ...(this.model ? { model: this.model } : {}) });
@@ -480,10 +483,12 @@ Answer with one JSON object and nothing else: {"query": "...", "expect": "...", 
       const outside = typeof far === 'string' && far.trim() && !/^(null|none|no|nothing)\b/i.test(far.trim()) ? far.trim().slice(0, 80) : undefined;
       if (typeof query !== 'string' || typeof expect !== 'string' || !query.trim() || !expect.trim()) return { outside };
       const trial = { query: oneLine(query).slice(0, 500), expect: oneLine(expect).slice(0, 100) };
+      if (!/[\p{L}\p{N}]/u.test(trial.expect)) return { outside }; // A quotation mark tells nothing.
       if (plainly(trial.query).includes(plainly(trial.expect))) return { outside }; // Repeating the question would pass.
       // Worked out once more by a session that does not see the first answer: a wrong or a chance wording would turn right code down.
-      const { content: second } = await this.provider!.chat([{ role: 'user', content: `A program does this: ${JSON.stringify(description)}\n\nSomebody asks it: ${JSON.stringify(trial.query)}\n\nWork out the right answer step by step, checking each step. Then write a last line that begins with "ANSWER:" and has what the program should answer.` }],
+      const { content: second } = await this.provider!.chat([{ role: 'user', content: `A program does this: ${JSON.stringify(description)}\n\nSomebody asks it: ${JSON.stringify(trial.query)}\n\nWork out the right answer step by step, checking each step. Then write a last line that begins with "ANSWER:" and has what the program should answer. If programs that all do this rightly could give quite different answers, as with a joke or a poem, write only "ANSWER: VARIES" instead.` }],
         { temperature: 0, max_tokens: 1000, ...(this.model ? { model: this.model } : {}) });
+      if (/ANSWER:\W*VARIES\W*$/.test(second ?? '')) return { outside };
       return { outside, trial: has(/ANSWER:([\s\S]*)$/.exec(second ?? '')?.[1] ?? '', trial.expect) ? trial : undefined };
     } catch { return undefined; }
   }

@@ -225,6 +225,8 @@ export function ownerPick(home: string, id: string) {
   return active[id] && automatic[id] !== active[id] ? active[id] : undefined;
 }
 
+export const activeHash = (home: string, id: string) => choicesConfig.parse(config(home).data.absorb ?? {}).active[id];
+
 export function useVersion(home: string, spec: string) {
   const [name, prefix] = spec.split('@');
   if (!/^[a-f0-9]{6,64}$/.test(prefix)) throw new Error('Choose name@hash');

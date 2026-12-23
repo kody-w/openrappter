@@ -91,7 +91,7 @@ Members take a build **one at a time**:
   which builds it has proven.
 - If any member put a build back, or it did not compile there, no other member takes it. Each says so in Heal's
   waiting list. When a member could not take a build for a reason of its own, the others take it without waiting for it.
-- A member that never moves (its owner has not answered, it is switched off) holds the others for a day, no longer.
+- A member that does not move (its owner has not answered, a laptop is in use or asleep) holds the others for three hours, no longer.
 
 So a bad build stops at the first machine, which undoes it by itself, and the rest of the pack never sees it.
 

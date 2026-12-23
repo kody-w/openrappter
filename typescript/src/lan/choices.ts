@@ -11,7 +11,7 @@ const entry = z.object({
   key: z.string(), action: z.enum(['owner-pick', 'collapse']), active: z.string().optional(),
   judge: z.string().optional(), scores: score.array().optional(), winner: z.string().optional(),
   card: z.string().optional(), margin: z.number().optional(), status: z.string().optional(),
-  snapshot: z.string().optional(), child: z.base64().optional(),
+  snapshot: z.string().optional(), person: z.boolean().optional(), child: z.base64().optional(),
   weld: z.object({ 'welded-from': z.string().array(), by: z.string(), digest: z.string(), sha256: z.string() }).optional(),
 });
 export type Choice = z.infer<typeof entry>;

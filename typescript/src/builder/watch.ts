@@ -1,14 +1,14 @@
 /** The resting step that makes the pack build itself: while the machine is idle, look after open pull requests every
  * half hour and build the next finding. It runs in a process of its own, so a gateway restart does not stop it. */
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gatherFindings } from '../findings/pack.js';
 import type { LocalPeer } from '../lan/peers.js';
 import { detach } from '../update/detach.js';
 import { installRoot } from '../update/index.js';
 import { upNext } from './growth.js';
-import { buildSettings, buildState, fixedHere, mayStart, openPulls, storeState } from './state.js';
+import { buildSettings, buildState, fixedHere, isStuck, mayStart, openPulls, storeState } from './state.js';
 
 // A copy run from source (a workbench, a test) never builds by itself.
 const isInstalled = /[\\/]dist[\\/]builder[\\/]$/.test(fileURLToPath(new URL('./', import.meta.url)));
@@ -21,6 +21,7 @@ const signIns = ['GH_TOKEN', 'GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN', 'CLAUDE_COD
  * that nothing there takes the place of a program of the system.
  */
 export const ownPath = (path = process.env.PATH ?? '', user = homedir()) => [...new Set([...path.split(delimiter).filter(Boolean),
+  dirname(process.execPath), // npm lies beside Node, and with nvm so do the assistants.
   ...['.local/bin', 'bin', '.claude/local', '.npm-global/bin', '.volta/bin', '.bun/bin', 'Library/pnpm', '.local/share/pnpm'].map(dir => join(user, dir)),
   ...(process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin'])])].join(delimiter);
 export const startBuild = (home: string) => { detach(home, 'builder', ['builder', 'tick'], signIns, ownPath()); };
@@ -45,5 +46,5 @@ export function tendBuilder(home: string, start = startBuild, now = Date.now(), 
     storeState(home, s);
     start(home);
   }
-  return [...(s.stuck ? [`The builder cannot start by itself: ${s.stuck.why}`] : []), ...openPulls(s).map(([, a]) => `Pull request #${a.pr}: ${a.waiting ?? 'waiting for its checks'}`)];
+  return [...(isStuck(s) && wants() ? [`The builder cannot start by itself: ${s.stuck.why}`] : []), ...openPulls(s).map(([, a]) => `Pull request #${a.pr}: ${a.waiting ?? 'waiting for its checks'}`)];
 }

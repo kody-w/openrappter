@@ -323,7 +323,9 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await take(next, 'the change installed dependencies and updated itself once more');
 
     at = 'refusing what it must';
-    await door(m, reads, stop);
+    // Two pieces of code start a gateway: the one asked for by hand, and the one in the background that members run.
+    await door(m, reads, stop, 'by hand');
+    await door(m, reads, stop, 'in the background');
     ran.push('a gateway with a token lets in nobody without it');
     // It comes up, answers, and ends a little later: only the watch after an update can see that.
     const [tree2, entry] = [join(dir, 'dies'), 'typescript/src/index.ts'];
@@ -346,11 +348,13 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
 }
 
 /** What a gateway with a token answers to a caller that has none, a wrong one, and the right one. */
-async function door(m: Member, reads: string[], stop: AbortSignal | undefined) {
-  const port = await freePort(), token = randomBytes(24).toString('hex'), home = join(m.dir, 'd');
+async function door(m: Member, reads: string[], stop: AbortSignal | undefined, how: 'by hand' | 'in the background') {
+  const port = await freePort(), token = randomBytes(24).toString('hex'), home = join(m.dir, how === 'by hand' ? 'd' : 'b');
   mkdirSync(home, { recursive: true });
-  const [cmd, ...args] = boxed(m.dir, [process.execPath, join(m.install, 'typescript', 'dist', 'index.js'), 'gateway', '--port', String(port), '--token', token], reads);
-  const child = spawn(cmd, args, { cwd: m.dir, env: { ...m.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) }, detached: true, stdio: 'ignore' });
+  if (how === 'in the background') writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { enabled: false, name: 'TRIAL-2' }, update: { mode: 'off' } }), { mode: 0o600 });
+  const asked = how === 'by hand' ? ['gateway', '--port', String(port), '--token', token] : ['--daemon'];
+  const [cmd, ...args] = boxed(m.dir, [process.execPath, join(m.install, 'typescript', 'dist', 'index.js'), ...asked], reads);
+  const child = spawn(cmd, args, { cwd: m.dir, env: { ...m.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port), ...(how === 'by hand' ? {} : { OPENRAPPTER_TOKEN: token }) }, detached: true, stdio: 'ignore' });
   let ended = false;
   child.once('exit', () => { ended = true; }).once('error', () => { ended = true; });
   const says = async (secret?: string) => {
@@ -365,7 +369,7 @@ async function door(m: Member, reads: string[], stop: AbortSignal | undefined) {
     if (right !== 200) throw new Error(right === undefined ? 'a gateway with a token does not answer' : `the right token is answered with ${right}`);
     for (const [who, secret] of [['without a token', undefined], ['with a wrong token', token.replace(/./g, 'x')]] as const) {
       const got = await says(secret);
-      if (got !== 401) throw new Error(`a caller ${who} is let in (${got})`);
+      if (got !== 401) throw new Error(`a caller ${who} is let in (${got}) by the gateway started ${how}`);
     }
   } finally { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* Gone. */ } }
 }

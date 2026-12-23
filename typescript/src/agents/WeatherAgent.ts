@@ -17,6 +17,12 @@ const weather = z.object({
 export const sky = (code: number) => code === 0 ? 'clear' : code <= 2 ? 'partly cloudy' : code === 3 ? 'overcast' : code <= 48 ? 'fog' : code <= 57 ? 'drizzle'
   : code <= 67 ? 'rain' : code <= 77 ? 'snow' : code <= 82 ? 'rain showers' : code <= 86 ? 'snow showers' : 'thunderstorm';
 
+const states = Object.fromEntries(('AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,DC District of Columbia,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,'
+  + 'IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,'
+  + 'NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,'
+  + 'UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming').split(',').map(one => [one.slice(0, 2).toLowerCase(), one.slice(3).toLowerCase()]));
+const short: Record<string, string> = { usa: 'united states', us: 'united states', 'u.s.': 'united states', 'u.s.a.': 'united states', america: 'united states', uk: 'united kingdom', ...states };
+
 export class WeatherAgent extends BasicAgent {
   constructor() {
     const metadata: AgentMetadata = {
@@ -39,9 +45,10 @@ export class WeatherAgent extends BasicAgent {
       // The search knows towns only: what comes after the comma picks among those of the same name.
       const [town, ...rest] = place.split(',').map(part => part.trim());
       const { results = [] } = places.parse(await this.ask(`https://geocoding-api.open-meteo.com/v1/search?count=10&name=${encodeURIComponent(town)}`));
-      const told = rest.map(part => part.toLowerCase()).filter(Boolean);
-      const at = results.find(r => told.every(part => [r.admin1, r.country].some(name => name?.toLowerCase().includes(part)))) ?? results[0];
-      if (!at) return JSON.stringify({ status: 'error', message: `No place called ${place} was found` });
+      const told = rest.map(part => part.toLowerCase()).filter(Boolean).map(part => short[part] ?? part);
+      const at = results.find(r => told.every(part => [r.admin1, r.country].some(name => name?.toLowerCase() === part)));
+      // Never the weather of another town of the same name.
+      if (!at) return JSON.stringify({ status: 'error', message: `No place called ${place} was found`, ...(results.length ? { did_you_mean: results.slice(0, 5).map(r => [r.name, r.admin1, r.country].filter(Boolean).join(', ')) } : {}) });
       const f = kwargs.units ? kwargs.units === 'fahrenheit' : at.country === 'United States';
       const { current, daily } = weather.parse(await this.ask(`https://api.open-meteo.com/v1/forecast?latitude=${at.latitude}&longitude=${at.longitude}&timezone=auto&forecast_days=${days}`
         + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'

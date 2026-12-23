@@ -10,7 +10,7 @@ import { markModel } from './model-state.js';
 export const offlineReply = "I can't think right now: no AI is connected. I saved your question and I'll answer it when I can.";
 
 type Question = { channel: string; conversationId: string; sessionId: string; text: string };
-type Entry = Question & { id: string; at: string; answer?: string };
+type Entry = Question & { id: string; at: string; answer?: string; ran?: string[] };
 const file = () => join(process.env.OPENRAPPTER_HOME || HOME_DIR, 'later.jsonl');
 
 export function modelUnavailable(error: unknown) {
@@ -75,12 +75,12 @@ export function cancelDeferredChat(sessionId: string) {
 }
 
 // Re-read after each await so questions appended during inference or delivery survive.
-function update(path: string, id: string, answer?: string) {
+function update(path: string, id: string, answer?: string, ran?: string[]) {
   const rows = entries(path);
   const index = rows.findIndex(row => row.id === id);
   if (index === -1) return false; // The conversation was deleted while inference ran.
   if (answer === undefined) rows.splice(index, 1);
-  else rows[index].answer = answer;
+  else Object.assign(rows[index], { answer, ran });
   writeEntries(path, rows);
   return true;
 }
@@ -106,13 +106,13 @@ export async function drainLater(
         if (!entry.answer) {
           available ??= await assistant.isAvailable();
           if (!available || !connected()) continue;
-          entry.answer = await answer(assistant, entry);
-          if (!update(path, id, entry.answer)) continue;
+          entry.answer = await answer(assistant, entry, undefined, undefined, logs => { entry.ran = logs; });
+          if (!update(path, id, entry.answer, entry.ran)) continue;
         }
         if (!connected()) continue;
         if (channel === 'webchat') {
           if (!entries(path).some(row => row.id === id)) continue;
-          if (server.deliverDeferredChat) server.deliverDeferredChat(sessionId, id, entry.answer, entry.text, entry.at);
+          if (server.deliverDeferredChat) server.deliverDeferredChat(sessionId, id, entry.answer, entry.text, entry.at, entry.ran);
           else server.deliverChat(sessionId, id, entry.answer);
         } else {
           await channels.sendMessage({ channelId: channel, conversationId, content: entry.answer.split('|||VOICE|||')[0].trim() });

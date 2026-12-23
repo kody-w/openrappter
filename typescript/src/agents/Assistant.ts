@@ -74,6 +74,9 @@ const asTool = (agent: BasicAgent): Tool => ({ type: 'function', function: { nam
 const ofRun = Symbol('ofRun');
 type Tagged = { [ofRun]?: symbol };
 
+/** As a Brainstem writes it. A result's own lines are set in, so that one of them beginning with a bracket is not taken for another ability. */
+const ranLine = (name: string, result: string) => `[${name}] ${truncate(result, 4000).replace(/\r?\n/g, '\n  ')}`;
+
 export class Assistant {
   private agents: Map<string, BasicAgent>;
   private config: AssistantConfig;
@@ -589,11 +592,11 @@ const now = learn.getLoadedAgents();
       if (!wrong && !failed(result) && (!file || existsSync(file))) lived(homeDir(), agent, asked);
       const resultStr = (result == null ? 'Agent completed successfully' : String(result)) +
         (wrong ? `\n[${agentName} was learned here, and no longer answers its trial. ${wrong} So do not rely on this answer: say so, and call LearnNew with action "mend", name "${agentName}" and what is wrong. The person gets a card for it.]` : '');
-      this.agentLogs.push(`[${agentName}] ${truncate(resultStr, 4000)}`);
+      this.agentLogs.push(ranLine(agentName, resultStr));
       return toolResult(resultStr, 'success');
     } catch (err) {
       const errMsg = `Error: ${err instanceof Error ? err.message : String(err)}`;
-      this.agentLogs.push(`[${agentName}] ${truncate(errMsg, 4000)}`);
+      this.agentLogs.push(ranLine(agentName, errMsg));
       return toolResult(errMsg, 'error');
     }
   }

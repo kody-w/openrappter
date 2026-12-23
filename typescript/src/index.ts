@@ -1518,6 +1518,7 @@ program
       { path: path.join(HOME_DIR, 'credentials', 'github-token.json'), label: 'cached GitHub token' },
       { path: path.join(HOME_DIR, 'memory.json'), label: 'memory store' },
       { path: path.join(HOME_DIR, 'sessions.json'), label: 'sessions' },
+      { path: path.join(HOME_DIR, 'transcripts'), label: 'saved chats (transcripts)' },
     ];
 
     console.log(`\n${EMOJI} This will delete:\n`);
@@ -1543,7 +1544,7 @@ program
     for (const f of filesToDelete) {
       try {
         if (fs.existsSync(f.path)) {
-          fs.unlinkSync(f.path);
+          fs.rmSync(f.path, { recursive: true });
           console.log(chalk.green(`  ✓ Deleted ${f.label}`));
           deleted++;
         }

@@ -181,6 +181,8 @@ export interface ChatMessage {
   /** What ran for this answer. */
   agentLogs?: string;
   model?: string;
+  /** Given late, when an AI was there again: the question it answers. */
+  answers?: string;
   timestamp: string;
 }
 

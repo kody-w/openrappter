@@ -31,6 +31,9 @@ it('tells the weather of the place that was meant, in the units used there', asy
   expect(said).toMatchObject({ status: 'success', place: 'Paris, Texas, United States', units: '°F, mph', now: { sky: 'clear', temperature: 51.2 }, days: [{ sky: 'rain', chance_of_rain: '0%' }] });
   expect(asked[0]).toMatch(/name=Paris$/);
   expect(asked[1]).toMatch(/latitude=33\.6.*forecast_days=7.*fahrenheit/);
+  expect(JSON.parse(await new WeatherAgent().perform({ place: 'Paris, TX, USA' }))).toMatchObject({ place: 'Paris, Texas, United States' });
+  const other = JSON.parse(await new WeatherAgent().perform({ place: 'Paris, Ohio' }));
+  expect(other).toMatchObject({ status: 'error', did_you_mean: ['Paris, Île-de-France, France', 'Paris, Texas, United States'] });
   expect(JSON.parse(await new WeatherAgent().perform({ place: 'Paris' }))).toMatchObject({ place: 'Paris, Île-de-France, France', units: '°C, km/h' });
 });
 

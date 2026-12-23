@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { asked, compare, ran, rerun } from '../../cli/rerun.js';
 import { GatewayServer } from '../server.js';
-import { keepTranscript, transcript, transcriptFile, transcripts } from '../transcript.js';
+import { drainLater, offlineReply, saveForLater } from '../later.js';
+import { asTranscript, keepTranscript, transcript, transcriptFile, transcripts } from '../transcript.js';
 
 let server: GatewayServer, home: string, at: string;
 beforeEach(async () => {
@@ -14,7 +15,7 @@ beforeEach(async () => {
   vi.stubEnv('OPENRAPPTER_HOME', home);
   server = new GatewayServer({ port: 0 });
   server.setModelName(() => 'model-a');
-  server.setAgentList(() => [{ id: 'Weather', type: 'weather' }]);
+  server.setAgentList(() => [{ id: 'Weather', type: 'weather' }, { id: 'Shell', type: 'shell' }]);
   server.setAgentHandler(async ({ sessionId, message }) => ({ sessionId: sessionId!, content: `${message}!|||VOICE|||said`, agentLogs: ['[Weather] {"now":51}', '[Shell] ok'], model: 'model-b' }));
   await server.start();
   at = `http://127.0.0.1:${server.getStatus().port}`;
@@ -26,7 +27,7 @@ const read = (id: string) => transcript.parse(JSON.parse(readFileSync(transcript
 it('answers with what a Brainstem answers with', async () => {
   expect(await post({ user_input: 'hi', session_id: 's1' })).toEqual({ response: 'hi!', session_id: 's1', agent_logs: '[Weather] {"now":51}\n[Shell] ok',
     voice_mode: true, voice_response: 'said', model: 'model-b', requested_model: 'model-a' });
-  expect(await (await fetch(`${at}/health`)).json()).toMatchObject({ status: 'ok', version: expect.any(String), model: 'model-a', voice_mode: false, agents: ['Weather'] });
+  expect(await (await fetch(`${at}/health`)).json()).toMatchObject({ status: 'ok', version: expect.any(String), model: 'model-a', voice_mode: false, agents: ['Weather', 'Shell'] });
   expect(await (await fetch(`${at}/version`)).json()).toEqual({ version: expect.any(String) });
 });
 
@@ -92,4 +93,69 @@ it('asks every one that was named, through the whole program', () => {
   expect(stdout).toContain('http://127.0.0.1:1,');
   expect(stdout).toContain('http://127.0.0.1:2,');
   expect(status).toBe(1);
+});
+
+const remove = async (sessionId: string) => (await post({ jsonrpc: '2.0', id: 1, method: 'chat.delete', params: { sessionId } })).result;
+
+it('keeps nothing of what was deleted', async () => {
+  const { session_id } = await post({ user_input: 'private' });
+  expect(await remove(String(session_id))).toEqual({ deleted: true });
+  expect(readdirSync(transcripts(home))).toEqual([]);
+  // Deleted while the answer is still being made.
+  let go = () => {};
+  const made = new Promise<void>(done => { go = done; });
+  let begun = () => {};
+  const asking = new Promise<void>(done => { begun = done; });
+  server.setAgentHandler(async () => { begun(); await made; return { sessionId: 's', content: 'late', agentLogs: ['[Shell] secret'] }; });
+  const answer = post({ user_input: 'private', session_id: 's' });
+  await asking;
+  expect(await remove('s')).toEqual({ deleted: true });
+  go();
+  expect((await answer).response).toBe('late');
+  expect(readdirSync(transcripts(home))).toEqual([]);
+  expect((await post({ jsonrpc: '2.0', id: 1, method: 'chat.list', params: {} })).result).toEqual([]);
+});
+
+it('keeps the beginning of a chat that goes on, as the page of a Brainstem goes on with it', async () => {
+  const { session_id } = await post({ user_input: 'first' });
+  await post({ user_input: 'second', session_id, conversation_history: [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'first!' }] });
+  expect(read(String(session_id)).turns.map(t => t.content)).toEqual(['first', 'first!', 'second', 'second!']);
+  expect(read(String(session_id)).turns[1].agent_logs).toContain('[Weather]');
+  await post({ user_input: 'b', session_id: 'brought', conversation_history: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'A' }] });
+  expect(read('brought').turns.map(t => t.content)).toEqual(['a', 'A', 'b', 'b!']);
+});
+
+it('puts a late answer where its question was, with what ran', async () => {
+  const at = new Date().toISOString(), say = (role: 'user' | 'assistant', content: string, more = {}) => ({ id: content, role, content, timestamp: at, ...more });
+  const turns = asTranscript('x', [say('user', 'q1'), say('assistant', offlineReply), say('user', 'q2'), say('assistant', 'a2'), say('assistant', 'a1', { answers: 'q1' })]).turns;
+  expect(turns.map(t => t.content)).toEqual(['q1', 'a1', 'q2', 'a2']);
+  expect(asTranscript('x', [say('user', 'q1'), say('assistant', offlineReply)]).turns.map(t => t.content)).toEqual(['q1']);
+  saveForLater({ channel: 'webchat', conversationId: 'w', sessionId: 'w', senderId: 'me', text: 'q', deferredOwnerScope: 'owner' } as never);
+  const got: unknown[] = [];
+  await drainLater({ isAvailable: async () => true, getResponse: async () => ({ content: 'a', agentLogs: ['[Weather] x'] }) } as never,
+    { getStatusList: () => [], sendMessage: async () => {} } as never, { getConnections: () => [], deliverChat: () => {}, deliverDeferredChat: (...all: unknown[]) => { got.push(all); } } as never);
+  expect(got).toEqual([[ 'w', expect.any(String), 'a', 'q', expect.any(String), ['[Weather] x'] ]]);
+});
+
+it('gives two names that differ in capitals two files', () => {
+  expect(transcriptFile(home, 'Work').toLowerCase()).not.toBe(transcriptFile(home, 'work').toLowerCase());
+});
+
+it('does not take a line of a result for something that ran', () => {
+  const logs = '[Shell] line\n[main] merged\n[ERROR] boom\n[Weather] x';
+  expect(ran(logs, ['Shell', 'Weather'])).toEqual(['Shell', 'Weather']);
+  expect(ran('[Shell] line\n  [main] merged')).toEqual(['Shell']);
+});
+
+it('asks its own gateway with its own secret, and gives that to nobody else', async () => {
+  const file = transcript.parse({ turns: [{ role: 'user', content: 'hi' }] }), seen: unknown[] = [];
+  const peer = (async (_: URL, init: RequestInit) => { seen.push((init.headers as Record<string, string>).Authorization); return Response.json({ error: { message: 'who are you?' } }, { status: 401 }); }) as typeof fetch;
+  vi.stubEnv('OPENRAPPTER_TOKEN', 'secret-for-this-test');
+  vi.stubEnv('OPENRAPPTER_PORT', '18999');
+  expect((await rerun(file, 'http://127.0.0.1:18999', peer)).answers[0].error).toBe('who are you?');
+  expect(new Set(seen)).toEqual(new Set(['Bearer secret-for-this-test']));
+  seen.length = 0;
+  await rerun(file, 'http://127.0.0.1:18998', peer);
+  await rerun(file, 'http://elsewhere.test:18999', peer);
+  expect(new Set(seen)).toEqual(new Set([undefined]));
 });

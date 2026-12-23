@@ -4,14 +4,15 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generate } from 'selfsigned';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askedFor, boxed, liveTrial, memberEnv, standIns, unsafe } from './trial.js';
+import { askedFor, boxed, liveTrial, memberEnv, pace, standIns, unsafe } from './trial.js';
 
 vi.setConfig({ testTimeout: 60_000 });
+pace.dies = 1500;
 
 /** A small program with the commands the trial uses: it updates with git, and its gateway answers with its build. */
 const program = `
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as secure } from 'node:https';
 import { join } from 'node:path';
@@ -26,9 +27,16 @@ const start = () => { try { execFileSync('launchctl', ['kickstart', 'the-owners'
 const to = sha => { const was = git('rev-parse', 'HEAD'); git('reset', '--quiet', '--hard', sha); if (git('diff', '--name-only', was, sha, '--', 'typescript/package-lock.json')) execFileSync('npm', [/*INSTALL*/'ci'], { cwd: join(root, 'typescript') }); execFileSync('npm', ['run', 'build'], { cwd: join(root, 'typescript') }); writeFileSync(join(home, 'before'), was); stop(); start() };
 const lan = () => { /*LAN*/ secure(JSON.parse(readFileSync(join(root, 'cert.json'))), (q, r) => r.end('{}')).listen(JSON.parse(readFileSync(join(home, 'config.json'))).lan.port, '127.0.0.1') };
 if (cmd === '--daemon') { /*DAEMON*/ setInterval(() => { if (existsSync(asked)) { rmSync(note, { force: true }); process.exit() } }, 50); lan(); createServer((q, r) => r.end('{"checks":{"gateway":true}}')).listen(port, '127.0.0.1', () => writeFileSync(note, JSON.stringify({ build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
-if (cmd === 'gateway') arg === 'stop' ? stop() : start();
+const flag = name => process.argv[process.argv.indexOf(name) + 1];
+if (cmd === 'gateway' && process.argv.includes('--token')) createServer((q, r) => { r.statusCode = /*DOOR*/ q.headers.authorization === 'Bearer ' + flag('--token') ? 200 : 401; r.end('{}') }).listen(Number(flag('--port')), '127.0.0.1');
+else if (cmd === 'gateway') arg === 'stop' ? stop() : start();
+const busy = () => /*LEASE*/ existsSync(join(home, 'leases', 'gateway.json')) || /*CARD*/ existsSync(join(home, 'needs')) && readdirSync(join(home, 'needs')).length > 0;
+const alive = () => fetch('http://127.0.0.1:' + port).then(() => true, () => false);
+const wait = ms => new Promise(done => setTimeout(done, ms));
 if (cmd === 'doctor') console.log('Git    PASS  there\\nKeys   FAIL  none\\n' + /*DOCTOR*/ 'Results: done');
-if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(join(home, 'before'), 'utf8')); else { git('fetch', '--quiet', 'origin', 'main'); to('FETCH_HEAD') } }
+if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(join(home, 'before'), 'utf8')); else if (busy()) process.exitCode = 1; else {
+  git('fetch', '--quiet', 'origin', 'main'); const was = git('rev-parse', 'HEAD'); to('FETCH_HEAD');
+  await wait(1000); /*WATCH*/ for (let i = 0; i < 12; i++) { if (!await alive()) { to(was); process.exitCode = 1; break } await wait(250) } } }
 `;
 
 describe.skipIf(process.platform === 'win32')('a live trial', () => {
@@ -42,12 +50,13 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     tree = join(root, 'tree'); dir = join(root, 'm');
     mkdirSync(join(tree, 'typescript', 'src', 'lan'), { recursive: true });
     writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '// OPENRAPPTER_LAN_ALONE');
+    writeFileSync(join(tree, 'typescript', 'src', 'index.ts'), '\n');
     writeFileSync(join(tree, 'cert.json'), cert);
     writeFileSync(join(tree, 'typescript', 'package-lock.json'), JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, packages: { '': { name: 'x', version: '1.0.0' } } }));
     mkdirSync(dir);
     writeFileSync(join(tree, '.gitignore'), 'node_modules/\ndist\n');
     writeFileSync(join(tree, 'typescript', 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', type: 'module',
-      scripts: { build: 'mkdir -p dist "$OPENRAPPTER_HOME" && cp program.mjs dist/index.js' } }));
+      scripts: { build: 'mkdir -p dist "$OPENRAPPTER_HOME" && cat program.mjs src/index.ts > dist/index.js' } }));
     writeFileSync(source(), program);
     execFileSync('git', ['init', '-q', '-b', 'main', tree]);
     git('add', '-A'); git('commit', '-qm', 'main');
@@ -63,7 +72,9 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     const before = git('status', '--porcelain');
     const done = await liveTrial(tree, base, dir);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers', 'doctor finds nothing that was not there before',
-      'it went back to main, which reads what the change wrote', 'main took the change again', 'the change installed dependencies and updated itself once more'] });
+      'it went back to main, which reads what the change wrote', 'main took the change again',
+      'no update while the gateway is reserved', 'no update while a card needs the gateway', 'the change installed dependencies and updated itself once more',
+      'a gateway with a token lets in nobody without it', 'a build that dies soon after it came up is put back'] });
     expect(['new.txt', 'scratch.txt'].map(file => existsSync(join(dir, 'install', file)))).toEqual([true, false]);
     expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
     expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
@@ -97,8 +108,14 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
   });
 
   it.each([
-    ['a gateway that ends at once', '/*DAEMON*/', 'process.exit(1);', /^updating to the change: .*does not answer/],
+    ['a gateway that ends at once', '/*DAEMON*/', 'process.exit(1);', /^updating to the change: /],
     ['a fault doctor did not see before', '/*DOCTOR*/', '\'Port   FAIL  taken\\n\' +', /^doctor on the change: .*Port/],
+    ['a door that is open to everybody', '/*DOOR*/', 'true ||', /^refusing what it must: a caller without a token is let in/],
+    ['a door that takes any token', '/*DOOR*/', 'q.headers.authorization ||', /^refusing what it must: a caller with a wrong token is let in/],
+    ['a door that nobody gets through', '/*DOOR*/', 'false &&', /^refusing what it must: the right token is answered with 401/],
+    ['an updater that minds no reservation', '/*LEASE*/', 'false &&', /^refusing what it must: no update while the gateway is reserved/],
+    ['an updater that minds no card', '/*CARD*/', 'false &&', /^refusing what it must: no update while a card needs/],
+    ['an updater that does not watch what it took', '/*WATCH*/', 'if (true) process.exit(0);', /^refusing what it must: a build that dies/],
     ['a side for the pack that does not come up', '/*LAN*/', 'return;', /^updating to the change: its side for the pack/],
     ['an updater that cannot install dependencies', '/*INSTALL*/', '"no-such",', /^updating from the change: /],
     ['a change that would go onto the network', '', '', /^setting up the member: the change does not know how to stay alone/],
@@ -106,7 +123,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     ['an updater that cannot go back', '/*UPDATE*/', 'if (arg === "--rollback") process.exit(1);', /^going back: /],
   ])('fails for %s', async (_, what, into, says) => {
     if (what) change(what, into); else writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '');
-    const done = await liveTrial(tree, base, dir, 25_000);
+    const done = await liveTrial(tree, base, dir, 45_000);
     expect(says.source.startsWith('^setting') ? done.unsure : done.failed).toMatch(says);
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
   });

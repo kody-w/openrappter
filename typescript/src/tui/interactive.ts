@@ -5,7 +5,7 @@
 
 import chalk from 'chalk';
 import readline from 'readline';
-import { exec } from 'child_process';
+import { speakAloud } from '../channels/speak.js';
 import type { Assistant } from '../agents/Assistant.js';
 
 export interface InteractiveChatOptions {
@@ -101,8 +101,7 @@ export async function startInteractiveChat(opts: InteractiveChatOptions): Promis
             .trim()
             .slice(0, 500);
           if (ttsText.length > 5) {
-            const escaped = ttsText.replace(/"/g, '\\"');
-            exec(`say "${escaped}"`, { timeout: 30000 }, () => {});
+            void speakAloud(ttsText);
           }
         }
       } catch (err) {

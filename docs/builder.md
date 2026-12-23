@@ -8,6 +8,7 @@ the new build by itself ([updating](update.md)). That closes the loop.
 openrappter builder on            # start builds while idle; a person merges
 openrappter builder on --merge    # also merge what the merge rule allows
 openrappter builder on --pack     # also work on faults of paired members (see below)
+openrappter builder on --grow     # when nothing is broken, also take a step of growth (see below)
 openrappter builder off
 openrappter builder               # what it did, what is next, what it waits for
 openrappter builder run [id]      # build one finding now
@@ -33,6 +34,34 @@ this one does not. The text a member sends becomes the job of an assistant that 
 member is yours and paired, and the assistant is told the text is data; still, a member that was taken over could give it
 work. So what comes of a fault only another member saw is a pull request a person merges, also with `--merge`.
 
+## Steps of growth
+
+Mending keeps it well; it does not make it more than it is. With `--grow` the builder also takes a step towards
+[the goal](growth.md), when no fault is open. Somebody who looks at the goal chooses the step and puts it on `main` as `growth/<name>.md`:
+
+```markdown
+# The step in one line, 120 signs at most
+
+## Why
+How it serves the goal.
+
+## Done when
+What a test or a live run can show. What cannot be put so is not ready for the builder.
+
+## Leave alone
+What it must not touch.
+```
+
+- **Only from `main`**, where a step is read like any change before it goes in. Never from an issue, a comment or a branch: more
+  people can write those. A step that is not on `main` any more as it was is left, also when its pull request would need a repair.
+- **One at a time**: the next one waits until the last is merged or closed. One that waits is not counted in `maxOpen`: it never holds up the mending, and
+  its repair comes after that of a fault. This is per machine: with `--grow` on several, each can have one open.
+- **The change takes the file away.** What lies in `growth/` is what is still open, and the branch `build/<id>` says who is at it.
+- **It never merges one by itself**, also with `--merge`: somebody else judges whether this is the growth that was meant.
+- It takes the usual road (writer, checks, reader, breaker, live run) inside `perDay`, once. For another try, change the first line.
+- `openrappter builder` names a file that lacks a part. Off until the owner turns it on, like the rest: AI does more by itself with it.
+  `openrappter builder on` sets everything anew, so name `--grow` each time. `builder run <id>` builds a step also while it is off.
+
 ## One build
 
 1. Takes the open finding seen most often and claims it: it creates the branch `build/<finding>` on GitHub, holding a
@@ -46,8 +75,10 @@ work. So what comes of a fault only another member saw is a pull request a perso
 4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. Test
    files that fail are run again by themselves, since a busy machine makes a few run out of time. TypeScript
    tests that still fail are run on a `main` without the change: what fails there too, twice, is not held against the change,
-   unless the change touches that test file or one of its own runs had to be ended. What `main` answered is kept for the later rounds. The reader, the breaker and
-   the pull request are told what ran, what passed only alone, and which tests fail on `main` too. CI adds its private-text check and the other systems.
+   unless the change touches that test file. When one of the change's own `npm test` or lone runs had to be ended, the
+   check has failed, also when the files pass alone after it. What `main` answered is kept for later rounds in which the same files fail; when it could not be run, the next round tries again. The reader, the breaker and
+   the pull request are told what ran, what passed only alone, and which tests fail on `main` too: a few by name, and how
+   many more. CI adds its private-text check and the other systems.
 5. The **reader** gets the fault and the diff and looks for reasons not to merge. It is a different assistant when two
    are installed, always a session of its own, and it cannot edit.
 6. When the reader has no objection left, the **breaker** tries to break the change by running it, with throwaway tests for
@@ -84,13 +115,20 @@ A build runs its checks on one machine; GitHub runs them on three systems. When 
 
 A pull request that conflicts with main gets no checks from GitHub at all. The writer then gets the files with git's marks from
 both sides, with what git says of each, and the same road follows. A test of
-main's that git joined without a conflict stays as git made it, to the byte. Where it is in conflict it must keep its lines,
+main's that git joined without a conflict stays as git made it, to the byte, unless somebody who read it, outside or inside,
+asked for more than the conflict: a test for that may go in beside main's, whose lines stay as they are. Where it is in conflict it must keep its lines,
 whatever is added beside them: only one may become part of a longer line that has both changes, and the reader is shown each
 line that is new there; whether a line still means what it did is for the reader to see. An outside read can ask for up to three lines of a test to be changed.
 What main deleted stays deleted.
 
 After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,
 reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alone. A check no machine took is not a failure. A repair counts toward `perDay`, and comes before a new build.
+
+A draft that its own reader or trial still held something against goes the same way: at a later pass the writer gets those
+objections, on top of the branch, and when nobody inside has anything against it any more it is offered as ready. Such a try is
+one of the two; for such a draft, one that ended before its writer had begun, as without a network, is none the first two times. A finished pull
+request that only lacks a check comes first. Whoever comments, reviews, pushes, changes its text or marks it as ready has it. A
+draft whose reader or trial gave no answer at all is not taken up: there is nothing for a writer to put right.
 
 ## When somebody reads it and finds faults
 

@@ -18,6 +18,23 @@ Assume the owner is away from every machine (see `docs/remote-first.md`). Consen
 waits silently on a local screen; a step that truly needs hands is queued with `openrappter visit add` and batched for
 the owner's next short window at that machine. Prefer outbound connections and pull over inbound listeners.
 
+## The Human Is the Bottleneck
+
+The owner's principle, 23 December 2026: "I am the bottleneck and I want you to get me out of the loop fully."
+
+- **Decide, do it, report.** Ask only when a rule reserves the step for the owner, or when it cannot be undone. Never ask what a
+  check, a trial or a second reader can answer. Never ask the same thing twice, except where the merge rule wants the
+  owner's word at that moment.
+- **A wait is a fault.** When work stops for the owner, look for what would make that wait unnecessary next time (a proof,
+  an undo, a brake, a limit agreed once) and propose that, not only the one answer.
+- **Ask once, for the whole kind.** One question a yes settles for good beats one for each change. Go on with other work meanwhile.
+- **Trying is free on the owner's devices**, on which "nothing is essential" (the owner, the same day). Try it there without
+  asking, and put it back when it is worse. That covers what a rollback restores, so look first whether it does: not work
+  that exists only there, not a sent message, spent money, or private things made public. Not on a device that belongs to
+  somebody else, such as an employer's: there only what is proven, and nothing of theirs.
+- **This opens nothing by itself.** What the merge rule and [the membrane](docs/growth.md) leave to the owner stays theirs until
+  they hand over that kind by name.
+
 ## Git Worktree Etiquette
 
 Differences between machines are holdings by design. Scan first, fold beside the active copy, never reset it. See [Absorb](docs/absorb.md).

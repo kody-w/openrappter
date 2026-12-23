@@ -28,10 +28,10 @@ beforeEach(() => {
   vi.stubEnv('OPENRAPPTER_NEEDS_NOTIFY', '');
   mkdirSync(join(home, 'agents'));
 });
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 8000 });
 });
 
 it('uses a throwaway home, blocks absolute reads and network, and bounds execution', async () => {

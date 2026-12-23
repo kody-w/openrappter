@@ -826,6 +826,21 @@ describe('self-update', () => {
       expect(await listOpen(home)).toEqual([]);
     });
 
+    it('looks every hour where it goes first by itself, and every six hours elsewhere', async () => {
+      for (const [update, hours] of [[{ mode: 'auto' }, 1], [{ mode: 'auto', onlyProven: true }, 6], [{ mode: 'ask' }, 6]] as const) {
+        put(home, 'config.json', JSON.stringify({ update }));
+        rmSync(join(home, 'update'), { recursive: true, force: true });
+        const s = seam();
+        await follow(home, local, s);
+        s.time = Date.now() + hours * 3_600_000 - 60_000;
+        await follow(home, local, s);
+        expect(s.checks, JSON.stringify(update)).toBe(1);
+        s.time += 120_000;
+        await follow(home, local, s);
+        expect(s.checks, JSON.stringify(update)).toBe(2);
+      }
+    });
+
     it('takes back a question about a build it already has or has gone past, and leaves others alone', async () => {
       const first = commit(origin, 'typescript/src.txt', 'two');
       const s = seam();

@@ -983,7 +983,7 @@ export class GatewayServer {
       'agent',
       async (params: AgentRequest & { stream?: boolean }, conn) => {
         if (!this.agentHandler) throw new Error('Agent handler not configured');
-        const result = await this.askCounted(this.shares.take(`agent ${params.sessionId || params.conversationId || ''}`, 60), params);
+        const result = await this.askCounted(this.shares.take(params.sessionId || params.conversationId || '', 60), params);
         this.broadcastEvent(GatewayEvents.AGENT, {
           sessionId: result.sessionId,
           connectionId: conn.id,
@@ -1175,11 +1175,11 @@ export class GatewayServer {
     const { conversation_history: told, session_id: id } = read.data;
     const message = (read.data.user_input ?? read.data.message ?? read.data.query)!.trim();
     if (!this.agentHandler) return { status: 503, answer: { error: 'No assistant is running in this gateway yet' } };
-    // The menu bar app and a voice talk through here too, so there is more room than for the plain `agent` method.
+    // More room than for the plain `agent` method: a person can sit behind a program that talks through here.
     // Questions that stand alone have no name to count by: they share one count.
     let giveBack: () => void;
     try {
-      giveBack = this.shares.take(`chat ${id ?? ''}`, 120);
+      giveBack = this.shares.take(id ?? '', 120);
     } catch (error) {
       return { status: 429, answer: { error: (error as Error).message } };
     }

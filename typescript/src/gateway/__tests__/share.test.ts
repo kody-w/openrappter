@@ -22,7 +22,12 @@ beforeEach(async () => {
 afterEach(async () => { await server.stop(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 }); });
 const post = (body: object) => fetch(at, { method: 'POST', body: JSON.stringify(body) });
 const agent = async (sessionId?: string) => (await post({ jsonrpc: '2.0', id: 1, method: 'agent', params: { message: 'q', sessionId } })).json() as Promise<{ result?: { content: string }; error?: { message: string } }>;
-const times = <T>(n: number, run: () => Promise<T>) => Promise.all(Array.from({ length: n }, run));
+/** Fifty at once: a computer refuses more connections than that in one instant, whoever answers them. */
+const times = async <T>(n: number, run: () => Promise<T>) => {
+  const got: T[] = [];
+  while (got.length < n) got.push(...await Promise.all(Array.from({ length: Math.min(50, n - got.length) }, run)));
+  return got;
+};
 
 it('stops a program that asks in a loop, also when it asks all at once, and lets the others go on', async () => {
   const loop = await times(191, () => agent('steward'));
@@ -38,7 +43,14 @@ it('counts the questions that stand alone together, and answers 429 with an erro
   expect(ai).toHaveBeenCalledTimes(120);
   const no = got.filter(one => one.status !== 200);
   expect(no.map(one => one.status)).toEqual(Array(10).fill(429));
-  expect(await no[0].json()).toEqual({ error: expect.stringContaining('The AI is shared') });
+  expect(await no[0].json()).toEqual({ error: expect.stringMatching(/^Programs that name no conversation asked 120 .*The AI is shared/) });
+}, 30_000);
+
+it('stops a program that names a new conversation for each question', async () => {
+  let n = 0;
+  const got = await times(300, () => n % 2 ? agent(`new-${n++}`).then(one => one.error?.message) : post({ user_input: 'q', session_id: `new-${n++}` }).then(async one => (await one.json() as { error?: string }).error));
+  expect(ai).toHaveBeenCalledTimes(240);
+  expect(got.find(Boolean)).toContain('The programs on this gateway together asked 240 questions in an hour.');
 }, 30_000);
 
 it('leaves nothing of a refused question in the conversation', async () => {

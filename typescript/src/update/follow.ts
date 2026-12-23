@@ -6,7 +6,8 @@
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { call } from '../lan/client.js';
-import { config, peers, save, type LocalPeer } from '../lan/peers.js';
+import { config, localPeer, peers, save, type LocalPeer } from '../lan/peers.js';
+import { BUILD } from '../version.js';
 import { create, get, listOpen, readAnswer, withdraw, type Answer } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
@@ -27,6 +28,29 @@ export async function members(local: LocalPeer): Promise<Member[]> {
     } catch { return { id: peer.id, name: peer.name }; }
   }));
 }
+
+export interface Build { name: string; build?: string; here: boolean; /** Left out when it does not answer or does not say. */ follows?: boolean; after?: boolean; first: boolean; /** Only known of this one: nothing is taken before its owner said yes. */ asks?: boolean }
+/**
+ * Which build each machine runs, and which one tries a new one first: the lowest id among those that follow builds and do not wait
+ * for others, as decide() has it. Each machine answers for itself. Empty when the pack is switched off here.
+ */
+export async function builds(home: string, ask = members): Promise<Build[]> {
+  const { lan } = config(home);
+  if (!lan.enabled) return [];
+  const local = await localPeer(home, lan), { mode, onlyProven } = updateSettings(home);
+  const all = [{ id: local.id, name: local.name, build: BUILD, follows: mode !== 'off', after: !!onlyProven, here: true }, ...(await ask(local)).map(m => ({ ...m, here: false }))]
+    .sort((a, b) => a.id < b.id ? -1 : 1);
+  const first = all.find(m => m.follows && !m.after);
+  return all.map(({ name, build, follows, after, here, id }) => ({ name, build, follows, after, here, first: id === first?.id, ...(here && mode === 'ask' ? { asks: true } : {}) }));
+}
+const wide = 40; // A line has to fit on a phone.
+const fit = (name: string, rest: string) => (name.length + rest.length > wide ? `${name.slice(0, wide - rest.length - 1)}\u2026` : name) + rest;
+/** The same in words, two lines for each. It says of the whole pack only what every machine has told. */
+export const buildLines = (all: Build[]) => [
+  ...all.flatMap(m => [fit(m.name, `${m.here ? ' (here)' : ''}: ${m.build ?? 'does not say'}`),
+    ...(m.first ? [m.asks ? 'is first in line, and asks you' : 'is first in line for a new build'] : m.follows === false ? ['is updated by hand'] : m.after ? ['waits until another has proven it'] : m.follows ? ['follows'] : [])]),
+  ...(all.length < 2 || all.some(m => m.first) ? [] : all.some(m => m.follows === undefined) ? ['Which one goes first is not known:', 'not every machine says.']
+    : ['No machine tries a new build by itself.', 'Update one by hand; the others follow.'])];
 
 /** Start `openrappter update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
  * not one that came out since. */

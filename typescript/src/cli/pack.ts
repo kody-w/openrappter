@@ -6,13 +6,14 @@ import { line } from './visit.js';
 import { rhythm, tend } from '../lan/homeostasis.js';
 import { harvestList } from '../lan/harvest.js';
 import { homeDir } from '../lan/peers.js';
+import { buildLines, builds } from '../update/follow.js';
 
 export function registerPackCommand(program: Command) {
   const pack = program.command('pack').description('Show this machine and its paired pack')
     .option('--json', 'Print the pack snapshot as JSON')
     .action(async ({ json }: { json?: boolean }) => {
-      const pack = await packStatus();
-      if (json) return console.log(JSON.stringify(pack));
+      const [pack, all] = await Promise.all([packStatus(), builds(homeDir()).catch(() => [])]);
+      if (json) return console.log(JSON.stringify({ ...pack, builds: all }));
       const { local, peers } = pack;
       line('Paddocks');
       line(`${local.name} (here) ${local.os} ${local.version}`);
@@ -29,6 +30,8 @@ export function registerPackCommand(program: Command) {
         line([p.wide ?? p.status, p.os, p.version].filter(Boolean).join(' '));
         line(`Last seen: ${p.lastSeen ? new Date(p.lastSeen).toISOString() : 'unknown'}`);
       }
+      if (all.length) line('Builds');
+      buildLines(all).forEach(line);
       line('Workbenches');
       for (const bench of pack.benches ?? []) bench.forEach(line);
       line('Gates');

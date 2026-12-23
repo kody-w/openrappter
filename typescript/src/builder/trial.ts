@@ -336,7 +336,7 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
       const port = await freePort(), token = randomBytes(24).toString('hex');
       await door(m, way, args(String(port), token), env(token), port, token, reads, stop);
     }
-    ran.push('a gateway with a token lets in nobody without it');
+    ran.push('a gateway with a token lets in nobody without it, and no app that nobody approved');
     // It comes up, answers, and ends a little later: only the watch after an update can see that. It begins to count when its
     // gateway is up, however slow the machine, and leaves word that it was there: one that never ran proves nothing.
     const entry = 'typescript/src/index.ts', file = join(dir, 'dies'), word = join(dir, 'came-up');
@@ -403,7 +403,7 @@ async function door(m: Member, way: string, args: string[], env: NodeJS.ProcessE
     await r.text();
     return r.status;
   };
-  const connect = (secret?: string) => socketSays(port, 'connect', { client: { id: 'trial', version: '1', platform: process.platform, mode: 'cli' }, ...(secret ? { auth: { token: secret } } : {}) });
+  const connect = (secret?: string, id = 'cli') => socketSays(port, 'connect', { client: { id, version: '1', platform: process.platform, mode: 'cli' }, ...(secret ? { auth: { token: secret } } : {}) });
   const wrong = token.replace(/./g, 'x');
   try {
     let up = false;
@@ -417,6 +417,8 @@ async function door(m: Member, way: string, args: string[], env: NodeJS.ProcessE
       if (got !== 401) throw new Error(`${way}: a caller ${who} is let in (${got})`);
       if (await patiently(way, () => connect(secret))) throw new Error(`${way}: its socket lets in a caller ${who}`);
     }
+    // The token opens the door for the apps it ships with. One nobody knows waits for the owner's card all the same.
+    if (await patiently(way, () => connect(token, 'trial'))) throw new Error(`${way}: its socket lets in an app that nobody approved`);
     if (await patiently(way, () => socketSays(port, 'config.get', {}))) throw new Error(`${way}: its socket answers a caller who has not signed in`);
   } finally { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* Gone. */ } }
 }

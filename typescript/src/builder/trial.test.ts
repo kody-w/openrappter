@@ -39,7 +39,7 @@ const serve = (port, token, up) => {
     c.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64') + '\\r\\n\\r\\n');
     c.on('data', b => { if ((b[0] & 15) !== 1) return; const n = b[1] & 127, o = n === 126 ? 4 : 2, len = n === 126 ? b.readUInt16BE(2) : n;
       const f = JSON.parse(Buffer.from(b.subarray(o + 4, o + 4 + len)).map((x, i) => x ^ b[o + i % 4]).toString());
-      const know = f.params.auth?.token ?? '', ok = /*SOCKET*/ f.method === 'connect' && may(know), p = Buffer.from(JSON.stringify({ type: 'res', id: f.id, ok }));
+      const know = f.params.auth?.token ?? '', ok = /*SOCKET*/ f.method === 'connect' && /*APPROVED*/ f.params.client?.id === 'cli' && may(know), p = Buffer.from(JSON.stringify({ type: 'res', id: f.id, ok }));
       c.write(Buffer.concat([Buffer.from([129, p.length]), p])); });
   });
   s.listen(port, '127.0.0.1', up);
@@ -94,7 +94,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers', 'doctor finds nothing that was not there before',
       'it went back to main, which reads what the change wrote', 'main took the change again',
       'no update while the gateway is reserved', 'no update while a card needs the gateway', 'the change installed dependencies and updated itself once more',
-      'a gateway with a token lets in nobody without it', 'a build that dies soon after it came up is put back'] });
+      'a gateway with a token lets in nobody without it, and no app that nobody approved', 'a build that dies soon after it came up is put back'] });
     expect(['new.txt', 'scratch.txt'].map(file => existsSync(join(dir, 'install', file)))).toEqual([true, false]);
     expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
     expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
@@ -140,6 +140,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     ['a door that takes any token', '/*DOOR*/', 'know ||', /^refusing what it must: the gateway: a caller with a wrong token is let in/],
     ['a door that nobody gets through', '/*DOOR*/', 'false &&', /^refusing what it must: the gateway: the right token is answered with 401/],
     ['a socket that is open to everybody', '/*SOCKET*/', "f.method === 'connect' ||", /^refusing what it must: the gateway: its socket lets in a caller without/],
+    ['a socket that lets in an app nobody approved', "/*APPROVED*/ f.params.client?.id === 'cli'", 'true', /^refusing what it must: the gateway: its socket lets in an app that nobody/],
     ['a socket that answers before anybody signed in', '/*SOCKET*/', "f.method !== 'connect' ||", /^refusing what it must: the gateway: its socket answers a caller/],
     ['a service that does not know its token', '/*SERVICE*/', '"" &&', /^refusing what it must: the gateway as a service: a caller without a token is let in/],
     ['an updater that minds no reservation', '/*LEASE*/', 'false &&', /^refusing what it must: no update while the gateway is reserved/],

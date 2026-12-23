@@ -13,12 +13,12 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { releaseLease, takeLease } from '../cli/lease.js';
 import { closeFinding, findings, note, settle } from '../findings/index.js';
-import { common, workList } from '../findings/pack.js';
+import { common, workList, type PackFinding } from '../findings/pack.js';
 import { steps, upNext } from './growth.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
-import { buildSettings, buildState, cameBack, conflicts, failedChecks, folder, holdsMerge, keepScore, maxRefusals, maxRepairs, mayStart, needsPerson, openPulls, pull, storeState, toRepair,
-  type Attempt, type Job as Work, type Settings } from './state.js';
+import { buildSettings, buildState, cameBack, conflicts, failedChecks, folder, holdsMerge, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, objection, openPulls, pull, storeState,
+  toRepair, type Attempt, type Job as Work, type Settings } from './state.js';
 import { addMiss, misses } from './misses.js';
 import { endAll, liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
@@ -55,6 +55,8 @@ export interface Deps {
   trials(copy: string, files: string[], ms: number): Promise<boolean>;
   /** Run the change, a tree in the builder's own clone, on a live member that is thrown away. */
   live(clean: string, base: string, tree: string, log: Deps['log']): Promise<Trial>;
+  /** Why nothing may be merged into main just now, or nothing when main is well. */
+  brake(repo: string): Promise<string | undefined>;
   log(line: string): void;
 }
 
@@ -239,8 +241,20 @@ export async function live(clean: string, base: string, tree: string, log: Deps[
 }
 /** What a member runs. A test or a page of text changes nothing there. */
 const runsLive = (f: string) => f.startsWith('typescript/') && !isTest(f) && !f.endsWith('.md');
+/** Asks the script every builder asks, in the copy that runs. A script or a Python that is not there is no yes. */
+export async function brake(repo: string, script = join(installRoot(), 'scripts', 'main_is_well.py')): Promise<string | undefined> {
+  try {
+    await exec(process.platform === 'win32' ? 'python' : 'python3', [script, '--repo', repo], { timeout: 5 * minute, windowsHide: true, env: await signedIn() });
+    return undefined;
+  } catch (error) {
+    const e = error as { code?: unknown; stdout?: string; stderr?: string; message?: string };
+    const said = (e.stdout ?? '').trim().split('\n')[0];
+    return e.code === 1 && said.startsWith('Broken: ') ? `main is broken (${tail(said.slice(8), 160)}); only what mends it goes in`
+      : `cannot tell whether main is well (${tail(said || e.stderr || e.message || 'no answer', 160)})`;
+  }
+}
 export const realDeps = (log: Deps['log'] = console.log): Deps => ({
-  trials, live,
+  trials, live, brake,
   run, checks, log, remote: repo => `https://github.com/${repo}.git`, installed: installRoot,
   gh: async (...args) => (await exec('gh', args, { timeout: 2 * minute, maxBuffer: 32 * 1024 ** 2,
     env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
@@ -430,7 +444,8 @@ ${kinds.map(kind => `- ${kind}`).join('\n')}
 Where both changed the same lines, they lie in the checkout with git's marks. Between <<<<<<< and ======= is main as it is
 today, between ======= and >>>>>>> what this pull request wanted. Read both sides in full first. Settle each so that main
 keeps everything it does now, every line of a test above all, and the change still does what it is for. What main deleted
-or moved stays so; bring over there what the change needs. Leave no mark, and no file whose name git made up.
+or moved stays so; bring over there what the change needs. Leave no mark, and no file whose name git made up. A test of main's that has no mark stays as it lies there, to the byte, even if
+somebody asked for it to change: say so then.
 What lies there without a mark may be right as it is. If main has made the change needless, say {"fixed": false} and why.`;
 /**
  * Main and the pull request as one tree, as GitHub would merge them. The files they do not agree on lie in it with git's marks,
@@ -452,7 +467,9 @@ const linesOf = (text: string) => { const all = new Map<string, number>(); for (
 /** The lines of `was` that are not in `now`, but for those in `may`. */
 const missing = (was: string, now: string, may = new Map<string, number>()) => { const there = linesOf(now); return [...linesOf(was)].flatMap(([line, times]) => Array<string>(Math.max(0, times - (there.get(line) ?? 0) - (may.get(line) ?? 0))).fill(line)); };
 const wordsIn = (line: string) => new Set(line.match(/[\p{L}\p{N}_$]+/gu));
-const skips = (line: string) => /\.(?:skip|skipIf|runIf|todo|fails|only)\b|^x(?:it|test|describe)\b/.test(line);
+/** Whether a line keeps a test from running. Two things look like it and are not: a condition that depends on something, and a field. */
+const skips = (line: string) => /\.(?:skip|skipIf|runIf|todo|fails|only)\b|^x(?:it|test|describe)\b/.test(line
+  .replace(/\.(?:skipIf|runIf)\((?!\s*(?:true|false|none|null|undefined|!|[\d'"`,)]))/gi, '(').replace(/\.fails\b(?!\s*[.(])/g, ''));
 /**
  * The lines of a test of main's that are gone, but for those that stand there changed: for each a new line that neither main nor
  * the pull request had, and that is no comment. While a conflict is settled nobody asked for main's tests to change, so there the
@@ -527,7 +544,7 @@ What the repair changed in the pull request, apart from taking in main:
 ${since}
 \`\`\`
 
-The whole change is at the end. `}Check in the code, not in the writer's words: does it fix the cause, or hide the fault? Can it break something that
+The whole change is at the end. `}${f.step ? `This is a step of growth. Judge it by the step: is each thing under "Done when" shown by a test or a live run, was everything under "Leave alone" left alone, and does the change do no more than the step asks? "Fault" below means the step. ` : ''}Check in the code, not in the writer's words: does it fix the cause, or hide the fault? Can it break something that
 works? Does the new test fail without the fix? Does it weaken a check, an approval, a limit or a test? Does it do
 anything that was not asked? Is it far larger than the fault it answers, so that less would do? Then say what to take out.
 Report only defects you can point to in a file. No style remarks.
@@ -713,7 +730,11 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
     await download(deps, repo, clean, branch);
     const base = (await git('rev-parse', 'HEAD')).trim();
     // The installed main can be some hours old. Done or taken back since then: nothing to do.
-    if (f.file && await git('show', `${base}:${f.file}`).then(text => text.trim(), () => '') !== f.step) return { status: 'nothing', message: `${f.file} is not on main any more as it was; nothing to build.` };
+    if (f.file && await git('show', `${base}:${f.file}`).then(text => text.trim(), () => '') !== f.step) {
+      // Noted, or it would be looked for each time and the steps behind it would never have their turn.
+      if (!opts.local) remember(home, f, { outcome: 'stopped', why: 'it is not on main any more as it was' });
+      return { status: 'nothing', message: `${f.file} is not on main any more as it was; nothing to build.` };
+    }
     if (!opts.local) {
       // Finding ids are the same on every member, so the branch is the lock between them. The claim is a commit nobody
       // else can have made: two members can never both be told that they hold it.
@@ -734,7 +755,7 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
     const seen = buildState(home);
     cameBack(seen, f);
     storeState(home, seen);
-    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, reran: undefined, broken: undefined, repairs: undefined, unsaid: undefined, words: undefined, mended: undefined, foreign: !f.from.includes('here'), fault: f });
+    remember(home, f, { outcome: 'building', head: undefined, approved: false, files: [], based: 0, reran: undefined, broken: undefined, repairs: undefined, unsaid: undefined, words: undefined, mended: undefined, foreign: !!f.step || !f.from.includes('here'), ...(f.step ? { step: f, fault: undefined } : { fault: f as PackFinding, step: undefined }) });
     const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: claim ?? '', holds: sha => { claim = sha; }, started: () => {
       started = true;
       const s = buildState(home);
@@ -782,9 +803,11 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
   if (!found) return nothing;
   if (why) return refused(why);
   const [id, a] = found;
+  const heard = !opts.id && !!a.broken?.read; // Not given by hand: an objection on GitHub.
+  if (heard) opts = { ...opts, read: a.broken!.read };
   // The words it was built from: a fault of another member is not on this one's own list, and may be gone from there.
   const own = findings(home, true).find(item => item.id === id);
-  const f = a.fault ?? (own && { ...own, from: ['here'] });
+  const f: Work | undefined = a.step ?? a.fault ?? (own && { ...own, from: ['here'] });
   const [pair, repo] = [assistants(set), await sourceRepo(set)];
   const change = (more: Partial<Attempt>) => { const s = buildState(home); Object.assign(s.attempts[id], more); storeState(home, s); };
   if (!a.broken && !opts.read || !a.head) return nothing;
@@ -794,13 +817,21 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
   const branch = `build/${id}`;
   return atWork(home, set, id, async clean => {
     const git = gitIn(clean);
-    let started = false;
+    let started = false, ids: string[] | undefined;
     // Counted from here: whatever ends it early must not have it begin again for ever, ahead of everything else.
     if (!opts.read) change({ repairs: (a.repairs ?? 0) + 1 });
     const gaveUp = (message: string): Result => { change({ waiting: message.slice(0, 300) }); return { status: 'gave-up', message: `#${a.pr}: ${message}` }; };
     try {
       // Somebody may have started the check again since, merged it, or taken it over. gh shows the newest attempt's log.
       const p = await lookAt(deps, repo, a.pr!);
+      if (heard) {
+        // Since then it can have been taken back, or taken over, or the owner no longer names who said it.
+        const against = objection(buildSettings(home), a, p);
+        if (!against) { change({ broken: undefined }); return { status: 'nothing', message: `#${a.pr}: the objection does not stand any more, or somebody holds it; it is left alone.` }; }
+        opts = { ...opts, read: against.words };
+        ids = against.ids;
+        change({ reads: (a.reads ?? 0) + 1, broken: undefined, heard: [...new Set([...a.heard ?? [], ...against.ids])].slice(-50) });
+      }
       if (opts.read && (p.state !== 'OPEN' || p.headRefOid !== a.head)) return { status: 'nothing', message: `#${a.pr} is not open at the commit this machine made; it is left alone.` };
       const failed = p.state === 'OPEN' && !opts.read ? failedChecks(a, p) : [];
       const conflict = !opts.read && conflicts(a, p);
@@ -810,6 +841,11 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       for (const c of failed) problems.push(failedThere(c.name, whatFailed(await deps.gh('run', 'view', '--job', c.job, '-R', repo, '--log-failed'))));
       await download(deps, repo, clean, branch);
       const base = (await git('rev-parse', 'HEAD')).trim();
+      // Somebody took the step back. What a person asks for by hand is done all the same.
+      if (f.file && !opts.asked && await git('show', `${base}:${f.file}`).then(text => text.trim(), () => '') !== f.step) {
+        change({ broken: undefined, repairs: maxRepairs });
+        return { status: 'nothing', message: `#${a.pr}: ${f.file} is not on main any more as it was; a person decides.` };
+      }
       const there = await git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`).then(out => out.trim(), () => '');
       if (there !== a.head) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} changed meanwhile; it is left alone.` }; }
       // GitHub checks the change together with today's main, so that is what has to be repaired.
@@ -824,7 +860,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       const thoughtGood = a.approved && a.outcome === 'opened';
       const missed = opts.read && thoughtGood ? { pr: a.pr!, head: a.head!, base: (await git('merge-base', base, a.head!)).trim(), fault: { kind: f.kind, subject: f.subject, detail: f.detail }, said: { cause: p.title, change: p.title, left: '' } } : undefined;
       const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: a.head!, holds: () => undefined,
-        mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names, read: !!opts.read, unsettled, conflict, fork }, started: () => {
+        mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names, read: !!opts.read, heard: ids, unsettled, conflict, fork }, started: () => {
           started = true;
           const s = buildState(home);
           if (!opts.asked) s.runs = [...s.runs, Date.now()].slice(-50);
@@ -834,7 +870,8 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       if (done.status === 'opened') {
         // What it let through is a fault of its own, and worth more than this change: every later one goes the same way.
         if (opts.read && missed) addMiss(home, { ...missed, found: opts.read });
-        if (opts.read && thoughtGood) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
+        // Not about a change that itself came from such a miss: one would call for the next for ever.
+        if (opts.read && thoughtGood && !f.subject.startsWith('the builder let a fault through')) note(home, 'note', `the builder let a fault through in #${a.pr}`, `Its checks, its reader and its breaker had no objection; somebody else found: ${opts.read.replace(/\s+/g, ' ').trim().slice(0, 260)} (...) That change is repaired. Mend the builder (typescript/src/builder): which step should have seen this kind of fault, and what would it have had to be told or do? Not a rule for this one case. openrappter builder prove shows whether it sees it now. If no step could have, say so.`);
         return done;
       }
       if (done.status === 'not-code' && !opts.read) change({ broken: undefined, repairs: maxRepairs }); // Another try would say the same.
@@ -856,7 +893,7 @@ function remember(home: string, f: Pick<Work, 'id' | 'subject'>, change: Partial
 
 interface Job { home: string; deps: Deps; set: Settings; pair: { writer: string[]; reader: string[]; breaker?: string[] }; repo: string; f: Work;
   branch: string; base: string; clean: string; opts: { asked?: boolean; local?: boolean }; started: () => void; claim: string; holds: (sha?: string) => void;
-  mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[]; read?: boolean; unsettled?: string[]; conflict?: boolean; fork?: string } }
+  mend?: { head: string; tree: string; problems: string[]; pr: number; names: string[]; read?: boolean; /** The objections on GitHub that this repair answers. */ heard?: string[]; unsettled?: string[]; conflict?: boolean; fork?: string } }
 
 /**
  * The breaker's copies lie outside the home folder: what the builder knows and has written down is not next to them. Each is in
@@ -1087,7 +1124,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     const madeUp = files.filter(path => /~(?:HEAD|[0-9a-f]{7,40})(?:_\d+)?(?:\/|$)/.test(path));
     // Held against main line by line: as many new lines as were taken out would hide it. Only what the pull request itself had
     // changed there may be missing.
-    const lost: string[] = [], back: string[] = [], altered: string[] = [], added: string[] = [];
+    const lost: string[] = [], back: string[] = [], altered: string[] = [], added: string[] = [], silenced: string[] = [];
     // A test of main's that git joined without a conflict stays as git made it, to the byte: nobody asked for it to change, and
     // there are more ways to silence a test than anybody can list.
     const joined = mend?.unsettled?.length ? (await git('diff-tree', '-r', '--name-only', '--no-renames', '-z', mend.tree, tree)).split('\0')
@@ -1103,11 +1140,18 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       const now = textOf(path), gone = missing(onMain, now, may), settling = !!mend.unsettled?.length;
       const changed = rewritten(gone, now, onMain, wanted ?? before ?? '', settling);
       // A test that is there and does not run is not there.
-      const silenced = missing(now, `${onMain}\n${wanted ?? ''}`).some(skips);
-      if (silenced || changed.length < gone.length) lost.push(path); else altered.push(...changed.map(line => `${path}: ${line.slice(0, 200)}`));
+      silenced.push(...missing(now, `${onMain}\n${wanted ?? ''}`).filter(skips).map(line => `${path}: ${line.slice(0, 200)}`));
+      if (changed.length < gone.length) lost.push(path); else altered.push(...changed.map(line => `${path}: ${line.slice(0, 200)}`));
       // Every one, also a bracket by itself: what stands around a test decides whether it runs.
-      const known = new Set(`${onMain}\n${wanted ?? ''}`.split('\n').map(line => line.trim()));
-      added.push(...now.split('\n').flatMap((line, at) => line.trim() && !known.has(line.trim()) ? [`${path}:${at + 1}: ${line.trim().slice(0, 200)}`] : []));
+      // One that is there more often than when both sides are simply joined is shown wherever it stands: nobody can say which is
+      // the new one. Against each side alone every bracket of a long file would be new, and hide the one that matters.
+      const count = (text: string) => { const all = new Map<string, number>(); for (const line of text.split('\n')) all.set(line.trim(), (all.get(line.trim()) ?? 0) + 1); return all; };
+      const [here, mains, prs, fork] = [now, onMain, wanted ?? '', before ?? ''].map(count);
+      const isNew = (line: string) => {
+        const [there, own, start] = [mains, prs, fork].map(all => all.get(line) ?? 0);
+        return !!line && here.get(line)! > Math.max(there, own, there + own - start);
+      };
+      added.push(...now.split('\n').flatMap((line, at) => isNew(line.trim()) ? [`${path}:${at + 1}: ${line.trim().slice(0, 200)}`] : []));
     }
     const leak = privateWhere(home, [...addedLines(diff), ...files, ...Object.values(said).map(String)].join('\n'));
     const hidden = [...await ignored()].filter(x => !before.has(x));
@@ -1127,6 +1171,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       madeUp.length && `${madeUp.join(', ')}: a name git made up for a conflict. Put what is needed where it belongs, and delete it.`,
       back.length && `Main has deleted or moved ${back.join(', ')}, and it is back. Leave it out, and bring what the change needs to where that is now.`,
       touched.length && `Main has the test ${touched.join(', ')}, and it is in no conflict. Leave it as git joined it, to the byte, and put new tests into another file.`,
+      silenced.length && `A new line in a test that main has keeps tests from running: ${silenced.join('; ')}. Leave it out.`,
       lost.length && `Lines of a test that main has are gone from ${lost.join(', ')}. Put every one back as it is on main.`,
       cut.length && `The repair takes lines out of ${cut.join(', ')}, or deletes it. Keep what the pull request checked.`,
       leak && `The change or your answer contains private text. Use made-up names. It has ${leak}`,
@@ -1174,8 +1219,9 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   if (!said || !kept) return { status: 'gave-up', message: `Not good enough after ${rounds} rounds: ${tail(problems.join('; '), 400)}` };
 
   const approved = !problems.length, failedLive = !!kept.live?.failed;
+  const heldLive = !!kept.live?.ran.length && !kept.live.failed && !kept.live.unsure; // Not knowing is not holding.
   const unsure = kept.live?.unsure && (privateIn(home, kept.live.unsure) ? 'the reason names something private, so it stays on the machine that built this' : plain(kept.live.unsure).replace(/\s+/g, ' '));
-  const person = needsPerson(files, set);
+  const person = needsPerson(files, set, set.mergeProven && heldLive);
   const objections = privateIn(home, problems.join('\n')) ? ['its words name something private, so they stay on the machine that built this'] : problems;
   const list = objections.map(p => `   - ${plain(p).replace(/\s*\n\s*/g, ' ')}`).join('\n');
   // Looked at as it was written: plain() changes an address so that the search no longer knows it.
@@ -1199,7 +1245,7 @@ ${plain(said.change)}
 2. **Checks** run where it was built: ${kept.ran.join(', ') || 'none, no local check covers these files'}. CI's private-text check and the Mac app build were not run there.
 3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved || kept.tried || failedLive ? 'no objection left' : `still objects:\n${list}`}${kept.tried ? `. Then another session (${kept.tried}) tried to break it by running it${approved || failedLive ? ` and found nothing. What it tried:\n${states}` : `:\n${list}`}` : ''}
 4. ${failedLive ? `**It failed on a live member** that was thrown away:\n${list}\n  ` : kept.live?.ran.length && !unsure ? `**Run on a live member** that was thrown away, alone and without a pack: ${kept.live.ran.join('; ')}.` :
-    `**Not run on a live member.**${unsure ? ` It could not be: ${unsure}.` : ''}`}${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
+    `**Not run on a live member.**${unsure ? ` It could not be: ${unsure}.` : ''}`}${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${f.step ? ' A person merges this, or a session that did not write it: it is a step of growth, and the builder never merges one.' : ''}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}
 ${mend ? `\n${mend.read ? 'Repaired after an outside read found faults' : mend.conflict ? 'Settled with main, which had changed the same places' : `Repaired after ${mend.names.join(' and ')} failed on GitHub`}. The words above are about the whole change as it is now.\n` : ''}
 Built by \`openrappter builder\` (docs/builder.md).
@@ -1209,6 +1255,17 @@ Built by \`openrappter builder\` (docs/builder.md).
     if (stopping || (!opts.asked && buildSettings(home).mode === 'off')) return { status: 'gave-up', message: 'Stopped by hand' };
     // It took a while. Whoever wrote on it, closed it, or got the check through meanwhile has it now.
     const now = await lookAt(deps, repo, mend.pr);
+    if (mend.heard) {
+      const a = buildState(home).attempts[f.id], against = objection(buildSettings(home), a, now);
+      if (!against) return { status: 'gave-up', message: 'left alone: the objection was taken back, or somebody holds it now' };
+      if (against.ids.some(one => !mend.heard!.includes(one))) {
+        // More is held against it by now. This repair does not know of that, and after it the words would name an old commit.
+        const s = buildState(home);
+        if ((a.reads ?? 0) < maxReads) Object.assign(s.attempts[f.id], { broken: { head: mend.head, read: against.words } });
+        storeState(home, s);
+        return { status: 'gave-up', message: 'more was held against it meanwhile; to be repaired with all of it' };
+      }
+    }
     if (now.state !== 'OPEN' || now.headRefOid !== mend.head || !mend.read && !failedChecks(buildState(home).attempts[f.id], now).length && !conflicts(buildState(home).attempts[f.id], now)) return { status: 'gave-up', message: 'left alone: it changed hands while it was being repaired' };
     const next = await commit(clean, kept.tree, mend.head, `${title}\n\n${mend.read ? 'Repair after an outside read' : mend.conflict ? 'Settle a conflict with main' : `Repair after ${mend.names.join(', ')} failed`}; takes in main.\n\nfinding ${f.id}\nWritten by ${asked.writer[0].split('/').pop()}, read by ${asked.reader[0].split('/').pop()}.`, base);
     // Only on top of the commit it knows: whoever pushed meanwhile keeps their work.
@@ -1218,7 +1275,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     const s = buildState(home);
     // One from before its words were noted: what is there now is taken for its own.
     const known = s.attempts[f.id].words ?? [wordsOf(now)];
-    const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, words: [...known, wordsOf({ title, body })], approved, files, based, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
+    const a = Object.assign(s.attempts[f.id], { outcome: 'opened' as const, head: next, words: [...known, wordsOf({ title, body })], approved, files, based, lived: heldLive ? next : undefined, broken: undefined, refreshing: undefined, patch: undefined, asked: undefined,
       mended: mend.read ? 'repaired after an outside read' : mend.conflict ? s.attempts[f.id].mended : 'its checks failed',
       waiting: 'repaired; its checks run again', unsaid: { title, after: mend.head, read: mend.read, draft: s.attempts[f.id].outcome === 'draft' || !!s.attempts[f.id].unsaid?.draft } });
     storeState(home, s);
@@ -1240,7 +1297,7 @@ Built by \`openrappter builder\` (docs/builder.md).
   await gitIn(clean)('push', '--quiet', `--force-with-lease=refs/heads/${branch}:${claim}`, deps.remote(repo), `${head}:refs/heads/${branch}`);
   if (stopping) { holds(head); return { status: 'gave-up', message: 'Stopped by hand' }; }
   // Noted before asking for the pull request: should this copy go down now, it knows its own by the commit.
-  remember(home, f, { outcome: 'building', head, approved, files, based, words: [wordsOf({ title, body })], foreign: !f.from.includes('here') });
+  remember(home, f, { outcome: 'building', head, approved, files, based, lived: heldLive ? head : undefined, words: [wordsOf({ title, body })], foreign: !!f.step || !f.from.includes('here') });
   const file = join(folder(home), 'body.md');
   writeFileSync(file, body);
   holds(undefined); // From here the branch may carry a pull request, and deleting it would close that.
@@ -1251,7 +1308,7 @@ Built by \`openrappter builder\` (docs/builder.md).
     .parse(JSON.parse(await deps.gh('pr', 'list', '-R', repo, '--state', 'open', '--head', branch, '--json', 'number,headRefOid')))
     .find(p => p.headRefOid === head)?.number;
   if (!pr) { holds(head); throw refusal ?? new Error('GitHub did not say which pull request it made'); }
-  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files, based });
+  remember(home, f, { outcome: approved ? 'opened' : 'draft', pr, head, approved, files, based, lived: heldLive ? head : undefined });
   return { status: approved ? 'opened' : 'draft', message: `Opened #${pr} in ${repo}${approved ? '' : failedLive ? ' as a draft: it failed on a live member' : ' as a draft: the second reader still objects'}.` };
 }
 
@@ -1313,8 +1370,16 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
             wait = 'taking in main; its checks run again';
           } else if (isBehind) wait = 'GitHub says it is behind main';
         }
-        const failed = failedChecks(a, p);
-        if (conflicts(a, p)) {
+        const failed = failedChecks(a, p), against = objection(set, a, p);
+        if (!against && a.broken?.read) a.broken = undefined; // Taken back, or somebody holds it now.
+        if (against) {
+          // Once for each. What it does about it, and what it may merge, are as for words given by hand.
+          if (against.ids.some(one => !a.heard?.includes(one))) {
+            a.heard = [...new Set([...a.heard ?? [], ...against.ids])].slice(-50);
+            if ((a.reads ?? 0) < maxReads) a.broken = { head: a.head!, read: against.words };
+          }
+          wait = a.broken?.read ? 'a reader holds something against it; to be repaired' : 'a reader holds something against it; a person decides';
+        } else if (conflicts(a, p)) {
           const more = (a.repairs ?? 0) < maxRepairs;
           if (more) a.broken = { head: a.head! };
           wait = `it conflicts with main; ${more ? 'to be repaired' : 'a person settles that'}`;
@@ -1343,6 +1408,8 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         }
         // Not merged under the words of the change before.
         if (mute && !failed.length) wait = mute;
+        // On a main that is broken nothing goes in but the mend, and that is for whoever mends it.
+        if (!wait) wait = await deps.brake(repo!) ?? '';
         // Looking at GitHub takes a while. Whoever switched merging off meanwhile, or took a place back, meant this one too.
         if (!wait) wait = holdsMerge(buildSettings(home), a, isBehind ? { ...p, mergeStateStatus: 'CLEAN' } : p);
         if (wait) a.waiting = wait;

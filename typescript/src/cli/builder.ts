@@ -9,10 +9,10 @@ import { enabled } from '../lan/rest-store.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
 
-async function setMode(home: string, mode: 'off' | 'pr' | 'merge', more: { faults?: 'here' | 'pack'; grow?: boolean } = {}) {
+async function setMode(home: string, mode: 'off' | 'pr' | 'merge', more: { faults?: 'here' | 'pack'; grow?: boolean; mergeProven?: boolean } = {}) {
   const { data, path } = config(home);
   const old = typeof data.builder === 'object' ? data.builder : {};
-  await saveConfig({ ...data, builder: { ...old, mode, ...more } }, path);
+  await saveConfig({ ...data, builder: { ...old, mode, mergeProven: false, ...more } }, path);
 }
 const words = { off: 'Builder off.', pr: 'Builder on: it opens pull requests; a person merges them.',
   merge: 'Builder on: it opens pull requests and merges the ones the merge rule allows.' };
@@ -28,22 +28,25 @@ export function registerBuilderCommand(program: Command): void {
   const cmd = program.command('builder').description('Fix what this copy noticed going wrong with itself: one finding, one pull request');
   cmd.command('on').description('Build by itself while the machine is idle (uses your coding assistant\'s plan)')
     .option('--merge', 'Also merge its own pull requests when every line of the merge rule holds')
+    .option('--proven', 'With --merge: also what ran on a live throwaway member, in the places such a run tries')
     .option('--pack', 'Also work on what paired members say is wrong with them. They can then start work here without a card')
     .option('--grow', 'When nothing is broken, also take a step of growth that lies on main (growth/<name>.md). Somebody else merges those')
-    .action(async (opts: { merge?: boolean; pack?: boolean; grow?: boolean }) => {
+    .action(async (opts: { merge?: boolean; proven?: boolean; pack?: boolean; grow?: boolean }) => {
       if (process.platform === 'win32') {
         process.exitCode = 75;
         return console.error('The builder runs on macOS and Linux. Turn it on on a paired member there; it covers this machine\'s kind of fault too.');
       }
-      await setMode(homeDir(), opts.merge ? 'merge' : 'pr', { faults: opts.pack ? 'pack' : 'here', grow: !!opts.grow });
-      console.log(`${words[opts.merge ? 'merge' : 'pr']} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}${opts.grow ? ' When none is open it takes a step of growth from main; somebody else merges those.' : ''}`);
+      if (opts.proven && !opts.merge) { process.exitCode = 64; return console.error('--proven goes with --merge.'); }
+      const grew = buildSettings(homeDir()).grow && !opts.grow;
+      await setMode(homeDir(), opts.merge ? 'merge' : 'pr', { faults: opts.pack ? 'pack' : 'here', grow: !!opts.grow, mergeProven: !!opts.proven });
+      console.log(`${words[opts.merge ? 'merge' : 'pr']}${opts.proven ? ' Also what held on a live member.' : ''} ${opts.pack ? `It works on faults of the whole pack, without a card here for another member's.${opts.merge ? ' Those a person merges.' : ''}` : 'It works on faults seen here.'}${opts.grow ? ' When none is open it takes a step of growth from main; somebody else merges those.' : grew ? ' It takes no steps of growth any more; --grow keeps them.' : ''}`);
     });
   cmd.command('off').action(async () => { await setMode(homeDir(), 'off'); console.log(words.off); });
   cmd.command('status', { isDefault: true }).action(async () => {
     const home = homeDir();
     const set = buildSettings(home);
     const s = buildState(home);
-    console.log(set.invalid ? 'Builder off: its settings in config.json are not valid.' : words[set.mode]);
+    console.log(set.invalid ? 'Builder off: its settings in config.json are not valid.' : `${words[set.mode]}${set.mode === 'merge' && set.mergeProven ? ' Also what held on a live member.' : ''}${set.mode !== 'off' && set.grow ? ' It also takes steps of growth.' : ''}`);
     for (const [id, a] of Object.entries(s.attempts)) {
       console.log(`${id}  ${a.outcome.padEnd(8)}  ${a.pr ? `#${a.pr}  ` : ''}${a.subject}${a.waiting ? ` (${a.waiting})` : a.why ? ` (${a.why})` : ''}`);
     }

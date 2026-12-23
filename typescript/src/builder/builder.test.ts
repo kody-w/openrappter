@@ -1686,12 +1686,28 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         for (const at of [32, 34]) expect(shown).toContain(`long.test.ts:${at}: ${before}`);
       });
 
+      it('is found among the brackets of a long file', async () => {
+        const many = Array.from({ length: 100 }, (_, i) => `it('does ${i}', () => {\n  expect(${i}).toBe(${i});\n});`).join('\n');
+        const own = (word: string) => `\nit('${word}', () => {\n  expect(${word}).toBe(1);\n});`;
+        main('long.test.ts', many);
+        const seen = async (result: string) => {
+          reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+          return both('long.test.ts', many + own('mine'), many + own('theirs'), result).then(() => readFileSync(join(root, 'read'), 'utf8').split('These lines are new in tests that main has')[1] ?? '');
+        };
+        const shown = await seen(`${many}${own('mine')}\nif (false) {${own('theirs')}\n}`);
+        expect(shown).toContain('if (false) {');
+        expect(shown.split('\n').filter(line => line.includes('long.test.ts:')).length).toBeLessThan(10);
+      });
+
       it('may add a test that runs on some systems only, and is told by name of a line that skips', async () => {
         const add = async (line: string) => {
           writer(`fs.writeFileSync('src.js',String(Math.random()));fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('long.test.ts',fs.readFileSync('long.test.ts','utf8')+${JSON.stringify('\n')}+${JSON.stringify(line)});` + says());
           return repair(home, deps(), { id: '7', asked: true, read: 'A test for it.' });
         };
         expect((await add("it.skip('x', () => {});")).message).toContain("keeps tests from running: long.test.ts: it.skip('x'");
+        for (const line of ["pytest.skip('later', allow_module_level=True)", "@unittest.skipIf(True, '')", 'ctx.skip();', "it.each([1]).skip('x', () => {});", "describe.skipIf(true)('x', () => {});", "it.runIf(false)('x', () => {});", "it.skipIf(!0)('x', () => {});", "it.fails('x', () => {});"]) {
+          expect((await add(line)).message).toContain('keeps tests from running');
+        }
         expect(await add("it.skipIf(process.platform === 'win32')('x', () => { expect(result.fails).toBe(0); });")).toMatchObject({ status: 'opened' });
       });
 

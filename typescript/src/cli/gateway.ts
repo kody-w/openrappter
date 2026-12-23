@@ -3,14 +3,16 @@ import type { Command } from 'commander';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, readdirSync, mkdirSync, readFileSync, rmSync, statSync, watchFile, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, watchFile, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
+import { z } from 'zod';
 import { note } from '../findings/index.js';
+import { hearComplaints, redact } from '../findings/complaints.js';
 import { addVisit } from '../visits/index.js';
 import { serviceFile } from '../infra/hatch-service.js';
 import { config, homeDir, save } from '../lan/peers.js';
@@ -70,6 +72,26 @@ function serviceEnv(platform: NodeJS.Platform) {
 function unitContents(platform: NodeJS.Platform) {
   return serviceFile(platform, [process.execPath, entry, '--daemon'], '', label(), 'OpenRappter Gateway',
     serviceEnv(platform), join(homeDir(), 'gateway.log'));
+}
+
+/**
+ * Which Node the gateway runs with, as native modules fit one kind only. The service file names one, and that is what a restart
+ * uses; without a service it is the one the running gateway noted. `ours`: of the same kind as this one, or gone, so that
+ * this one takes its place. `other`: another kind that is there. `unknown`: nobody said.
+ */
+export function gatewaysNode(home = homeDir()): { is: 'ours' | 'unknown' } | { is: 'other'; node: string } {
+  try {
+    const noted = () => z.object({ node: z.string() }).safeParse(JSON.parse(readFileSync(join(home, 'gateway-run.json'), 'utf8'))).data?.node;
+    const file = process.platform === 'win32' ? undefined : unixFile(process.platform);
+    const service = file && existsSync(file) ? readFileSync(file, 'utf8') : '';
+    const named = service.includes(home) ? /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]+)<\/string>/.exec(service)?.[1].replaceAll('&amp;', '&') ??
+      /^ExecStart=[:@+!-]*(?:"([^"]+)"|(\S+))/m.exec(service)?.slice(1).find(Boolean) : undefined;
+    const node = named ?? noted();
+    if (!node) return { is: 'unknown' };
+    if (!existsSync(node) || realpathSync(node) === realpathSync(process.execPath)) return { is: 'ours' };
+    const kind = execFileSync(node, ['-p', 'process.versions.modules'], { encoding: 'utf8', timeout: 15_000, windowsHide: true }).trim();
+    return kind === process.versions.modules ? { is: 'ours' } : /^\d+$/.test(kind) ? { is: 'other', node } : { is: 'unknown' };
+  } catch { return { is: 'unknown' }; }
 }
 
 export function ownsGatewayService(home: string) {
@@ -151,11 +173,12 @@ function lanReady() {
 }
 
 /**
- * A crash leaves its reason behind: a finding, the full error on stderr, and a non-zero exit so the supervisor starts
+ * What this gateway says goes wrong is heard, and a crash leaves its reason behind: a finding, the full error on stderr, and a non-zero exit so the supervisor starts
  * the gateway again. Node hands a rejection nobody handled to this same event. The state is unknown: never carry on.
  */
 export function recordCrashes() {
   const home = homeDir();
+  hearComplaints(home);
   process.on('uncaughtException', (error: unknown) => {
     try {
       console.error('Gateway crashed:', error);
@@ -166,9 +189,6 @@ export function recordCrashes() {
 }
 
 const here = new URL('../../', import.meta.url).href;
-/** Messages quote addresses and headers. What could be a token does not go into a file others are given to read. */
-const redact = (text: string) => text.replace(/\d{6,}:[\w-]{20,}/g, '…').replace(/\?[^\s)"']+/g, '?…').replace(/(:\/\/)[^\s/@]+@/g, '$1…@').replace(/[\w+=-]{24,}/g, '…');
-
 /** What a crash is called and what is written down about it. Named by place, not by message or line: a restart loop must
  * count up one finding, not write a new one each time. */
 export function crashNote(error: unknown, own = here) {
@@ -192,7 +212,7 @@ export function watchGatewayStop(port: number) {
   const file = join(home, 'gateway-run.json');
   const id = randomUUID();
   const request = join(home, `stop-${id}.json`);
-  const run = JSON.stringify({ id, port, ...(BUILD ? { build: BUILD } : {}) });
+  const run = JSON.stringify({ id, port, node: process.execPath, ...(BUILD ? { build: BUILD } : {}) });
   save(file, run);
   watchFile(request, { interval: 200, persistent: false }, current => {
     if (current.isFile()) process.emit('SIGINT');
@@ -260,27 +280,30 @@ const portHeld = (port: number) => new Promise<boolean>(resolve => {
   const done = (held: boolean) => { socket.destroy(); resolve(held); };
   socket.setTimeout(1000, () => done(false)).once('connect', () => done(true)).once('error', () => done(false));
 });
-/** Is a gateway process for this install alive, whoever started it? It may be up but not listening yet. */
-async function supervised() {
-  if (process.platform === 'win32') return false;
+/** Gateway processes of this install, whoever started them. One may be up but not listening yet. */
+function gatewayProcesses(): number[] {
+  if (process.platform === 'win32') return [];
   try {
     const out = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 5000 });
-    return out.split('\n').some(line => line.includes(' --daemon') && line.includes('dist/index.js') &&
-      Number(line.trim().split(/\s+/)[0]) !== process.pid);
-  } catch { return false; }
+    return out.split('\n').filter(line => line.includes(' --daemon') && line.includes('dist/index.js'))
+      .map(line => Number(line.trim().split(/\s+/)[0])).filter(pid => pid !== process.pid);
+  } catch { return []; }
 }
 
 export async function restartGateway() {
+  const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
+  // While a gateway is there, any other process beside it was left behind and is not the next one coming up. With
+  // none there, a process that already exists may still be starting, so it counts.
+  const before = await gatewayAlive(port) ? gatewayProcesses() : [];
   await stopGateway();
   if (!ownsGatewayService(homeDir())) {
     // Give whatever kept the old one alive time to bring the new one up: a large home takes minutes, and a copy
     // started beside it would fight over the port. Twelve seconds is enough to see that nothing is coming back
     // only when nothing holds the port either.
-    const port = Number(process.env.OPENRAPPTER_PORT ?? 18790);
     const quick = Date.now() + 12_000;
     const patient = Date.now() + 300_000; // One on a Mac at full load took three and a half minutes to listen.
     while (Date.now() < patient && !await gatewayRunning()) {
-      if (Date.now() > quick && !await portHeld(port) && !await supervised()) break;
+      if (Date.now() > quick && !await portHeld(port) && !gatewayProcesses().some(pid => !before.includes(pid))) break;
       await sleep(500);
     }
   }

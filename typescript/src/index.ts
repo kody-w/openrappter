@@ -10,13 +10,14 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import type { AgentInfo } from './agents/types.js';
 import { ensureHomeDir, loadEnv, saveEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
-import { hasCopilotAvailable, autoAuthIfNeeded, saveGitHubToken } from './copilot-check.js';
+import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken, saveGitHubToken } from './copilot-check.js';
 import { chat, displayResult } from './chat.js';
-import { VERSION } from './version.js';
+import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
 import { registerKeeperCommand } from './cli/keeper.js';
+import { readWords } from './words.js';
 import { registerHatchCommand } from './cli/hatch.js';
 import { registerTableCommand } from './cli/table.js';
 import { registerNeedsCommand } from './cli/needs.js';
@@ -25,7 +26,12 @@ import { registerBenchCommand } from './cli/bench.js';
 import { registerLeaseCommand } from './cli/lease.js';
 import { registerUpdateCommand } from './cli/update.js';
 import { registerFindingsCommand } from './cli/findings.js';
+import { registerStoryCommand } from './cli/story.js';
+import { beBorn, identity, learnedNow, pulse } from './story/index.js';
+import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
+import { homeDir } from './lan/peers.js';
 import { registerBuilderCommand } from './cli/builder.js';
+import { registerDeviceCommand } from './cli/device.js';
 import { registerPackCommand } from './cli/pack.js';
 import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
@@ -51,7 +57,7 @@ const registry = new AgentRegistry(path.join(__dirname, 'agents'));
 
 async function getGhToken(): Promise<string | null> {
   try {
-    const { stdout } = await execAsync('gh auth token');
+    const { stdout } = await execAsync('gh auth token', { windowsHide: true });
     return stdout.trim() || null;
   } catch {
     return null;
@@ -61,6 +67,10 @@ async function getGhToken(): Promise<string | null> {
 // ═══════════════════════════════════════════════════════════════════════════════
 // GATEWAY IN-PROCESS
 // ═══════════════════════════════════════════════════════════════════════════════
+
+/** The built control panel: beside the program (dist/ui), or where a developer built it. */
+const controlPanel = () => [path.join(__dirname, 'ui'), path.resolve(__dirname, '../ui/dist'), path.resolve(__dirname, '../dist/ui')]
+  .find(dir => fs.existsSync(path.join(dir, 'index.html'))) ?? path.join(__dirname, 'ui');
 
 async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string }): Promise<{ port: number; cleanup: () => Promise<void> }> {
   const { GatewayServer } = await import('./gateway/server.js');
@@ -485,14 +495,15 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
 
   server.setAgentHandler(async (req, stream) => {
     const conversationKey = req.sessionId || req.conversationId || 'default';
+    if (req.history) assistant.recall(conversationKey, req.history);
     const content = await chatReply(
       assistant,
       {
         text: req.message, channel: req.channelId || 'webchat',
         conversationId: req.conversationId || conversationKey, sessionId: conversationKey,
       },
-      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined,
-    );
+      stream ? (delta) => stream({ id: '', streaming: true, chunk: delta, done: false }) : undefined, req.once, req.signal,
+    ).finally(() => { if (req.once) assistant.clearConversation(conversationKey); });
     return {
       sessionId: req.sessionId ?? 'default',
       content,
@@ -510,6 +521,11 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
     log(`${EMOJI} Copilot token updated from profile store`);
     void drain();
   });
+
+  // Before anybody can ask: a job made while the rest starts must not go to a list nothing runs from.
+  const { CronService } = await import('./cron/service.js');
+  const cronService = new CronService();
+  server.setCronService(await (await import('./gateway/cron-jobs.js')).cronJobs(cronService, path.join(HOME_DIR, 'cron.json')));
 
   await server.start();
 
@@ -529,17 +545,33 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();
 
+  // Its own identity and story (story/index.ts). Born once, when the owner's GitHub name is known: RAPP/1 asks for it.
+  let complained: string | undefined, build: string | undefined = BUILD ?? VERSION, owner: string | undefined, seen: string | undefined;
+  const live = async () => {
+    try {
+      const home = homeDir();
+      if (!identity(home)) {
+        const token = owner ? undefined : await resolveGithubToken();
+        owner ??= token ? await fetchGitHubUsername(token) : undefined;
+        if (!owner) return;
+        beBorn(home, owner);
+      }
+      // Only what two looks in a row see: LearnNew puts an ability there before it is tried, and takes it away when it fails.
+      const learned = learnedNow(home), now = JSON.stringify(learned), same = now === seen;
+      seen = now;
+      if (same && pulse(home, learned, build) !== undefined) build = undefined; // The build is told once, at the start.
+    } catch (error) {
+      const said = error instanceof Error ? error.message : String(error);
+      if (said !== complained) console.error('It could not write its story:', said);
+      complained = said;
+    }
+  };
+  void live();
+  setTimeout(() => void live(), 60_000).unref();
+  setInterval(() => void live(), 5 * 60_000).unref();
+
   // ── Cron Service — load jobs and start scheduler ──
   try {
-    const { CronService } = await import('./cron/service.js');
-    const cronService = new CronService();
-    const cronFile = path.join(HOME_DIR, 'cron.json');
-    try {
-      const cronData = JSON.parse(fs.readFileSync(cronFile, 'utf-8'));
-      await cronService.loadJobs(cronData);
-    } catch {
-      // No cron.json yet — that's fine
-    }
     await cronService.start({
       execute: async (agentId: string, message: string) => {
         console.log(`${EMOJI} Cron executing: agent=${agentId} message="${message.slice(0, 60)}"`);
@@ -571,20 +603,10 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
         }
       },
     });
-    server.setCronService({
-      list: () => cronService.listJobs().map(j => ({
-        id: j.id, name: j.name, schedule: j.schedule, enabled: j.enabled,
-        command: j.message || '', agentId: j.agentId || '',
-        lastRun: j.lastRun || null, nextRun: j.nextRun || null,
-      })),
-      run: async (id: string) => { await cronService.executeJob(id, 'force'); },
-      enable: async (id: string) => { await cronService.updateJob(id, { enabled: true }); },
-      disable: async (id: string) => { await cronService.updateJob(id, { enabled: false }); },
-      getRunLogs: (jobId?: string) => cronService.getRunLogs(jobId),
-    });
     // Send cron job results to Telegram when connected
-    const CRON_TELEGRAM_CHAT_ID = process.env.CRON_TELEGRAM_CHAT_ID || '8055092758';
+    const CRON_TELEGRAM_CHAT_ID = process.env.CRON_TELEGRAM_CHAT_ID;
     cronService.onEvent(async (event) => {
+      if (!CRON_TELEGRAM_CHAT_ID) return; // Whose chat it is can only be said by the owner.
       if (event.type !== 'job:executed' && event.type !== 'job:error') return;
       const job = cronService.getJob(event.jobId);
       const jobName = job?.name || event.jobId;
@@ -786,7 +808,7 @@ program
 
 // Default command: interactive chat
 program
-  .argument('[message]', 'Message to send')
+  .argument('[message...]', 'Message to send')
   .option('-t, --task <task>', 'Run a single task')
   .option('--on <peer-name>', 'Run --task on a paired machine or best:ability,ability')
   .option('--formation <name>', 'Lead the pack on --task as a pack, flock, swarm or hive (list: openrappter formations)')
@@ -799,7 +821,9 @@ program
   .option('-l, --list-agents', 'List available agents')
   .option('--exec <agent>', 'Execute a specific agent')
   .option('--web', 'Open web UI in browser')
-  .action(async (message, options) => {
+  .action(async (words: string[], options) => {
+    const { message, problem } = readWords(words, program.commands.map(command => command.name()),
+      name => program.commands.find(command => command.name() === name)?.commands.map(command => command.name()) ?? []);
     if (options.formation !== undefined) {
       if (!options.task) throw new Error('Use --task <job> --formation <pack|flock|swarm|hive>');
       console.log(await leadFormation(options.formation, options.task, { only: options.on, ttl: options.ttl }));
@@ -873,9 +897,9 @@ program
     }
 
     if (options.web) {
-      const webRoot = path.resolve(__dirname, '../ui/dist');
+      const webRoot = controlPanel();
       if (!fs.existsSync(path.join(webRoot, 'index.html'))) {
-        console.error('Web UI not built. Run: cd ui && npm run build');
+        console.error('Web UI not built. Run: npm run build:page');
         process.exit(1);
       }
       const { port } = await startGatewayInProcess({ webRoot });
@@ -889,7 +913,7 @@ program
 
     if (options.daemon) {
       recordCrashes();
-      const webRoot = path.resolve(__dirname, '../ui/dist');
+      const webRoot = controlPanel();
       const hasWebUI = fs.existsSync(path.join(webRoot, 'index.html'));
       const { port } = await startGatewayInProcess(hasWebUI ? { webRoot } : undefined);
       watchGatewayStop(port);
@@ -921,6 +945,11 @@ program
       return;
     }
 
+    if (problem) {
+      console.error(problem);
+      process.exitCode = 1;
+      return;
+    }
     if (message) {
       const response = await chat(message, registry);
       displayResult(response);
@@ -942,7 +971,9 @@ registerBenchCommand(program);
 registerLeaseCommand(program);
 registerUpdateCommand(program);
 registerFindingsCommand(program);
+registerStoryCommand(program);
 registerBuilderCommand(program);
+registerDeviceCommand(program);
 registerPackCommand(program);
 registerAbsorbCommand(program);
 registerLanCommand(program);

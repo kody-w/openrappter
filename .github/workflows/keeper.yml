@@ -1,0 +1,34 @@
+name: Keeper
+
+# GitHub runs only the workflows in this folder, so those under keeper/.github never ran here.
+# Linux only: macOS runners are few, and nothing else waits for this check.
+on:
+  push:
+    branches: [main]
+    paths: ['keeper/**', '.github/workflows/keeper.yml']
+  pull_request:
+    branches: [main]
+    paths: ['keeper/**', '.github/workflows/keeper.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keeper-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  keeper:
+    name: Keeper (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: keeper
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --locked
+      - run: cargo test --locked
+      - run: python3 scripts/contract.py --check
+      - run: python3 tests/parity.py
+      - run: python3 scripts/privacy_check.py

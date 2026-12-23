@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, realDeps } from '../builder/index.js';
+import { build, buildSettings, buildState, followPulls, mayStart, next, openPulls, prove, realDeps, repair, storeState } from '../builder/index.js';
 import { saveConfig } from '../env.js';
 import { gatherFindings, workList } from '../findings/pack.js';
 import { config, homeDir, localPeer } from '../lan/peers.js';
@@ -38,6 +39,7 @@ export function registerBuilderCommand(program: Command): void {
     console.log(item ? `Next: ${item.id} ${item.subject}${item.from.includes('here') ? '' : ` (from ${item.from.join(', ')})`}` : 'Nothing to build.');
     const wait = set.mode === 'off' ? undefined : mayStart(set, s);
     if (wait) console.log(`Waiting: ${wait}.`);
+    if (set.mode !== 'off' && s.stuck) console.log(`It could not start by itself ${s.stuck.times} time(s) since ${new Date(s.stuck.since).toISOString().slice(0, 16).replace('T', ' ')}: ${s.stuck.why} See logs/builder.log in its home folder.`);
   });
   cmd.command('run [finding]').description('Build one finding now')
     .option('--local', 'Stop before pushing; leave the result in the builder\'s own checkout')
@@ -50,11 +52,39 @@ export function registerBuilderCommand(program: Command): void {
     });
   cmd.command('follow').description('Look at the pull requests this machine opened, and merge what the rule allows')
     .action(async () => console.log((await followPulls(homeDir(), realDeps())).join('\n') || 'None open.'));
+  cmd.command('repair [finding]').description('Repair a pull request of its own whose checks failed on GitHub')
+    .option('--read <file>', 'Repair what somebody found who read and tried it: their words, as a text file (needs the finding or the pull request\'s number)')
+    .action(async (id: string | undefined, opts: { read?: string }) => {
+      if (opts.read && !id) { process.exitCode = 64; return console.error('Say which one: openrappter builder repair <finding or pull request number> --read <file>'); }
+      const read = opts.read && readFileSync(opts.read, 'utf8').trim();
+      if (opts.read && !read) { process.exitCode = 64; return console.error(`${opts.read} is empty.`); }
+      const done = await repair(homeDir(), realDeps(), { id, asked: true, read: read || undefined });
+      console.log(done.message);
+      process.exitCode = done.status === 'refused' ? 75 : done.status === 'gave-up' ? 1 : 0;
+    });
+  cmd.command('prove [number]').description('Show whether the builder now finds the faults it once let through (uses your coding assistant\'s plan)')
+    .action(async (number?: string) => {
+      if (number !== undefined && !/^#?\d{1,9}$/.test(number)) { process.exitCode = 64; return console.error('Give the number of a pull request, or none for every known miss.'); }
+      const done = await prove(homeDir(), realDeps(), { pr: number ? Number(number.replace('#', '')) : undefined });
+      if (typeof done === 'string') { process.exitCode = 75; return console.log(done); }
+      for (const p of done) console.log(`#${p.pr}  ${p.found ? 'found' : p.found === undefined ? 'not compared' : p.ran ? 'missed again' : 'ran nothing'}  (${p.breaker}, ${p.tried.length} states tried, ${p.problems.length} faults named)`);
+      const found = done.filter(p => p.found).length;
+      console.log(`Found ${found} of ${done.length} known misses. One run each: that it can, not how often.`);
+      process.exitCode = found === done.length ? 0 : 1;
+    });
   cmd.command('tick', { hidden: true }).action(async () => {
     const home = homeDir();
     const deps = realDeps(text => console.log(`${new Date().toISOString()} ${text}`));
-    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) deps.log(text);
-    const done = await build(home, deps);
+    let blind = '';
+    if (openPulls(buildState(home)).length) for (const text of await followPulls(home, deps)) { deps.log(text); if (/spawn gh ENOENT/.test(text)) blind = 'gh is not where it looks.'; }
+    // Finish what is open before starting something new.
+    const mended = await repair(home, deps);
+    const done = mended.status === 'nothing' ? await build(home, deps) : mended;
     deps.log(done.message);
+    // Nobody is there to read this. Said where the owner looks, or a builder that is on and never builds looks like one that is well.
+    const why = /no coding assistant found|gh is not signed in/.test(done.message) ? done.message : blind;
+    const s = buildState(home);
+    s.stuck = why ? { why, since: s.stuck?.since ?? Date.now(), times: (s.stuck?.times ?? 0) + 1 } : undefined;
+    storeState(home, s);
   });
 }

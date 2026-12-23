@@ -33,6 +33,8 @@ type Ref = z.infer<typeof refRecord>;
 
 function run(dir: string, args: string[], input?: string | Buffer, env?: NodeJS.ProcessEnv, maxBuffer = 32 * cap) {
   return execFileSync('git', ['--no-optional-locks', '--no-replace-objects', '-C', dir, ...args], {
+    // A gateway has no console window. Without this Windows makes one for every call: 2 s each, a scan makes dozens.
+    windowsHide: true,
     // The background scan holds nobody up, and on a busy machine one slow answer must not lose the whole of it.
     input, maxBuffer, timeout: isMainThread ? 30_000 : 120_000, stdio: 'pipe', env: { ...process.env, GIT_NO_LAZY_FETCH: '1', ...env },
   });
@@ -214,15 +216,17 @@ function scratch<T>(dir: string, work: (tmp: string, env: NodeJS.ProcessEnv) => 
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
-// Runtime records often live in the installation itself. They must neither
-// trigger a new offer at each check-in nor become part of a work snapshot.
+// Runtime records often live in the installation itself: chats, settings, sign-ins, questions that wait. They must neither
+// trigger a new offer at each check-in nor become part of a work snapshot. A list of what they are called forgets the next one,
+// so there only what lies in a folder of the source counts as work, and of those not the ones that have both.
 function changes(dir: string, home: string) {
   const status = run(dir, ['status', '--porcelain=v1', '-z', '-uall', '--no-renames']).toString().split('\0').filter(Boolean);
   const root = realpathSync(home);
+  const source = dir === root ? new Set(run(dir, ['ls-tree', '-d', '--name-only', '-z', 'HEAD']).toString().split('\0').filter(Boolean)) : undefined;
   return status.filter(line => {
     if (!line.startsWith('?? ')) return true;
     const name = line.slice(3);
-    if (dir === root && /^(benches|leases|homeostasis)\//.test(name)) return false;
+    if (source && (!name.includes('/') || !source.has(name.split('/')[0]))) return false;
     if (dir === join(root, 'source') && /^(memory|sessions)\.json$/i.test(name)) return false;
     return dir !== root || !/^(?:\.|absorb\/|agents\/|credentials\/|lan\/|logs\/|needs\/|node\/|skills\/|tools\/|workspace\/|(?:data|memory)\/(?:sessions|memory)\.json$|(?:memory|sessions)\.json@|[^/]*\.(?:json|pid|log)$|peer-id$)/i.test(name);
   });
@@ -350,6 +354,16 @@ export function dropRefs(home: string, refs: Ref[]) {
     const lines = refs.filter(r => r.checkout === id).map(r => `delete ${r.ref} ${r.tip}\n`);
     run(directory(home, id), ['update-ref', '--no-deref', '--stdin'], lines.join(''));
   }
+}
+
+/** Whether a transfer is of this repository item, by the tips it names (in UTF-8, as git writes them). Nothing is unpacked. */
+export function isBundleOf(repo: Repo, input: unknown) {
+  const payload = z.object({ bundle: z.string(), work: oid.optional() }).safeParse(input);
+  if (!payload.success || !!repo.wip !== !!payload.data.work) return false;
+  const head = Buffer.from(payload.data.bundle.slice(0, 400_000), 'base64').toString('utf8').split('\n\n')[0].split('\n').slice(1);
+  const named = head.filter(row => /^[0-9a-f]{40,64} refs\//.test(row));
+  const known = tips(repo, payload.data.work).map(t => `${t.tip} refs/heads/${t.name}`);
+  return named.length > 0 && named.every(row => known.includes(row));
 }
 
 export function importBundle(home: string, here: Repo, repo: Repo, from: string, input: unknown) {

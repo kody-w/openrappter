@@ -330,6 +330,36 @@ def _raise_card(cli, card, host, data, mirror, install):
     return True
 
 
+def _is_note(path, card):
+    """Whole, but without a numbered choice for this card: words that are no answer (docs/needs.md)."""
+    try:
+        value = json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return False
+    choice = value.get("choice") if isinstance(value, dict) and value.get("id") == card else None
+    return value is not None and not (type(choice) is int or (type(choice) is float and choice.is_integer()))
+
+
+def _shelve_note(path, card):
+    """Put a note aside, readable, so the owner's answer can take its place."""
+    if not _is_note(path, card):
+        return False
+    aside = path.with_name(f"{card}.note-{os.urandom(4).hex()}.txt")
+    try:
+        os.rename(path, aside)
+    except FileNotFoundError:
+        return True
+    if _is_note(aside, card):
+        return True
+    # A real answer came in between the look and the move: it goes back, and wins.
+    try:
+        os.link(aside, path)
+    except FileExistsError:
+        pass
+    aside.unlink()
+    return False
+
+
 def _choice(card, state):
     path = _needs() / f"{card}.answer.json"
     question = _needs() / f"{card}.json"
@@ -345,10 +375,15 @@ def _choice(card, state):
             try:
                 os.link(staged, path)
             except FileExistsError:
-                pass  # The local owner answered first.
+                if _shelve_note(path, card):
+                    try:
+                        os.link(staged, path)
+                    except FileExistsError:
+                        pass
+                # Otherwise the local owner answered first.
     if path.exists():
         answer = json.loads(path.read_text())
-        if answer.get("v") == 1 and answer.get("id") == card and type(answer.get("choice")) is int:
+        if isinstance(answer, dict) and answer.get("v") == 1 and answer.get("id") == card and type(answer.get("choice")) is int:
             return answer["choice"]
     return None
 

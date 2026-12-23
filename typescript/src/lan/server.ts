@@ -22,16 +22,16 @@ import { joining, requestJoin, restoreGate } from './gate.js';
 import { activeVersion, digest, freshHoldings, holdings, inventory, memoryRequest, quickHoldings, reference, release, serveHoldings } from './holdings.js';
 import { fresh, scanStatus } from './inventory-cache.js';
 import { watchStalls } from './stall-watch.js';
-import { short, updateSettings, updateState } from '../update/state.js';
+import { noteAway, updateSettings, updateState, verdicts } from '../update/state.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
 import { duringTask } from './activity.js';
 import { advert, loanOffer, recordAdvert } from './carrier-state.js';
 import { carrierService, carryBatch, carryOffers } from './carriers.js';
 import { brainAgents, inspectFile, python } from './holding-files.js';
-import { askMemory, delivery, exchange, fold, memoryDecision, memoryReply, receive,
+import { askMemory, delivery, exchange, fold, isFolding, memoryDecision, memoryReply, receive,
   requestItems, scan, scanned, sendItems, wanted } from './absorb.js';
-import { address, bonjour, type Discovery } from './discovery.js';
+import { address, alone, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
 import { vouch } from './vouch.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
@@ -60,7 +60,7 @@ function checkInReason(error: unknown): string {
   return code ?? (error instanceof Error ? error.name : 'unknown error');
 }
 
-export async function watchLan(home: string, discovery = bonjour, host = '0.0.0.0') {
+export async function watchLan(home: string, discovery = bonjour, host = alone() ? '127.0.0.1' : '0.0.0.0') {
   let listener: Awaited<ReturnType<typeof startLan>>;
   let pending = Promise.resolve();
   function reload() {
@@ -116,7 +116,7 @@ async function brainTask(home: string, peer: Peer, task: string) {
 }
 
 export async function startLan(home: string, settings: Settings, run = runTask,
-  discovery: Discovery = bonjour, host = '0.0.0.0') {
+  discovery: Discovery = bonjour, host = alone() ? '127.0.0.1' : '0.0.0.0') {
   if (!settings.enabled) return;
   const local = await localPeer(home, settings);
   const { id, name } = local;
@@ -403,8 +403,8 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (req.headers.authorization !== undefined && !sender) return deny();
       // A paired member also learns how long this build has run here and which builds were put back, so the pack
       // takes a new build one member at a time (update/index.ts decide).
-      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off',
-        bad: Object.entries(updateState(home).bad).filter(([, b]) => !b.until).map(([sha]) => short(sha)).slice(-8) } : {};
+      const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off', after: updateSettings(home).onlyProven,
+        ...verdicts(updateState(home)) } : {};
       return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}), ...facts });
     }
     // "Can you still reach me?" A member that changed its build asks each paired member to call it back.
@@ -449,6 +449,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     // Pairing can be revoked while the body is arriving.
     const peer = sender && peers(home).find(p => p.id === sender.id && p.paired_at === sender.paired_at);
     if (!peer || !bearer || !safeCompare(bearer, peer.token_for_them_to_use)) return deny();
+    // It restarts for an update. A check of this machine's own update then doesn't take its silence for a lost member.
+    if (method === 'peer.away') {
+      noteAway(home, peer.id);
+      return reply({ ok: true });
+    }
     if (method === 'peer.carry') {
       const response = await road.rpc(peer, params);
       return response ? reply(response) : deny();
@@ -532,7 +537,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       if (check.success) {
         const remote = scanned(home, peer)?.remote;
         if (remote?.digest === check.data.digest) await scan(home, peer, remote);
-        const items = remote?.digest === check.data.digest ? wanted(home, peer) : [];
+        const items = remote?.digest === check.data.digest && !isFolding(home, peer) ? wanted(home, peer) : [];
         const s = scanned(home, peer);
         const want = items.length ? { id: s?.checkpoint, items: items.map(i => s?.memory ?? reference.parse(i)) } : undefined;
         const memory = s?.status === 'waiting for an answer' ? s.memory : undefined;

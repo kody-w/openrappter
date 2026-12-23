@@ -13,13 +13,17 @@ openrappter builder               # what it did, what is next, what it waits for
 openrappter builder run [id]      # build one finding now
 openrappter builder run --local   # the same, but keep it here as <home>/build/result.patch
 openrappter builder follow        # look at its open pull requests now
+openrappter builder repair [id]   # repair one whose checks failed on GitHub
+openrappter builder prove [number]   # does it now find the faults it once let through?
+openrappter builder repair <id or number> --read notes.md   # repair what an outside read of it found
 ```
 
 Ctrl-C stops a build and frees what it held.
 
 **Off until the owner turns it on**, on one machine or several. It uses your coding assistant's plan, and it opens
 pull requests under your GitHub sign-in. It needs `claude` or `copilot`, and `gh` signed in with the right to push.
-It runs on macOS and Linux.
+It uses the sign-in `gh` keeps; a `GITHUB_TOKEN` in the environment, often one for Copilot only, counts where `gh` keeps none.
+It runs on macOS and Linux; repairing needs git 2.38 or newer.
 
 ## Whose faults
 
@@ -35,24 +39,77 @@ work. So what comes of a fault only another member saw is a pull request a perso
    commit only this run can have made. A finding has the same id on every machine, so the branch is the lock and one
    member builds it. The claim is freed when nothing comes of it, and runs out by itself if that member goes down.
 2. Makes a fresh clone of `main` in `<home>/build/checkout` for the assistants, and another the builder keeps to itself
-   and removes afterwards. Your own checkouts are never touched.
+   and removes afterwards. Your own checkouts are never touched. The history the installed copy already has is read
+   from there, and git checks it on the way; only what is new on `main` and the finding's own branch come from GitHub.
+   When the installed copy is no git checkout, or a shallow one, all of `main` is downloaded.
 3. The **writer** looks for the cause, fixes it and adds a test. If the code is not at fault it says so and stops.
 4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. Test
    files that fail are run again by themselves, since a busy machine makes a few run out of time. The pull request names
    what ran, and what passed only then. CI adds its private-text check and the other systems.
 5. The **reader** gets the fault and the diff and looks for reasons not to merge. It is a different assistant when two
    are installed, always a session of its own, and it cannot edit.
-6. Failed checks and objections go back to the writer, three rounds at most.
-7. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
+6. When the reader has no objection left, the **breaker** tries to break the change by running it, with throwaway tests for
+   the states the change's own tests leave out. It has the writer's tools and a session of its own, and is `claude`
+   where that is installed. It works in a throwaway copy, so nothing of its
+   trials can get into the change. It must leave the
+   tests it ran and say what each showed. They are run once more: its word alone counts for nothing. Without that, twice, the change becomes a draft. With a `writer` or `reader` of your own
+   in the settings there is a breaker only if you name one (`builder.breaker`).
+7. A change to what a copy runs is then run for real: a member with a home, a port and stand-ins of its own is set up on today's
+   `main`, updates itself to the change with the real updater, goes back, and updates again. It is thrown away afterwards. It takes some minutes, and does not
+   show how members get on with each other. When no member can be set up, the pull request says so and why; that is not held against the change.
+8. Failed checks, objections, what broke and what failed there go back to the writer, three rounds at most.
+9. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
    pack, home folder paths, common kinds of key. Binary files, links and files git ignores are refused, because nobody
    could read them. It is a search for known shapes, not a proof: a name of three letters
    or fewer is found only next to `/`, `\` or `@`, and one that is an ordinary word, such as `main` or `dev`, not at all.
-8. Opens the pull request. If the reader still objects it is a draft that lists the objections. If the checks never
+10. Opens the pull request. If the reader still objects, the breaker still breaks it, or it fails on the live member, it is a draft that lists the objections. If the checks never
    passed nothing is published.
 
 What the reader reads and what is pushed are the same git tree, taken once, and the checks ran with exactly those files in
 place. The builder makes every commit, push and GitHub call itself, from its own clone, so settings, hooks or filters
 left in the checkout play no part.
+
+## When its checks fail on GitHub
+
+A build runs its checks on one machine; GitHub runs them on three systems. When one fails there:
+
+1. It asks GitHub for the same check on the same commit again. Checks do fail by chance.
+2. When it fails again, the writer gets that part of the log, and the change as it stands together with today's `main`.
+   The same checks and the second reader follow. A repair may not take a test out of the pull request, and the reader is
+   shown what the repair changed.
+3. Only a repair the reader has no objection to is pushed, on top of the same branch. The pull request's text is written
+   anew; nothing is added as a comment.
+
+A pull request that conflicts with main gets no checks from GitHub at all. The writer then gets the files with git's marks from
+both sides, with what git says of each, and the same road follows. A test of
+main's that git joined without a conflict stays as git made it, to the byte. Where it is in conflict it must keep its lines,
+whatever is added beside them: only one may become part of a longer line that has both changes, and the reader is shown each
+line that is new there. An outside read can ask for up to three lines of a test to be changed.
+What main deleted stays deleted.
+
+After two repairs a person decides, and also when GitHub refuses three times to run a check again. Once somebody comments,
+reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alone. A check no machine took is not a failure. A repair counts toward `perDay`, and comes before a new build.
+
+## When somebody reads it and finds faults
+
+Checks and the builder's own reader miss things. `openrappter builder repair <number> --read <file>` gives the writer the
+words of whoever read and tried the pull request, and the same road follows: checks, reader, breaker, and a push on top of the
+branch only without an objection. It works on a pull request this machine opened, still at the commit it made. It is asked
+for by hand, on this machine: comments on GitHub never start it, because anybody can write those. It does not count as one
+of the two repairs.
+
+Once repaired, it notes a second fault, about **itself**: which step let this through. That one is built like any other, and
+because it changes the builder's own code, a person merges it.
+
+## Whether it got better
+
+Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`), and
+one from this repository comes with every copy. `openrappter builder prove [number]` gives them to the breaker again, on the
+main of that day, with no word of the answer or of what came later in its task, in its copy or beside it. It is not locked in:
+a session that went looking through the whole machine could find both. Another session, which sees only the two texts, says
+whether it named the fault. The result goes to `<home>/build/proofs.jsonl` with the build it ran on. So a change to the builder
+can be judged by what it finds, not by how it reads. One run says that it can, not how often. It uses your assistant's plan
+and runs only when asked.
 
 ## What it merges
 
@@ -69,7 +126,7 @@ That last list is short on purpose: logging, most terminal screens, the
 changelog and ordinary documentation (`mergeable` in `typescript/src/builder/state.ts`). Everything else waits for a
 person: approvals, sign-in, the pack, the gateway, the updater, agents, installers, dependencies, CI, test settings, saved
 data, `doctor` (it writes the findings, so it must not mark its own work), the merge rule, the builder itself, and anything new nobody listed. The merge rule asks for a real run on a member or for the
-owner's own word there, and the builder can show neither. Many real faults are in the pack and the gateway, so expect to
+owner's own word there. The builder can now show a run on one member that is thrown away, which is not yet a reason to merge by itself. Many real faults are in the pack and the gateway, so expect to
 merge those yourself. To give your word once for more places, name them:
 
 ```json
@@ -102,7 +159,6 @@ names another repository (`owner/name`); by default it is the one this copy was 
 ## Not built yet
 
 - A limit on tries across the pack: each member counts its own three.
-- A pull request whose CI fails is reported, not repaired.
 - Building from GitHub issues. Only findings are read.
 - Stopping a build that is running when you turn the builder off. A build it started
   by itself finishes and keeps the result here as a patch, unpushed; one you started with `run` still pushes.

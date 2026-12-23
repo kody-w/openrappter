@@ -353,23 +353,38 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     let k = brainstem::kernel_dir(ctx);
     let ad = brainstem::agents_dir(ctx);
     // Anything already there that would change is kept first, so this can be undone.
-    let keep = ctx.p("carry").join(format!("before-restore-{}", util::now_secs()));
-    let put = |dest: PathBuf, data: Vec<u8>, kept: &mut Vec<Value>| -> bool {
-        if let Ok(old) = std::fs::read(&dest) {
-            if old == data {
-                return true;
-            }
-            let rel = dest.strip_prefix(&ctx.home).unwrap_or(&dest).to_string_lossy().to_string();
-            let _ = util::write_atomic(&keep.join(&rel), &old);
-            kept.push(json!({"path": dest, "kept": keep.join(&rel)}));
+    let keep = util::free_path(ctx.p("carry").join(format!("before-restore-{}", util::now_secs())));
+    let mut written: Vec<Value> = vec![];
+    let mut put = |dest: PathBuf, data: Vec<u8>, kept: &mut Vec<Value>| -> bool {
+        let Ok(old) = util::read_if_there(&dest) else { return false }; // there, but unreadable: leave it
+        if old.as_deref() == Some(&data[..]) {
+            return true;
         }
-        util::write_atomic(&dest, &data).is_ok()
+        // Only what was there before this restore is kept, also when a bundle names a file twice.
+        if let Some(old) = old.filter(|_| !written.iter().any(|w| w["path"] == json!(dest))) {
+            let copy = keep.join(crate::cards::under(&ctx.home, &dest));
+            if util::write_atomic(&copy, &old).is_err() {
+                return false; // no old copy, no change
+            }
+            kept.push(json!({"path": dest, "kept": copy}));
+        }
+        let ok = util::write_atomic(&dest, &data).is_ok();
+        if ok {
+            written.push(json!({"path": dest, "sha256": util::sha256(&data)}));
+        }
+        ok
     };
     let mut kept = vec![];
     let mut bad = vec![];
     let soul = b["soul"].as_object().is_some()
         && match dec(&b["soul"]) {
-            Some(d) => put(k.join("soul.md"), d, &mut kept),
+            Some(d) => {
+                let ok = put(k.join("soul.md"), d, &mut kept);
+                if !ok {
+                    bad.push("soul.md".to_string());
+                }
+                ok
+            }
             None => {
                 bad.push("soul.md".to_string());
                 false
@@ -417,9 +432,12 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     }
     // The home RAR itself: if this computer has none yet, the carried one becomes it.
     let mut rar_back = 0usize;
+    let mut rar_set = Value::Null;
     if rars::home(ctx).is_none() {
         if let Some(files) = b["rar"]["files"].as_array().filter(|f| !f.is_empty()) {
-            let dir = ctx.p("home-rar");
+            // A folder that is there already is somebody's, even when nothing points to it.
+            let dir = util::free_path(ctx.p("home-rar"));
+            rar_set = json!({"home_rar": ctx.show(&dir), "made": dir});
             for f in files {
                 let rel = f["path"].as_str().unwrap_or("");
                 if rel.is_empty() || rel.contains("..") {
@@ -442,12 +460,16 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
             let _ = ctx.save_config(&cfg);
         }
     }
-    let _ = brainstem::register_wrapper(ctx);
+    // RarKeeper's own agent goes in like the rest, so undo takes it out again if it wasn't there.
+    let wrapper = ad.join("rar_keeper_agent.py");
+    if put(wrapper.clone(), brainstem::WRAPPER.as_bytes().to_vec(), &mut kept) {
+        ctx.note_written(&wrapper);
+    }
     let id = orphans::record(
         ctx,
         "carry-restore",
         &format!("Brought back your soul, {n_mem} memory files, {} agents and {n_cards} cards.", names.len()),
-        json!({"from": from, "kept": kept, "agents": names}),
+        json!({"from": from, "written": written, "kept": kept, "rar_set": rar_set, "agents": names}),
     );
     // 2. Check it answers (healing it if it isn't).
     let _ = brainstem::heal(ctx);
@@ -455,15 +477,23 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
     let loaded = h.as_ref().and_then(|h| h["agents"].as_array().cloned()).unwrap_or_default();
     let answer = brainstem::chat(ctx, "Reply with the single word: ready");
     let ok = h.is_some() && answer.is_ok();
+    let skipped =
+        if bad.is_empty() { String::new() } else { format!(" Left alone, because I couldn't read or replace them: {}.", bad.join(", ")) };
     let text = if ok {
         format!(
-            "Your AI is back: {}soul{}, {n_mem} memory files and {} agents, and it answers. (undo: rar-keeper undo {id})",
+            "Your AI is back: {}soul{}, {n_mem} memory files and {} agents, and it answers. (undo: rar-keeper undo {id}){skipped}",
             if rar_back > 0 { "your RAR, " } else { "" },
-            if soul { "" } else { " (none saved)" },
+            if soul {
+                ""
+            } else if b["soul"].is_null() {
+                " (none saved)"
+            } else {
+                " (left as it was)"
+            },
             names.len()
         )
     } else {
-        format!("I brought back {} agents and {n_mem} memory files, but your Brainstem isn't answering yet.", names.len())
+        format!("I brought back {} agents and {n_mem} memory files, but your Brainstem isn't answering yet.{skipped}", names.len())
     };
     Out {
         text,
@@ -471,6 +501,29 @@ fn restore(ctx: &Ctx, from: &str, _args: &Args) -> Out {
         "brainstem_agents": loaded, "answers": ok, "answer": answer.ok()}),
         code: if ok { 0 } else { 3 },
     }
+}
+
+/// Undo a `carry-restore`: the soul, memory, agents and cards go back to what they were, and a RAR that came with them
+/// is no longer this computer's own. Its folder is moved aside, never deleted.
+pub fn undo(ctx: &Ctx, e: &Value) -> Result<crate::cards::Undone, String> {
+    let mut done = crate::cards::undo(ctx, e)?;
+    let mut cfg = ctx.config();
+    let set = &e["rar_set"];
+    if !set["home_rar"].is_string() || cfg["home_rar"] != set["home_rar"] {
+        return Ok(done);
+    }
+    if let Some(dir) = set["made"].as_str().map(PathBuf::from).filter(|d| d.exists()) {
+        let to = util::free_path(ctx.p("undone").join(format!("{}-rar", e["id"].as_str().unwrap_or("undo"))));
+        std::fs::create_dir_all(to.parent().unwrap_or(&to)).map_err(|err| err.to_string())?;
+        std::fs::rename(&dir, &to).map_err(|err| format!("{}: {err}", ctx.show(&dir)))?;
+        done.rar = Some(to);
+    }
+    if let Some(o) = cfg.as_object_mut() {
+        o.remove("home_rar");
+        o.remove("carried_from");
+    }
+    ctx.save_config(&cfg)?;
+    Ok(done)
 }
 
 #[cfg(test)]

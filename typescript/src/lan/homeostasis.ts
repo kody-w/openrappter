@@ -1,8 +1,9 @@
 import { statfsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { freemem, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 import { gatewayHealth } from '../cli/lan.js';
 import { VERSION } from '../version.js';
@@ -19,7 +20,9 @@ import { config, homeDir, identity, localPeer, peers, type LocalPeer } from './p
 import { day, enabled, exclusive, folder, isTending, load, pulse, read, settings, store, vitals, type Pulse } from './rest-store.js';
 import { checkShelf, heal, tidy } from './upkeep.js';
 import { heal as healPacks, healers } from './healers.js';
+import { deviceNeeds } from '../device/index.js';
 import { follow } from '../update/follow.js';
+import { updateSettings } from '../update/state.js';
 import { askPack, tendBuilder } from '../builder/watch.js';
 
 export const rhythm = z.enum(['pulse', 'heal', 'update', 'build', 'sense', 'tidy', 'digest', 'harvest']);
@@ -77,23 +80,23 @@ async function probe(local: LocalPeer, cached: Pulse[]) {
  * system itself calls its level (kern.memorystatus_level) is no use: it counts memory programs are using as well.
  */
 const pages = ['hw.pagesize', 'vm.page_free_count', 'vm.page_pageable_external_count', 'vm.page_purgeable_count'];
-export function availableMemory(platform = process.platform, ask = () => execFileSync('/usr/sbin/sysctl',
-  ['-n', ...pages], { encoding: 'utf8', timeout: 5000 })) {
+export async function availableMemory(platform = process.platform, ask: () => string | Promise<string> = async () =>
+  (await promisify(execFile)('/usr/sbin/sysctl', ['-n', ...pages], { timeout: 5000 })).stdout) {
   if (platform !== 'darwin') return freemem();
   try {
-    const [size, ...counts] = ask().trim().split(/\s+/).map(text => /^\d+$/.test(text) ? Number(text) : NaN);
+    const [size, ...counts] = (await ask()).trim().split(/\s+/).map(text => /^\d+$/.test(text) ? Number(text) : NaN);
     const bytes = size * counts.reduce((sum, n) => sum + n, 0);
     if (counts.length === pages.length - 1 && bytes <= totalmem()) return Math.max(freemem(), bytes);
   } catch { /* Then only what is free is sure. */ }
   return freemem();
 }
 
-export function resources(home: string) {
+export async function resources(home: string) {
   const fs = statfsSync(stat(home) ? home : dirname(home));
-  const memoryGB = availableMemory() / 1024 ** 3;
+  const memoryGB = await availableMemory() / 1024 ** 3;
   const diskGB = fs.bavail * fs.bsize / 1024 ** 3;
   const { minFreeGB, minDiskGB } = settings(home);
-  const idle = idleSeconds();
+  const idle = await idleSeconds();
   return { memoryGB, diskGB, memory: memoryGB >= minFreeGB, disk: diskGB >= minDiskGB,
     active: busy() || idle !== null && idle < 60 };
 }
@@ -114,7 +117,7 @@ async function pass(home: string, opts: Options) {
   }
   const port = load(join(home, 'gateway-run.json'), z.object({ port: z.int().min(1).max(65535) }))?.port;
   const health = opts.gateway ? { gateway: true, busy: busy() } : await gatewayHealth(port);
-  const current = resources(home);
+  const current = await resources(home);
   const local = lan.enabled && stat(join(home, 'lan-tls.json'))?.isFile() && stat(join(home, 'peer-id'))?.isFile()
     ? await localPeer(home, lan) : undefined;
   const id = local?.id ?? identity.shape.id.parse(read(join(home, 'peer-id'))?.trim() ?? s.id ?? randomBytes(32).toString('base64url'));
@@ -165,7 +168,7 @@ async function pass(home: string, opts: Options) {
   const ready = () => !v.active && !busy() && !opts.stopped?.() && v.memory && v.gateway;
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
-    record('update', await follow(home, local, undefined, v.memory).catch(() => ['Check the update step: openrappter update --check']));
+    record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: openrappter update --check']));
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {
@@ -192,8 +195,8 @@ async function pass(home: string, opts: Options) {
     result.changes = changes(id, past, items.map(i => ({ ...i, copies: i.copies ?? 1 })), now);
     if (!dry) append(home, result.changes);
     const names = new Set([lan.name, ...live.map(m => m.peer.name)].map(n => n.toLowerCase()));
-    record('sense', mentions(home, items).filter(m => !names.has(m.name.toLowerCase()))
-      .map(m => `${m.name}: known, no route`));
+    record('sense', [...mentions(home, items).filter(m => !names.has(m.name.toLowerCase())).map(m => `${m.name}: known, no route`),
+      ...dry ? [] : await deviceNeeds().catch(() => [])]);
     v.listed = true;
     if (result.changes.length) {
       s.pending = true;
@@ -224,8 +227,8 @@ async function pass(home: string, opts: Options) {
       const h = await gatewayHealth(port);
       if (!h?.gateway || h.busy) running = false;
     }, 500);
-    const idle = () => {
-      Object.assign(v, resources(home));
+    const idle = async () => {
+      Object.assign(v, await resources(home));
       if (!running || opts.stopped?.()) v.active = true;
       return enabled(home) && ladder(v).level === 'competent';
     };
@@ -260,7 +263,7 @@ async function pass(home: string, opts: Options) {
       }
     } finally {
       if (check) clearInterval(check);
-      if (!idle()) {
+      if (!await idle()) {
         update();
         if (working) store(home, 'vitals.json', self);
       }
@@ -289,7 +292,7 @@ export function watchHomeostasis(home: string) {
       if (!enabled(home) || isTending(home)) return;
       // Short of memory is no reason to stop: the pass itself leaves out the steps that need it (ready() above). On a
       // laptop in daily use memory is nearly always short, and nothing would ever be looked after.
-      if (resources(home).active) return;
+      if (busy() || (await resources(home)).active || stopped) return;
       await tend({ gateway: true, stopped: () => stopped }, home);
     } catch (e) { console.warn('Homeostasis pass failed:', e instanceof Error ? e.message : 'unknown error'); }
   }, minute);

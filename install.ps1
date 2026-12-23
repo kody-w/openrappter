@@ -398,6 +398,13 @@ for (const leases of [...new Set([join(root, 'leases'), join(home, 'leases')])])
 const tilde = p => p.replace(/^~(?=\/|$)/, require('node:os').homedir());
 const cardFolders = process.env.OPENRAPPTER_NEEDS_DIR ? [tilde(process.env.OPENRAPPTER_NEEDS_DIR)]
   : [...new Set([join(root, 'needs'), join(home, 'needs')])];
+// A whole file without a numbered choice is somebody's note, not an answer (needs/index.ts). Any other file closes the card.
+const closed = (needs, id) => {
+  try {
+    const a = JSON.parse(fs.readFileSync(join(needs, `${id}.answer.json`), 'utf8'));
+    return a === null || (a.id === id && Number.isInteger(a.choice));
+  } catch (e) { return e.code !== 'ENOENT'; }
+};
 for (const needs of cardFolders) {
   if (flags.includes('--force') || !stat(needs)?.isDirectory()) continue;
   for (const file of fs.readdirSync(needs)) {
@@ -407,7 +414,7 @@ for (const needs of cardFolders) {
     try { card = JSON.parse(fs.readFileSync(join(needs, file), 'utf8')); }
     catch (e) { if (e instanceof SyntaxError || e.code === 'ENOENT') continue; throw e; }
     if (card?.v !== 1 || card.gateway !== true || `${card.id}.json` !== file || !Number.isFinite(card.created) ||
-        (card.expires != null && card.expires <= Date.now() / 1000) || stat(join(needs, `${card.id}.answer.json`))) continue;
+        (card.expires != null && card.expires <= Date.now() / 1000) || closed(needs, card.id)) continue;
     // `openrappter update` restarts the gateway, and these two questions are resumed from files alone (lan/repos.ts).
     if (option('--to') !== undefined || option('--holder') !== undefined) {
       if (card.source === 'absorb' && /^(owner|repos)-[0-9a-f]{64}$/.test(card.id)) continue;

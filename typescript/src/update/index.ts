@@ -14,13 +14,14 @@ import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { restartGateway, stopGateway } from '../cli/gateway.js';
+import { gatewaysNode, restartGateway, stopGateway } from '../cli/gateway.js';
 import { gatewayRunning } from '../cli/lan.js';
 import { releaseLease, takeLease } from '../cli/lease.js';
-import { call } from '../lan/client.js';
+import { call, unreachable } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
 import { create } from '../needs/index.js';
-import { short, again, tried, storeState, updateSettings, updateState } from './state.js';
+import { databaseState, type DatabaseState } from '../storage/native.js';
+import { isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
 export * from './state.js';
 
 const exec = promisify(execFile);
@@ -43,7 +44,7 @@ export const installRoot = () => realpathSync(fileURLToPath(new URL('../../../',
 const updater = fileURLToPath(new URL('../../bin/update-install.cjs', import.meta.url));
 
 async function git(root: string, ...args: string[]) {
-  const { stdout } = await exec('git', ['--no-optional-locks', '-C', root, ...args], {
+  const { stdout } = await exec('git', ['--no-optional-locks', '-C', root, ...args], { windowsHide: true,
     maxBuffer: 64 * 1024 ** 2, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   });
   return stdout.trim();
@@ -56,45 +57,85 @@ export type Check =
 
 /**
  * Where this copy stands against its channel. Fetches; changes nothing in the working tree. A build is always an
- * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag.
+ * exact commit: `main` is the newest commit on the public main branch, `stable` the newest release tag. With `to` it
+ * stands against that build instead, which must be part of the channel.
  */
-export async function check(home: string, root = installRoot()): Promise<Check> {
+export async function check(home: string, root = installRoot(), to?: string): Promise<Check> {
   if (!existsSync(join(root, '.git'))) return { status: 'no-checkout', root };
   const { channel } = updateSettings(home);
   const current = await git(root, 'rev-parse', 'HEAD');
   const deepen = await git(root, 'rev-parse', '--is-shallow-repository') === 'true' ? ['--unshallow'] : [];
   let label = 'main';
+  /** On `stable` only a release is a build, not each commit between two of them. */
+  let releases: Set<string> | undefined;
   if (channel === 'stable') {
-    const tags = (await git(root, 'ls-remote', '--tags', '--refs', 'origin', 'v*')).split('\n')
+    const refs = (await git(root, 'ls-remote', '--tags', 'origin', 'v*')).split('\n');
+    const tags = refs
       .map(line => /refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/.exec(line))
       .filter((m): m is RegExpExecArray => !!m)
       .sort((a, b) => Number(b[2]) - Number(a[2]) || Number(b[3]) - Number(a[3]) || Number(b[4]) - Number(a[4]));
     if (!tags.length) throw new Error('No release is published yet; use the main channel');
     label = tags[0][1];
+    // An annotated tag is listed twice: as itself, and with ^{} as the commit it stands for. Both do no harm here.
+    releases = new Set(refs.filter(line => /refs\/tags\/v\d+\.\d+\.\d+(\^\{\})?$/.test(line)).map(line => line.split('\t')[0]));
     await git(root, 'fetch', '--no-tags', ...deepen, 'origin', `refs/tags/${label}`);
   } else {
     await git(root, 'fetch', '--no-tags', ...deepen, 'origin', 'main');
   }
-  const target = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
-  const behind = Number(await git(root, 'rev-list', '--count', `${current}..${target}`));
-  const ahead = Number(await git(root, 'rev-list', '--count', `${target}..${current}`));
+  const newest = await git(root, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}');
+  const against = async (target: string) => ({ target, behind: Number(await git(root, 'rev-list', '--count', `${current}..${target}`)),
+    ahead: Number(await git(root, 'rev-list', '--count', `${target}..${current}`)) });
+  const now = await against(newest);
   const s = updateState(home);
-  s.checked = { at: Date.now(), target, behind, ahead };
-  if (behind) s.seen[target] ??= Date.now();
+  s.checked = { at: Date.now(), ...now, newer: (await git(root, 'rev-list', ...(releases ? [] : ['--first-parent', '--max-count=200']), `${current}..${newest}`)).split('\n')
+    .filter(sha => sha && (!releases || releases.has(sha))) };
+  if (now.behind) s.seen[newest] ??= Date.now();
   storeState(home, s);
+  let { target, behind, ahead } = now;
+  if (to !== undefined) {
+    const named = /^[a-f0-9]{7,40}$/.test(to) ? await git(root, 'rev-parse', '--verify', '--quiet', `${to}^{commit}`).catch(() => '') : '';
+    if (!named || (releases && !releases.has(named)) || !await succeeds(root, 'merge-base', '--is-ancestor', named, newest)) throw new Error(`There is no build ${to.slice(0, 40)} on ${label}`);
+    ({ target, behind, ahead } = await against(named));
+    // This copy has that build already, or is past it. Only commits the channel does not have are its own.
+    if (!behind) ahead = 0;
+  }
   return { status: !behind ? 'current' : ahead ? 'diverged' : 'behind', root, current, target, behind, ahead, label };
 }
 
-/** What a paired member said about reaching it and being reached by it, before or after the change. */
-export interface Reach { id: string; name: string; out: boolean; in: boolean | null }
+/** What a paired member said about reaching it and being reached by it, before or after the change. `away`: it said it
+ * restarts for an update of its own, and that word still holds. */
+export interface Reach { id: string; name: string; out: boolean; in: boolean | null; away?: boolean }
+/** This machine could not take the build for a reason of its own. That is not held against the build. */
+export class OwnTrouble extends Error {}
+const ownTrouble = (error: unknown): never => { throw new OwnTrouble(error instanceof Error ? error.message : String(error)); };
+/** Also when the system refused a file or a program here (no permission). A command that ran and failed has no `syscall`. */
+const isOwn = (error: unknown) => error instanceof OwnTrouble || typeof (error as NodeJS.ErrnoException | undefined)?.syscall === 'string';
+/**
+ * How it is remembered: the pack is not told to avoid the build, and this machine tries again by itself. A build already
+ * found bad here stays so: a forced try that never got to run it says nothing new about it.
+ */
+function passOver(s: State, to: string, reason: string) {
+  const prior = s.bad[to];
+  if (prior && !prior.own && !prior.until) return;
+  s.bad[to] = { reason, at: Date.now(), until: Date.now() + 2 * 3_600_000, own: true };
+}
+
 export interface Deps {
   say: (line: string) => void;
-  /** Build the staged checkout. Rejects when the build fails. */
+  /** Build the staged checkout. Rejects when the build fails, with OwnTrouble when its dependencies do not install. */
   build: (stageTs: string, install: boolean) => Promise<void>;
+  /** Whether the native database module installed for this typescript folder opens a database. */
+  database: (ts: string) => Promise<DatabaseState>;
+  /** Whether the gateway runs with this kind of Node, as far as anybody said. */
+  ourNode: () => boolean;
+  /** Build that module where it is, also when npm is set to run no install scripts. */
+  rebuild: (ts: string) => Promise<void>;
   running: () => Promise<boolean>;
   /** Stop the gateway so files it holds open can be moved (Windows). The restart that follows starts it again. */
   stop: () => Promise<void>;
   restart: () => Promise<void>;
+  /** Tell the paired members that this machine goes silent for a restart. */
+  announce: () => Promise<void>;
   pause: (ms: number) => Promise<unknown>;
   reach: () => Promise<Reach[]>;
   /** Watch the restarted gateway. -> undefined when healthy, or why not. */
@@ -118,11 +159,13 @@ function swap(live: string, incoming: string, kept: string) {
   }
 }
 
-/** The test for a change of build: nothing that worked before may have stopped working. */
-export function regressions(before: Reach[], after: Reach[]) {
+/** The test for a change of build: nothing that worked before may have stopped working. With `excuse`, the silence of a
+ * member that is away is left out, as not known. One that answers and says it can't call back is not silent. */
+export function regressions(before: Reach[], after: Reach[], excuse = false) {
   const lost: string[] = [];
   for (const b of before) {
     const a = after.find(p => p.id === b.id);
+    if (excuse && a?.away && (!a.out || a.in === null)) continue;
     if (b.out && !a?.out) lost.push(`this machine can no longer reach ${b.name}`);
     if (b.in === true && a?.in !== true) lost.push(`${b.name} can no longer reach this machine`);
   }
@@ -154,35 +197,40 @@ async function cleanStage(root: string, stage: string) {
   await succeeds(root, 'worktree', 'prune');
 }
 
-export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string } = {}): Promise<Outcome> {
+export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string } = {}): Promise<Outcome> {
   let done: Outcome | undefined;
   try { return done = await attempt(home, deps, opts); }
   finally {
     // Whatever happened, the homeostasis step must not start this build again on stale notes.
     const s = updateState(home);
     delete s.running;
-    if (done?.status === 'updated' && done.to && s.checked?.target === done.to) s.checked = { ...s.checked, behind: 0, ahead: 0 };
+    if (done?.status === 'updated' && done.to && s.checked) {
+      const at = s.checked.newer.indexOf(done.to);
+      if (at >= 0) s.checked = { ...s.checked, behind: at, ahead: 0, newer: s.checked.newer.slice(0, at) };
+    }
+    if (done?.status === 'updated' && done.to && s.bad[done.to]?.own) delete s.bad[done.to]; // The trouble is over.
     if (done?.status === 'kept-local' && done.to && !s.declined.includes(done.to)) s.declined.push(done.to);
     storeState(home, s);
   }
 }
 
-async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string }): Promise<Outcome> {
+async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string }): Promise<Outcome> {
   const root = opts.root ?? installRoot();
-  const found = await check(home, root);
+  const found = await check(home, root, opts.to);
   if (found.status === 'no-checkout') {
     return { status: 'no-checkout', message: 'This copy was not installed from a checkout. Run the installer again to update it.' };
   }
   const { current: from, target: to } = found;
   if (found.status === 'current') {
-    return { status: 'current', message: `Already on the newest build (${short(from)}, ${found.label}).`, from, to };
+    return { status: 'current', from, to, message: opts.to ? `This copy has build ${short(to)} already; it runs ${short(from)}.`
+      : `Already on the newest build (${short(from)}, ${found.label}).` };
   }
   if (found.status === 'diverged') {
     return { status: 'kept-local', from, to, message:
       `This copy has ${found.ahead} commit(s) of its own, so it stays as it is. The new build is fetched as ${short(to)}.` };
   }
   const prior = tried(updateState(home), to);
-  if (prior && !opts.force) {
+  if (prior && !prior.own && !opts.force) {
     return { status: 'bad', from, to, message:
       `Build ${short(to)} was tried here and put back: ${prior.reason}. It is tried again ${again(prior)}, or now with --force.` };
   }
@@ -194,7 +242,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   const env = { ...process.env, OPENRAPPTER_HOME: home };
   const refusal = (error: unknown) => ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() ||
     (error instanceof Error ? error.message : 'refused');
-  try { await exec(process.execPath, [updater, root, '--check-leases', ...flags], { env }); }
+  try { await exec(process.execPath, [updater, root, '--check-leases', ...flags], { env, windowsHide: true }); }
   catch (error) { return { status: 'refused', from, to, message: refusal(error) }; }
   // One updater at a time on this machine, whoever started it (you, the agent, the idle step).
   if (!takeLease('install', who, 90, `updating to ${short(to)}`, opts.force)) {
@@ -209,18 +257,51 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
   deps.say(`Building ${short(to)} beside the running copy (${behind} commit(s) newer than ${short(from)}).`);
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
   await cleanStage(root, stage);
-  const lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
+  let lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
     !existsSync(join(ts, 'node_modules'));
+  const stageTs = join(stage, 'typescript');
+  let database = await deps.database(ts);
+  // Made for another version of Node: after an upgrade nobody has that one any more, and it needs the same repair as a
+  // missing module. Only a gateway that may still run on the other one is a reason to leave it.
+  if (database === 'other-node') {
+    if (deps.ourNode()) database = 'missing';
+    else deps.say(`better-sqlite3 here is made for another version of Node than this one (${process.version}), and it is not known which the gateway uses. ${lock ? 'The new build gets one for this version.' : 'It is left as it is.'} openrappter doctor says how it stands.`);
+  }
   try {
-    await git(root, 'worktree', 'add', '--detach', stage, to);
-    if (!lock) symlinkSync(join(ts, 'node_modules'), join(stage, 'typescript', 'node_modules'), 'junction');
-    await deps.build(join(stage, 'typescript'), lock);
-    if (!existsSync(join(stage, 'typescript', 'dist', 'index.js'))) throw new Error('the build produced no dist/index.js');
+    await git(root, 'worktree', 'add', '--detach', stage, to).catch(ownTrouble);
+    let repaired = false;
+    if (!lock && database === 'missing') {
+      // A fresh install may repair the module. It is worth a try, never a reason to refuse the build: the gateway runs
+      // without the module, and a machine that cannot get it would take no build again.
+      deps.say('better-sqlite3 cannot open a database here. Trying a fresh install of the dependencies.');
+      repaired = await deps.build(stageTs, true).then(() => true, () => false) && await deps.database(stageTs) === 'opens';
+      if (repaired) lock = true;
+      else {
+        deps.say('That did not repair it. The update goes on with the dependencies this copy has; openrappter doctor names the repair.');
+      }
+    }
+    if (!repaired) {
+      // Also when the fresh install built well: what goes live must be built and tried with the dependencies it runs with.
+      if (!lock) {
+        rmSync(join(stageTs, 'node_modules'), { recursive: true, force: true }); // What the fresh install left.
+        symlinkSync(join(ts, 'node_modules'), join(stageTs, 'node_modules'), 'junction');
+      }
+      await deps.build(stageTs, lock);
+    }
+    if (!existsSync(join(stageTs, 'dist', 'index.js'))) throw new Error('the build produced no dist/index.js');
+    // Only what worked before may stop a build, and only a check that finished.
+    const broken = async () => ['missing', 'other-node'].includes(await deps.database(stageTs));
+    // It works here although npm runs no install scripts: somebody built it by hand, so that is done for the new copy too.
+    if (lock && database === 'opens' && await broken()) await deps.rebuild(stageTs).catch(() => {});
+    if (lock && database === 'opens' && await broken()) {
+      throw new OwnTrouble('better-sqlite3 opens a database in the running copy but not in the new build');
+    }
   } catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
     const reason = `it does not build here (${detail})`;
     const s = updateState(home);
-    s.bad[to] = { reason, at: Date.now() };
+    if (isOwn(error)) passOver(s, to, reason);
+    else s.bad[to] = { reason, at: Date.now() };
     storeState(home, s);
     journal(home, { event: 'build-failed', from, to, reason });
     await cleanStage(root, stage).catch(() => {});
@@ -229,14 +310,14 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
 
   const wasRunning = await deps.running();
   const before = wasRunning ? await deps.reach() : [];
-  if (!takeLease('gateway', who, 25 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
+  if (!takeLease('gateway', who, 40 + (opts.soak ?? 90) / 60, `updating to ${short(to)}`, opts.force)) {
     await cleanStage(root, stage);
     return { status: 'refused', from, to, message: 'Another worker holds the gateway. Try again when it is released.' };
   }
   try {
     // Leases and cards again, then keep any local work and fast-forward to exactly the commit that was built.
     let moved: string;
-    try { moved = (await exec(process.execPath, [updater, root, '--to', to, ...flags], { env })).stdout; }
+    try { moved = (await exec(process.execPath, [updater, root, '--to', to, ...flags], { env, windowsHide: true })).stdout; }
     catch (error) { return { status: 'refused', from, to, message: refusal(error) }; }
     if (await git(root, 'rev-parse', 'HEAD') !== to) {
       return { status: 'kept-local', from, to, message:
@@ -258,6 +339,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
         // Windows will not move a folder the running gateway holds open. Stop it and try once more.
         if (!wasRunning || !['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
         deps.say('Stopping the gateway to move the new build into place.');
+        await deps.announce().catch(() => {});
         await deps.stop();
         place();
       }
@@ -270,13 +352,15 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
       await git(root, 'reset', '--keep', from);
       const reason = `it could not be moved into place here (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : 'unknown')})`;
       const s = updateState(home);
-      s.bad[to] = { reason, at: Date.now() };
+      passOver(s, to, reason);
       storeState(home, s);
       journal(home, { event: 'not-moved', from, to, reason });
       if (wasRunning && !await deps.running()) await deps.restart().catch(() => {});
       return { status: 'build-failed', from, to, message: `Build ${short(to)} was not installed: ${reason}. This machine is back on ${short(from)}.` };
     }
     const s = updateState(home);
+    // The build that makes way had its full trial here: the others may still take it, however fast main moves on.
+    if (wasRunning && s.applied?.to === from && Date.now() - s.applied.at >= updateSettings(home).soakMinutes * 60_000) s.proven.push(short(from));
     s.applied = { from, to, at: Date.now(), lock };
     storeState(home, s);
     journal(home, { event: 'applied', from, to });
@@ -288,17 +372,30 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     let why: string | undefined;
     let lost: string[] = [];
     try {
+      await deps.announce().catch(() => {}); // A courtesy to the others, never a reason to stop.
       await deps.restart();
       deps.say(`Watching it for ${opts.soak ?? 90} seconds, then asking the pack.`);
       why = await deps.watch(short(to), opts.soak ?? 90);
       if (!why) {
         // Another member can be busy for a minute or two. That is not this build's doing.
-        lost = regressions(before, await deps.reach());
-        for (let n = 0; lost.length && n < 9; n++) {
-          if (!n) deps.say(`Not yet: ${lost[0]}. Asking again for a few minutes.`);
+        // While only members that said they restart are silent, nothing is known yet: such a round is not counted, but
+        // there are no more than nine of them. A build that cuts a member off is still found, only later.
+        let counted: string[] = [];
+        const look = async () => {
+          const now = await deps.reach();
+          lost = regressions(before, now);
+          counted = regressions(before, now, true);
+        };
+        await look();
+        for (let n = 0, spared = 0; lost.length;) {
+          if (!n && !spared) deps.say(`Not yet: ${lost[0]}. Asking again for a few minutes.`);
+          if (!counted.length && spared < 9) spared++;
+          else if (n < 9) n++;
+          else break;
           await deps.pause(20_000);
-          lost = regressions(before, await deps.reach());
+          await look();
         }
+        if (counted.length) lost = counted; // Only these are held against the build, here and after going back.
         why = lost[0];
       }
     } catch (error) {
@@ -315,7 +412,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     }
     deps.say(`Putting ${short(from)} back: ${why}.`);
     try {
-      const done = await rollback(home, deps, why, root);
+      const done = await rollback(home, deps, why, root, true);
       // The previous build is back and answering, and every member that was lost still is: then it was those members.
       // Do not hold it against the build, here or in what the others are told, but do not try again at once either.
       // Anything not measured counts against the build.
@@ -354,7 +451,7 @@ export async function rollbackNow(home: string, deps: Deps, opts: { force?: bool
   const who = `update-${process.pid}`;
   try {
     await exec(process.execPath, [updater, root, '--check-leases', '--holder', who, ...(opts.force ? ['--force'] : [])],
-      { env: { ...process.env, OPENRAPPTER_HOME: home } });
+      { env: { ...process.env, OPENRAPPTER_HOME: home }, windowsHide: true });
   } catch (error) {
     return { status: 'refused', message: ((error as { stderr?: string }).stderr ?? '').trim().split('\n').pop() || 'refused' };
   }
@@ -365,8 +462,9 @@ export async function rollbackNow(home: string, deps: Deps, opts: { force?: bool
   finally { releaseLease('gateway', who); }
 }
 
-/** Return to the build before the last update. The newer commit stays fetched; nothing is deleted from history. */
-export async function rollback(home: string, deps: Deps, reason: string, root = installRoot()): Promise<Outcome> {
+/** Return to the build before the last update. The newer commit stays fetched; nothing is deleted from history.
+ * `ran`: a gateway ran before the update. One that the new build took down cannot be asked any more, and has to come back. */
+export async function rollback(home: string, deps: Deps, reason: string, root = installRoot(), ran = false): Promise<Outcome> {
   const s = updateState(home);
   const last = s.applied;
   const ts = join(root, 'typescript');
@@ -378,7 +476,7 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
     return { status: 'refused', from, to, message:
       `This copy moved on from ${short(to)} by other means, so the kept build no longer matches. Nothing changed.` };
   }
-  const wasRunning = await deps.running();
+  const wasRunning = ran || await deps.running();
   // --keep refuses rather than touch a file with local edits. The newer commit stays reachable from this ref.
   await git(root, 'update-ref', `refs/absorbed/update/${short(to)}`, to);
   await git(root, 'reset', '--keep', from);
@@ -394,6 +492,7 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
   let healthy = false;
   if (wasRunning) {
     try {
+      await deps.announce().catch(() => {});
       await deps.restart();
       const why = await deps.watch(short(from), 30);
       healthy = !why;
@@ -411,7 +510,7 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
 
 // --- what the real machine does -------------------------------------------------------------------------------------
 
-const npm = (cwd: string, ...args: string[]) => exec(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, {
+const npm = (cwd: string, ...args: string[]) => exec(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, { windowsHide: true,
   cwd, maxBuffer: 64 * 1024 ** 2, timeout: 15 * 60_000, shell: process.platform === 'win32',
   env: { ...process.env, SHARP_IGNORE_GLOBAL_LIBVIPS: '1' },
 });
@@ -455,13 +554,22 @@ function runningBuild(home: string): string | undefined {
 export function realDeps(home: string, say: (line: string) => void = console.log): Deps {
   const stallLimit = stallAllowance(home, runningBuild(home)); // Asked before anything restarts: what this machine did on the old build.
   const lan = () => config(home).lan;
+  const twice = <T>(work: () => Promise<T>) => work().catch(() => work());
   return {
     say,
     async build(stageTs, install) {
-      if (install) await npm(stageTs, 'ci', '--no-fund', '--no-audit');
+      if (install) await npm(stageTs, 'ci', '--no-fund', '--no-audit').catch(error => {
+        // npm ci also runs our own prepare script, which compiles. npm writes this file once every dependency is in
+        // place and before that script: with it there, it is the build that failed and not the install.
+        if (existsSync(join(stageTs, 'node_modules', '.package-lock.json'))) throw error;
+        ownTrouble(error);
+      });
       await npm(stageTs, 'run', 'build');
-      await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000 });
+      await exec(process.execPath, [join(stageTs, 'dist', 'index.js'), '--version'], { timeout: 60_000, windowsHide: true });
     },
+    database: ts => databaseState(ts),
+    ourNode: () => gatewaysNode(home).is === 'ours',
+    async rebuild(ts) { await npm(ts, 'rebuild', 'better-sqlite3', '--ignore-scripts=false'); },
     // One quick probe is not proof of absence: a machine that has just built is busy and may answer late. Treating a
     // live gateway as stopped would move its files and never restart or check it.
     async running() {
@@ -474,17 +582,28 @@ export function realDeps(home: string, say: (line: string) => void = console.log
     },
     stop: () => stopGateway(),
     restart: () => restartGateway(),
+    async announce() {
+      if (!lan().enabled) return;
+      const local = await localPeer(home, lan());
+      const until = Date.now() + 2 * 60_000;
+      // An older member refuses the call. That is an answer too: it is not waited for.
+      const told = (peer: ReturnType<typeof peers>[number]) => twice(() => call(local, peer, 'peer.away', {}, peer.token_we_use))
+        .then(() => true, error => !unreachable(error));
+      await Promise.all(peers(home).map(async peer => {
+        // One that restarts itself right now can't hear this, and it is the one that will check: wait for it a little.
+        while (!await told(peer) && isAway(home, peer.id) && Date.now() < until) await sleep(5000);
+      }));
+    },
     pause: ms => sleep(ms),
     async reach() {
       if (!lan().enabled) return [];
       const local = await localPeer(home, lan());
-      const twice = <T>(work: () => Promise<T>) => work().catch(() => work());
       return Promise.all(peers(home).map(async peer => {
         const out = await twice(() => call(local, peer, 'peer.joinInfo', {}, peer.token_we_use)).then(() => true, () => false);
         // The member calls this machine back and says whether it got through. An older member can't: "unknown".
         const back = !out ? null : await twice(() => call(local, peer, 'peer.reach', {}, peer.token_we_use, 12_000))
           .then(r => z.object({ ok: z.boolean() }).safeParse(r.result).data?.ok ?? null, () => null);
-        return { id: peer.id, name: peer.name, out, in: back };
+        return { id: peer.id, name: peer.name, out, in: back, away: isAway(home, peer.id) };
       }));
     },
     async watch(build, seconds) {

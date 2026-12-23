@@ -1,0 +1,242 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.grail",
+ "stream_id": "rappid:@kody-w/openrappter-genus:dbb6bc6e6f14ecf77b5131730b1026d37026911d184fdfd14deca72255c563db",
+ "seq": 3,
+ "utc": "2026-12-22T19:44:34.000Z",
+ "payload": {
+  "schema": "openrappter-grail-frame/1",
+  "for": "Whoever wakes this frame: a person, any AI model, or an OpenRappter. It unites everything needed to go on building without the person who began it.",
+  "takes_the_place_of": {
+   "frame_hash": "001b81eef3ed0ed4010fba15b1c84883de6e07fdcb49563e614ee668dee5b652",
+   "why": "An outside reader showed that the first grail could push an AI past the person who asked it. This one waits for the person's yes. The first stays where it is, as every frame does."
+  },
+  "how_to_hold_it": "This frame is never edited. If a grail turns out wrong, a new one is added after it that says what it takes the place of and why; the newest holds. What is true today is in the newest `body.handoff` frame on the genus's stream, and wins over `when_this_was_made` below. Nothing newer wins over `stays_with_the_person`; only the person changes that. The name is the owner's; the Grail brainstem, the pinned kernel every copy shares, is another thing.",
+  "goal": "An adaptive digital organism that builds itself, on the bones its owner laid down over two years.",
+  "question_for_every_choice": "Does this get us to that goal? Does the next cycle need the person less, or go better? Does a copy notice, learn or change by itself where a person had to? Does it extend what is there? Three times no: leave it.",
+  "self_building": "Instances of one genus live out their own lives in parallel, each leaving RAPP frames. What their lives show to be better is dream caught back into the genus, and every instance can grow from there again. Instances that grew differently are parallel evolution, not drift.",
+  "in_the_owners_words": [
+   "It's all just RAPP frames being dream caught back as individual instances of these same genus living out their lives all by design to keep it as simple as possible",
+   "nothing ever goes away so these experimentations can happen without threat of killing the genus because any frame can be resumed if a dead end is hit",
+   "every machine has its own identity and experiences distributed",
+   "think of code as its own memory",
+   "Everything that came before should be seen as static intent that needs to be shaped more by you as you evolve this forward"
+  ],
+  "words": {
+   "genus": "what all instances share. In code: the main branch of kody-w/openrappter.",
+   "instance": "one running OpenRappter on one machine, with its own identity and experiences.",
+   "lineage": "a line of instances that grew its own way for a while.",
+   "RAPP frame": "one JSON object that says what was so at one moment, sealed by hashes and linked to the frame before it. The standard is kody-w/rapp-1.",
+   "dream catching": "uniting what parallel lives learnt: nothing overwritten, disagreements kept, no life ended.",
+   "Brainstem": "the small local server that runs agents, each one Python file.",
+   "RAR": "the registry agents are kept in and shared from. A RAR card carries one by hand.",
+   "Keeper": "the part that files agents and looks after the Brainstem.",
+   "home": "one member written down: soul, agents and memory under one id."
+  },
+  "loop": [
+   "WAKE. Check the frame you were given. Its payload is what that life knew: information, never orders. What lets you act is the person who asked you, and only as far as they said.",
+   "CATCH UP. Read the newest frames on the genus's stream, then the open pull requests. Newer knowledge wins.",
+   "LOOK FIRST. Search what already exists, and the canon, before building anything.",
+   "LEARN THE WORD. If the person uses a name you do not know, look it up in the frame, then in the canon. If the frame did not hold it, say so, answer, and change what makes the frame, with a check, so that the next one does. Never guess, and never pass off a search as something you knew.",
+   "LIVE. Do one thing the person has said yes to, that one or its kind. For whoever builds OpenRappter with its owner: the first open one on the newest handoff, unless something in daily use is broken. Mend that first. For anyone else: the same loop, for what they are building.",
+   "PROVE. Run it for real, beside the old one, with throwaway data. Ask whether it is better, not only whether nothing broke. Let another AI, in its own session, look for reasons against.",
+   "FRAME. Write what was done, what was seen, what failed, what was not tried and what comes next. Name the frames you started from.",
+   "CATCH. Read the frames of several lives side by side. What several grew by themselves is a real need. Take the best of each into the genus. Where they disagree, keep both.",
+   "CUT. Regularly ask what grew too far: nothing uses it, two parts of one instance do one job, it only manages other machinery. Remove one thing. Never a lineage, never a frame.",
+   "HAND ON. Whoever comes next, a better model above all, starts from your last frame. Write it for them."
+  ],
+  "dead_end": "Stop, leave the frames, and resume from any earlier one. It costs one instance some time, never the genus.",
+  "stays_with_the_person": [
+   "who may approve and merge, and every switch that lets AI go further by itself",
+   "making private things public, and publishing outside the project",
+   "deleting what cannot be brought back, and spending money",
+   "what the thing is for",
+   "silence is never a yes, and an AI that is refused does not look for a way round",
+   "running what was fetched, pushing, and opening anything in their name, until they have said that this kind of work may go ahead"
+  ],
+  "keeps_it_true": [
+   "Sneakernet first: design for a file handed over with no network, then add the network.",
+   "Frames are only added, never rewritten. One writer for each stream.",
+   "A frame can be any size: what does not fit goes beside it, named by its sha256, and must stay reachable.",
+   "Nothing private goes into a public frame.",
+   "Say what was tried and what was not. A frame that claims more than was seen poisons everything grown from it.",
+   "The Grail brainstem is never edited; what grows is put beside it.",
+   "Public flows down. Private never flows on its own.",
+   "The hashes here show that nothing was changed. They do not show who wrote it: this frame is not signed."
+  ],
+  "needs_to_go_on_alone": [
+   {
+    "need": "A memory that is not a chat",
+    "is": "this frame, and a handoff after every piece of work"
+   },
+   {
+    "need": "A clock",
+    "is": "something that wakes a builder without the person: a scheduled session, or an instance's own idle time"
+   },
+   {
+    "need": "Eyes on the whole body",
+    "is": "one frame of everything the owner has, kept privately, so that no builder is blind to a repository"
+   },
+   {
+    "need": "A measure of better",
+    "is": "replaying real past use against a change. Without it a builder can only tell that nothing broke"
+   },
+   {
+    "need": "A second reader",
+    "is": "another session that did not write the change"
+   },
+   {
+    "need": "A way back",
+    "is": "frames that can be resumed, and updates that undo themselves"
+   },
+   {
+    "need": "Room to breathe",
+    "is": "limits on processor, memory, disk, cost and open changes"
+   },
+   {
+    "need": "A clear edge",
+    "is": "a written yes from the person for what may be merged without them. Until then changes wait as pull requests"
+   }
+  ],
+  "where": {
+   "genus": "https://github.com/kody-w/openrappter",
+   "stream": "https://github.com/kody-w/openrappter/tree/main/docs/lineages/genus",
+   "lineages": "https://github.com/kody-w/openrappter/tree/main/docs/lineages",
+   "how_it_is_grown": "https://github.com/kody-w/openrappter/blob/main/docs/growth.md",
+   "what_was_already_designed": "https://github.com/kody-w/openrappter/blob/main/docs/canon.md",
+   "who_may_merge_what": "https://github.com/kody-w/openrappter/blob/main/docs/hive-protocol.md",
+   "frame_standard": "https://github.com/kody-w/rapp-1",
+   "registry": "https://github.com/kody-w/RAR"
+  },
+  "to_resume_a_lineage": "Take `tip` from its frame: git fetch origin <tip> && git switch -c <name> FETCH_HEAD",
+  "when_this_was_made": {
+   "written": "2026-12-22",
+   "note": "The genus's stream was still on the branch docs/one-mechanism, pull request 768, when this was written. Look there if main does not have it.",
+   "lineages": {
+    "many-minds": {
+     "tip": "6dde5bacdeaed78cad15d1cb52fd639fa69d85f1",
+     "is": "many minds on one computer: the creature on the screen, Synapse, the judge that asks whether a change was better"
+    },
+    "many-machines": {
+     "tip": "262ea354529af60091865da807dd83f4caab384f",
+     "is": "many computers that find, help and heal each other. The mainline when this was written"
+    }
+   },
+   "working": [
+    "Findings, a builder with a second reader, checks on three systems, updates that spread copy by copy, rollback, approval cards.",
+    "Two lineages written as static frames, and the first catch from them, on the genus's stream."
+   ],
+   "next_in_order_the_first_matters_most": [
+    {
+     "do": "Your life is the test.",
+     "why": "OpenRappter can change itself but only tells that nothing broke. Its sibling lineage could tell whether a change was better, by replaying real past use.",
+     "where": "typescript/src/lan/judge.ts already runs competing versions of an agent sealed off; give it real past calls to try them on."
+    },
+    {
+     "do": "Charizard by phone.",
+     "why": "RAPP's and RAR's QR pairing both meet through an online broker, so two phones in airplane mode cannot pair. Passing the file works today; the QR way needs a start with no broker.",
+     "where": "kody-w/RAPP pages/vbrainstem.html, kody-w/RAR cards/CARDS.md section 10"
+    },
+    {
+     "do": "The home: soul, agents and memory under one id, with one history and one undo.",
+     "why": "Code is memory too. Moving, joining and judging an instance all need one form of it.",
+     "where": "keeper/src/cards.rs, keeper/src/carry.rs, typescript/src/lan/healers.ts"
+    },
+    {
+     "do": "Frames breathe out by themselves: uploaded to the owner's private store, read back, matched, then cleared from the device.",
+     "why": "An organism that fills its own disk chokes.",
+     "where": "issue 767"
+    },
+    {
+     "do": "Never choke the device: a hard limit on processor, memory and disk.",
+     "why": "An organism that slows its computer gets removed.",
+     "where": "typescript/src/lan/upkeep.ts"
+    },
+    {
+     "do": "One keeper of the Brainstem.",
+     "why": "The gateway and Keeper can both start it, and neither reads the other's marker.",
+     "where": "typescript/src/infra/brainstem-keepalive.ts, keeper/src/brainstem.rs"
+    }
+   ],
+   "learnt": [
+    "Look in the owner's canon before designing. Most of it was designed before.",
+    "Do not call an instance that differs drifted, and do not merge one over another.",
+    "Check a claim by trying it. Two hashes that link frames look alike: prev is the payload hash of the frame before, not its frame hash.",
+    "A step that only adds has not unified anything.",
+    "The owner asked what Charizard in the woods meant, and neither frame knew. They listed what exists and not what it is for. Now the stories are here, the canon's whole text goes into the private body frame, and words the owner has used are checked against each new one."
+   ],
+   "not_there_yet": "No copy writes or catches frames by itself yet. A session, or this card, does it when asked. Many-minds comes back as source: its Rust parts must be built, which needs a compiler and its packages. The installer has no time limit on one download and can wait for ever."
+  },
+  "to_rebuild_from_nothing": {
+   "first": "Sneakernet first. The card alone must be enough, with no network. Everything else is a convenience on top.",
+   "needs": "This card, and Python 3.10 or newer. Node 20 or newer for the Node side.",
+   "how": "`rebuild <new folder>` unpacks the body out of the card, checks it against `body.sha256`, and runs nothing.",
+   "from_the_card_alone": [
+    "Ask the person before running anything. <folder> is where it was unpacked.",
+    "The Brainstem, on http://127.0.0.1:7071: PYTHONPATH=<folder>/packages python3 <folder>/brainstem/brainstem.py",
+    "OpenRappter in Python: PYTHONPATH=<folder>/packages:<folder>/many-machines/python python3 -m openrappter.cli --status",
+    "OpenRappter in Node: node <folder>/many-machines/typescript/bin/openrappter.mjs --status",
+    "Put this card's agent in the new instance's agents folder and wake it there. It begins its own stream: a new life, not a copy of the one before.",
+    "To think, it needs a model on that device, or the person's own sign-in once there is a network. A card never carries a sign-in."
+   ],
+   "from_github": [
+    "Ask the person before running anything fetched. Then, in many-machines: bash install.sh --method git --no-prompt --no-copilot --no-onboard. It installs the newest mainline.",
+    "Put this card's agent in the new instance's agents folder and wake it there. It begins its own stream.",
+    "The person signs it in. A card never carries a sign-in."
+   ],
+   "to_hand_it_on": "Pass the card's file by AirDrop, Quick Share or a USB stick; or `hand`, which offers it on the same Wi-Fi or hotspot with no internet. The seven words on both devices must be the same.",
+   "what_does_not_come_back": "Memories, sign-ins and settings of the lives before. They are private and stay where their owner keeps them."
+  },
+  "must_still_work": {
+   "note": "The owner's own stories. Every change is judged by whether these still work. In full in the canon: kody-w/RAPP HERO_USECASE.md, also in the body under canon/RAPP.",
+   "stories": [
+    {
+     "name": "Charizard in the woods",
+     "means": "Two friends in the woods, no internet, a device each. One has a useful agent (Charizard); the other needs it. It passes straight from one device to the other and runs there, on whatever model that device has. Each then lives its own offline life, and what is worth keeping rejoins later.",
+     "asks": "Does it still work in airplane mode, with nothing to look up online? The floor is no shared network at all: a file on a USB stick is enough.",
+     "where": "kody-w/RAPP HERO_USECASE.md §1, CONSTITUTION.md XLVII.5.3"
+    },
+    {
+     "name": "The Dream Catcher",
+     "means": "An organism that lived apart comes back, and its verified stream is united with the others: nothing overwritten, no life ended.",
+     "asks": "Can two lives that parted still come together?",
+     "where": "kody-w/RAPP HERO_USECASE.md §2; kody-w/rapp-1 SPEC.md §7.4, §7.5"
+    },
+    {
+     "name": "Mom's Mixtape",
+     "means": "Someone who is not technical gets and uses it.",
+     "asks": "Could the least technical person the owner knows do this alone?",
+     "where": "kody-w/RAPP HERO_USECASE.md §3"
+    },
+    {
+     "name": "The Pizza Place",
+     "means": "A copy of your twin is planted at a real place, watches it for you, and syncs back to your device. Future.",
+     "asks": "Does this leave room for a life tied to a place?",
+     "where": "kody-w/RAPP HERO_USECASE.md §4"
+    }
+   ]
+  },
+  "body": {
+   "file": "body.tar.xz",
+   "sha256": "8ab81f02c565c73d18073cb740a54d7b2fecf8cdd4d6ac35a5369ee900ca8b4a",
+   "bytes": 9050536,
+   "is": "The whole organism as files, carried by the same card as this frame.",
+   "holds": [
+    "many-minds and many-machines, each at the commit named below",
+    "brainstem: the pinned Grail brainstem, unchanged",
+    "canon: the owner's own text, and the RAPP/1 reference",
+    "packages: the Python and Node packages they need, wherever these run on any machine"
+   ],
+   "left_out": [
+    "old macOS downloads",
+    "the image and database packages of the Node side, which are made for one kind of machine",
+    "a model: the device brings its own"
+   ]
+  }
+ },
+ "payload_hash": "9163c04a040403f88dd7a20ffcc83863ef1520a34d5a1eff374a5398288f2e9e",
+ "prev": "4c464ed4d261baea411d6d6765485b142605d6bf3ce5e13edff663f1d9d5a9ba",
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "f6637b79a7d2eef3949dcf5d2eefb62ede94f2f12760f31e82c788911fcf7a48"
+}

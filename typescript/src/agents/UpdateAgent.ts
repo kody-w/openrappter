@@ -198,7 +198,7 @@ export class UpdateAgent extends BasicAgent {
         : `Build ${short(found.target)} is out; this copy has its own commits and stays as it is.` });
     }
     const log = path.join(home, 'logs', 'update.log');
-    (await import('../update/follow.js')).startUpdate(home);
+    (await import('../update/follow.js')).startUpdate(home, found.target);
     return JSON.stringify({ status: 'success', restart_needed: false, message:
       `Updating to build ${short(found.target)} in the background. The gateway restarts when it is built; if the pack ` +
       `can't reach this machine afterwards the previous build is put back. Progress: ${log}` });

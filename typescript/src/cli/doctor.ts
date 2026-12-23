@@ -28,7 +28,9 @@ import { tmpdir } from 'os';
 import { HOME_DIR } from '../env.js';
 import { olderBody } from '../lan/holdings.js';
 import { packChecks } from '../lan/pack-health.js';
+import { databaseState, REBUILD } from '../storage/native.js';
 import { join } from 'path';
+import { fileURLToPath } from 'url';
 import { createConnection } from 'net';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail';
@@ -164,7 +166,35 @@ function checkApiKeys(): CheckResult {
   };
 }
 
-function checkDatabase(): CheckResult {
+export async function checkDatabase(install = fileURLToPath(new URL('../../', import.meta.url))): Promise<CheckResult> {
+  const state = await databaseState(install);
+  if (state === 'missing') {
+    return {
+      name: 'SQLite Database',
+      status: 'fail',
+      message: 'The native module better-sqlite3 is missing or cannot open a database',
+      // A rebuild only builds what is there. With nothing there it says that it worked.
+      detail: existsSync(join(install, 'node_modules', 'better-sqlite3')) ? `In ${install} run: ${REBUILD}`
+        : 'The package is not there at all. Running the installer again puts it back now; else the next new build does, when openrappter update takes it.',
+    };
+  }
+  if (state === 'other-node') {
+    // A rebuild for this Node would take the module away from a gateway that runs on the other one.
+    return {
+      name: 'SQLite Database',
+      status: 'fail',
+      message: `The native module better-sqlite3 cannot be loaded by this Node (${process.version})`,
+      detail: `If the gateway runs on another Node, use that one here too. If not, in ${install} run: ${REBUILD}`,
+    };
+  }
+  if (state === 'unknown') {
+    return {
+      name: 'SQLite Database',
+      status: 'warn',
+      message: 'The check of the native module better-sqlite3 did not finish',
+      detail: 'The machine may be busy. Run openrappter doctor again later.',
+    };
+  }
   const dbPath = join(HOME_DIR, 'openrappter.db');
   try {
     if (existsSync(dbPath)) {
@@ -296,7 +326,7 @@ export async function runDoctorChecks(): Promise<CheckResult[]> {
     checkFfmpeg(),
     checkCopilot(),
     checkApiKeys(),
-    checkDatabase(),
+    await checkDatabase(),
     checkMemorySystem(),
     checkDiskSpace(),
     await checkGatewayPort(),

@@ -19,18 +19,39 @@ It does what a careful person does by hand, in this order, and stops at the firs
 3. Checks that no worker holds the gateway or the install ([leases](side-by-side.md)) and that no open card needs the
    gateway alive.
 4. Builds the new commit **beside** the running copy (a staging checkout under `update/stage` in the home folder).
-   A build that fails changes nothing.
+   A build that fails changes nothing. `better-sqlite3` has a built part that can be missing while everything else
+   runs, so the updater also opens an in-memory database. If the running copy cannot, the new build gets a fresh
+   install of its dependencies; if that does not help, the update says so, builds again with the ones it had and
+   goes on. A build is refused when the running copy opens a database and the new build's own install does not. A
+   module that is there but does not load in the Node running the command, or is kept in a folder for another Node
+   version, causes no reinstall: the gateway may run on that other Node.
+   When the gateway is known to run with another version of Node than the command, the whole update is done with the
+   gateway's: what it installs and starts has to fit that one.
+   A module left from a Node that was upgraded away is repaired like a missing one.
 5. Asks every paired machine two things and remembers the answers: does it answer us, and can it reach us
    (it calls back and says).
 6. Takes the gateway lease, fast-forwards the checkout to the commit it built, and swaps the built files in. The
    previous build stays on disk as `typescript/dist.previous`.
-7. Restarts the gateway, if it was running.
+7. Restarts the gateway, if it was running, after telling the paired machines that it goes silent for that.
 8. Watches the restarted gateway (90 seconds unless `--soak` says otherwise): it must report the new build, keep
    answering on the pack port, and not freeze for five seconds or more (a minute, where the running build itself froze
    within the last day: that machine is busy, not broken by the update).
 9. Asks every paired machine the same two things again. **Nothing that worked before may have stopped working.**
 10. If step 7, 8 or 9 fails it puts the previous build back, restarts, and raises a card saying what was undone and
     why. That build is not tried again on this machine until a newer one is out (or `--force`).
+
+A build this machine cannot take for a reason of its own (the dependencies do not install, the database module does not
+open in the new build, the system refuses a file or folder, the files cannot be moved into place) is not held against the
+build, and the running one stays. The machine may try it again by itself after two hours, and `openrappter update` tries
+it at once, without `--force`. A build that does not compile counts as a bad one. A build already found bad here stays
+bad when a try with `--force` fails for a reason of this machine.
+
+The control panel (the web page on the gateway's port) is built into `typescript/dist/ui`, so it moves and goes back with the
+build. If this machine cannot build it, the page of before is kept and the update goes on; `npm run build:page` in
+`typescript/` builds it later.
+
+`openrappter update --to <commit>` takes that build instead of the newest one. It must be part of the channel, and a copy
+never goes back this way (`--rollback` does that).
 
 Every step is written to `update/journal.jsonl` in the home folder with the exact commits.
 
@@ -39,31 +60,47 @@ override your local work.
 
 ## The pack converges by itself
 
-While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build every six hours. What it then does
+While a machine is idle, [homeostasis](homeostasis.md) looks for a newer build every six hours, or every hour where
+`mode` is `auto` and `onlyProven` is off: that machine goes first and sets the pace. What it then does
 is set once per machine in `config.json`:
 
 ```json
-{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30 } }
+{ "update": { "mode": "ask", "channel": "main", "soakMinutes": 30, "minFreeGB": 1, "onlyProven": false } }
 ```
 
 | mode | what happens when a newer build is out |
 | --- | --- |
-| `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now |
+| `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now / Always, once proven |
 | `auto` | the machine updates itself |
 | `off` | nothing; run `openrappter update` yourself |
 
+By itself a machine takes a build only with `minFreeGB` of memory free, 1 GB unless you say otherwise. A yes on a card does
+not wait for that.
+
 Members take a build **one at a time**:
 
-- The member with the lowest id goes first. Each next member waits until every member before it has run the build for
+- With `onlyProven` a machine is never the first: it takes a build only after another one has run it for `soakMinutes`, also when
+  that one is out of reach. Set it on every machine where nothing new should be tried, such as an employer's PC, and leave it
+  off on at least one. `openrappter update` by hand goes at once, as always.
+- Among the others the member with the lowest id goes first. Each next member waits until every member before it has run the build for
   `soakMinutes`.
-- Nobody moves while another member is still inside its soak time.
-- If any member put a build back, no other member takes it. Each says so in Heal's waiting list.
+- Nobody moves while another member is still trying that build, and a member finishes its own trial before it moves on.
+- A build that a member has run for `soakMinutes` comes before a newer one nobody has. Main can move on during a trial;
+  the others then still get the build that was tried, and the first member tries the next. Each member tells the pack
+  which builds it has proven.
+- If any member put a build back, or it did not compile there, no other member takes it. Each says so in Heal's
+  waiting list. When a member could not take a build for a reason of its own, the others take it without waiting for it.
 - A member that never moves (its owner has not answered, it is switched off) holds the others for a day, no longer.
 
 So a bad build stops at the first machine, which undoes it by itself, and the rest of the pack never sees it.
 
+"Always, once proven" sets `mode` to `auto` and `onlyProven` to `true` on that machine, so one tap on the phone is enough. It is offered
+only while another member goes first, and a stand-in's answer never does it. Set both back in `config.json`.
+
 "Not now" is remembered for that build; the next build asks again. `openrappter doctor` shows where the machine
-stands: the build it runs, whether a newer one is out, and any build it put back.
+stands: the build it runs, whether a newer one is out, and any build it put back. It also fails when `better-sqlite3`
+cannot open a database, and names the repair (`npm rebuild better-sqlite3 --ignore-scripts=false`: without
+the flag, npm's `ignore-scripts` setting makes a rebuild print success and build nothing).
 
 ## What it needs
 
@@ -73,6 +110,7 @@ stands: the build it runs, whether a newer one is out, and any build it put back
 
 ## Not proven yet
 
+- A trial is measured by the clock. A member that sleeps through most of it still counts as having run the build.
 - A gateway run by systemd on Linux: the self-started update runs as its own transient unit (`systemd-run --user`)
   so that stopping the service does not stop the updater. Written from the documentation, not yet run on a machine.
 - Windows: see the pull request for the first real run.
@@ -80,7 +118,9 @@ stands: the build it runs, whether a newer one is out, and any build it put back
 ## Slow machines
 
 Starting and watching are timed apart. After the restart the new build has five
-minutes to answer on the pack port; a large home can take two. The watch (90
+minutes to answer on the pack port; a large home can take two. A gateway process
+left behind from before the restart is not taken for the new one: when no other
+comes up, the updater starts the gateway itself after seconds. The watch (90
 seconds unless `--soak` says otherwise) begins when it first answers. Before
 moving anything the updater asks the gateway several times and looks at its
 port, so a machine that is busy from the build is not taken for one with no
@@ -90,3 +130,14 @@ The same goes for the other members. One that is busy may not answer for a minut
 the updater asks again for up to three. If a member stays silent and is still
 silent once the previous build is back, it was not the build: the others are not
 told to avoid it, and this machine may try it again after two hours.
+
+Two members can update at the same moment. So a member tells the paired ones
+before it restarts for an update, or to undo one. For five minutes after that its
+silence is not known instead of lost to a member that is checking a build: the
+updater asks up to nine more times before it starts to count. A build is never
+called good while a member that answered before is silent, and one that does cut a
+member off is still put back, some minutes later. A member that answers and says
+it cannot call back counts at once. A paired member that is itself restarting
+cannot hear this yet; the updater waits for it, two minutes at most. Not
+announced are a gateway restarted by hand and members on a build from before
+this; their silence counts from the start.

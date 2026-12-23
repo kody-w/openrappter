@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -104,4 +104,11 @@ it('does not swap half a streamed answer for "answer later" when the model drops
   await expect(chatReply(assistant, question, onDelta)).rejects.toThrow('HTTP 401');
   expect(onDelta).toHaveBeenCalledWith('Half an ans');
   expect(() => readFileSync(join(home, '.openrappter', 'later.jsonl'), 'utf8')).toThrow();
+});
+
+it('keeps no question for later that was stopped', async () => {
+  const halt = new AbortController();
+  const assistant = { getResponse: vi.fn(async () => { halt.abort(); throw new Error('Copilot API error: HTTP 401'); }) };
+  await expect(chatReply(assistant, question, undefined, false, halt.signal)).rejects.toThrow('401');
+  expect(existsSync(path)).toBe(false);
 });

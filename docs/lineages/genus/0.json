@@ -1,0 +1,238 @@
+{
+ "spec": "rapp/1",
+ "kind": "body.catch",
+ "stream_id": "rappid:@kody-w/openrappter-genus:dbb6bc6e6f14ecf77b5131730b1026d37026911d184fdfd14deca72255c563db",
+ "seq": 0,
+ "utc": "2026-12-22T19:07:05.000Z",
+ "payload": {
+  "schema": "openrappter-catch/1",
+  "from": {
+   "many-machines": "a0cb54eefe78f2aa8329976c69543a970775494b2b7b5dad7721912ef446716f",
+   "many-minds": "f083a574e2f38e5cc6cd765da0db31ea99034dffa14989d7e4868b4feabee19b"
+  },
+  "ruling": "Two instances of the same genus lived out their lives in parallel, by design. This is not drift. What both grew, and the best of each, goes back into the genus. Both go on living.",
+  "shared": [
+   {
+    "need": "ask the person",
+    "many-minds": [
+     "src/needs.rs"
+    ],
+    "many-machines": [
+     "typescript/src/needs/index.ts"
+    ],
+    "take": "the card; almost the same shape in both"
+   },
+   {
+    "need": "a yes before acting",
+    "many-minds": [
+     "src/doors.rs"
+    ],
+    "many-machines": [
+     "typescript/src/security/ask-first.ts",
+     "typescript/src/gateway/doors.ts"
+    ],
+    "take": "a caller is asked about once, and the answer is a card"
+   },
+   {
+    "need": "know what is already here",
+    "many-minds": [
+     "src/find.rs"
+    ],
+    "many-machines": [
+     "typescript/src/lan/find.ts"
+    ],
+    "take": "one question, asked on this computer first, then of the pack"
+   },
+   {
+    "need": "two workers, one thing",
+    "many-minds": [
+     "src/hold.rs"
+    ],
+    "many-machines": [
+     "typescript/src/lan/benches.ts"
+    ],
+    "take": "say what you are changing, let go after"
+   },
+   {
+    "need": "clear up without losing anything",
+    "many-minds": [
+     "src/tidy.rs",
+     "controllers/tidy/lungs.py"
+    ],
+    "many-machines": [
+     "python/openrappter/tidy.py"
+    ],
+    "take": "nothing goes without a yes and a way back"
+   },
+   {
+    "need": "tend itself while nobody is asking",
+    "many-minds": [
+     "src/nightly.rs"
+    ],
+    "many-machines": [
+     "typescript/src/lan/homeostasis.ts"
+    ],
+    "take": "a quiet pass that reports only what needs a person"
+   },
+   {
+    "need": "update without breaking",
+    "many-minds": [
+     "src/swap.rs"
+    ],
+    "many-machines": [
+     "typescript/src/update/index.ts"
+    ],
+    "take": "build beside, check, swap, undo by itself"
+   },
+   {
+    "need": "think with a sign-in that is already there",
+    "many-minds": [
+     "src/helper_mind.rs"
+    ],
+    "many-machines": [
+     "typescript/src/providers/borrowed-token.ts"
+    ],
+    "take": "borrow what is present, own no key"
+   },
+   {
+    "need": "notice its own faults",
+    "many-minds": [
+     "src/trouble.rs"
+    ],
+    "many-machines": [
+     "typescript/src/findings/index.ts"
+    ],
+    "take": "the finding: a fault written down as work"
+   },
+   {
+    "need": "many members, one organism",
+    "many-minds": [
+     "src/pack.rs",
+     "src/synapse.rs"
+    ],
+    "many-machines": [
+     "typescript/src/lan/pack.ts"
+    ],
+    "take": "the member as one written thing, a home: soul, agents and memory under one id, with one history"
+   }
+  ],
+  "caught": [
+   {
+    "trait": "your life is the test",
+    "from": "many-minds",
+    "parts": [
+     "keeper/keeper/replayset.py",
+     "keeper/keeper/twin.py",
+     "keeper/keeper/judge.py",
+     "src/kept.rs"
+    ],
+    "joins": [
+     "typescript/src/builder/index.ts"
+    ],
+    "why": "Many-machines can change itself but can only tell that nothing broke. Many-minds can tell whether a change made it better, but cannot make the change. Together they close the loop."
+   },
+   {
+    "trait": "the home, with one undo for code and memory",
+    "from": "many-minds",
+    "parts": [
+     "src/synapse.rs",
+     "keeper/keeper/rewind.py"
+    ],
+    "joins": [
+     "keeper/src/cards.rs",
+     "keeper/src/carry.rs",
+     "typescript/src/lan/healers.ts"
+    ],
+    "why": "Each lineage can undo part of a member. Everything that moves, joins or judges a member needs one form of it."
+   },
+   {
+    "trait": "never choke the device",
+    "from": "many-minds",
+    "parts": [
+     "src/cpu_guard.rs",
+     "controllers/tidy/budget.py"
+    ],
+    "joins": [
+     "typescript/src/lan/upkeep.ts"
+    ],
+    "why": "An organism that slows its computer gets removed. Many-machines rests politely but sets itself no limit."
+   },
+   {
+    "trait": "a floor with no model",
+    "from": "many-minds",
+    "parts": [
+     "still/engine.py",
+     "src/shadow.rs"
+    ],
+    "joins": [
+     "typescript/src/gateway/later.ts"
+    ],
+    "why": "Many-machines keeps a question for later when no model answers. Many-minds can already answer some of them from what it did before."
+   },
+   {
+    "trait": "the builder and the pack",
+    "from": "many-machines",
+    "parts": [
+     "typescript/src/builder/index.ts",
+     "typescript/src/findings/index.ts",
+     "typescript/src/lan/homeostasis.ts",
+     "typescript/src/update/follow.ts"
+    ],
+    "joins": [
+     "keeper/keeper/overnight.py"
+    ],
+    "why": "Already in mainline. It is what turns a good trial into a change that every member takes."
+   }
+  ],
+  "stays": [
+   {
+    "lineage": "many-minds",
+    "traits": [
+     "the creature on the screen and its voice",
+     "Synapse as a host for many homes on one computer",
+     "ready-made packs of roles",
+     "the desktop app in Rust"
+    ]
+   },
+   {
+    "lineage": "many-machines",
+    "traits": [
+     "pairing, carriers and the outbox",
+     "formations",
+     "the gateway and its channels",
+     "the menu bar app"
+    ]
+   }
+  ],
+  "both_kept": [
+   {
+    "aspect": "the word Keeper",
+    "many-minds": "judges whether an AI got better",
+    "many-machines": "files agents and looks after the Brainstem",
+    "note": "Two jobs under one name. Neither replaces the other."
+   },
+   {
+    "aspect": "whose Brainstem",
+    "many-minds": "runs its own pinned kernel, and never touches another",
+    "many-machines": "shares the one Brainstem of the computer and keeps it running"
+   },
+   {
+    "aspect": "the core",
+    "many-minds": "Rust",
+    "many-machines": "TypeScript and Python",
+    "note": "Formats go back into the genus. Languages do not have to agree."
+   }
+  ],
+  "order": [
+   "your life is the test",
+   "the home, with one undo for code and memory",
+   "never choke the device",
+   "a floor with no model"
+  ]
+ },
+ "payload_hash": "00b074425bc6603cfebf2a786948687d43f0c4c5bb4c146d824465b7f66b93c9",
+ "prev": null,
+ "prev_wave": null,
+ "sig": null,
+ "frame_hash": "5acc36016ce17cabdd0b3d469d8074c895f95ee49140e6ec1ab5644d63a26bc2"
+}

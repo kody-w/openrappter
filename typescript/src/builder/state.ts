@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { Finding } from '../findings/index.js';
+import { finding, type Finding } from '../findings/index.js';
 import { config, save } from '../lan/peers.js';
 
 const argv = z.string().min(1).array().min(1).refine(a => a.some(s => s.includes('{prompt}')), 'needs a {prompt} argument');
@@ -11,6 +11,8 @@ export const settings = z.object({
   mode: z.enum(['off', 'pr', 'merge']).default('off'),
   repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional(),
   writer: argv.optional(), reader: argv.optional(),
+  /** Tries to break a change by running it. With an own writer or reader there is one only if it is named here. */
+  breaker: argv.optional(),
   perDay: z.int().min(1).max(24).default(2), maxOpen: z.int().min(1).max(20).default(2),
   minutes: z.int().min(5).max(240).default(45),
   /** Whose faults it works on by itself: those seen here, or also what paired members say is wrong with them. The second
@@ -36,6 +38,16 @@ const attempt = z.object({
   approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
+  /** Its checks failed on GitHub: the commit, and the checks (and their jobs) that were asked for again, the commit to repair, and how often it was. */
+  reran: z.object({ head: z.string(), names: z.string().array(), jobs: z.string().array(), refused: z.int().default(0) }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
+  /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `after` is the commit before
+   * it, which GitHub may still show; `draft` whether it was a draft of the builder's own making, which the repair settles. */
+  unsaid: z.object({ title: z.string(), after: z.string(), draft: z.boolean().default(false),
+    /** Repaired after an outside read: a person who wrote on it asked for just this, so its words are still the builder's. */ read: z.boolean().optional() }).optional(),
+  /** Hashes of the titles and texts the builder gave it. Any other is a person's, and stays. */
+  words: z.string().array().optional(),
+  /** What it was built from. */
+  fault: finding.extend({ from: z.string().array() }).optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */
   foreign: z.boolean().optional(),
   /** When GitHub merged it, which can be long before it is noticed here. */
@@ -44,6 +56,8 @@ const attempt = z.object({
 export type Attempt = z.infer<typeof attempt>;
 const state = z.object({
   runs: z.number().array().default([]), followed: z.number().default(0), started: z.number().default(0),
+  /** Why it could do nothing the last times it started by itself, and since when. */
+  stuck: z.object({ why: z.string(), since: z.number(), times: z.int() }).optional(),
   attempts: z.record(z.string(), attempt).default({}),
 });
 export type State = z.infer<typeof state>;
@@ -72,6 +86,7 @@ export const fixedHere = (s: State) => Object.entries(s.attempts).filter(([, a])
 /** What to build next: the fault seen most often, then the oldest. One already tried waits until it is seen again. */
 export function next<T extends Finding>(list: T[], s: State): T | undefined {
   return list.filter(f => {
+    if (f.kind === 'test' && f.count < 2) return false; // Once is chance.
     const a = s.attempts[f.id];
     if (!a) return true;
     // It went down between pushing and noting the pull request: look for that one, however many tries it took.
@@ -84,10 +99,10 @@ export function next<T extends Finding>(list: T[], s: State): T | undefined {
 }
 
 /** Whether an unasked run may start now. */
-export function mayStart(set: Settings, s: State, now = Date.now()): string | undefined {
+export function mayStart(set: Settings, s: State, now = Date.now(), repair = false): string | undefined {
   if (set.mode === 'off') return 'the builder is off';
   if (s.runs.filter(at => now - at < day).length >= set.perDay) return `${set.perDay} builds in the last day`;
-  if (openPulls(s).length >= set.maxOpen) return `${set.maxOpen} pull requests of its own still open`;
+  if (!repair && openPulls(s).length >= set.maxOpen) return `${set.maxOpen} pull requests of its own still open`;
 }
 
 // What it may merge by itself. A list of what is allowed, so a file nobody thought of waits for a person: the merge rule
@@ -103,12 +118,33 @@ export const needsPerson = (files: string[], set: Pick<Settings, 'mergePaths'> =
   f.split('/').includes('..') || !(mergeable.some(p => p.test(f)) || set.mergePaths.some(p => p.endsWith('/') ? f.startsWith(p) : f === p)));
 
 export const pull = z.object({
-  number: z.int(), state: z.string(), isDraft: z.boolean(), headRefOid: z.string(), mergeStateStatus: z.string(),
+  number: z.int(), title: z.string().default(''), body: z.string().default(''), state: z.string(), isDraft: z.boolean(), headRefOid: z.string(), mergeStateStatus: z.string(),
   files: z.object({ path: z.string() }).array(),
   reviews: z.object({ state: z.string() }).array(), comments: z.unknown().array(), mergedAt: z.string().nullish(),
   statusCheckRollup: z.object({ name: z.string().nullish(), context: z.string().nullish(), status: z.string().nullish(),
-    conclusion: z.string().nullish(), state: z.string().nullish() }).array(),
+    conclusion: z.string().nullish(), state: z.string().nullish(), detailsUrl: z.string().nullish() }).array(),
 });
+/** Checks that ran to the end and failed. None while one still runs, or once somebody wrote on it, reviewed it (an approval is
+ * for the commit it was given to) or changed it: then it is theirs. */
+/** Still the builder's own: at the commit it made, and nobody wrote on it or holds it. */
+const untouched = (a: Attempt, p: z.infer<typeof pull>) => p.headRefOid === a.head && !p.comments.length && !p.reviews.length &&
+  !(p.isDraft && a.outcome !== 'draft' && !a.unsaid?.draft); // A person made it a draft, to hold it.
+/** It conflicts with main. GitHub runs no checks then, so nothing ever fails and it would wait for good, in the way of the next. */
+export const conflicts = (a: Attempt, p: z.infer<typeof pull>) => p.state === 'OPEN' && p.mergeStateStatus === 'DIRTY' && untouched(a, p);
+export function failedChecks(a: Attempt, p: z.infer<typeof pull>) {
+  if (!untouched(a, p)) return [];
+  if (p.statusCheckRollup.some(c => !(c.conclusion || (c.state && c.state !== 'PENDING' && c.state !== 'EXPECTED')))) return [];
+  return p.statusCheckRollup.flatMap(c => {
+    const at = /\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(c.detailsUrl ?? '');
+    return c.conclusion && /^(FAILURE|TIMED_OUT)$/.test(c.conclusion) && at ? [{ name: c.name ?? 'a check', run: at[1], job: at[2] }] : [];
+  });
+}
+export const maxRepairs = 2;
+/** How often GitHub may refuse to run a check again before a person is told. */
+export const maxRefusals = 3;
+/** The pull request to repair next, if any. */
+export const toRepair = (s: State) => openPulls(s).find(([, a]) => a.broken && a.broken.head === a.head && (a.repairs ?? 0) < maxRepairs);
+
 /** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
 export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {
   if (set.mode !== 'merge') return 'merging is left to a person';

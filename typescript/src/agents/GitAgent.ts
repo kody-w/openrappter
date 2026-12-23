@@ -12,9 +12,9 @@
 
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 
-export type ExecFn = (cmd: string, cwd?: string) => { stdout: string; stderr: string };
+export type ExecFn = (program: string, args: string[], cwd?: string) => { stdout: string; stderr: string };
 
 export class GitAgent extends BasicAgent {
   private cwd: string;
@@ -71,12 +71,14 @@ export class GitAgent extends BasicAgent {
     this.execFn = options?.execFn ?? this.defaultExec;
   }
 
-  private defaultExec(cmd: string, cwd?: string): { stdout: string; stderr: string } {
+  /** The program with its arguments, never a line for a shell: a message with a semicolon or a quote stays a message. */
+  private defaultExec(program: string, args: string[], cwd?: string): { stdout: string; stderr: string } {
     try {
-      const stdout = execSync(cmd, {
+      const stdout = execFileSync(program, args, {
         cwd: cwd ?? this.cwd,
         encoding: 'utf-8',
         timeout: 30000,
+        windowsHide: true,
       });
       return { stdout: stdout.trim(), stderr: '' };
     } catch (error) {
@@ -128,7 +130,7 @@ export class GitAgent extends BasicAgent {
   }
 
   private gitStatus(): string {
-    const { stdout } = this.execFn('git status --porcelain', this.cwd);
+    const { stdout } = this.execFn('git', ['status', '--porcelain'], this.cwd);
     const files: Array<{ status: string; file: string }> = [];
 
     if (stdout) {
@@ -155,8 +157,8 @@ export class GitAgent extends BasicAgent {
   }
 
   private gitDiff(): string {
-    const { stdout: stat } = this.execFn('git diff --stat', this.cwd);
-    const { stdout: diff } = this.execFn('git diff', this.cwd);
+    const { stdout: stat } = this.execFn('git', ['diff', '--stat'], this.cwd);
+    const { stdout: diff } = this.execFn('git', ['diff'], this.cwd);
 
     const truncated = diff.length > 10000;
     const content = diff.slice(0, 10000);
@@ -176,22 +178,13 @@ export class GitAgent extends BasicAgent {
   }
 
   private gitLog(kwargs: Record<string, unknown>): string {
-    const count = (kwargs.count as number) ?? 10;
-    const format = '--pretty=format:{"hash":"%H","short":"%h","author":"%an","date":"%ai","subject":"%s"}';
-    const { stdout } = this.execFn(`git log -${count} ${format}`, this.cwd);
-
-    const commits: Array<Record<string, string>> = [];
-    if (stdout) {
-      for (const line of stdout.split('\n')) {
-        if (line.trim()) {
-          try {
-            commits.push(JSON.parse(line));
-          } catch {
-            // skip malformed lines
-          }
-        }
-      }
-    }
+    const count = Number(kwargs.count ?? 10);
+    if (!Number.isInteger(count) || count < 1) return JSON.stringify({ status: 'error', message: 'count must be a whole number above 0' });
+    // Set apart by a character that no subject has. As JSON written by git, a subject with a quote in it was lost without a word.
+    const names = ['hash', 'short', 'author', 'date', 'subject'];
+    const { stdout } = this.execFn('git', ['log', `-${count}`, '--pretty=format:%H%x1f%h%x1f%an%x1f%ai%x1f%s'], this.cwd);
+    const commits = stdout.split('\n').map(line => line.split('\x1f')).filter(parts => parts.length === names.length)
+      .map(parts => Object.fromEntries(names.map((name, at) => [name, parts[at]])));
 
     const dataSlush = this.slushOut({
       signals: { commit_count: commits.length },
@@ -211,10 +204,10 @@ export class GitAgent extends BasicAgent {
 
     if (!name) {
       // List branches
-      const { stdout } = this.execFn('git branch --format="%(refname:short)"', this.cwd);
+      const { stdout } = this.execFn('git', ['branch', '--format=%(refname:short)'], this.cwd);
       const branches = stdout ? stdout.split('\n').filter(b => b.trim()) : [];
 
-      const { stdout: current } = this.execFn('git branch --show-current', this.cwd);
+      const { stdout: current } = this.execFn('git', ['branch', '--show-current'], this.cwd);
 
       const dataSlush = this.slushOut({
         signals: { branch_count: branches.length, current_branch: current.trim() },
@@ -230,7 +223,8 @@ export class GitAgent extends BasicAgent {
     }
 
     // Create branch
-    const { stdout, stderr } = this.execFn(`git checkout -b ${name}`, this.cwd);
+    if (name.startsWith('-')) return JSON.stringify({ status: 'error', message: 'A branch name cannot begin with a hyphen' });
+    const { stdout, stderr } = this.execFn('git', ['checkout', '-b', name], this.cwd);
 
     const dataSlush = this.slushOut({
       signals: { branch_created: name },
@@ -258,12 +252,11 @@ export class GitAgent extends BasicAgent {
 
     // Stage files
     if (files && files.length > 0) {
-      const fileList = files.join(' ');
-      this.execFn(`git add ${fileList}`, this.cwd);
+      this.execFn('git', ['add', '--', ...files.map(String)], this.cwd);
     }
 
     // Commit
-    const { stdout, stderr } = this.execFn(`git commit -m "${message}"`, this.cwd);
+    const { stdout, stderr } = this.execFn('git', ['commit', '-m', message], this.cwd);
 
     const dataSlush = this.slushOut({
       signals: { committed: true, message },
@@ -290,11 +283,7 @@ export class GitAgent extends BasicAgent {
       });
     }
 
-    const bodyFlag = body ? ` --body "${body}"` : '';
-    const { stdout, stderr } = this.execFn(
-      `gh pr create --title "${title}"${bodyFlag} --base ${base}`,
-      this.cwd,
-    );
+    const { stdout, stderr } = this.execFn('gh', ['pr', 'create', `--title=${title}`, ...(body ? [`--body=${body}`] : []), `--base=${base}`], this.cwd);
 
     const dataSlush = this.slushOut({
       signals: { pr_title: title, base },

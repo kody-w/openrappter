@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IMessageProxyChannel } from './imessage-proxy.js';
 
 const roots: string[] = [];
@@ -46,6 +46,22 @@ describe('IMessageProxyChannel', () => {
     }));
 
     expect(new IMessageProxyChannel(root).connected).toBe(false);
+  });
+
+  it.skipIf(process.platform !== 'darwin')('ends the service only for a home that has it set up', async () => {
+    const ran: string[] = [];
+    vi.resetModules();
+    vi.doMock('node:child_process', () => ({ execFile: (cmd: string, args: string[], done: (e: null, r: object) => void) => { ran.push([cmd, ...args].join(' ')); done(null, {}); } }));
+    try {
+      const { IMessageProxyChannel: Channel } = await import('./imessage-proxy.js');
+      const root = home();
+      await new Channel(root).disconnect();
+      expect(ran).toEqual([]);
+      fs.mkdirSync(path.join(root, 'imessage'));
+      fs.writeFileSync(path.join(root, 'imessage', 'config.json'), '{}');
+      await new Channel(root).disconnect();
+      expect(ran).toEqual([expect.stringMatching(/^\/bin\/launchctl kill SIGTERM gui\/\d+\/com\.openrappter\.imessage$/)]);
+    } finally { vi.doUnmock('node:child_process'); vi.resetModules(); }
   });
 
   it('rejects direct sends that bypass the privacy sidecar', async () => {

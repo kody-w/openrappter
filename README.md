@@ -137,6 +137,7 @@ openrappter --exec Shell "ls -la"
 | **Dino Tamagotchi** | Animated 🦖 menu bar icon that looks around, reacts to pokes, and reflects system state |
 
 See the [OpenRappter organ map](docs/organs.md) for commands, ports, and what runs where.
+How it builds itself, as a pattern for other projects too: [Growth](docs/growth.md).
 
 ## Keeper
 
@@ -554,6 +555,8 @@ openrappter clawhub search "productivity"
 openrappter clawhub install author/skill-name
 openrappter clawhub list
 ```
+
+These two are commands of the Python version (`python3 -m openrappter.cli rappterhub list`).
 
 ## Why "openrappter"?
 

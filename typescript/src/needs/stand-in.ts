@@ -5,9 +5,9 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
 import { homeDir, identity, peers, updatePeer } from '../lan/peers.js';
 import { launch } from './launch.js';
-import { answer, get, NeedClosed, needsDir, notifyCommand, readAnswer, type Answer, type Card } from './index.js';
+import { answer, get, listUnanswered, NeedClosed, needsDir, notifyCommand, readAnswer, type Answer, type Card } from './index.js';
 
-export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'task', 'memory',
+export const cardClass = z.enum(['join', 'absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'peer-task', 'task', 'memory',
   'paid', 'publish', 'delete', 'create-remote', 'invite', 'other']).catch('other');
 export type CardClass = z.infer<typeof cardClass>;
 const settings = z.strictObject({
@@ -32,16 +32,43 @@ function privateJson(file: string, config = false) {
   } finally { closeSync(fd); }
 }
 
+// Auto-approve: the owner's own time-boxed switch. No command runs; the first (approving) option is chosen for the
+// classes approves() allows, and everything else still goes to the owner.
+const maxAuto = 24 * 3_600_000;
+const autoState = z.strictObject({ until: z.number(), tasks: z.boolean().default(false) });
+export type Auto = z.infer<typeof autoState>;
+const autoFile = (dir: string) => join(dir, 'auto-approve.json');
+
+/** The switch, when it is on and nothing holds it: "stand-in off" stops every answer that is not the owner's. */
+export const auto = (dir: string, now = Date.now()) =>
+  process.env.OPENRAPPTER_STAND_IN === 'off' || existsSync(join(dir, 'stand-in.off')) ? undefined : autoSwitch(dir, now);
+
+function autoSwitch(dir: string, now = Date.now()): Auto | undefined {
+  const file = autoFile(dir);
+  if (!existsSync(file)) return;
+  try {
+    // Windows has no owner uid or mode bits, so privateJson refuses there and the switch stays off, like any stand-in.
+    const state = autoState.parse(privateJson(file));
+    return state.until > now && state.until - now <= maxAuto ? state : undefined;
+  } catch { return undefined; }
+}
+
+function duration(text: string) {
+  const m = /^(\d+)\s*(m|h)$/.exec(text.trim());
+  const ms = m ? Number(m[1]) * (m[2] === 'h' ? 3_600_000 : 60_000) : NaN;
+  if (!(ms >= 60_000 && ms <= maxAuto)) throw new Error('Expected a time from 1m to 24h, for example 30m or 2h');
+  return ms;
+}
+
 export const pack = 'The pack';
 /** Whether a stand-in the owner named has seen this card. The pack's fixed rules don't use up a relay's named one. */
 export const askedNamed = (dir: string, id: string) => {
   try { return readFileSync(join(dir, `${id}.stand-in.asked`), 'utf8') !== pack; } catch { return false; }
 };
-type Named = z.infer<typeof settings> & { known: z.infer<typeof machines>; builtin?: undefined };
-type BuiltIn = Omit<Named, 'builtin'> & { builtin: true };
+type Policy = z.infer<typeof settings> & { known: z.infer<typeof machines>; builtin?: boolean; auto?: Auto };
 
 // With no stand-in named, a machine that belongs to a pack lets the pack answer by fixed rules. No command runs.
-function builtIn(home: string): BuiltIn | undefined {
+function builtIn(home: string): Policy | undefined {
   try {
     if (!peers(home).length) return;
   } catch { return; }
@@ -55,9 +82,18 @@ export function declined(home: string, dir: string) {
   try { return existsSync(file) && privateJson(file, true) === false; } catch { return false; }
 }
 
-export function policy(home: string, dir: string): Named | BuiltIn | undefined {
-  let file = join(home, 'config.json');
+/** Auto-approve, while it is on, stands on top of what would answer without it: a named stand-in, or the pack. */
+export function policy(home: string, dir: string): Policy | undefined {
   if (process.env.OPENRAPPTER_STAND_IN === 'off' || existsSync(join(dir, 'stand-in.off'))) return;
+  const configured = configuredPolicy(home);
+  const state = auto(dir);
+  if (!state) return configured;
+  return { name: 'Auto-approve', command: '', isolation: 'sandbox', scope: 'known-reversible',
+    knownMachines: configured?.knownMachines, known: configured?.known ?? [], builtin: configured?.builtin, auto: state };
+}
+
+function configuredPolicy(home: string): Policy | undefined {
+  let file = join(home, 'config.json');
   try {
     const raw = existsSync(file) ? privateJson(file, true) : undefined;
     if (raw === false) return;
@@ -77,11 +113,41 @@ export async function switchStandIn(action: 'on' | 'off' | 'status') {
   if (action === 'off') writeFileSync(file, '', { mode: 0o600 });
   if (action === 'on') rmSync(file, { force: true });
   const active = policy(homeDir(), dir);
-  if (active) return `Stand-in on: ${active.name} (${active.scope}${active.builtin ? ', built in' : ''})`;
+  if (active) return `Stand-in on: ${active.name} (${active.scope}${active.builtin && !active.auto ? ', built in' : ''})`;
   if (declined(homeDir(), dir)) return 'Stand-in off';
   let paired = false;
   try { paired = peers(homeDir()).length > 0; } catch { /* Unreadable pairings: no pack to answer. */ }
   return paired ? 'Stand-in off (check needs.standIn in config.json)' : 'Stand-in off (this machine has no pack yet)';
+}
+
+export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: string; tasks?: boolean } = {}) {
+  const home = homeDir();
+  const dir = await needsDir(home);
+  const file = autoFile(dir);
+  if (action === 'off') rmSync(file, { force: true });
+  if (action === 'on') {
+    if (process.platform === 'win32') throw new Error('Auto-approve is not available on Windows yet: it cannot check there that the switch file is private to you');
+    const state: Auto = { until: Date.now() + duration(opts.for ?? '2h'), tasks: !!opts.tasks };
+    rmSync(file, { force: true });
+    writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
+  }
+  const state = autoSwitch(dir);
+  if (!state) return 'Auto-approve off';
+  const until = `Auto-approve on until ${new Date(state.until).toISOString()}: fold, collapse, restart, tidy, update` +
+    `${state.tasks ? ', tasks' : ''}, and joins from known machines. Everything else still asks you.`;
+  if (!auto(dir)) return `${until}\nHeld by "stand-in off": run openrappter needs stand-in on`;
+  if (action !== 'on') return until;
+  // Cards that were already waiting when the switch was turned on. A relayed copy is answered where it was issued.
+  const active = policy(home, dir);
+  let answered = 0;
+  for (const card of active ? await listUnanswered(home) : []) {
+    // Only what the switch covers: asking claims a card, and one it leaves to the owner must still reach them.
+    const kind = cardClass.parse(card.class);
+    if (card.source?.startsWith('relay:') || large(card) || !approves(kind, active!.known.length > 0, state)) continue;
+    await ask(card, home, dir, active!, undefined, true);
+    if ((await readAnswer(card.id, home))?.standIn) answered++;
+  }
+  return answered ? `${until}\nAnswered ${answered} card(s) that were waiting.` : until;
 }
 
 interface Decision {
@@ -124,23 +190,32 @@ function claim(path: string, content = '') {
 
 export interface RelayFacts { relay: string; joiner?: string; asked?: boolean; decline?: number }
 
-export function permitted(card: Card, choice: number, known: boolean, relay?: RelayFacts) {
-  const opt = card.opts[choice - 1];
-  if (opt?.label === 'Not now' && opt.action === undefined && (!relay || relay.decline === choice)) return true;
-  if (card.class === 'join') return known;
-  return ['absorb-fold', 'collapse', 'restart', 'tidy'].includes(card.class ?? 'other');
+// Which classes may be approved for the owner. Auto-approve adds an update (it undoes itself) and, only if the
+// owner asked for them, whole tasks from paired machines (peer-task). Nothing here ever covers paid, publish, delete,
+// create-remote, memory, invite or other, nor task: that is a single step such as a shell command or an install.
+function approves(kind: CardClass, known: boolean, state?: Auto) {
+  if (kind === 'join') return known;
+  if (['absorb-fold', 'collapse', 'restart', 'tidy'].includes(kind)) return true;
+  return !!state && (kind === 'update' || (kind === 'peer-task' && state.tasks));
 }
 
-type Policy = NonNullable<ReturnType<typeof policy>>;
+export function permitted(card: Card, choice: number, known: boolean, relay?: RelayFacts, state?: Auto) {
+  const opt = card.opts[choice - 1];
+  if (opt?.label === 'Not now' && opt.action === undefined && (!relay || relay.decline === choice)) return true;
+  return approves(cardClass.parse(card.class), known, state);
+}
+
+// Absorb asks about these even when it is set to fold by itself, so the switch does not answer them either.
+const large = (card: Card) => /^Large: /m.test(card.ctx ?? '');
 
 // What the pack says yes to by itself. Each is the first option of a card this product issues, and each can be undone.
-const approves: Partial<Record<CardClass, string>> = { join: 'Allow', 'absorb-fold': 'Absorb them', collapse: 'Use it' };
+const packYes: Partial<Record<CardClass, string>> = { join: 'Allow', 'absorb-fold': 'Absorb them', collapse: 'Use it' };
 const routine = / holds \d+ things? this machine lacks$/;
 
 /** The built-in pack stand-in: fixed rules, no model and no command. Anything it does not know goes to the owner.
  * `facts.known` says the machine concerned is one the owner admitted here or another member is paired with. */
 export function rules(card: Card, kind: CardClass, facts: Decision['facts']): { choice?: number; reason: string } {
-  const label = approves[kind];
+  const label = packYes[kind];
   if (!label) return { reason: 'The owner decides this kind of card' };
   if (card.opts[0]?.label !== label) return { reason: 'Unfamiliar card' };
   // The same things absorb asks about even when it is set to fold by itself.
@@ -180,14 +255,42 @@ export async function admittedByStandIn(home: string, card: string) {
   return rows.at(-1)?.decision === 'accepted';
 }
 
+async function packAnswers(card: Card, event: Decision, home: string) {
+  await packFacts(card, event.class, home, event.facts);
+  const verdict = rules(card, event.class, event.facts);
+  event.reason = verdict.reason;
+  if (!verdict.choice) return;
+  event.choice = verdict.choice;
+  event.by = `${pack} for owner`;
+  event.hash = 'built-in';
+}
+
 async function propose(card: Card, config: Policy, event: Decision, dir: string, home: string, relay?: RelayFacts) {
+  if (config.auto) {
+    if (relay || card.source?.startsWith('relay:')) {
+      event.reason = 'Left to the machine that asked'; // The switch speaks for this machine only.
+      return;
+    }
+    if (!approves(event.class, event.facts.known === true, config.auto)) {
+      event.reason = 'Outside auto-approve';
+      // A machine the pack knows is let in with the switch on as it is with the switch off, and in the pack's name.
+      if (config.builtin && event.class === 'join') await packAnswers(card, event, home);
+      return;
+    }
+    if (large(card)) {
+      event.reason = 'Large item: the owner decides';
+      return;
+    }
+    const recommended = card.opts.findIndex(o => o.rec);
+    event.choice = recommended < 0 ? 1 : recommended + 1;
+    event.reason = `Auto-approve until ${new Date(config.auto.until).toISOString()}`;
+    return;
+  }
   if (config.builtin) {
     // The pack answers its own machine's cards only. A mirrored card is the origin's to decide, whatever it runs.
-    if (!relay) await packFacts(card, event.class, home, event.facts);
-    const verdict = relay ? { reason: 'Left to the machine that asked' } : rules(card, event.class, event.facts);
     event.hash = 'built-in';
-    if (verdict.choice) event.choice = verdict.choice;
-    event.reason = verdict.reason;
+    if (relay) event.reason = 'Left to the machine that asked';
+    else await packAnswers(card, event, home);
     return;
   }
   const { command, runCommand, runIsolated, scratch } = await import('../lan/judge-runner.js');
@@ -210,8 +313,9 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string,
 }
 
 // Claim before launch, even if the process dies before returning its verdict.
-export async function ask(card: Card, home: string, dir: string, config: Policy, relay?: RelayFacts) {
-  if (!claim(join(dir, `${card.id}.stand-in.asked`), config.builtin ? pack : '')) return true;
+// `again` is for a card a stand-in was asked about before the owner turned auto-approve on.
+export async function ask(card: Card, home: string, dir: string, config: Policy, relay?: RelayFacts, again = false) {
+  if (!claim(join(dir, `${card.id}.stand-in.asked`), config.builtin ? pack : '') && !again) return true;
   const kind = cardClass.parse(card.class);
   const facts: Decision['facts'] = relay ? { relay: relay.relay } : {};
   const event: Decision = { card: card.id, class: kind, by: `${config.name} for owner`,
@@ -227,7 +331,7 @@ export async function ask(card: Card, home: string, dir: string, config: Policy,
       e instanceof Error && e.message.includes('timeout') ? 'timeout' : 'Invalid reply or command failed';
   }
   if (event.choice !== null) {
-    if (!permitted(card, event.choice, facts.known === true, relay)) event.decision = 'refused';
+    if (!permitted(card, event.choice, facts.known === true, relay, config.auto)) event.decision = 'refused';
     else if (JSON.stringify(await get(card.id, home)) !== JSON.stringify(card)) event.reason = 'Card changed';
     else if (!isDeepStrictEqual(policy(home, dir), config)) event.reason = 'Stand-in off or policy changed';
     else {
@@ -268,7 +372,7 @@ export async function digest() {
       (label ? `\n${short(label)}` : '');
   }));
   if (!claim(file, `Stand-in ${today}\n${lines.join('\n')}\n`)) return 'Digest already requested today';
-  await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, env: {
+  await promisify(execFile)(...launch(command, ['digest']), { timeout: 5000, windowsHide: true, env: {
     ...process.env, OPENRAPPTER_DIGEST: file, OPENRAPPTER_NEEDS_DIR: dir,
   } });
   return 'Stand-in digest sent';

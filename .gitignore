@@ -35,3 +35,4 @@ typescript/dist.previous/
 typescript/dist.failed/
 typescript/node_modules.previous/
 typescript/node_modules.failed/
+cards/*.card.html

@@ -963,7 +963,7 @@ export class OpenRappterChat extends LitElement {
     const data = payload as {
       runId: string;
       sessionKey: string;
-      state: 'delta' | 'final' | 'error';
+      state: 'delta' | 'final' | 'error' | 'aborted';
       message?: { role: string; content: Array<{ type: string; text?: string }> };
       errorMessage?: string;
     };
@@ -980,6 +980,8 @@ export class OpenRappterChat extends LitElement {
         this.finishStreaming(data.runId);
       }
     }
+
+    if (data.state === 'aborted') this.finishStreaming(data.runId); // Stopped here or in another window.
 
     if (data.state === 'error') {
       this.handleStreamError(data.runId, data.errorMessage ?? 'Unknown error');

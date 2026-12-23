@@ -10,7 +10,7 @@ import { fetchHolding, holdings } from '../../lan/holdings.js';
 import { acceptResult, cardOffers, mirror, mirrorResults } from '../../lan/cards.js';
 import { command, sandbox } from '../../lan/judge-runner.js';
 import { answer, create, listOpen, readAnswer } from '../index.js';
-import { admittedByStandIn, digest, history, policy, reportEarlier, rules, switchStandIn, undo } from '../stand-in.js';
+import { admittedByStandIn, auto, digest, history, permitted, policy, reportEarlier, rules, switchAuto, switchStandIn, undo } from '../stand-in.js';
 
 let home: string;
 const pin = 'A'.repeat(43);
@@ -44,10 +44,11 @@ beforeEach(() => {
   save(join(home, 'known.json'), JSON.stringify([{ id: pin, name: 'Known' }]));
   reply(1);
 });
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  // The notifier runs on its own and may still be writing its line here, so try again until the folder is gone.
+  await vi.waitFor(() => rmSync(home, { recursive: true, force: true }), { timeout: 5000 });
 });
 
 it.each([pin, 'B'.repeat(43), pin.slice(0, 8) + 'B'.repeat(35)])('checks the complete gate pin %s', async id => {
@@ -351,6 +352,18 @@ it('stays out of it without a pack, and when the owner says off in any of three 
   await told(env.id, file.id);
 });
 
+it('OPENRAPPTER_STAND_IN=off holds auto-approve too', async () => {
+  await packOnly();
+  await switchAuto('on');
+  expect(auto(join(home, 'needs'))).toBeDefined();
+  vi.stubEnv('OPENRAPPTER_STAND_IN', 'off');
+  expect(auto(join(home, 'needs'))).toBeUndefined();
+  expect(await switchAuto('status')).toContain('Held by');
+  const card = await create('Restart?', ['Yes', 'Not now'], { class: 'restart' });
+  expect(await readAnswer(card.id)).toBeNull();
+  await vi.waitFor(() => expect(messages()).toContain(card.id));
+});
+
 it('answers only its own machine\'s cards: a mirrored card is the origin\'s to decide', async () => {
   await packOnly();
   const offer = { ticket: randomUUID(), card: { title: holds, class: 'absorb-fold' as const, expires: null,
@@ -425,4 +438,111 @@ it('reports an earlier day of pack answers once, lists only what the pack answer
   save(join(home, 'config.json'), JSON.stringify({}));
   expect(await reportEarlier(tomorrow)).toEqual([]);
   expect(existsSync(file)).toBe(false);
+});
+
+// Auto-approve: no stand-in command is configured in these tests, so every accepted answer comes from the switch.
+const bare = () => save(join(home, 'config.json'), JSON.stringify({ needs: { notify: join(home, 'notify') } }));
+
+it('auto-approve answers reversible cards and updates, and leaves everything else to the owner', async () => {
+  bare();
+  expect(await switchAuto('status')).toBe('Auto-approve off');
+  expect(await switchAuto('on', { for: '30m' })).toMatch(/^Auto-approve on until .*update, and joins from known machines/);
+  const update = await create('Update Here to build 1234abcd?', ['Update', 'Not now'], { class: 'update' });
+  expect(await readAnswer(update.id)).toMatchObject({ choice: 1, by: 'Auto-approve for owner', standIn: true });
+  const collapse = await create('Use it?', ['Use it', 'Keep mine'], { class: 'collapse' });
+  expect(await readAnswer(collapse.id)).toMatchObject({ choice: 1 });
+  for (const kind of ['task', 'peer-task', 'paid', 'publish', 'delete', 'create-remote', 'memory', 'invite', 'other', undefined] as const) {
+    const card = await create('Approve this update', ['Yes', 'Not now'], { class: kind, source: 'update' });
+    expect(await readAnswer(card.id)).toBeNull();
+    await vi.waitFor(() => expect(messages()).toContain(card.id));
+  }
+  const rows = await history();
+  expect(rows.filter(r => r.decision === 'accepted').map(r => r.class)).toEqual(['update', 'collapse']);
+  expect(rows.filter(r => r.decision === 'deferred').every(r => r.reason === 'Outside auto-approve')).toBe(true);
+  // The owner still wins over an automatic answer.
+  expect(await answer(update.id, 2, 'owner')).toMatchObject({ choice: 2 });
+});
+
+it('auto-approve takes tasks only when asked, prefers the recommended option, and never admits an unknown machine', async () => {
+  bare();
+  await switchAuto('on');
+  const quiet = await create('Run a task from Desk?', ['Allow', 'Not now'], { class: 'peer-task' });
+  expect(await readAnswer(quiet.id)).toBeNull();
+  expect(await switchAuto('on', { for: '1h', tasks: true })).toMatch(/update, tasks, and joins/);
+  expect(await readAnswer(quiet.id)).toMatchObject({ choice: 1 }); // It was waiting, and is covered now.
+  const task = await create('Run a task from Desk?', ['Allow', 'Not now'], { class: 'peer-task' });
+  expect(await readAnswer(task.id)).toMatchObject({ choice: 1 });
+  // A single step asks the owner, whoever started the work: a coding assistant's shell command is one of these.
+  const step = await create('Claude Code wants to run Bash', ['Allow once', 'Deny'], { class: 'task', source: 'peer.task', ctx: 'rm -rf ~/work' });
+  expect(await readAnswer(step.id)).toBeNull();
+  for (const kind of ['absorb-fold', 'collapse'] as const) {
+    const big = await create('Desk holds 2 things this machine lacks', ['Absorb them', 'Not now'], { class: kind, ctx: 'Folds now\nLarge: model (9000000 bytes)' });
+    expect(await readAnswer(big.id)).toBeNull();
+  }
+  const rec = await create('Tidy?', ['Remove all', { label: 'Remove safe ones', rec: true }], { class: 'tidy' });
+  expect(await readAnswer(rec.id)).toMatchObject({ choice: 2 });
+  const local = await localPeer(home, { enabled: true, port: 1234, name: 'Here' });
+  const { card } = await requestJoin(local, { id: pin, name: 'Desk', port: 1234, token: peer.token_we_use }, 'localhost', () => true);
+  expect(await readAnswer(card!)).toBeNull(); // No known-machines list without a configured stand-in.
+  expect(peers(home)).toHaveLength(0);
+});
+
+it('auto-approve ends on time, on "off", and under "stand-in off"; turning it on answers cards already waiting', async () => {
+  bare();
+  const waiting = await create('Update Here to build 1234abcd?', ['Update', 'Not now'], { class: 'update' });
+  const other = await create('Absorb material from someone?', ['Yes', 'Never'], { class: 'other' });
+  expect(await readAnswer(waiting.id)).toBeNull();
+  await switchStandIn('off');
+  expect(await switchAuto('on')).toMatch(/Held by "stand-in off"/);
+  expect(await readAnswer(waiting.id)).toBeNull();
+  expect(auto(join(home, 'needs'))).toBeUndefined(); // Also for what a relay sends back (lan/cards.ts).
+  await switchStandIn('on');
+  // A stand-in may have been asked before and left it to the owner. The card outside the switch stays unclaimed.
+  writeFileSync(join(home, 'needs', `${waiting.id}.stand-in.asked`), '');
+  expect(await switchAuto('on')).toMatch(/Answered 1 card\(s\) that were waiting/);
+  expect(await readAnswer(waiting.id)).toMatchObject({ choice: 1 });
+  expect(await readAnswer(other.id)).toBeNull();
+  expect(existsSync(join(home, 'needs', `${other.id}.stand-in.asked`))).toBe(false);
+  await switchAuto('off');
+  expect(await readAnswer((await create('Update?', ['Update', 'Not now'], { class: 'update' })).id)).toBeNull();
+  await switchAuto('on', { for: '1m' });
+  const dir = join(home, 'needs');
+  expect(auto(dir)).toBeDefined();
+  expect(auto(dir, Date.now() + 61_000)).toBeUndefined();
+  for (const bad of ['0m', '25h', '2d', 'forever']) await expect(switchAuto('on', { for: bad })).rejects.toThrow(/1m to 24h/);
+  // A hand-edited file cannot outlast the limit or loosen its permissions.
+  save(join(dir, 'auto-approve.json'), JSON.stringify({ until: Date.now() + 48 * 3_600_000, tasks: true }));
+  expect(auto(dir)).toBeUndefined();
+  save(join(dir, 'auto-approve.json'), JSON.stringify({ until: Date.now() + 60_000 }));
+  chmodSync(join(dir, 'auto-approve.json'), 0o644);
+  expect(auto(dir)).toBeUndefined();
+});
+
+it.each(['absorb-fold', 'collapse', 'restart', 'tidy', 'update', 'peer-task'] as const)('the switch at a relay leaves a %s card of another machine to the owner', async kind => {
+  bare(); // With the notifier: without one a relay makes no copy, and this would pass for nothing.
+  await switchAuto('on', { tasks: true });
+  const origin = join(home, 'origin');
+  mkdirSync(origin);
+  save(join(origin, 'peers.json'), JSON.stringify([peer]));
+  save(join(origin, 'config.json'), JSON.stringify({ needs: { relay: peer.name } }));
+  const card = await create('Go ahead?', ['Yes', 'Not now'], { class: kind }, origin);
+  const [offer] = await cardOffers(origin, peer);
+  await mirror(home, peer, offer);
+  const [copy] = await listOpen(home);
+  expect(copy.class).toBe(kind);
+  expect(await readAnswer(copy.id, home)).toBeNull();
+  expect(await history()).toMatchObject([{ decision: 'deferred', reason: 'Left to the machine that asked' }]);
+  await vi.waitFor(() => expect(messages()).toEqual([copy.id])); // The owner is told instead.
+  expect(await mirrorResults(home, peer)).toEqual([]);
+  expect(await readAnswer(card.id, origin)).toBeNull();
+});
+
+it('a relayed automatic answer needs this machine to have its own switch on', () => {
+  const card = { v: 1 as const, id: 'x', title: 'Update?', opts: [{ label: 'Update' }, { label: 'Not now' }], created: 0, class: 'update' as const };
+  expect(permitted(card, 1, false)).toBe(false);
+  expect(permitted(card, 1, false, undefined, { until: Date.now() + 1000, tasks: false })).toBe(true);
+  expect(permitted({ ...card, class: 'peer-task' }, 1, false, undefined, { until: Date.now() + 1000, tasks: false })).toBe(false);
+  expect(permitted({ ...card, class: 'peer-task' }, 1, false)).toBe(false);
+  expect(permitted({ ...card, class: 'task' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
+  expect(permitted({ ...card, class: 'delete' }, 1, false, undefined, { until: Date.now() + 1000, tasks: true })).toBe(false);
 });

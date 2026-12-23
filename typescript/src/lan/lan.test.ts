@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { ClientRequest, ServerResponse } from 'node:http';
 import { randomUUID, X509Certificate } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -25,7 +25,7 @@ import { BUILD, buildOf } from '../version.js';
 import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
-import { history as decisions } from '../needs/stand-in.js';
+import { history as decisions, switchAuto } from '../needs/stand-in.js';
 import { vouch, vouchers } from './vouch.js';
 import { registerLoginCommand } from '../cli/login.js';
 import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
@@ -42,10 +42,11 @@ import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from 
 import { activeVersion, collect, fetchHolding, freshHoldings, hash, holdings, key, localAbilities, quickHoldings, release, serveHoldings, useVersion } from './holdings.js';
 import { invalidate, scanStatus } from './inventory-cache.js';
 import { log } from './fold.js';
-import { addRepo, cap, discoverRepos, importBundle, permissions } from './repos.js';
+import { addRepo, cap, discoverRepos, importBundle, isBundleOf, permissions } from './repos.js';
 import { holds } from './pack-types.js';
 import { append, changes, exchangeDeltas, history, merge } from './ledger.js';
 import { tend } from './homeostasis.js';
+import { isAway, realDeps } from '../update/index.js';
 import * as presence from '../visits/index.js';
 import { DreamAgent } from '../agents/DreamAgent.js';
 import { acceptChannel, channels, watchChannels } from './channels.js';
@@ -120,7 +121,8 @@ describe('LAN peers', () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.clearAllMocks();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    // Windows can hold a deleted file for some seconds, and its folder is not empty until then.
+    rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 });
   });
 
   async function show(server = b) {
@@ -666,6 +668,35 @@ describe('LAN peers', () => {
     expect(text).not.toContain('Peer returned 403');
   }, 30_000);
 
+  it('a member that restarts for an update tells the paired ones, and their check knows it', async () => {
+    const [home, other] = [a.local.home, b.local.home];
+    await pair(a.local, target(), await show());
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
+    put(other, 'config.json', JSON.stringify({ lan: { ...settings, name: 'B', port: b.local.port } }));
+    await expect(call(b.local, { host, port: a.local.port }, 'peer.away', {})).rejects.toThrow('403'); // Only with the pairing's token.
+    expect(await realDeps(home).reach()).toMatchObject([{ out: true, in: true, away: false }]);
+    await realDeps(other).announce();
+    expect(isAway(home, b.local.id)).toBe(true);
+    expect(isAway(other, a.local.id)).toBe(false);
+    await b.stop();
+    expect(await realDeps(home).reach()).toMatchObject([{ out: false, in: null, away: true }]);
+  }, 30_000);
+
+  it('a member that restarts waits for one that is restarting too, so that one hears it', async () => {
+    const [home, other] = [a.local.home, b.local.home];
+    await pair(a.local, target(), await show());
+    const port = a.local.port;
+    put(home, 'config.json', JSON.stringify({ lan: { ...settings, port } }));
+    put(other, 'config.json', JSON.stringify({ lan: { ...settings, name: 'B', port: b.local.port } }));
+    await realDeps(home).announce();
+    await a.stop();
+    const telling = realDeps(other).announce();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    a = (await startLan(home, { ...settings, port }, run, fake, host))!;
+    await telling;
+    expect(isAway(home, b.local.id)).toBe(true);
+  }, 30_000);
+
   it('doctor reports the pack: listener, each paired member, and machines not paired yet', async () => {
     const home = a.local.home;
     put(home, 'config.json', JSON.stringify({ lan: { ...settings, port: a.local.port } }));
@@ -715,6 +746,197 @@ describe('LAN peers', () => {
     put(repo, '.git/worktrees/tree/commondir', '../..\n');
     expect(buildOf(tree)).toBe('a1b2c3d4');
     expect(buildOf(join(root, 'nowhere'))).toBeUndefined();
+  });
+
+  it('takes a fold in once when two workers start it together, and neither undoes the other', async () => {
+    const home = a.local.home;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    const names = Array.from({ length: 20 }, (_, n) => `m${n}_agent.py`); // Three batches.
+    for (const name of names) put(b.local.home, `agents/${name}`, `print('${name}')`);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    await exchange(a.local, peer);
+    // The gateway's own check-in, and someone at the keyboard.
+    const [one, two] = await Promise.all([fold(a.local, peer), fold(a.local, peer)]);
+    for (const name of names) expect(existsSync(join(home, 'agents', name)), name).toBe(true);
+    expect(log(home).filter(j => !j.restored)).toHaveLength(1);
+    expect(log(home)[0].files).toHaveLength(names.length);
+    expect(scanned(home, peer)?.status).toBe('absorbed');
+    expect([one.length, two.length]).toEqual([1, 0]); // The second waited and found nothing left to do.
+    expect(readdirSync(join(home, 'absorb')).filter(name => name.includes('.turn'))).toEqual([]);
+    // Another process holds it, then ends without letting go.
+    const lock = join(home, 'absorb', `${peer.id}.turn`);
+    const other = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
+    put(b.local.home, 'agents/late_agent.py', "print('late')");
+    await exchange(a.local, peer);
+    writeFileSync(lock, `${other.pid} fold x`);
+    // A check-in meanwhile leaves the approval it reads alone, also when the member holds something new.
+    const approved = scanned(home, peer);
+    expect(approved?.status).toBe('approved');
+    put(b.local.home, 'agents/later_agent.py', "print('later')");
+    await exchange(a.local, peer);
+    expect(scanned(home, peer)).toEqual(approved);
+    // A delivery is told so at once: the member is waiting on an open connection.
+    const asked = Date.now();
+    await expect(receive(home, peer, { id: approved!.checkpoint ?? randomUUID(), payloads: [] })).rejects.toThrow('Another fold is running');
+    expect(Date.now() - asked).toBeLessThan(1000);
+    let done = false;
+    const waiting = fold(a.local, peer).then(() => { done = true; });
+    await new Promise(resolve => setTimeout(resolve, 700));
+    expect(done).toBe(false);
+    other.kill('SIGKILL');
+    await waiting;
+    expect(existsSync(join(home, 'agents/late_agent.py'))).toBe(true);
+    await exchange(a.local, peer);
+    await fold(a.local, peer);
+    expect(existsSync(join(home, 'agents/later_agent.py'))).toBe(true);
+  });
+
+  it.each([
+    ['someone folds by name', async () => { await exchange(a.local, peers(a.local.home)[0], ['agent:m19_agent.py']); }],
+    ['someone runs a plain fold', async () => { await exchange(a.local, peers(a.local.home)[0], []); }],
+    ['a check-in looks again', async () => { await exchange(a.local, peers(a.local.home)[0]); }],
+  ])('finishes a fold while %s, whichever starts first', async (_name, other) => {
+    const home = a.local.home;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    put(home, 'agents/own_agent.py', "print('mine')");
+    put(b.local.home, 'agents/own_agent.py', "print('theirs')"); // By name or by a plain fold, this one is selected too.
+    const names = Array.from({ length: 20 }, (_, n) => `m${n}_agent.py`);
+    for (const name of names) put(b.local.home, `agents/${name}`, `print('${name}')`);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    await exchange(a.local, peer);
+    await Promise.all([fold(a.local, peer), other(), new Promise(done => setTimeout(done, 40)).then(other)]);
+    for (const name of names) expect(existsSync(join(home, 'agents', name)), name).toBe(true);
+    // And the other way round: the look is under way when the fold starts.
+    put(b.local.home, 'agents/next_agent.py', "print('next')");
+    await exchange(a.local, peer);
+    const looking = other();
+    await Promise.all([looking, fold(a.local, peer)]);
+    await exchange(a.local, peer);
+    await fold(a.local, peer);
+    expect(existsSync(join(home, 'agents/next_agent.py'))).toBe(true);
+    expect(log(home).filter(j => j.restored)).toEqual([]);
+  });
+
+  it('takes in two clones that share their tips, and the unsaved work of both, in one fold each', async () => {
+    const home = a.local.home;
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const mine = join(root, 'mine');
+    git(root, 'init', '-q', '-b', 'main', mine);
+    put(mine, 'file', 'base');
+    git(mine, 'add', '.'); git(mine, 'commit', '-qm', 'base');
+    git(mine, 'remote', 'add', 'origin', 'git@example.org:pack/demo.git');
+    const theirs = join(root, 'theirs-one');
+    git(root, 'clone', '-q', mine, theirs);
+    put(theirs, 'file', 'newer');
+    git(theirs, 'commit', '-qam', 'newer'); git(theirs, 'branch', 'dev');
+    const second = join(root, 'theirs-two');
+    git(root, 'clone', '-q', theirs, second);
+    git(second, 'checkout', '-q', '-b', 'dev', 'origin/dev'); // Same tips; only what is checked out differs.
+    for (const [dir, text] of [[theirs, 'work one'], [second, 'work two']]) {
+      git(dir, 'remote', 'set-url', 'origin', 'git@example.org:pack/demo.git');
+      put(dir, 'file', text);
+    }
+    put(home, 'config.json', '{"absorb":{"auto":"off","owners":["pack"]}}');
+    put(b.local.home, 'config.json', '{"absorb":{"owners":["pack"]}}');
+    addRepo(home, mine);
+    const ids = [theirs, second].map(dir => addRepo(b.local.home, dir));
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'fold', repos: [mine], owners: ['pack'] } }));
+    await exchange(a.local, peer, []);
+    await fold(a.local, peer);
+    for (const id of ids) expect(git(mine, 'rev-parse', `refs/absorbed/B/${id}/main`)).toBe(git(theirs, 'rev-parse', 'main'));
+    const works = scanned(home, peer)!.remote.items.filter(i => i.repo?.wip);
+    expect(works).toHaveLength(2);
+    await exchange(a.local, peer, works.map(key));
+    const first = wanted(home, peer).map(i => fetchHolding(b.local.home, i));
+    const id = scanned(home, peer)!.checkpoint!;
+    await receive(home, peer, { id, payloads: first });
+    await expect(receive(home, peer, { id, payloads: first })).rejects.toThrow('Already taken in'); // The same once more,
+    await receive(home, peer, { id, payloads: wanted(home, peer).map(i => fetchHolding(b.local.home, i)) }); // and then the other.
+    const kept = git(mine, 'for-each-ref', '--format=%(refname)', 'refs/absorbed').split('\n').filter(ref => /\/wip/.test(ref));
+    expect(kept.map(ref => git(mine, 'show', `${ref}:file`)).sort()).toEqual(['work one', 'work two']);
+  }, 120_000);
+
+  it.each(['groesse', 'größe'])('takes the same unsaved edit into a repository and its fork, with a branch %s', async name => {
+    const home = a.local.home;
+    const git = (dir: string, ...args: string[]) => execFileSync('git', ['--no-optional-locks', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const owners = ['pack', 'me'];
+    const base = join(root, 'base');
+    git(root, 'init', '-q', '-b', 'main', base);
+    put(base, 'file', 'base');
+    git(base, 'add', '.'); git(base, 'commit', '-qm', 'base');
+    const clone = (side: string, from: string) => owners.map(owner => {
+      const dir = join(root, `${side}-${owner}`);
+      git(root, 'clone', '-q', from, dir);
+      git(dir, 'remote', 'set-url', 'origin', `git@example.org:${owner}/demo.git`);
+      return dir;
+    });
+    const mine = clone('mine', base);
+    put(base, 'file', 'newer');
+    git(base, 'commit', '-qam', 'newer');
+    const theirs = clone('theirs', base);
+    for (const [n, dir] of theirs.entries()) { git(dir, 'branch', `${name}-${owners[n]}`); put(dir, 'file', 'the same edit'); }
+    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'off', owners } }));
+    put(b.local.home, 'config.json', JSON.stringify({ absorb: { owners } }));
+    for (const dir of mine) addRepo(home, dir);
+    for (const dir of theirs) addRepo(b.local.home, dir);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', JSON.stringify({ absorb: { auto: 'fold', repos: mine, owners } }));
+    const batch = () => wanted(home, peer).map(i => fetchHolding(b.local.home, i));
+    const arrive = (payloads: unknown[]) => receive(home, peer, { id: scanned(home, peer)!.checkpoint!, payloads });
+    const refs = (dir: string) => git(dir, 'for-each-ref', '--format=%(refname)', 'refs/absorbed').split('\n').filter(Boolean);
+    // First what is committed. One repository fills a batch; the same batch once more undoes nothing.
+    await exchange(a.local, peer, []);
+    const first = batch();
+    expect(first).toHaveLength(1);
+    await arrive(first);
+    const there = mine.map(refs);
+    expect(there.flat().some(ref => ref.includes(`/${name}-`))).toBe(true);
+    await expect(arrive(first)).rejects.toThrow('Already taken in');
+    expect(mine.map(refs)).toEqual(there);
+    expect(scanned(home, peer)?.status).toBe('approved');
+    await arrive(batch());
+    // Then the unsaved work: one commit, wanted in both.
+    const works = scanned(home, peer)!.remote.items.filter(i => i.repo?.wip);
+    expect(works).toHaveLength(2);
+    await exchange(a.local, peer, works.map(key));
+    await arrive(batch());
+    await arrive(batch());
+    for (const dir of mine) {
+      const [work] = refs(dir).filter(ref => /\/wip/.test(ref));
+      expect(git(dir, 'show', `${work}:file`)).toBe('the same edit');
+    }
+    expect(wanted(home, peer)).toEqual([]);
+  }, 120_000);
+
+  it('leaves what is in alone when a batch arrives twice', async () => {
+    const home = a.local.home;
+    put(home, 'config.json', '{"absorb":{"auto":"off"}}');
+    const names = Array.from({ length: 12 }, (_, n) => `m${n}_agent.py`); // Two batches.
+    for (const name of names) put(b.local.home, `agents/${name}`, `print('${name}')`);
+    await pair(a.local, target(), await show());
+    const [peer] = peers(home);
+    put(home, 'config.json', '{"absorb":{"auto":"fold"}}');
+    await exchange(a.local, peer);
+    const batch = () => wanted(home, peer).map(i => fetchHolding(b.local.home, i));
+    const first = batch();
+    const id = scanned(home, peer)!.checkpoint!;
+    await receive(home, peer, { id, payloads: first });
+    const installed = readdirSync(join(home, 'agents')).sort();
+    expect(installed).toHaveLength(first.length);
+    await expect(receive(home, peer, { id, payloads: first })).rejects.toThrow('Already taken in');
+    expect(readdirSync(join(home, 'agents')).sort()).toEqual(installed);
+    expect(scanned(home, peer)?.status).toBe('approved');
+    await receive(home, peer, { id, payloads: batch() });
+    expect(readdirSync(join(home, 'agents')).sort()).toEqual([...names].sort());
   });
 
   it('limits a CLI fold to the requested items, across batches under one checkpoint', async () => {
@@ -913,6 +1135,9 @@ describe('LAN peers', () => {
     setImmediate(() => { answered = true; });
     expect(await release(b.local.home, peers(b.local.home)[0], item)).toHaveProperty('bundle');
     expect(answered).toBe(true);
+    expect(isBundleOf(item.repo!, payload)).toBe(true);
+    expect(isBundleOf({ ...item.repo!, branches: item.repo!.branches.map(b => ({ ...b, tip: 'f'.repeat(40) })) }, payload)).toBe(false);
+    expect(isBundleOf(item.repo!, { bundle: 'YWJj' })).toBe(false);
     for (const bundle of ['YWJj', Buffer.alloc(cap + 1).toString('base64')]) {
       expect(() => importBundle(home, here, item.repo!, 'B', { ...payload, bundle })).toThrow();
     }
@@ -1018,7 +1243,7 @@ describe('LAN peers', () => {
     expect(peers(a.local.home)).toEqual([member]);
     expect(await listOpen()).toEqual([]);
     if (explicit) expect(find).not.toHaveBeenCalled();
-  }, 30_000);
+  }, 120_000); // Six seconds as a rule. The joiner asks at growing intervals, up to ten seconds, so a slow start adds up.
 
   it('tells the joiner how long this member waits, and never promises a day for an older member', async () => {
     const info = (await call(a.local, target(), 'peer.joinInfo', {})).result;
@@ -1109,6 +1334,26 @@ describe('LAN peers', () => {
         hash: 'built-in', facts: { joiner: a.local.id, known: true, vouchedBy: [voucher] } });
       expect(await readAnswer(entry.card)).toMatchObject({ choice: 1, by: 'The pack for owner', standIn: true });
       expect(peers(b.local.home).map(p => p.id).sort()).toEqual([a.local.id, c.local.id].sort());
+    }, 30_000);
+
+    it.skipIf(process.platform === 'win32')('answers a join the same way while auto-approve is on: a known machine comes in, a stranger waits', async () => {
+      await ownerAdmits(c, b);
+      await switchAuto('on');
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join')).toMatchObject([{ card: card.id, decision: 'deferred',
+        reason: 'No pack member knows this machine' }]));
+      await answer(card.id, 2, 'cli');
+      await expect(waiting).rejects.toThrow('declined');
+      await switchAuto('off');
+      const other = (await startLan(join(root, 'd'), { ...settings, name: 'D' }, run, fake, host))!;
+      try {
+        await ownerAdmits(c, other);
+        await switchAuto('on');
+        expect(await joinPack(other.local, target())).toContain('B');
+        expect((await decisions()).filter(d => d.class === 'join').at(-1)).toMatchObject({ decision: 'accepted', by: 'The pack for owner', hash: 'built-in',
+          facts: { joiner: other.local.id, known: true } });
+      } finally { await other.stop(); }
     }, 30_000);
 
     it('leaves a machine no member knows to the owner', async () => {
@@ -1770,7 +2015,7 @@ process.exit(${code});
   });
 
   it('runs sense and digest on paired machines without asking, folding or changing a selection', async () => {
-    vi.spyOn(presence, 'idleSeconds').mockReturnValue(300);
+    vi.spyOn(presence, 'idleSeconds').mockResolvedValue(300);
     await pair(a.local, target(), await show());
     const dream = vi.spyOn(DreamAgent.prototype, 'perform');
     for (const { local } of [a, b]) {
@@ -1940,6 +2185,8 @@ process.exit(${code});
     const requests = vi.spyOn(ClientRequest.prototype, 'end');
     const replies = vi.spyOn(ServerResponse.prototype, 'writeHead');
     const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // A busy machine can hold the whole test up for a second, and a member then rightly says it stalled.
+    const unexpected = () => warnings.mock.calls.map(([text]) => String(text)).filter(text => !text.startsWith('LAN gateway stalled'));
     async function tick(member: typeof a) {
       requests.mockClear();
       replies.mockClear();
@@ -1967,7 +2214,7 @@ process.exit(${code});
     }
     expect(readdirSync(join(home, 'agents'))).toHaveLength(32);
     expect(await listOpen(b.local.home)).toMatchObject([{ title: 'A: Keep open' }]);
-    expect(warnings).not.toHaveBeenCalled();
+    expect(unexpected()).toEqual([]);
   }, 240_000); // Sixty real check-ins each way: 47 s on a quiet Windows machine, over 60 s on a busy one.
 
   it('mirrors once over pinned LAN: deadline kept, labels only on the mirror, the original action on the answer', async () => {
@@ -2515,7 +2762,7 @@ process.exit(${code});
     expect(lastSeenAt(home, peer)).toBe(now);
     expect(lastPull(home, peer)).toBeNull();
     expect(await peerStatus(a.local, peer)).toMatchObject({ status: 'busy', lastSeen: now });
-    expect((await packChecks(home, fake)).find(c => c.name.startsWith('Pack: '))?.message).toBe('refused: busy');
+    expect((await packChecks(home, fake)).find(c => c.name === 'Pack: B')?.message).toBe('refused: busy');
     expect(requests.mock.calls.map(([body]) => JSON.parse(String(body)).method))
       .toEqual(['peer.hello', 'peer.hello', 'peer.joinInfo']);
     expect(warnings).toHaveBeenCalledTimes(1);
@@ -2527,7 +2774,7 @@ process.exit(${code});
     updatePeer(b.local.home, a.local.id);
     await a.checkIn();
     expect(warnings).toHaveBeenLastCalledWith(expect.stringContaining('HTTP 403 (not allowed:'));
-    expect((await packChecks(home, fake)).find(c => c.name.startsWith('Pack: '))?.message).toBe('refused: not paired');
+    expect((await packChecks(home, fake)).find(c => c.name === 'Pack: B')?.message).toBe('refused: not paired');
   }, 30_000);
 
   it('expires after five minutes even before timer cleanup', async () => {

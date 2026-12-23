@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { atFence, hatchStatus, verifiedAgent } from '../hatch.js';
 import { localPeer } from '../../lan/peers.js';
 import { serviceFile } from '../../infra/hatch-service.js';
@@ -75,6 +75,21 @@ it.skipIf(process.platform === 'win32')('shows a queued invitation at the fence 
     db.close();
     expect(await atFence(root, [{ id: local.id, host: '192.168.1.42' }])).toEqual([]);
   });
+
+it('shows the fence when the database module is broken, and does not load it when no peer needs it', async () => {
+  const open = vi.fn(() => { throw new Error('Could not locate the bindings file'); });
+  vi.doMock('better-sqlite3', () => ({ default: open }));
+  try {
+    writeFileSync(join(home, 'messages.sqlite3'), '');
+    writeFileSync(join(home, 'paired.json'), '{}');
+    expect(await atFence(home, [])).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+    writeFileSync(join(home, 'paired.json'), '{"desk.local":"cert","near.local":"cert"}');
+    expect(await atFence(home, [{ id: 'a', host: 'near.local' }])).toEqual([
+      { name: 'desk.local', invite: 'invitation unreadable, run openrappter doctor' }]);
+    expect(open).toHaveBeenCalled();
+  } finally { vi.doUnmock('better-sqlite3'); }
+});
 
 it('generates per-user service arguments without registering services', () => {
   const args = ['/node', '/a & b/serve.mjs', '/profile', '/python', '/agent'];

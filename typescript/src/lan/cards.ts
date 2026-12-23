@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { join } from 'node:path';
 import { z } from 'zod';
 import { answer, create, expire, get, NeedClosed, needsDir, notifyCommand, readAnswer, withdraw, type Card } from '../needs/index.js';
-import { cardClass, declined, permitted } from '../needs/stand-in.js';
+import { auto, cardClass, declined, permitted } from '../needs/stand-in.js';
 import { config, identity, peers, save, type Peer } from './peers.js';
 
 const ticket = z.string().uuid();
@@ -95,7 +95,9 @@ export async function acceptResult(home: string, peer: Peer, result: z.infer<typ
       if (standIn) {
         // The paired relay checks its own known list. The origin still checks the gate and original actions.
         const pinned = card.class === 'join' && !!(await import('./gate.js')).joinPin(home, card.id);
-        if (item.asked || card.standInAsked || declined(home, await needsDir(home)) || !permitted(card, choice, pinned)) return false;
+        // What a relay's auto-approve may add is decided by this machine's own switch, never the relay's.
+        if (item.asked || card.standInAsked || declined(home, await needsDir(home)) ||
+            !permitted(card, choice, pinned, undefined, auto(await needsDir(home)))) return false;
       }
       await answer(card.id, choice, standIn ? by : `${by} via ${peer.name}`, home, standIn);
     } else if (card) await withdraw(card.id, home);

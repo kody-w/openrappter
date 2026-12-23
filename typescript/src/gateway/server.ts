@@ -42,6 +42,7 @@ import { VERSION } from '../version.js';
 import { z } from 'zod';
 import { modelState } from './model-state.js';
 import { cancelDeferredChat } from './later.js';
+import { asMessages, dropTranscript, keepTranscript, readTranscript } from './transcript.js';
 
 const DEFAULT_PORT = 18790;
 const DEFAULT_HEARTBEAT_INTERVAL = 30000;
@@ -451,9 +452,15 @@ export class GatewayServer {
     }
 
     if (req.url === '/health' && req.method === 'GET') {
-      const health = this.getHealthResponse();
+      const health = { ...this.getHealthResponse(), model: this.modelName(), voice_mode: false,
+        ...(this.authenticateHttp(req) ? { agents: this.agentNames() } : {}) };
       res.writeHead(health.status === 'ok' ? 200 : 503, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(health));
+      return;
+    }
+    if (req.url === '/version' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ version: VERSION }));
       return;
     }
     if (req.url === '/status' && req.method === 'GET') {
@@ -1009,7 +1016,8 @@ export class GatewayServer {
 
     this.registerMethod('chat.delete', async (params: { sessionId: string }) => {
       const session = this.sessionStore.get(params.sessionId);
-      if (!session) return { deleted: false };
+      // A question that stood alone is no conversation, and is kept all the same.
+      if (!session) return { deleted: dropTranscript(this.home(), params.sessionId) };
       cancelDeferredChat(params.sessionId);
       this.sessionStore.delete(params.sessionId);
       try {
@@ -1018,6 +1026,7 @@ export class GatewayServer {
         this.sessionStore.set(params.sessionId, session);
         throw error;
       }
+      dropTranscript(this.home(), params.sessionId);
       return { deleted: true };
     }, { requiresAuth: true });
 
@@ -1147,9 +1156,15 @@ export class GatewayServer {
     }
   }
 
+  private modelName: () => string = () => 'unknown';
+  setModelName(name: () => string): void { this.modelName = name; }
+  private agentNames() { return (this.agentList?.() ?? []).map(agent => agent.id); }
+  private keep(session: Pick<ChatSession, 'id' | 'messages'>) { keepTranscript(this.home(), session, id => this.sessionStore.has(id)); }
+  private home() { return process.env.OPENRAPPTER_HOME || HOME_DIR; }
+
   /**
    * One question, one answer, the way a Brainstem is asked: `{ user_input, conversation_history?, session_id? }` ->
-   * `{ response, session_id }`. The menu bar app and other local programs talk to this gateway so. A conversation with an
+   * `{ response, session_id, agent_logs, model, requested_model, voice_mode }`. The menu bar app and other local programs talk to this gateway so. A conversation with an
    * id is kept with the others, so every window shows it; without one the question stands alone.
    */
   private async answerChat(asked: unknown): Promise<{ status: number; answer: object }> {
@@ -1158,21 +1173,34 @@ export class GatewayServer {
     const { conversation_history: told, session_id: id } = read.data;
     const message = (read.data.user_input ?? read.data.message ?? read.data.query)!.trim();
     if (!this.agentHandler) return { status: 503, answer: { error: 'No assistant is running in this gateway yet' } };
-    const say = (role: 'user' | 'assistant', content: string) =>
-      id && this.appendMessage(id, { id: `msg_${randomUUID().slice(0, 8)}`, role, content, timestamp: new Date().toISOString() });
+    const said: ChatMessage[] = [];
+    const say = (role: 'user' | 'assistant', content: string, more: Pick<ChatMessage, 'agentLogs' | 'model'> = {}) => {
+      const one: ChatMessage = { id: `msg_${randomUUID().slice(0, 8)}`, role, content, ...more, timestamp: new Date().toISOString() };
+      said.push(one);
+      if (id) this.appendMessage(id, one);
+    };
+    // Whoever keeps the conversation (a Brainstem's own page does) tells what was said before, or goes on from a question that stood alone.
+    const earlier = id && this.sessionStore.has(id) ? [] : asMessages(id && readTranscript(this.home(), id)?.turns || told);
+    if (!id) said.push(...earlier);
+    else if (earlier.length) this.storeSession({ ...this.newSession(id), messages: earlier });
     const kept = id ? this.sessionStore.get(id)?.messages ?? [] : [];
-    const history = (kept.length ? kept : told).flatMap(({ role, content }) =>
+    const history = (kept.length && !(earlier.length && told.length) ? kept : told).flatMap(({ role, content }) =>
       // What an older gateway sent back instead of an answer is no part of a conversation. What a person wrote always is.
       (role === 'user' || role === 'assistant' || role === 'system') && typeof content === 'string' && content.trim() && !(role === 'assistant' && content.startsWith('Received: '))
         ? [{ role: role as 'system' | 'user' | 'assistant', content }] : []).slice(-40);
     const sessionId = id ?? `once_${randomUUID()}`;
     try {
       say('user', message);
-      const { content } = await this.agentHandler({ message, sessionId, history, once: !id });
-      const { text } = parseVoiceDelimiter(content || '');
+      const { content, agentLogs, model = this.modelName() } = await this.agentHandler({ message, sessionId, history, once: !id });
+      const { text, voiceText } = parseVoiceDelimiter(content || '');
+      const ran = agentLogs?.join('\n') ?? '';
       if (!text) throw new Error('The assistant gave no answer');
-      say('assistant', text);
-      return { status: 200, answer: { response: text, session_id: sessionId, agent_logs: '' } };
+      // Deleted while the answer was being made: it is given, and not kept.
+      const gone = !!id && !this.sessionStore.has(id);
+      if (!gone) say('assistant', text, { agentLogs: ran, model });
+      if (!id) this.keep({ id: sessionId, messages: said }); // Not among the conversations, but still kept to run again.
+      return { status: 200, answer: { response: text, session_id: sessionId, agent_logs: ran, voice_mode: !!voiceText, model, requested_model: this.modelName(),
+        ...(voiceText ? { voice_response: voiceText } : {}) } };
     } catch (error) {
       return { status: 502, answer: { error: error instanceof Error ? error.message : 'The assistant could not answer' } };
     }
@@ -1230,7 +1258,7 @@ export class GatewayServer {
         stream === false ? undefined : onStream,
       );
 
-      if (!stopped && this.sessionStore.has(sessionKey)) this.deliverChat(sessionKey, runId, result.content || '');
+      if (!stopped && this.sessionStore.has(sessionKey)) this.deliverChat(sessionKey, runId, result.content || '', { agentLogs: result.agentLogs?.join('\n'), model: result.model });
     } catch (error) {
       if (stopped) return;
       this.broadcastEvent(GatewayEvents.CHAT, {
@@ -1245,20 +1273,20 @@ export class GatewayServer {
     }
   }
 
-  deliverDeferredChat(sessionKey: string, runId: string, raw: string, question: string, at: string): void {
+  deliverDeferredChat(sessionKey: string, runId: string, raw: string, question: string, at: string, ran?: string[]): void {
     // Legacy agent requests can queue a question without creating a chat session.
     if (!this.sessionStore.has(sessionKey)) {
       this.appendMessage(sessionKey, { id: `question_${runId}`, role: 'user', content: question, timestamp: at });
     }
-    this.deliverChat(sessionKey, runId, raw);
+    this.deliverChat(sessionKey, runId, raw, { agentLogs: ran?.join('\n'), answers: question });
   }
 
-  deliverChat(sessionKey: string, runId: string, raw: string): void {
+  deliverChat(sessionKey: string, runId: string, raw: string, more: Pick<ChatMessage, 'agentLogs' | 'model' | 'answers'> = {}): void {
     const { text: finalText, voiceText } = parseVoiceDelimiter(raw);
     const id = `msg_${runId}`;
     if (this.sessionStore.get(sessionKey)?.messages.some(message => message.id === id)) return;
     this.appendMessage(sessionKey, {
-      id, role: 'assistant', content: finalText, timestamp: new Date().toISOString(),
+      id, role: 'assistant', content: finalText, ...more, timestamp: new Date().toISOString(),
     });
     this.broadcastEvent(GatewayEvents.CHAT, {
       runId, sessionKey,
@@ -1328,7 +1356,9 @@ export class GatewayServer {
   private appendMessage(sessionId: string, message: ChatMessage) {
     const previous = this.sessionStore.get(sessionId);
     const session = previous ?? this.newSession(sessionId);
-    this.storeSession({ ...session, messages: [...session.messages, message], updatedAt: message.timestamp });
+    const next = { ...session, messages: [...session.messages, message], updatedAt: message.timestamp };
+    this.storeSession(next);
+    if (message.role === 'assistant') this.keep(next);
   }
 
   private storeSession(session: ChatSession) {

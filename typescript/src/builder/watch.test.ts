@@ -27,9 +27,9 @@ describe('the builder that starts by itself', () => {
   };
 
   it('looks where people have their programs, after the folders of the system', () => {
-    const system = ['/usr/bin', '/bin'].join(delimiter), dirs = ownPath(system, '/home/ada').split(delimiter);
+    const system = ['/usr/bin', '/bin'].join(delimiter), dirs = ownPath(system, '/somewhere/ada').split(delimiter);
     expect(dirs.slice(0, 2)).toEqual(['/usr/bin', '/bin']);
-    expect(dirs).toContain(join('/home/ada', '.local/bin'));
+    expect(dirs).toContain(join('/somewhere/ada', '.local/bin'));
     expect(new Set(ownPath(ownPath(system)).split(delimiter)).size).toBe(ownPath(ownPath(system)).split(delimiter).length);
     expect(ownPath(system).split(delimiter)).toContain(join(homedir(), '.local/bin'));
   });

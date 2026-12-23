@@ -20,7 +20,7 @@ const signIns = ['GH_TOKEN', 'GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN', 'CLAUDE_COD
  */
 export const ownPath = (path = process.env.PATH ?? '', user = homedir()) => [...new Set([...path.split(delimiter).filter(Boolean),
   ...['.local/bin', 'bin', '.claude/local', '.npm-global/bin', '.volta/bin', '.bun/bin', 'Library/pnpm', '.local/share/pnpm'].map(dir => join(user, dir)),
-  ...(process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin'])])].join(delimiter);
+  ...(process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin'])])].join(delimiter);
 export const startBuild = (home: string) => { detach(home, 'builder', ['builder', 'tick'], signIns, ownPath()); };
 
 const asked = new Map<string, number>();

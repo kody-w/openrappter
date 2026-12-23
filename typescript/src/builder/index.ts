@@ -1068,7 +1068,6 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     }
     if (!answer && held) { kept = undefined; break; }
     if (!answer) return { status: 'gave-up', message: `The writer gave no usable answer: ${tail(out, 200)}` };
-    if (!answer.fixed && held) { kept = undefined; break; }
     if (!answer.fixed) return { status: 'not-code', message: `No code change: ${answer.reason}` };
     said = answer;
     const tree = await snapshot();

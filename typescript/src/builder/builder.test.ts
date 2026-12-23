@@ -1935,9 +1935,11 @@ describe.skipIf(process.platform === 'win32')('the reader weighs what it finds',
       expect(await offered()).toEqual(['Round 2', 'round 2']);
     });
 
-    it('when its writer says that nothing should be changed', async () => {
-      rounds(`if(n>1){console.log('{"fixed":false,"reason":"no"}');process.exit()}`);
-      expect(await offered()).toEqual(['Round 1', 'round 1']);
+    it('but a writer that comes to agree that nothing should be changed is taken at its word', async () => {
+      rounds(`if(n>1){console.log('{"fixed":false,"reason":"it is not in the code"}');process.exit()}`);
+      answers(objects);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'not-code', message: expect.stringContaining('it is not in the code') });
+      expect(did('create')).toEqual([]);
     });
   });
 

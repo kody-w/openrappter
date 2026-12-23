@@ -1678,7 +1678,11 @@ channelCmd
     }
   });
 
-program.parseAsync().catch(error => {
+// The Mac app starts its gateway with these words, also one installed long ago. A `--port` of the whole program would take the one of `gateway --port` away.
+const args = process.argv.slice(2);
+if (args.length === 3 && args[0] === '--daemon' && args[1] === '--port' && /^\d+$/.test(args[2])) process.env.OPENRAPPTER_PORT = args.splice(1)[1];
+
+program.parseAsync(args, { from: 'user' }).catch(error => {
   console.error(error instanceof Error ? error.message : 'Command failed');
   process.exitCode = 1;
 });

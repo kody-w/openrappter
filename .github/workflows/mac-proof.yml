@@ -1,0 +1,51 @@
+name: Mac proof
+
+# CI builds the menu bar app only when it changed. Here a Mac nobody uses installs OpenRappter from nothing and starts the
+# app, every night: the installer, the gateway and Apple's tools change also when the app does not.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'macos/**'
+      - 'install.sh'
+      - 'tests/mac/**'
+      - 'tests/install/rehearse-fresh-mac.sh'
+      - '.github/workflows/mac-proof.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fresh-install:
+    name: Install on a fresh Mac
+    if: github.repository == 'kody-w/openrappter' && !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/install/rehearse-fresh-mac.sh
+
+  app:
+    name: Start the Mac app
+    if: github.repository == 'kody-w/openrappter' && !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+        working-directory: typescript
+      - run: swift build --product RunTests && .build/debug/RunTests
+        working-directory: macos
+      - run: VERSION=0.0.1 bash scripts/build-mac-app.sh
+        working-directory: macos
+      - run: bash tests/mac/app-starts.sh "$PWD/macos/dist/OpenRappter.app" "$PWD/typescript"

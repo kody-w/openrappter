@@ -60,6 +60,8 @@ export interface Deps {
   /** Why nothing may be merged into main just now, or nothing when main is well. */
   brake(repo: string): Promise<string | undefined>;
   log(line: string): void;
+  /** Let some time pass before asking again. */
+  wait(ms: number): Promise<unknown>;
 }
 
 // Watches one program from outside. When its time is up, when it is told to (its input closes), or when this process
@@ -257,7 +259,7 @@ export async function brake(repo: string, script = join(installRoot(), 'scripts'
 }
 export const realDeps = (log: Deps['log'] = console.log): Deps => ({
   trials, live, brake,
-  run, checks, log, remote: repo => `https://github.com/${repo}.git`, installed: installRoot,
+  run, checks, log, wait: ms => new Promise(done => setTimeout(done, ms)), remote: repo => `https://github.com/${repo}.git`, installed: installRoot,
   gh: async (...args) => (await exec('gh', args, { timeout: 2 * minute, maxBuffer: 32 * 1024 ** 2,
     env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })).stdout.trim(),
 });
@@ -656,8 +658,18 @@ async function atWork(home: string, set: Settings, id: string, work: (clean: str
   }
 }
 
-const lookAt = async (deps: Deps, repo: string, pr: number) => pull.parse(JSON.parse(await deps.gh('pr', 'view', String(pr), '-R', repo, '--json',
-  'number,title,body,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments,mergedAt')));
+/**
+ * A pull request as GitHub has it. Whether it fits main GitHub works out only when asked, and the first answer after main
+ * moved is "unknown". That is no answer: a conflict would look settled. So it is asked again, for a short while.
+ */
+async function lookAt(deps: Deps, repo: string, pr: number) {
+  for (let left = 3; ; left--) {
+    const p = pull.parse(JSON.parse(await deps.gh('pr', 'view', String(pr), '-R', repo, '--json',
+      'number,title,body,state,isDraft,headRefOid,mergeStateStatus,files,statusCheckRollup,reviews,comments,mergedAt')));
+    if (p.state !== 'OPEN' || p.mergeStateStatus !== 'UNKNOWN' || !left) return p;
+    await deps.wait(5000);
+  }
+}
 
 const wordsFor = (home: string, id: string) => join(folder(home), `words-${id}.md`);
 const wordsOf = (p: { title: string; body: string }) => createHash('sha256').update(`${p.title.trim()}\n${p.body.replaceAll('\r\n', '\n').trim()}`).digest('hex');
@@ -832,6 +844,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
     try {
       // Somebody may have started the check again since, merged it, or taken it over. gh shows the newest attempt's log.
       const p = await lookAt(deps, repo, a.pr!);
+      if (stopping) throw new Error('stopped by hand'); // It can have waited for GitHub, and "nothing to repair" would have a build begin.
       if (heard) {
         // Since then it can have been taken back, or taken over, or the owner no longer names who said it.
         const against = objection(buildSettings(home), a, p);
@@ -847,7 +860,12 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       }
       const failed = p.state === 'OPEN' && !opts.read && !own ? failedChecks(a, p) : [];
       const conflict = !opts.read && !own && conflicts(a, p);
-      if (!opts.read && !own && !failed.length && !conflict) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} has no failed check to repair any more.` }; }
+      if (!opts.read && !own && !failed.length && !conflict) {
+        change({ broken: undefined, repairs: a.repairs });
+        // Without the note the next one gets its turn. The next look at this one finds the conflict again.
+        const unsaid = p.mergeStateStatus === 'UNKNOWN' && conflicts(a, { ...p, mergeStateStatus: 'DIRTY' });
+        return { status: 'nothing', message: unsaid ? `GitHub has not said yet whether #${a.pr} fits main; asked again next time.` : `#${a.pr} has no failed check to repair any more.` };
+      }
       const names = conflict ? ['a merge with main'] : failed.map(c => c.name);
       const problems: string[] = opts.read ? [outsideRead(opts.read.length > 30_000 ? `${opts.read.slice(0, 30_000)}\n(The rest is left out.)` : opts.read)] : [];
       if (held) problems.push(ownRead(held)); // Also beside an outside read, a failed check or a conflict: a new reader need not see it again.
@@ -1282,9 +1300,12 @@ Built by \`openrappter builder\` (docs/builder.md).
 `;
   if (mend) {
     if (!approved) return { status: 'gave-up', message: `${failedLive ? 'the repair failed on a live member' : 'the second reader objects to the repair'}: ${tail(objections.join('; '), 200)}` };
-    if (stopping || (!opts.asked && buildSettings(home).mode === 'off')) return { status: 'gave-up', message: 'Stopped by hand' };
     // It took a while. Whoever wrote on it, closed it, or got the check through meanwhile has it now.
     const now = await lookAt(deps, repo, mend.pr);
+    // After the look, which can wait for GitHub: a stop meanwhile counts too.
+    if (stopping || (!opts.asked && buildSettings(home).mode === 'off')) return { status: 'gave-up', message: 'Stopped by hand' };
+    // Still no answer. The conflict this settles was there, and a push only lands on the commit it knows: no reason to throw the work away.
+    if (mend.conflict && now.mergeStateStatus === 'UNKNOWN') now.mergeStateStatus = 'DIRTY';
     if (mend.heard) {
       const a = buildState(home).attempts[f.id], against = objection(buildSettings(home), a, now);
       if (!against) return { status: 'gave-up', message: 'left alone: the objection was taken back, or somebody holds it now' };

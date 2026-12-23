@@ -121,10 +121,30 @@ export function redactTokens(text: string, known: Peer[]) {
   return text;
 }
 
+// Machines the owner declined or unpaired here. The pack never admits one of these by itself; pairing it again does.
+const awayFile = (home: string) => join(home, 'lan', 'turned-away.json');
+/** Undefined when the list is there but cannot be read: then nobody is vouched in, and it is not written over. */
+export function turnedAway(home: string): string[] | undefined {
+  if (!existsSync(awayFile(home))) return [];
+  try { return z.string().array().parse(JSON.parse(readFileSync(awayFile(home), 'utf8'))); } catch { return undefined; }
+}
+export function turnAway(home: string, id: string, away = true) {
+  const known = turnedAway(home);
+  if (!known) return console.warn(`Cannot read ${awayFile(home)}; the pack admits nobody by itself until it is repaired or removed.`);
+  const list = known.filter(other => other !== id);
+  if (!away && list.length === known.length) return;
+  if (away) list.push(id);
+  mkdirSync(join(home, 'lan'), { recursive: true, mode: 0o700 });
+  save(awayFile(home), JSON.stringify(list.slice(-500)));
+}
+
 export function updatePeer(home: string, id: string, replacement?: Peer) {
-  const list = peers(home).filter(p => p.id !== id);
+  const before = peers(home);
+  const list = before.filter(p => p.id !== id);
   if (replacement) list.push(replacement);
   save(join(home, 'peers.json'), JSON.stringify(list, null, 2));
+  // Unpairing is the owner's no. Pairing again, by any road the owner takes, is the owner's yes.
+  if (!replacement && before.length !== list.length) turnAway(home, id);
 }
 
 export function learnName(home: string, peer: Peer, next: string) {
@@ -150,6 +170,7 @@ export function learnName(home: string, peer: Peer, next: string) {
 }
 
 export function remember(local: LocalPeer, remote: z.infer<typeof offer>, host: string, issued: string, joinCard?: string) {
+  turnAway(local.home, remote.id, false);
   updatePeer(local.home, remote.id, {
     id: remote.id, name: remote.name, host, port: remote.port, paired_at: new Date().toISOString(),
     token_for_them_to_use: issued, token_we_use: remote.token, joinCard,

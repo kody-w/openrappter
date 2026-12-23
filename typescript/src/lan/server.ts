@@ -23,6 +23,7 @@ import { activeVersion, digest, freshHoldings, holdings, inventory, memoryReques
 import { fresh, scanStatus } from './inventory-cache.js';
 import { watchStalls } from './stall-watch.js';
 import { noteAway, updateSettings, updateState, verdicts } from '../update/state.js';
+import { says } from '../update/says.js';
 import { deltaRequest, replyDeltas } from './ledger.js';
 import { enabled, vitals } from './rest-store.js';
 import { duringTask } from './activity.js';
@@ -33,6 +34,7 @@ import { askMemory, delivery, exchange, fold, isFolding, memoryDecision, memoryR
   requestItems, scan, scanned, sendItems, wanted } from './absorb.js';
 import { address, alone, bonjour, type Discovery } from './discovery.js';
 import { receiveVisit, syncVisits, visitBatch, visitOffers, visitRequest } from './visits.js';
+import { vouch } from './vouch.js';
 import { findBatch, findOffers, findRequest, receiveFind, syncFind } from './find.js';
 import { batch, cardSeconds, complete, directClaim, directTask, failedReply, interval, job, outbox, prune, receiveOnce, result, tooLarge, type Claim, type Ticket } from './outbox.js';
 import { ConfigWatcher } from '../config/watcher.js';
@@ -403,7 +405,7 @@ export async function startLan(home: string, settings: Settings, run = runTask,
       // A paired member also learns how long this build has run here and which builds were put back, so the pack
       // takes a new build one member at a time (update/index.ts decide).
       const facts = sender ? { since: started, follows: updateSettings(home).mode !== 'off', after: updateSettings(home).onlyProven,
-        ...verdicts(updateState(home)) } : {};
+        ...verdicts(updateState(home)), ...says(home) } : {};
       return reply({ name, id, port: local.port, joinSeconds, version: VERSION, ...(BUILD ? { build: BUILD } : {}), ...facts });
     }
     // "Can you still reach me?" A member that changed its build asks each paired member to call it back.
@@ -480,6 +482,11 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     if (method === 'peer.fetch') {
       try { return reply(await release(home, peer, params)); }
       catch { return deny(); }
+    }
+    if (method === 'peer.vouch') {
+      const input = z.object({ id: z.string().regex(/^[\w-]{43}$/) }).safeParse(params);
+      if (!input.success) return deny();
+      return reply(await vouch(home, peer.id, input.data.id));
     }
     if (method === 'peer.memory') {
       try { return reply(await askMemory(local, peer, memoryRequest.parse(params))); }

@@ -2,7 +2,8 @@
 
 An approval card is a question that waits for you: "Claude Code wants to run `rm -rf build`: Allow once / No / Always". Any program can open one by writing a file. You answer it from whatever is closest: a numbered iMessage reply, the menu bar, or the CLI. The first answer wins, and the program that asked reads it back.
 
-The exception to first-answer wins is an optional [owner-named stand-in](stand-in.md).
+The exception to first-answer wins is the [stand-in](stand-in.md): in a pack, routine cards are
+answered by the pack's fixed rules unless the owner turns that off or names their own.
 The issuer sets `class` (default `other`); the owner can supersede a delegated answer.
 
 Plain files keep it simple. Python, TypeScript, Swift and shell scripts can all take part, and nothing has to be running for a card to wait.

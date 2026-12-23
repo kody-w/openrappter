@@ -151,12 +151,17 @@ the step that let it through. The second is worth more, because every later chan
 
 ## The person is not on the path
 
+The owner calls this **the human is the bottleneck principle** (22 December 2026): "remember that I am the bottleneck and I
+want you to get me out of the loop fully."
+
 A person who has to say yes to each step sets the speed of the whole. So nothing waits for them that does not have to:
 
 - What the project can decide, it decides, and reports.
 - What is theirs to decide (below) is put to them once, as one plain question, and **the work goes round it**. One question
   that waits stops one thing, never the line.
 - "Stopped, waiting for a person" is itself a fault of the loop, to be looked into like any other.
+- A step that only a person can do by hand (paste a text, press a button, carry a message from one chat to another) is such a
+  fault too. Whoever finds one looks for the way without it first.
 
 This takes the person out of the building, not out of the deciding. Silence stays no.
 

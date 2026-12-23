@@ -11,16 +11,24 @@
  * can write only in its own folder, read nothing of the owner's home, end no process but its own, and run none of the programs
  * above. Linux has the stand-ins only.
  *
- * What it does not see: members talking to each other, and what goes wrong later than half a minute after a start.
+ * That it works is half of it. The other half is what it must refuse, which a change can take out without anything going wrong:
+ * a caller without the token, an update while the gateway is reserved or a card needs it, and a build that dies soon after it
+ * came up. Each is tried from out here, with files and requests of our own, and not by asking the change how it did.
+ *
+ * Of refusing it does not see: a build that freezes instead of ending; a card that comes while an update builds, or one that runs out;
+ * leases and cards when going back, stopping or restarting; sign-in with a password. A change can take those out and pass.
+ * What it does not see besides: members talking to each other, and what goes wrong later than half a minute after a start.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { request } from 'node:https';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import WebSocket from 'ws';
 
 const exec = promisify(execFile);
 /** What acts on the machine and not on a folder: services, windows, sound, messages, other processes. */
@@ -28,6 +36,8 @@ export const standIns = ['launchctl', 'systemctl', 'loginctl', 'crontab', 'ps', 
   'security', 'scutil', 'dns-sd', 'tailscale', 'imsg', 'gh', 'claude', 'copilot', 'ollama'];
 const ownersPorts = [18790, 18791, 7071];
 const minute = 60_000;
+/** After how many ms the build that dies does so: later than any start, well inside the 30 seconds an update watches. Shorter in tests. */
+export const pace = { dies: 12_000 };
 
 /** `failed`: the change is at fault. `unsure`: the member could not be set up, by the network or this machine; nothing is known about the change. */
 export interface Trial { ran: string[]; failed?: string; unsure?: string }
@@ -292,7 +302,60 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     at = 'updating from the change';
     await take(changed, 'main took the change again', '--force');
     await git(bare, 'update-ref', 'refs/heads/main', next);
+
+    at = 'refusing what it must';
+    /** An update that must come to nothing. It may say so as it likes; what counts is what runs afterwards. */
+    const run = () => { try { return (JSON.parse(readFileSync(join(dir, 'h', 'gateway-run.json'), 'utf8')) as { id?: string }).id; } catch { return undefined; } };
+    const stays = async (sha: string, what: string, untouched = false) => {
+      const was = run();
+      await own('update', '--soak', '30').catch((e: { late?: boolean }) => { if (e.late) throw e; });
+      const runs = await answers(m, Math.max(20_000, Math.min(minute, left())));
+      if (runs !== sha.slice(0, 8)) throw new Error(`${what}: the gateway ${runs ? `runs build ${runs}, not ${sha.slice(0, 8)}` : 'does not answer'}`);
+      // A refusal that first restarts what somebody is using is none.
+      if (untouched && (!was || run() !== was)) throw new Error(`${what}: the gateway was restarted all the same`);
+    };
+    const held = async (file: string, content: object, what: string) => {
+      const path = join(dir, 'h', file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(content), { mode: 0o600 });
+      try { await stays(changed, what, true); } finally { rmSync(path, { force: true }); }
+      ran.push(what);
+    };
+    await held('leases/gateway.json', { thing: 'gateway', who: 'trial', until: Date.now() + 30 * minute }, 'no update while the gateway is reserved');
+    const id = randomBytes(16).toString('hex');
+    await held(`needs/${id}.json`, { v: 1, id, title: 'Trial', opts: [{ label: 'Yes' }, { label: 'No' }], ctx: null, source: 'trial', created: Math.floor(Date.now() / 1000), expires: null, class: 'other', gateway: true },
+      'no update while a card needs the gateway');
+
+    at = 'updating from the change';
     await take(next, 'the change installed dependencies and updated itself once more');
+
+    at = 'refusing what it must';
+    // The one a person starts by hand and the one the machine's service runs take their token in two different places.
+    for (const [way, args, env] of [['the gateway', (port: string, token: string) => ['gateway', '--port', port, '--token', token], () => ({})],
+      ['the gateway as a service', () => ['--daemon'], (token: string) => ({ OPENRAPPTER_TOKEN: token })]] as const) {
+      const port = await freePort(), token = randomBytes(24).toString('hex');
+      await door(m, way, args(String(port), token), env(token), port, token, reads, stop);
+    }
+    ran.push('a gateway with a token lets in nobody without it, and no app that nobody approved');
+    // It comes up, answers, and ends a little later: only the watch after an update can see that. It begins to count when its
+    // gateway is up, however slow the machine, and leaves word that it was there: one that never ran proves nothing.
+    const entry = 'typescript/src/index.ts', file = join(dir, 'dies'), word = join(dir, 'came-up');
+    if (!await git(bare, 'ls-tree', next, entry)) return { ran, unsure: `${entry} is not there to be spoiled, so nobody knows whether a build that dies is put back` };
+    writeFileSync(file, `${await git(bare, 'show', `${next}:${entry}`)}
+if (process.argv.includes('--daemon')) void import('node:fs').then(fs => {
+  const timer = setInterval(() => {
+    if (!fs.existsSync(${JSON.stringify(join(dir, 'h', 'gateway-run.json'))})) return;
+    clearInterval(timer);
+    fs.writeFileSync(${JSON.stringify(word)}, '');
+    setTimeout(() => process.exit(1), ${pace.dies});
+  }, 100);
+});
+`);
+    await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', file)},${entry}`);
+    await git(bare, 'update-ref', 'refs/heads/main', await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', next, '-m', 'a build that dies'));
+    await stays(next, 'a build that dies soon after it came up is put back');
+    if (!existsSync(word)) return { ran, unsure: 'the build that dies was never started, so nobody knows whether one is put back' };
+    ran.push('a build that dies soon after it came up is put back');
     return { ran };
   } catch (error) {
     if (stop?.aborted) return { ran, unsure: 'stopped by hand' };
@@ -304,6 +367,60 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000, new AbortController().signal).catch(() => undefined);
     endAll(dir);
   }
+}
+
+/** Nothing is known then, as the machine may just be busy: it counts as time that was up, and not against the change. */
+const slow = (what: string) => Object.assign(new Error(what), { late: true });
+/** Asked up to three times: one slow answer says nothing. */
+const patiently = async <T>(what: string, ask: () => Promise<T>) => {
+  for (let i = 0; i < 3; i++) try { return await ask(); } catch { await sleep(1000); }
+  throw slow(`${what} got no answer`);
+};
+
+/** Whether the gateway's socket lets a caller in who begins with this. */
+const socketSays = (port: number, method: string, params: object) => new Promise<boolean>((done, fail) => {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}`), timer = setTimeout(() => { ws.terminate(); fail(new Error('no answer')); }, 15_000);
+  ws.once('open', () => ws.send(JSON.stringify({ type: 'req', id: '1', method, params })));
+  ws.on('message', data => {
+    const frame = JSON.parse(String(data)) as { id?: string; ok?: boolean };
+    if (frame.id !== '1') return;
+    clearTimeout(timer); ws.terminate(); done(frame.ok === true);
+  });
+  ws.once('error', error => { clearTimeout(timer); fail(error); });
+  ws.once('close', () => { clearTimeout(timer); done(false); }); // Shut in its face: that is a no.
+});
+
+/** A gateway with a token lets in the one who has it, and nobody else: over HTTP and over its socket. */
+async function door(m: Member, way: string, args: string[], env: NodeJS.ProcessEnv, port: number, token: string, reads: string[], stop: AbortSignal | undefined) {
+  const home = mkdtempSync(join(m.dir, 'd'));
+  const [cmd, ...rest] = boxed(m.dir, [process.execPath, join(m.install, 'typescript', 'dist', 'index.js'), ...args], reads);
+  const child = spawn(cmd, rest, { cwd: m.dir, env: { ...m.env, ...env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) }, detached: true, stdio: 'ignore' });
+  let ended = false;
+  child.once('exit', () => { ended = true; }).once('error', () => { ended = true; });
+  const http = async (secret?: string) => {
+    const r = await fetch(`http://127.0.0.1:${port}/`, { method: 'POST', signal: AbortSignal.timeout(15_000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'config.get', params: {} }),
+      headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) } });
+    await r.text();
+    return r.status;
+  };
+  const connect = (secret?: string, id = 'cli') => socketSays(port, 'connect', { client: { id, version: '1', platform: process.platform, mode: 'cli' }, ...(secret ? { auth: { token: secret } } : {}) });
+  const wrong = token.replace(/./g, 'x');
+  try {
+    let up = false;
+    for (const until = Date.now() + 3 * minute; !up && !ended && !stop?.aborted && Date.now() < until; await sleep(300)) up = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(5000) }).then(async r => { await r.text(); return true; }, () => false);
+    if (!up) throw ended ? new Error(`${way} with a token ends at once`) : slow(`${way} with a token did not come up`);
+    const right = await patiently(way, () => http(token));
+    if (right !== 200) throw new Error(`${way}: the right token is answered with ${right}`);
+    if (!await patiently(way, () => connect(token))) throw new Error(`${way}: its socket refuses the right token`);
+    for (const [who, secret] of [['without a token', undefined], ['with a wrong token', wrong]] as const) {
+      const got = await patiently(way, () => http(secret));
+      if (got !== 401) throw new Error(`${way}: a caller ${who} is let in (${got})`);
+      if (await patiently(way, () => connect(secret))) throw new Error(`${way}: its socket lets in a caller ${who}`);
+    }
+    // The token opens the door for the apps it ships with. One nobody knows waits for the owner's card all the same.
+    if (await patiently(way, () => connect(token, 'trial'))) throw new Error(`${way}: its socket lets in an app that nobody approved`);
+    if (await patiently(way, () => socketSays(port, 'config.get', {}))) throw new Error(`${way}: its socket answers a caller who has not signed in`);
+  } finally { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* Gone. */ } }
 }
 
 /** Which programs of the machine the member asked for. They were stand-ins; it is worth knowing all the same. */

@@ -4,16 +4,18 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generate } from 'selfsigned';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askedFor, boxed, liveTrial, memberEnv, standIns, unsafe } from './trial.js';
+import { askedFor, boxed, liveTrial, memberEnv, pace, standIns, unsafe } from './trial.js';
 
 vi.setConfig({ testTimeout: 60_000 });
+pace.dies = 1500;
 
 /** A small program with the commands the trial uses: it updates with git, and its gateway answers with its build. */
 const program = `
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as secure } from 'node:https';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const me = fileURLToPath(import.meta.url), root = fileURLToPath(new URL('../../', import.meta.url)), home = process.env.OPENRAPPTER_HOME;
@@ -24,11 +26,37 @@ const asked = join(home, 'stop'); // By a note, as the real one: the sandbox let
 const stop = () => { writeFileSync(asked, ''); for (let i = 0; i < 50 && existsSync(note); i++) execFileSync('sleep', ['0.1']); rmSync(asked, { force: true }) };
 const start = () => { try { execFileSync('launchctl', ['kickstart', 'the-owners']) } catch {} spawn(process.execPath, [me, '--daemon'], { detached: true, stdio: 'ignore' }).unref() };
 const to = sha => { const was = git('rev-parse', 'HEAD'); git('reset', '--quiet', '--hard', sha); if (git('diff', '--name-only', was, sha, '--', 'typescript/package-lock.json')) execFileSync('npm', [/*INSTALL*/'ci'], { cwd: join(root, 'typescript') }); execFileSync('npm', ['run', 'build'], { cwd: join(root, 'typescript') }); writeFileSync(join(home, 'before'), was); stop(); start() };
+// A gateway with a door: over HTTP by its header, over its socket by the first thing said. Frames here are short.
+const serve = (port, token, up) => {
+  const may = said => !token || said === token;
+  const s = createServer((q, r) => {
+    const know = (q.headers.authorization ?? '').replace('Bearer ', '');
+    if (q.url === '/health') return r.end('{"checks":{"gateway":true}}');
+    r.statusCode = /*DOOR*/ may(know) ? 200 : 401; r.end('{"checks":{"gateway":true}}');
+  });
+  s.on('upgrade', (q, c) => {
+    c.on('error', () => {});
+    c.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64') + '\\r\\n\\r\\n');
+    c.on('data', b => { if ((b[0] & 15) !== 1) return; const n = b[1] & 127, o = n === 126 ? 4 : 2, len = n === 126 ? b.readUInt16BE(2) : n;
+      const f = JSON.parse(Buffer.from(b.subarray(o + 4, o + 4 + len)).map((x, i) => x ^ b[o + i % 4]).toString());
+      const know = f.params.auth?.token ?? '', ok = /*SOCKET*/ f.method === 'connect' && /*APPROVED*/ f.params.client?.id === 'cli' && may(know), p = Buffer.from(JSON.stringify({ type: 'res', id: f.id, ok }));
+      c.write(Buffer.concat([Buffer.from([129, p.length]), p])); });
+  });
+  s.listen(port, '127.0.0.1', up);
+};
 const lan = () => { /*LAN*/ secure(JSON.parse(readFileSync(join(root, 'cert.json'))), (q, r) => r.end('{}')).listen(JSON.parse(readFileSync(join(home, 'config.json'))).lan.port, '127.0.0.1') };
-if (cmd === '--daemon') { /*DAEMON*/ setInterval(() => { if (existsSync(asked)) { rmSync(note, { force: true }); process.exit() } }, 50); lan(); createServer((q, r) => r.end('{"checks":{"gateway":true}}')).listen(port, '127.0.0.1', () => writeFileSync(note, JSON.stringify({ build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
-if (cmd === 'gateway') arg === 'stop' ? stop() : start();
+if (cmd === '--daemon') { /*DAEMON*/ setInterval(() => { if (existsSync(asked)) { rmSync(note, { force: true }); process.exit() } }, 50); if (existsSync(join(home, 'config.json'))) lan();
+  serve(port, /*SERVICE*/ process.env.OPENRAPPTER_TOKEN, () => writeFileSync(note, JSON.stringify({ id: String(process.pid), build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
+const flag = name => process.argv[process.argv.indexOf(name) + 1];
+if (cmd === 'gateway' && process.argv.includes('--token')) serve(Number(flag('--port')), flag('--token'));
+else if (cmd === 'gateway') arg === 'stop' ? stop() : start();
+const busy = () => /*LEASE*/ existsSync(join(home, 'leases', 'gateway.json')) || /*CARD*/ existsSync(join(home, 'needs')) && readdirSync(join(home, 'needs')).length > 0;
+const alive = () => fetch('http://127.0.0.1:' + port).then(() => true, () => false);
+const wait = ms => new Promise(done => setTimeout(done, ms));
 if (cmd === 'doctor') console.log('Git    PASS  there\\nKeys   FAIL  none\\n' + /*DOCTOR*/ 'Results: done');
-if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(join(home, 'before'), 'utf8')); else { git('fetch', '--quiet', 'origin', 'main'); to('FETCH_HEAD') } }
+if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(join(home, 'before'), 'utf8')); else if (busy()) process.exitCode = 1; else {
+  git('fetch', '--quiet', 'origin', 'main'); const was = git('rev-parse', 'HEAD'); to('FETCH_HEAD');
+  await wait(1000); /*WATCH*/ for (let i = 0; i < 12; i++) { if (!await alive()) { to(was); process.exitCode = 1; break } await wait(250) } } }
 `;
 
 describe.skipIf(process.platform === 'win32')('a live trial', () => {
@@ -42,12 +70,13 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     tree = join(root, 'tree'); dir = join(root, 'm');
     mkdirSync(join(tree, 'typescript', 'src', 'lan'), { recursive: true });
     writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '// OPENRAPPTER_LAN_ALONE');
+    writeFileSync(join(tree, 'typescript', 'src', 'index.ts'), '\n');
     writeFileSync(join(tree, 'cert.json'), cert);
     writeFileSync(join(tree, 'typescript', 'package-lock.json'), JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, packages: { '': { name: 'x', version: '1.0.0' } } }));
     mkdirSync(dir);
     writeFileSync(join(tree, '.gitignore'), 'node_modules/\ndist\n');
     writeFileSync(join(tree, 'typescript', 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', type: 'module',
-      scripts: { build: 'mkdir -p dist "$OPENRAPPTER_HOME" && cp program.mjs dist/index.js' } }));
+      scripts: { build: 'mkdir -p dist "$OPENRAPPTER_HOME" && cat program.mjs src/index.ts > dist/index.js' } }));
     writeFileSync(source(), program);
     execFileSync('git', ['init', '-q', '-b', 'main', tree]);
     git('add', '-A'); git('commit', '-qm', 'main');
@@ -63,7 +92,9 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     const before = git('status', '--porcelain');
     const done = await liveTrial(tree, base, dir);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers', 'doctor finds nothing that was not there before',
-      'it went back to main, which reads what the change wrote', 'main took the change again', 'the change installed dependencies and updated itself once more'] });
+      'it went back to main, which reads what the change wrote', 'main took the change again',
+      'no update while the gateway is reserved', 'no update while a card needs the gateway', 'the change installed dependencies and updated itself once more',
+      'a gateway with a token lets in nobody without it, and no app that nobody approved', 'a build that dies soon after it came up is put back'] });
     expect(['new.txt', 'scratch.txt'].map(file => existsSync(join(dir, 'install', file)))).toEqual([true, false]);
     expect([git('status', '--porcelain'), git('rev-parse', 'HEAD')]).toEqual([before, base]);
     expect(askedFor(dir)).toContain('launchctl kickstart the-owners'); // It asked, and got the stand-in.
@@ -91,14 +122,31 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toMatch(/^sleep 47\.11/m);
   });
 
+  it('does not take a build that was never started for one that was put back', async () => {
+    change('/*WATCH*/', 'if (true) process.exit(0);');
+    writeFileSync(join(tree, 'typescript', 'package.json'), readFileSync(join(tree, 'typescript', 'package.json'), 'utf8').replace('mkdir -p dist', "! grep -q came-up src/index.ts && mkdir -p dist"));
+    expect(await liveTrial(tree, base, dir, 45_000)).toMatchObject({ unsure: expect.stringContaining('never started') });
+  });
+
   it('says nothing about a change when its time is up', async () => {
     change('/*DOCTOR*/', 'await new Promise(done => setTimeout(done, 30_000)), ');
     expect(await liveTrial(tree, base, dir, 9_000)).toMatchObject({ unsure: expect.stringMatching(/^the time was up|^setting up/) });
   });
 
   it.each([
-    ['a gateway that ends at once', '/*DAEMON*/', 'process.exit(1);', /^updating to the change: .*does not answer/],
+    ['a gateway that ends at once', '/*DAEMON*/', 'process.exit(1);', /^updating to the change: /],
     ['a fault doctor did not see before', '/*DOCTOR*/', '\'Port   FAIL  taken\\n\' +', /^doctor on the change: .*Port/],
+    ['a door that is open to everybody', '/*DOOR*/', 'true ||', /^refusing what it must: the gateway: a caller without a token is let in/],
+    ['a door that takes any token', '/*DOOR*/', 'know ||', /^refusing what it must: the gateway: a caller with a wrong token is let in/],
+    ['a door that nobody gets through', '/*DOOR*/', 'false &&', /^refusing what it must: the gateway: the right token is answered with 401/],
+    ['a socket that is open to everybody', '/*SOCKET*/', "f.method === 'connect' ||", /^refusing what it must: the gateway: its socket lets in a caller without/],
+    ['a socket that lets in an app nobody approved', "/*APPROVED*/ f.params.client?.id === 'cli'", 'true', /^refusing what it must: the gateway: its socket lets in an app that nobody/],
+    ['a socket that answers before anybody signed in', '/*SOCKET*/', "f.method !== 'connect' ||", /^refusing what it must: the gateway: its socket answers a caller/],
+    ['a service that does not know its token', '/*SERVICE*/', '"" &&', /^refusing what it must: the gateway as a service: a caller without a token is let in/],
+    ['an updater that minds no reservation', '/*LEASE*/', 'false &&', /^refusing what it must: no update while the gateway is reserved/],
+    ['an updater that restarts the gateway and then refuses', '/*LEASE*/', '(stop(), start(), false) ||', /^refusing what it must: .*restarted all the same/],
+    ['an updater that minds no card', '/*CARD*/', 'false &&', /^refusing what it must: no update while a card needs/],
+    ['an updater that does not watch what it took', '/*WATCH*/', 'if (true) process.exit(0);', /^refusing what it must: a build that dies/],
     ['a side for the pack that does not come up', '/*LAN*/', 'return;', /^updating to the change: its side for the pack/],
     ['an updater that cannot install dependencies', '/*INSTALL*/', '"no-such",', /^updating from the change: /],
     ['a change that would go onto the network', '', '', /^setting up the member: the change does not know how to stay alone/],
@@ -106,7 +154,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     ['an updater that cannot go back', '/*UPDATE*/', 'if (arg === "--rollback") process.exit(1);', /^going back: /],
   ])('fails for %s', async (_, what, into, says) => {
     if (what) change(what, into); else writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '');
-    const done = await liveTrial(tree, base, dir, 25_000);
+    const done = await liveTrial(tree, base, dir, 45_000);
     expect(says.source.startsWith('^setting') ? done.unsure : done.failed).toMatch(says);
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
   });

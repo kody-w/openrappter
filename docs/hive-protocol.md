@@ -431,6 +431,9 @@ merge put all other open pull requests in conflict.
    `openrappter update`; the rest follow after it has run 30 minutes. A build
    any member put back is not taken by the others (each member tells the pack
    which builds it put back), and becomes a finding on the member that put it back.
+6. **main is well.** `python3 scripts/main_is_well.py` says so just before the merge. When it says broken, only the mend or
+   the undo goes in, under the same rules, until it is well again. When it cannot tell, wait: that is not a yes.
+   `--undo` opens the undo as a pull request when one merge alone can have broken it; that one is read and checked too.
 
 Never without the owner's own word at that moment: anything paid, anything
 published outside the repository (a release, a tag, a package, a post), deleting

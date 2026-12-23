@@ -1996,6 +1996,25 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       expect(git(bare, 'show', `${tip()}:src.js`)).toBe('main says otherwise, and fixed');
     });
 
+    it.each([['by hand', true, () => { process.emit('SIGINT'); }], ['by switching the builder off', false, () => configure({ mode: 'off' })]])('pushes nothing when it is stopped %s while it waits', async (_, asked, stop) => {
+      configure({ mode: 'pr' });
+      await followPulls(home, deps());
+      writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');${says()}`);
+      const late = unknown(1, 2);
+      expect(await repair(home, { ...late.deps, wait: async () => stop() }, { asked })).toMatchObject({ status: 'gave-up', message: expect.stringMatching(/stopped by hand/i) });
+      expect(tip()).toBe(head);
+    });
+
+    it('does not say there is nothing to repair when GitHub gives no answer, and keeps the note', async () => {
+      await followPulls(home, deps());
+      expect(await repair(home, unknown(Infinity).deps, { asked: true })).toMatchObject({ status: 'nothing', message: expect.stringContaining('GitHub has not said yet') });
+      expect(mine().broken).toEqual({ head });
+      expect(mine().repairs ?? 0).toBe(0);
+      pr = { ...pr, comments: [{}] }; // Somebody has it now, whatever GitHub says about main.
+      expect(await repair(home, unknown(Infinity).deps, { asked: true })).toMatchObject({ status: 'nothing', message: expect.stringContaining('no failed check') });
+      expect(mine().broken).toBeUndefined();
+    });
+
     it.each([['somebody wrote on it', { comments: [{}] }], ['somebody closed it', { state: 'CLOSED' }]])('still leaves it alone when %s meanwhile', async (_, more) => {
       await followPulls(home, deps());
       writer(`fs.writeFileSync('src.js','main says otherwise, and fixed');${says()}`);

@@ -859,6 +859,10 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       }
       const failed = p.state === 'OPEN' && !opts.read && !own ? failedChecks(a, p) : [];
       const conflict = !opts.read && !own && conflicts(a, p);
+      if (!opts.read && !own && !failed.length && !conflict && p.mergeStateStatus === 'UNKNOWN' && conflicts(a, { ...p, mergeStateStatus: 'DIRTY' })) {
+        change({ repairs: a.repairs }); // The note that it is to be repaired stays for the next time.
+        return { status: 'nothing', message: `GitHub has not said yet whether #${a.pr} fits main; asked again next time.` };
+      }
       if (!opts.read && !own && !failed.length && !conflict) { change({ broken: undefined, repairs: a.repairs }); return { status: 'nothing', message: `#${a.pr} has no failed check to repair any more.` }; }
       const names = conflict ? ['a merge with main'] : failed.map(c => c.name);
       const problems: string[] = opts.read ? [outsideRead(opts.read.length > 30_000 ? `${opts.read.slice(0, 30_000)}\n(The rest is left out.)` : opts.read)] : [];
@@ -1294,9 +1298,10 @@ Built by \`openrappter builder\` (docs/builder.md).
 `;
   if (mend) {
     if (!approved) return { status: 'gave-up', message: `${failedLive ? 'the repair failed on a live member' : 'the second reader objects to the repair'}: ${tail(objections.join('; '), 200)}` };
-    if (stopping || (!opts.asked && buildSettings(home).mode === 'off')) return { status: 'gave-up', message: 'Stopped by hand' };
     // It took a while. Whoever wrote on it, closed it, or got the check through meanwhile has it now.
     const now = await lookAt(deps, repo, mend.pr);
+    // After the look, which can wait for GitHub: a stop meanwhile counts too.
+    if (stopping || (!opts.asked && buildSettings(home).mode === 'off')) return { status: 'gave-up', message: 'Stopped by hand' };
     // Still no answer. The conflict this settles was there, and a push only lands on the commit it knows: no reason to throw the work away.
     if (mend.conflict && now.mergeStateStatus === 'UNKNOWN') now.mergeStateStatus = 'DIRTY';
     if (mend.heard) {

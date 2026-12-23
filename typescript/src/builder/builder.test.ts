@@ -1911,6 +1911,36 @@ describe.skipIf(process.platform === 'win32')('the reader weighs what it finds',
     expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
   });
 
+  describe('and a later round that ends worse does not cost what was there', () => {
+    /** The first version is `fixed`, and each later one says which round it is of. */
+    const rounds = (then = '') => writer(`const at=${JSON.stringify(join(root, 'round'))};const n=(fs.existsSync(at)?fs.readFileSync(at,'utf8').length:0)+1;fs.appendFileSync(at,'x');
+      ${then}fs.writeFileSync('src.js','round '+n);fs.writeFileSync('src.test.ts','test');console.log(JSON.stringify({fixed:true,title:'Round '+n,cause:'c',change:'d'}))`);
+    const objects = { ok: false, problems: ['src.js: it loses the file'], notes: [] };
+    const offered = async (more: Partial<Deps> = {}) => {
+      answers(objects);
+      expect(await build(home, { ...deps(), ...more }, { asked: true })).toMatchObject({ status: 'draft' });
+      expect(words).toContain('it loses the file');
+      return [title, git(bare, 'show', `build/${findings(home, true)[0].id}:src.js`)];
+    };
+
+    it('when its checks fail', async () => {
+      rounds();
+      let n = 0;
+      expect(await offered({ checks: async () => ++n > 3 ? { ran: [], failed: 'npm test failed' } : { ran: ['npm test'] } })).toEqual(['Round 3', 'round 3']);
+      expect(n).toBe(4);
+    });
+
+    it('when its writer gives no answer, as when its time is cut off', async () => {
+      rounds('if(n>2)process.exit(1);');
+      expect(await offered()).toEqual(['Round 2', 'round 2']);
+    });
+
+    it('when its writer says that nothing should be changed', async () => {
+      rounds(`if(n>1){console.log('{"fixed":false,"reason":"no"}');process.exit()}`);
+      expect(await offered()).toEqual(['Round 1', 'round 1']);
+    });
+  });
+
   it('gives a change that keeps failing its checks no more than three', async () => {
     writer(`fs.appendFileSync(${JSON.stringify(join(root, 'writes'))},'x');` + fixes + says());
     checked = 'npm test failed';

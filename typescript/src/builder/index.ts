@@ -1053,6 +1053,9 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   // A fourth and a fifth only while it is the reader who still sees something: that is a change getting better. One that keeps
   // failing its checks, the breaker or the live run is not, and those take the most time.
   const reading = () => !!kept && !kept.tried && !kept.live;
+  // The last version that passed its checks, with its words and what was held against it. A later round can end worse, or be
+  // cut off by the time, and that must not cost what was there.
+  let held: { kept: NonNullable<typeof kept>; said: NonNullable<typeof said>; files: string[]; problems: string[] } | undefined;
   for (let round = 1; round <= (reading() ? rounds : 3) && Date.now() < until; round++) {
     deps.log(round === 1 ? `${mend ? `Repairing #${mend.pr}` : 'Building'} ${f.id}: ${f.subject}` : `Round ${round}: ${problems.length} thing(s) to fix`);
     kept = undefined;
@@ -1063,7 +1066,9 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       asked = other;
       ({ answer, out } = await ask(asked.writer, 'task.md', task(f, problems, there), report));
     }
+    if (!answer && held) { kept = undefined; break; }
     if (!answer) return { status: 'gave-up', message: `The writer gave no usable answer: ${tail(out, 200)}` };
+    if (!answer.fixed && held) { kept = undefined; break; }
     if (!answer.fixed) return { status: 'not-code', message: `No code change: ${answer.reason}` };
     said = answer;
     const tree = await snapshot();
@@ -1157,6 +1162,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     problems = !read.answer ? ['The second reader gave no usable answer.'] : against.length ? against :
       read.answer.ok ? [] : ['The second reader objected without saying why.'];
     kept = { tree, files, ran: result.ran, notes: read.answer?.notes.filter(shown) };
+    if (read.answer && problems.length) held = { kept, said, files, problems };
     if (problems.length) continue;
     if (asked.breaker) {
       deps.log('Another session tries to break it');
@@ -1176,6 +1182,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   }
   // Told to stop while the reader was reading: nothing half-read is published.
   if (stopping) return { status: 'gave-up', message: 'Stopped by hand' };
+  if (!kept && held) ({ kept, said, files, problems } = held);
   if (!said || !kept) return { status: 'gave-up', message: `Not good enough after ${kept ? rounds : 3} rounds: ${tail(problems.join('; '), 400)}` };
 
   const approved = !problems.length, failedLive = !!kept.live?.failed;

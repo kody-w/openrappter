@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -256,6 +257,7 @@ it('keeps one decision across 100 identical collapses and does not move the orig
 }, 60000);
 
 it('fetches verified peer bytes for judging only and rechecks the pairing on approval', async () => {
+  vi.stubEnv('OPENRAPPTER_STAND_IN', 'off'); // The owner answers here.
   const lan = { enabled: true, port: 18791, name: 'A' };
   const host = '127.0.0.1';
   writeFileSync(join(home, 'config.json'), JSON.stringify({ lan }));
@@ -363,7 +365,8 @@ it('gives the same verdict when one more use is remembered, so an answer to its 
 }, 30_000);
 
 it.runIf(process.platform === 'darwin')('names the real Python and not the stand-in of Apple, which stops in the sandbox', () => {
-  expect(realTool('/usr/bin/python3')).not.toBe('/usr/bin/python3');
+  const tools = spawnSync('/usr/bin/xcode-select', ['-p']).status === 0; // Without them there is no real one.
+  expect(realTool('/usr/bin/python3') === '/usr/bin/python3').toBe(!tools);
   for (const other of ['/opt/homebrew/bin/python3', '/usr/bin/git']) expect(realTool(other)).toBe(other);
 });
 

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { members } from '../update/follow.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { listPeers, registerLanCommand, remoteTask } from '../cli/lan.js';
@@ -25,6 +26,8 @@ import { BUILD, buildOf } from '../version.js';
 import { findOffers, packFind } from './find.js';
 import { saveConfig } from '../env.js';
 import { answer, create, get, listOpen, needsDir, readAnswer, withdraw, type Card } from '../needs/index.js';
+import { history as decisions, switchAuto } from '../needs/stand-in.js';
+import { trusted, vouch, vouchers } from './vouch.js';
 import { registerLoginCommand } from '../cli/login.js';
 import { ApprovalSession, askFirst, blocked } from '../security/ask-first.js';
 import { VERSION } from '../version.js';
@@ -33,7 +36,7 @@ import { watchPresence } from '../visits/presence.js';
 import { call, freshToken, helloDetails, joinPack, joinWindow, pair, peerStatus, task, unreachable } from './client.js';
 import { offerCard } from './cards.js';
 import { bonjour, type Discovery, type Found } from './discovery.js';
-import { config, homeDir, localPeer, peers, remember, setCallsign, updatePeer } from './peers.js';
+import { config, homeDir, localPeer, peers, remember, setCallsign, turnAway, turnedAway, updatePeer } from './peers.js';
 import { complete, directTask, enqueue, interval, lastPull, lastSeenAt, newClaim, newTicket, noteDirect, outbox, savedAnswer, tooLarge, waitForResult } from './outbox.js';
 import { readPairKey, socketPath, startLan, watchLan } from './server.js';
 import { exchange, fold, locations, receive, scan, scanned, undo, wanted } from './absorb.js';
@@ -102,6 +105,7 @@ describe('LAN peers', () => {
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'lan-'));
     vi.stubEnv('OPENRAPPTER_NEEDS_DIR', join(root, 'needs'));
+    vi.stubEnv('OPENRAPPTER_STAND_IN', 'off'); // These cover the owner's own answers.
     // A member also checks in by itself: every 30 seconds, and once as it starts. These tests drive check-ins by hand. On
     // a slow machine one of its own can land in the middle, add a request or replace what is about to be folded. So here
     // the timer never comes round, and a test begins when both have finished starting.
@@ -693,6 +697,14 @@ describe('LAN peers', () => {
     await telling;
     expect(isAway(home, b.local.id)).toBe(true);
   }, 30_000);
+
+  it('says why it stays on its build to a paired machine, and to no other', async () => {
+    put(b.local.home, 'homeostasis/state.json', JSON.stringify({ waiting: { update: [{ text: 'Low is trying\u001b[31m a build', since: 1 }] } }));
+    expect((await call(a.local, target(), 'peer.joinInfo', {})).result).not.toHaveProperty('waits');
+    await pair(a.local, target(), await show());
+    // What is shown of it is plain text, whatever the other machine sends.
+    expect((await members(a.local))[0].waits).toBe('Low is trying [31m a build');
+  });
 
   it('doctor reports the pack: listener, each paired member, and machines not paired yet', async () => {
     const home = a.local.home;
@@ -1299,6 +1311,157 @@ describe('LAN peers', () => {
     await expect(waiting).rejects.toThrow('declined');
     expect(peers(a.local.home)).toEqual([]);
   }, 30_000);
+
+  describe('the pack answers a join', () => {
+    let c: typeof a;
+    const joinCard = () => vi.waitFor(async () => {
+      const card = (await listOpen()).find(card => card.class === 'join');
+      expect(card).toBeDefined();
+      return card!;
+    }, { timeout: 10_000 });
+    // No pack yet on the member: the owner answers, as before.
+    async function ownerAdmits(joiner: typeof a, member: typeof a) {
+      const waiting = joinPack(joiner.local, { host, port: member.local.port });
+      const card = await joinCard();
+      expect((await decisions()).filter(d => d.decision === 'accepted')).toEqual([]);
+      await answer(card.id, 1, 'cli');
+      await waiting;
+    }
+    beforeEach(async () => {
+      vi.stubEnv('OPENRAPPTER_STAND_IN', '');
+      c = (await startLan(join(root, 'c'), { ...settings, name: 'C' }, run, fake, host))!;
+    });
+    afterEach(() => c?.stop());
+
+    it('admits a machine another member already paired with, without the owner', async () => {
+      await ownerAdmits(c, b);
+      await ownerAdmits(c, a);
+      const voucher = peers(b.local.home).find(p => p.id === c.local.id)!.name;
+      expect(await joinPack(a.local, target())).toContain('B');
+      const [entry] = (await decisions()).filter(d => d.class === 'join');
+      expect(entry).toMatchObject({ class: 'join', decision: 'accepted', choice: 1, by: 'The pack for owner',
+        hash: 'built-in', facts: { joiner: a.local.id, known: true, vouchedBy: [voucher] } });
+      expect(await readAnswer(entry.card)).toMatchObject({ choice: 1, by: 'The pack for owner', standIn: true });
+      expect(peers(b.local.home).map(p => p.id).sort()).toEqual([a.local.id, c.local.id].sort());
+    }, 30_000);
+
+    it.skipIf(process.platform === 'win32')('answers a join the same way while auto-approve is on: a known machine comes in, a stranger waits', async () => {
+      await ownerAdmits(c, b);
+      await switchAuto('on');
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join')).toMatchObject([{ card: card.id, decision: 'deferred',
+        reason: 'No pack member knows this machine' }]));
+      await answer(card.id, 2, 'cli');
+      await expect(waiting).rejects.toThrow('declined');
+      await switchAuto('off');
+      const other = (await startLan(join(root, 'd'), { ...settings, name: 'D' }, run, fake, host))!;
+      try {
+        await ownerAdmits(c, other);
+        await switchAuto('on');
+        expect(await joinPack(other.local, target())).toContain('B');
+        expect((await decisions()).filter(d => d.class === 'join').at(-1)).toMatchObject({ decision: 'accepted', by: 'The pack for owner', hash: 'built-in',
+          facts: { joiner: other.local.id, known: true } });
+      } finally { await other.stop(); }
+    }, 30_000);
+
+    it('two machines cannot let each other in past the owner', async () => {
+      await ownerAdmits(b, c); // b joined c, and nobody else knows c.
+      await ownerAdmits(a, c);
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join').at(-1)).toMatchObject({ card: card.id, decision: 'deferred',
+        reason: 'No pack member knows this machine', facts: { joiner: a.local.id, vouchedBy: [] } }));
+      await answer(card.id, 1, 'The pack for owner', undefined, true); // Had it been let in all the same,
+      await waiting.catch(() => {}); // b got a new name when it joined c, which its listener here does not know yet.
+      expect(peers(b.local.home).map(p => p.id)).toContain(a.local.id);
+      const [first] = peers(b.local.home).filter(p => p.id === c.local.id);
+      expect(await trusted(b.local.home, first)).toEqual([]); // its word would count for nothing.
+    }, 30_000);
+
+    it('a member the pack let in speaks for nobody, also when it is known itself', async () => {
+      const d = (await startLan(join(root, 'd'), { ...settings, name: 'D' }, run, fake, host))!;
+      try {
+        await ownerAdmits(c, d);
+        await ownerAdmits(c, a);
+        await ownerAdmits(c, b);
+        await joinPack(d.local, target());
+        const inB = (id: string) => peers(b.local.home).find(p => p.id === id)!;
+        expect(await vouchers(b.local.home, a.local.id)).toEqual([inB(c.local.id).name]);
+        // Now as if the owner had admitted d here, and the pack c.
+        for (const [id, standIn] of [[d.local.id, undefined], [c.local.id, true]] as const) {
+          const card = inB(id).joinCard!;
+          writeFileSync(join(await needsDir(), `${card}.answer.json`), JSON.stringify({ v: 1, id: card, choice: 1,
+            label: 'Allow', by: 'somebody', answered: Date.now() / 1000, standIn }));
+        }
+        expect(await trusted(b.local.home, inB(c.local.id))).toEqual([inB(d.local.id).name]);
+        expect(await vouchers(b.local.home, a.local.id)).toEqual([]);
+      } finally { await d.stop(); }
+    }, 30_000);
+
+    it('leaves a machine no member knows to the owner', async () => {
+      await ownerAdmits(c, b);
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join')).toMatchObject([{ card: card.id, decision: 'deferred',
+        choice: null, reason: 'No pack member knows this machine', facts: { joiner: a.local.id, known: false, vouchedBy: [] } }]));
+      expect(await readAnswer(card.id)).toBeNull();
+      await answer(card.id, 2, 'cli');
+      await expect(waiting).rejects.toThrow('declined');
+    }, 30_000);
+
+    it('does not admit a machine the owner declined or unpaired, however many members know it', async () => {
+      await ownerAdmits(c, b);
+      await ownerAdmits(c, a);
+      turnAway(b.local.home, a.local.id);
+      const waiting = joinPack(a.local, target());
+      const card = await joinCard();
+      await vi.waitFor(async () => expect((await decisions()).filter(d => d.class === 'join')).toMatchObject([{
+        card: card.id, decision: 'deferred', reason: 'No pack member knows this machine', facts: { known: false, vouchedBy: [] } }]));
+      // The owner's own yes pairs it and lifts the refusal; unpairing or undoing puts it back.
+      await answer(card.id, 1, 'cli');
+      await waiting;
+      expect(turnedAway(b.local.home)).toEqual([]);
+      updatePeer(b.local.home, a.local.id);
+      expect(turnedAway(b.local.home)).toEqual([a.local.id]);
+      // A damaged list forgets nobody: it stays as it is, and until it is repaired the pack vouches for no one.
+      const list = join(b.local.home, 'lan', 'turned-away.json');
+      writeFileSync(list, '["');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect(await vouchers(b.local.home, a.local.id)).toEqual([]);
+      turnAway(b.local.home, c.local.id);
+      expect(readFileSync(list, 'utf8')).toBe('["');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('admits nobody by itself'));
+    }, 30_000);
+
+    it('remembers the owner\'s Not now, and does not pass on a pairing the pack made by itself', async () => {
+      await ownerAdmits(c, b);
+      const refused = joinPack(a.local, target());
+      await answer((await joinCard()).id, 2, 'cli');
+      await expect(refused).rejects.toThrow('declined');
+      expect(turnedAway(b.local.home)).toEqual([a.local.id]);
+      // b admitted c by the owner's answer, so b vouches for c. Had the pack admitted c, b would not pass that on.
+      const [member] = peers(c.local.home);
+      const known = (home: string, id: string) => vouch(home, member.id, id);
+      expect(await known(b.local.home, c.local.id)).toEqual({ known: true });
+      const card = peers(b.local.home).find(p => p.id === c.local.id)!.joinCard!;
+      writeFileSync(join(await needsDir(), `${card}.answer.json`), JSON.stringify({ v: 1, id: card, choice: 1,
+        label: 'Allow', by: 'The pack for owner', answered: Date.now() / 1000, standIn: true }));
+      expect(await known(b.local.home, c.local.id)).toEqual({ known: false });
+      expect(await known(b.local.home, a.local.id)).toEqual({ known: false });
+    }, 30_000);
+
+    it('vouches only for an exact current pairing, never for the asker', async () => {
+      await ownerAdmits(c, b);
+      const [member] = peers(c.local.home);
+      const ask = (id: string) => call(c.local, member, 'peer.vouch', { id }, member.token_we_use).then(r => r.result);
+      expect(await ask(a.local.id)).toEqual({ known: false });
+      expect(await ask(c.local.id)).toEqual({ known: false });
+      await expect(call(c.local, member, 'peer.vouch', { id: 'C' }, member.token_we_use)).rejects.toThrow();
+      await expect(call(a.local, target(), 'peer.vouch', { id: c.local.id })).rejects.toThrow();
+      expect(await vouchers(b.local.home, c.local.id)).toEqual([]); // Nobody but b itself knows c.
+    }, 30_000);
+  });
 
   it('assigns an automatic joiner above the member and its paired peers', async () => {
     const c = await localPeer(join(root, 'c'), { ...settings, name: 'RAPPTER-7', port: 18791 });

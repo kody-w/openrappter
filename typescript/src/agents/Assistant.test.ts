@@ -44,6 +44,23 @@ vi.mock('../providers/copilot.js', () => ({
   COPILOT_DEFAULT_MODEL: 'gpt-4.1',
 }));
 
+// ── What the random name of a trial folder ends with, when a test says so ─────
+
+const trialFolder = vi.hoisted(() => ({ end: '' }));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    mkdtempSync: (prefix: string) => {
+      const folder = actual.mkdtempSync(prefix);
+      if (!trialFolder.end || !prefix.endsWith('learn-try-')) return folder;
+      actual.renameSync(folder, folder + trialFolder.end);
+      return folder + trialFolder.end;
+    },
+  };
+});
+
 // ── Mock the workspace module ────────────────────────────────────────────────
 
 let mockWorkspaceFiles: Array<{ name: string; path: string; content?: string; missing: boolean }> = [];
@@ -307,6 +324,23 @@ describe('Assistant (direct Copilot API)', () => {
         const second = asked.filter(text => text.includes('Generate a JavaScript'))[1];
         expect(second).toContain('Processed: add 19 and 23');
         expect(second).not.toContain('"42"');
+      });
+
+      it('does not pass by the name of the folder it was tried in', async () => {
+        const { shared } = grow();
+        shared.useProvider(model([adds("'Tuesday'"), adds("realpathSync('.').split('/').pop() + '-42.zip'")]).provider);
+        trialFolder.end = 'x42';
+        try {
+          expect((await learn(shared)).message).toMatch(/did not pass its trial.*x42.*The trial expects "42"/);
+          expect(await learn(shared)).toMatchObject({ status: 'success' }); // A right answer does, also straight after that name.
+        } finally { trialFolder.end = ''; }
+      });
+
+      it('does not pass by the letter that takes the place of that name', async () => {
+        const { shared } = grow();
+        shared.useProvider(model([adds("'Tuesday'"), adds("'\u1401'")], '{"query": "write the sound e in Cree", "expect": "\u1401"}', 'ANSWER: \u1401').provider);
+        expect((await learn(shared)).message).toContain('did not pass its trial');
+        expect(await learn(shared)).toMatchObject({ status: 'success' });
       });
 
       it('leaves it to the person after two failures, as the trial can be what is wrong', async () => {

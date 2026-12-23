@@ -500,7 +500,11 @@ process.stdout.write('\\n' + ${JSON.stringify(mark)} + JSON.stringify(typeof out
         { cwd: folder, env, timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, windowsHide: true });
       const answer = JSON.parse(stdout.slice(stdout.lastIndexOf(mark) + mark.length)) as string;
       const refused = (() => { try { return (JSON.parse(answer) as { status?: unknown } | null)?.status === 'error'; } catch { return false; } })();
-      if (!refused && [answer, ...texts(answer)].some(text => has(text, trial.expect))) return undefined;
+      // Without the name of the folder: its random signs can hold what is expected. A letter that is not in the expected text
+      // takes its place, so that it cannot be part of a match; after a space the "-42" of "<name>-42.zip" would be minus 42.
+      let letter = 0x1401; // The first of over 600 letters in a row, without capitals. The expected text has 100 signs at most.
+      while (trial.expect.includes(String.fromCharCode(letter))) letter++;
+      if (!refused && [answer, ...texts(answer)].some(text => has(text.replaceAll(path.basename(folder), String.fromCharCode(letter)), trial.expect))) return undefined;
       // It met the wall, or a folder that is only in the person's home, and says so as it was asked to.
       if (refused && /ERR_ACCESS_DENIED|has been restricted|ENOENT|no such file/i.test(answer)) return 'untried';
       // The writer is not told the expected text: it could be written into the code.

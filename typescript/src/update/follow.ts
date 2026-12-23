@@ -6,14 +6,19 @@
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { call } from '../lan/client.js';
-import { config, peers, save, type LocalPeer } from '../lan/peers.js';
+import { config, localPeer, peers, save, type LocalPeer } from '../lan/peers.js';
+import { BUILD } from '../version.js';
 import { create, get, listOpen, readAnswer, withdraw, type Answer } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
+import { says } from './says.js';
 import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type Settings, type State } from './state.js';
 
+const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ').trim();
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
-  bad: z.string().array().optional(), passed: z.string().array().optional(), proven: z.string().array().optional(), after: z.boolean().optional() });
+  bad: z.string().array().optional(), passed: z.string().array().optional(), proven: z.string().array().optional(), after: z.boolean().optional(),
+  // Another machine's words: one line, and nothing that moves the cursor or colours the screen.
+  asks: z.boolean().optional(), looked: z.number().optional().catch(undefined), waits: z.string().max(300).transform(oneLine).optional().catch(undefined) });
 const hour = 3_600_000;
 /** How long before a machine looks for a newer build again. One that goes first by itself sets the pace of the whole pack, and
  * nobody can tell it of a new build. The others hear of one from it; and with a card for each build, looking often means asking often. */
@@ -27,6 +32,38 @@ export async function members(local: LocalPeer): Promise<Member[]> {
     } catch { return { id: peer.id, name: peer.name }; }
   }));
 }
+
+export interface Build { name: string; build?: string; here: boolean; /** Left out when it does not answer or does not say. */ follows?: boolean; after?: boolean; first: boolean; /** Nothing is taken before its owner said yes. */ asks?: boolean;
+  /** When it last looked for a build, and what it waits for, in its own words. An older one does not say. */ looked?: number; waits?: string }
+/**
+ * Which build each machine runs, and which one tries a new one first: the lowest id among those that follow builds and do not wait
+ * for others, as decide() has it. Each machine answers for itself. Empty when the pack is switched off here.
+ */
+export async function builds(home: string, ask = members): Promise<Build[]> {
+  const { lan } = config(home);
+  if (!lan.enabled) return [];
+  const local = await localPeer(home, lan), { mode, onlyProven } = updateSettings(home);
+  const all = [{ id: local.id, name: local.name, build: BUILD, follows: mode !== 'off', after: !!onlyProven, ...says(home), here: true }, ...(await ask(local)).map(m => ({ ...m, here: false }))]
+    .sort((a, b) => a.id < b.id ? -1 : 1);
+  const first = all.find(m => m.follows && !m.after);
+  return all.map(({ name, build, follows, after, here, id, asks, looked, waits }) => ({ name, build, follows, after, here, first: id === first?.id,
+    ...(asks ? { asks } : {}), ...(looked ? { looked } : {}), ...(waits ? { waits } : {}) }));
+}
+const wide = 40; // A line has to fit on a phone.
+const fit = (name: string, rest: string) => (name.length + rest.length > wide ? `${name.slice(0, wide - rest.length - 1)}\u2026` : name) + rest;
+/** Broken between words, and inside one that is too long by itself. */
+const wrap = (text: string) => (text.match(new RegExp(`\\S.{0,${wide - 1}}(?=\\s|$)|\\S{${wide}}`, 'g')) ?? []).map(part => part.trim());
+const ago = (at: number, now: number) => {
+  const minutes = Math.max(0, Math.round((now - at) / 60_000));
+  return minutes < 90 ? `${minutes} min ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
+};
+/** The same in words. It says of the whole pack only what every machine has told. */
+export const buildLines = (all: Build[], now = Date.now()) => [
+  ...all.flatMap(m => [fit(m.name, `${m.here ? ' (here)' : ''}: ${m.build ?? 'does not say'}`),
+    ...(m.first ? [m.asks ? 'is first in line, and asks you' : 'is first in line for a new build'] : m.follows === false ? ['is updated by hand'] : m.after ? ['waits until another has proven it'] : m.follows ? ['follows'] : []),
+    ...(m.looked && m.follows ? [`looked for a build ${ago(m.looked, now)}`] : []), ...(m.waits ? wrap(m.waits) : [])]),
+  ...(all.length < 2 || all.some(m => m.first) ? [] : all.some(m => m.follows === undefined) ? ['Which one goes first is not known:', 'not every machine says.']
+    : ['No machine tries a new build by itself.', all.some(m => m.follows) ? 'Update one by hand; the others follow.' : 'Update each by hand; none follows.'])];
 
 /** Start `openrappter update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
  * not one that came out since. */

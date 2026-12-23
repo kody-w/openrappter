@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { requestJoin } from '../../lan/gate.js';
-import { localPeer, peers, save, type Peer } from '../../lan/peers.js';
+import { localPeer, peers, save, turnedAway, type Peer } from '../../lan/peers.js';
 import { receive, scan, scanned, wanted } from '../../lan/absorb.js';
 import { fetchHolding, holdings } from '../../lan/holdings.js';
 import { acceptResult, cardOffers, mirror, mirrorResults } from '../../lan/cards.js';
 import { command, sandbox } from '../../lan/judge-runner.js';
 import { answer, create, listOpen, readAnswer } from '../index.js';
-import { auto, digest, history, permitted, switchAuto, switchStandIn, undo } from '../stand-in.js';
+import { auto, digest, history, ownerSaidYes, permitted, policy, reportEarlier, rules, switchAuto, switchStandIn, undo } from '../stand-in.js';
 
 let home: string;
 const pin = 'A'.repeat(43);
@@ -234,6 +234,297 @@ it('restores the checkpoint actually created for the approved fold', async () =>
   expect(existsSync(path)).toBe(true);
   expect(await undo(card!)).toContain(id);
   expect(existsSync(path)).toBe(false);
+});
+
+// With no stand-in named, a machine in a pack lets the pack answer by fixed rules.
+// `admitted` is a member whose join card the owner answered here; without it the peer is one only this machine knows.
+const packOnly = async (needs: object = {}, admitted = true) => {
+  save(join(home, 'config.json'), JSON.stringify({ needs: { notify: join(home, 'notify'), ...needs } }));
+  save(join(home, 'peers.json'), JSON.stringify([]));
+  const id = `join-${randomUUID()}`;
+  if (admitted) {
+    await create('Desk wants to join the pack', ['Allow', 'Not now'], { id, class: 'join' });
+    await answer(id, 1, 'imessage');
+    await vi.waitFor(() => expect(messages()).toContain(id)); // The detached notifier has finished with it.
+  }
+  save(join(home, 'peers.json'), JSON.stringify([{ ...peer, joinCard: admitted ? id : undefined }]));
+  rmSync(join(home, 'messages'), { force: true });
+};
+const fold = ['Absorb them', 'Just use them there', 'Not now'];
+const holds = 'Desk holds 2 things this machine lacks';
+
+it('answers what an admitted member offers, with no setup, and tells nobody', async () => {
+  await packOnly();
+  expect(await switchStandIn('status')).toBe('Stand-in on: The pack (known-reversible, built in)');
+  const absorbed = await create(holds, fold, { class: 'absorb-fold', ctx: 'Run peer code here?\n2 brainstem agents' });
+  const version = await create('rain: version ab12 scores higher', ['Use it', 'Keep mine', 'Show why'], { class: 'collapse' });
+  for (const card of [absorbed, version]) {
+    expect(await readAnswer(card.id)).toMatchObject({ choice: 1, by: 'The pack for owner', standIn: true });
+  }
+  expect(await history()).toMatchObject([
+    { card: absorbed.id, class: 'absorb-fold', decision: 'accepted', choice: 1, hash: 'built-in',
+      reason: 'Known to the owner; can be undone', facts: { from: pin, known: true, vouchedBy: ['the owner'] } },
+    { card: version.id, class: 'collapse', decision: 'accepted', choice: 1, hash: 'built-in' },
+  ]);
+  expect(await listOpen()).toEqual([]);
+  expect(existsSync(join(home, 'messages'))).toBe(false);
+  // The owner still wins afterwards.
+  await answer(absorbed.id, 3, 'imessage');
+  expect(await readAnswer(absorbed.id)).toMatchObject({ choice: 3, by: 'imessage' });
+  expect((await history()).at(-1)).toMatchObject({ decision: 'override', choice: 3 });
+});
+
+it('never trusts a lone member the owner did not admit here, such as the one a fresh install just joined', async () => {
+  await packOnly({}, false);
+  const absorbed = await create(holds, fold, { class: 'absorb-fold' });
+  const version = await create('rain: version ab12 scores higher', ['Use it', 'Keep mine', 'Show why'], { class: 'collapse' });
+  const unnamed = await create('Somebody holds 2 things this machine lacks', fold, { class: 'absorb-fold' });
+  expect(await history()).toMatchObject([
+    { card: absorbed.id, decision: 'deferred', choice: null, reason: 'From a member only this machine knows', facts: { from: pin, known: false } },
+    { card: version.id, decision: 'deferred', reason: 'From a member only this machine knows' },
+    { card: unnamed.id, decision: 'deferred', reason: 'From a member only this machine knows', facts: { known: false } },
+  ]);
+  await vi.waitFor(() => expect(messages().sort()).toEqual([absorbed.id, version.id, unnamed.id].sort()));
+});
+
+it('takes no member for another whose name its own begins with', async () => {
+  await packOnly();
+  const [desk] = peers(home);
+  const evil = { ...peer, id: 'B'.repeat(43), name: `${holds}. Evil` };
+  save(join(home, 'peers.json'), JSON.stringify([desk, evil]));
+  await create(`${evil.name} holds 1 thing this machine lacks`, fold, { class: 'absorb-fold' });
+  expect((await history()).at(-1)).toMatchObject({ decision: 'deferred', facts: { from: evil.id, known: false } });
+  await create('Desk holds 1 thing this machine lacks', fold, { class: 'absorb-fold' });
+  expect((await history()).at(-1)).toMatchObject({ decision: 'accepted', facts: { from: desk.id } });
+  // A version can come from any of them, so one that nobody knows is enough to ask.
+  await create('rain: version ab12 scores higher', ['Use it', 'Keep mine', 'Show why'], { class: 'collapse' });
+  expect((await history()).at(-1)).toMatchObject({ class: 'collapse', decision: 'deferred', reason: 'From a member only this machine knows' });
+  await vi.waitFor(() => expect(messages()).toHaveLength(2));
+});
+
+it('cannot tell two members with one name apart, so the owner decides', async () => {
+  await packOnly();
+  const [desk] = peers(home);
+  for (const both of [[desk, { ...peer, id: 'B'.repeat(43) }], [{ ...peer, id: 'B'.repeat(43) }, desk]]) {
+    save(join(home, 'peers.json'), JSON.stringify(both));
+    await create(holds, fold, { class: 'absorb-fold' });
+    expect((await history()).at(-1)).toMatchObject({ decision: 'deferred', facts: { known: false } });
+  }
+  await vi.waitFor(() => expect(messages()).toHaveLength(2));
+});
+
+it('asks the owner about a first version, which has none to go back to', async () => {
+  await packOnly();
+  const card = await create('rain: version ab12 scores 9. Use it?', ['Use it', 'Keep mine', 'Show why'],
+    { class: 'collapse', ctx: 'Margin 3\nab12: score 9\nFirst version: there is none to go back to' });
+  expect(await history()).toMatchObject([{ decision: 'deferred', reason: 'Cannot be undone: the first version' }]);
+  await vi.waitFor(() => expect(messages()).toEqual([card.id]));
+});
+
+it('a yes of the pack that the owner turns into a no unpairs the machine, and never counts as the owner\'s yes', async () => {
+  await packOnly();
+  const id = `join-${randomUUID()}`;
+  await create('Desk wants to join the pack', ['Allow', 'Not now'], { id, class: 'join' });
+  await answer(id, 1, 'The pack for owner', home, true);
+  save(join(home, 'peers.json'), JSON.stringify([{ ...peer, joinCard: id }]));
+  expect(await ownerSaidYes(home, id)).toBe(false);
+  await answer(id, 2, 'imessage');
+  expect(peers(home)).toEqual([]);
+  expect(turnedAway(home)).toEqual([pin]);
+  expect(await ownerSaidYes(home, id)).toBe(false);
+  rmSync(join(home, 'needs', `${id}.answer.json`)); // Tidied away: the log still knows.
+  expect(await ownerSaidYes(home, id)).toBe(false);
+  await vi.waitFor(() => expect(messages()).toContain(id));
+});
+
+it('does not take in again by itself what the owner took back, also with auto-approve on', async () => {
+  await packOnly();
+  const there = join(home, 'there'), [desk] = peers(home);
+  mkdirSync(join(there, 'workspace'), { recursive: true });
+  writeFileSync(join(there, 'workspace', 'SOUL.md'), 'beside');
+  const { card } = await scan(home, desk, holdings(there));
+  expect((await scan(home, desk, holdings(there))).status).toBe('approved');
+  const items = wanted(home, desk);
+  await receive(home, desk, { id: scanned(home, desk)!.checkpoint!, payloads: items.map(i => fetchHolding(there, i)) });
+  await undo(card!);
+  rmSync(join(home, 'absorb', 'checkpoints'), { recursive: true }); // As Tidy does after a month.
+  writeFileSync(join(there, 'workspace', 'SOUL.md'), 'beside, changed a little');
+  const again = await scan(home, desk, holdings(there));
+  expect((await scan(home, desk, holdings(there))).status).toBe('waiting for an answer');
+  expect(wanted(home, desk)).toEqual([]);
+  expect((await history()).at(-1)).toMatchObject({ card: again.card, decision: 'deferred', reason: 'You took this back before' });
+  await switchAuto('on');
+  expect(await readAnswer(again.card!)).toBeNull();
+  await vi.waitFor(() => expect(messages()).toContain(again.card));
+});
+
+it('does not answer once it is switched off while it was asking the other members', async () => {
+  await packOnly();
+  const vouch = await import('../../lan/vouch.js');
+  vi.spyOn(vouch, 'trusted').mockImplementationOnce(async () => { await switchStandIn('off'); return ['the owner']; });
+  const card = await create(holds, fold, { class: 'absorb-fold' });
+  expect(await readAnswer(card.id)).toBeNull();
+  expect(await history()).toMatchObject([{ decision: 'deferred', reason: 'Stand-in off or policy changed' }]);
+  await vi.waitFor(() => expect(messages()).toEqual([card.id]));
+});
+
+it('leaves large items and unsaved work to the owner, as absorb does even when it folds by itself', async () => {
+  await packOnly();
+  const large = await create(holds, fold, { class: 'absorb-fold', ctx: 'Run peer code here?\nLarge: big_agent.py (9000000 bytes)' });
+  const work = await create('Desk: take in unsaved work for openrappter?', fold, { class: 'absorb-fold' });
+  const version = await create('rain: version ab12 scores higher', ['Use it', 'Keep mine', 'Show why'],
+    { class: 'collapse', ctx: 'Margin 3\nab12: score 9\nLarge: rain' });
+  expect(await history()).toMatchObject([
+    { card: large.id, decision: 'deferred', reason: 'Large item: the owner decides' },
+    { card: work.id, decision: 'deferred', reason: 'Unsaved work: the owner decides' },
+    { card: version.id, decision: 'deferred', reason: 'Large item: the owner decides' },
+  ]);
+  expect(await listOpen()).toHaveLength(3);
+});
+
+it.each(['other', 'task', 'memory', 'paid', 'publish', 'delete', 'create-remote', 'invite', 'restart', 'tidy'] as const)(
+  'leaves a %s card to the owner', async kind => {
+    await packOnly();
+    const card = await create('Do it?', ['Absorb them', 'Not now'], { class: kind });
+    expect(await readAnswer(card.id)).toBeNull();
+    expect(await history()).toMatchObject([{ decision: 'deferred', choice: null, reason: 'The owner decides this kind of card' }]);
+    await vi.waitFor(() => expect(messages()).toEqual([card.id]));
+  });
+
+it('leaves an unfamiliar card and an unknown joiner to the owner', async () => {
+  await packOnly();
+  const odd = await create(holds, ['Not now', 'Absorb them'], { class: 'absorb-fold' });
+  const join_ = await create('Stranger wants to join the pack', ['Allow', 'Not now'], { class: 'join' });
+  expect(await history()).toMatchObject([
+    { card: odd.id, decision: 'deferred', reason: 'Unfamiliar card' },
+    { card: join_.id, decision: 'deferred', reason: 'No pack member knows this machine' },
+  ]);
+  expect(await listOpen()).toHaveLength(2);
+  const card = { ...odd, opts: [{ label: 'Allow' }, { label: 'Not now' }] };
+  expect(rules(card, 'join', { joiner: pin, known: true, vouchedBy: ['Desk'] })).toEqual({ choice: 1, reason: 'Already paired with Desk' });
+  expect(rules(card, 'join', { joiner: pin, known: false, vouchedBy: [] }).choice).toBeUndefined();
+  await vi.waitFor(() => expect(messages().sort()).toEqual([odd.id, join_.id].sort())); // The owner is told of both.
+});
+
+it('stays out of it without a pack, and when the owner says off in any of three ways', async () => {
+  save(join(home, 'config.json'), JSON.stringify({ needs: { notify: join(home, 'notify') } }));
+  expect(await switchStandIn('status')).toBe('Stand-in off (this machine has no pack yet)');
+  // The owner is told of each; the notifier runs by itself and must be done before the folder goes.
+  const told = (...ids: string[]) => vi.waitFor(() => { for (const id of ids) expect(messages()).toContain(id); });
+  const alone = await create(holds, fold, { class: 'absorb-fold' });
+  await told(alone.id);
+  await packOnly({ standIn: false });
+  expect(await switchStandIn('status')).toBe('Stand-in off');
+  const refused = await create(holds, fold, { class: 'absorb-fold' });
+  await told(refused.id);
+  await packOnly();
+  vi.stubEnv('OPENRAPPTER_STAND_IN', 'off');
+  expect(await switchStandIn('status')).toBe('Stand-in off');
+  const env = await create(holds, fold, { class: 'absorb-fold' });
+  vi.stubEnv('OPENRAPPTER_STAND_IN', '');
+  expect(await switchStandIn('off')).toBe('Stand-in off');
+  const file = await create(holds, fold, { class: 'absorb-fold' });
+  expect((await history()).filter(row => row.class === 'absorb-fold')).toEqual([]);
+  expect((await listOpen()).map(c => c.id)).toEqual([alone.id, refused.id, env.id, file.id]);
+  expect(await switchStandIn('on')).toBe('Stand-in on: The pack (known-reversible, built in)');
+  expect(policy(home, join(home, 'needs'))).toMatchObject({ name: 'The pack', builtin: true, known: [] });
+  await told(env.id, file.id);
+});
+
+it('OPENRAPPTER_STAND_IN=off holds auto-approve too', async () => {
+  await packOnly();
+  await switchAuto('on');
+  expect(auto(join(home, 'needs'))).toBeDefined();
+  vi.stubEnv('OPENRAPPTER_STAND_IN', 'off');
+  expect(auto(join(home, 'needs'))).toBeUndefined();
+  expect(await switchAuto('status')).toContain('Held by');
+  const card = await create('Restart?', ['Yes', 'Not now'], { class: 'restart' });
+  expect(await readAnswer(card.id)).toBeNull();
+  await vi.waitFor(() => expect(messages()).toContain(card.id));
+});
+
+it('leaves a mirrored card alone also when it is found later', async () => {
+  await packOnly();
+  const card = await create('rain: version ab12 scores higher', ['Use it', 'Keep mine', 'Show why'], { class: 'collapse', source: 'relay:Desk' });
+  expect(await readAnswer(card.id)).toBeNull();
+  expect((await history()).filter(r => r.decision === 'accepted')).toEqual([]);
+  await vi.waitFor(() => expect(messages()).toContain(card.id));
+});
+
+it('answers only its own machine\'s cards: a mirrored card is the origin\'s to decide', async () => {
+  await packOnly();
+  const offer = { ticket: randomUUID(), card: { title: holds, class: 'absorb-fold' as const, expires: null,
+    opts: fold.map(label => ({ label })) } };
+  await mirror(home, peer, offer);
+  expect((await history()).at(-1)).toMatchObject({ class: 'absorb-fold', decision: 'deferred', choice: null,
+    reason: 'Left to the machine that asked', facts: { relay: pin } });
+  expect(await mirrorResults(home, peer)).toEqual([]);
+  await vi.waitFor(() => expect(messages()).toHaveLength(1));
+});
+
+it('lets a relay\'s named stand-in answer what the pack left, unless the owner turned the stand-in off at the origin', async () => {
+  const origin = join(home, 'origin');
+  mkdirSync(origin);
+  save(join(origin, 'peers.json'), JSON.stringify([peer]));
+  save(join(origin, 'config.json'), JSON.stringify({ needs: { relay: peer.name } }));
+  const card = await create('Restart?', ['Yes', 'Not now'], { class: 'restart' }, origin);
+  expect(card.standInAsked).toBeUndefined();
+  const [offer] = await cardOffers(origin, peer);
+  expect(offer.card?.standInAsked).toBe(false);
+  save(join(origin, 'config.json'), JSON.stringify({ needs: { relay: peer.name, standIn: false } }));
+  const [held] = await cardOffers(origin, peer);
+  expect(held.card?.standInAsked).toBe(true);
+  expect(await acceptResult(origin, peer, { ticket: held.ticket, reply: { choice: 1, by: 'Test for owner', standIn: true } })).toBe(false);
+  expect(await readAnswer(card.id, origin)).toBeNull();
+});
+
+it('reports an earlier day of pack answers once, lists only what the pack answered, and retries a failed send', async () => {
+  await packOnly();
+  const card = await create(holds, fold, { class: 'absorb-fold' });
+  for (let i = 0; i < 9; i++) await create(`Notice ${i}`, ['Got it'], { class: 'other' });
+  await vi.waitFor(() => expect(messages()).toHaveLength(9));
+  rmSync(join(home, 'messages'));
+  const tomorrow = new Date(Date.now() + 86_400_000);
+  const day = new Date().toISOString().slice(0, 10);
+  const file = join(home, 'needs', `stand-in-pack-${day}.txt`);
+  expect(await reportEarlier()).toEqual([]); // Today is not over.
+
+  // A notifier that fails leaves the day unreported, so the next pass sends it.
+  const notify = readFileSync(join(home, 'notify'), 'utf8');
+  writeFileSync(join(home, 'notify'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  expect(await reportEarlier(tomorrow)).toEqual([]);
+  expect(existsSync(file)).toBe(false);
+  writeFileSync(join(home, 'notify'), notify, { mode: 0o700 });
+
+  // Asking for today's full digest by hand does not use up the report.
+  expect(await digest()).toBe('Stand-in digest sent');
+  expect(await reportEarlier(tomorrow)).toEqual([day]);
+  expect(await reportEarlier(tomorrow)).toEqual([]);
+  expect(messages()).toEqual(['digest', 'digest']);
+  expect(readFileSync(file, 'utf8')).toBe(
+    `The pack answered 1 card for you on ${day}\nDesk holds 2 things this machine lac\nAbsorb them\n${card.id}\n` +
+    'Undo one: openrappter needs stand-in undo <card>\n');
+
+  // No notifier here: the report rides the approval relay as one open-ended card that holds no restart.
+  rmSync(file);
+  save(join(home, 'config.json'), JSON.stringify({ needs: { relay: peer.name } }));
+  const stale = await create('The pack answered 3 cards for you on 2026-01-01', ['Got it'], { id: 'stand-in-report-2026-01-01' });
+  expect(await reportEarlier(tomorrow)).toEqual([day]);
+  const notice = (await listOpen()).find(c => c.id === `stand-in-report-${day}`)!;
+  expect(notice).toMatchObject({ title: `The pack answered 1 card for you on ${day}`, opts: [{ label: 'Got it' }],
+    class: 'other', expires: null });
+  expect(notice.gateway).toBeUndefined();
+  expect(notice.ctx).toContain('Absorb them');
+  expect((await listOpen()).some(c => c.id === stale.id)).toBe(false);
+  expect((await cardOffers(home, peer)).some(o => o.card?.title === notice.title)).toBe(true);
+  expect(await reportEarlier(tomorrow)).toEqual([]);
+  expect(await readAnswer(card.id)).toMatchObject({ choice: 1 });
+
+  // With no route at all it keeps trying later; the decisions stay in the log.
+  rmSync(file);
+  save(join(home, 'config.json'), JSON.stringify({}));
+  expect(await reportEarlier(tomorrow)).toEqual([]);
+  expect(existsSync(file)).toBe(false);
 });
 
 // Auto-approve: no stand-in command is configured in these tests, so every accepted answer comes from the switch.

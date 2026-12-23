@@ -83,7 +83,9 @@ export function noteAway(home: string, id: string, now = Date.now()) {
 
 export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[]; passed?: string[]; proven?: string[];
   /** It takes only what another member has proven. */
-  after?: boolean }
+  after?: boolean;
+  /** Its owner is asked first; when it last looked for a build; what it waits for, in its own words (says.ts). For showing only: nothing is decided by it. */
+  asks?: boolean; looked?: number; waits?: string }
 
 /** What the paired members learn about builds: `bad` stops them, `passed` only says not to wait for this machine. */
 export function verdicts(s: State) {
@@ -152,6 +154,19 @@ export function choose(s: State, members: Member[], self: string, now: number, s
 }
 
 /**
+ * Who holds up a pack that waits for a proven build: the member that goes first, once it has stayed on its build for longer than
+ * looking for one and trying it take. A time and not "for 5 hours": the waiting list knows a line by its text.
+ */
+function held(s: State, members: Member[], now: number): string {
+  const first = members.filter(m => m.follows && m.after === false).sort((a, b) => a.id < b.id ? -1 : 1)[0];
+  const still = first && s.still[first.id];
+  if (!still || still.build !== first.build || now - still.at < 3 * 3_600_000) return '';
+  const since = new Date(still.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const why = first.asks ? '. It asks its owner first' : first.waits ? `. It says: ${first.waits}` : '';
+  return `. ${first.name} goes first and has taken none since ${since}${why}`;
+}
+
+/**
  * Whether this member should take a build now. The lowest id goes first; each next member waits until every member
  * before it has run the build for the soak time, nobody moves while another member is still soaking, and nobody takes
  * a build that any member put back. A member that never moves holds the others for a day, no longer.
@@ -177,7 +192,7 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   // A trial of another build says nothing about one that is proven already.
   const soaking = members.find(m => m.build && (proven ? m.build === build : all.includes(m.build)) && m.since !== undefined && now - m.since < soakMs);
   if (soaking) return { action: 'wait', line: `${soaking.name} is trying build ${soaking.build}; waiting until it has run for ${minutes} minutes` };
-  if (input.onlyProven && !proven) return { action: 'wait', line: `Build ${build} is out; this machine waits until another one has run it for ${minutes} minutes` };
+  if (input.onlyProven && !proven) return { action: 'wait', line: `Build ${build} is out; this machine waits until another one has run it for ${minutes} minutes${held(s, members, now)}` };
   const first = lower(s, members, self, target, now, soakMs);
   if (first) {
     return { action: 'wait', line: `${first.name} takes build ${build} first; this machine follows ${minutes} minutes after it` };

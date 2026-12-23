@@ -18,7 +18,7 @@ import { promisify } from 'util';
 import { isBuiltin } from 'node:module';
 import fs from 'fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'path';
 import { tmpdir } from 'node:os';
 import { HOME_DIR } from '../env.js';
@@ -146,8 +146,8 @@ export class LearnNewAgent extends BasicAgent {
           },
           action: {
             type: 'string',
-            description: 'Action to perform. "mend" writes an ability that was learned (name) anew because it gives wrong answers; description then says what is wrong.',
-            enum: ['create', 'mend', 'list', 'delete'],
+            description: 'Action to perform. "mend" writes an ability that was learned (name) anew because it gives wrong answers; description then says what is wrong. "delete" puts an ability away; "restore" brings back one that was put away.',
+            enum: ['create', 'mend', 'list', 'delete', 'restore'],
           },
           query: {
             type: 'string',
@@ -187,8 +187,8 @@ export class LearnNewAgent extends BasicAgent {
     try {
       const policy = this.policy ?? approvalPolicy();
       if (policy === 'deny') return blocked('declined');
-      return action === 'delete'
-        ? await this.deleteAgent(name || description, policy)
+      return action === 'delete' ? await this.deleteAgent(name || description)
+        : action === 'restore' ? await this.restoreAgent(name || description, policy)
         : action === 'mend' ? await this.mend(name, description, policy)
         : await this.createAgent(description, name, policy);
     } catch (error) {
@@ -724,7 +724,7 @@ ${performBody}
   private async hotLoadAgent(
     filePath: string,
     missingDeps: string[],
-    agentName: string,
+    agentName?: string,
     trial?: Trial,
     use = true,
   ): Promise<{ success: boolean; agent?: BasicAgent; failed?: { writer: string; person: string }; untried?: boolean; error?: string; hint?: string; installed_deps?: string[] }> {
@@ -765,11 +765,11 @@ ${performBody}
 
       // Instantiate and register
       const instance = new AgentClass() as BasicAgent;
-      const wrong = unfit(instance) ?? (instance.metadata.name === agentName ? undefined : `it calls itself ${instance.metadata.name}, not ${agentName}`);
+      const wrong = unfit(instance) ?? (!agentName || instance.metadata.name === agentName ? undefined : `it calls itself ${instance.metadata.name}, not ${agentName}`);
       if (wrong) return { success: false, error: wrong };
       if (use) {
         grew(instance, filePath);
-        this.loadedAgents.set(agentName, instance);
+        this.loadedAgents.set(agentName ?? instance.metadata.name, instance);
       }
 
       const result: { success: boolean; agent: BasicAgent; untried?: boolean; installed_deps?: string[] } = { success: true, agent: instance, ...(skipped ? { untried: true } : {}) };
@@ -873,7 +873,39 @@ ${performBody}
 
   // ── Delete ───────────────────────────────────────────────────────
 
-  private async deleteAgent(name: string, policy: ApprovalPolicy): Promise<string> {
+  /** Where a deleted ability lies. No loader looks into a folder in here, and nothing is ever taken out but by `restore`. */
+  private readonly putAway = () => path.join(this.agentsDir, '.put-away');
+
+  /** Brings back what `delete` put away last. It loads code that somebody wanted gone, so it asks, as for a new one. */
+  private async restoreAgent(name: string, policy: ApprovalPolicy): Promise<string> {
+    const error = (message: string) => JSON.stringify({ status: 'error', message });
+    if (!name) return error('Please provide the name of the ability to bring back.');
+    const wanted = `${this.toSnakeCase(this.sanitizeName(name))}_agent.js`;
+    // Named by the time it was put away: the last one of that name is the one meant.
+    const kept = (await fs.readdir(this.putAway()).catch(() => [] as string[])).map(file => /^(\d+)-(.+)$/.exec(file))
+      .filter(m => m?.[2] === wanted).sort((a, b) => Number(b![1]) - Number(a![1]))[0];
+    if (!kept) return error(`No ability called '${name}' was put away.`);
+    const filePath = path.join(this.agentsDir, wanted), from = path.join(this.putAway(), kept[0]);
+    if (existsSync(filePath)) return error(`There is an ability called '${name}' now. Delete that one first.`);
+    const decision = await askFirst('create', `OpenRappter wants to bring back ${wanted}.`, `Put away ${new Date(Number(kept[1])).toISOString().slice(0, 10)}. Its code is as it was then.`,
+      { session: this.approvals, approvalPolicy: policy, request: createHash('sha256').update(readFileSync(from)).digest('hex') });
+    if (decision !== 'allowed') return blocked(decision);
+    await fs.copyFile(from, filePath, constants.COPYFILE_EXCL);
+    const loaded = await this.hotLoadAgent(filePath, []);
+    if (!loaded.success) {
+      await fs.rm(filePath, { force: true }); // What was put away still lies there.
+      return error(`'${name}' does not load any more and stays put away: ${loaded.error}`);
+    }
+    // Its trial comes back too, so it is still looked at again; known() takes it for exactly this code only.
+    try {
+      if (existsSync(`${from}.before`)) await fs.rename(`${from}.before`, `${filePath}.before`);
+      if (existsSync(`${from}.learned`)) this.put(wanted, JSON.parse(readFileSync(`${from}.learned`, 'utf8')) as Learned);
+    } catch (e) { console.error(`${name} is back, but will not be looked at again:`, e); }
+    for (const rest of ['', '.learned', '.before']) await fs.rm(from + rest, { force: true });
+    return JSON.stringify({ status: 'success', message: `'${name}' is back.`, file: filePath });
+  }
+
+  private async deleteAgent(name: string): Promise<string> {
     if (!name) {
       return JSON.stringify({
         status: 'error',
@@ -921,19 +953,20 @@ ${performBody}
     }
 
     try {
-      const decision = await askFirst('delete', `OpenRappter wants to delete ${fileName}.`,
-        filePath, { session: this.approvals, approvalPolicy: policy });
-      if (decision !== 'allowed') return blocked(decision);
-      await fs.unlink(filePath);
-      await fs.rm(`${filePath}.before`, { force: true });
-      if (this.list()[fileName]) this.put(fileName);
+      // Put away and not erased, so it can be undone and needs no card. What was known of it, and the version before, go with it.
+      await fs.mkdir(this.putAway(), { recursive: true });
+      const kept = path.join(this.putAway(), `${Date.now()}-${fileName}`), learned = this.list()[fileName];
+      if (learned) writeFileSync(`${kept}.learned`, JSON.stringify(learned), { mode: 0o600 });
+      await fs.rename(filePath, kept);
+      if (existsSync(`${filePath}.before`)) await fs.rename(`${filePath}.before`, `${kept}.before`);
+      if (learned) this.put(fileName);
       forget(homeDir(), filePath);
       // Also from what is in use: here, and by the Assistant (takeInLearned).
       this.gone.set(filePath, nextTurn());
       for (const [loaded, agent] of this.loadedAgents) if (grownAgents.get(agent)?.file === filePath) this.loadedAgents.delete(loaded);
       return JSON.stringify({
         status: 'success',
-        message: `Deleted agent '${name}'${existsSync(this.agentsDir) && readdirSync(this.agentsDir).some(other => other.startsWith(`${fileName}@`)) ? ', the file made here. A version of it that came from another machine is still in use' : ''}`,
+        message: `Deleted agent '${name}'. It is put away and can be brought back: ask me to restore it${existsSync(this.agentsDir) && readdirSync(this.agentsDir).some(other => other.startsWith(`${fileName}@`)) ? ', the file made here. A version of it that came from another machine is still in use' : ''}`,
         file: filePath,
       });
     } catch (e) {

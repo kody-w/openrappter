@@ -60,10 +60,10 @@ describe('LearnNewAgent', () => {
       expect(params.required).toEqual([]);
     });
 
-    it('action parameter should have enum: create, mend, list, delete', () => {
+    it('action parameter should have enum: create, mend, list, delete, restore', () => {
       const agent = new LearnNewAgentClass();
       const actionParam = agent.metadata.parameters.properties.action;
-      expect(actionParam.enum).toEqual(['create', 'mend', 'list', 'delete']);
+      expect(actionParam.enum).toEqual(['create', 'mend', 'list', 'delete', 'restore']);
     });
   });
 

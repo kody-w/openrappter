@@ -177,8 +177,9 @@ cannot promote a card. OpenRappter checks the proposed option itself.
 `absorb-fold` covers the selected holdings, including explicitly selected
 work; `collapse` is the scored version choice. Memory export is `memory`.
 Hatch invitations are `invite`. A task from a paired machine is `peer-task`. Computer use, local agent
-creation/learning and Claude permission requests are `task`. Agent deletion
-and permanent trash emptying are `delete`; reversible Tidy proposals are
+creation/learning, bringing back a deleted agent and Claude permission
+requests are `task`. Permanent trash emptying is `delete`; deleting a learned
+agent only puts it away, so it raises no card. Reversible Tidy proposals are
 `tidy`. Repository discovery, owner-sharing permissions, use-only snapshots,
 gateway client access, sign-in, pairing codes, join notices and lapses,
 Find results, visits, Claude notices, generic cards and unknown/missing
@@ -227,8 +228,8 @@ While it is on, the approving option (the recommended one, else the first) is ch
   collapse (not the first version of something: there is none to go back to); for an update use `openrappter update --rollback`. A restart or a finished task cannot be undone.
 - While it is on it answers in place of a configured stand-in command.
 - `--tasks` lets any paired machine start work here without asking. Once started, a task can write
-  files and run commands on the shell's safe list with no further card; computer use, creating an agent and deleting
-  one still ask. Use it on a pack you trust, and with `--always` only if you would let each of its machines do that at any time.
+  files and run commands on the shell's safe list with no further card; computer use, creating an agent and bringing
+  back a deleted one still ask. Use it on a pack you trust, and with `--always` only if you would let each of its machines do that at any time.
 - Not available on Windows yet, like any stand-in: nothing there checks that the switch file is private to you.
 
 ## Control, review and undo

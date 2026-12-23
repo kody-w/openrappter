@@ -8,7 +8,11 @@
  * Mirrors Python agents/git_agent.py
  */
 
-import { describe, it, expect } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { GitAgent } from '../../agents/GitAgent.js';
 import type { ExecFn } from '../../agents/GitAgent.js';
 import { BasicAgent } from '../../agents/BasicAgent.js';
@@ -19,7 +23,8 @@ import { BasicAgent } from '../../agents/BasicAgent.js';
  * for unrecognised commands.
  */
 function createMockExec(responses: Record<string, { stdout: string; stderr: string }>): ExecFn {
-  return (cmd: string, _cwd?: string) => {
+  return (program, args) => {
+    const cmd = [program, ...args].join(' ');
     for (const [pattern, response] of Object.entries(responses)) {
       if (cmd.includes(pattern)) {
         return response;
@@ -181,20 +186,20 @@ describe('GitAgent', () => {
 
   describe('log action', () => {
     it('should return parsed commits array from git log output', async () => {
-      const commit1 = JSON.stringify({
+      const commit1 = Object.values({
         hash: 'abc1234567890',
         short: 'abc1234',
         author: 'Alice',
         date: '2026-01-01 12:00:00 +0000',
         subject: 'feat: initial commit',
-      });
-      const commit2 = JSON.stringify({
+      }).join('\x1f');
+      const commit2 = Object.values({
         hash: 'def5678901234',
         short: 'def5678',
         author: 'Bob',
         date: '2026-01-02 09:00:00 +0000',
         subject: 'fix: bug squash',
-      });
+      }).join('\x1f');
       const exec = createMockExec({
         'git log': { stdout: `${commit1}\n${commit2}`, stderr: '' },
       });
@@ -212,8 +217,8 @@ describe('GitAgent', () => {
 
     it('should respect the count parameter in the git log command', async () => {
       const capturedCmds: string[] = [];
-      const capturingExec: ExecFn = (cmd) => {
-        capturedCmds.push(cmd);
+      const capturingExec: ExecFn = (program, args) => {
+        capturedCmds.push([program, ...args].join(' '));
         return { stdout: '', stderr: '' };
       };
       const agent = new GitAgent({ execFn: capturingExec });
@@ -270,7 +275,8 @@ describe('GitAgent', () => {
   describe('commit action', () => {
     it('should stage files and commit successfully with files and message', async () => {
       const capturedCmds: string[] = [];
-      const exec: ExecFn = (cmd) => {
+      const exec: ExecFn = (program, args) => {
+        const cmd = [program, ...args].join(' ');
         capturedCmds.push(cmd);
         if (cmd.includes('git commit')) {
           return { stdout: '[main abc1234] Add feature', stderr: '' };
@@ -418,6 +424,36 @@ describe('GitAgent', () => {
         expect(parsed).toHaveProperty('status');
         expect(parsed).toHaveProperty('action', action);
       }
+    });
+  });
+
+  describe('with a real git', () => {
+    let repo: string;
+    beforeEach(() => {
+      repo = mkdtempSync(join(tmpdir(), 'git agent '));
+      for (const args of [['init', '-q', '-b', 'main'], ['config', 'user.name', 'A'], ['config', 'user.email', 'a@invalid'], ['config', 'commit.gpgsign', 'false']]) execFileSync('git', args, { cwd: repo });
+      writeFileSync(join(repo, 'a file.txt'), 'x');
+    });
+    afterEach(() => rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+    const ask = async (kwargs: Record<string, unknown>) => JSON.parse(await new GitAgent({ cwd: repo }).perform(kwargs));
+
+    it('takes what it is given as text: nothing in it is run, and nothing is lost', async () => {
+      const message = 'Say "it\'s done"; `touch one` $(touch two) && touch three';
+      await ask({ action: 'commit', files: ['a file.txt'], message });
+      expect((await ask({ action: 'log' })).commits.map((c: { subject: string }) => c.subject)).toEqual([message]);
+      await ask({ action: 'branch', name: 'x;touch four' });
+      await ask({ action: 'log', count: '1;touch five' });
+      expect(readdirSync(repo).sort()).toEqual(['.git', 'a file.txt']);
+    });
+
+    it('takes no value for an option', async () => {
+      await ask({ action: 'commit', files: ['a file.txt'], message: 'one' });
+      expect((await ask({ action: 'log', count: '-output=out' })).status).toBe('error');
+      expect((await ask({ action: 'branch', name: '--orphan' })).status).toBe('error');
+      writeFileSync(join(repo, '--all'), 'x');
+      await ask({ action: 'commit', files: ['--all'], message: 'two' });
+      expect(execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8' }).split('\n')).toContain('--all');
+      expect(readdirSync(repo)).not.toContain('out');
     });
   });
 });

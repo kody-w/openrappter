@@ -8,7 +8,7 @@ import { findingId, findings, note, type Finding } from '../findings/index.js';
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
-  storeState, type Deps } from './index.js';
+  storeState, sweepLive, type Deps } from './index.js';
 import { tendBuilder } from './watch.js';
 import { z } from 'zod';
 
@@ -1803,4 +1803,24 @@ it('writes down a test that fails beside the others, and lets it go when all pas
   expect(open()).toHaveLength(2);
   noteShaky(home, [], []);
   expect(open()).toEqual([]);
+});
+
+it.skipIf(process.platform === 'win32')('ends the live member of a builder that was killed, and touches no other', async () => {
+  const gone = spawn(process.execPath, ['-e', '']); // Its number is nobody's now.
+  await new Promise(done => gone.once('exit', done));
+  const member = (name: string, builder?: string) => {
+    const entry = join(root, name, 'm', 'install', 'typescript', 'dist', 'index.js');
+    mkdirSync(join(entry, '..'), { recursive: true });
+    writeFileSync(entry, 'setTimeout(() => {}, 600000)');
+    if (builder) writeFileSync(join(root, name, 'builder'), builder);
+    return spawn(process.execPath, [realpathSync(entry), '--daemon'], { stdio: 'ignore' });
+  };
+  const left = member('live-aB3dEf', String(gone.pid)), busy = member('live-aB3dEg', String(process.pid)), other = member('live-aB3dEh');
+  try {
+    const ended = new Promise(done => left.once('exit', (_, signal) => done(signal)));
+    sweepLive(root);
+    expect(await ended).toBe('SIGKILL');
+    expect(['live-aB3dEf', 'live-aB3dEg', 'live-aB3dEh'].map(name => existsSync(join(root, name)))).toEqual([false, true, true]);
+    expect([busy, other].map(p => p.exitCode ?? p.signalCode)).toEqual([null, null]);
+  } finally { busy.kill(); other.kill(); }
 });

@@ -49,7 +49,7 @@ const pendingFlows = new Map<
 /**
  * Fetch the GitHub username for a given access token.
  */
-async function fetchGitHubUsername(token: string): Promise<string | undefined> {
+export async function fetchGitHubUsername(token: string): Promise<string | undefined> {
   try {
     const res = await fetch('https://api.github.com/user', {
       headers: {

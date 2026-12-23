@@ -106,6 +106,7 @@ the flag, npm's `ignore-scripts` setting makes a rebuild print success and build
 ## What it needs
 
 - A copy installed by the installer (a git checkout). A copy with no checkout is told to run the installer again.
+  It never takes a build by itself, so it tells the pack that it is updated by hand, and no member waits for it.
 - git, node and npm on the path, as the installer set them up.
 - A copy run from source (`npm run dev`, a workbench) never updates itself.
 

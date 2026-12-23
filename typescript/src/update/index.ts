@@ -21,7 +21,7 @@ import { call, unreachable } from '../lan/client.js';
 import { config, localPeer, peers, save } from '../lan/peers.js';
 import { create } from '../needs/index.js';
 import { databaseState, type DatabaseState } from '../storage/native.js';
-import { isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
+import { hasCheckout, installFolder, isAway, short, again, tried, storeState, updateSettings, updateState, type State } from './state.js';
 export * from './state.js';
 
 const exec = promisify(execFile);
@@ -39,8 +39,8 @@ function journal(home: string, entry: Record<string, unknown>) {
   }
 }
 
-/** The checkout this code runs from: typescript/dist/update (or src/update) sits three folders below it. */
-export const installRoot = () => realpathSync(fileURLToPath(new URL('../../../', import.meta.url)));
+/** The checkout this code runs from. */
+export const installRoot = () => realpathSync(installFolder);
 const updater = fileURLToPath(new URL('../../bin/update-install.cjs', import.meta.url));
 
 async function git(root: string, ...args: string[]) {
@@ -61,7 +61,7 @@ export type Check =
  * stands against that build instead, which must be part of the channel.
  */
 export async function check(home: string, root = installRoot(), to?: string): Promise<Check> {
-  if (!existsSync(join(root, '.git'))) return { status: 'no-checkout', root };
+  if (!hasCheckout(root)) return { status: 'no-checkout', root };
   const { channel } = updateSettings(home);
   const current = await git(root, 'rev-parse', 'HEAD');
   const deepen = await git(root, 'rev-parse', '--is-shallow-repository') === 'true' ? ['--unshallow'] : [];

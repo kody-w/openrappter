@@ -1080,7 +1080,8 @@ describe('what the others are told of updating here', () => {
 
 describe('who takes a new build first', () => {
   let home: string;
-  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'first-')); });
+  // The home also stands in for the folder the code runs from, with a checkout, whatever these tests run from.
+  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'first-')); mkdirSync(join(home, '.git')); });
   afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const here = (update: object, enabled = true) => writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Here', enabled }, update }));
   // Ids are base64url: a space comes before each of them, a tilde after.
@@ -1088,7 +1089,7 @@ describe('who takes a new build first', () => {
 
   it('is the lowest that follows builds and does not wait for others, as each says of itself', async () => {
     here({ mode: 'auto' });
-    const first = async (...others: Member[]) => (await builds(home, async () => others)).filter(m => m.first).map(m => m.name);
+    const first = async (...others: Member[]) => (await builds(home, async () => others, home)).filter(m => m.first).map(m => m.name);
     expect(await first(low, high)).toEqual(['Low']);
     expect(await first({ ...low, after: true }, high)).toEqual(['Here']);
     expect(await first({ ...low, follows: false }, high)).toEqual(['Here']);
@@ -1098,11 +1099,11 @@ describe('who takes a new build first', () => {
     here({ mode: 'off' });
     expect(await first(high)).toEqual(['High']);
     here({ mode: 'auto' }, false);
-    expect(await builds(home, async () => [low])).toEqual([]);
+    expect(await builds(home, async () => [low], home)).toEqual([]);
   });
 
   it('is said in words, on lines that fit a phone, and says of the pack only what every machine told', async () => {
-    const said = async (...others: Member[]) => buildLines(await builds(home, async () => others));
+    const said = async (...others: Member[]) => buildLines(await builds(home, async () => others, home));
     here({ mode: 'auto', onlyProven: true });
     const waits = 'waits until another has proven it', unknown = ['Which one goes first is not known:', 'not every machine says.'];
     const lines = await said({ ...low, after: true }, { ...high, follows: false }, { id: '}', name: 'Mute' });
@@ -1114,7 +1115,7 @@ describe('who takes a new build first', () => {
     expect((await said(high)).slice(-1)).toEqual(['is first in line for a new build']);
     // Why one stays on its build, in its own words: nobody has to go there and look.
     const now = Date.now(), why = `Build 0123abcd is out; it is taken when this machine has memory to spare ${'x'.repeat(50)}`;
-    const told = buildLines(await builds(home, async () => [{ ...low, looked: now - 7 * 3_600_000, waits: why, asks: true }]), now);
+    const told = buildLines(await builds(home, async () => [{ ...low, looked: now - 7 * 3_600_000, waits: why, asks: true }], home), now);
     expect(told.slice(0, 4)).toEqual(['Low: aaaaaaaa', 'is first in line, and asks you', 'looked for a build 7 h ago', 'Build 0123abcd is out; it is taken when']);
     expect(told.join('')).toContain('x'.repeat(40));
     for (const text of told) expect(text.length).toBeLessThanOrEqual(40);

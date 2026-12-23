@@ -1,6 +1,7 @@
 // Update settings and what this machine remembers about builds. Kept free of gateway imports: the LAN server reads it.
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { config, save } from '../lan/peers.js';
 
@@ -20,6 +21,12 @@ export const settings = z.object({
 }).catch({ mode: 'ask', channel: 'main', soakMinutes: 30, minFreeGB: 1, onlyProven: true });
 export type Settings = z.infer<typeof settings>;
 export const updateSettings = (home: string) => settings.parse(config(home).data.update ?? {});
+
+/** The folder this code runs from: typescript/dist/update (or src/update) sits three folders below it. */
+export const installFolder = fileURLToPath(new URL('../../../', import.meta.url));
+export const hasCheckout = (root: string) => existsSync(join(root, '.git'));
+/** What the pack is told: whether this machine takes builds by itself or asks about them. Without a checkout it does neither. */
+export const follows = (home: string, root = installFolder) => updateSettings(home).mode !== 'off' && hasCheckout(root);
 
 const state = z.object({
   /**

@@ -12,7 +12,7 @@ import { create, get, listOpen, readAnswer, withdraw, type Answer } from '../nee
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
 import { says } from './says.js';
-import { choose, decide, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type Settings, type State } from './state.js';
+import { choose, decide, follows, short, storeState, watchMembers, tried, updateSettings, updateState, type Member, type Settings, type State } from './state.js';
 
 const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]+/g, ' ').trim();
 const info = z.object({ build: z.string().optional(), since: z.number().optional(), follows: z.boolean().optional(),
@@ -39,11 +39,11 @@ export interface Build { name: string; build?: string; here: boolean; /** Left o
  * Which build each machine runs, and which one tries a new one first: the lowest id among those that follow builds and do not wait
  * for others, as decide() has it. Each machine answers for itself. Empty when the pack is switched off here.
  */
-export async function builds(home: string, ask = members): Promise<Build[]> {
+export async function builds(home: string, ask = members, root?: string): Promise<Build[]> {
   const { lan } = config(home);
   if (!lan.enabled) return [];
-  const local = await localPeer(home, lan), { mode, onlyProven } = updateSettings(home);
-  const all = [{ id: local.id, name: local.name, build: BUILD, follows: mode !== 'off', after: !!onlyProven, ...says(home), here: true }, ...(await ask(local)).map(m => ({ ...m, here: false }))]
+  const local = await localPeer(home, lan), { onlyProven } = updateSettings(home);
+  const all = [{ id: local.id, name: local.name, build: BUILD, follows: follows(home, root), after: !!onlyProven, ...says(home), here: true }, ...(await ask(local)).map(m => ({ ...m, here: false }))]
     .sort((a, b) => a.id < b.id ? -1 : 1);
   const first = all.find(m => m.follows && !m.after);
   return all.map(({ name, build, follows, after, here, id, asks, looked, waits }) => ({ name, build, follows, after, here, first: id === first?.id,

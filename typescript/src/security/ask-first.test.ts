@@ -191,3 +191,47 @@ it.each(['full', 'deny'] as const)('honors %s for both agents without cards', as
   expect((await fs.readdir(root)).includes('notes_agent.js')).toBe(policy === 'full');
   expect(await listOpen()).toEqual([]);
 });
+
+it('says that only the card counts, and makes what was shown when asked again in other words', async () => {
+  const agent = new Generator(join(root, 'agents'));
+  const ask = async (description: string, name?: string) => JSON.parse(await agent.perform({ action: 'create', description, name }));
+  const first = await ask('An agent called QuoteOfTheDay that gives an inspiring quote for motivation');
+  expect(first).toMatchObject({ approval: 'pending', message: waiting, next: expect.stringMatching(/an OK said in this chat does not/) });
+  const [card] = await listOpen();
+  expect(card.title).toContain('create and load QuoteOfTheDay.');
+  // Said in the chat, it is asked for again: the same card, and nothing is made.
+  expect((await ask('Gives an inspiring quote whenever motivation is asked for', 'QuoteOfTheDay')).approval).toBe('pending');
+  expect(await listOpen()).toHaveLength(1);
+  expect(await fs.readdir(join(root, 'agents')).catch(() => [])).toEqual([]);
+  await answer(card.id, 1, 'cli');
+  expect(await ask('Gives an inspiring quote whenever motivation is asked for', 'QuoteOfTheDay')).toMatchObject({ status: 'success' });
+  expect(await fs.readdir(join(root, 'agents'))).toContain('quote_of_the_day_agent.js');
+  // Another wish under a name that waits is another card.
+  await ask('Sorts photos by year', 'Helper');
+  await ask('Reads invoices aloud', 'Helper');
+  expect((await listOpen()).filter(c => c.title.includes('Helper'))).toHaveLength(2);
+});
+
+it('makes what was allowed, whatever it is asked for again', async () => {
+  const agent = new Generator(join(root, 'agents'));
+  const ask = async (kwargs: object) => JSON.parse(await agent.perform({ action: 'create', ...kwargs }));
+  await ask({ description: 'An agent called QuoteOfTheDay that gives an inspiring quote for motivation' });
+  await ask({ description: 'Reads invoices aloud', name: 'Invoices' });
+  const card = (await listOpen()).find(c => c.title.includes('QuoteOfTheDay'))!;
+  await answer(card.id, 1, 'cli');
+  // Neither its name nor its words.
+  expect(await ask({ description: 'When somebody feels down, cheer them up' })).toMatchObject({ status: 'success', first: expect.stringContaining('QuoteOfTheDay') });
+  expect(await fs.readdir(join(root, 'agents'))).toEqual(['quote_of_the_day_agent.js']);
+  // Used up, and the one that nobody answered is still not made.
+  expect((await ask({ description: 'When somebody feels down, cheer them up' })).approval).toBe('pending');
+  const declined = (await listOpen()).find(c => c.title.includes('Invoices'))!;
+  await answer(declined.id, 2, 'cli');
+  expect((await ask({ description: 'Waters the plants' })).approval).toBe('pending');
+  expect(await fs.readdir(join(root, 'agents'))).toEqual(['quote_of_the_day_agent.js']);
+});
+
+it('takes the name the person gave, and only a name', async () => {
+  const agent = new Generator(join(root, 'agents')) as unknown as { generateName(text: string): string };
+  expect(['a new agent called QuoteOfTheDay that quotes', 'one named "daily" for news', 'called every morning to fetch news'].map(text => agent.generateName(text)))
+    .toEqual(['QuoteOfTheDay', 'daily', 'CalledEvery']);
+});

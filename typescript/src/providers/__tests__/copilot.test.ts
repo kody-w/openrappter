@@ -557,6 +557,39 @@ describe('CopilotProvider.chat (mocked)', () => {
     expect(clear).toHaveBeenCalledOnce();
   });
 
+  it('says until when the service is closed instead of waiting for hours, and does not ask it again before', async () => {
+    const tokens = await import('../copilot-token.js');
+    const { CopilotProvider, ModelClosedError } = await import('../copilot.js');
+    vi.spyOn(tokens, 'resolveCopilotApiToken').mockResolvedValue({
+      token: 'fake', source: 'test', expiresAt: Date.now() + 3600_000, baseUrl: 'https://api.test.com',
+    });
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('too many', { status: 429, headers: { 'Retry-After': '9483' } }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'done' } }] }));
+    const provider = new CopilotProvider({ githubToken: 'test', fetchImpl });
+    const ask = (model: string) => provider.chat([{ role: 'user', content: 'x' }], { model });
+    const error = await ask('small').catch(e => e);
+    expect(error).toBeInstanceOf(ModelClosedError);
+    expect(error.until - Date.now()).toBeGreaterThan(9_400_000);
+    await expect(ask('small')).rejects.toBeInstanceOf(ModelClosedError);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect((await ask('another')).content).toBe('done'); // A limit is for one kind of model.
+  });
+
+  it('takes the words and the tool calls of one answer from all its choices, as a Claude model sends them', async () => {
+    const tokens = await import('../copilot-token.js');
+    const { CopilotProvider } = await import('../copilot.js');
+    vi.spyOn(tokens, 'resolveCopilotApiToken').mockResolvedValue({
+      token: 'fake', source: 'test', expiresAt: Date.now() + 3600_000, baseUrl: 'https://api.test.com',
+    });
+    const call = { id: 'toolu_1', type: 'function', function: { name: 'Shell', arguments: '{"action":"read"}' } };
+    const provider = new CopilotProvider({ githubToken: 'test', fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(Response.json({ choices: [
+      { finish_reason: 'tool_calls', message: { role: 'assistant', content: 'I will read it.' } },
+      { finish_reason: 'tool_calls', message: { role: 'assistant', tool_calls: [call] } },
+    ] })) });
+    expect(await provider.chat([{ role: 'user', content: 'read' }])).toMatchObject({ content: 'I will read it.', tool_calls: [call] });
+  });
+
   it('should make OpenAI-compatible API call', async () => {
     // We can't easily mock the internal fetch in the provider,
     // but we can verify the module structure is correct

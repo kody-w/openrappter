@@ -159,3 +159,41 @@ it('asks its own gateway with its own secret, and gives that to nobody else', as
   await rerun(file, 'http://elsewhere.test:18999', peer);
   expect(new Set(seen)).toEqual(new Set([undefined]));
 });
+
+it('keeps a deleted question neither for later nor for the next chat of that name', async () => {
+  let go = () => {}, begun = () => {};
+  const made = new Promise<void>(done => { go = done; }), asking = new Promise<void>(done => { begun = done; });
+  server.setAgentHandler(async ({ message }) => {
+    if (message === 'private') { begun(); await made; }
+    saveForLater({ channel: 'webchat', conversationId: 's', sessionId: 's', senderId: 'me', text: message } as never);
+    return { sessionId: 's', content: offlineReply };
+  });
+  const answer = post({ user_input: 'private', session_id: 's' });
+  await asking;
+  await remove('s');
+  await new Promise(done => setTimeout(done, 5));
+  await post({ user_input: 'new', session_id: 's' });
+  go();
+  await answer;
+  expect(read('s').turns.map(t => t.content)).toEqual(['new']);
+  const asked: string[] = [];
+  await drainLater({ isAvailable: async () => true, getResponse: async (text: string) => { asked.push(text); return { content: 'a', agentLogs: [] }; } } as never,
+    { getStatusList: () => [], sendMessage: async () => {} } as never, server);
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toContain('new');
+});
+
+it('sees an ability that was learned on the way, and no name that only looks like one in the original', async () => {
+  const file = transcript.parse({ turns: [{ role: 'user', content: 'learn' }, { role: 'assistant', content: 'done', agent_logs: '[LearnNew] line\n[main] merged' }, { role: 'user', content: 'roll' }] });
+  let learned = false;
+  const peer = (async (url: URL) => {
+    if (url.pathname === '/health') return Response.json({ agents: learned ? ['LearnNew', 'Dice'] : ['LearnNew'] });
+    const reply = learned ? '[Dice] 4' : '[LearnNew] made\n[Dice] 3';
+    learned = true;
+    return Response.json({ response: 'ok', agent_logs: reply });
+  }) as typeof fetch;
+  const run = await rerun(file, 'http://peer.test', peer);
+  expect(run.answers.map(a => a.ran)).toEqual([['LearnNew', 'Dice'], ['Dice']]);
+  expect(compare(file, [run])).toContain('ran: LearnNew\n');
+  expect(compare(file, [run])).not.toContain('main');
+});

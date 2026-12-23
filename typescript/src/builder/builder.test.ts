@@ -1364,6 +1364,32 @@ describe.skipIf(process.platform === 'win32')('the session that tries to break i
     expect(words).toContain('tried to break it by running it and found nothing. What it tried:\n   - two at once: both done');
   });
 
+  it('weighs by the rule the reader has: what is as bad on main is said, and stops nothing', async () => {
+    breaker(`fs.writeFileSync('${join(root, 'told')}',task);` + trial + `console.log(JSON.stringify({ok:true,tried:['CRLF: closed'],problems:[],notes:['src.js: CRLF gives closed. On main today: it says closed as well']}))`);
+    reader(`console.log('{"ok":true,"problems":[],"notes":["src.js: a slow disk. On main today: just as slow"]}')`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(words).toContain('found nothing that must stop it. What it tried:\n   - CRLF: closed');
+    expect(words).toContain('- src.js: a slow disk. On main today: just as slow\n- src.js: CRLF gives closed. On main today: it says closed as well');
+    expect(Object.values(buildState(home).attempts)[0]).toMatchObject({ approved: true, noted: true }); // So the builder does not merge it.
+    expect(readFileSync(join(root, 'told'), 'utf8')).toMatch(/^Weigh each one(?![\s\S]*What this repair was asked)/m);
+  });
+
+  it.each([
+    ['a note that does not say what main does', { ok: true, notes: ['src.js: errs to the safe side'] }, 'errs to the safe side'],
+    ['a new harm beside a note', { ok: false, problems: ['src.js: it loses one'], notes: ['src.js: CRLF. On main today: it does the same'] }, 'it loses one'],
+    ['a no that names only notes', { ok: false, notes: ['src.js: CRLF. On main today: it does the same'] }, 'without saying why'],
+  ])('is stopped by %s', async (_, answer, why) => {
+    breaker(trial + `console.log(${JSON.stringify(JSON.stringify({ tried: ['a: b'], ...answer }))})`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain(why);
+  });
+
+  it('must have run something, also when it has only notes', async () => {
+    breaker(`console.log(JSON.stringify({ok:true,tried:['a: b'],notes:['src.js: CRLF. On main today: it does the same']}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain('so nobody has tried');
+  });
+
   it('asks twice, then leaves a draft of what the reader approved, and does not send silence to the writer', async () => {
     breaker(`fs.appendFileSync('${join(root, 'tries')}','x');console.log('I could not.')`);
     writer(`fs.appendFileSync('${join(root, 'rounds')}','x');` + fixes + says());
@@ -1477,6 +1503,12 @@ describe.skipIf(process.platform === 'win32')('proving the builder on what it on
     expect(diff).toContain('+fixed');
     expect(text + history + diff).not.toMatch(/SECRET ANSWER|how it went on|for two/);
     expect(readFileSync(join(home, 'build/proofs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('does not count a miss that is named only as something to live with', async () => {
+    known(); compares(1);
+    breaker(`fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:true,tried:['a: b'],notes:['two at once. On main today: one is lost too']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ found: false, ran: true }]);
   });
 
   it('counts neither something near the fault nor a session that ran nothing', async () => {
@@ -2792,6 +2824,13 @@ describe.skipIf(process.platform === 'win32')('the reader weighs what it finds',
       expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'not-code', message: expect.stringContaining('it is not in the code') });
       expect(did('create')).toEqual([]);
     });
+  });
+
+  it('gives a reader that never answers no more than three', async () => {
+    writer(`fs.appendFileSync(${JSON.stringify(join(root, 'writes'))},'x');` + fixes + says());
+    reader(`console.log('no idea')`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(readFileSync(join(root, 'writes'), 'utf8')).toBe('xxx');
   });
 
   it('gives a change that keeps failing its checks no more than three', async () => {

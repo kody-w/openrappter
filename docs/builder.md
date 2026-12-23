@@ -92,8 +92,8 @@ What it must not touch.
    show how members get on with each other. When no member can be set up, the pull request says so and why; that is not held against the change.
 8. Failed checks, objections, what broke and what failed there go back to the writer, three rounds at most, and up to five while it is only the reader who still sees something.
    A round that ends worse does not cost the last version that passed its checks: that one is offered.
-   The reader says which of its points must stop the change, and which are true but as bad without it. For
-   those it has to say what main does in the same case. They are named in the pull request, and the builder does not merge such a change by itself.
+   The reader and the breaker each say which of their points must stop the change, and which are true but as bad without it. For
+   those they have to say what main does in the same case. In a repair, what it was asked to put right always stops it. They are named in the pull request, and the builder does not merge such a change by itself.
 9. Looks for private text in every added line, file name and answer: names, addresses and tokens of this machine and its
    pack, home folder paths, common kinds of key. Binary files, links and files git ignores are refused, because nobody
    could read them. It is a search for known shapes, not a proof: a name of three letters

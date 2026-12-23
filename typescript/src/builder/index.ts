@@ -377,6 +377,11 @@ const report = z.union([
 const verdict = z.object({ ok: z.boolean(), problems: line(1500).array().default([]),
   /** True, and no reason to stop the change: it is as bad without it. Said in the pull request. */ notes: line(1500).array().default([]) });
 const trial = verdict.extend({ tried: line(600).array().default([]) });
+/** "As bad without it" is only believed with what main does then. What does not say that counts against the change. */
+function weigh<T extends z.infer<typeof verdict>>(answer: T): T {
+  const shown = (text: string) => /\bon main today: *\S.{8}/i.test(text);
+  return { ...answer, problems: [...answer.problems, ...answer.notes.filter(n => !shown(n))], notes: answer.notes.filter(shown) };
+}
 
 /** Ways to reach a person or a machine at home. Examples have their own: 192.0.2.x, name@example.com, +1 555. */
 function privateAddress(text: string): string | undefined {
@@ -553,6 +558,18 @@ function rewritten(gone: string[], now: string, onMain: string, wanted: string, 
   return settling || changed.length <= 3 ? changed : [];
 }
 /** For the session that tries to break the change. What it finds counts because it was seen, not because it reads well. */
+/** One rule for the reader and the breaker: what stops a change, and what is only said with it. */
+const weighing = (there: string) => `Weigh each one, because a change can always be read once more and something rarer found:
+- "problems" stop the change. It breaks something that works today, or does harm that does not happen without it: something
+  lost, let in, told wrongly, or done that nobody asked for. It hides the fault, or does not put it right in the way the fault
+  says it happens. It weakens a check, an approval, a limit, a refusal or a test.
+- "notes" do not stop it. They are true, but it is just as bad without the change: a rarer way to the same fault that stays
+  as it was, or a case the writer names as left. Look up in the code what main does in that very case, and end the note with
+  "On main today: " and what happens there. A note without that counts as a problem.
+Ask of each: is anybody worse off with this change than without it? If yes, or if you are not sure, it is a problem, however
+rare. That it is unlikely is not enough to make it a note.
+${there && 'What this repair was asked to put right, above, and does not, is a problem too, also when main does the same.\n'}
+`;
 const breaking = (f: Work, r: { cause: string; change: string; left: string }, diff: string, there = '', ran: string[] = []) => `# Break a change you did not write
 
 Someone else changed OpenRappter to fix a fault. The repository around you has the change applied, its own tests pass, and a
@@ -582,9 +599,10 @@ Report what you saw happen in a run, or what is certain from the code, and say w
 was before the change is not a defect of the change. No style remarks. Finding nothing after trying is a good answer; an
 answer without a run is none.
 
+${weighing(there)}
 End your answer with one JSON object and nothing after it. "tried" has one line for each state you ran, with what happened:
-{"ok": true, "tried": ["state: what happened"], "problems": []} or
-{"ok": false, "tried": ["state: what happened"], "problems": ["file: the state, what then happens, seen in a run or read"]}
+{"ok": true, "tried": ["state: what happened"], "problems": [], "notes": ["file: the state, what stays as it was. On main today: what happens in the same state"]} or
+{"ok": false, "tried": ["state: what happened"], "problems": ["file: the state, what then happens, seen in a run or read"], "notes": []}
 
 \`\`\`diff
 ${diff}
@@ -618,16 +636,7 @@ works? Does the new test fail without the fix? Does it weaken a check, an approv
 anything that was not asked? Is it far larger than the fault it answers, so that less would do? Then say what to take out.
 Report only defects you can point to in a file. No style remarks.
 
-Weigh each one, because a change can always be read once more and something rarer found:
-- "problems" stop the change. It breaks something that works today, or does harm that does not happen without it: something
-  lost, let in, told wrongly, or done that nobody asked for. It hides the fault, or does not put it right in the way the fault
-  says it happens. It weakens a check, an approval, a limit, a refusal or a test.
-- "notes" do not stop it. They are true, but it is just as bad without the change: a rarer way to the same fault that stays
-  as it was, or a case the writer names as left. Look up in the code what main does in that very case, and end the note with
-  "On main today: " and what happens there. A note without that counts as a problem.
-Ask of each: is anybody worse off with this change than without it? If yes, or if you are not sure, it is a problem, however
-rare. That it is unlikely is not enough to make it a note.
-${there && 'What this repair was asked to put right, above, and does not, is a problem too, also when main does the same.\n'}
+${weighing(there)}
 End your answer with one JSON object and nothing after it:
 {"ok": true, "problems": [], "notes": ["file: what stays as it was, and when. On main today: what happens in the same case"]} or
 {"ok": false, "problems": ["file: what is wrong and when it happens"], "notes": []}
@@ -1061,7 +1070,7 @@ async function tryToBreak(home: string, deps: Deps, breaker: string[], dir: stri
     for (let time = 0; time < 2 && !stopping && (!time || Date.now() < until); time++) {
       const before = trialsIn(copy); // One of the change itself, or of the attempt before, shows nothing.
       const { code, out } = await deps.run(breaker.map(a => a.replace('{prompt}', prompt)), copy, Math.max(minute, until - Date.now()), true);
-      const answer = code === 0 ? lastJson(out, trial) : undefined;
+      const said = code === 0 ? lastJson(out, trial) : undefined, answer = said && weigh(said);
       if (answer?.problems.length) return answer; // A fault it names counts as it stands.
       // That all is well counts only from one that tried: the tests it left are run once more, and must be tests.
       const left = trialsIn(copy).filter(file => !before.includes(file)).map(file => file.split('\0')[0]);
@@ -1228,7 +1237,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   let asked = pair;
   // A fourth and a fifth only while it is the reader who still sees something: that is a change getting better. One that keeps
   // failing its checks, the breaker or the live run is not, and those take the most time.
-  const reading = () => !!kept && !kept.tried && !kept.live;
+  const reading = () => !!kept && !kept.tried && !kept.live && problems[0] !== noAnswer; // Its silence is not seeing something.
   // The last version that passed its checks, with its words and what was held against it. A later round can end worse, or be
   // cut off by the time, and that must not cost what was there.
   let held: { kept: NonNullable<typeof kept>; said: NonNullable<typeof said>; files: string[]; problems: string[] } | undefined;
@@ -1350,14 +1359,11 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       asked = { ...asked, reader: only?.reader ?? asked.reader, breaker: only?.breaker };
       read = await ask(asked.reader, 'review.md', review(f, said, diff, result.ran, noted, since), verdict);
     }
-    // "As bad without it" is only believed with what main does then.
-    const shown = (text: string) => /\bon main today: *\S.{8}/i.test(text);
-    const against = read.answer ? [...read.answer.problems, ...read.answer.notes.filter(n => !shown(n))] : [];
-    problems = !read.answer ? [noAnswer] : against.length ? against :
-      read.answer.ok ? [] : [noReason];
-    kept = { tree, files, ran: result.ran, notes: read.answer?.notes.filter(shown) };
-    if (read.answer && problems.length) held = { kept, said, files, problems };
-    if (problems.length) { more ||= !!against.length; continue; }
+    const weighed = read.answer && weigh(read.answer);
+    problems = !weighed ? [noAnswer] : weighed.problems.length ? weighed.problems : weighed.ok ? [] : [noReason];
+    kept = { tree, files, ran: result.ran, notes: weighed?.notes };
+    if (weighed && problems.length) held = { kept, said, files, problems };
+    if (problems.length) { more ||= !!weighed?.problems.length; continue; }
     if (asked.breaker) {
       deps.log('Another session tries to break it');
       const tried = await tryToBreak(home, deps, asked.breaker, dir, breaking(f, said, diff, there, result.ran), until);
@@ -1365,6 +1371,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
       // Its silence is nothing the writer could mend: what the reader approved is kept, as a draft.
       if (!tried) { problems = [ranNothing]; break; }
       kept.states = tried.tried;
+      kept.notes = [...kept.notes ?? [], ...tried.notes];
       problems = tried.problems.length ? tried.problems : tried.ok ? [] : [noReason];
       if (problems.length) { held = { kept, said, files, problems }; more ||= !!tried.problems.length; continue; }
     }
@@ -1391,7 +1398,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
   const states = privateIn(home, trialWords.join('\n')) ? '   - (its words name something private, so they stay on the machine that built this)'
     : trialWords.map(line => `   - ${plain(line).replace(/\s*\n\s*/g, ' ')}`).join('\n');
   const noteWords = (kept.notes ?? []).slice(0, 8);
-  const notes = !noteWords.length ? '' : `\nWhat the reader saw that is as bad without this change, so it did not stop it:\n${privateIn(home, noteWords.join('\n'))
+  const notes = !noteWords.length ? '' : `\nWhat was seen that is as bad without this change, so it did not stop it:\n${privateIn(home, noteWords.join('\n'))
     ? '- (its words name something private, so they stay on the machine that built this)' : noteWords.map(line => `- ${plain(line).replace(/\s*\n\s*/g, ' ')}`).join('\n')}\n`;
   // The name of a test can be made while it runs, from what this machine is called.
   const checksRan = privateIn(home, kept.ran.join('\n')) ? '(their words name something private, so they stay on the machine that built this)' : plain(kept.ran.join(', '));
@@ -1410,7 +1417,7 @@ ${plain(said.change)}
 
 1. **Answers** ${f.file ? `the step in \`${f.file}\`, which it takes away` : `finding ${f.id}`}.
 2. **Checks** run where it was built: ${checksRan || 'none, no local check covers these files'}. CI's private-text check and the Mac app build were not run there.
-3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved || kept.tried || failedLive ? 'no objection left' : `still objects:\n${list}`}${kept.tried ? `. Then another session (${kept.tried}) tried to break it by running it${approved || failedLive ? ` and found nothing. What it tried:\n${states}` : `:\n${list}`}` : ''}
+3. **Second reader** (${asked.reader[0].split('/').pop()}, in a session of its own): ${approved || kept.tried || failedLive ? 'no objection left' : `still objects:\n${list}`}${kept.tried ? `. Then another session (${kept.tried}) tried to break it by running it${approved || failedLive ? ` and found nothing${kept.notes?.length ? ' that must stop it' : ''}. What it tried:\n${states}` : `:\n${list}`}` : ''}
 4. ${failedLive ? `**It failed on a live member** that was thrown away:\n${list}\n  ` : kept.live?.ran.length && !unsure ? `**Run on a live member** that was thrown away, alone and without a pack: ${kept.live.ran.join('; ')}.` :
     `**Not run on a live member.**${unsure ? ` It could not be: ${unsure}.` : ''}`}${f.from.includes('here') ? '' : ' A person merges this: another member of the pack saw the fault, not the one that built this.'}${f.step ? ' A person merges this, or a session that did not write it: it is a step of growth, and the builder never merges one.' : ''}${person.length ? ` A person merges this: it changes ${person.map(x => `\`${x}\``).join(', ')}.` : ''}
 ${said.left ? `\nLeft: ${plain(said.left)}\n` : ''}${notes}

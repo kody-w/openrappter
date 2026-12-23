@@ -11,9 +11,11 @@ wrote the first only to `logs/builder.log`; it is a finding because somebody add
   hour or longer: look at GitHub, push, or open a pull request. A test shows it, and one shows that a single failure files nothing.
 - It is also filed when a pull request of this builder has had every check green and no objection for six hours and is still open. A
   test shows it, and one shows that an objection, a hold or a change that waits for the owner by name files nothing.
+- What passes by itself files nothing: no network, a limit on how often GitHub may be asked, or GitHub being down. A test shows each.
 - The same cause is one finding with one id, however often it is seen, and it closes by itself when the step works again or the pull
   request is merged or closed. Tests show both.
-- What only a person can mend (a sign-in, a permission, a refusal) is never given to the writer. The finding says in one plain sentence
+- What only a person can mend (a sign-in, a permission, a refusal) is never given to a writer, on this
+  machine or, with `faults` set to `pack`, on another member's. The finding says in one plain sentence
   what to do, `openrappter builder` shows it first, and other work that does not need that step goes on. A test shows each.
 - The text goes through the same cleaning of private text as every finding. A test shows it with a token in the error.
 - `docs/findings.md` has the new kind in its table.

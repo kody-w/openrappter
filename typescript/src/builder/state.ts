@@ -56,6 +56,8 @@ const attempt = z.object({
 export type Attempt = z.infer<typeof attempt>;
 const state = z.object({
   runs: z.number().array().default([]), followed: z.number().default(0), started: z.number().default(0),
+  /** Why it could do nothing the last times it started by itself, and since when. */
+  stuck: z.object({ why: z.string(), since: z.number(), times: z.int() }).optional(),
   attempts: z.record(z.string(), attempt).default({}),
 });
 export type State = z.infer<typeof state>;

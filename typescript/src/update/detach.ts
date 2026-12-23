@@ -13,18 +13,18 @@ export const unitArgs = (home: string, name: string, args: string[], pass: strin
 
 /**
  * Start one of this copy's own commands so it outlives the gateway. A systemd service stops every process in its
- * group, a detached child included, so there the command runs as its own transient unit.
+ * group, a detached child included, so there the command runs as its own transient unit. `path`: where it looks for programs.
  */
-export function detach(home: string, name: string, args: string[], pass: string[] = []) {
+export function detach(home: string, name: string, args: string[], pass: string[] = [], path = process.env.PATH ?? '') {
   mkdirSync(join(home, 'logs'), { recursive: true, mode: 0o700 });
   const log = openSync(join(home, 'logs', `${name}.log`), 'a', 0o600);
   try {
     if (process.platform === 'linux' && process.env.INVOCATION_ID) {
-      const unit = spawnSync('systemd-run', unitArgs(home, name, args, pass), { stdio: ['ignore', log, log], timeout: 15_000 });
+      const unit = spawnSync('systemd-run', unitArgs(home, name, args, pass, { ...process.env, PATH: path }), { stdio: ['ignore', log, log], timeout: 15_000 });
       if (unit.status === 0) return process.pid;
     }
     const child = spawn(process.execPath, [entry, ...args], { detached: true, windowsHide: true, stdio: ['ignore', log, log],
-      env: { ...process.env, OPENRAPPTER_HOME: home } });
+      env: { ...process.env, PATH: path, OPENRAPPTER_HOME: home } });
     child.on('error', () => console.warn(`Could not start: ${name}.`));
     child.unref();
     return child.pid;

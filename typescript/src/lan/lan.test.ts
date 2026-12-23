@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { members } from '../update/follow.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { listPeers, registerLanCommand, remoteTask } from '../cli/lan.js';
@@ -693,6 +694,14 @@ describe('LAN peers', () => {
     await telling;
     expect(isAway(home, b.local.id)).toBe(true);
   }, 30_000);
+
+  it('says why it stays on its build to a paired machine, and to no other', async () => {
+    put(b.local.home, 'homeostasis/state.json', JSON.stringify({ waiting: { update: [{ text: 'Low is trying\u001b[31m a build', since: 1 }] } }));
+    expect((await call(a.local, target(), 'peer.joinInfo', {})).result).not.toHaveProperty('waits');
+    await pair(a.local, target(), await show());
+    // What is shown of it is plain text, whatever the other machine sends.
+    expect((await members(a.local))[0].waits).toBe('Low is trying [31m a build');
+  });
 
   it('doctor reports the pack: listener, each paired member, and machines not paired yet', async () => {
     const home = a.local.home;

@@ -109,12 +109,15 @@ organisms that join make a new one while both parents stay as they are.
 Working today: a copy remembers which ability it was asked for and lacks, and offers to learn it when it is asked for again. It writes
 the agent with its own model, asks with a card that says what the code reaches, uses it at once in every conversation,
 keeps it in its home folder and offers it to the others. Before it is kept it has to pass a trial written from the wish
-alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so. A copy can take in another's agents and documents, beside its own.
+alone, behind a wall that keeps it from everything of the person's; what cannot be tried that way is not, and the card says so.
+The trial stays in a private list beside the abilities, for exactly the code that was learned. When the ability is used some
+days later it is asked its trial once more; when the answer is wrong by then, it says so and proposes a new version with a
+card, and the old one stays until the new one has passed. A copy can take in another's agents and documents, beside its own.
 Each copy has an identity of its own by [RAPP/1](canon.md), minted once, and writes its story: born, moved to a new build,
 learned something, wrote it anew, let go of it. `openrappter story` shows both. They stay in its home folder. A move takes them
 along; a second copy made of the same folder has to be born itself, so remove `rappid.json` and the folder `story` there. The name in it
 is that of the GitHub account it is signed in with at its birth, and stays.
-Not there yet: looking whether what it learned still works some days later, as the Wish Well does; noticing that an older story was put back, which
+Not there yet: noticing that an older story was put back, which
 has to come before any of it is shared; and uniting two histories. A memory
 store is copied beside the other today, never merged.
 
@@ -148,12 +151,17 @@ the step that let it through. The second is worth more, because every later chan
 
 ## The person is not on the path
 
+The owner calls this **the human is the bottleneck principle** (22 December 2026): "remember that I am the bottleneck and I
+want you to get me out of the loop fully."
+
 A person who has to say yes to each step sets the speed of the whole. So nothing waits for them that does not have to:
 
 - What the project can decide, it decides, and reports.
 - What is theirs to decide (below) is put to them once, as one plain question, and **the work goes round it**. One question
   that waits stops one thing, never the line.
 - "Stopped, waiting for a person" is itself a fault of the loop, to be looked into like any other.
+- A step that only a person can do by hand (paste a text, press a button, carry a message from one chat to another) is such a
+  fault too. Whoever finds one looks for the way without it first.
 
 This takes the person out of the building, not out of the deciding. Silence stays no.
 

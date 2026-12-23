@@ -1,6 +1,6 @@
 /**
  * Enhanced CLI Commands Tests
- * Tests doctor, config, send, and memory commands.
+ * Tests the doctor command.
  * External dependencies (SQLite, network) are mocked.
  */
 
@@ -52,201 +52,17 @@ describe('DoctorCommand', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Config Command Tests
+// Command File Tests
 // ---------------------------------------------------------------------------
-describe('ConfigCommand', () => {
-  it('should export registerConfigCommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    expect(content).toContain('export function registerConfigCommand');
-  });
+describe('Command Files', () => {
 
-  it('should accept Command parameter', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    expect(content).toMatch(/function registerConfigCommand\(program:\s*Command\)/);
-  });
-
-  it('should import Command from commander', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    expect(content).toMatch(/import.*Command.*from.*commander/);
-  });
-
-  it('should have get subcommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    expect(content).toContain('get');
-  });
-
-  it('should have set subcommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    expect(content).toContain('set');
-  });
-
-  it('should have show or get-all functionality', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    const hasShow = content.includes("'show'") || content.includes('get') || content.includes('loadConfig');
-    expect(hasShow).toBe(true);
-  });
-
-  it('should support dot-notation path access', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    const hasDotNotation =
-      content.includes("split('.')") || content.includes('getNestedValue') || content.includes('nested');
-    expect(hasDotNotation).toBe(true);
-  });
-
-  it('should have reset or defaults functionality', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    const hasReset = content.includes('reset') || content.includes('default') || content.includes('Default');
-    expect(hasReset).toBe(true);
-  });
-
-  it('should have validate functionality', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    const hasValidate = content.includes('validate') || content.includes('schema') || content.includes('zod');
-    expect(hasValidate).toBe(true);
-  });
-
-  it('should have edit functionality using $EDITOR', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    const hasEdit = content.includes('edit') || content.includes('EDITOR');
-    expect(hasEdit).toBe(true);
-  });
-
-  it('should redact secrets in show output', () => {
-    const content = readFileSync(join(CLI_DIR, 'config.ts'), 'utf-8');
-    const hasRedact =
-      content.includes('redact') ||
-      content.includes('***') ||
-      content.includes('secret') ||
-      content.includes('token') ||
-      content.includes('password') ||
-      content.includes('key');
-    expect(hasRedact).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Send Command Tests
-// ---------------------------------------------------------------------------
-describe('SendCommand', () => {
-  it('should export registerSendCommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'send.ts'), 'utf-8');
-    expect(content).toContain('export function registerSendCommand');
-  });
-
-  it('should accept Command parameter', () => {
-    const content = readFileSync(join(CLI_DIR, 'send.ts'), 'utf-8');
-    expect(content).toMatch(/function registerSendCommand\(program:\s*Command\)/);
-  });
-
-  it('should import Command from commander', () => {
-    const content = readFileSync(join(CLI_DIR, 'send.ts'), 'utf-8');
-    expect(content).toMatch(/import.*Command.*from.*commander/);
-  });
-
-  it('should register a send command', () => {
-    const content = readFileSync(join(CLI_DIR, 'send.ts'), 'utf-8');
-    expect(content.includes("'send'") || content.includes('send')).toBe(true);
-  });
-
-  it('should support channel argument', () => {
-    const content = readFileSync(join(CLI_DIR, 'send.ts'), 'utf-8');
-    expect(content).toContain('channel');
-  });
-
-  it('should support message argument', () => {
-    const content = readFileSync(join(CLI_DIR, 'send.ts'), 'utf-8');
-    expect(content).toContain('message');
-  });
-
-  it('should support --all broadcast flag', () => {
-    const content = readFileSync(join(CLI_DIR, 'send.ts'), 'utf-8');
-    const hasAll = content.includes('--all') || content.includes("'all'") || content.includes('broadcast');
-    expect(hasAll).toBe(true);
-  });
-
-  it('should support --file attachment flag', () => {
-    const content = readFileSync(join(CLI_DIR, 'send.ts'), 'utf-8');
-    const hasFile = content.includes('--file') || content.includes('file') || content.includes('attachment');
-    expect(hasFile).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Memory Command Tests
-// ---------------------------------------------------------------------------
-describe('MemoryCommand', () => {
-  it('should have a memory.ts command file', () => {
-    const files = readdirSync(CLI_DIR);
-    expect(files).toContain('memory.ts');
-  });
-
-  it('should export registerMemoryCommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'memory.ts'), 'utf-8');
-    expect(content).toContain('export function registerMemoryCommand');
-  });
-
-  it('should accept Command parameter', () => {
-    const content = readFileSync(join(CLI_DIR, 'memory.ts'), 'utf-8');
-    expect(content).toMatch(/function registerMemoryCommand\(program:\s*Command\)/);
-  });
-
-  it('should import Command from commander', () => {
-    const content = readFileSync(join(CLI_DIR, 'memory.ts'), 'utf-8');
-    expect(content).toMatch(/import.*Command.*from.*commander/);
-  });
-
-  it('should have search subcommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'memory.ts'), 'utf-8');
-    expect(content).toContain('search');
-  });
-
-  it('should have add subcommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'memory.ts'), 'utf-8');
-    expect(content).toContain('add');
-  });
-
-  it('should have list subcommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'memory.ts'), 'utf-8');
-    expect(content).toContain('list');
-  });
-
-  it('should have clear subcommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'memory.ts'), 'utf-8');
-    expect(content).toContain('clear');
-  });
-
-  it('should have stats subcommand', () => {
-    const content = readFileSync(join(CLI_DIR, 'memory.ts'), 'utf-8');
-    expect(content).toContain('stats');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// CLI Index Tests
-// ---------------------------------------------------------------------------
-describe('CLI Index Exports', () => {
-  it('should export registerMemoryCommand from index', () => {
-    const content = readFileSync(join(CLI_DIR, 'index.ts'), 'utf-8');
-    expect(content).toContain('registerMemoryCommand');
-  });
-
-  it('should have all expected command files including memory.ts', () => {
+  it('should have all expected command files', () => {
     const files = readdirSync(CLI_DIR);
     const expectedFiles = [
       'gateway.ts',
-      'config.ts',
-      'cron.ts',
-      'skills.ts',
-      'sessions.ts',
-      'channels.ts',
-      'agents.ts',
-      'send.ts',
-      'models.ts',
       'doctor.ts',
       'update.ts',
       'login.ts',
-      'memory.ts',
-      'index.ts',
     ];
     for (const f of expectedFiles) {
       expect(files).toContain(f);

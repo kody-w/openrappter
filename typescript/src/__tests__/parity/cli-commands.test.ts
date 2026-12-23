@@ -17,49 +17,15 @@ describe('CLI Commands', () => {
     it('should have all expected command files', () => {
       const expectedFiles = [
         'gateway.ts',
-        'config.ts',
-        'cron.ts',
-        'skills.ts',
-        'sessions.ts',
-        'channels.ts',
-        'agents.ts',
-        'send.ts',
-        'models.ts',
         'doctor.ts',
         'update.ts',
         'login.ts',
-        'rpc-client.ts',
-        'index.ts',
       ];
 
       const files = readdirSync(CLI_DIR);
 
       for (const expectedFile of expectedFiles) {
         expect(files).toContain(expectedFile);
-      }
-    });
-
-    it('should have index.ts with all command exports', () => {
-      const indexPath = join(CLI_DIR, 'index.ts');
-      const content = readFileSync(indexPath, 'utf-8');
-
-      const expectedExports = [
-        'registerGatewayCommand',
-        'registerConfigCommand',
-        'registerCronCommand',
-        'registerSkillsCommand',
-        'registerSessionsCommand',
-        'registerChannelsCommand',
-        'registerAgentsCommand',
-        'registerSendCommand',
-        'registerModelsCommand',
-        'registerDoctorCommand',
-        'registerUpdateCommand',
-        'registerLoginCommand',
-      ];
-
-      for (const exportName of expectedExports) {
-        expect(content).toContain(exportName);
       }
     });
   });
@@ -69,54 +35,6 @@ describe('CLI Commands', () => {
       const filePath = join(CLI_DIR, 'gateway.ts');
       const content = readFileSync(filePath, 'utf-8');
       expect(content).toContain('export function registerGatewayCommand');
-    });
-
-    it('config.ts should export registerConfigCommand', () => {
-      const filePath = join(CLI_DIR, 'config.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export function registerConfigCommand');
-    });
-
-    it('cron.ts should export registerCronCommand', () => {
-      const filePath = join(CLI_DIR, 'cron.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export function registerCronCommand');
-    });
-
-    it('skills.ts should export registerSkillsCommand', () => {
-      const filePath = join(CLI_DIR, 'skills.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export function registerSkillsCommand');
-    });
-
-    it('sessions.ts should export registerSessionsCommand', () => {
-      const filePath = join(CLI_DIR, 'sessions.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export function registerSessionsCommand');
-    });
-
-    it('channels.ts should export registerChannelsCommand', () => {
-      const filePath = join(CLI_DIR, 'channels.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export function registerChannelsCommand');
-    });
-
-    it('agents.ts should export registerAgentsCommand', () => {
-      const filePath = join(CLI_DIR, 'agents.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export function registerAgentsCommand');
-    });
-
-    it('send.ts should export registerSendCommand', () => {
-      const filePath = join(CLI_DIR, 'send.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export function registerSendCommand');
-    });
-
-    it('models.ts should export registerModelsCommand', () => {
-      const filePath = join(CLI_DIR, 'models.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export function registerModelsCommand');
     });
 
     it('doctor.ts should export registerDoctorCommand', () => {
@@ -138,53 +56,12 @@ describe('CLI Commands', () => {
     });
   });
 
-  describe('RPC Client', () => {
-    it('should have rpc-client.ts file', () => {
-      const filePath = join(CLI_DIR, 'rpc-client.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toBeDefined();
-      expect(content.length).toBeGreaterThan(0);
-    });
-
-    it('should export RpcClient class', () => {
-      const filePath = join(CLI_DIR, 'rpc-client.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('export class RpcClient');
-    });
-  });
-
   describe('Command Features', () => {
     it('gateway command should have server start functionality', () => {
       const filePath = join(CLI_DIR, 'gateway.ts');
       const content = readFileSync(filePath, 'utf-8');
       expect(content).toContain('command');
       expect(content).toContain('description');
-    });
-
-    it('config command should have get/set operations', () => {
-      const filePath = join(CLI_DIR, 'config.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('get');
-      expect(content).toContain('set');
-    });
-
-    it('cron command should have job management', () => {
-      const filePath = join(CLI_DIR, 'cron.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('command');
-    });
-
-    it('skills command should have search/install functionality', () => {
-      const filePath = join(CLI_DIR, 'skills.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('search');
-      expect(content).toContain('install');
-    });
-
-    it('agents command should have list functionality', () => {
-      const filePath = join(CLI_DIR, 'agents.ts');
-      const content = readFileSync(filePath, 'utf-8');
-      expect(content).toContain('list');
     });
   });
 

@@ -126,15 +126,17 @@ export function watchMembers(s: State, members: Member[], now: number) {
 /**
  * The member this one waits for: one with a lower id that has yet to take `build`. A member that has taken nothing newer
  * for a day never moves (its owner has not answered, it is switched off) and holds up nobody.
+ *
+ * One that takes only proven builds (`after`) is never waited for. It may see nobody but this machine, and then waits for this
+ * machine to prove the build: on 22 December 2026 two members stood still like that for most of a day.
  */
-function lower(s: State, members: Member[], self: string, target: string, now: number, soakMs: number): Member | undefined {
+function lower(s: State, members: Member[], self: string, target: string, now: number): Member | undefined {
   const newer = ahead(s, target);
   const all = newer.map(short), at = all.indexOf(short(target));
   const day = 24 * 3_600_000;
-  const known = members.some(m => has(m, short(target), now, soakMs));
   return members.find(m => {
     if (!m.follows || m.id >= self || m.proven?.includes(short(target)) || m.passed?.includes(short(target))) return false;
-    if (m.after && !known) return false; // It will not try this one, so nobody waits for it to.
+    if (m.after) return false;
     const on = all.indexOf(m.build ?? '');
     if (on >= 0 && on <= at) return false; // It runs that build, or is past it.
     const still = s.still[m.id];
@@ -157,7 +159,7 @@ export function choose(s: State, members: Member[], self: string, now: number, s
   const proven = open.filter(sha => members.some(m => has(m, short(sha), now, soakMs)) &&
     !members.some(m => m.bad?.includes(short(sha))));
   const trying = (sha: string) => members.some(m => m.build === short(sha) && m.since !== undefined && now - m.since < soakMs);
-  return proven.find(sha => !lower(s, members, self, sha, now, soakMs) && !trying(sha)) ?? proven[0] ?? known.target;
+  return proven.find(sha => !lower(s, members, self, sha, now) && !trying(sha)) ?? proven[0] ?? known.target;
 }
 
 /**
@@ -200,7 +202,7 @@ export function decide(input: { mode: Settings['mode']; self: string; target: st
   const soaking = members.find(m => m.build && (proven ? m.build === build : all.includes(m.build)) && m.since !== undefined && now - m.since < soakMs);
   if (soaking) return { action: 'wait', line: `${soaking.name} is trying build ${soaking.build}; waiting until it has run for ${minutes} minutes` };
   if (input.onlyProven && !proven) return { action: 'wait', line: `Build ${build} is out; this machine waits until another one has run it for ${minutes} minutes${held(s, members, now)}` };
-  const first = lower(s, members, self, target, now, soakMs);
+  const first = lower(s, members, self, target, now);
   if (first) {
     return { action: 'wait', line: `${first.name} takes build ${build} first; this machine follows ${minutes} minutes after it` };
   }

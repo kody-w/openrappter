@@ -8,6 +8,9 @@ can be started again.
 
 GitHub gives up on a job when no machine takes it within a quarter of an hour, and shows that as a cancelled check. On the
 newest commit of an open pull request, or of main, such a job is asked for again, a few times at most.
+
+The TypeScript tests on a Mac run once a night on main, and nothing but a mend goes in after a red one. So that nobody has to wait a
+day for the next night: when they failed they are asked for once more, and when main has moved on since, on what it is now.
 """
 
 import argparse
@@ -16,6 +19,7 @@ import os
 import subprocess
 
 WORKFLOW = "ci.yml"
+NIGHT, ON_A_MAC = "mac-proof.yml", "TypeScript (Node 22, macos-latest)"
 UNFINISHED = ("queued", "in_progress")
 ATTEMPTS = 5
 NO_MACHINE = "was not acquired by Runner"
@@ -38,10 +42,10 @@ def unserved(jobs, notes):
     return [job for job in jobs if job["conclusion"] == "cancelled" and not job["runner"] and NO_MACHINE in notes(job["id"])]
 
 
-def ask_again(base, shas, dry):
+def ask_again(base, shas, dry, workflow=WORKFLOW):
     asked = 0
     for sha in sorted(shas):
-        for run in lines(f"{base}/actions/workflows/{WORKFLOW}/runs?head_sha={sha}&status=completed&per_page=100",
+        for run in lines(f"{base}/actions/workflows/{workflow}/runs?head_sha={sha}&status=completed&per_page=100",
                          ".workflow_runs[]|{id,conclusion,run_attempt,head_branch}"):
             if run["conclusion"] not in ("cancelled", "failure") or run["run_attempt"] >= ATTEMPTS:
                 continue
@@ -58,6 +62,37 @@ def ask_again(base, shas, dry):
                     print(f"  not asked: {error.stderr.strip()}")
                 break  # One request starts a new attempt of the run; the next pass sees to any other job.
     return asked
+
+
+def after_the_night(base, tip, dry):
+    """What the last turn of the Macs on main asks for, if anything."""
+    runs = lines(f"{base}/actions/workflows/{NIGHT}/runs?branch=main&per_page=20",
+                 '.workflow_runs[]|select(.event=="schedule" or .event=="workflow_dispatch")|{id,status,run_attempt,head_sha}')
+    if not runs or runs[0]["status"] != "completed":
+        return 0
+    run = runs[0]
+    job = next((job for job in lines(f"{base}/actions/runs/{run['id']}/jobs?per_page=100", ".jobs[]|{id,name,conclusion,runner:.runner_name}")
+                if job["name"] == ON_A_MAC), None)
+    if not job:
+        return 0
+    failed = job["conclusion"] in ("failure", "timed_out")
+    if failed and run["head_sha"] != tip:
+        why, ask = "main has moved on since they failed", (f"{base}/actions/workflows/{NIGHT}/dispatches", "-f", "ref=main")
+    elif failed and run["run_attempt"] == 1:
+        why, ask = "they failed once", (f"{base}/actions/jobs/{job['id']}/rerun",)
+    elif run["run_attempt"] < ATTEMPTS and unserved([job], lambda id: gh(f"{base}/check-runs/{id}/annotations", "--jq", ".[].message")):
+        why, ask = "no machine took them", (f"{base}/actions/jobs/{job['id']}/rerun",)
+    else:
+        return 0
+    print(f"{'would ask' if dry else 'ask'} again for the tests on a Mac: {why}")
+    if dry:
+        return 0
+    try:
+        gh("-X", "POST", *ask)
+    except subprocess.CalledProcessError as error:
+        print(f"  not asked: {error.stderr.strip()}")
+        return 0
+    return 1
 
 
 def gh(*args):
@@ -94,7 +129,8 @@ def main():
             done += 1
         except subprocess.CalledProcessError as error:  # Finished by itself since we looked.
             print(f"  not cancelled: {error.stderr.strip()}")
-    asked = ask_again(base, heads | {tip}, args.dry_run)
+    # A pull request that touches the Mac app or the installer has a Mac run of its own. The one on main is seen to after the night.
+    asked = ask_again(base, heads | {tip}, args.dry_run) + ask_again(base, heads - {tip}, args.dry_run, NIGHT) + after_the_night(base, tip, args.dry_run)
     print(f"{len(runs)} unfinished, {len(picked)} outdated, {done} cancelled, {asked} asked for again")
 
 

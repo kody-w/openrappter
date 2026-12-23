@@ -1,10 +1,10 @@
 name: Tidy CI
 
 # Part of the resting work: CI runs nobody is waiting for are cancelled, and a check that never got a machine is asked
-# for again (scripts/ci_tidy.py). It runs whenever CI ends; the hourly turn is a fallback, as GitHub may skip those.
+# for again (scripts/ci_tidy.py). It runs whenever CI or the Macs' night ends; the hourly turn is a fallback, as GitHub may skip those.
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Mac proof]
     types: [completed]
   schedule:
     - cron: '23 * * * *'

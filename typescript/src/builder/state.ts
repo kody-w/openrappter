@@ -27,7 +27,7 @@ export const settings = z.object({
   /** GitHub accounts whose objection to its own pull request starts the repair. Nobody at first: the owner names them. */
   readers: z.string().regex(/^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/).array().default([]),
   /** Checks that must have run and passed before it merges by itself. One that is missing or skipped is not a pass. */
-  mergeChecks: z.string().min(1).array().min(1).default(['Boundary check', 'TypeScript (Node 22)', 'TypeScript (Node 22, macos-latest)',
+  mergeChecks: z.string().min(1).array().min(1).default(['Boundary check', 'TypeScript (Node 22)',
     'TypeScript (Node 22, windows-latest)', 'Python (3.10)', 'Python (3.12)']),
 });
 export type Settings = z.infer<typeof settings> & { invalid?: boolean };

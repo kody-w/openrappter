@@ -134,12 +134,24 @@ export async function startLan(home: string, settings: Settings, run = runTask,
   let timer: NodeJS.Timeout | undefined;
   const started = Date.now();
   const stopScans = serveHoldings(home);
-  // A gateway that stops answering must say so. Stalls are synchronous work; name what last started.
+  // A gateway that stops answering must say so. Stalls are synchronous work; name what ran for most of the gap.
+  // That is known only from what ran when: the report comes after the gap, when something else may be running.
   let section = 'start';
+  let ran = [{ at: performance.now(), section }]; // Not the wall clock: that can be set back in the middle.
+  const enter = (next: string) => { section = next; ran = [...ran.slice(-99), { at: performance.now(), section }]; };
+  const during = (gap: { from: number; to: number }) => {
+    const spent = new Map<string, number>();
+    ran.forEach((r, i) => {
+      const ms = Math.min(gap.to, ran[i + 1]?.at ?? gap.to) - Math.max(gap.from, r.at);
+      if (ms > 0) spent.set(r.section, (spent.get(r.section) ?? 0) + ms);
+    });
+    return [...spent].reduce((a, b) => b[1] > a[1] ? b : a, [section, 0])[0];
+  };
   let stalls: { at: number; ms: number; section: string }[] = [];
-  const stopStalls = watchStalls(ms => {
+  const stopStalls = watchStalls((ms, gap) => {
+    const section = during(gap);
     stalls.push({ at: Date.now(), ms, section });
-    console.warn(`LAN gateway stalled ${ms} ms; last started: ${section}.`);
+    console.warn(`LAN gateway stalled ${ms} ms while in ${section}.`);
     // Five seconds without answering is what other members see as this one vanishing.
     if (ms >= 5000) note(home, 'stall', section, `the gateway did not answer for ${ms} ms while in ${section}`);
   });
@@ -274,10 +286,16 @@ export async function startLan(home: string, settings: Settings, run = runTask,
     }
   }
 
+  // Check-ins can overlap, so count them.
+  let checking = 0;
   async function checkIn() {
     await fresh(home, Infinity); // The first scan runs in the background; don't scan inline for it.
     if (stopped) return;
-    section = 'check-in';
+    checking++;
+    enter('check-in');
+    try { await checkInNow(); } finally { if (--checking === 0) enter('between check-ins'); }
+  }
+  async function checkInNow() {
     relayed.clear();
     try { prune(home); } catch { console.error('Cannot remove expired LAN tasks.'); }
     if (config(home).lan.carriers?.length) {

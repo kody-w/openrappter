@@ -6,7 +6,8 @@
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { call } from '../lan/client.js';
-import { config, peers, save, type LocalPeer } from '../lan/peers.js';
+import { config, localPeer, peers, save, type LocalPeer } from '../lan/peers.js';
+import { BUILD } from '../version.js';
 import { create, get, listOpen, readAnswer, withdraw, type Answer } from '../needs/index.js';
 import { detach } from './detach.js';
 import { check, installRoot } from './index.js';
@@ -27,6 +28,25 @@ export async function members(local: LocalPeer): Promise<Member[]> {
     } catch { return { id: peer.id, name: peer.name }; }
   }));
 }
+
+export interface Build { name: string; build?: string; here: boolean; /** Left out when it does not answer or does not say. */ follows?: boolean; after?: boolean; first: boolean }
+/**
+ * Which build each machine runs, and which one tries a new one first: the lowest id among those that follow builds and do not wait
+ * for others, as decide() has it. Each machine answers for itself. Empty when this one is in no pack.
+ */
+export async function builds(home: string, ask = members): Promise<Build[]> {
+  const { lan } = config(home);
+  if (!lan.enabled) return [];
+  const local = await localPeer(home, lan), { mode, onlyProven } = updateSettings(home);
+  const all = [{ id: local.id, name: local.name, build: BUILD, follows: mode !== 'off', after: !!onlyProven, here: true }, ...(await ask(local)).map(m => ({ ...m, here: false }))]
+    .sort((a, b) => a.id < b.id ? -1 : 1);
+  const first = all.find(m => m.follows && !m.after);
+  return all.map(({ name, build, follows, after, here, id }) => ({ name, build, follows, after, here, first: id === first?.id }));
+}
+/** The same in words, one line for each. */
+export const buildLines = (all: Build[]) => [
+  ...all.map(m => `${m.name}${m.here ? ' (here)' : ''}: ${m.build ? `build ${m.build}` : 'does not say'}${m.first ? ', takes a new build first' : m.follows === false ? ', updated by hand' : m.after ? ', waits until another one has proven it' : m.follows ? ', follows' : ''}`),
+  ...(all.length > 1 && !all.some(m => m.first) ? ['Nobody takes a new build first, so nobody gets one.'] : [])];
 
 /** Start `openrappter update` in a process of its own: it restarts the gateway. It takes the build that was decided on,
  * not one that came out since. */

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
-import { follow, type Follow } from './follow.js';
+import { buildLines, builds, follow, type Follow } from './follow.js';
 import { OwnTrouble, isAway, noteAway, tried, verdicts, stallAllowance, check, choose, watchMembers, decide, realDeps, regressions, rollback, short, update, updateSettings, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
 
 // Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
@@ -1035,5 +1035,38 @@ describe('self-update', () => {
       expect(await follow(home, local, proven, false)).toEqual([`Updating to build ${short(to)}`]);
       expect(proven.started).toBe(2);
     });
+  });
+});
+
+describe('who takes a new build first', () => {
+  let home: string;
+  beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'first-')); });
+  afterEach(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const here = (update: object, enabled = true) => writeFileSync(join(home, 'config.json'), JSON.stringify({ lan: { name: 'Here', enabled }, update }));
+  // Ids are base64url: a space comes before each of them, a tilde after.
+  const low = { id: ' ', name: 'Low', build: 'aaaaaaaa', follows: true }, high = { id: '~', name: 'High', build: 'bbbbbbbb', follows: true };
+
+  it('is the lowest that follows builds and does not wait for others, as each says of itself', async () => {
+    here({ mode: 'auto' });
+    const first = async (...others: Member[]) => (await builds(home, async () => others)).filter(m => m.first).map(m => m.name);
+    expect(await first(low, high)).toEqual(['Low']);
+    expect(await first({ ...low, after: true }, high)).toEqual(['Here']);
+    expect(await first({ ...low, follows: false }, high)).toEqual(['Here']);
+    expect(await first({ id: ' ', name: 'Low' }, high)).toEqual(['Here']); // It did not answer.
+    here({ mode: 'auto', onlyProven: true });
+    expect(await first({ ...low, after: true }, high)).toEqual(['High']);
+    here({ mode: 'off' });
+    expect(await first(high)).toEqual(['High']);
+    here({ mode: 'auto' }, false);
+    expect(await builds(home, async () => [low])).toEqual([]);
+  });
+
+  it('is said in words, also when it is nobody', async () => {
+    here({ mode: 'auto', onlyProven: true });
+    const lines = buildLines(await builds(home, async () => [{ ...low, after: true }, { ...high, follows: false }, { id: 'M', name: 'Mute' }]));
+    expect(lines).toContain('Low: build aaaaaaaa, waits until another one has proven it');
+    expect(lines).toContain('High: build bbbbbbbb, updated by hand');
+    expect(lines).toContain('Mute: does not say');
+    expect(lines.at(-1)).toBe('Nobody takes a new build first, so nobody gets one.');
   });
 });

@@ -1,5 +1,7 @@
 /** The resting step that makes the pack build itself: while the machine is idle, look after open pull requests every
  * half hour and build the next finding. It runs in a process of its own, so a gateway restart does not stop it. */
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gatherFindings, workList } from '../findings/pack.js';
 import type { LocalPeer } from '../lan/peers.js';
@@ -11,7 +13,15 @@ const isInstalled = /[\\/]dist[\\/]builder[\\/]$/.test(fileURLToPath(new URL('./
 
 // What gh and the assistants sign in with, where the owner keeps that in the environment.
 const signIns = ['GH_TOKEN', 'GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
-export const startBuild = (home: string) => { detach(home, 'builder', ['builder', 'tick'], signIns); };
+/**
+ * Where it looks for gh and the assistants when it starts by itself. A service gets only the folders of the system, and people have
+ * those programs in their own: it tried every half hour and found none, while from a terminal all was well. After the others, so
+ * that nothing there takes the place of a program of the system.
+ */
+export const ownPath = (path = process.env.PATH ?? '', user = homedir()) => [...new Set([...path.split(delimiter).filter(Boolean),
+  ...['.local/bin', 'bin', '.claude/local', '.npm-global/bin', '.volta/bin', '.bun/bin', 'Library/pnpm', '.local/share/pnpm'].map(dir => join(user, dir)),
+  ...(process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin'])])].join(delimiter);
+export const startBuild = (home: string) => { detach(home, 'builder', ['builder', 'tick'], signIns, ownPath()); };
 
 const asked = new Map<string, number>();
 /** While the builder is on: ask paired members every half hour what is open there, and tell them what was fixed. */
@@ -33,5 +43,5 @@ export function tendBuilder(home: string, start = startBuild, now = Date.now(), 
     storeState(home, s);
     start(home);
   }
-  return openPulls(s).map(([, a]) => `Pull request #${a.pr}: ${a.waiting ?? 'waiting for its checks'}`);
+  return [...(s.stuck ? [`The builder cannot start by itself: ${s.stuck.why}`] : []), ...openPulls(s).map(([, a]) => `Pull request #${a.pr}: ${a.waiting ?? 'waiting for its checks'}`)];
 }

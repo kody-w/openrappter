@@ -5,11 +5,13 @@ The builder counts how many of its pull requests went in as it first offered the
 better. Without a number for that, nobody can tell a loop that learns from one that only mends.
 
 ## Done when
-- `openrappter builder` says for the last 30 days and for the 30 before, from what this machine remembers already: how many faults
-  came back after their fix was merged, how many changes an outside read had to send back, and how many of those misses were followed by
-  a merged change to the step that let them through. A test shows each number from a made-up memory.
-- It says in one line whether that is better, the same or worse, and "too few to tell" with fewer than five merged changes in either
-  time. A test shows all four.
+- `openrappter builder` says for the last 30 days and for the 30 before, from what this machine remembers already, three shares, each with
+  the two numbers it is made of: faults that came back after their fix was merged, of those mended; changes an outside read sent back, of
+  those an outside read looked at; and misses followed by a merged change to the step that let them through, of all misses. A
+  test shows each from a made-up memory.
+- It says for each share in one line whether that is better, the same or worse. It says "too few to tell" when the number a share is taken of is
+  under five in either time. A test shows all four.
+- Less work is not better: a made-up memory with half the work and the same share of trouble says "the same". A test shows it.
 - A time from which the memory is no longer complete is not counted as good: it says from when on it can tell. A test shows it.
 - `docs/builder.md` says in "Whether it got better" what each number means and what it does not.
 

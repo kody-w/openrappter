@@ -17,7 +17,7 @@ import { common, workList, type PackFinding } from '../findings/pack.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
 import { buildSettings, buildState, conflicts, failedChecks, folder, holdsMerge, maxRefusals, maxRepairs, mayStart, needsPerson, next, openPulls, pull, storeState, toRepair,
-  type Attempt, type Settings } from './state.js';
+  maxReads, objection, type Attempt, type Settings } from './state.js';
 import { addMiss, misses } from './misses.js';
 import { liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
@@ -742,6 +742,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
   if (!found) return nothing;
   if (why) return refused(why);
   const [id, a] = found;
+  if (!opts.id && a.broken?.read) opts = { ...opts, read: a.broken.read };
   // The words it was built from: a fault of another member is not on this one's own list, and may be gone from there.
   const own = findings(home, true).find(item => item.id === id);
   const f = a.fault ?? (own && { ...own, from: ['here'] });
@@ -757,6 +758,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
     let started = false;
     // Counted from here: whatever ends it early must not have it begin again for ever, ahead of everything else.
     if (!opts.read) change({ repairs: (a.repairs ?? 0) + 1 });
+    else if (a.broken?.read) change({ reads: (a.reads ?? 0) + 1, broken: undefined });
     const gaveUp = (message: string): Result => { change({ waiting: message.slice(0, 300) }); return { status: 'gave-up', message: `#${a.pr}: ${message}` }; };
     try {
       // Somebody may have started the check again since, merged it, or taken it over. gh shows the newest attempt's log.
@@ -1274,8 +1276,15 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
             wait = 'taking in main; its checks run again';
           } else if (isBehind) wait = 'GitHub says it is behind main';
         }
-        const failed = failedChecks(a, p);
-        if (conflicts(a, p)) {
+        const failed = failedChecks(a, p), against = objection(set, a, p);
+        if (against) {
+          // Once for each. What it does about it, and what it may merge, are as for words given by hand.
+          if (!a.heard?.includes(against.id)) {
+            a.heard = [...a.heard ?? [], against.id].slice(-50);
+            if ((a.reads ?? 0) < maxReads) a.broken = { head: a.head!, read: against.body };
+          }
+          wait = a.broken?.read ? 'a reader holds something against it; to be repaired' : 'a reader holds something against it; a person decides';
+        } else if (conflicts(a, p)) {
           const more = (a.repairs ?? 0) < maxRepairs;
           if (more) a.broken = { head: a.head! };
           wait = `it conflicts with main; ${more ? 'to be repaired' : 'a person settles that'}`;

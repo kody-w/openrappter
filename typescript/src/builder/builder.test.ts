@@ -1402,6 +1402,77 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine().repairs).toBe(1);
   });
 
+  describe('when a reader holds something against it on GitHub', () => {
+    let said: { id: string; body: string; author: { login: string } }[];
+    const say = (body: string, login = 'Reader-One') => { said.push({ id: `c${said.length}`, body, author: { login } }); };
+    const listen = (readers: string[] = ['reader-one'], more = {}) => configure({ mode: 'pr', repo: 'someone/rappter', readers, ...more });
+    const follow = async () => { pr = { ...failing(tip()), statusCheckRollup: [], comments: said }; return (await followPulls(home, deps())).join(); };
+    beforeEach(() => { said = []; writer(`fs.appendFileSync('${join(root, 'asked')}',task);fs.appendFileSync('src.js',' more');fs.appendFileSync('src.test.ts','\\nmore');` + says()); });
+
+    it('repairs it by itself, once, and notes that it let the fault through', async () => {
+      listen();
+      const was = tip();
+      say(`**Not yet.** Read at ${was}. It fails with two at once.`);
+      expect(await follow()).toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      expect(readFileSync(join(root, 'asked'), 'utf8')).toContain('It fails with two at once.');
+      expect(tip()).not.toBe(was);
+      expect(findings(home).map(item => item.subject)).toContain('the builder let a fault through in #7');
+      expect(misses(home).at(-1)).toMatchObject({ pr: 7, head: was });
+      // The same words are about the commit before, and it does not merge what somebody wrote on.
+      expect(await follow()).not.toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(calls.some(args => args[1] === 'merge')).toBe(false);
+    });
+
+    it.each([
+      ['nobody is named', [], 'reader-one', (at: string) => `Not yet. ${at}`], ['it is somebody else', ['reader-one'], 'reader-one2', (at: string) => `Not yet. ${at}`],
+      ['it names no commit', ['reader-one'], 'reader-one', () => 'Not yet.'], ['it names another commit', ['reader-one'], 'reader-one', () => `Not yet. ${'a'.repeat(40)}`],
+      ['it holds nothing against it', ['reader-one'], 'reader-one', (at: string) => `**No objection.** It said "Not yet" before. ${at}`],
+    ] as const)('leaves it alone when %s', async (_, readers, login, body) => {
+      listen([...readers]);
+      const was = tip();
+      say(body(was), login);
+      expect(await follow()).not.toContain('to be repaired');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(was);
+    });
+
+    it('stops after three, and keeps to what it may do in a day', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      for (let time = 0; time < 3; time++) {
+        say(`Fix first, at ${tip().slice(0, 8)}: number ${time}`);
+        await follow();
+        expect(await repair(home, deps())).toMatchObject({ status: 'opened' });
+      }
+      const was = tip();
+      say(`Fix first, at ${was.slice(0, 8)}: once more`);
+      expect(await follow()).toContain('a person decides');
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(was);
+    });
+
+    it('does not begin again for ever with one it cannot settle', async () => {
+      listen(['reader-one'], { perDay: 24 });
+      say(`Not yet, at ${tip()}`);
+      await follow();
+      writer(`console.log(JSON.stringify({fixed:false,reason:'it is right as it is'}))`);
+      expect((await repair(home, deps())).message).toContain('it is right as it is');
+      await follow();
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+    });
+
+    it('leaves it alone when the builder is off or has done its share for the day', async () => {
+      for (const more of [{ mode: 'off' }, { perDay: 1 }]) {
+        listen(['reader-one'], more);
+        const s = buildState(home); s.runs = [Date.now()]; storeState(home, s);
+        said = []; say(`Not yet, at ${tip()}, ${JSON.stringify(more)}`);
+        await follow();
+        expect((await repair(home, deps())).status).toMatch(/refused|nothing/);
+      }
+    });
+  });
+
   it('repairs what an outside read found, though every check passed and somebody wrote on it', async () => {
     const before = tip();
     pr = { ...pr, comments: [{ id: 'c' }] };

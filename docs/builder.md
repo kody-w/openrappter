@@ -95,8 +95,16 @@ reviews, pushes or makes it a draft, it is theirs, and the builder leaves it alo
 Checks and the builder's own reader miss things. `openrappter builder repair <number> --read <file>` gives the writer the
 words of whoever read and tried the pull request, and the same road follows: checks, reader, breaker, and a push on top of the
 branch only without an objection. It works on a pull request this machine opened, still at the commit it made. It is asked
-for by hand, on this machine: comments on GitHub never start it, because anybody can write those. It does not count as one
-of the two repairs.
+for by hand, on this machine. Comments on GitHub do not start it, because anybody can write those, until the owner names whose do:
+
+```json
+{ "builder": { "readers": ["your-github-name"] } }
+```
+
+Then a comment on its own pull request starts the repair when it comes from that account, begins with "Not yet" or "Fix first", and
+names the commit that lies there now. At most three times for one pull request, and each counts toward `perDay`. Name only accounts
+whose every comment you would act on yourself: their words go to your assistant. What it may merge does not change: once somebody
+wrote on it, a person merges it. None of this counts as one of the two repairs.
 
 Once repaired, it notes a second fault, about **itself**: which step let this through. That one is built like any other, and
 because it changes the builder's own code, a person merges it.

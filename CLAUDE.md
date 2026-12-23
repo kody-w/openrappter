@@ -27,6 +27,9 @@ The owner's principle, 23 December 2026: "I am the bottleneck and I want you to 
 - **A wait is a fault.** When work stops for the owner, look for what would make that wait unnecessary next time (a proof,
   an undo, a brake, a limit agreed once) and propose that, not only the one answer.
 - **Ask once, for the whole kind.** One question a yes settles for good beats one for each change. Go on with other work meanwhile.
+- **Trying is free on the owner's devices.** "Nothing is essential on any of these devices that we cannot experiment with."
+  Try it there without asking, and put it back when it is worse. That covers what a rollback restores, not a sent message,
+  spent money, or private things made public.
 - **This opens nothing by itself.** What the merge rule and [the membrane](docs/growth.md) leave to the owner stays theirs until
   they hand over that kind by name.
 

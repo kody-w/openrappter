@@ -2,7 +2,8 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appleScript, speakToFile } from './speak.js';
+import { TTSAgent } from '../agents/TTSAgent.js';
+import { appleScript, asText, play, speakAloud, speakToFile } from './speak.js';
 
 // Stand-ins that write down what they were given: no sound is made, and nothing is sent.
 describe.skipIf(process.platform === 'win32')('what an answer says is said, not run', () => {
@@ -27,6 +28,25 @@ describe.skipIf(process.platform === 'win32')('what an answer says is said, not 
     }
     expect(readFileSync(join(dir, 'say-args'), 'utf8').split('\n')).toEqual(['-v', 'Samantha', '-o', join(dir, 'a.aiff'), '']);
     expect(readFileSync(join(dir, 'ffmpeg-args'), 'utf8')).toContain('libopus');
+    expect(existsSync(join(dir, 'hit'))).toBe(false);
+  });
+
+  it('also aloud, as a file to play, and as a name in a script', async () => {
+    const hit = join(dir, 'hit'), words = `$(touch ${hit})"; touch ${hit}; "`;
+    await speakAloud(words);
+    expect(readFileSync(join(dir, 'said'), 'utf8')).toBe(words);
+    for (const name of ['afplay', 'mpv']) { writeFileSync(join(dir, name), `#!/bin/sh\nfor last; do :; done; printf '%s' "$last" > "${dir}/played"\n`); chmodSync(join(dir, name), 0o755); }
+    await play(words);
+    expect(readFileSync(join(dir, 'played'), 'utf8')).toBe(words);
+    expect(asText('a" & (do shell script "x") & "\\')).toBe('a\\" & (do shell script \\"x\\") & \\"\\\\');
+    expect(existsSync(hit)).toBe(false);
+  });
+
+  it('takes no format it does not know into the name of a file', async () => {
+    const agent = new TTSAgent(), asked: string[] = [];
+    Object.assign(agent, { ttsService: { synthesize: async (_: string, options: { format?: string }) => { asked.push(String(options?.format)); throw new Error('no sound here'); } } });
+    await agent.perform({ action: 'speak', text: 'Hello', format: `mp3";touch ${join(dir, 'hit')};"` });
+    expect(asked.join()).not.toContain('touch');
     expect(existsSync(join(dir, 'hit'))).toBe(false);
   });
 

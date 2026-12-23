@@ -3,7 +3,7 @@
  * Uses AppleScript or BlueBubbles API for iMessage integration
  */
 
-import { appleScript, speakToFile } from './speak.js';
+import { appleScript, asText, speakToFile } from './speak.js';
 import { EventEmitter } from 'events';
 import { exec } from 'child_process';
 import { promisify } from 'util';
@@ -263,7 +263,7 @@ export class IMessageChannel extends EventEmitter {
     const script = `
       tell application "Messages"
         set targetService to 1st account whose service type = iMessage
-        set targetBuddy to participant "${conversationId}" of targetService
+        set targetBuddy to participant "${asText(conversationId)}" of targetService
         send "${escapedContent}" to targetBuddy
       end tell
     `;
@@ -827,7 +827,7 @@ export class IMessageChannel extends EventEmitter {
       const script = `
         tell application "Messages"
           set targetService to 1st account whose service type = iMessage
-          set targetBuddy to participant "${conversationId}" of targetService
+          set targetBuddy to participant "${asText(conversationId)}" of targetService
           send POSIX file "${m4aPath}" to targetBuddy
         end tell
       `;

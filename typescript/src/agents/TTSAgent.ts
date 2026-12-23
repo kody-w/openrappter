@@ -9,7 +9,7 @@
 
 import { BasicAgent } from './BasicAgent.js';
 import type { AgentMetadata } from './types.js';
-import { exec } from 'child_process';
+import { play } from '../channels/speak.js';
 import { writeFileSync, unlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -60,28 +60,17 @@ export class TTSAgent extends BasicAgent {
     return this.ttsService;
   }
 
-  private playAudio(filePath: string): Promise<void> {
-    return new Promise((resolve) => {
-      // macOS: afplay, Linux: aplay/paplay/mpv, Windows: start
-      const cmd = process.platform === 'darwin'
-        ? `afplay "${filePath}"`
-        : process.platform === 'win32'
-          ? `start "" "${filePath}"`
-          : `mpv --no-video "${filePath}" 2>/dev/null || aplay "${filePath}" 2>/dev/null || paplay "${filePath}" 2>/dev/null`;
-
-      exec(cmd, () => {
-        // Clean up temp file after playback
-        try { unlinkSync(filePath); } catch {}
-        resolve();
-      });
-    });
+  private async playAudio(filePath: string): Promise<void> {
+    await play(filePath);
+    try { unlinkSync(filePath); } catch { /* Gone already. */ }
   }
 
   async perform(kwargs: Record<string, unknown>): Promise<string> {
     const action = kwargs.action as string | undefined;
     const text = kwargs.text as string | undefined;
     const voice = kwargs.voice as string | undefined;
-    const format = (kwargs.format as string | undefined) || 'mp3';
+    // It ends up in the name of a file.
+    const format = ['mp3', 'wav', 'ogg'].find(one => one === String(kwargs.format).toLowerCase()) ?? 'mp3';
 
     if (!action) {
       return JSON.stringify({

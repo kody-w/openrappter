@@ -131,19 +131,32 @@ const packSide = (m: Member) => new Promise<boolean>(done => {
   req.on('timeout', () => req.destroy()).on('error', () => done(false)).end('{}');
 });
 
-/** Ends the member's own gateways and what they started, and nothing that merely names its folder, as an editor or a shell does. */
-export function endAll(dir: string) {
+/** Ends the member's own gateways and what they started, says whether all are gone, and touches nothing that merely names its folder, as an editor or a shell does. */
+export function endAll(dir: string): boolean {
   try {
     const rows = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', timeout: 10_000, maxBuffer: 1 << 26 }).split('\n')
       .map(row => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row)).filter(row => !!row).map(([, pid, up, command]) => ({ pid: Number(pid), up: Number(up), command }));
-    const own = (command: string) => [process.execPath, join(dir, 'bin', 'node'), 'node'].some(node => command.startsWith(`${node} ${dir}/install/`));
+    // Any node, not only this one: it can have been updated since the member was started.
+    const own = (command: string) => {
+      const [node, more] = command.split(` ${dir}/install/`, 2);
+      return more !== undefined && /^(?:\/.*\/)?node$/.test(node) && !node.includes(' -');
+    };
     const end = new Set(rows.filter(row => own(row.command)).map(row => row.pid));
     for (let more = true; more;) {
       more = false;
       for (const row of rows) if (end.has(row.up) && !end.has(row.pid)) { end.add(row.pid); more = true; }
     }
-    for (const pid of end) if (pid !== process.pid) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
-  } catch { /* Then its own stop, before, has to do. */ }
+    end.delete(process.pid);
+    for (const pid of end) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
+    // One that has ended and that nobody has asked about yet (Z) runs nothing any more.
+    const left = () => {
+      if (!end.size) return false;
+      try { return execFileSync('/bin/ps', ['-o', 'stat=', '-p', [...end].join(',')], { encoding: 'utf8', timeout: 10_000 }).split('\n').some(row => row.trim() && !row.trim().startsWith('Z')); }
+      catch (error) { return (error as { status?: number }).status !== 1; } // 1: none of them is there.
+    };
+    for (let i = 0; i < 20 && left(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    return !left();
+  } catch { return false; } // Then its own stop, before, has to do.
 }
 
 /** Runs one command of the member and, when its time is up, ends all it started: npm leaves its children behind. */

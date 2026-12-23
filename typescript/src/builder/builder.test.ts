@@ -1674,6 +1674,14 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       expect(mine().mended).toBe('its own reader objected first');
     });
 
+    it('does not forget what was held against it when somebody else read it as well', async () => {
+      await drafted();
+      pr = { ...failing(tip()), isDraft: true, statusCheckRollup: [] };
+      reader(`fs.writeFileSync('${join(root, 'told')}',task);${approves}`);
+      await repair(home, deps(), { asked: true, id: '7', read: 'src.js: it is slow' });
+      expect(readFileSync(join(root, 'told'), 'utf8')).toMatch(/it is slow[^]*src\.js: fails with two at once/);
+    });
+
     it('is left alone when somebody only wrote into its text', async () => {
       await drafted();
       const before = tip();
@@ -1682,11 +1690,11 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       expect(tip()).toBe(before);
     });
 
-    it('is not given to a writer when its reader said nothing at all: there is nothing to put right', async () => {
+    it.each([['said nothing at all', `console.log('Hm.')`], ['did not say why', `console.log('{"ok":false,"problems":[]}')`]])('is not given to a writer when its reader %s: there is nothing to put right', async (_name, answer) => {
       await drafted();
       storeState(home, { ...buildState(home), attempts: {} });
       git(bare, 'update-ref', '-d', `refs/heads/build/${f.id}`);
-      writer(fixes + says()); reader(`console.log('Hm.')`);
+      writer(fixes + says()); reader(answer);
       expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
       expect(mine().objected).toBeUndefined();
       expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
@@ -1706,6 +1714,12 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       const a = { at: 1, tries: 1, subject: 's', why: '', files: [], based: 0, head: 'a', pr: 1 };
       const s = { ...buildState(home), attempts: { old: { ...a, outcome: 'draft' as const, approved: false, objected: { head: 'a', problems: ['x'] } }, near: { ...a, pr: 2, outcome: 'opened' as const, approved: true, broken: { head: 'a' } } } };
       expect(toRepair(s)?.[0]).toBe('near');
+      // A step of growth comes last, also when an older build dropped what says that it is one.
+      const id = findingId('growth', 'It greets');
+      const step = { ...a, subject: 'It greets', outcome: 'opened' as const, approved: true, broken: { head: 'a' } };
+      expect(toRepair({ ...s, attempts: { [id]: step, old: s.attempts.old } })?.[0]).toBe('old');
+      expect(toRepair({ ...s, attempts: { [id]: step } })?.[0]).toBe(id);
+      expect(mayStart({ ...buildSettings(home), mode: 'pr', maxOpen: 1 }, { ...s, attempts: { [id]: step } })).toBeUndefined();
     });
 
     it('has its own count of tries, apart from that of an objection on GitHub', () => {
@@ -2026,15 +2040,17 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
         ['comments out', line => `// ${line}`],
         ['makes empty', () => 'expect(true).toBe(true);'],
         ['expects nothing of', line => line.replace(/toBe\(.*\)/, 'toBe(undefined)')],
+        ['never reaches line by line', line => `if (false) ${line}`],
+        ['turns round line by line', line => line.replace('.toBe(', '.not.toBe(')],
       ];
       /** The pull request is settled with main; `result` is what the writer leaves in main's other test, which nobody disputes. */
-      const elsewhere = async (result: string, read: boolean, says_ = read ? 'are gone from other.test.ts' : 'Leave it as git joined it') => {
+      const elsewhere = async (result: string, read: boolean, says_ = read ? 'are gone from other.test.ts' : 'Leave it as git joined it', conflict = !read) => {
         main('other.test.ts', added);
         writer(`fs.writeFileSync('src.js','mine');fs.appendFileSync('src.test.ts','\\nmore');` + says());
         expect(await repair(home, deps(), { id: '7', asked: true, read: 'More.' })).toMatchObject({ status: 'opened' });
-        if (!read) main('src.js', 'theirs');
+        if (conflict) main('src.js', 'theirs');
         const was = tip();
-        pr = failing(was, read ? {} : { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        pr = failing(was, conflict ? { mergeStateStatus: 'DIRTY', statusCheckRollup: [] } : {});
         await followPulls(home, deps());
         writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nyet more');fs.writeFileSync('other.test.ts',${JSON.stringify(result)});` + says());
         const { message } = await repair(home, deps(), read ? { id: '7', asked: true, read: 'More still.' } : { asked: true });
@@ -2043,6 +2059,65 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
       };
       it.each(ways)('%s, where there is no conflict', async (_, change) => { await elsewhere(swap(change), false); });
       it.each(ways)('%s, after an outside read', async (_, change) => { await elsewhere(swap(change), true); });
+      it.each(ways)('%s, after an outside read beside a conflict', async (_, change) => { await elsewhere(swap(change), true, undefined, true); });
+      it('puts into a block that is skipped, after an outside read beside a conflict', async () => {
+        await elsewhere(`describe.skip('x', () => {\n${added}\n});`, true, 'keeps tests from running', true);
+      });
+      it.each([['an outside read', true], ['its own reader', false]])('leaves alone beside a new one that %s asked for, also while a conflict is settled', async (_, outside) => {
+        main('other.test.ts', added);
+        main('src.js', 'theirs');
+        if (!outside) { const s = buildState(home); Object.assign(s.attempts[f.id], { outcome: 'draft', approved: false, objected: { head, problems: ['src.js: no test for two'] } }); storeState(home, s); }
+        pr = failing(head, { isDraft: !outside, mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        writer(`fs.writeFileSync('${join(root, 'told')}',task);fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('other.test.ts','\\nexpect(two).toBe(2);');` + says());
+        expect(await repair(home, deps(), { id: '7', asked: true, ...(outside ? { read: 'src.js: no test for two' } : {}) })).toMatchObject({ status: 'opened' });
+        expect(git(bare, 'show', `${tip()}:other.test.ts`)).toBe(`${added}\nexpect(two).toBe(2);`);
+        expect(readFileSync(join(root, 'read'), 'utf8')).toContain('other.test.ts:21: expect(two).toBe(2);');
+        expect(readFileSync(join(root, 'told'), 'utf8')).toMatch(/no test for two[^]*may be added beside main/);
+      });
+      it('has moved a line in: the reader is shown it, also when the file had it already', async () => {
+        main('other.test.ts', `${added}\nreturn;\n`);
+        main('src.js', 'theirs');
+        pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('other.test.ts',${JSON.stringify(`return;\n${added}\n`)});` + says());
+        await repair(home, deps(), { id: '7', asked: true, read: 'src.js: no test for two' });
+        expect(readFileSync(join(root, 'read'), 'utf8')).toContain('other.test.ts:1: return;');
+      });
+      it.each([['beside a conflict', true], ['without one', false]])('has lost the end of a comment before, %s: the reader is told', async (_, conflict) => {
+        main('other.test.ts', `/* about\n*/\n${added}\n/* the end */\n`);
+        if (conflict) main('src.js', 'theirs');
+        pr = failing(head, conflict ? { mergeStateStatus: 'DIRTY', statusCheckRollup: [] } : {});
+        await followPulls(home, deps());
+        reader(`fs.writeFileSync('${join(root, 'read')}',task);${approves}`);
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('other.test.ts',${JSON.stringify(`/* about\n${added}\n/* the end */\nexpect(two).toBe(2);\n`)});` + says());
+        await repair(home, deps(), { id: '7', asked: true, read: 'src.js: no test for two' });
+        expect(readFileSync(join(root, 'read'), 'utf8')).toContain('other.test.ts: */');
+      });
+      it('changes in one line, when only its own reader objected, which no conflict calls for', async () => {
+        main('other.test.ts', added);
+        main('src.js', 'theirs');
+        const s = buildState(home);
+        Object.assign(s.attempts[f.id], { outcome: 'draft', approved: false, objected: { head, problems: ['src.js: no test for two'] } });
+        storeState(home, s);
+        pr = failing(head, { isDraft: true, mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');fs.writeFileSync('other.test.ts',${JSON.stringify(added.replace('toBe(3)', 'toBe(4)'))});` + says());
+        expect((await repair(home, deps(), { id: '7', asked: true })).message).toContain('are gone from other.test.ts');
+        expect(tip()).toBe(head);
+      });
+      it('leaves alone beside a new one that its reader asks for only while a conflict is settled', async () => {
+        main('other.test.ts', added);
+        main('src.js', 'theirs');
+        pr = failing(head, { mergeStateStatus: 'DIRTY', statusCheckRollup: [] });
+        await followPulls(home, deps());
+        reader(`console.log(fs.readFileSync('other.test.ts','utf8').includes('two')?'{"ok":true,"problems":[]}':'{"ok":false,"problems":["src.js: no test for two"]}');`);
+        writer(`fs.writeFileSync('src.js','mine and theirs');fs.appendFileSync('src.test.ts','\\nmore');if(task.includes('no test for two'))fs.appendFileSync('other.test.ts','\\nexpect(two).toBe(2);');` + says());
+        expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+        expect(git(bare, 'show', `${tip()}:other.test.ts`)).toBe(`${added}\nexpect(two).toBe(2);`);
+      });
       it('has skipped', async () => { await elsewhere(`describe.skip('x', () => {\n${added}\n});`, false); });
       it.each([
         ['puts between marks of a comment', `/*\n${added}\n*/`], ['puts where it is never reached', `if (false) {\n${added}\n}`],

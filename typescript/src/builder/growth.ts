@@ -1,7 +1,7 @@
 import { findingId } from '../findings/index.js';
 import { workList } from '../findings/pack.js';
 import { git, gitNames } from '../lan/repos.js';
-import { next, openPulls, type Job, type Settings, type State } from './state.js';
+import { isStep, next, openPulls, type Job, type Settings, type State } from './state.js';
 
 /**
  * A step of growth: something OpenRappter does not do yet and should, chosen by somebody who looks at the goal (docs/growth.md), as
@@ -33,5 +33,5 @@ export function steps(root: string): Step[] {
 /** What it would build now. What is broken comes first; a step of growth waits until nothing is, until the owner allowed them, and
  * until the one before it is merged or closed. */
 export function upNext(home: string, set: Settings, s: State, root: string, now = Date.now()): Job | undefined {
-  return next<Job>(workList(home, set.faults, now), s) ?? (set.grow && !openPulls(s).some(([, a]) => a.step) ? next(steps(root).flatMap(step => 'job' in step ? [step.job] : []), s) : undefined);
+  return next<Job>(workList(home, set.faults, now), s) ?? (set.grow && !openPulls(s).some(([id, a]) => isStep(id, a)) ? next(steps(root).flatMap(step => 'job' in step ? [step.job] : []), s) : undefined);
 }

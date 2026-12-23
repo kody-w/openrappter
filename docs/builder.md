@@ -73,8 +73,12 @@ What it must not touch.
    When the installed copy is no git checkout, or a shallow one, all of `main` is downloaded.
 3. The **writer** looks for the cause, fixes it and adds a test. If the code is not at fault it says so and stops.
 4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. Test
-   files that fail are run again by themselves, since a busy machine makes a few run out of time. The pull request names
-   what ran, and what passed only then. CI adds its private-text check and the other systems.
+   files that fail are run again by themselves, since a busy machine makes a few run out of time. TypeScript
+   tests that still fail are run on a `main` without the change: what fails there too, twice, is not held against the change,
+   unless the change touches that test file. When one of the change's own `npm test` or lone runs had to be ended, the
+   check has failed, also when the files pass alone after it. What `main` answered is kept for later rounds in which the same files fail; when it could not be run, the next round tries again. The reader, the breaker and
+   the pull request are told what ran, what passed only alone, and which tests fail on `main` too: a few by name, and how
+   many more. CI adds its private-text check and the other systems.
 5. The **reader** gets the fault and the diff and looks for reasons not to merge. It is a different assistant when two
    are installed, always a session of its own, and it cannot edit.
 6. When the reader has no objection left, the **breaker** tries to break the change by running it, with throwaway tests for

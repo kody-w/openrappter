@@ -8,7 +8,7 @@ import { closeFinding, findingId, findings, note, type Finding } from '../findin
 import * as pack from '../findings/pack.js';
 import { save } from '../lan/peers.js';
 import { addedLines, assistants, brake, build, cameBack, checks, common, failedFiles, fixedHere, buildSettings, buildState, followPulls, holdsMerge, lastJson, mayStart, needsPerson, next, noteShaky, openPulls, plain, privateIn, privateWhere, prove, realDeps, record, repair, run, signedIn, testsRun, whatFailed,
-  storeState, sweepLive, type Deps } from './index.js';
+  storeState, sweepLive, type Deps, type Ran } from './index.js';
 import { toRepair } from './state.js';
 import { steps, upNext } from './growth.js';
 import { tendBuilder } from './watch.js';
@@ -1056,12 +1056,12 @@ it.skipIf(process.platform === 'win32')('leaves a build that still runs alone, a
 
 describe.skipIf(process.platform === 'win32')('running the tests on a busy machine', () => {
   // npm and npx that write down how they were called; the suite fails, and the files alone do what the test says.
-  const machine = (alone: string) => {
+  const machine = (alone: string, end = 'exit 1') => {
     const bin = join(root, 'bin');
     const dir = join(root, 'work');
     mkdirSync(bin); mkdirSync(join(dir, 'typescript'), { recursive: true });
     const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${join(root, 'called')}\n${body}\n`, { mode: 0o700 });
-    tool('npm', `[ "$1" = test ] || exit 0\nprintf ' FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n Test Files  2 failed | 9 passed (11)\\n'; exit 1`);
+    tool('npm', `[ "$1" = test ] || exit 0\nprintf '⎯⎯ Failed Tests 3 ⎯⎯\\n FAIL  src/a.test.ts > waits\\n FAIL  src/a.test.ts > waits more\\n FAIL  src/b/c.test.ts > x\\n Test Files  2 failed | 9 passed (11)\\n'; ${end}`);
     tool('npx', alone);
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
     return dir;
@@ -1080,6 +1080,165 @@ describe.skipIf(process.platform === 'win32')('running the tests on a busy machi
     const result = await checks(dir, ['typescript/src/x.ts'], 60_000);
     expect(result.failed).toContain('broken by this change');
     expect(called().filter(line => line.startsWith('npx'))).toHaveLength(2);
+  });
+
+  /** What vitest prints when these tests fail. */
+  const failing = (...tests: string[]) => `⎯⎯ Failed Tests ${tests.length} ⎯⎯\n${tests.map(t => ` FAIL  ${t}\nError: x\n`).join('')} Test Files  ${new Set(tests.map(t => t.split(' ')[0])).size} failed (2)\n`;
+  const show = (text: string) => `cat <<'END'\n${text}END\nexit 1`;
+  const waits = 'src/a.test.ts > waits', more = 'src/a.test.ts > waits more';
+
+  it('does not hold a test against the change that fails on main too', async () => {
+    const dir = machine(show(failing(waits)));
+    const asked: string[][] = [];
+    const onMain = async (argv: string[]) => { asked.push(argv); return [0, 1].map(() => ({ code: 1, out: failing(more, waits) })); };
+    expect(await checks(dir, ['typescript/src/x.ts'], 60_000, onMain)).toEqual({ ran: ['npm run lint', 'npm run build',
+      'npm test (fails on main without this change too: src/a.test.ts > waits, src/a.test.ts > waits more; passed only when run again alone: src/b/c.test.ts > x)'], alone: ['src/b/c.test.ts'] });
+    expect(asked).toEqual([['npx', 'vitest', 'run', 'src/a.test.ts']]);
+  });
+
+  const onlyWaits = async () => [0, 1].map(() => ({ code: 1, out: failing(waits) }));
+  it('names a test that failed beside an old one of its file and then passed alone', async () => {
+    const result = await checks(machine(show(failing(waits))), ['typescript/src/x.ts'], 60_000, onlyWaits);
+    expect(result.ran.at(-1)).toBe('npm test (fails on main without this change too: src/a.test.ts > waits; passed only when run again alone: src/a.test.ts > waits more, src/b/c.test.ts > x)');
+    expect(result.alone).toEqual(['src/a.test.ts', 'src/b/c.test.ts']);
+  });
+
+  it('holds against the change what failed alone only once and never on main, and shows the writer that run', async () => {
+    const once = join(root, 'once');
+    const dir = machine(`if [ ! -f ${once} ]; then touch ${once}\n${show(failing(waits, more))}\nfi\n${show(failing(waits))}`);
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000, onlyWaits);
+    expect(result.failed).toContain('it fails on main too: src/a.test.ts > waits\n');
+    expect(result.failed).toContain('FAIL  src/a.test.ts > waits more');
+    expect(result.alone).toBeUndefined();
+  });
+
+  it.each([
+    ['the run of all tests', '', 'kill -9 $$'],
+    ['the first run alone', 'first', 'exit 1'],
+    ['the second run alone', 'second', 'exit 1'],
+  ])('does not excuse %s when it had to be ended, though it printed only what fails on main too', async (_, which, end) => {
+    const once = join(root, 'once'), normal = show(failing(waits));
+    const ended = `echo 'had to be ended'\n${normal.replace('exit 1', () => 'kill -9 $$')}`;
+    const dir = machine(`if [ ! -f ${once} ]; then touch ${once}\n${which === 'first' ? ended : normal}\nfi\n${which === 'second' ? ended : normal}`, end);
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000, onlyWaits);
+    expect(result.failed).toContain('it fails on main too: src/a.test.ts > waits\n');
+    expect(result.failed).toContain(which ? 'had to be ended' : 'src/b/c.test.ts > x'); // The writer sees the run that was ended.
+    expect(result.ran).toEqual(['npm run lint', 'npm run build']);
+  });
+
+  it.each([
+    ['the run of all tests', 'exit 0', 'kill -9 $$', 'src/b/c.test.ts > x'],
+    ['the first run alone', "echo 'had to be ended'; kill -9 $$", 'exit 1', 'had to be ended'],
+  ])('does not excuse %s when it had to be ended, though the files then pass alone', async (_, first, end, shown) => {
+    const once = join(root, 'once');
+    const dir = machine(`if [ ! -f ${once} ]; then touch ${once}\n${first}\nfi\nexit 0`, end);
+    const result = await checks(dir, ['typescript/src/x.ts'], 60_000, onlyWaits);
+    expect(result.failed).toContain('npm test failed');
+    expect(result.failed).toContain(shown); // The writer sees the run that was ended.
+    expect(result.ran).toEqual(['npm run lint', 'npm run build']);
+    expect(result.alone).toBeUndefined();
+  });
+
+  it.each([
+    ['another test of that file fails here', [waits, more], [failing(waits), failing(waits)], 'x.ts'],
+    ['two of one name fail here and one there', [waits, waits], [failing(waits), failing(waits)], 'x.ts'],
+    ['it fails on main only once', [waits], [failing(waits), ''], 'x.ts'],
+    ['main could not be run', [waits], [], 'x.ts'],
+    ['the change touches that file', [waits], [failing(waits), failing(waits)], 'a.test.ts'],
+  ])('still holds it against the change when %s', async (_, here, main, file) => {
+    const dir = machine(show(failing(...here)));
+    const result = await checks(dir, [`typescript/src/${file}`], 60_000, async () => main.map(out => ({ code: out ? 1 : 0, out })));
+    expect(result.failed).toContain('npm test failed');
+    expect(result.alone).toBeUndefined();
+  });
+
+  it('leaves only the test file the change touches out of the comparison', async () => {
+    const mine = 'src/c.test.ts > mine', asked: string[][] = [];
+    const onMain = async (argv: string[]) => { asked.push(argv); return onlyWaits(); };
+    const result = await checks(machine(show(failing(mine, waits))), ['typescript/src/c.test.ts'], 60_000, onMain);
+    expect(asked).toEqual([['npx', 'vitest', 'run', 'src/a.test.ts']]);
+    expect(result.failed).toContain('Not of this change, it fails on main too: src/a.test.ts > waits\n');
+    expect(result.failed).toContain(`FAIL  ${mine}`);
+    expect(result.ran).toEqual(['npm run lint', 'npm run build']);
+  });
+
+  it('knows a test that failed with two errors, which is printed twice and counted once', async () => {
+    const twice = failing(waits).replace(' Test Files', () => ` FAIL  ${waits}\nError: afterEach\n Test Files`);
+    const result = await checks(machine(show(twice)), ['typescript/src/x.ts'], 60_000, async () => [0, 1].map(() => ({ code: 1, out: twice })));
+    expect(result.failed).toBeUndefined();
+    expect(result.ran.at(-1)).toContain('fails on main without this change too: src/a.test.ts > waits;');
+  });
+
+  it('runs it on a main that lacks the change, and takes that away again', async () => {
+    const seed = join(root, 'seed');
+    mkdirSync(join(seed, 'typescript/src'), { recursive: true });
+    writeFileSync(join(seed, 'typescript/src/x.ts'), 'as on main');
+    git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'more'); git(seed, 'push', '-q', bare, 'main');
+    machine(`cat src/x.ts >> ${join(root, 'ran-on')}; echo >> ${join(root, 'ran-on')}\n${show(failing(waits))}`);
+    writer(`fs.appendFileSync('${join(root, 'rounds')}','x');fs.writeFileSync('typescript/src/x.ts','changed');fs.writeFileSync('typescript/src/x.test.ts','test');` + says());
+    writeFileSync(join(root, 'breaker.cjs'), `const fs=require('fs');fs.copyFileSync('.openrappter-build/break.md','${join(root, 'told')}');fs.writeFileSync('trial.test.ts','x');console.log('{"ok":true,"tried":["a: fine"],"problems":[]}')`);
+    configure({ breaker: [process.execPath, join(root, 'breaker.cjs'), '{prompt}'] });
+    note(home, 'stall', 'gateway', 'It stalled');
+    expect(await build(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
+    expect(readFileSync(join(root, 'told'), 'utf8')).toContain('fails on main without this change too: src/a.test.ts > waits;');
+    expect(readFileSync(join(root, 'ran-on'), 'utf8').trim().split('\n')).toEqual(['changed', 'changed', 'as on main', 'as on main']);
+    expect(readFileSync(join(root, 'rounds'), 'utf8')).toBe('x');
+    expect(words).toContain('fails on main without this change too: src/a.test.ts > waits;');
+    expect(existsSync(join(home, 'build/main'))).toBe(false);
+  });
+
+  /** Main gets a typescript folder with this file: that folder is where its tests are run. */
+  const mainHas = (file: string, text: string) => {
+    const seed = join(root, 'seed');
+    mkdirSync(join(seed, 'typescript')); writeFileSync(join(seed, 'typescript', file), text);
+    git(seed, 'add', '.'); git(seed, 'commit', '-qm', 'more'); git(seed, 'push', '-q', bare, 'main');
+  };
+
+  it('asks main again in the next round when it could not be run, or was ended', async () => {
+    mainHas('package-lock.json', '{}');
+    note(home, 'stall', 'gateway', 'It stalled');
+    let installs = 0, runs = 0;
+    const answers: Ran[][] = [], old = { code: 1, out: 'old' }, ended = { code: null, out: 'Stopped' };
+    await build(home, { ...deps(), run: async (argv, cwd, ...rest) => {
+      const there = cwd === join(home, 'build/main/typescript');
+      if (argv[0] === 'npm') return { code: there && !installs++ ? 1 : 0, out: '' };
+      if (there) return runs++ ? old : ended;
+      return run(argv, cwd, ...rest);
+    }, checks: async (_dir, _files, _ms, onMain) => {
+      answers.push(await onMain!(['npx', 'a']));
+      return { ran: [], failed: 'npm test failed' };
+    } }, { asked: true });
+    expect(answers).toEqual([[], [ended, old], [old, old]]);
+  });
+
+  it('names a few of many tests that fail on main too, and says how many more', async () => {
+    mainHas('x.ts', 'x');
+    const many = Array.from({ length: 40 }, (_, i) => `src/a.test.ts > number ${i} ${'waits '.repeat(20)}end`);
+    machine(show(failing(...many)));
+    writer(`fs.writeFileSync('typescript/x.ts','changed');fs.writeFileSync('typescript/x.test.ts','test');${says()}`);
+    note(home, 'stall', 'gateway', 'It stalled');
+    expect(await build(home, { ...deps(), checks }, { asked: true })).toMatchObject({ status: 'opened' });
+    expect(words).toContain(`${many[4]} and 35 more; passed only when run again alone: src/a.test.ts > waits,`);
+    expect(words).not.toContain(many[5]);
+    expect(words).not.toContain('something private');
+  });
+
+  it('asks main once about the same files, anew about fewer, and clears a main that a killed build left', async () => {
+    const left = join(home, 'build/main/node_modules');
+    mkdirSync(left, { recursive: true });
+    mainHas('x.ts', 'x');
+    note(home, 'stall', 'gateway', 'It stalled');
+    // On main, b fails beside a and passes by itself.
+    const beside = { code: 1, out: 'b fails' }, byItself = { code: 0, out: '' };
+    const ran: string[][] = [], answers: unknown[] = [], rounds = [['a', 'b'], ['a', 'b'], ['b']];
+    await build(home, { ...deps(), run: async (argv, ...rest) => argv[0] === 'npx' ? (ran.push(argv), argv.includes('a') ? beside : byItself) : run(argv, ...rest),
+      checks: async (_dir, _files, _ms, onMain) => {
+        expect(existsSync(left)).toBe(false);
+        answers.push(await onMain!(['npx', ...rounds[answers.length]]));
+        return { ran: [], failed: 'npm test failed' };
+      } }, { asked: true });
+    expect(ran).toEqual([['npx', 'a', 'b'], ['npx', 'a', 'b'], ['npx', 'b'], ['npx', 'b']]);
+    expect(answers).toEqual([[beside, beside], [beside, beside], [byItself, byItself]]);
   });
 
   it('does not call it chance when nothing says which file failed, or when very many did', () => {

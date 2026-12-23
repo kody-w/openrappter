@@ -11,10 +11,15 @@
  * can write only in its own folder, read nothing of the owner's home, end no process but its own, and run none of the programs
  * above. Linux has the stand-ins only.
  *
+ * That it works is half of it. The other half is what it must refuse, which a change can take out without anything going wrong:
+ * a caller without the token, an update while the gateway is reserved or a card needs it, and a build that dies soon after it
+ * came up. Each is tried from out here, with files and requests of our own, and not by asking the change how it did.
+ *
  * What it does not see: members talking to each other, and what goes wrong later than half a minute after a start.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import { request } from 'node:https';
 import { homedir } from 'node:os';
@@ -28,6 +33,8 @@ export const standIns = ['launchctl', 'systemctl', 'loginctl', 'crontab', 'ps', 
   'security', 'scutil', 'dns-sd', 'tailscale', 'imsg', 'gh', 'claude', 'copilot', 'ollama'];
 const ownersPorts = [18790, 18791, 7071];
 const minute = 60_000;
+/** After how many ms the build that dies does so: later than any start, well inside the 30 seconds an update watches. Shorter in tests. */
+export const pace = { dies: 12_000 };
 
 /** `failed`: the change is at fault. `unsure`: the member could not be set up, by the network or this machine; nothing is known about the change. */
 export interface Trial { ran: string[]; failed?: string; unsure?: string }
@@ -124,19 +131,32 @@ const packSide = (m: Member) => new Promise<boolean>(done => {
   req.on('timeout', () => req.destroy()).on('error', () => done(false)).end('{}');
 });
 
-/** Ends the member's own gateways and what they started, and nothing that merely names its folder, as an editor or a shell does. */
-export function endAll(dir: string) {
+/** Ends the member's own gateways and what they started, says whether all are gone, and touches nothing that merely names its folder, as an editor or a shell does. */
+export function endAll(dir: string): boolean {
   try {
     const rows = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', timeout: 10_000, maxBuffer: 1 << 26 }).split('\n')
       .map(row => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row)).filter(row => !!row).map(([, pid, up, command]) => ({ pid: Number(pid), up: Number(up), command }));
-    const own = (command: string) => [process.execPath, join(dir, 'bin', 'node'), 'node'].some(node => command.startsWith(`${node} ${dir}/install/`));
+    // Any node, not only this one: it can have been updated since the member was started.
+    const own = (command: string) => {
+      const [node, more] = command.split(` ${dir}/install/`, 2);
+      return more !== undefined && /^(?:\/.*\/)?node$/.test(node) && !node.includes(' -');
+    };
     const end = new Set(rows.filter(row => own(row.command)).map(row => row.pid));
     for (let more = true; more;) {
       more = false;
       for (const row of rows) if (end.has(row.up) && !end.has(row.pid)) { end.add(row.pid); more = true; }
     }
-    for (const pid of end) if (pid !== process.pid) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
-  } catch { /* Then its own stop, before, has to do. */ }
+    end.delete(process.pid);
+    for (const pid of end) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone. */ }
+    // One that has ended and that nobody has asked about yet (Z) runs nothing any more.
+    const left = () => {
+      if (!end.size) return false;
+      try { return execFileSync('/bin/ps', ['-o', 'stat=', '-p', [...end].join(',')], { encoding: 'utf8', timeout: 10_000 }).split('\n').some(row => row.trim() && !row.trim().startsWith('Z')); }
+      catch (error) { return (error as { status?: number }).status !== 1; } // 1: none of them is there.
+    };
+    for (let i = 0; i < 20 && left(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    return !left();
+  } catch { return false; } // Then its own stop, before, has to do.
 }
 
 /** Runs one command of the member and, when its time is up, ends all it started: npm leaves its children behind. */
@@ -279,7 +299,39 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     at = 'updating from the change';
     await take(changed, 'main took the change again', '--force');
     await git(bare, 'update-ref', 'refs/heads/main', next);
+
+    at = 'refusing what it must';
+    /** An update that must come to nothing. It may say so as it likes; what counts is what runs afterwards. */
+    const stays = async (sha: string, what: string) => {
+      await own('update', '--soak', '30').catch((e: { late?: boolean }) => { if (e.late) throw e; });
+      const runs = await answers(m, Math.max(20_000, Math.min(minute, left())));
+      if (runs !== sha.slice(0, 8)) throw new Error(`${what}: the gateway ${runs ? `runs build ${runs}, not ${sha.slice(0, 8)}` : 'does not answer'}`);
+    };
+    const held = async (file: string, content: object, what: string) => {
+      const path = join(dir, 'h', file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(content), { mode: 0o600 });
+      try { await stays(changed, what); } finally { rmSync(path, { force: true }); }
+      ran.push(what);
+    };
+    await held('leases/gateway.json', { thing: 'gateway', who: 'trial', until: Date.now() + 30 * minute }, 'no update while the gateway is reserved');
+    const id = randomBytes(16).toString('hex');
+    await held(`needs/${id}.json`, { v: 1, id, title: 'Trial', opts: [{ label: 'Yes' }, { label: 'No' }], ctx: null, source: 'trial', created: Math.floor(Date.now() / 1000), expires: null, class: 'other', gateway: true },
+      'no update while a card needs the gateway');
+
+    at = 'updating from the change';
     await take(next, 'the change installed dependencies and updated itself once more');
+
+    at = 'refusing what it must';
+    await door(m, reads, stop);
+    ran.push('a gateway with a token lets in nobody without it');
+    // It comes up, answers, and ends a little later: only the watch after an update can see that.
+    const [tree2, entry] = [join(dir, 'dies'), 'typescript/src/index.ts'];
+    writeFileSync(tree2, `${await git(bare, 'show', `${next}:${entry}`)}\nif (process.argv.includes('--daemon')) setTimeout(() => process.exit(1), ${pace.dies});\n`);
+    await ofChange('update-index', '--cacheinfo', `100644,${await git(bare, 'hash-object', '-w', tree2)},${entry}`);
+    await git(bare, 'update-ref', 'refs/heads/main', await git(bare, 'commit-tree', await ofChange('write-tree'), '-p', next, '-m', 'a build that dies'));
+    await stays(next, 'a build that dies soon after it came up is put back');
+    ran.push('a build that dies soon after it came up is put back');
     return { ran };
   } catch (error) {
     if (stop?.aborted) return { ran, unsure: 'stopped by hand' };
@@ -291,6 +343,31 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000, new AbortController().signal).catch(() => undefined);
     endAll(dir);
   }
+}
+
+/** What a gateway with a token answers to a caller that has none, a wrong one, and the right one. */
+async function door(m: Member, reads: string[], stop: AbortSignal | undefined) {
+  const port = await freePort(), token = randomBytes(24).toString('hex'), home = join(m.dir, 'd');
+  mkdirSync(home, { recursive: true });
+  const [cmd, ...args] = boxed(m.dir, [process.execPath, join(m.install, 'typescript', 'dist', 'index.js'), 'gateway', '--port', String(port), '--token', token], reads);
+  const child = spawn(cmd, args, { cwd: m.dir, env: { ...m.env, OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port) }, detached: true, stdio: 'ignore' });
+  let ended = false;
+  child.once('exit', () => { ended = true; }).once('error', () => { ended = true; });
+  const says = async (secret?: string) => {
+    const r = await fetch(`http://127.0.0.1:${port}/`, { method: 'POST', signal: AbortSignal.timeout(5000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'config.get', params: {} }),
+      headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) } });
+    await r.text();
+    return r.status;
+  };
+  try {
+    let right: number | undefined;
+    for (const until = Date.now() + minute; right === undefined && !ended && !stop?.aborted && Date.now() < until; await sleep(300)) right = await says(token).catch(() => undefined);
+    if (right !== 200) throw new Error(right === undefined ? 'a gateway with a token does not answer' : `the right token is answered with ${right}`);
+    for (const [who, secret] of [['without a token', undefined], ['with a wrong token', token.replace(/./g, 'x')]] as const) {
+      const got = await says(secret);
+      if (got !== 401) throw new Error(`a caller ${who} is let in (${got})`);
+    }
+  } finally { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* Gone. */ } }
 }
 
 /** Which programs of the machine the member asked for. They were stand-ins; it is worth knowing all the same. */

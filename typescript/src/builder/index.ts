@@ -1105,7 +1105,7 @@ export async function repair(home: string, deps: Deps, opts: { id?: string; aske
       // Kept as it was, so that a later builder can show whether it would have seen it.
       // Kept only when the builder thought it good: one it had left as a draft with objections it had not let through.
       const thoughtGood = a.approved && a.outcome === 'opened';
-      const missed = opts.read && thoughtGood ? { pr: a.pr!, head: a.head!, base: (await git('merge-base', base, a.head!)).trim(), fault: { kind: f.kind, subject: f.subject, detail: f.detail }, said: { cause: p.title, change: p.title, left: '' } } : undefined;
+      const missed = opts.read && thoughtGood ? { pr: a.pr!, head: a.head!, base: (await git('merge-base', base, a.head!)).trim(), fault: { kind: f.kind, subject: f.subject, detail: f.detail, step: f.step, file: f.file }, said: { cause: p.title, change: p.title, left: '' } } : undefined;
       const done = await work({ home, deps, set, pair, repo, f, branch, base, clean, opts, claim: a.head!, holds: () => undefined,
         mend: { head: a.head!, tree: joined, problems, pr: a.pr!, names, read: !!opts.read, own: !!own, held: !!held, heard: ids, unsettled, conflict, fork }, started: () => {
           started = true;

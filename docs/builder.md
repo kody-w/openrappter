@@ -155,7 +155,8 @@ because it changes the builder's own code, a person merges it.
 
 ## Whether it got better
 
-Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`), and
+Each time an outside read finds what the builder let through, the change is kept as it was (`<home>/build/misses.json`;
+a step of growth with its whole text and file, so that the breaker is asked about the step as the build was), and
 one from this repository comes with every copy. `openrappter builder prove [number]` gives them to the breaker again, on the
 main of that day, with no word of the answer or of what came later in its task, in its copy or beside it. It is not locked in:
 a session that went looking through the whole machine could find both. Another session, which sees only the two texts, says

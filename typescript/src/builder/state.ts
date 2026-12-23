@@ -40,6 +40,8 @@ const attempt = z.object({
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
   /** Its checks failed on GitHub: the commit, and the checks (and their jobs) that were asked for again, the commit to repair, and how often it was. */
   reran: z.object({ head: z.string(), names: z.string().array(), jobs: z.string().array(), refused: z.int().default(0) }).optional(), broken: z.object({ head: z.string() }).optional(), repairs: z.int().optional(),
+  /** How often the repair of a draft of its own ended before its writer had begun, as without a network. The first two are no tries. */
+  stalled: z.int().optional(),
   /** A repair is pushed and its new title not yet on GitHub; the text waits in a file. `after` is the commit before
    * it, which GitHub may still show; `draft` whether it was a draft of the builder's own making, which the repair settles. */
   unsaid: z.object({ title: z.string(), after: z.string(), draft: z.boolean().default(false),
@@ -176,9 +178,13 @@ export const maxRepairs = 2;
 /** How often GitHub may refuse to run a check again before a person is told. */
 export const maxRefusals = 3;
 /** The pull request to repair next, if any. */
-export const toRepair = (s: State) => openPulls(s).find(([, a]) => (a.broken?.head === a.head && a.broken || ownObjections(a)) && (a.repairs ?? 0) < maxRepairs);
-/** What the builder itself held against a draft of its own, while that is still the commit it made. A failed check comes first. */
-export const ownObjections = (a: Attempt) => a.outcome === 'draft' && !a.approved && a.head && a.objected?.head === a.head && !a.broken && a.objected.problems.length ? a.objected.problems : undefined;
+export const toRepair = (s: State) => {
+  const open = openPulls(s).filter(([, a]) => (a.repairs ?? 0) < maxRepairs);
+  // One that was thought good and lacks only a check is nearer to its end than a draft.
+  return open.find(([, a]) => a.broken && a.broken.head === a.head) ?? open.find(([, a]) => ownObjections(a));
+};
+/** What the builder itself held against a draft of its own, while that is still the commit it made. */
+export const ownObjections = (a: Attempt) => a.outcome === 'draft' && !a.approved && a.head && a.objected?.head === a.head && a.objected.problems.length ? a.objected.problems : undefined;
 
 /** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
 export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {

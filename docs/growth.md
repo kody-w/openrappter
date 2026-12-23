@@ -149,28 +149,6 @@ the step that let it through. The second is worth more, because every later chan
 - It gets better at building and at finding fault. It does not get to decide what it may do: a change to who may approve
   or merge, or to its own limits, waits for the person, however good the builder has become.
 
-## It gains from what goes wrong
-
-"We should look at the growth loop as basically the anti-fragile loop." (The owner, 23 December 2026.)
-
-What is fragile breaks from a knock. What is robust survives it, and is as before. This loop has to do more: **after a
-knock it is stronger than before**. Rollback alone is only robust. It brings the old state back, and the same knock works
-again tomorrow. So a fault is not done when it is mended. Three questions come after it:
-
-1. **What stops this kind now?** Not this case, its kind: a test, a refusal, or a better step of the builder.
-2. **Who else has it?** The guard goes to every copy, so that one copy's bad day is paid for once.
-3. **Did it come back?** A mended fault that returns was not understood. It counts against the loop, and is worth more than a new one.
-
-Three rules make knocks useful and not dangerous:
-
-- **Small and many, never one that ends it.** One change, one throwaway copy, one machine first. What cannot be undone is
-  [not tried at all](#the-membrane).
-- **Do not hide them.** A fault that is only written to a log teaches nobody. It becomes a finding.
-- **Go looking for them.** The breaker and the live trial knock on purpose, where it costs nothing. A quiet week with no
-  finding may mean that nothing is wrong, or that nothing is felt.
-
-It is anti-fragile when the same kind of fault comes back less and less often. More tests or more changes do not show that.
-
 ## The person is not on the path
 
 The owner calls this **the human is the bottleneck principle** (22 December 2026): "remember that I am the bottleneck and I

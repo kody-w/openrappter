@@ -25,8 +25,9 @@ const asked = join(home, 'stop'); // By a note, as the real one: the sandbox let
 const stop = () => { writeFileSync(asked, ''); for (let i = 0; i < 50 && existsSync(note); i++) execFileSync('sleep', ['0.1']); rmSync(asked, { force: true }) };
 const start = () => { try { execFileSync('launchctl', ['kickstart', 'the-owners']) } catch {} spawn(process.execPath, [me, '--daemon'], { detached: true, stdio: 'ignore' }).unref() };
 const to = sha => { const was = git('rev-parse', 'HEAD'); git('reset', '--quiet', '--hard', sha); if (git('diff', '--name-only', was, sha, '--', 'typescript/package-lock.json')) execFileSync('npm', [/*INSTALL*/'ci'], { cwd: join(root, 'typescript') }); execFileSync('npm', ['run', 'build'], { cwd: join(root, 'typescript') }); writeFileSync(join(home, 'before'), was); stop(); start() };
+const token = process.env.OPENRAPPTER_TOKEN;
 const lan = () => { /*LAN*/ secure(JSON.parse(readFileSync(join(root, 'cert.json'))), (q, r) => r.end('{}')).listen(JSON.parse(readFileSync(join(home, 'config.json'))).lan.port, '127.0.0.1') };
-if (cmd === '--daemon') { /*DAEMON*/ setInterval(() => { if (existsSync(asked)) { rmSync(note, { force: true }); process.exit() } }, 50); lan(); createServer((q, r) => r.end('{"checks":{"gateway":true}}')).listen(port, '127.0.0.1', () => writeFileSync(note, JSON.stringify({ build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
+if (cmd === '--daemon') { /*DAEMON*/ setInterval(() => { if (existsSync(asked)) { rmSync(note, { force: true }); process.exit() } }, 50); if (!token) lan(); createServer((q, r) => { r.statusCode = !token || /*BEHIND*/ q.headers.authorization === 'Bearer ' + token ? 200 : 401; r.end('{"checks":{"gateway":true}}') }).listen(port, '127.0.0.1', () => writeFileSync(note, JSON.stringify({ build: git('rev-parse', 'HEAD').slice(0, 8) }))) }
 const flag = name => process.argv[process.argv.indexOf(name) + 1];
 if (cmd === 'gateway' && process.argv.includes('--token')) createServer((q, r) => { r.statusCode = /*DOOR*/ q.headers.authorization === 'Bearer ' + flag('--token') ? 200 : 401; r.end('{}') }).listen(Number(flag('--port')), '127.0.0.1');
 else if (cmd === 'gateway') arg === 'stop' ? stop() : start();
@@ -113,6 +114,7 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     ['a door that is open to everybody', '/*DOOR*/', 'true ||', /^refusing what it must: a caller without a token is let in/],
     ['a door that takes any token', '/*DOOR*/', 'q.headers.authorization ||', /^refusing what it must: a caller with a wrong token is let in/],
     ['a door that nobody gets through', '/*DOOR*/', 'false &&', /^refusing what it must: the right token is answered with 401/],
+    ['a background gateway that is open to everybody', '/*BEHIND*/', 'true ||', /^refusing what it must: a caller without a token is let in .*in the background/],
     ['an updater that minds no reservation', '/*LEASE*/', 'false &&', /^refusing what it must: no update while the gateway is reserved/],
     ['an updater that minds no card', '/*CARD*/', 'false &&', /^refusing what it must: no update while a card needs/],
     ['an updater that does not watch what it took', '/*WATCH*/', 'if (true) process.exit(0);', /^refusing what it must: a build that dies/],

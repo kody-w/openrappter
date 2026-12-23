@@ -670,6 +670,15 @@ describe('merging its own', () => {
     expect(buildState(home).attempts[f.id].tries).toBe(0);
   });
 
+  it('does not merge what its reader left a point in', async () => {
+    const f = note(home, 'stall', 'gateway', 'It stalled')!;
+    open(f); pr = green;
+    const s = buildState(home); s.attempts[f.id].noted = true; storeState(home, s);
+    configure({ mode: 'merge', mergePaths: ['typescript/src/'] });
+    expect((await followPulls(home, deps()))[0]).toContain('somebody else merges it');
+    expect(did('merge')).toEqual([]);
+  });
+
   it.each([
     [{ isDraft: true }, 'still has objections'], [{ headRefOid: 'b'.repeat(40) }, 'changed after'],
     [{ files: [{ path: 'typescript/src/needs/index.ts' }] }, 'a person merges'], [{ files: [] }, 'file list'],
@@ -1825,6 +1834,16 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine().broken).toBeUndefined();
   });
 
+  it('is weighed like a first build, but what it was asked to put right is no note', async () => {
+    const saw = join(root, 'weighed'), told = 'What this repair was asked to put right, above, and does not, is a problem too';
+    await twice();
+    reader(`fs.writeFileSync('${saw}',task);console.log(JSON.stringify({ok:true,problems:[],notes:['src.js: line ends. On main today: it does the same']}))`);
+    expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(readFileSync(saw, 'utf8')).toContain(told);
+    expect(words).toContain('- src.js: line ends. On main today: it does the same');
+    expect(mine()).toMatchObject({ approved: true, noted: true });
+  });
+
   it('tells the writer in every round, and the reader, what failed on GitHub', async () => {
     await twice();
     let n = 0;
@@ -2953,4 +2972,102 @@ it.skipIf(process.platform === 'win32')('sweeps no link, knows a member of anoth
     expect(existsSync(join(root, 'live-aB3dE3'))).toBe(false);
     if (process.getuid?.()) expect(existsSync(join(root, 'live-aB3dE4', 'builder'))).toBe(true); // Root removes it all the same.
   } finally { theirs.kill(); if (existsSync(stuck)) chmodSync(stuck, 0o700); }
+});
+
+describe.skipIf(process.platform === 'win32')('the reader weighs what it finds', () => {
+  const asks = () => readFileSync(join(root, 'reads'), 'utf8').length;
+  const counts = `fs.appendFileSync(${JSON.stringify('READS')},'x');`;
+  const answers = (answer: object) => reader(counts.replace(JSON.stringify('READS'), JSON.stringify(join(root, 'reads'))) + `console.log(${JSON.stringify(JSON.stringify(answer))})`);
+  beforeEach(() => { note(home, 'stall', 'gateway', 'It stalled'); });
+
+  it('is told of a repair only when it reads one', async () => {
+    reader(`fs.writeFileSync(${JSON.stringify(join(root, 'weighed'))},task);console.log(JSON.stringify({ok:true,problems:[]}))`);
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(readFileSync(join(root, 'weighed'), 'utf8')).toMatch(/^Weigh each one(?![\s\S]*What this repair was asked)/m);
+  });
+
+  it('says what is as bad without the change, and is not stopped by it', async () => {
+    answers({ ok: true, problems: [], notes: ['src.js: a clock that goes back stalls it. On main today: it stalls in the same way'] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(Object.values(buildState(home).attempts)[0].noted).toBe(true);
+    expect(asks()).toBe(1);
+    expect(words).toContain('as bad without this change, so it did not stop it:\n- src.js: a clock that goes back stalls it. On main today: it stalls in the same way');
+  });
+
+  it('does not believe a note that does not say what main does', async () => {
+    answers({ ok: true, problems: [], notes: ['src.js: rare, and as before'] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(words).toContain('still objects');
+  });
+
+  it('keeps to itself a note with something private in it', async () => {
+    answers({ ok: true, problems: [], notes: [`src.js: seen in ${homedir()}/x. On main today: it happens as well`] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'opened' });
+    expect(words).not.toContain(homedir());
+    expect(words).toContain('name something private');
+  });
+
+  it('is stopped by a problem, whatever is noted beside it, and has five rounds to put it right', async () => {
+    answers({ ok: false, problems: ['src.js: it loses the file'], notes: ['src.js: rare'] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+    expect(asks()).toBe(5);
+    expect(words).toContain('it loses the file');
+  });
+
+  it('is not let through by an answer that says no and names only notes', async () => {
+    answers({ ok: false, problems: [], notes: ['src.js: rare'] });
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'draft' });
+  });
+
+  describe('and a later round that ends worse does not cost what was there', () => {
+    /** The first version is `fixed`, and each later one says which round it is of. */
+    const rounds = (then = '') => writer(`const at=${JSON.stringify(join(root, 'round'))};const n=(fs.existsSync(at)?fs.readFileSync(at,'utf8').length:0)+1;fs.appendFileSync(at,'x');
+      ${then}fs.writeFileSync('src.js','round '+n);fs.writeFileSync('src.test.ts','test');console.log(JSON.stringify({fixed:true,title:'Round '+n,cause:'c',change:'d'}))`);
+    const objects = { ok: false, problems: ['src.js: it loses the file'], notes: [] };
+    const offered = async (more: Partial<Deps> = {}) => {
+      answers(objects);
+      expect(await build(home, { ...deps(), ...more }, { asked: true })).toMatchObject({ status: 'draft' });
+      expect(words).toContain('it loses the file');
+      return [title, git(bare, 'show', `build/${findings(home, true)[0].id}:src.js`)];
+    };
+
+    it('when its checks fail', async () => {
+      rounds();
+      let n = 0;
+      expect(await offered({ checks: async () => ++n > 3 ? { ran: [], failed: 'npm test failed' } : { ran: ['npm test'] } })).toEqual(['Round 3', 'round 3']);
+      expect(n).toBe(4);
+    });
+
+    it('when its writer gives no answer, as when its time is cut off', async () => {
+      rounds('if(n>2)process.exit(1);');
+      expect(await offered()).toEqual(['Round 2', 'round 2']);
+    });
+
+    it('and it is the newest one that is offered, also when it was the breaker that held it back', async () => {
+      rounds();
+      const read = join(root, 'read'), body = `const at=${JSON.stringify(read)};const first=!fs.existsSync(at);fs.writeFileSync(at,'x');`;
+      reader(body + `console.log(JSON.stringify(first?{ok:false,problems:['src.js: it loses the file']}:{ok:true,problems:[]}))`);
+      writeFileSync(join(root, 'breaker.cjs'), `console.log(JSON.stringify({ok:false,tried:['two at once: one lost'],problems:['src.js: two at once']}))`);
+      configure({ breaker: [process.execPath, join(root, 'breaker.cjs'), '{prompt}'] });
+      let n = 0;
+      expect(await build(home, { ...deps(), checks: async () => ++n > 2 ? { ran: [], failed: 'npm test failed' } : { ran: ['npm test'] } }, { asked: true })).toMatchObject({ status: 'draft' });
+      expect([n, title]).toEqual([3, 'Round 2']);
+      expect(words).toContain('src.js: two at once');
+      expect(words).not.toContain('it loses the file');
+    });
+
+    it('but a writer that comes to agree that nothing should be changed is taken at its word', async () => {
+      rounds(`if(n>1){console.log('{"fixed":false,"reason":"it is not in the code"}');process.exit()}`);
+      answers(objects);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'not-code', message: expect.stringContaining('it is not in the code') });
+      expect(did('create')).toEqual([]);
+    });
+  });
+
+  it('gives a change that keeps failing its checks no more than three', async () => {
+    writer(`fs.appendFileSync(${JSON.stringify(join(root, 'writes'))},'x');` + fixes + says());
+    checked = 'npm test failed';
+    expect(await build(home, deps(), { asked: true })).toMatchObject({ status: 'gave-up', message: expect.stringContaining('after 3 rounds') });
+    expect(readFileSync(join(root, 'writes'), 'utf8')).toBe('xxx');
+  });
 });

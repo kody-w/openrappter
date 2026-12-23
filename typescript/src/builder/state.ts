@@ -44,7 +44,10 @@ const attempt = z.object({
   at: z.number(), tries: z.int().default(1),
   outcome: z.enum(['building', 'opened', 'draft', 'not-code', 'gave-up', 'stopped', 'merged', 'closed']),
   subject: z.string(), why: z.string().default(''), pr: z.int().optional(), head: z.string().optional(),
-  approved: z.boolean().default(false), files: z.string().array().default([]), waiting: z.string().optional(),
+  approved: z.boolean().default(false),
+  /** The reader named something that is as bad without the change. Somebody else weighs that before it merges. */
+  noted: z.boolean().optional(),
+  files: z.string().array().default([]), waiting: z.string().optional(),
   /** When its branch last held all of main, and whether GitHub was asked to bring it up to date. */
   based: z.number().default(0), refreshing: z.boolean().optional(), patch: z.string().optional(), asked: z.number().optional(),
   /** Its checks failed on GitHub: the commit, and the checks (and their jobs) that were asked for again, the commit to repair, and how often it was. */
@@ -241,6 +244,7 @@ export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): 
   if (a.foreign) return 'another member asked for it, so a person merges it';
   if (p.isDraft || !a.approved) return 'the second reader still has objections';
   if (p.headRefOid !== a.head) return 'it changed after the second reader read it';
+  if (a.noted) return 'its reader left points in the text, so somebody else merges it';
   if (p.comments.length || p.reviews.some(r => r.state !== 'APPROVED')) return 'someone wrote on it, so a person decides';
   if (!p.files.length || p.files.length >= 100 || !a.files.length) return 'its file list cannot be checked';
   // GitHub shows only the new name of a renamed file; the list made while building has both.

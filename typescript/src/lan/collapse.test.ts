@@ -257,6 +257,7 @@ it('keeps one decision across 100 identical collapses and does not move the orig
 }, 60000);
 
 it('fetches verified peer bytes for judging only and rechecks the pairing on approval', async () => {
+  vi.stubEnv('OPENRAPPTER_STAND_IN', 'off'); // The owner answers here.
   const lan = { enabled: true, port: 18791, name: 'A' };
   const host = '127.0.0.1';
   writeFileSync(join(home, 'config.json'), JSON.stringify({ lan }));

@@ -6,7 +6,7 @@
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
+import { appendFileSync, constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
 import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from 'node:os';
 import { delimiter, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -196,15 +196,22 @@ async function trials(copy: string, files: string[], ms: number) {
  * says which builder made it, and only one whose builder is gone is taken away.
  */
 export function sweepLive(where = tmpdir()) {
+  // The folder for such things can be everybody's: only real folders of this user, no links that lead to somebody else's.
+  const mine = (at: string) => { const is = lstatSync(at, { throwIfNoEntry: false }); return !!is?.isDirectory() && is.uid === process.getuid?.(); };
   for (const name of readdirSync(where)) {
     if (!/^live-\w{6}$/.test(name)) continue;
-    const at = join(where, name);
-    let pid = 0;
-    try { pid = Number(readFileSync(join(at, 'builder'), 'utf8')); } catch { continue; } // Not one of these, or not ours to read.
-    if (!Number.isInteger(pid) || pid < 2) continue;
-    try { process.kill(pid, 0); continue; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }
-    try { endAll(realpathSync(join(at, 'm'))); } catch { /* It had not got to its member. */ }
-    try { rmSync(at, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* The next one tries again. */ }
+    const at = join(where, name), member = join(at, 'm');
+    try {
+      if (!mine(at)) continue;
+      const pid = Number(readFileSync(join(at, 'builder'), 'utf8'));
+      if (!Number.isInteger(pid) || pid < 2) continue;
+      try { process.kill(pid, 0); continue; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }
+      // While something of it still runs, the folder stays: it is what the next sweep finds it by.
+      if (mine(member) && !endAll(realpathSync(member))) continue;
+      const all = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
+      for (const inside of readdirSync(at)) if (inside !== 'builder') rmSync(join(at, inside), all);
+      rmSync(at, all); // The note goes last, for the same reason.
+    } catch { /* Not one of these, or the next one tries again. */ }
   }
 }
 

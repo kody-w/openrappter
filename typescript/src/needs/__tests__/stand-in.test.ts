@@ -302,6 +302,17 @@ it('takes no member for another whose name its own begins with', async () => {
   await vi.waitFor(() => expect(messages()).toHaveLength(2));
 });
 
+it('cannot tell two members with one name apart, so the owner decides', async () => {
+  await packOnly();
+  const [desk] = peers(home);
+  for (const both of [[desk, { ...peer, id: 'B'.repeat(43) }], [{ ...peer, id: 'B'.repeat(43) }, desk]]) {
+    save(join(home, 'peers.json'), JSON.stringify(both));
+    await create(holds, fold, { class: 'absorb-fold' });
+    expect((await history()).at(-1)).toMatchObject({ decision: 'deferred', facts: { known: false } });
+  }
+  await vi.waitFor(() => expect(messages()).toHaveLength(2));
+});
+
 it('asks the owner about a first version, which has none to go back to', async () => {
   await packOnly();
   const card = await create('rain: version ab12 scores 9. Use it?', ['Use it', 'Keep mine', 'Show why'],

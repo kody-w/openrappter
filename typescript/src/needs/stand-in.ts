@@ -212,7 +212,10 @@ const large = (card: Card) => /^Large: /m.test(card.ctx ?? '');
 const packYes: Partial<Record<CardClass, string>> = { join: 'Allow', 'absorb-fold': 'Absorb them', collapse: 'Use it' };
 const routine = /^ holds \d+ things? this machine lacks$/;
 /** The member a fold card is about. The whole title has to be its own: a name can hold the words of the title too. */
-const holder = (home: string, title: string) => peers(home).find(p => title.startsWith(p.name) && routine.test(title.slice(p.name.length)));
+function holder(home: string, title: string) {
+  const [one, other] = peers(home).filter(p => title.startsWith(p.name) && routine.test(title.slice(p.name.length)));
+  return other ? undefined : one; // Pairing lets two machines have one name: then nobody can tell whose card it is.
+}
 
 /** The built-in pack stand-in: fixed rules, no model and no command. Anything it does not know goes to the owner.
  * `facts.known` says the machine concerned is one the owner admitted here or another member is paired with. */

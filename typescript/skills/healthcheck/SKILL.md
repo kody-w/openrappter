@@ -34,7 +34,4 @@ curl -s http://localhost:18790/health
 ```bash
 # Full diagnostics
 openrappter doctor
-
-# Check config validity
-openrappter config validate
 ```

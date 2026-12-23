@@ -13,6 +13,16 @@ export async function scratch<T>(work: (dir: string) => Promise<T>, root = tmpdi
 const windows = process.platform === 'win32';
 const system32 = () => join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
 
+/**
+ * Apple's /usr/bin/python3 is a stand-in that looks for the real one and first asks whether the licence of Xcode was agreed to. In
+ * the sandbox it cannot read that, and stops. So the real one is named: the sandbox stays as it is.
+ */
+export function realTool(exe: string) {
+  if (process.platform !== 'darwin' || exe !== '/usr/bin/python3') return exe;
+  const { status, stdout } = spawnSync('/usr/bin/xcrun', ['-f', 'python3'], { encoding: 'utf8', timeout: 10_000 });
+  return status === 0 && existsSync(stdout.trim()) ? realpathSync(stdout.trim()) : exe;
+}
+
 // No shell expansion. Snapshot file arguments so the bytes hashed are the bytes run.
 export function command(text: string, { snapshotFiles = true, requireAbsolute = false } = {}) {
   const words = text.match(/"[^"]*"|'[^']*'|[^\s'"]+/g)?.map(w => /^['"]/.test(w) ? w.slice(1, -1) : w);
@@ -22,7 +32,7 @@ export function command(text: string, { snapshotFiles = true, requireAbsolute = 
   const path = name === 'node' ? process.execPath : name.includes('/') ? resolve(name) :
     process.env.PATH?.split(delimiter).map(p => join(p, name)).find(p => statSync(p, { throwIfNoEntry: false })?.isFile());
   if (!path) throw new Error(`Unable to judge: command not found: ${name}`);
-  const exe = realpathSync(path);
+  const exe = realTool(realpathSync(path));
   const files = args.map(a => snapshotFiles && a && !a.startsWith('-') && basename(a).length <= 255 &&
     statSync(a, { throwIfNoEntry: false })?.isFile() ? readFileSync(a) : undefined);
   const digest = hash(JSON.stringify([text, hash(readFileSync(exe)), ...files.map(f => f && hash(f))]));

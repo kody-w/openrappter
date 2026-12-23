@@ -6,7 +6,7 @@
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
+import { appendFileSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
 import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from 'node:os';
 import { delimiter, dirname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -19,7 +19,7 @@ import { installRoot } from '../update/index.js';
 import { buildSettings, buildState, conflicts, failedChecks, folder, holdsMerge, maxRefusals, maxRepairs, mayStart, needsPerson, next, openPulls, pull, storeState, toRepair,
   type Attempt, type Settings } from './state.js';
 import { addMiss, misses } from './misses.js';
-import { liveTrial, type Trial } from './trial.js';
+import { endAll, liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
 export * from './state.js';
 export { common };
@@ -191,9 +191,28 @@ async function trials(copy: string, files: string[], ms: number) {
   }
   return false;
 }
+/**
+ * A builder that is killed outright cannot end its member, whose gateway then runs on. The next trial does it: each folder
+ * says which builder made it, and only one whose builder is gone is taken away.
+ */
+export function sweepLive(where = tmpdir()) {
+  for (const name of readdirSync(where)) {
+    if (!/^live-\w{6}$/.test(name)) continue;
+    const at = join(where, name);
+    let pid = 0;
+    try { pid = Number(readFileSync(join(at, 'builder'), 'utf8')); } catch { continue; } // Not one of these, or not ours to read.
+    if (!Number.isInteger(pid) || pid < 2) continue;
+    try { process.kill(pid, 0); continue; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }
+    try { endAll(realpathSync(join(at, 'm'))); } catch { /* It had not got to its member. */ }
+    try { rmSync(at, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* The next one tries again. */ }
+  }
+}
+
 /** What is run is the tree that was read and will be pushed, taken out of the builder's own clone, and not the writer's folder. */
 export async function live(clean: string, base: string, tree: string, log: Deps['log']): Promise<Trial> {
+  try { sweepLive(); } catch { /* What is left behind does not stop this one. */ }
   const at = mkdtempSync(join(tmpdir(), 'live-')); // A short name: a socket lies in it.
+  writeFileSync(join(at, 'builder'), String(process.pid));
   const change = join(at, 'c'), member = join(at, 'm');
   const stop = new AbortController(), end = () => stop.abort();
   running.add(end);

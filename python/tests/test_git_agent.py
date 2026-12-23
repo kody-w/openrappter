@@ -1,6 +1,7 @@
 """Tests for GitAgent - git repository operations with injectable exec function."""
 
 import json
+import subprocess
 import pytest
 
 from openrappter.agents.git_agent import GitAgent
@@ -12,7 +13,8 @@ from openrappter.agents.git_agent import GitAgent
 
 def make_exec(responses):
     """Build a deterministic exec function from a dict of command-prefix -> result."""
-    def exec_fn(cmd, cwd=None):
+    def exec_fn(program, args, cwd=None):
+        cmd = ' '.join([program, *args])
         for prefix, response in responses.items():
             if prefix in cmd:
                 return response
@@ -183,13 +185,7 @@ class TestDiffAction:
 
 class TestLogAction:
     def _make_commit_line(self, hash_val="abc123", author="Dev", subject="Fix bug"):
-        return json.dumps({
-            "hash": hash_val * 6,
-            "short": hash_val,
-            "author": author,
-            "date": "2026-01-01 10:00:00",
-            "subject": subject,
-        })
+        return '\x1f'.join([hash_val * 6, hash_val, author, "2026-01-01 10:00:00", subject])
 
     def test_log_returns_success(self):
         line = self._make_commit_line()
@@ -228,7 +224,8 @@ class TestLogAction:
     def test_log_respects_count_parameter(self):
         captured = []
 
-        def exec_fn(cmd, cwd=None):
+        def exec_fn(program, args, cwd=None):
+            cmd = ' '.join([program, *args])
             captured.append(cmd)
             return {"stdout": "", "stderr": ""}
 
@@ -305,7 +302,8 @@ class TestCommitAction:
     def test_commit_with_files_stages_them(self):
         staged = []
 
-        def exec_fn(cmd, cwd=None):
+        def exec_fn(program, args, cwd=None):
+            cmd = ' '.join([program, *args])
             if "git add" in cmd:
                 staged.append(cmd)
                 return {"stdout": "", "stderr": ""}
@@ -370,3 +368,27 @@ class TestPrAction:
         agent = GitAgent(exec_fn=exec_fn)
         result = json.loads(agent.perform(action="pr", title="Test PR"))
         assert "data_slush" in result
+
+
+class TestWithARealGit:
+    @pytest.fixture
+    def ask(self, tmp_path):
+        for args in (["init", "-q", "-b", "main"], ["config", "user.name", "A"], ["config", "user.email", "a@invalid"],
+                     ["config", "commit.gpgsign", "false"]):
+            subprocess.run(["git", *args], cwd=tmp_path, check=True)
+        (tmp_path / "a file.txt").write_text("x")
+        return lambda **kwargs: json.loads(GitAgent(cwd=str(tmp_path)).perform(**kwargs))
+
+    def test_what_it_is_given_is_text_and_is_not_run(self, ask, tmp_path):
+        message = "Say \"it's done\"; `touch one` $(touch two) && touch three"
+        ask(action="commit", files=["a file.txt"], message=message)
+        assert [c["subject"] for c in ask(action="log")["commits"]] == [message]
+        ask(action="branch", name="x;touch four")
+        ask(action="log", count="1;touch five")
+        assert sorted(p.name for p in tmp_path.iterdir()) == [".git", "a file.txt"]
+
+    def test_no_value_is_taken_for_an_option(self, ask, tmp_path):
+        ask(action="commit", files=["a file.txt"], message="one")
+        assert ask(action="log", count="-output=out")["status"] == "error"
+        assert ask(action="branch", name="--orphan")["status"] == "error"
+        assert not (tmp_path / "out").exists()

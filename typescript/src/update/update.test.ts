@@ -773,6 +773,24 @@ describe('self-update', () => {
       expect(decide({ ...base, self: 'm', onlyProven: true, state: state(), members: [done, pc] })).toMatchObject({ action: 'wait', line: expect.stringContaining('PC takes build') });
     });
 
+    it('names the member that goes first when it has long taken no build, and why', () => {
+      const first = { id: 'a', name: 'A', follows: true, after: false, build: 'old00000', since: 0 };
+      const line = (member: object, hours: number, still = 'old00000') => {
+        const at = base.now - hours * 3_600_000;
+        const verdict = decide({ ...base, self: 'm', onlyProven: true, members: [{ id: '0', name: 'PC', follows: true, after: true, build: 'old00000' }, { ...first, ...member }],
+          state: { ...state(), still: { a: { build: still, at }, 0: { build: 'old00000', at: 0 } } } });
+        return verdict.action === 'wait' ? verdict.line : verdict.action;
+      };
+      const plain = `Build ${build} is out; this machine waits until another one has run it for 30 minutes`;
+      expect(line({}, 2)).toBe(plain); // Looking and trying take their time.
+      expect(line({}, 4)).toMatch(/minutes\. A goes first and has taken none since \w+ \d+, \d\d:\d\d$/);
+      expect(line({ waits: 'Memory is short' }, 4)).toMatch(/\d\d\. It says: Memory is short$/);
+      expect(line({ asks: true, waits: 'Waiting for your answer: update to build x' }, 4)).toMatch(/\d\d\. It asks its owner first$/);
+      expect(line({}, 4, 'older000')).toBe(plain); // It moved since that was noted.
+      expect(line({ after: true }, 4)).toBe(plain); // One that waits as well holds up nobody.
+      expect(line({ after: undefined, follows: undefined, build: undefined }, 4)).toBe(plain); // It does not answer.
+    });
+
     it('does not wait for a member that could not take this build for a reason of its own', () => {
       const earlier = { id: 'a', name: 'A', follows: true, build: 'old00000', since: 0 };
       expect(decide({ ...base, state: state(), members: [{ ...earlier, passed: [build] }] })).toEqual({ action: 'update' });

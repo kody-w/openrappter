@@ -53,19 +53,19 @@ def test_it_begins_now_and_then_tells_each_change_once(told):
     merge("One (#2)", a="1\n2\n", changes__one_md="### Added\n\n- **One** is there.\n")
     merge("Two, without a number", a="1\n")
     mod.lore()
-    merge("Three (#4)", changes__one_md="### Added\n\n- **One** is there.\n- And more.\n", typescript__package_json='{"version": "1.1.0"}')
+    merge("Three (#4)", changes__one_md="### Added\n\n- **One** is there.\n- And more,\n  over two lines.\n", typescript__package_json='{"version": "1.1.0"}')
     mod.lore()
     mod.lore()  # Nothing new: no frame.
     start, first, second = [f["payload"] for f in mod.frames("lore")]
     assert [(c["what"], c["pull"], c["files"], c["added"], c["removed"], c["says"]) for c in first["changes"]] == [
         ("One (#2)", 2, 2, 5, 0, ["**One** is there."]), ("Two, without a number", None, 1, 0, 1, [])]
-    assert [c["says"] for c in second["changes"]] == [["And more."]]
+    assert [c["says"] for c in second["changes"]] == [["And more, over two lines."]]
     assert (start["tip"], first["tip"]) == (first["began"], second["began"])
     assert second["version"] == "1.1.0"
-    assert second["so_far"] == {"since": start["tip"], "changes": 3, "added": 7, "removed": 2}
+    assert second["so_far"] == {"since": start["tip"], "changes": 3, "added": 8, "removed": 2}
     mod.verify()
     text = mod.read()
-    assert text.index("Three (#4)") < text.index("One (#2)") and "3 changes since" in text and "  - And more." in text
+    assert text.index("Three (#4)") < text.index("One (#2)") and "3 changes since" in text and "  - And more, over two lines." in text
 
 
 @pytest.mark.parametrize("harm", ["left out", "altered", "added", "gap"])

@@ -107,6 +107,20 @@ def write(name, commit, start=ANCESTOR):
         "commits": int(git("rev-list", "--count", f"{began}..{tip}")), **parts(tip, began)})
 
 
+def points(text):
+    """The points of a file in changes/, each whole, also when it runs over several lines."""
+    found, open_ = [], False
+    for line in text.splitlines():
+        if line.startswith("- "):
+            found.append(line[2:].strip())
+            open_ = True
+        elif not line.strip() or line.startswith("#"):
+            open_ = False
+        elif open_:
+            found[-1] += " " + line.strip()
+    return found
+
+
 def changes(began, tip):
     """Every change that went into main between the two, oldest first, as git has it: nobody's account of it. What it says is
     the text the change itself left in changes/."""
@@ -118,8 +132,8 @@ def changes(began, tip):
         for row in git("diff", "--no-renames", "--diff-filter=AM", "--name-status", f"{commit}^1", commit, "--", "changes/").splitlines():
             how, path = row.split("\t")
             if path.endswith(".md") and path != "changes/README.md":
-                before = git("show", f"{commit}^1:{path}").splitlines() if how == "M" else []
-                says += [text[2:].strip() for text in git("show", f"{commit}:{path}").splitlines() if text.startswith("- ") and text not in before]
+                before = points(git("show", f"{commit}^1:{path}")) if how == "M" else []
+                says += [text for text in points(git("show", f"{commit}:{path}")) if text not in before]
         pull = re.search(r"\(#(\d+)\)$", what)
         found.append({"commit": commit, "when": when, "what": what, "pull": int(pull[1]) if pull else None, "files": len(counts),
                       "added": sum(int(n) for n, _, _ in counts if n != "-"), "removed": sum(int(n) for _, n, _ in counts if n != "-"),

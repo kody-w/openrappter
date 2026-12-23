@@ -499,8 +499,10 @@ describe('Assistant (direct Copilot API)', () => {
           expect(JSON.parse(await shared.getLoadedAgents().get('Sum')!.execute({ query: 'add 2 and 3' }))).toMatchObject({ answer: 5 });
           expect((await learn(shared)).message).toContain('already exists');
           expect(JSON.parse(await shared.execute({ action: 'delete', name: 'Sum' }))).toMatchObject({ status: 'success' });
-          expect(readdirSync(join(home, 'agents'))).toEqual(['.learned.json']);
+          expect(readdirSync(join(home, 'agents')).sort()).toEqual(['.learned.json', '.put-away']);
           expect(readFileSync(list(), 'utf8')).toBe('{}');
+          // What was known of it, and the version before, lie beside it.
+          expect(readdirSync(join(home, 'agents', '.put-away')).map(name => name.replace(/^\d+-/, '')).sort()).toEqual(['sum_agent.js', 'sum_agent.js.before', 'sum_agent.js.learned']);
         });
 
         it('goes on using the old one when the new one cannot take its place', async () => {

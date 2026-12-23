@@ -1460,6 +1460,65 @@ describe.skipIf(process.platform === 'win32')('repairing its own pull request', 
     expect(mine().repairs).toBe(1);
   });
 
+  describe('a draft of its own', () => {
+    const drafted = async (objects = true) => {
+      storeState(home, { ...buildState(home), attempts: {} });
+      git(bare, 'update-ref', '-d', `refs/heads/build/${f.id}`);
+      writer(fixes + says());
+      reader(objects ? `console.log('{"ok":false,"problems":["src.js: fails with two at once"]}')` : approves);
+      expect(await build(home, deps(), { asked: true })).toMatchObject({ status: objects ? 'draft' : 'opened' });
+      pr = { ...failing(tip()), isDraft: objects, mergeStateStatus: 'CLEAN', statusCheckRollup: [{ name: 'CI', conclusion: 'SUCCESS' }] };
+      calls = [];
+      writer(`fs.writeFileSync('src.js',task.includes('src.js: fails with two at once')?'fixed for two':'fixed');` + says());
+    };
+
+    it('is taken up again by itself, with what its reader held against it, and offered when that is put right', async () => {
+      await drafted();
+      const before = tip();
+      configure({ mode: 'merge' });
+      expect(await followPulls(home, deps())).toEqual(['#7 gateway: the second reader still has objections']);
+      reader(approves);
+      expect(await repair(home, deps())).toMatchObject({ status: 'opened', message: 'Repaired #7 in someone/rappter.' });
+      expect(git(bare, 'show', `${tip()}:src.js`)).toBe('fixed for two');
+      expect(git(bare, 'rev-parse', `${tip()}^1`)).toBe(before);
+      expect(words).toContain('It was a draft first');
+      expect(words).not.toContain('still objects');
+      expect(did('ready')).toHaveLength(1);
+      expect(mine()).toMatchObject({ outcome: 'opened', approved: true, mended: 'its own reader objected first', repairs: 1 });
+      expect(misses(home).filter(m => m.pr === 7)).toEqual([]); // It let nothing through.
+      expect(await repair(home, deps())).toMatchObject({ status: 'nothing' });
+    });
+
+    it('stays a draft, untouched, while the reader objects, and is left to others after two tries', async () => {
+      await drafted();
+      const before = tip();
+      for (const tries of [1, 2]) {
+        expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'gave-up' });
+        expect(mine().repairs).toBe(tries);
+      }
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+      expect(tip()).toBe(before);
+      expect(did('ready')).toEqual([]);
+    });
+
+    it.each([
+      ['somebody wrote on it', { comments: [{ id: 'c' }] }], ['somebody made it ready', { isDraft: false }],
+      ['somebody pushed to it', { headRefOid: 'f'.repeat(40) }], ['somebody closed it', { state: 'CLOSED' }],
+    ])('is left alone when %s', async (_name, more) => {
+      await drafted();
+      const before = tip();
+      pr = { ...pr, ...more };
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: '#7 is in other hands now; it is left alone.' });
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing', message: 'No pull request to repair.' });
+      expect(tip()).toBe(before);
+    });
+
+    it('is not one that its reader had nothing against', async () => {
+      await drafted(false);
+      expect(await repair(home, deps(), { asked: true })).toMatchObject({ status: 'nothing' });
+    });
+  });
+
   it('repairs what an outside read found, though every check passed and somebody wrote on it', async () => {
     const before = tip();
     pr = { ...pr, comments: [{ id: 'c' }] };

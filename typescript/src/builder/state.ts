@@ -50,6 +50,8 @@ const attempt = z.object({
   fault: finding.extend({ from: z.string().array() }).optional(),
   /** Only another member saw the fault: its words started this, so a person merges it. */
   foreign: z.boolean().optional(),
+  /** What its own reader or breaker still held against this commit when it was offered as a draft: to be put right at a later pass. */
+  objected: z.object({ head: z.string(), problems: z.string().array() }).optional(),
   /** Repaired after it was offered, for a fault in it and not for a conflict with main. In words for the score. */
   mended: z.string().optional(),
   /** When GitHub merged it, which can be long before it is noticed here. */
@@ -172,7 +174,9 @@ export const maxRepairs = 2;
 /** How often GitHub may refuse to run a check again before a person is told. */
 export const maxRefusals = 3;
 /** The pull request to repair next, if any. */
-export const toRepair = (s: State) => openPulls(s).find(([, a]) => a.broken && a.broken.head === a.head && (a.repairs ?? 0) < maxRepairs);
+export const toRepair = (s: State) => openPulls(s).find(([, a]) => (a.broken?.head === a.head && a.broken || ownObjections(a)) && (a.repairs ?? 0) < maxRepairs);
+/** What the builder itself held against a draft of its own, while that is still the commit it made. A failed check comes first. */
+export const ownObjections = (a: Attempt) => a.outcome === 'draft' && !a.approved && a.head && a.objected?.head === a.head && !a.broken && a.objected.problems.length ? a.objected.problems : undefined;
 
 /** Why this pull request may not merge by itself; undefined when every line of the merge rule it can show holds. */
 export function holdsMerge(set: Settings, a: Attempt, p: z.infer<typeof pull>): string | undefined {

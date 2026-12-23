@@ -31,7 +31,7 @@ const minute = 60_000;
 
 /** `failed`: the change is at fault. `unsure`: the member could not be set up, by the network or this machine; nothing is known about the change. */
 export interface Trial { ran: string[]; failed?: string; unsure?: string }
-interface Member { dir: string; install: string; port: number; lan: number; env: NodeJS.ProcessEnv }
+interface Member { dir: string; install: string; port: number; lan: number; env: NodeJS.ProcessEnv; stop?: AbortSignal }
 
 /** The whole environment of the member. Nothing is taken over from ours but how to reach git, node, npm and the network. */
 export function memberEnv(dir: string, port: number, path = process.env.PATH ?? ''): NodeJS.ProcessEnv {
@@ -48,7 +48,7 @@ export function memberEnv(dir: string, port: number, path = process.env.PATH ?? 
     symlinkSync(at, join(bin, name));
   }
   mkdirSync(join(dir, 'user'), { recursive: true });
-  const proxy = Object.fromEntries(Object.entries(process.env).filter(([name, value]) => /^(https?|no)_proxy$/i.test(name) && !value?.includes('@')));
+  const proxy = Object.fromEntries(Object.entries(process.env).filter(([name, value]) => /^((https?|no)_proxy|NODE_EXTRA_CA_CERTS)$/i.test(name) && !value?.includes('@'))); // The last: a network that signs for itself.
   // Some networks let npm only to a feed of their own. Its address is taken over, never a sign-in.
   let feed = '';
   try { feed = execFileSync(join(bin, 'npm'), ['config', 'get', 'registry'], { cwd: dir, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* The usual one. */ }
@@ -104,7 +104,7 @@ const freePort = async (): Promise<number> => {
 
 /** The build the member's gateway says it runs, once it answers. */
 async function answers(m: Member, ms: number): Promise<string | undefined> {
-  for (const until = Date.now() + ms; Date.now() < until; await sleep(300)) {
+  for (const until = Date.now() + ms; Date.now() < until && !m.stop?.aborted; await sleep(300)) {
     try {
       const r = await fetch(`http://127.0.0.1:${m.port}/health`, { signal: AbortSignal.timeout(2000) });
       if ((await r.json() as { checks?: { gateway?: boolean } }).checks?.gateway) {
@@ -140,16 +140,20 @@ function endAll(dir: string) {
 }
 
 /** Runs one command of the member and, when its time is up, ends all it started: npm leaves its children behind. */
-const runs = (argv: string[], cwd: string, env: NodeJS.ProcessEnv, ms: number) => new Promise<{ stdout: string }>((done, fail) => {
+const runs = (argv: string[], cwd: string, env: NodeJS.ProcessEnv, ms: number, stop?: AbortSignal) => new Promise<{ stdout: string }>((done, fail) => {
   const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '', late = false;
   const end = () => { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* Gone. */ } };
-  const timer = setTimeout(() => { late = true; end(); }, ms);
+  const over = () => { late = true; end(); };
+  const timer = setTimeout(over, ms);
+  stop?.addEventListener('abort', over, { once: true });
+  if (stop?.aborted) over();
+  const quit = () => { clearTimeout(timer); stop?.removeEventListener('abort', over); };
   child.stdout.setEncoding('utf8').on('data', (s: string) => { stdout = (stdout + s).slice(-(1 << 22)); });
   child.stderr.setEncoding('utf8').on('data', (s: string) => { stderr = (stderr + s).slice(-(1 << 22)); });
-  child.once('error', error => { clearTimeout(timer); fail(error); });
+  child.once('error', error => { quit(); fail(error); });
   // Not `close`: a gateway it started may hold on to what it was given to write to.
-  child.once('exit', code => { clearTimeout(timer); setTimeout(() => {
+  child.once('exit', code => { quit(); setTimeout(() => {
     if (code === 0) done({ stdout });
     else { end(); fail(Object.assign(new Error(late ? 'it did not end in time' : `it ended with ${code}`), { stdout, stderr, late })); }
   }, 50); });
@@ -165,12 +169,13 @@ const last = (error: unknown) => {
  * @param tree the checkout with the change in it. What git ignores in it is no part of the change.
  * @param base the commit of main the change is on
  * @param folder an empty folder made for this, which the caller removes
+ * @param stop ends the trial early: what was started is ended, and nothing is known about the change
  */
-export async function liveTrial(tree: string, base: string, folder: string, ms = 25 * minute, log: (line: string) => void = () => undefined): Promise<Trial> {
+export async function liveTrial(tree: string, base: string, folder: string, ms = 25 * minute, log: (line: string) => void = () => undefined, stop?: AbortSignal): Promise<Trial> {
   if (process.platform === 'win32') return { ran: [], unsure: 'a live trial needs macOS or Linux' };
   const dir = realpathSync(folder); // Processes show the real one.
-  const ran: string[] = [], until = Date.now() + ms, left = () => Math.max(1000, until - Date.now());
-  const m: Member = { dir, install: join(dir, 'install'), port: await freePort(), lan: await freePort(), env: {} };
+  const ran: string[] = [], until = Date.now() + ms, left = () => { stop?.throwIfAborted(); return Math.max(1000, until - Date.now()); };
+  const m: Member = { dir, install: join(dir, 'install'), port: await freePort(), lan: await freePort(), env: {}, stop };
   m.env = memberEnv(dir, m.port);
   const why = unsafe(m.env, dir);
   if (why) return { ran, unsure: `not started: ${why}` };
@@ -180,8 +185,9 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
   // Two folders up is where they are installed, unless that is the home itself, as with a node in ~/bin.
   const installed = (file: string) => { const at = dirname(dirname(realpathSync(file))); return `${realpathSync(homedir())}/`.startsWith(`${at}/`) ? realpathSync(file) : at; };
   const reads = [installed(process.execPath), installed(join(dir, 'bin', 'npm'))];
-  const member = (cwd: string, argv: string[], limit = left()) => {
-    return runs(boxed(dir, argv, reads), cwd, m.env, limit);
+  if (m.env.NODE_EXTRA_CA_CERTS && existsSync(m.env.NODE_EXTRA_CA_CERTS)) reads.push(realpathSync(m.env.NODE_EXTRA_CA_CERTS));
+  const member = (cwd: string, argv: string[], limit = left(), halt = stop) => {
+    return runs(boxed(dir, argv, reads), cwd, m.env, limit, halt);
   };
   const own = (...args: string[]) => member(dir, [process.execPath, join(ts, 'dist', 'index.js'), ...args]);
   /** Doctor's own lines that say FAIL. What failed before the change is not the change's doing. */
@@ -276,12 +282,13 @@ export async function liveTrial(tree: string, base: string, folder: string, ms =
     await take(next, 'the change installed dependencies and updated itself once more');
     return { ran };
   } catch (error) {
+    if (stop?.aborted) return { ran, unsure: 'stopped by hand' };
     const said = `${at}: ${last(error)}`;
     // Cut off by its own end, or with no way to the packages it wanted, it says nothing about the change.
     if (at !== setUp && /npm(\.cmd)? (ci|install)/.test(said) && !await reachable(m.env)) return { ran, unsure: `the package feed does not answer; ${said}` };
     return at === setUp ? { ran, unsure: said } : (error as { late?: boolean }).late ? { ran, unsure: `the time was up while ${at}` } : { ran, failed: said };
   } finally {
-    await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000).catch(() => undefined);
+    await member(dir, [process.execPath, join(ts, 'dist', 'index.js'), 'gateway', 'stop'], 30_000, new AbortController().signal).catch(() => undefined);
     endAll(dir);
   }
 }

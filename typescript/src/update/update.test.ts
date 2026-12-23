@@ -442,6 +442,16 @@ describe('self-update', () => {
     expect(await update(home, deps(), { root: install })).toMatchObject({ status: 'updated', to: next });
   });
 
+  it('starts the build before again when the new one took the gateway down', async () => {
+    commit(origin, 'typescript/src.txt', 'two');
+    let up = true;
+    const d = deps({ running: async () => up, restart: async () => { up = live() === 'one'; if (!up) throw new Error('Gateway not ready'); } });
+    const done = await update(home, d, { root: install });
+    expect(done).toMatchObject({ status: 'rolled-back', healthy: true });
+    expect(done.message).toContain('The previous build is back and answering.');
+    expect(up).toBe(true);
+  });
+
   it('never reports one build while running another: a move that fails puts the commit back too', async () => {
     const from = sh(install, 'rev-parse', 'HEAD');
     put(origin, 'typescript/package-lock.json', '{"changed":true}');

@@ -412,7 +412,7 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
     }
     deps.say(`Putting ${short(from)} back: ${why}.`);
     try {
-      const done = await rollback(home, deps, why, root);
+      const done = await rollback(home, deps, why, root, true);
       // The previous build is back and answering, and every member that was lost still is: then it was those members.
       // Do not hold it against the build, here or in what the others are told, but do not try again at once either.
       // Anything not measured counts against the build.
@@ -462,8 +462,9 @@ export async function rollbackNow(home: string, deps: Deps, opts: { force?: bool
   finally { releaseLease('gateway', who); }
 }
 
-/** Return to the build before the last update. The newer commit stays fetched; nothing is deleted from history. */
-export async function rollback(home: string, deps: Deps, reason: string, root = installRoot()): Promise<Outcome> {
+/** Return to the build before the last update. The newer commit stays fetched; nothing is deleted from history.
+ * `ran`: a gateway ran before the update. One that the new build took down cannot be asked any more, and has to come back. */
+export async function rollback(home: string, deps: Deps, reason: string, root = installRoot(), ran = false): Promise<Outcome> {
   const s = updateState(home);
   const last = s.applied;
   const ts = join(root, 'typescript');
@@ -475,7 +476,7 @@ export async function rollback(home: string, deps: Deps, reason: string, root = 
     return { status: 'refused', from, to, message:
       `This copy moved on from ${short(to)} by other means, so the kept build no longer matches. Nothing changed.` };
   }
-  const wasRunning = await deps.running();
+  const wasRunning = ran || await deps.running();
   // --keep refuses rather than touch a file with local edits. The newer commit stays reachable from this ref.
   await git(root, 'update-ref', `refs/absorbed/update/${short(to)}`, to);
   await git(root, 'reset', '--keep', from);

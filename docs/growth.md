@@ -135,6 +135,24 @@ store is copied beside the other today, never merged.
 7. **Undo without asking** when a copy is worse than before, and write that down. It is the next finding.
 8. **Leave a trace.** The test, the reason and the mistake stay. The next builder knows only what was written down.
 
+## What hurts makes it stronger
+
+"We should look at the growth loop as basically the anti-fragile loop." (The owner, 23 December 2026.)
+
+Something robust takes a blow and is as it was. Something antifragile is better for the blow. A loop that only repairs is
+robust; one that adds features when nothing happened just gets bigger. So growth feeds on what hurt:
+
+- **Food.** A job the person asked for that failed or was slow, a fault a copy recorded, a change taken back, a check that went
+  red on `main`. A step of growth names the event it answers. What the person asked for by name counts too.
+- **Gain.** Mending it is half. The step also leaves a test or guard that catches the whole kind, or takes away the part that
+  broke when nobody uses it. The same kind of fault twice means the first answer was too small.
+- **Less before more.** What is not there cannot break. Taking away is proposed on the same road as any change, and what
+  the person asked for by name is raised with them first.
+- **Small blows only.** A copy may be hurt, the genus not: throwaway data, one copy first, a way back. Nobody harms the
+  person's machines or work to have something to learn from.
+- **No blow, no growth.** "Nothing hurt, nothing added" is a good run. Little use gives little to learn from, so
+  the loop needs the person's real use more than it needs more builders.
+
 ## It improves the builder first
 
 What limits growth is not how fast changes are written, but how many of them are right. So the first thing the loop improves

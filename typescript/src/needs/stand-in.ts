@@ -31,10 +31,11 @@ function privateJson(file: string, config = false) {
   } finally { closeSync(fd); }
 }
 
-// Auto-approve: the owner's own time-boxed switch. No command runs; the first (approving) option is chosen for the
+// Auto-approve: the owner's own switch, for a time or until they turn it off. No command runs; the first (approving) option is chosen for the
 // classes approves() allows, and everything else still goes to the owner.
 const maxAuto = 24 * 3_600_000;
-const autoState = z.strictObject({ until: z.number(), tasks: z.boolean().default(false) });
+/** `until: null`: until the owner turns it off. It has to be written so; a time too far off stays no time at all. */
+const autoState = z.strictObject({ until: z.number().nullable(), tasks: z.boolean().default(false) });
 export type Auto = z.infer<typeof autoState>;
 const autoFile = (dir: string) => join(dir, 'auto-approve.json');
 
@@ -47,9 +48,11 @@ function autoSwitch(dir: string, now = Date.now()): Auto | undefined {
   try {
     // Windows has no owner uid or mode bits, so privateJson refuses there and the switch stays off, like any stand-in.
     const state = autoState.parse(privateJson(file));
-    return state.until > now && state.until - now <= maxAuto ? state : undefined;
+    return state.until === null || state.until > now && state.until - now <= maxAuto ? state : undefined;
   } catch { return undefined; }
 }
+
+const lasts = ({ until }: Auto) => until === null ? 'until you turn it off' : `until ${new Date(until).toISOString()}`;
 
 function duration(text: string) {
   const m = /^(\d+)\s*(m|h)$/.exec(text.trim());
@@ -91,20 +94,21 @@ export async function switchStandIn(action: 'on' | 'off' | 'status') {
   return active ? `Stand-in on: ${active.name} (${active.scope})` : 'Stand-in off';
 }
 
-export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: string; tasks?: boolean } = {}) {
+export async function switchAuto(action: 'on' | 'off' | 'status', opts: { for?: string; always?: boolean; tasks?: boolean } = {}) {
   const home = homeDir();
   const dir = await needsDir(home);
   const file = autoFile(dir);
   if (action === 'off') rmSync(file, { force: true });
   if (action === 'on') {
     if (process.platform === 'win32') throw new Error('Auto-approve is not available on Windows yet: it cannot check there that the switch file is private to you');
-    const state: Auto = { until: Date.now() + duration(opts.for ?? '2h'), tasks: !!opts.tasks };
+    if (opts.always && opts.for) throw new Error('Choose --for or --always, not both');
+    const state: Auto = { until: opts.always ? null : Date.now() + duration(opts.for ?? '2h'), tasks: !!opts.tasks };
     rmSync(file, { force: true });
     writeFileSync(file, JSON.stringify(state), { mode: 0o600 });
   }
   const state = autoSwitch(dir);
   if (!state) return 'Auto-approve off';
-  const until = `Auto-approve on until ${new Date(state.until).toISOString()}: fold, collapse, restart, tidy, update` +
+  const until = `Auto-approve on ${lasts(state)}: fold, collapse, restart, tidy, update` +
     `${state.tasks ? ', tasks' : ''}, and joins from known machines. Everything else still asks you.`;
   if (existsSync(join(dir, 'stand-in.off'))) return `${until}\nHeld by "stand-in off": run openrappter needs stand-in on`;
   if (action !== 'on') return until;
@@ -196,7 +200,7 @@ async function propose(card: Card, config: Policy, event: Decision, dir: string,
     }
     const recommended = card.opts.findIndex(o => o.rec);
     event.choice = recommended < 0 ? 1 : recommended + 1;
-    event.reason = `Auto-approve until ${new Date(config.auto.until).toISOString()}`;
+    event.reason = `Auto-approve ${lasts(config.auto)}`;
     return;
   }
   const { command, runCommand, runIsolated, scratch } = await import('../lan/judge-runner.js');

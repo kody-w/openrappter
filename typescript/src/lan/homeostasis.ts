@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { gatewayHealth } from '../cli/lan.js';
 import { VERSION } from '../version.js';
 import { idleSeconds, loadVisits } from '../visits/index.js';
-import { busy } from './activity.js';
+import { busy, longSince, working } from './activity.js';
 import { call } from './client.js';
 import { digestHive } from './digest.js';
 import { mentions } from './find.js';
@@ -98,7 +98,7 @@ export async function resources(home: string) {
   const { minFreeGB, minDiskGB } = settings(home);
   const idle = await idleSeconds();
   return { memoryGB, diskGB, memory: memoryGB >= minFreeGB, disk: diskGB >= minDiskGB,
-    active: busy() || idle !== null && idle < 60 };
+    active: working() || idle !== null && idle < 60 };
 }
 
 async function pass(home: string, opts: Options) {
@@ -116,7 +116,7 @@ async function pass(home: string, opts: Options) {
     if (r !== 'heal' && r !== 'harvest' && r !== 'update' && r !== 'build' && due(r)) s.last[r] = now;
   }
   const port = load(join(home, 'gateway-run.json'), z.object({ port: z.int().min(1).max(65535) }))?.port;
-  const health = opts.gateway ? { gateway: true, busy: busy() } : await gatewayHealth(port);
+  const health = opts.gateway ? { gateway: true, busy: working() } : await gatewayHealth(port);
   const current = await resources(home);
   const local = lan.enabled && stat(join(home, 'lan-tls.json'))?.isFile() && stat(join(home, 'peer-id'))?.isFile()
     ? await localPeer(home, lan) : undefined;
@@ -169,6 +169,11 @@ async function pass(home: string, opts: Options) {
   // Keep the pack on one build: one member at a time, each proven before the next (update/follow.ts).
   if (wants('update', true) && !dry && !v.active && !busy() && !opts.stopped?.()) {
     record('update', await follow(home, local, undefined, v.memoryGB >= updateSettings(home).minFreeGB).catch(() => ['Check the update step: openrappter update --check']));
+  }
+  // A restart would cut the task off, so it is left alone. The owner and the pack are told, and nobody waits for this machine (update/state.ts).
+  const since = opts.gateway && updateSettings(home).mode !== 'off' ? longSince() : undefined;
+  if (since && wants('update', true) && !dry) {
+    record('update', [`A task has been running here since ${new Date(since).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}; updates wait until it ends`]);
   }
   // Fix what this copy wrote down about itself, when the owner turned the builder on (builder/watch.ts).
   if (wants('build', true) && !dry && ready() && v.disk) {
@@ -292,7 +297,7 @@ export function watchHomeostasis(home: string) {
       if (!enabled(home) || isTending(home)) return;
       // Short of memory is no reason to stop: the pass itself leaves out the steps that need it (ready() above). On a
       // laptop in daily use memory is nearly always short, and nothing would ever be looked after.
-      if (busy() || (await resources(home)).active || stopped) return;
+      if (working() || (await resources(home)).active || stopped) return;
       await tend({ gateway: true, stopped: () => stopped }, home);
     } catch (e) { console.warn('Homeostasis pass failed:', e instanceof Error ? e.message : 'unknown error'); }
   }, minute);

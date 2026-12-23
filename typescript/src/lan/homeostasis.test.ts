@@ -8,6 +8,7 @@ import * as following from '../update/follow.js';
 import { create } from '../needs/index.js';
 import { withGatewayLease } from '../cli/lease.js';
 import { bestMember } from './abilities.js';
+import { says } from '../update/says.js';
 import { duringTask } from './activity.js';
 import { scan, wanted } from './absorb.js';
 import { collapseEvidence } from './collapse.js';
@@ -70,6 +71,31 @@ it('keeps up the light steps when memory is short, and leaves out the heavy ones
   expect(Object.keys(last)).toEqual(['pulse']);
   for (const heavy of ['tidy', 'sense', 'digest', 'harvest', 'build']) expect(waiting).not.toHaveProperty(heavy);
 });
+
+it('goes on with the light steps beside a task that does not end, takes no build then, and tells the pack', async () => {
+  const follow = vi.spyOn(following, 'follow').mockResolvedValue([]);
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ callsign: 'A', homeostasis: { minFreeGB: 0.001 }, update: { mode: 'auto' } }));
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  let end = () => {};
+  const task = duringTask(() => new Promise<void>(done => { end = done; }));
+  const began = Date.now();
+  const stop = watchHomeostasis(home);
+  try {
+    await vi.advanceTimersByTimeAsync(59 * 60_000);
+    expect(vitals(home)).toBeUndefined(); // Somebody may be waiting for it: nothing gets in its way.
+    expect(says(home).held).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await vi.waitFor(() => expect(says(home).waits).toContain('A task has been running here since'), 30_000);
+    expect(vitals(home)?.gateway).toBe(true);
+    expect(says(home).held).toBe(began);
+    expect(follow).not.toHaveBeenCalled(); // The restart would cut it off.
+  } finally { stop(); end(); await task; }
+  expect(says(home).held).toBeUndefined();
+  vi.useRealTimers();
+  await tend({ gateway: true });
+  expect(follow).toHaveBeenCalledOnce();
+  expect(says(home).waits).toBeUndefined();
+}, 60_000);
 
 it('takes a build with less free memory than the other steps need, by a limit of its own', async () => {
   const follow = vi.spyOn(following, 'follow').mockResolvedValue([]);

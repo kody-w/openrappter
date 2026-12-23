@@ -92,7 +92,9 @@ export interface Member { id: string; name: string; build?: string; since?: numb
   /** It takes only what another member has proven. */
   after?: boolean;
   /** Its owner is asked first; when it last looked for a build; what it waits for, in its own words (says.ts). For showing only: nothing is decided by it. */
-  asks?: boolean; looked?: number; waits?: string }
+  asks?: boolean; looked?: number; waits?: string;
+  /** Since when one task runs there that an update would cut off. */
+  held?: number }
 
 /** What the paired members learn about builds: `bad` stops them, `passed` only says not to wait for this machine. */
 export function verdicts(s: State) {
@@ -129,6 +131,7 @@ export function watchMembers(s: State, members: Member[], now: number) {
  *
  * One that takes only proven builds (`after`) is never waited for. It may see nobody but this machine, and then waits for this
  * machine to prove the build: on 22 December 2026 two members stood still like that for most of a day.
+ * Nor is one waited for whose task has run for more than two hours (`held`). It may never end: a day later one that hung kept three machines back.
  */
 function lower(s: State, members: Member[], self: string, target: string, now: number): Member | undefined {
   const newer = ahead(s, target);
@@ -136,7 +139,7 @@ function lower(s: State, members: Member[], self: string, target: string, now: n
   const day = 24 * 3_600_000;
   return members.find(m => {
     if (!m.follows || m.id >= self || m.proven?.includes(short(target)) || m.passed?.includes(short(target))) return false;
-    if (m.after) return false;
+    if (m.after || m.held && now - m.held >= 2 * 3_600_000) return false;
     const on = all.indexOf(m.build ?? '');
     if (on >= 0 && on <= at) return false; // It runs that build, or is past it.
     const still = s.still[m.id];

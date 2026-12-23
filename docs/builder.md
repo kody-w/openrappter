@@ -74,8 +74,8 @@ What it must not touch.
 3. The **writer** looks for the cause, fixes it and adds a test. If the code is not at fault it says so and stops.
 4. Runs the checks for what changed: lint, build and tests for TypeScript, pytest for Python, the installer tests. Test
    files that fail are run again by themselves, since a busy machine makes a few run out of time. TypeScript
-   tests that still fail are run on a `main` without the change: what fails there too, twice, is not held against the change,
-   unless the change touches that test file. When one of the change's own `npm test` or lone runs had to be ended, the
+   tests that still fail are run on a `main` without the change: what fails there too, twice and in the same way (out of time, or the same kind of
+   error), is not held against the change, unless the change touches that test file or its failing is the fault to mend. When one of the change's own `npm test` or lone runs had to be ended, the
    check has failed, also when the files pass alone after it. What `main` answered is kept for later rounds in which the same files fail; when it could not be run, the next round tries again. The reader, the breaker and
    the pull request are told what ran, what passed only alone, and which tests fail on `main` too: a few by name, and how
    many more. CI adds its private-text check and the other systems.

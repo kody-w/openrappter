@@ -54,7 +54,7 @@ export interface Deps {
   remote(repo: string): string;
   /** Where the copy that runs is installed: usually a git checkout with nearly all of main's history. */
   installed(): string;
-  checks(dir: string, files: string[], ms: number, onMain?: OnMain): Promise<Checked>;
+  checks(dir: string, files: string[], ms: number, onMain?: OnMain, fault?: string[]): Promise<Checked>;
   /** Whether these files, in this copy, hold tests that run. Whether they pass says nothing: the breaker wrote them. */
   trials(copy: string, files: string[], ms: number): Promise<boolean>;
   /** Run the change, a tree in the builder's own clone, on a live member that is thrown away. */
@@ -137,26 +137,45 @@ export function failedFiles(out: string): string[] {
   return files.size === count && files.size <= 12 ? [...files] : [];
 }
 
-/** Each test a vitest run said failed, by its whole name. None when it is not certain that these are all. */
-function failedTests(out: string): string[] {
+/** Each test a vitest run said failed, by its whole name and, when asked for, how it failed. None when it is not certain that these are all. */
+function failedTests(out: string, how = false): string[] {
   if (!failedFiles(out).length) return [];
   const text = out.replace(/\x1b\[[0-9;]*m/g, '');
-  const tests = [...text.matchAll(/^ ?FAIL +(src\/.+)$/gm)].map(m => m[1].trim());
+  const tests: string[] = [], kinds = new Map<string, Set<string>>();
+  let waiting: string[] = []; // Several that fail with one and the same error are printed one below the other, above it.
+  for (const line of text.split('\n')) {
+    const test = /^ ?FAIL +(src\/.+)$/.exec(line)?.[1].trim();
+    if (test) { tests.push(test); waiting.push(test); continue; }
+    if (!waiting.length || !line.trim()) continue;
+    const kind = / timed out in \d+ ?ms/.test(line) ? 'timed out' : /^[^:]{1,60}(?=:|$)/.exec(line)?.[0] ?? '';
+    for (const name of waiting) kinds.set(name, (kinds.get(name) ?? new Set()).add(kind));
+    waiting = [];
+  }
   const count = [...text.matchAll(/^⎯+ Failed (?:Suites|Tests) (\d+) ⎯/gm)].reduce((sum, [, n]) => sum + Number(n), 0);
-  if (tests.length === count) return tests;
   const once = [...new Set(tests)]; // One with two errors, say its own and its afterEach's, is printed for each and counted once.
-  return once.length === count ? once : [];
+  const all = tests.length === count ? tests : once.length === count ? once : [];
+  return how ? all.map(test => `${test}\n${[...kinds.get(test) ?? []].sort().join(', ')}`) : all;
 }
+const nameOf = (failed: string) => failed.split('\n')[0];
+const late = (test: string) => `${test}\ntimed out`;
 /** A few of these names, and how many more: what is published is searched for private text, and a very long line cannot be. */
 const few = (tests: string[]) => tests.slice(0, 5).map(test => test.slice(0, 200)).join(', ') + (tests.length > 5 ? ` and ${tests.length - 5} more` : '');
-/** Those of these failed tests that do not fail in every run on main. Two of one name need two there. */
-const notOnMain = (here: string[], main: Ran[]) => {
-  const runs = main.map(({ code, out }) => code ? failedTests(out) : []);
-  return here.filter(test => !runs.length || !runs.every(there => there.includes(test) && there.splice(there.indexOf(test), 1)));
+/** Those of these failed tests that do not fail in every run on main. Two of one name need two there. With `how` they must
+ * fail in the same way there: main can be out of time on a busy machine, in a test that this change really breaks. Out of
+ * time in one run says nothing when the other one failed in the same way. */
+const notOnMain = (here: string[], main: Ran[], how = false) => {
+  const runs = main.map(({ code, out }) => code ? failedTests(out, how) : []);
+  return here.filter(test => {
+    const same = runs.some(there => there.includes(test));
+    return !same || !runs.every(there => {
+      const at = there.includes(test) ? there.indexOf(test) : how ? there.indexOf(late(nameOf(test))) : -1;
+      return at >= 0 && there.splice(at, 1);
+    });
+  });
 };
 
-/** The checks CI has for the files that changed. */
-export async function checks(dir: string, files: string[], ms: number, onMain?: OnMain): Promise<Checked> {
+/** The checks CI has for the files that changed. `fault`: test files whose failing is what the change was to mend. */
+export async function checks(dir: string, files: string[], ms: number, onMain?: OnMain, fault: string[] = []): Promise<Checked> {
   const ts = join(dir, 'typescript');
   const until = Date.now() + ms;
   const steps: [string, string[], string, number][] = [];
@@ -183,16 +202,17 @@ export async function checks(dir: string, files: string[], ms: number, onMain?: 
       continue;
     }
     // What fails on main too is no fault of this change. Not so in a test file the change touches: that one it has to get
-    // right, so main is not asked about it, only about the others.
+    // right, so main is not asked about it, only about the others. The same for one whose failing is the fault itself.
     // Each run counts, and each test by its name: one that failed alone here even once, and not there, may be the change.
     const runs = [together, ...lone].map(({ out }) => failedTests(out));
-    const still = [...new Set(lone.flatMap(({ out }) => failedFiles(out)))].filter(f => !files.includes(`typescript/${f}`)).sort();
+    const still = [...new Set(lone.flatMap(({ out }) => failedFiles(out)))].filter(f => !files.includes(`typescript/${f}`) && !fault.includes(f)).sort();
     const main = onMain && still.length && runs.every(tests => tests.length)
       ? await onMain(['npx', 'vitest', 'run', ...still]) : [];
-    const old = [...new Set(runs.flat())].filter(test => !notOnMain([test], main).length);
-    const blamed = ended ?? lone.find(({ out }) => notOnMain(failedTests(out), main).length);
+    const old = [...new Set([together, ...lone].flatMap(({ out }) => failedTests(out, true)).filter(test => !notOnMain([test], main, true).length).map(nameOf))];
+    const blamed = ended ?? lone.find(({ out }) => notOnMain(failedTests(out, true), main, true).some(test => test !== late(nameOf(test)) || !old.includes(nameOf(test))));
     if (main.length && !blamed) {
-      const passed = notOnMain(runs[0], main);
+      // By name, or it failed in another way beside the others than it does on main, and not alone.
+      const passed = [...new Set([...notOnMain(runs[0], main), ...notOnMain(failedTests(together.out, true), main, true).map(nameOf).filter(test => !old.includes(test))])];
       if (passed.length) alone = [...new Set(passed.map(test => test.split(' ')[0]))]; // Without any it stays unsaid: empty would mean that all passed together.
       ran.push(`${name} (fails on main without this change too: ${few(old)}${passed.length ? `; passed only when run again alone: ${few(passed)}` : ''})`);
       continue;
@@ -1295,7 +1315,7 @@ async function work({ home, deps, set, pair, repo, f, branch, base, clean, opts,
     ].filter((p): p is string => !!p);
     if (problems.length) continue;
     deps.log(`Checking ${files.length} file(s)`);
-    const result = await deps.checks(dir, files, Math.max(minute, until - Date.now()), onMain);
+    const result = await deps.checks(dir, files, Math.max(minute, until - Date.now()), onMain, f.step ? [] : f.subject.match(/\bsrc\/[\w./-]+\.test\.ts\b/g) ?? []);
     if (result.alone) noteShaky(home, result.alone, files);
     before = new Set([...before, ...await ignored()]); // What the tests leave behind is not the writer's doing.
     if (result.failed) { problems = [result.failed]; continue; }

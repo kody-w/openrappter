@@ -4,7 +4,7 @@ import { transcript, type Transcript } from '../gateway/transcript.js';
 
 type Turn = Transcript['turns'][number];
 export type Answer = { response: string; ran: string[]; seconds: number; model?: string; error?: string };
-export type Run = { at: string; answers: Answer[] };
+export type Run = { at: string; answers: Answer[]; known?: string[] };
 
 /**
  * The names in front of the lines of `agent_logs`: `[Weather] ...`. A result can have lines of its own that look the same. An OpenRappter
@@ -22,7 +22,8 @@ export async function rerun(file: Transcript, at: string, send: typeof fetch = f
   const history: { role: string; content: string }[] = [], answers: Answer[] = [];
   // This gateway's own secret goes to this gateway only.
   const headers = { 'Content-Type': 'application/json', ...(process.env.OPENRAPPTER_TOKEN && new URL(at).origin === own() ? { Authorization: `Bearer ${process.env.OPENRAPPTER_TOKEN}` } : {}) };
-  const known = await send(new URL('/health', at), { headers, signal: AbortSignal.timeout(10_000) }).then(r => r.json()).then((h: { agents?: unknown }) => Array.isArray(h.agents) ? h.agents.map(String) : undefined, () => undefined);
+  const able = () => send(new URL('/health', at), { headers, signal: AbortSignal.timeout(10_000) }).then(r => r.json()).then((h: { agents?: unknown }) => Array.isArray(h.agents) ? h.agents.map(String) : undefined, () => undefined);
+  let known = await able();
   for (const { question } of asked(file)) {
     const start = Date.now();
     let answer: Answer;
@@ -32,6 +33,8 @@ export async function rerun(file: Transcript, at: string, send: typeof fetch = f
         body: JSON.stringify({ user_input: question, conversation_history: history }) });
       const said = await reply.json() as { response?: string; agent_logs?: string; model?: string; error?: string | { message?: string } };
       if (!reply.ok || typeof said.response !== 'string') throw new Error((typeof said.error === 'string' ? said.error : said.error?.message) ?? `HTTP ${reply.status}`);
+      // It can have learned something since it was asked what it can do.
+      if (ran(said.agent_logs).some(name => !known?.includes(name))) known = await able();
       answer = { response: said.response, ran: ran(said.agent_logs, known), seconds: 0, model: said.model };
       history.push({ role: 'user', content: question }, { role: 'assistant', content: said.response });
     } catch (error) {
@@ -39,14 +42,17 @@ export async function rerun(file: Transcript, at: string, send: typeof fetch = f
     }
     answers.push({ ...answer, seconds: Math.round((Date.now() - start) / 100) / 10 });
   }
-  return { at, answers };
+  return { at, answers, known };
 }
 
 const short = (words: string) => { const one = words.replace(/\s+/g, ' ').trim(); return one.length > 300 ? `${one.slice(0, 300)}…` : one; };
 export function compare(file: Transcript, runs: Run[]): string {
+  // A Brainstem's file does not say what it could do. What only looks like a name there is in no list of those asked now.
+  const known = [...new Set(runs.flatMap(run => run.known ?? []))], first = file.turns.flatMap(t => /^\[([\w-]+)\] /.exec(t.agent_logs ?? '')?.[1] ?? []);
+  const names = known.length ? [...known, ...first] : undefined;
   return asked(file).map(({ question, before }, i) => [`${i + 1}. ${short(question)}`,
     `   the original${before?.model ? ` (${before.model})` : ''}: ${before ? short(before.content) : 'no answer in the file'}`,
-    `      ran: ${ran(before?.agent_logs).join(', ') || 'nothing'}`,
+    `      ran: ${ran(before?.agent_logs, names).join(', ') || 'nothing'}`,
     ...runs.flatMap(({ at, answers: { [i]: a } }) => [
       `   ${at}${a.model ? ` (${a.model})` : ''}, ${a.seconds} s: ${a.error ? `NO ANSWER: ${a.error}` : short(a.response)}`,
       `      ran: ${a.ran.join(', ') || 'nothing'}`])].join('\n')).join('\n\n');

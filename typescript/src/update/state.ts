@@ -83,7 +83,9 @@ export function noteAway(home: string, id: string, now = Date.now()) {
 
 export interface Member { id: string; name: string; build?: string; since?: number; follows?: boolean; bad?: string[]; passed?: string[]; proven?: string[];
   /** It takes only what another member has proven. */
-  after?: boolean }
+  after?: boolean;
+  /** Its owner is asked first; when it last looked for a build; what it waits for, in its own words (says.ts). For showing only: nothing is decided by it. */
+  asks?: boolean; looked?: number; waits?: string }
 
 /** What the paired members learn about builds: `bad` stops them, `passed` only says not to wait for this machine. */
 export function verdicts(s: State) {

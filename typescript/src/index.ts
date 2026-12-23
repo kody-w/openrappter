@@ -10,9 +10,9 @@ import { fileURLToPath } from 'url';
 import { AgentRegistry } from './agents/index.js';
 import type { AgentInfo } from './agents/types.js';
 import { ensureHomeDir, loadEnv, saveEnv, loadConfig, saveConfig, HOME_DIR, CONFIG_FILE, ENV_FILE } from './env.js';
-import { hasCopilotAvailable, autoAuthIfNeeded, saveGitHubToken } from './copilot-check.js';
+import { hasCopilotAvailable, autoAuthIfNeeded, resolveGithubToken, saveGitHubToken } from './copilot-check.js';
 import { chat, displayResult } from './chat.js';
-import { VERSION } from './version.js';
+import { BUILD, VERSION } from './version.js';
 import { doorsEnabled } from './gateway/doors.js';
 import { chatReply, drainLater, modelUnavailable, saveForLater } from './gateway/later.js';
 import { BAR_OPEN_COMMAND, installBarApp, isBarRunning, launchBar, resolveAppPath } from './cli/bar.js';
@@ -26,6 +26,10 @@ import { registerBenchCommand } from './cli/bench.js';
 import { registerLeaseCommand } from './cli/lease.js';
 import { registerUpdateCommand } from './cli/update.js';
 import { registerFindingsCommand } from './cli/findings.js';
+import { registerStoryCommand } from './cli/story.js';
+import { beBorn, identity, learnedNow, pulse } from './story/index.js';
+import { fetchGitHubUsername } from './gateway/methods/auth-methods.js';
+import { homeDir } from './lan/peers.js';
 import { registerBuilderCommand } from './cli/builder.js';
 import { registerDeviceCommand } from './cli/device.js';
 import { registerPackCommand } from './cli/pack.js';
@@ -541,6 +545,31 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   const laterTimer = setInterval(drain, 5 * 60_000);
   laterTimer.unref();
 
+  // Its own identity and story (story/index.ts). Born once, when the owner's GitHub name is known: RAPP/1 asks for it.
+  let complained: string | undefined, build: string | undefined = BUILD ?? VERSION, owner: string | undefined, seen: string | undefined;
+  const live = async () => {
+    try {
+      const home = homeDir();
+      if (!identity(home)) {
+        const token = owner ? undefined : await resolveGithubToken();
+        owner ??= token ? await fetchGitHubUsername(token) : undefined;
+        if (!owner) return;
+        beBorn(home, owner);
+      }
+      // Only what two looks in a row see: LearnNew puts an ability there before it is tried, and takes it away when it fails.
+      const learned = learnedNow(home), now = JSON.stringify(learned), same = now === seen;
+      seen = now;
+      if (same && pulse(home, learned, build) !== undefined) build = undefined; // The build is told once, at the start.
+    } catch (error) {
+      const said = error instanceof Error ? error.message : String(error);
+      if (said !== complained) console.error('It could not write its story:', said);
+      complained = said;
+    }
+  };
+  void live();
+  setTimeout(() => void live(), 60_000).unref();
+  setInterval(() => void live(), 5 * 60_000).unref();
+
   // ── Cron Service — load jobs and start scheduler ──
   try {
     await cronService.start({
@@ -942,6 +971,7 @@ registerBenchCommand(program);
 registerLeaseCommand(program);
 registerUpdateCommand(program);
 registerFindingsCommand(program);
+registerStoryCommand(program);
 registerBuilderCommand(program);
 registerDeviceCommand(program);
 registerPackCommand(program);

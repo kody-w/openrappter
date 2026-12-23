@@ -1112,6 +1112,11 @@ describe('who takes a new build first', () => {
     const nobody = await said({ ...high, follows: false });
     expect(nobody.slice(-2)).toEqual(['No machine tries a new build by itself.', 'Update one by hand; the others follow.']);
     expect((await said(high)).slice(-1)).toEqual(['is first in line for a new build']);
+    // With every machine updated by hand, none follows the one that is updated.
+    here({ mode: 'off' });
+    const byHand = await said({ ...low, follows: false }, { ...high, follows: false });
+    expect(byHand.slice(-2)).toEqual(['No machine tries a new build by itself.', 'Update each by hand; none follows.']);
+    for (const text of byHand) expect(text.length).toBeLessThanOrEqual(40);
     // Why one stays on its build, in its own words: nobody has to go there and look.
     const now = Date.now(), why = `Build 0123abcd is out; it is taken when this machine has memory to spare ${'x'.repeat(50)}`;
     const told = buildLines(await builds(home, async () => [{ ...low, looked: now - 7 * 3_600_000, waits: why, asks: true }]), now);

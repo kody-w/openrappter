@@ -149,21 +149,6 @@ the step that let it through. The second is worth more, because every later chan
 - It gets better at building and at finding fault. It does not get to decide what it may do: a change to who may approve
   or merge, or to its own limits, waits for the person, however good the builder has become.
 
-## Each fault leaves it stronger
-
-The owner, 23 December 2026: "we should look at the growth loop as basically the anti-fragile loop."
-
-A loop that only mends gets back to where it was. This one has to come out of a fault better than it went in. So **a fault is
-finished when two things are done: what broke is mended, and the step that let it through is harder to fool.**
-
-- **Many small hits, none that cannot be undone.** Being hit is how it learns, so it does not wait for that: in a quiet hour it breaks a
-  copy of itself on purpose. Only a throwaway one, never the owner's machine, data or gateway.
-- **One is hit, all learn.** What got past one member is known to the others.
-- **It has to show.** Fewer faults come back, and what fooled it once does not again. If the numbers do not say so, it only mends.
-
-More hits never mean more say: [the membrane](#the-membrane) is not one of the things that are tried by breaking them.
-The rule is in use today, for what an outside read finds. The three points are not there yet: they are steps in `growth/`.
-
 ## The person is not on the path
 
 The owner calls this **the human is the bottleneck principle** (22 December 2026): "remember that I am the bottleneck and I

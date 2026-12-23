@@ -69,7 +69,7 @@ is set once per machine in `config.json`:
 
 | mode | what happens when a newer build is out |
 | --- | --- |
-| `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now |
+| `ask` (default) | one card per build: "Update RAPPTER-2 to build 1f393559?" Update / Not now / Always, once proven |
 | `auto` | the machine updates itself |
 | `off` | nothing; run `openrappter update` yourself |
 
@@ -92,6 +92,9 @@ Members take a build **one at a time**:
 - A member that never moves (its owner has not answered, it is switched off) holds the others for a day, no longer.
 
 So a bad build stops at the first machine, which undoes it by itself, and the rest of the pack never sees it.
+
+"Always, once proven" sets `mode` to `auto` and `onlyProven` to `true` on that machine, so one tap on the phone is enough. It is offered
+only while another member goes first, and a stand-in's answer never does it. Set both back in `config.json`.
 
 "Not now" is remembered for that build; the next build asks again. `openrappter doctor` shows where the machine
 stands: the build it runs, whether a newer one is out, and any build it put back. It also fails when `better-sqlite3`

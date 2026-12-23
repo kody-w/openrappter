@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { follow, type Follow } from './follow.js';
-import { OwnTrouble, isAway, noteAway, tried, verdicts, stallAllowance, check, choose, watchMembers, decide, realDeps, regressions, rollback, short, update, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
+import { OwnTrouble, isAway, noteAway, tried, verdicts, stallAllowance, check, choose, watchMembers, decide, realDeps, regressions, rollback, short, update, updateSettings, updateState, storeState, type Deps, type Member, type Reach } from './index.js';
 
 // Each test starts dozens of git processes. On Windows, with the whole suite running, that takes over five seconds,
 // and a test cut off midway leaves its folder in use for the cleanup.
@@ -849,6 +849,70 @@ describe('self-update', () => {
       s.time += 7 * 3_600_000;
       expect(await follow(home, local, s)).toEqual([`Waiting for your answer: update to build ${short(second)}`]);
       expect(await open()).toContain(`update-${short(second)}`);
+    });
+
+    it('takes only proven builds by itself after one "Always", until the owner sets it back', async () => {
+      const first = commit(origin, 'typescript/src.txt', 'two');
+      put(home, 'config.json', JSON.stringify({ callsign: 'M', update: { soakMinutes: 20 } }));
+      const kept = () => JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+      const tester: Member = { id: 'z', name: 'Z', follows: true, after: false, build: 'old00000', since: 0 };
+      let pack = [tester];
+      const s = seam({ members: async () => pack });
+      await follow(home, local, s);
+      const [card] = await listOpen(home);
+      expect(card.opts.map(o => o.label)).toEqual(['Update', 'Not now', 'Always, once proven']);
+      await answer(card.id, 3, 'owner', home);
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(first)}`]);
+      expect(kept()).toEqual({ callsign: 'M', update: { soakMinutes: 20, mode: 'auto', onlyProven: true } });
+
+      // That try never ended, and the owner set it back by hand: the old tap does not switch it on again.
+      put(home, 'config.json', JSON.stringify({ ...kept(), update: { mode: 'ask' } }));
+      s.time += 46 * 60_000;
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(first)}`]); // The yes to this build still holds.
+      expect(s.started).toBe(2);
+      expect(kept().update).toEqual({ mode: 'ask' });
+
+      put(home, 'config.json', JSON.stringify({ ...kept(), update: { mode: 'auto', onlyProven: true } }));
+      expect(await update(home, deps(), { root: install, to: first })).toMatchObject({ status: 'updated' });
+      const next = commit(origin, 'typescript/src.txt', 'three');
+      s.time = Date.now() + 7 * 3_600_000;
+      expect(await follow(home, local, s)).toEqual([expect.stringContaining('waits until another one has run it')]);
+      pack = [{ ...tester, build: short(next), since: s.time - 31 * 60_000 }];
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(next)}`]);
+      expect(await listOpen(home)).toEqual([]);
+    });
+
+    it('offers no "Always" where nobody else would go first, and does not take one when that member is gone', async () => {
+      const to = commit(origin, 'typescript/src.txt', 'two');
+      const labels = async (members: Member[]) => {
+        const s = seam({ members: async () => members });
+        await follow(home, local, s);
+        const [card] = await listOpen(home);
+        const all = card.opts.map(o => o.label);
+        rmSync(join(home, 'needs', `${card.id}.json`));
+        return all;
+      };
+      const z: Member = { id: 'z', name: 'Z', follows: true, after: false, build: 'old00000', since: 0 };
+      // Alone, every other one waits too, one that takes nothing, one on a build that does not say.
+      for (const members of [[], [{ ...z, after: true }], [{ ...z, follows: false }], [{ ...z, after: undefined }]]) expect(await labels(members)).toEqual(['Update', 'Not now']);
+      expect(await labels([{ ...z, after: true }, { ...z, id: 'y' }])).toHaveLength(3);
+
+      let pack = [z];
+      const s = seam({ members: async () => pack });
+      await follow(home, local, s);
+      await answer(`update-${short(to)}`, 3, 'owner', home);
+      pack = [{ ...z, after: true }]; // Tapped there a moment earlier.
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]); // This build, no more.
+      expect(updateSettings(home)).toMatchObject({ mode: 'ask', onlyProven: false });
+    });
+
+    it('does not let somebody who stands in say "Always"', async () => {
+      const to = commit(origin, 'typescript/src.txt', 'two');
+      const s = seam({ members: async () => [{ id: 'z', name: 'Z', follows: true, after: false, build: 'old00000', since: 0 }] });
+      await follow(home, local, s);
+      await answer(`update-${short(to)}`, 3, 'stand-in', home, true);
+      expect(await follow(home, local, s)).toEqual([`Updating to build ${short(to)}`]); // This build, no more.
+      expect(updateSettings(home).mode).toBe('ask');
     });
 
     it('takes the build the owner said yes to, although another one was proven since', async () => {

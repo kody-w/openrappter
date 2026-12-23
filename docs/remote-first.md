@@ -59,6 +59,8 @@ the local Brainstem. If GitHub expires a pending grant, the installer closes the
 
 The [join installers](../README.md#add-a-machine-to-your-pack) enable `openrappter gateway autostart on`
 for the current user (macOS LaunchAgent, Linux systemd user unit, or hidden Windows Startup launcher).
+A gateway that crashes is started again: by launchd, by systemd, and on Windows by a small process of its own
+(`typescript/bin/keep-gateway.mjs`), after 5 seconds, then less and less often. One that was stopped stays stopped.
 `openrappter gateway start` starts the configured service and waits for the gateway and enabled LAN listener.
 
 For paired machines on different networks, [carriers and negotiated channels](carriers.md)

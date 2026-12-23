@@ -38,7 +38,7 @@ import { registerAbsorbCommand } from './cli/absorb.js';
 import { locations } from './lan/absorb.js';
 import { leadFormation, listFormations, registerLanCommand, remoteTask } from './cli/lan.js';
 import { registerLoginCommand, remoteLogin } from './cli/login.js';
-import { gatewayAutostart, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
+import { gatewayAutostart, keepGateway, recordCrashes, registerGatewayCommand, watchGatewayStop } from './cli/gateway.js';
 import { registerDoctorCommand } from './cli/doctor.js';
 import { olderBody } from './lan/holdings.js';
 import { thisMachine } from './visits/index.js';
@@ -919,6 +919,7 @@ program
 
     if (options.daemon) {
       recordCrashes();
+      keepGateway();
       const webRoot = controlPanel();
       const hasWebUI = fs.existsSync(path.join(webRoot, 'index.html'));
       const { port } = await startGatewayInProcess(hasWebUI ? { webRoot } : undefined);

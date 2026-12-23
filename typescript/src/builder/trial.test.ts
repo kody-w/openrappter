@@ -137,11 +137,18 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     for (const line of ['/bin/launchctl version', '/usr/bin/osascript -e 1', '/usr/bin/security list-keychains', `ls '${homedir()}'`, `kill -0 ${process.pid}`]) expect(sh(line), line).toBe('refused');
   });
 
+  it('ends at once when it is told to, blames nobody and leaves nothing running', async () => {
+    const stop = new AbortController();
+    const done = await liveTrial(tree, base, dir, 60_000, () => stop.abort(), stop.signal);
+    expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers'], unsure: 'stopped by hand' });
+    expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+  });
+
   it('gives the member nothing of the owner\'s environment', () => {
     process.env.TELEGRAM_BOT_TOKEN = 'x';
     try {
       const env = memberEnv(dir, 20_001);
-      expect(Object.keys(env).filter(name => !/proxy$|registry$/i.test(name)).sort()).toEqual(['CI', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'OPENRAPPTER_HOME', 'OPENRAPPTER_KEEP_BRAINSTEM',
+      expect(Object.keys(env).filter(name => !/proxy$|registry$|EXTRA_CA_CERTS$/i.test(name)).sort()).toEqual(['CI', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'HOME', 'LANG', 'OPENRAPPTER_HOME', 'OPENRAPPTER_KEEP_BRAINSTEM',
         'OPENRAPPTER_LAN_ALONE', 'OPENRAPPTER_PORT', 'PATH', 'TMPDIR', 'npm_config_prefer_offline']);
       expect(unsafe(env, dir)).toBeUndefined();
     } finally { delete process.env.TELEGRAM_BOT_TOKEN; }

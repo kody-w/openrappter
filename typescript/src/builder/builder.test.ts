@@ -24,7 +24,7 @@ const approves = `console.log('{"ok":true,"problems":[]}')`;
 let pr: object;
 let checked: string | undefined;
 const deps = (): Deps => ({
-  run, trials: async (_copy, files) => files.length > 0, log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
+  run, trials: async (_copy, files) => files.length > 0, live: async () => ({ ran: ['it answers'] }), log: () => {}, remote: () => bare, installed: () => join(root, 'installed'), checks: async () => ({ ran: ['npm test'], failed: checked }),
   gh: async (...args) => {
     calls.push(args);
     if (args[0] === 'repo') return 'WRITE';
@@ -100,6 +100,53 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     expect(second).toContain('npm test failed: boom');
     expect(third).toContain('src.js: still waits');
     expect(readFileSync(join(root, 'read'), 'utf8')).toContain('+fixed');
+  });
+
+  describe('on a live member', () => {
+    const product = `fs.mkdirSync('typescript/src',{recursive:true});fs.writeFileSync('typescript/src/a.ts',task.includes('does not answer')?'mended':'fixed');fs.writeFileSync('src.test.ts','test');`;
+    const built = async (...answers: Awaited<ReturnType<Deps['live']>>[]) => {
+      const f = note(home, 'stall', 'gateway', 'It stalled')!, trees: string[] = [];
+      const done = await build(home, { ...deps(), live: async (clean, _base, tree) => { trees.push(git(clean, 'show', `${tree}:typescript/src/a.ts`)); return answers[Math.min(trees.length, answers.length) - 1]; } }, { asked: true });
+      return { f, done, trees };
+    };
+
+    it('runs what will be pushed, and says so', async () => {
+      writer(product + says());
+      const { f, done, trees } = await built({ ran: ['main updated itself to the change', 'it went back'] });
+      expect(done.status).toBe('opened');
+      expect(trees).toEqual(['fixed']);
+      expect(words).toContain('**Run on a live member** that was thrown away, alone and without a pack: main updated itself to the change; it went back.');
+      expect(buildState(home).attempts[f.id].approved).toBe(true);
+    });
+
+    it('gives a failure back to the writer, and runs what comes of it again', async () => {
+      writer(product + says());
+      const { done, trees } = await built({ ran: [], failed: 'updating to the change: the gateway does not answer' }, { ran: ['it answers'] });
+      expect(done.status).toBe('opened');
+      expect(trees).toEqual(['fixed', 'mended']);
+    });
+
+    it('is a draft when it keeps failing there, with the reader not blamed for it', async () => {
+      writer(product + says());
+      const { f, done, trees } = await built({ ran: [], failed: 'going back: no answer' });
+      expect(done).toMatchObject({ status: 'draft', message: expect.stringContaining('it failed on a live member') });
+      expect(trees).toHaveLength(3);
+      expect(words).toMatch(/in a session of its own\): no objection left[\s\S]*It failed on a live member\*\* that was thrown away:\n.*going back: no answer/);
+      expect(buildState(home).attempts[f.id].approved).toBe(false);
+    });
+
+    it('does not hold it against the change when no member could be set up, and does not hide it', async () => {
+      writer(product + says());
+      const { done } = await built({ ran: [], unsure: 'setting up the member: npm had no network' });
+      expect(done.status).toBe('opened');
+      expect(words).toContain('**Not run on a live member.** It could not be: setting up the member: npm had no network.');
+    });
+
+    it('is not started for a change no member runs', async () => {
+      const { done, trees } = await built({ ran: ['x'] });
+      expect([done.status, trees]).toEqual(['opened', []]);
+      expect(words).toContain('**Not run on a live member.**');
+    });
   });
 
   it('cuts an answer that is too long instead of losing the fix', async () => {

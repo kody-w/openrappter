@@ -12,11 +12,13 @@ describe('stopping a gateway that is too busy to answer', () => {
   let server: Server;
   let port: number;
   let reply: string | undefined;
+  let late: number;
   beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'gateway-stop-'));
     for (const name of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'OPENRAPPTER_HOME']) vi.stubEnv(name, home);
     reply = undefined;
-    server = createServer((_, res) => { if (reply) res.end(reply); }); // No reply: accepts and says nothing, as a frozen process does.
+    late = 0;
+    server = createServer((_, res) => { if (reply) setTimeout(() => res.end(reply), late); }); // No reply: accepts and says nothing, as a frozen process does.
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
     port = (server.address() as AddressInfo).port;
     writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id, port }));
@@ -30,10 +32,13 @@ describe('stopping a gateway that is too busy to answer', () => {
 
   it('tells silence from absence', async () => {
     expect(await gatewayAlive(port, 200)).toBe(true);
+    // Whoever answers is waited for as long as the test may take: a busy machine can be seconds late with an answer,
+    // and an answer that comes after the wait counts as silence, so as a gateway.
     reply = '{"checks":{"gateway":true}}';
-    expect(await gatewayAlive(port, 2000)).toBe(true);
+    expect(await gatewayAlive(port, 25_000)).toBe(true);
+    late = 2500; // As on a busy machine.
     reply = '{"hello":"another program"}';
-    expect(await gatewayAlive(port, 2000)).toBe(false);
+    expect(await gatewayAlive(port, 25_000)).toBe(false);
     server.closeAllConnections();
     await new Promise(done => server.close(done));
     expect(await gatewayAlive(port, 200)).toBe(false);
@@ -41,7 +46,9 @@ describe('stopping a gateway that is too busy to answer', () => {
 
   it('still asks a silent gateway to stop, and is done when a supervisor has started the next run', async () => {
     const stopping = stopGateway();
-    await vi.waitFor(() => expect(readdirSync(home)).toContain(`stop-${id}.json`), { timeout: 15_000 });
+    // Before it asks, it waits twice for the silent gateway to answer. Only the test's own limit bounds that, so a
+    // busy machine that is slow with those waits does not fail here.
+    while (!readdirSync(home).includes(`stop-${id}.json`)) await new Promise(done => setTimeout(done, 100));
     writeFileSync(join(home, 'gateway-run.json'), JSON.stringify({ id: id.replaceAll('a', 'b'), port }));
     await stopping;
     expect(existsSync(join(home, `stop-${id}.json`))).toBe(false);

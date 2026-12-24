@@ -42,7 +42,8 @@ def call_copilot(messages, tools=None):
     tok, _ = get_copilot_token()
     if tok == "used-up": raise RuntimeError("429 usage limit")
     if not tok: raise RuntimeError("Not authenticated. Visit /login")
-    return {"choices": [{"message": {"role": "assistant", "content": "the sign-in says " + messages[-1]["content"]}}]}, MODEL
+    return {"choices": [{"message": {"role": "assistant", "content": "the sign-in says " + _seen(messages[-1]["content"])}}]}, MODEL
+def _seen(c): return c if isinstance(c, str) else "%d picture(s) after %s" % (sum(p["type"] == "image_url" and p["image_url"]["url"].startswith("data:image/jpeg;base64,") for p in c), c[0]["text"])
 def _chat(d):
     said = d.get("user_input", "")
     if AGENTS_PATH and os.path.exists(os.path.join(AGENTS_PATH, "breaks_agent.py")): return R(500, {"error": "an ability broke this chat"})
@@ -68,10 +69,11 @@ def _chat(d):
         job = (before[0]["content"] if before else said).split("THE JOB: ")[1].split("\n")[0]; turn = sum(m["role"] == "user" for m in before) + 1
         time.sleep(0.3)
         if job.startswith("count"): last = "DONE " + ",".join(sorted(load_agents())) if turn >= int(job.split()[1]) else "CONTINUE"
+        elif job.startswith("watch"): last = "DONE NOTHING NEW: still 40 euros"
         elif job.startswith("claim"): last = "DONE it is so" if "did not happen" in said else "DONE I read the tides"
         elif job.startswith("ask"): last = "NEEDS the red key" if "answered" not in said else "DONE " + said.split("answered: ")[1].split(".")[0]
         else: last = "CONTINUE"; time.sleep(20)
-        return R(200, {"response": "Step %d.\nJOB: %s" % (turn, last), "session_id": d.get("session_id"), "agent_logs": "" if job.startswith("claim") else "[Tides] x", "model": MODEL, "voice_mode": False})
+        return R(200, {"response": "Step %d.\n%sJOB: %s" % (turn, "|||UI|||<!doctype html><html><head><title>P</title></head><body><p>%d pages</p></body></html>\n" % turn if "pages" in job else "", last), "session_id": d.get("session_id"), "agent_logs": "" if job.startswith("claim") else '[Web] {"status": "success", "url": "https://page.example/%d", "title": "Page", "text": "words"}' % min(turn, 2) if "pages" in job else "[Tides] x", "model": MODEL, "voice_mode": False})
     elif word == "sleep": time.sleep(float(rest)); out = "slept"
     elif word == "remember": open(notes, "a").write(rest + "\n"); out = "ok"
     elif word == "recall": out = open(notes).read().strip() if os.path.exists(notes) else "nothing"
@@ -84,6 +86,10 @@ def _chat(d):
         name, _, args = rest.partition(" ")
         out = "\n".join(run_tool_calls([{"id": "1", "function": {"name": name, "arguments": args}}], load_agents())[1])
     elif word == "history": out = json.dumps(d.get("conversation_history", []))
+    elif word == "look":   # an ability, and what it brought goes to the model
+        f = {"id": "1", "function": {"name": rest.split(" ")[0], "arguments": "{}"}}
+        back = run_tool_calls([f], load_agents())[1][0]
+        out = call_copilot([{"role": "user", "content": said}, {"role": "assistant", "content": None, "tool_calls": [f]}, {"role": "tool", "tool_call_id": "1", "content": back}])[0]["choices"][0]["message"]["content"]
     elif word == "think":   # through the one model call, twice with an agent in between when asked for `think twice`
         msgs = [{"role": "user", "content": rest}]
         try:

@@ -237,6 +237,25 @@ pub fn history_messages(history: &[BTreeMap<String, String>]) -> Vec<Value> {
     out
 }
 
+/// The pages on the web that were really read for an answer, and what a search brought when none was: from what ran
+/// (`agent_logs`), never from what the answer says of itself. Each once, as {"title", "url", "read"}.
+pub fn pages(logs: &str) -> Vec<Value> {
+    let (mut read, mut found): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
+    let add = |to: &mut Vec<Value>, v: &Value, is: bool| if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://")) {
+        let u: String = u.chars().take(1500).collect();
+        if !u.contains(char::is_whitespace) && !to.iter().any(|p| p["url"] == u) { to.push(json!({"title": v["title"].as_str().unwrap_or("").chars().take(120).collect::<String>(), "url": u, "read": is})); }
+    };
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "Web") {
+        let Ok(v) = serde_json::from_str::<Value>(result) else { continue };
+        if v["status"] != "success" { continue; }
+        if v["text"].as_str().is_some_and(|t| !t.trim().is_empty()) { add(&mut read, &v, true); }
+        for r in v["results"].as_array().into_iter().flatten().take(4) { add(&mut found, r, false); }
+    }
+    let mut all = if read.is_empty() { found } else { read };
+    all.truncate(8);
+    all
+}
+
 /// An earlier result, no longer than `most`. A cut says that it is one: without that a mind takes back what it rightly read.
 fn as_seen(result: &str, most: usize) -> String {
     let all = result.chars().count();
@@ -288,6 +307,15 @@ mod history_tests {
         assert!(old.starts_with(&"é".repeat(2000)) && old.contains("7000 more letters stood here"), "{}", &old[4000..]);
     }
     #[test]
+    fn the_pages_come_from_what_ran() {
+        let search = r#"[Web] {"status": "success", "results": [{"title": "A", "url": "https://a.example/1"}, {"title": "Bad", "url": "javascript:alert(1)"}]}"#;
+        let read = r#"[Web] {"status": "success", "url": "https://b.example/2", "title": "B", "text": "[Web] is a word here"}"#;
+        assert_eq!(pages(search), vec![json!({"title": "A", "url": "https://a.example/1", "read": false})]);
+        let both = format!("{search}\n{read}\n{read}\n[Web] {{\"status\": \"error\", \"url\": \"https://c.example\"}}\n[Notes] {{\"status\": \"success\", \"url\": \"https://d.example\", \"text\": \"x\"}}");
+        assert_eq!(pages(&both), vec![json!({"title": "B", "url": "https://b.example/2", "read": true})], "what was read counts, and only what the web ability read");
+        assert!(pages("").is_empty());
+    }
+    #[test]
     fn plain_turns_stay_plain() {
         let m = history_messages(&[turn("user", "hi", None), turn("assistant", "hello", Some("[?] Skipped malformed tool call"))]);
         assert_eq!(m, vec![json!({"role": "user", "content": "hi"}), json!({"role": "assistant", "content": "hello"})]);
@@ -316,7 +344,7 @@ fn safe_page(url: &str) -> bool {
 
 /// Split a reply into its main words and its senses: `|||VOICE||| spoken version` becomes senses["voice"].
 /// A marker is three bars, a capital letter, 1 to 15 more capitals, digits or underscores, three bars.
-fn parse_senses(reply: &str) -> (String, BTreeMap<String, String>) {
+pub(crate) fn parse_senses(reply: &str) -> (String, BTreeMap<String, String>) {
     let b = reply.as_bytes();
     let mut marks: Vec<(usize, usize, String)> = vec![];   // where it starts, where it ends, its name
     let mut i = 0;
@@ -501,6 +529,8 @@ pub const LEAD: (&str, &str) = ("lead_agent.py", include_str!("../agents/lead_ag
 pub const LONG_JOB: (&str, &str) = ("long_job_agent.py", include_str!("../agents/long_job_agent.py"));
 /// Look something up: read a page, or search the web (look_up.rs).
 pub const WEB: (&str, &str) = ("web_agent.py", include_str!("../agents/web_agent.py"));
+/// Read a file the person handed over: a PDF, a photo, a Word or Excel file (given.rs).
+pub const READ_FILE: (&str, &str) = ("read_file_agent.py", include_str!("../agents/read_file_agent.py"));
 /// A raptr of the herd learns from its person what it is for (herd.rs); it lies in its own folder only.
 pub const PURPOSE: (&str, &str) = ("purpose_agent.py", include_str!("../agents/purpose_agent.py"));
 /// The person's own raptr asks another one of the herd (herd.rs); no other raptr has it, so none can ask in circles.

@@ -1,0 +1,111 @@
+// The words in a PDF or a picture, read on this Mac by Apple's own frameworks. Called from src/given.rs for a file the
+// person handed over. Nothing is sent anywhere.
+import CoreGraphics
+import Foundation
+import ImageIO
+import PDFKit
+import Vision
+
+private let mostPages = 300, mostPictures = 40   // pages read at all, and pages that are only a picture
+
+/// Without its empty edges: small letters in the corner of a big white page are lost otherwise.
+private func trimmed(_ image: CGImage) -> CGImage {
+    let scale = min(1, 1000 / CGFloat(max(image.width, image.height, 1))), w = Int(CGFloat(image.width) * scale), h = Int(CGFloat(image.height) * scale)
+    guard w > 40, h > 40 else { return image }
+    var dots = [UInt8](repeating: 255, count: w * h)
+    let drew = dots.withUnsafeMutableBytes { m -> Bool in
+        guard let c = CGContext(data: m.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
+    }
+    guard drew else { return image }
+    let paper = Int([dots[w + 1], dots[2 * w - 2], dots[(h - 2) * w + 1], dots[(h - 1) * w - 2]].sorted()[1])
+    var (left, right, top, bottom) = (w, -1, h, -1)
+    for y in 0..<h { for x in 0..<w where abs(Int(dots[y * w + x]) - paper) > 40 { left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y) } }
+    guard right > left, bottom > top, (right - left) * (bottom - top) < w * h * 4 / 5 else { return image }
+    let edge = CGFloat(12 + max(w, h) / 50)
+    let ink = CGRect(x: CGFloat(left) - edge, y: CGFloat(top) - edge, width: CGFloat(right - left) + 2 * edge, height: CGFloat(bottom - top) + 2 * edge)
+    return image.cropping(to: ink.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)).intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))) ?? image
+}
+
+private func redrawn(_ image: CGImage, _ scale: CGFloat) -> CGImage {
+    let w = Int(CGFloat(image.width) * scale), h = Int(CGFloat(image.height) * scale)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB), let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
+    c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    c.interpolationQuality = .high; c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return c.makeImage() ?? image
+}
+/// On white, for letters on a see-through ground would stand on black; without empty edges; and a small one larger.
+private func ready(_ image: CGImage) -> CGImage {
+    let clear = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+    let cut = trimmed(clear ? redrawn(image, 1) : image), side = CGFloat(max(cut.width, cut.height, 1))
+    return side < 1300 ? redrawn(cut, min(3, 1600 / side)) : cut
+}
+
+/// The lines of a picture from top to bottom. What stands side by side becomes one line, so a table stays a table.
+private func lines(_ image: CGImage, _ way: CGImagePropertyOrientation) -> String {
+    let ask = VNRecognizeTextRequest()
+    ask.recognitionLevel = .accurate; ask.usesLanguageCorrection = true; ask.automaticallyDetectsLanguage = true
+    guard (try? VNImageRequestHandler(cgImage: ready(image), orientation: way).perform([ask])) != nil else { return "" }
+    let found = (ask.results ?? []).compactMap { o in o.topCandidates(1).first.map { (o.boundingBox, $0.string) } }.sorted { $0.0.midY > $1.0.midY }
+    var rows: [[(CGRect, String)]] = []
+    for one in found {
+        if let last = rows.last?.first, abs(last.0.midY - one.0.midY) < min(last.0.height, one.0.height) * 0.5 { rows[rows.count - 1].append(one) } else { rows.append([one]) }
+    }
+    return rows.map { $0.sorted { $0.0.minX < $1.0.minX }.map(\.1).joined(separator: "  |  ") }.joined(separator: "\n")
+}
+
+private func drawn(_ page: PDFPage) -> CGImage? {
+    let box = page.bounds(for: .mediaBox), side = max(box.width, box.height)
+    guard side > 0 else { return nil }
+    let scale = min(3000 / side, 3)
+    return page.thumbnail(of: NSSize(width: box.width * scale, height: box.height * scale), for: .mediaBox).cgImage(forProposedRect: nil, context: nil, hints: nil)
+}
+
+private func pdf(_ url: URL) -> (Int32, String) {
+    guard let all = PDFDocument(url: url) else { return (1, "") }
+    if all.isLocked { return (2, "") }
+    var out: [String] = [], pictures = 0
+    for n in 0..<min(all.pageCount, mostPages) {
+        autoreleasepool {
+            guard let page = all.page(at: n) else { return }
+            var words = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.count < 20, pictures < mostPictures, let image = drawn(page) {
+                pictures += 1
+                let seen = lines(image, .up)
+                if seen.count > words.count { words = seen }
+            }
+            if !words.isEmpty { out.append(all.pageCount > 1 ? "[page \(n + 1)]\n\(words)" : words) }
+        }
+    }
+    if all.pageCount > mostPages { out.append("[It has \(all.pageCount) pages; these are the first \(mostPages).]") }
+    return (0, out.joined(separator: "\n\n"))
+}
+
+private func picture(_ url: URL) -> (Int32, String) {
+    guard let from = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(from, 0, nil) else { return (1, "") }
+    let facts = CGImageSourceCopyPropertiesAtIndex(from, 0, nil) as? [CFString: Any]
+    let way = (facts?[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
+    return (0, lines(image, way))
+}
+
+/// 0 read (the words may be none), 1 not a PDF or a picture, 2 locked with a password. Free the words.
+@_cdecl("rappter_words_in") public func rappterWordsIn(_ path: UnsafePointer<CChar>, _ out: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32 {
+    let url = URL(fileURLWithPath: String(cString: path))
+    let isPdf = (try? FileHandle(forReadingFrom: url).read(upToCount: 1024)).flatMap { $0 }?.range(of: Data("%PDF-".utf8)) != nil
+    let (code, words) = autoreleasepool { isPdf ? pdf(url) : picture(url) }
+    out.pointee = strdup(words)
+    return code
+}
+
+/// A small copy of a picture for an AI that can look at it: the right way up, and nothing in it but the picture (no place, no
+/// camera, no name). 0 written, 1 not a picture.
+@_cdecl("rappter_picture_in") public func rappterPictureIn(_ path: UnsafePointer<CChar>, _ to: UnsafePointer<CChar>) -> Int32 {
+    autoreleasepool {
+        let how = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1568] as [CFString: Any]
+        guard let from = CGImageSourceCreateWithURL(URL(fileURLWithPath: String(cString: path)) as CFURL, nil),
+              let small = CGImageSourceCreateThumbnailAtIndex(from, 0, how as CFDictionary),
+              let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: String(cString: to)) as CFURL, "public.jpeg" as CFString, 1, nil) else { return 1 }
+        CGImageDestinationAddImage(out, redrawn(small, 1), [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(out) ? 0 : 1
+    }
+}

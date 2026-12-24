@@ -1,4 +1,6 @@
-**OpenRappter 4.7.0.** It can look things up on the web, from the first day and with nothing to add: it searches, reads the pages and says where it is from. So a new OpenRappter can do a real long job: "compare what gutters cost, from three pages". And you can stay in one talk: Rappter asks Rex, Bronto or Trike for you when something is theirs.
+**OpenRappter 4.8.0.** It draws: ask for your costs as bars, a table or a timer, and it stands under the words, in the talk and with a finished job. Hand it a PDF, a Word or Excel file or a photo, and it reads it and looks at it. Ask Rex and Bronto at once, and it finds where work and home clash. And you see where an answer is from: the pages it read stand under it, one press away.
+
+**New in 4.7.0.** It can look things up on the web, from the first day and with nothing to add: it searches, reads the pages and says where it is from. So a new OpenRappter can do a real long job: "compare what gutters cost, from three pages". And you can stay in one talk: Rappter asks Rex, Bronto or Trike for you when something is theirs.
 
 **New in 4.6.0.** With no account at all, the AI on your Mac now does more: it remembers what you tell it word for word, plans "every Monday at 8", and answers in about half the time. What it can't do it doesn't make up: a long job waits until you sign in. On Windows, Stop now stops.
 

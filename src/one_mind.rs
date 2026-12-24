@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 const WORKER: &str = include_str!("../synapse/worker.py");
 /// What may leave this computer (synapse/gate.py), read by the worker from beside it.
 const GATE: &str = include_str!("../synapse/gate.py");
+/// Which addresses an ability gets once a chat has read something from outside.
+const ADDRESSES: &str = include_str!("../synapse/addresses.py");
 /// What a mended ability may reach (synapse/reach.py), read before it is ever run (grow.rs).
 const REACH: &str = include_str!("../synapse/reach.py");
 const MOST_BODY: usize = 16 << 20;
@@ -93,11 +95,11 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
     crate::estate::copy_abilities(&s.home, &s.brainstem, &root.join("agents"));
     let worker = root.join("worker.py");
     if std::fs::read_to_string(&worker).ok().as_deref() != Some(WORKER) { crate::kept::write_private(&worker, WORKER.as_bytes()).map_err(say)?; }
-    for (name, words) in [("gate.py", GATE), ("reach.py", REACH)] {
+    for (name, words) in [("gate.py", GATE), ("reach.py", REACH), ("addresses.py", ADDRESSES)] {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
     }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB] {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE] {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
@@ -320,6 +322,8 @@ impl Door {
             None | Some(Value::Null) => None,
             Some(d) => match d.as_str().and_then(|d| crate::play::deck(&self.home, d)) { Some(d) => Some(d), None => return (404, json!({"error": "I don't have a deck by that name."})) },
         };
+        // Files the caller hands over (given.rs). A path in the words alone opens nothing here: an AI may have written them.
+        let files = ask.remove("files").map(|f| crate::chat::list(&f)).unwrap_or_default();
         let rank = if ask.remove("priority").is_some_and(|p| p == "background") { BACKGROUND } else { PERSON };
         let mut ask = Value::Object(ask.clone());
         let home = crate::synapse::guid_home(&ask).unwrap_or_else(|| self.me.clone());
@@ -329,6 +333,8 @@ impl Door {
                 return (403, json!({"error": format!("Nobody has let callers on this computer talk to {home} yet.")}));
             }
         }
+        let given = if files.is_empty() { vec![] } else { crate::given::hand(&self.home, &home, &files) };
+        if !given.is_empty() { ask["user_input"] = json!(format!("{}{}{})", ask["user_input"].as_str().unwrap_or(""), crate::mind::NOTE, crate::given::note(&given))); }
         self.keep_in_step();
         self.minds.look_again();
         // A long job never goes to the small AI on this computer: it would make up what it cannot do. The job waits.

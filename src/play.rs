@@ -35,10 +35,16 @@ pub struct Play {
     #[serde(default)] pub turns: usize,
     /// Whether an ability ran in it yet: true once one did.
     #[serde(default)] pub ran: bool,
+    /// The pages on the web it read (mind.rs, `pages`).
+    #[serde(default)] pub pages: Vec<Value>,
+    /// The page it drew last (ui_page.rs).
+    #[serde(default)] pub drew: Option<Value>,
     /// What the person said to it while it was under way.
     #[serde(default)] pub told: Vec<String>,
     /// The turns it had when it was last taken up again: each time it has a day and its turns anew.
     #[serde(default)] pub from: usize,
+    /// It came by the clock and had nothing new to tell (clock.rs): it does not wait for the person.
+    #[serde(default)] pub quiet: bool,
     pub made: f64,
     #[serde(default)] pub ended: Option<f64>,
 }
@@ -235,7 +241,7 @@ pub fn drive(door: &Arc<Door>, id: &str) {
             Ok(g) => {
                 p.home = g;
                 if !p.by.is_empty() { dress(&home, &p.by, &p.home); }
-                let _ = crate::kept::write_private(&mind(&home).join("homes").join(&p.home).join("raptr.json"), json!({"name": title(&p.words), "play": id}).to_string().as_bytes());
+                let _ = crate::kept::write_private(&mind(&home).join("homes").join(&p.home).join("raptr.json"), json!({"name": title(&p.words), "play": id, "by": if p.by.is_empty() { crate::herd::me(&home) } else { p.by.clone() }}).to_string().as_bytes());
                 set(&mut p, "going", "");
             }
             Err(e) => return end(&home, p, "failed", &format!("It could not begin: {e}")),
@@ -256,7 +262,7 @@ pub fn drive(door: &Arc<Door>, id: &str) {
         if crate::jobs::now() >= ends || p.turns - p.from.min(p.turns) >= MOST_TURNS { let l = p.line.clone(); return end(&home, p, "failed", &format!("Its time was up before it was done. Last: {l}")); }
         let mut idle = false;   // a turn in which no ability ran
         let reply = if answers > p.turns {
-            said.last().map(|t| t.1.clone()).unwrap_or_default()   // it was answered while nobody was there to read it
+            crate::ui_page::without_page(&said.last().map(|t| t.1.clone()).unwrap_or_default())   // it was answered while nobody was there to read it
         } else {
             let clock = format!("This is turn {}. It is {}.{more}", p.turns + 1, crate::record::local(crate::jobs::now()));
             let new: Vec<(PathBuf, String)> = waiting(&box_told).into_iter().filter_map(|f| std::fs::read_to_string(&f).ok().map(|w| (f, w))).collect();
@@ -276,7 +282,10 @@ pub fn drive(door: &Arc<Door>, id: &str) {
             match v["response"].as_str().filter(|r| code == 200 && !r.trim().is_empty()) {
                 Some(r) => {
                     for (f, w) in new { p.told.push(w); let _ = std::fs::remove_file(f); }
-                    idle = v["agent_logs"].as_str().is_none_or(|l| l.trim().is_empty()); p.ran |= !idle; r.trim().to_string() }
+                    idle = v["agent_logs"].as_str().is_none_or(|l| l.trim().is_empty()); p.ran |= !idle;
+                    for g in crate::mind::pages(v["agent_logs"].as_str().unwrap_or("")) { if g["read"] == true && p.pages.len() < 24 && !p.pages.iter().any(|h| h["url"] == g["url"]) { p.pages.push(g); } }
+                    if let Some(g) = crate::ui_page::in_talk(&home, r, v["agent_logs"].as_str().unwrap_or("")).1 { p.drew = Some(json!({"sha": g["sha"], "title": title(&p.words)})); }
+                    crate::ui_page::without_page(r) }
                 None => {
                     // Busy, or no account can answer just now: that passes. Anything else is only tried again a few times.
                     let passes = code == 503 || code == 401;
@@ -303,7 +312,11 @@ pub fn drive(door: &Arc<Door>, id: &str) {
         match word {
             Word::Done if idle && !p.ran && !doubted && deck(&home, &p.deck).is_some_and(|d| !files(&d).is_empty()) => { doubted = true; more = format!("{NOT_SO} If the job needs one, use it now. If it needs none, end with JOB: DONE again.") }
             Word::Done if !closed(&home, id) => {}   // the person said something more in this moment
-            Word::Done => { let r = if last.is_empty() { body } else if body.is_empty() || last.contains(&body) { last } else { format!("{last}\n\n{body}") }; return end(&home, p, "done", &r) }
+            Word::Done => { let r = if last.is_empty() { body } else if body.is_empty() || last.contains(&body) { last } else { format!("{last}\n\n{body}") };
+                // Only a job on a clock may keep to itself what it did.
+                let calm = r.strip_prefix(crate::clock::NOTHING).filter(|_| p.words.contains(crate::clock::AGAIN)).map(|r| r.trim_start_matches([':', '.', ',', ' ', '\n']).to_string());
+                p.quiet = calm.is_some();
+                return end(&home, p, "done", &calm.map_or(r, |c| if c.is_empty() { "Nothing new.".into() } else { c })) }
             Word::Continue => { wrong = 0; if idle { more = NOT_SO.into(); } }
             Word::Wait => { wrong = 0; let n: f64 = last.split_whitespace().next().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(60.0); rest(n.clamp(5.0, 3600.0), None, true) }
             Word::Needs => {
@@ -341,10 +354,10 @@ fn end(home: &Path, mut p: Play, state: &str, line: &str) {
     if state != "stopped" {
         let out = result_at(home, &p.id);
         let head = if state == "done" { title(&p.words) } else { format!("Stopped early: {}", title(&p.words)) };
-        if std::fs::write(&out, format!("{line}\n")).is_ok() { let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "later", &head).refs(&[out.to_string_lossy().into_owned()])); }
+        if std::fs::write(&out, format!("{line}\n")).is_ok() && !p.quiet { let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "later", &head).refs(&[out.to_string_lossy().into_owned()])); }
     }
     // Its raptr knows what came of it, and can say so.
-    if !p.by.is_empty() && mind(home).join("homes").join(&p.by).is_dir() {
+    if !p.quiet && !p.by.is_empty() && mind(home).join("homes").join(&p.by).is_dir() {
         let how = match state { "done" => "I finished the job", "stopped" => "I was stopped at the job", _ => "I could not finish the job" };
         crate::transcript::add(&crate::herd::talks(home, &p.by), crate::chat::WINDOW, &format!("{how} \"{}\". {line}", title(&p.words)));
     }
@@ -358,6 +371,11 @@ fn end(home: &Path, mut p: Play, state: &str, line: &str) {
     let _ = save(home, &p);
     let _ = std::fs::remove_file(stop_at(home, &p.id));
 }
+
+/// The page the job behind this result drew.
+pub fn drew(home: &Path, file: &str) -> Option<Value> { of_result(home, file).and_then(|id| get(home, &id)).and_then(|p| p.drew) }
+/// The pages the job behind this result read.
+pub fn pages_of(home: &Path, file: &str) -> Vec<Value> { of_result(home, file).and_then(|id| get(home, &id)).map_or(vec![], |p| p.pages) }
 
 /// A thread for every play that is under way, also after a restart.
 pub fn tend(door: &Arc<Door>) {

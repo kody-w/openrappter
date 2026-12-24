@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-src drawn:">
 <meta name="color-scheme" content="light dark">
 <title>Rappter</title>
 <!-- One calm window (CHECKPOINT.md, "One calm window"): a face with a name, the talk, one box. Taken from the variants:
@@ -92,6 +92,8 @@ body.talking #hello { display: none; }
 .words { min-width: 0; max-width: 100%; white-space: pre-wrap; }
 .me .words { background: var(--mine); border-radius: 18px 18px 5px 18px; padding: 8px 15px; max-width: 86%; }
 .words code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
+.table { overflow-x: auto; margin: 6px 0; white-space: normal; } .table table { border-collapse: collapse; }
+.table th, .table td { text-align: left; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); min-width: 60px; } .table th { font-weight: 600; } .table tr:last-child td { border-bottom: 0; }
 .words pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0; overflow-x: auto; white-space: pre; }
 /* Waiting looks like a person at the other end: read, typing, stopped to look at something, typing on. The room stays, so nothing jumps. */
 .wait { height: 38px; display: flex; align-items: center; gap: 10px; }
@@ -103,6 +105,7 @@ body.talking #hello { display: none; }
 .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes dot { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
 /* An egg: it rocks while the raptr is really being made, cracks, and lets it out. */
+#herd .other.new { border-style: dashed; background: none; }
 .nest { position: relative; display: grid; place-items: center; width: 150px; height: 175px; }
 .nest .egg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .nest .egg .shell { fill: hsl(var(--egg, 158) 40% 80%); } .nest .egg .spot { fill: hsl(var(--egg, 158) 36% 61%); }
@@ -119,6 +122,10 @@ body.talking #hello { display: none; }
 #herd .nest { width: 58px; height: 58px; }
 .meet.born { min-height: 0; padding: 44px 0 4px; } .meet .nest .face { margin: 0; background: none; font-size: 88px; }
 .meet .small { font-size: 13.5px; } .meet:not(:last-child):not(.born) { display: none; }
+.from { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; margin-top: 6px; color: var(--muted); font-size: 13px; }
+.from .page { all: unset; cursor: pointer; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; padding: 3px 0; overflow-wrap: anywhere; }
+.drawn { align-self: stretch; margin-top: 10px; } .drawn iframe { display: block; width: 100%; height: 220px; border: 1px solid var(--line); border-radius: 12px; background: transparent; }
+.from .page:hover { color: var(--text); } .from .page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 .quietline { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
 .box h3 { margin: 0; font-size: 15px; font-weight: 650; }
@@ -214,7 +221,7 @@ body.dragging #drop { display: grid; }
 
 <main id="scroll">
   <div id="thread" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Your talk">
-    <div id="hello"><span class="face" aria-hidden="true">🦖</span><h1>What should I work on?</h1><p>Hold the round button and talk, or type.</p><div id="herd" role="group" aria-label="Your raptrs"></div></div>
+    <div id="hello"><span class="face" aria-hidden="true">🦖</span><h1>What should I work on?</h1><p>Hold the round button and talk, type, or drop a file here.</p><div id="herd" role="group" aria-label="Your raptrs"></div></div>
   </div>
 </main>
 
@@ -278,21 +285,37 @@ body.dragging #drop { display: grid; }
     return String(text == null ? "" : text).replace(/(^|[\s("'`\[])((?:~|\.{1,2})?\/(?:[^\s\/"'`)\]]+\/)*([^\s\/"'`)\]]+)\/?)/g, function (m, pre, whole, last) { return pre + last; });
   }
   // What an AI wrote, with its **bold**, `code`, headings, lists and code blocks shown as such. Only text is ever made, never markup from the words.
+  function inline(into, line) {
+    line.split(/(\*\*[^*\s](?:[^*]*[^*\s])?\*\*|`[^`]+`)/).forEach(function (part, j) {
+      if (!part) return;
+      into.appendChild(j % 2 === 0 ? document.createTextNode(part) : part.charAt(0) === "`" ? el("code", { text: part.slice(1, -1) }) : el("strong", { text: part.slice(2, -2) }));
+    });
+    return into;
+  }
+  function cells(line) { return line.trim().replace(/\\\|/g, "\u0001").replace(/^\||\|$/g, "").split("|").map(function (c) { return c.replace(/\u0001/g, "|").trim(); }); }
+  function table(rows) {
+    var row = function (r, tag) { return el("tr", null, rows[0].map(function (_, n) { return inline(el(tag, tag === "th" ? { scope: "col" } : null), r[n] || ""); })); };
+    return el("div", { cls: "table" }, [el("table", null, [el("thead", null, [row(rows[0], "th")]), el("tbody", null, rows.slice(1).map(function (r) { return row(r, "td"); }))])]);
+  }
   function shown(text) {
     var out = el("div", { cls: "words" });
     hidePaths(text).split(/^```[^\n]*\n?/m).forEach(function (piece, at) {
       if (at % 2) { out.appendChild(el("pre", { text: piece.replace(/\n$/, "") })); return; }
       if (at) piece = piece.replace(/^\n/, "");
-      piece.split("\n").forEach(function (line, i) {
-        if (i) out.appendChild(document.createTextNode("\n"));
+      var all = piece.split("\n"), fresh = true;   // fresh: nothing stands on this line yet
+      for (var i = 0; i < all.length; i++) {
+        var line = all[i];
+        if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?(\s*:?-+:?\s*\|)+(\s*:?-+:?\s*)?$/.test(all[i + 1] || "")) {
+          var rows = [cells(line)]; i++;
+          while (/^\s*\|.*\|\s*$/.test(all[i + 1] || "")) rows.push(cells(all[++i]));
+          out.appendChild(table(rows)); fresh = true; continue;
+        }
+        if (!fresh) out.appendChild(document.createTextNode("\n"));
+        fresh = false;
         var h = /^#{1,6}\s+(.+)$/.exec(line), into = out;
         if (h) { into = el("strong"); out.appendChild(into); line = h[1]; }
-        line = line.replace(/^(\s*)[-*]\s+/, "$1•  ");
-        line.split(/(\*\*[^*\s](?:[^*]*[^*\s])?\*\*|`[^`]+`)/).forEach(function (part, j) {
-          if (!part) return;
-          into.appendChild(j % 2 === 0 ? document.createTextNode(part) : part.charAt(0) === "`" ? el("code", { text: part.slice(1, -1) }) : el("strong", { text: part.slice(2, -2) }));
-        });
-      });
+        inline(into, line.replace(/^(\s*)[-*]\s+/, "$1•  "));
+      }
     });
     return out;
   }
@@ -432,6 +455,10 @@ body.dragging #drop { display: grid; }
       c.open ? el("div", { cls: "row" }, [btn("Open", function () { openThing(c.open); }, "primary")]) : null]));
     var how = howIKnow(a);
     if (how) holder.appendChild(how);
+    var drawn = drawnOf(a.page);
+    if (drawn) holder.appendChild(drawn);
+    var from = pagesOf(a.pages);
+    if (from) holder.appendChild(from);
     if (a.next) {
       var n = a.next, row = el("div", { cls: "row" }, [n.ask ? el("span", { text: hidePaths(n.ask) }) : null,
         btn(n.inbox ? "Look" : n.yes || "Yes", function () { row.remove(); if (n.inbox) forYou(true); else ask(n.words || n.yes || "", [], { quiet: true, command: n.command }); }),
@@ -439,6 +466,36 @@ body.dragging #drop { display: grid; }
       holder.appendChild(row);
     }
     if (a.later) { var line = el("div", { cls: "quietline" }, [el("span", { text: "I'm on it. I'll show you when it's done." })]); laters.push({ job: a.later.job, node: line }); holder.appendChild(line); }
+  }
+  // What it drew, under its words: in a frame that reaches nothing, neither the web nor this window.
+  var frames = [];
+  function drawnOf(p) {
+    if (!p || !/^[0-9a-f]{64}$/.test(p.sha || "")) return null;
+    var f = el("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: p.title || "A page" }), hold = el("div", { cls: "drawn" }, [f]);
+    send({ t: "page", sha: p.sha }).then(function (r) {
+      if (!r.at) { hold.remove(); return; }
+      frames = frames.filter(function (x) { return x.f.isConnected; }).concat({ f: f, sha: p.sha });
+      f.src = r.at;
+      hold.appendChild(el("div", { cls: "row" }, [btn("Open it bigger", function () { send({ t: "page-window", sha: p.sha }); }, "quiet")]));
+    });
+    return hold;
+  }
+  window.addEventListener("message", function (ev) {
+    var x = frames.filter(function (y) { return y.f.contentWindow === ev.source; })[0], m = ev.data;
+    if (!x || !m || typeof m !== "object") return;
+    if (m.rappter === "size" && m.h > 0) { var stick = nearBottom(); x.f.style.height = Math.max(60, Math.min(m.h, Math.max(240, innerHeight * .7))) + "px"; if (stick) toBottom(); }
+    else if (m.rappter === "leave") box.focus();
+    else if (m.rappter === "keep" && typeof m.content === "string") send({ t: "page-keep", sha: x.sha, content: m.content });
+  });
+  // The pages it really read, to look for oneself. The app says which: not the answer.
+  function site(url) { var m = /^https?:\/\/(?:www\.)?([^\/?#:]+)/i.exec(url); return m ? m[1] : ""; }
+  function pagesOf(all) {
+    var seen = {}, some = (Array.isArray(all) ? all : []).filter(function (p) { var s = p && typeof p.url === "string" && site(p.url); if (!s || seen[p.url]) return false; seen[p.url] = 1; return true; });
+    if (!some.length) return null;
+    var line = el("div", { cls: "from" }, [el("span", { text: some[0].read ? "Read:" : "Found:" })]);
+    some.slice(0, 6).forEach(function (p) { var b = btn(site(p.url), function () { openThing(p.url); }, "page", "Open " + (p.title || site(p.url))); b.title = p.title || site(p.url); line.appendChild(b); });
+    if (some.length > 6) line.appendChild(el("span", { text: "and " + (some.length - 6) + " more" }));
+    return line;
   }
   function howIKnow(a) {
     var r = a.receipt, s = a.summary;
@@ -476,7 +533,7 @@ body.dragging #drop { display: grid; }
     }
     var end = waiting(m || opts.under), holder = add(el("div", { cls: "msg them", "aria-busy": "true" }, [end.line]), true);
     var card = opts.card || hand, to = now, msg = { t: "desk", words: words, files: files };
-    if (to.raptr || card && !files.length) { msg = { t: "ask-raptr", words: words, key: to.raptr ? to.key : "", card: card ? card.file : undefined }; hold(null); }
+    if (to.raptr || card && !files.length) { msg = { t: "ask-raptr", words: words, files: files, key: to.raptr ? to.key : "", card: card ? card.file : undefined }; hold(null); }
     else if (to.old) msg = { t: "ask-helper", words: words, key: to.key };
     else if (to.outside && !files.length && opts.command == null && !opts.quiet) msg = { t: "message", words: words, assistant: to.outside };
     if (opts.command != null) msg.command = opts.command;
@@ -615,7 +672,7 @@ body.dragging #drop { display: grid; }
       var line = add(el("div", { cls: "msg them", "aria-busy": "true" }, [el("div", { cls: "wait on", "aria-hidden": "true" }, [el("span", { cls: "dots" }, [el("i"), el("i"), el("i")])])]));
       after(900).then(function () { if (now !== next) return; line.textContent = ""; line.removeAttribute("aria-busy"); deliver(line, next.turns[0].content, function () {}); });
     }
-    else (next.turns || []).slice(-40).forEach(function (t) { thread.appendChild(el("div", { cls: t.role === "user" ? "msg me" : "msg them" }, [t.role === "user" ? el("div", { cls: "words", text: hidePaths(t.content) }) : shown(t.content)])); });
+    else (next.turns || []).slice(-40).forEach(function (t) { thread.appendChild(el("div", { cls: t.role === "user" ? "msg me" : "msg them" }, [t.role === "user" ? el("div", { cls: "words", text: hidePaths(t.content) }) : shown(t.content), drawnOf(t.page)])); });
     if (next.kind !== "me" && next.kind !== "egg" && !(next.turns || []).length) thread.appendChild(next.kind === "here" ? el("div", { cls: "meet" }, [faceOf(next), el("h1", { text: next.name }), next.about ? el("p", { text: next.about }) : null, el("p", { cls: "small", text: "What you tell " + next.name + " stays with " + next.name + "." })]) : el("div", { cls: "quietline", text: next.name + " is here." }));
     if (next.old) thread.appendChild(el("div", { cls: "quietline", text: "This is an old chat. Write, and I go on from here." }));
     document.body.classList.toggle("talking", !(next.kind === "me" && thread.children.length <= 1));
@@ -827,11 +884,30 @@ body.dragging #drop { display: grid; }
     if (dragged) return;
     var paths = [], dt = e.dataTransfer, uris = dt.getData && dt.getData("text/uri-list");
     (uris || "").split(/\r?\n/).forEach(function (u) { if (/^file:/i.test(u.trim())) { try { paths.push(decodeURIComponent(new URL(u.trim()).pathname)); } catch (x) { /* not a file after all */ } } });
-    if (!paths.length && dt.files) Array.prototype.forEach.call(dt.files, function (f) { paths.push(f.path || f.name); });
-    if (!paths.length) return;
-    if (now.kind !== "me") meet(ME);
+    if (paths.length) handOver(paths); else bring(dt.files);
+  });
+  // Given to whoever one talks to; a raptr on another computer can't read what is here, nor can an old chat.
+  function handOver(paths) {
+    if (now.kind !== "me" && now.kind !== "here") meet(ME);
     var typed = box.value.trim(); box.value = ""; grow();
     ask(typed || "Look at " + paths.map(lastPart).join(", "), paths);
+  }
+  // A picture or a file that comes without its place on the disk: its bytes are handed over, and kept.
+  function bring(some) {
+    some = Array.prototype.slice.call(some || [], 0, 10); if (!some.length) return;
+    if (some.some(function (f) { return f.size > 40 * 1024 * 1024; })) { toast("That is too big for me: over 40 MB."); return; }
+    Promise.all(some.map(function (f) { return new Promise(function (done) {
+      var r = new FileReader(); r.onerror = function () { done(null); };
+      r.onload = function () { send({ t: "hand-over", name: f.name || "pasted", b64: String(r.result).split(",")[1] || "" }).then(function (a) { done(a.path || null); }); };
+      r.readAsDataURL(f);
+    }); })).then(function (paths) { paths = paths.filter(Boolean); if (paths.length) handOver(paths); else toast("I couldn't take that."); });
+  }
+  window.addEventListener("paste", function (e) {
+    var c = e.clipboardData, some = c && c.files;
+    // Copied words may bring a picture of themselves: the words count. A copied file brings only its name.
+    var t = some && some.length ? c.getData("text/plain").trim() : "";
+    if (!some || !some.length || t && lastPart(t) !== some[0].name) return;
+    e.preventDefault(); bring(some);
   });
 
   // ---------- finished work that waits for a yes ----------
@@ -864,7 +940,7 @@ body.dragging #drop { display: grid; }
       });
       (r.planned || []).forEach(function (j) {
         var li = there[j.key] || planned(j); delete there[j.key];
-        li.querySelector(".is").textContent = "Next: " + j.next;
+        li.querySelector(".is").textContent = (j.quiet ? "Nothing new on " + j.quiet + ". " : "") + "Next: " + j.next;
         $("plays").appendChild(li);
       });
       Object.keys(there).forEach(function (k) { var had = there[k].contains(document.activeElement); there[k].remove(); if (had) $("forYouClose").focus(); });
@@ -913,7 +989,7 @@ body.dragging #drop { display: grid; }
     });
     var row_ = el("div", { cls: "row" }, [yes, edit, btn("Throw away", function () { act(it, "discard", li); }, "quiet")]);
     var further = it.job ? teller(it.job, it.title, "Take it further", "It is at it again.", function () { li.remove(); setItems(items.filter(function (x) { return x.id !== it.id; })); $("forYouClose").focus(); lookAtJobs(); }) : null;
-    [el("h3", { text: title(it.title) }), p, further, row_].forEach(function (n) { if (n) li.appendChild(n); });
+    [el("h3", { text: title(it.title) }), p, $("forYou").hidden ? null : drawnOf(it.page), pagesOf(it.pages), further, row_].forEach(function (n) { if (n) li.appendChild(n); });
     return li;
   }
   function act(it, kind, li, text) {
@@ -1014,7 +1090,7 @@ body.dragging #drop { display: grid; }
     send({ t: "first-herd" }).then(function (r) {
       if (r.offline || !r.herd) return;
       if (!r.ready && tries++ < 100) setTimeout(firstHerd, 3000);
-      var egg = el("button", { type: "button", cls: "other", id: "newOne" }, [nest(null), el("span", null, [el("b", { text: "New" }), el("small", { text: "Hatch one" })])]);
+      var egg = el("button", { type: "button", cls: "other new", id: "newOne" }, [nest(null), el("span", null, [el("b", { text: "New" }), el("small", { text: "Hatch one" })])]);
       egg.addEventListener("click", hatchOne);
       if (!r.herd.length && !r.ready) return;
       var all = r.herd.map(function (x) { return row(x, function () { visit(x); }); });
@@ -1044,7 +1120,7 @@ body.dragging #drop { display: grid; }
     // What was said before stands above, one scroll up; the first thing to see is one calm line.
     send({ t: "past" }).then(function (p) {
       var hello = $("hello"), at = hello.parentNode, stick = nearBottom();
-      (p.turns || []).forEach(function (t) { at.insertBefore(el("div", { cls: t.me ? "msg me" : "msg them" }, [t.me ? el("div", { cls: "words", text: hidePaths(t.text) }) : shown(t.text)]), hello); });
+      (p.turns || []).forEach(function (t) { at.insertBefore(el("div", { cls: t.me ? "msg me" : "msg them" }, [t.me ? el("div", { cls: "words", text: hidePaths(t.text) }) : shown(t.text), drawnOf(t.page)]), hello); });
       if (stick) toBottom();
     });
   });

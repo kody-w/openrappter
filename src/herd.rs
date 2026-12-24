@@ -194,8 +194,9 @@ fn in_hand(home: &Path, id: &str, file: &str) -> Option<String> {
     Some(format!("The person put the card \"{}\" on the table for this: use that ability (from {file}) to answer, unless it cannot help.", card["name"].as_str()?))
 }
 
-/// The person's words, for one raptr, maybe with a card.
-pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>, heard: Option<&str>) -> Value {
+/// The person's words, for one raptr, maybe with a card. `files`: what the person hands over with them (given.rs); only the
+/// window says which, for these words may also come from another raptr (`ask_cli`), and what an AI names opens nothing.
+pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>, heard: Option<&str>, files: &[String]) -> Value {
     let words = words.trim();
     let sorry = |s: &str| json!({"ok": false, "sentence": s});
     if words.is_empty() { return sorry("Say what it should do."); }
@@ -210,13 +211,15 @@ pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>, heard: Optio
     let to = if key.is_empty() { own.clone() } else { match guid(key) { Some(g) if root(home).join("homes").join(&g).is_dir() => g, _ => return sorry("That raptr is not here any more.") } };
     let note = match card { Some(f) => match in_hand(home, &to, f) { Some(n) => Some(n), None => return sorry("That card is not in the binder any more.") }, None => None };
     let note = match (note, heard.map(crate::chat::cut_off)) { (Some(n), Some(c)) => Some(format!("{n}; and {c}")), (n, c) => n.or(c) };
+    let given = crate::given::hand(home, &to, files);
+    let note = if given.is_empty() { note } else { Some(note.into_iter().chain([crate::given::note(&given)]).collect::<Vec<_>>().join("; and ")) };
     let mine = to == own;
     crate::chat::ask_mind_as(words, &crate::mind::own_mind_url(), home, (!mine).then_some(to.as_str()), note.as_deref())
 }
 /// What was said with one raptr before.
 pub fn open(home: &Path, key: &str) -> Value {
     let Some(r) = raptrs(home).into_iter().find(|r| r["key"] == key) else { return json!({"ok": false, "sentence": "That raptr is not here any more."}) };
-    let turns: Vec<Value> = if r["kind"] == "here" { crate::transcript::said_before(&talks(home, key), crate::chat::WINDOW, 20).into_iter().map(|(role, content)| json!({"role": role, "content": content})).collect() } else { vec![] };
+    let turns: Vec<Value> = if r["kind"] == "here" { crate::transcript::shown_before(home, &talks(home, key), crate::chat::WINDOW, 20) } else { vec![] };
     let work = crate::grow::Grow::new(home);
     let turns = if work.raptr().as_deref() == Some(key) { work.told().into_iter().map(|w| json!({"role": "assistant", "content": w})).chain(turns).collect() } else { turns };
     json!({"key": key, "name": r["name"], "about": r["about"], "dino": r["dino"], "own": r["own"], "newborn": r["newborn"], "raptr": true, "provider": if r["kind"] == "computer" { "another computer" } else { "" }, "turns": turns})
@@ -244,7 +247,7 @@ fn ask_cli(home: &Path, name: &str) -> i32 {
     let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 100_000), &mut words);
     // The door of this same home, wherever it opened.
     if let Some(p) = crate::one_mind::port_of(home).filter(|p| !crate::brainstem::PERSON_PORTS.contains(p)) { crate::brainstem::mind_is_at(p); }
-    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None), Err(e) => json!({"ok": false, "sentence": e}) };
+    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None, &[]), Err(e) => json!({"ok": false, "sentence": e}) };
     println!("{}", a["sentence"].as_str().unwrap_or(""));
     i32::from(a["ok"] != true)
 }
@@ -284,7 +287,7 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         "first-herd" => opened(home),
         // It may have learned its purpose or a new name just now: the window shows that at once.
         "ask-raptr" => {
-            let mut a = ask(home, key, m["words"].as_str().unwrap_or(""), m["card"].as_str(), m["heard"].as_str());
+            let mut a = ask(home, key, m["words"].as_str().unwrap_or(""), m["card"].as_str(), m["heard"].as_str(), &[crate::chat::list(&m["files"]), crate::given::named(m["words"].as_str().unwrap_or(""))].concat());
             if let Some(r) = raptrs(home).into_iter().find(|r| r["key"] == key && r["kind"] == "here") { a["raptr"] = r; }
             a
         }

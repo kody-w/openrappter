@@ -590,7 +590,7 @@ pub fn hear_over(senses: Arc<dyn Senses>, line: &str, theirs: impl Fn(Option<Str
         let end = Instant::now() + Duration::from_secs(60);
         loop {
             let f = floor.lock().unwrap();
-            if !f.theirs() || f.over(Instant::now()) || Instant::now() > end { break; }
+            if !f.theirs() || f.over(Instant::now(), senses.over_quiet()) || Instant::now() > end { break; }
             drop(f);
             std::thread::sleep(Duration::from_millis(50));
         }

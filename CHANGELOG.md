@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.8.0
+
+- **See where it is from.** Under an answer, and under a finished job, stand the pages it read. Press one to look for yourself. The list comes from what really ran, not from what the answer says.
+- **It draws.** "Show me my costs as bars" puts a chart under its words: a table, a timer, a form or a small game too. What a long job drew stands with the finished job. Press "Open it bigger" for a window of its own. It is still there when you open the talk again.
+- **Give it a file.** Drop a PDF, a Word, Excel or PowerPoint file or a text on the window, or paste a photo of a letter: it reads it, and says when something came off a picture and may be wrong. The words in pictures and PDFs are read on your Mac; then the AI you signed in with gets them, and it looks at a picture itself too, as a small copy without place or camera. When something in the talk is kept from that AI, the picture stays here. It reads only what you hand it: it never looks through your folders, and each raptr has only what it was given.
+- **Give it a whole folder.** Drop a folder of bills and ask which is the highest, which is due first and what they add up to. Up to 100 files, and nothing hidden.
+- **"Tell me only when it changes."** "Every morning look at the gutter price and tell me only when it is under 40 dollars." A planned job that finds nothing new leaves you in peace; under *Jobs* you see when it last looked.
+- **It hears you out.** On a busy Mac your words arrive late, and talking over it could cut you off in the middle of a sentence. It now also listens for whether your voice still sounds.
+- **Ask several raptrs at once.** "Ask Rex and Bronto what I have in January. Does anything clash?" They answer side by side, and Rappter puts it together.
+- **A page or a file can't send your words out.** Once a talk has read something from outside, an ability opens only addresses that you, a page or a file gave, exactly as they stand. One that an AI put together is refused, also by way of another raptr or a job.
+- **Tables look like tables**, and are not read aloud bar by bar.
+- **A page it drew reaches nothing**: not the web, not your files, not the window it stands in. Bars start at zero and are as long as they should be.
+
 ## 4.7.0
 
 - **It can look things up on the web.** Every OpenRappter has it from the first day, with nothing to add: "What do copper gutters cost this year?" It searches, reads the pages and says where it is from. When it finds nothing, it says that. It reads only: it can't sign in, buy or send anything, and it never goes to this computer or your home network.

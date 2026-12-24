@@ -311,7 +311,8 @@ fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .title(openrappter::brand::NAME)
         .inner_size(640., 720.).min_inner_size(380., 420.).center()
         .visible(false).focused(false).disable_drag_drop_handler()
-        .on_navigation(|url| url.as_str() == "tauri://localhost/chat.html")
+        // Besides the window itself only a page in its frame (ui_page.rs, `framed`); it cannot lead anywhere else.
+        .on_navigation(|url| openrappter::ui_page::window_may_load(url.as_str()))
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()?;
     let handle = chat.clone();
@@ -400,6 +401,8 @@ fn chat_msg(a: &mut App, raw: &str) {
     for e in openrappter::thread_bridge::handle(&creature_home(), raw) {
         match e {
             Effect::Js(js) => chat_js(a, &js),
+            Effect::Page(sha) if !openrappter::no_ui::allow_or_say(&format!("opened the page {sha} in a window")) => {}
+            Effect::Page(sha) => pop_page(a, sha, None),
             // `open -g`: the file, receipt or page opens behind; this app never takes the keyboard or the pointer.
             Effect::OpenPath(p) if !openrappter::no_ui::allow_or_say(&format!("opened {}", p.display())) => {}
             Effect::OpenUrl(u) if !openrappter::no_ui::allow_or_say(&format!("opened {u}")) => {}
@@ -476,10 +479,15 @@ fn win_of_web(a: &App, w: &objc2_web_kit::WKWebView) -> Option<String> {
 /// "Open in a window" on the card's page: the same checked page in a window of its own, one window per page.
 /// Only ever on the person's press, so the window may take the keyboard: they asked for it.
 fn pop_out(a: &mut App) {
-    use openrappter::page_window::{key_for, place, remembered, Step};
     let sha = a.page.sha.clone();
     if sha.is_empty() { return; }
     let file = match a.ais.as_ref().and_then(|s| s.lock().ok().and_then(|g| g.clone())) { Some(Sheet::Page(s, t)) if s == sha => Some(t), _ => None };
+    pop_page(a, sha, file);
+}
+
+/// One kept page in a window of its own; `file`: the name of the file it came from.
+fn pop_page(a: &mut App, sha: String, file: Option<String>) {
+    use openrappter::page_window::{key_for, place, remembered, Step};
     let key = key_for(&sha, file.as_deref());
     let look = match &a.page.look { Some((s, v)) if *s == sha => v.clone(), _ => openrappter::ui_page::look(&creature_home(), &sha) };
     let named = look["app_name"].as_str().or(look["title"].as_str()).map(str::trim).filter(|t| !t.is_empty()).map(String::from);
@@ -2107,9 +2115,20 @@ pub fn run() {
     }, move || hears() || CHAT_HEARS.load(std::sync::atomic::Ordering::SeqCst));
     // The first win: once its mind is ready, one card shows what it can be fed (feed.rs).
     if own { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
+    if own { openrappter::given::warm(root.clone()); }
 
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![chat_request])
+        // The pages it drew, for the frames in the window (ui_page.rs, `PLACE`): only a kept page that passed its check.
+        .register_asynchronous_uri_scheme_protocol("drawn", |ctx, ask, answer| {
+            let sha = if ctx.webview_label() == "chat" { ask.uri().path().trim_start_matches('/').to_string() } else { String::new() };
+            std::thread::spawn(move || {
+                let page = openrappter::ui_page::framed(&creature_home(), &sha);
+                let r = tauri::http::Response::builder().status(if page.is_some() { 200 } else { 404 })
+                    .header("Content-Type", "text/html; charset=utf-8").header("Content-Security-Policy", openrappter::ui_page::csp(&[])).header("Cache-Control", "no-store");
+                if let Ok(r) = r.body(page.unwrap_or_default().into_bytes()) { answer.respond(r); }
+            });
+        })
         .setup(setup_chat)
         .build(tauri::generate_context!())
         .expect("OpenRappter desktop");

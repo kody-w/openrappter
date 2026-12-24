@@ -86,16 +86,19 @@ pub fn answer(words: &str, files: &[String], cwd: &Path, mind: &str, home: &Path
 pub fn answer_after(heard: Option<&str>, words: &str, files: &[String], cwd: &Path, mind: &str, home: &Path) -> Value {
     // Private words go to the mind, which keeps them here; a helper might ask an AI outside.
     if crate::one_mind::private(words, &crate::pack::python_for(&front_desk().and_then(|f| f.parent().map(Path::to_path_buf)).unwrap_or(".".into()))) {
-        return ask_mind_as(words, mind, home, None, note(files, heard).as_deref());
+        return ask_mind_as(words, mind, home, None, note(home, words, files, heard).as_deref());
     }
     if !files.is_empty() || words.trim_start().starts_with("later ") || names_a_file(words, cwd) {
         let done = desk(words, files, cwd);
         if !done["receipt"].is_null() || done["later"].is_object() || done["card"].is_object() { return done; }
     }
-    ask_mind_as(words, mind, home, None, note(files, heard).as_deref())
+    ask_mind_as(words, mind, home, None, note(home, words, files, heard).as_deref())
 }
-fn note(files: &[String], heard: Option<&str>) -> Option<String> {
-    let v: Vec<String> = [(!files.is_empty()).then(|| about(files)), heard.map(cut_off)].into_iter().flatten().collect();
+/// The texts in a list the page sent.
+pub fn list(v: &Value) -> Vec<String> { v.as_array().map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() }
+fn note(home: &Path, words: &str, files: &[String], heard: Option<&str>) -> Option<String> {
+    let given = crate::given::hand(home, &crate::herd::me(home), &[files.to_vec(), crate::given::named(words)].concat());
+    let v: Vec<String> = [(!given.is_empty()).then(|| crate::given::note(&given)), heard.map(cut_off)].into_iter().flatten().collect();
     (!v.is_empty()).then(|| v.join("; and "))
 }
 /// What it is told when the person cut its voice off. Only the end of what they heard: the whole answer is in the talk.
@@ -106,15 +109,26 @@ pub fn cut_off(heard: &str) -> String {
     format!("your last answer was read aloud and the person cut you off. They heard it as far as \"{end}\" and nothing after that. Do not begin it again; what they did not hear, they do not know")
 }
 
-fn about(files: &[String]) -> String { format!("it is about these files: {}", files.join(", ")) }
-
 /// What was said in the window before, also before a restart.
 pub fn past(home: &Path) -> Value {
-    let turns = crate::transcript::said_before(home, WINDOW, 20);
-    json!({"turns": turns.iter().map(|(who, words)| json!({"me": who == "user", "text": words})).collect::<Vec<_>>()})
+    json!({"turns": crate::transcript::shown_before(home, home, WINDOW, 20).into_iter().map(|t| {
+        let mut one = json!({"me": t["role"] == "user", "text": t["content"]});
+        if t["page"].is_object() { one["page"] = t["page"].clone(); }
+        one
+    }).collect::<Vec<_>>()})
 }
 
 /// `to`: another raptr's home (herd.rs), whose talk is its own. `note`: goes along for this turn only.
+/// The pages it read go to the window with the answer; only those can be opened from there (thread_bridge.rs).
+static SHOWN: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+pub fn show_pages(p: Vec<Value>) -> Vec<Value> {
+    let mut all = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if all.len() > 2000 { all.clear(); }
+    all.extend(p.iter().filter_map(|x| x["url"].as_str().map(String::from)));
+    p
+}
+pub fn was_shown(url: &str) -> bool { SHOWN.lock().unwrap_or_else(|e| e.into_inner()).contains(url) }
+
 pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note: Option<&str>) -> Value {
     // The first start on a new computer: the question waits until there is something to think with.
     let late = crate::own_brainstem::wait(std::time::Duration::from_secs(600)).then(crate::mind::own_mind_url);   // where it opened
@@ -124,7 +138,14 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
     let before = crate::transcript::turns_before(talks.as_deref().unwrap_or(home), WINDOW, 20);
     let client = crate::mind::MindClient::with_timeout(mind, crate::synapse::LONGEST + std::time::Duration::from_secs(150));
     match client.chat_to(to, words.trim(), Some(WINDOW), &before, note) {
-        Ok(r) => json!({"ok": true, "sentence": r.text}),
+        Ok(r) => {
+            let p = show_pages(crate::mind::pages(&r.agent_logs));
+            let mut v = json!({"ok": true, "sentence": r.text});
+            if !p.is_empty() { v["pages"] = p.into(); }
+            // What it drew stands under its words (ui_page.rs).
+            if let (words, Some(page)) = crate::ui_page::in_talk(home, &r.raw, &r.agent_logs) { v["sentence"] = json!(words); v["page"] = page; }
+            v
+        }
         Err(crate::mind::MindError::Hungry(_) | crate::mind::MindError::NoCopilot) =>
             json!({"ok": false, "fix": "signin", "sentence": "I'm not signed in yet, so I can't think. Nothing was done."}),
         // It has the question, but its answer did not come: some of the work may be done.
@@ -155,7 +176,7 @@ fn item_json(home: &Path, e: &crate::record::Event) -> Value {
     let draft = e.refs.iter().find(|r| Path::new(r).is_file()).and_then(|r| std::fs::read_to_string(r).ok());
     let title = e.what.split(" (receipt ").next().unwrap_or(&e.what).trim().to_string();
     let preview: String = draft.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).take(3).collect::<Vec<_>>().join("\n").chars().take(200).collect();
-    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r))})
+    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r)), "page": e.refs.first().and_then(|r| crate::play::drew(home, r)), "pages": show_pages(e.refs.first().map_or(vec![], |r| crate::play::pages_of(home, r)))})
 }
 
 /// Finished work waiting for a yes, newest first (fix-voice's inbox, read from the Record).

@@ -1,4 +1,4 @@
-"""Herd: the person's own raptr asks one of the others on this computer, and brings back what it said.
+"""Herd: the person's own raptr asks others on this computer, several side by side, and brings back what each said.
 
 Each raptr has its own memory and its own cards. With this one, the person can stay in one talk: what belongs to Rex goes to
 Rex, and Rex keeps it. Only the person's own raptr has it, so none of the others can ask around.
@@ -6,6 +6,7 @@ Rex, and Rex keeps it. Only the person's own raptr has it, so none of the others
 import json
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     from agents.basic_agent import BasicAgent
@@ -15,14 +16,15 @@ except ImportError:  # run alone
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@openrappter/herd_agent",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "display_name": "Herd",
-    "description": "Ask another raptr of the herd on this computer, with what it knows and its own cards.",
+    "description": "Ask one or more raptrs of the herd on this computer, with what it knows and its own cards.",
     "author": "OpenRappter",
     "tags": [],
     "category": "productivity",
 }
 
+MOST = 6   # raptrs asked at once
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -61,6 +63,16 @@ def others():
     return found[:24]
 
 
+def ask(p, name, words):
+    try:
+        out = subprocess.run([p, "--herd-ask", name], input=words.encode("utf-8"), capture_output=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"status": "error", "raptr": name, "message": "%s did not answer." % name}
+    said = out.stdout.decode("utf-8", "replace").strip()
+    ok = out.returncode == 0 and bool(said)
+    return {"status": "success" if ok else "error", "raptr": name, "message": (said or "%s did not answer." % name)[:20000]}
+
+
 class HerdAgent(BasicAgent):
     def __init__(self):
         self.name = "Herd"
@@ -69,32 +81,53 @@ class HerdAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Ask another of the person's raptrs on this computer. Each has its own memory and its own cards, and you do not know what they know. "
+                "Ask one or several of the person's raptrs on this computer; several are asked at the same time. Each has its own memory and its own cards, and you do not know what they know. "
                 "The others are: " + who + ". "
-                "Use it when the person names one of them, or asks or tells you something that plainly belongs to what one of them is for. "
-                "For anything else answer yourself. Say in your answer which raptr it came from."),
+                "Use it when the person names one of them, or asks or tells you something that plainly belongs to what one or more of them are for. "
+                "For anything else answer yourself. Say in your answer which raptr each thing came from, and where two of them do not agree, say so."),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "raptr": {"type": "string", "description": "Its name, exactly.", **({"enum": [n for n, _ in there]} if there else {})},
-                    "words": {"type": "string", "description": "What to ask or tell it, whole, with every name, date and number the person gave: it does not hear this talk."},
+                    "asks": {"type": "array", "minItems": 1, "maxItems": MOST, "description": "One entry for each raptr to ask.", "items": {
+                        "type": "object",
+                        "properties": {
+                            "raptr": {"type": "string", "description": "Its name, exactly.", **({"enum": [n for n, _ in there]} if there else {})},
+                            "words": {"type": "string", "description": "What to ask or tell it, whole, with every name, date and number the person gave: it does not hear this talk."},
+                        },
+                        "required": ["raptr", "words"],
+                    }},
                 },
-                "required": ["raptr", "words"],
+                "required": ["asks"],
             },
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
     def perform(self, **kwargs):
-        name, words = str(kwargs.get("raptr") or "").strip(), str(kwargs.get("words") or "").strip()
-        if not name or not words:
+        asks = kwargs.get("asks")
+        if isinstance(asks, str):
+            try:
+                asks = json.loads(asks)
+            except ValueError:
+                asks = None
+        if not isinstance(asks, list):
+            asks = [asks if isinstance(asks, dict) else kwargs]   # one, said plainly: raptr and words
+        todo = {}
+        for a in asks:
+            name, words = (str(a.get(k) or "").strip() for k in ("raptr", "words")) if isinstance(a, dict) else ("", "")
+            if not name or not words:
+                return json.dumps({"status": "error", "message": "Say which raptr, and what to ask it."})
+            # Two questions for one raptr are one: its talk goes on one step at a time.
+            todo[name] = todo[name] + "\n\n" + words if name in todo else words
+        if not todo:
             return json.dumps({"status": "error", "message": "Say which raptr, and what to ask it."})
+        if len(todo) > MOST:
+            return json.dumps({"status": "error", "message": "At most %d at once." % MOST})
         p = program()
         if not p:
             return json.dumps({"status": "error", "message": "I was started without my own hands. Close me and open me again."})
-        try:
-            out = subprocess.run([p, "--herd-ask", name], input=words.encode("utf-8"), capture_output=True, timeout=600)
-        except (OSError, subprocess.TimeoutExpired):
-            return json.dumps({"status": "error", "message": "%s did not answer." % name})
-        said = out.stdout.decode("utf-8", "replace").strip()
-        ok = out.returncode == 0 and bool(said)
-        return json.dumps({"status": "success" if ok else "error", "raptr": name, "message": (said or "%s did not answer." % name)[:20000]}, ensure_ascii=False)
+        with ThreadPoolExecutor(len(todo)) as side_by_side:
+            said = list(side_by_side.map(lambda a: ask(p, *a), todo.items()))
+        if len(said) == 1:
+            return json.dumps(said[0], ensure_ascii=False)
+        good = sum(a["status"] == "success" for a in said)
+        return json.dumps({"status": "success" if good else "error", "message": "%d of %d answered." % (good, len(said)), "answers": said}, ensure_ascii=False)

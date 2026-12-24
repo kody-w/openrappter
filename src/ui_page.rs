@@ -164,6 +164,74 @@ pub fn screen_frame(home: &Path, sha: &str, title: &str) {
     let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "screen", &format!("Showed you a page: {}", title.trim())).refs(&[page]));
 }
 
+/// A page as it was drawn, kept once: the same drawing is known again without a new check.
+pub fn kept(home: &Path, words: &str, html: &str) -> Option<String> {
+    let known = by_answer(home, html);
+    if let Some(sha) = for_answer(home, html) { return Some(sha); }
+    let sha = remember(home, words, html)?;
+    let _ = std::fs::write(&known, &sha);
+    Some(sha)
+}
+
+/// What the talk shows of one reply: its words without any mark, and the page that came with it (`{"sha", "title"}`).
+pub fn in_talk(home: &Path, reply: &str, agent_logs: &str) -> (String, Option<Value>) {
+    let (words, senses) = crate::mind::parse_senses(reply);
+    let page = extract(senses.get("ui").map(String::as_str), agent_logs).and_then(|h| kept(home, &words, &h)).map(|sha| json!({"sha": sha, "title": title_of(&words)}));
+    let words = if words.is_empty() && page.is_some() { "Here it is.".into() } else { words };
+    (words, page)
+}
+
+/// A reply without the page in it. Unlike `parse_senses`, what stands after the page stays.
+pub fn without_page(reply: &str) -> String {
+    let Some(at) = reply.find(MARK) else { return reply.trim().to_string() };
+    let rest = &reply[at + MARK.len()..];
+    let after = rest.to_ascii_lowercase().rfind("</html>").map_or("", |i| rest[i + 7..].trim_start().trim_start_matches("```"));
+    format!("{}\n{}", reply[..at].trim_end(), after.trim_start()).trim().to_string()
+}
+
+/// Runs inside the page's own frame, before the page: tells how high it is, hands Escape back, and gives it a
+/// localStorage (a frame of its own has none), which is kept with the page.
+const IN_FRAME: &str = r#"<script>(function(){var last=0,n=0;function say(m){parent.postMessage(m,"*")}
+function tell(){var b=document.body;if(!b||n>60)return;var h=0,k=b.children;for(var i=0;i<k.length;i++){var r=k[i].getBoundingClientRect();if(r.bottom>h)h=r.bottom}
+h=Math.ceil(h+(window.scrollY||0));if(h<20||h===innerHeight||Math.abs(h-last)<2)return;last=h;n++;say({rappter:"size",h:h+16})}
+addEventListener("load",function(){tell();if(window.ResizeObserver)new ResizeObserver(tell).observe(document.body)});setTimeout(tell,300);
+addEventListener("keydown",function(e){if(e.key==="Escape")say({rappter:"leave"})});
+function mk(d,keep){var t=null;function save(){if(!keep)return;clearTimeout(t);t=setTimeout(function(){say({rappter:"keep",content:JSON.stringify(d)})},300)}
+return{getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[String(k)]=String(v);save()},removeItem:function(k){delete d[String(k)];save()},
+clear:function(){for(var k in d)delete d[k];save()},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}
+try{Object.defineProperty(window,"localStorage",{value:mk(__SAVED__,true),configurable:true})}catch(e){}
+try{Object.defineProperty(window,"sessionStorage",{value:mk({},false),configurable:true})}catch(e){}})()</script>"#;
+const SAVED: &str = "localStorage.json";
+
+/// A kept page made ready for a frame of its own in the talk: only a page that passed its check, with nothing from
+/// outside, and what it saved before. None for a file that is not one page, or was refused.
+pub fn framed(home: &Path, sha: &str) -> Option<String> {
+    if !page_path(home, sha)?.is_file() { return None; }
+    let look = look(home, sha);
+    let html = String::from_utf8(b64_decode(look["page_b64"].as_str()?)?).ok()?;
+    let saved = workspace(home, &workspace_key(&look, sha)?, "read", &json!({"name": SAVED}));
+    let saved = saved["content"].as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).filter(Value::is_object).unwrap_or(json!({}));
+    let first = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{}\"><style>:where(html){{background:Canvas;color:CanvasText}}:where(body){{font-family:-apple-system,system-ui,sans-serif}}</style>{}", csp(&[]), IN_FRAME.replace("__SAVED__", &saved.to_string().replace('<', "\\u003c")));
+    let body = html.trim_start();
+    let cut = if body.get(..9).is_some_and(|d| d.eq_ignore_ascii_case("<!doctype")) { body.find('>').map_or(0, |i| i + 1) } else { 0 };
+    Some(format!("{}{first}{}", &body[..cut], &body[cut..]))
+}
+
+/// Where the window finds a page: an address only this app answers, so the page has its own closed rules (`framed`)
+/// and the window keeps its own, which allow no script but the window's.
+pub const PLACE: &str = "drawn://localhost/";
+pub fn place_of(home: &Path, sha: &str) -> Option<String> {
+    (page_path(home, sha)?.is_file() && look(home, sha)["page_b64"].is_string()).then(|| format!("{PLACE}{sha}"))
+}
+/// The window itself and the pages in its frames; nothing else ever loads there.
+pub fn window_may_load(url: &str) -> bool { url == "tauri://localhost/chat.html" || url.strip_prefix(PLACE).is_some_and(is_sha) }
+
+/// What a page in the talk saved.
+pub fn save_in_talk(home: &Path, sha: &str, content: &str) -> bool {
+    if !page_path(home, sha).is_some_and(|p| p.is_file()) || !serde_json::from_str::<Value>(content).is_ok_and(|v| v.is_object()) { return false; }
+    workspace_key(&look(home, sha), sha).is_some_and(|k| workspace(home, &k, "write", &json!({"name": SAVED, "content": content}))["ok"] == true)
+}
+
 /// The page that came with an answer, if one did.
 pub fn for_answer(home: &Path, answer: &str) -> Option<String> {
     if answer.trim().is_empty() { return None; }
@@ -369,7 +437,7 @@ pub fn b64_encode(b: &[u8]) -> String {
     }
     s
 }
-fn b64_decode(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn b64_decode(s: &str) -> Option<Vec<u8>> {
     let mut out = vec![]; let (mut acc, mut n) = (0u32, 0);
     for c in s.bytes().filter(|c| !c.is_ascii_whitespace()) {
         if c == b'=' { break; }
@@ -524,6 +592,28 @@ mod tests {
         assert_eq!(title_of("\n\n"), "An answer");
     }
 
+    #[test]
+    fn a_page_in_the_talk_is_checked_framed_and_keeps_what_it_saved() {
+        let h = std::env::temp_dir().join(format!("ui-page-talk-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
+        let html = "<!doctype html><html><head><title>T</title></head><body><p>42</p></body></html>";
+        let (words, page) = in_talk(&h, &format!("Your bill.\n|||UI|||{html}"), "");
+        let page = page.expect("a page"); let sha = page["sha"].as_str().unwrap();
+        assert_eq!((words.as_str(), page["title"].as_str()), ("Your bill.", Some("Your bill")));
+        assert_eq!(in_talk(&h, "Your bill.", &format!("Shown.\n{MARK}{html}")).1.unwrap()["sha"], sha, "the same drawing is the same page");
+        assert_eq!(in_talk(&h, &format!("{MARK}{html}"), "").0, "Here it is.");
+        assert_eq!(in_talk(&h, "Only words.", ""), ("Only words.".into(), None));
+        assert!(save_in_talk(&h, sha, r#"{"a":"</script>"}"#) && !save_in_talk(&h, sha, "no") && !save_in_talk(&h, &"0".repeat(64), "{}"));
+        let f = framed(&h, sha).unwrap();
+        assert!(f.starts_with("<!doctype html><meta http-equiv=\"Content-Security-Policy\"") && f.contains("connect-src 'none'") && f.contains("<p>42</p>"), "{f}");
+        assert!(f.contains(r#"{"a":"\u003c/script>"}"#), "what it saved cannot end the script: {f}");
+        let at = place_of(&h, sha).unwrap();
+        assert!(window_may_load(&at) && window_may_load("tauri://localhost/chat.html") && place_of(&h, "../../x").is_none());
+        for no in ["about:blank", "about:srcdoc", "https://x.example/", "drawn://localhost/../x", "tauri://localhost/other.html", "data:text/html,x"] { assert!(!window_may_load(no), "{no}"); }
+        assert!(framed(&h, "../../x").is_none() && framed(&h, &"0".repeat(64)).is_none());
+        assert_eq!(without_page(&format!("Done.\n{MARK}{html}\nJOB: DONE")), "Done.\nJOB: DONE");
+        assert_eq!(without_page("Plain. "), "Plain.");
+        let _ = std::fs::remove_dir_all(&h);
+    }
     #[test]
     fn the_policy_allows_nothing_from_outside_unless_sites_are_allowed() {
         let none = csp(&[]);

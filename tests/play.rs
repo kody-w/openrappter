@@ -180,6 +180,22 @@ fn a_raptr_takes_a_job_with_what_it_is_and_remembers() {
     assert!(at.is_dir() && at.join("memory/notes.txt").is_file(), "the raptr stays as it was");
 }
 
+/// "Tell me when it changes": a job on a clock that found nothing new leaves the person in peace, and knows it the next time.
+#[test]
+fn a_job_on_a_clock_with_nothing_new_is_quiet() {
+    let r = rig("quiet", 2);
+    let c = openrappter::clock::plan(&r.home, "watch the gutter price", None, "", &openrappter::clock::When { time: "08:00", days: "every day", date: "" }, &openrappter::clock::now()).unwrap();
+    let e = over(&r, &openrappter::clock::run(&r.home, &c.id).unwrap());
+    assert!(e.state == "done" && e.quiet && e.line.starts_with("still 40 euros"), "{e:?}");
+    assert!(openrappter::chat::inbox(&r.home).is_empty() && !openrappter::clock::shown(&r.home)[0]["quiet"].is_null());
+    let next = openrappter::clock::run(&r.home, &c.id).unwrap();
+    assert!(next.words.contains("What came of it the last time") && next.words.contains("still 40 euros"), "{}", next.words);
+    over(&r, &next);
+    // One that the person began now is told, whatever it says.
+    let e = over(&r, &play::start(&r.home, "watch the price", None).unwrap());
+    assert!(!e.quiet && openrappter::chat::inbox(&r.home).len() == 1, "{e:?}");
+}
+
 #[test]
 fn a_job_can_be_stopped_in_the_middle_of_a_turn() {
     let r = rig("stop", 3);
@@ -273,6 +289,22 @@ fn one_raptr_asks_another_and_it_stays_with_that_one() {
     let look = "import sys, json, importlib.util as u\nclass B:\n    def __init__(self, name=None, metadata=None): pass\nimport types\nm = types.ModuleType('basic_agent'); m.BasicAgent = B; sys.modules['basic_agent'] = m\ns = u.spec_from_file_location('h', sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h)\nprint(json.dumps(h.HerdAgent().metadata))";
     let o = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).args(["-c", look]).arg(file(r.door.me())).output().unwrap();
     let m: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
-    assert_eq!(m["parameters"]["properties"]["raptr"]["enum"], json!(["Rex"]));
+    assert_eq!(m["parameters"]["properties"]["asks"]["items"]["properties"]["raptr"]["enum"], json!(["Rex"]));
     assert!(m["description"].as_str().unwrap().contains("Rex: business"), "{m}");
+}
+
+/// What it read on the web stands with the result, each page once, and only such a page can be opened from the window.
+#[test]
+fn a_finished_job_shows_the_pages_it_read() {
+    let r = rig("pages", 3);
+    let e = over(&r, &play::start(&r.home, "count 3 pages", None).unwrap());
+    let urls = |v: &Value| v.as_array().unwrap().iter().map(|p| p["url"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((e.state.as_str(), urls(&json!(e.pages))), ("done", vec!["https://page.example/1".to_string(), "https://page.example/2".to_string()]));
+    assert!(!openrappter::chat::was_shown("https://page.example/1"));
+    assert_eq!(urls(&openrappter::chat::inbox(&r.home)[0]["pages"]).len(), 2);
+    assert!(openrappter::chat::was_shown("https://page.example/1") && !openrappter::chat::was_shown("https://page.example/3"));
+    // What it drew is kept with the job, checked, and stands with the finished work; the code of it is nowhere in the words.
+    let item = openrappter::chat::inbox(&r.home).remove(0);
+    let sha = item["page"]["sha"].as_str().expect("the page it drew");
+    assert!(openrappter::ui_page::framed(&r.home, sha).unwrap().contains("<p>3 pages</p>") && !item["draft"].as_str().unwrap().contains('<'), "{item}");
 }

@@ -42,6 +42,20 @@ pub fn said_before(home: &Path, id: &str, limit: usize) -> Vec<(String, String)>
     all[all.len().saturating_sub(limit)..].to_vec()
 }
 
+/// The talk as a window shows it: words without marks, and the page that came with an answer.
+pub fn shown_before(app: &Path, home: &Path, id: &str, limit: usize) -> Vec<Value> {
+    let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().into_iter()
+        .filter(|t| matches!(t["role"].as_str(), Some("user" | "assistant")) && t["content"].as_str().is_some_and(|c| !c.trim().is_empty())).collect();
+    all[all.len().saturating_sub(limit)..].iter().map(|t| {
+        let said = t["content"].as_str().unwrap_or("").trim();
+        if t["role"] == "user" { return json!({"role": "user", "content": said}); }
+        let (words, page) = crate::ui_page::in_talk(app, said, t["agent_logs"].as_str().unwrap_or(""));
+        let mut one = json!({"role": "assistant", "content": words});
+        if let Some(p) = page { one["page"] = p; }
+        one
+    }).collect()
+}
+
 /// The same turns as they go back to the mind: with what its abilities did, in the form `mind::history_messages` takes.
 /// Words alone make it doubt, and then deny, that it ever looked.
 pub fn turns_before(home: &Path, id: &str, limit: usize) -> Vec<std::collections::BTreeMap<String, String>> {

@@ -11,6 +11,11 @@ use std::time::{Duration, Instant};
 pub const PAUSE: Duration = Duration::from_millis(1400);
 /// After only "hold on" the rest often follows a breath later. It is quiet already, so waiting costs nothing.
 pub const BREATH: Duration = Duration::from_millis(3000);
+/// A voice heard this short a time ago is still talking; words this much older than the voice's end are not all of them; and
+/// this long at most is waited for either.
+const STILL: Duration = Duration::from_millis(600);
+const LAG: Duration = Duration::from_millis(500);
+const LATE: Duration = Duration::from_secs(4);
 /// These alone are enough to make it stop.
 const STOPS: [&str; 13] = ["stop", "wait", "hold", "no", "hey", "quiet", "enough", "actually", "sorry", "pause", "shush", "hush", "cancel"];
 /// And these, on their own, only ask for silence.
@@ -42,8 +47,22 @@ impl Floor {
     }
     /// The person has the floor.
     pub fn theirs(&self) -> bool { self.theirs }
-    /// They have finished.
-    pub fn over(&self, now: Instant) -> bool { self.theirs && self.changed.is_some_and(|t| now.duration_since(t) >= if self.asked().is_some() { PAUSE } else { BREATH }) }
+    /// They have finished. `quiet`: how long no voice was heard, when that is known. The words come after the voice, on a busy
+    /// computer long after it: while the voice sounds, or its last words are still to come, the person has not finished.
+    pub fn over(&self, now: Instant, quiet: Option<Duration>) -> bool {
+        let Some(t) = self.changed.filter(|_| self.theirs) else { return false };
+        let (pause, since) = (if self.asked().is_some() { PAUSE } else { BREATH }, now.saturating_duration_since(t));
+        if since < pause { return false; }
+        // A room that is never quiet holds nobody up for long.
+        if since >= pause + LATE { return true; }
+        match quiet {
+            None => true,
+            Some(q) if q < STILL => false,
+            // The voice went on after the last words that came: the rest of them is on its way.
+            Some(q) if since > q + LAG => q >= pause + LAG * 2,
+            Some(_) => true,
+        }
+    }
     /// What they asked, without the creature's own words before it. None: they only wanted it quiet.
     pub fn asked(&self) -> Option<String> {
         let all: Vec<&str> = self.heard.split_whitespace().collect();
@@ -71,7 +90,7 @@ mod tests {
     fn its_own_voice_never_cuts_in() {
         let (mut f, t) = (Floor::saying(LINE), Instant::now());
         for s in ["Your", "Your week is", "Your week is quiet on Tuesday you have the dentist"] { assert_eq!(f.hear(s, t), Heard::Nothing); }
-        assert!(!f.over(t + PAUSE * 4), "and nothing is asked");
+        assert!(!f.over(t + PAUSE * 4, None), "and nothing is asked");
     }
     #[test]
     fn talking_over_it_stops_it_once_and_the_words_are_the_next_question() {
@@ -79,9 +98,24 @@ mod tests {
         assert_eq!(f.hear("Your week is quiet", t), Heard::Nothing);
         assert_eq!(f.hear("Your week is quiet what about", t), Heard::CutIn);
         assert_eq!(f.hear("Your week is quiet what about next month", t + Duration::from_millis(500)), Heard::Nothing, "it stops once");
-        assert!(!f.over(t + Duration::from_millis(1700)), "still talking a moment ago");
-        assert!(f.over(t + Duration::from_millis(1900)));
+        assert!(!f.over(t + Duration::from_millis(1700), None), "still talking a moment ago");
+        assert!(f.over(t + Duration::from_millis(1900), None));
         assert_eq!(f.asked().as_deref(), Some("what about next month"));
+    }
+    #[test]
+    fn it_waits_for_words_that_lag_behind_the_voice() {
+        let (mut f, t, ms) = (Floor::saying(LINE), Instant::now(), Duration::from_millis);
+        f.hear("Hold on. What about tomorrow", t);
+        assert!(f.over(t + PAUSE, None), "by the words alone they would be done");
+        assert!(!f.over(t + PAUSE, Some(ms(100))), "the voice still sounds");
+        assert!(!f.over(t + ms(1900), Some(ms(1100))), "it sounded 0.8 s longer than the words go");
+        f.hear("Hold on. What about tomorrow morning instead?", t + ms(2000));
+        assert!(!f.over(t + ms(3000), Some(ms(2200))));
+        assert!(f.over(t + ms(2000) + PAUSE, Some(ms(2700))) && f.asked().unwrap().ends_with("instead?"));
+        assert!(f.over(t + ms(2000) + PAUSE + LATE, Some(ms(0))), "music goes on for ever");
+        let mut g = Floor::saying(LINE);
+        g.hear("What about tomorrow", t);
+        assert!(g.over(t + PAUSE, Some(PAUSE)) && g.over(t + ms(3700), Some(ms(2900))), "words that never come are not waited for long");
     }
     #[test]
     fn stop_is_enough_and_asks_nothing() {
@@ -89,8 +123,8 @@ mod tests {
             let mut f = Floor::saying(LINE);
             assert_eq!(f.hear(s, Instant::now()), Heard::CutIn, "{s}");
             assert_eq!(f.asked(), None, "{s}");
-            assert!(!f.over(Instant::now() + PAUSE), "the rest may follow a breath later");
-            assert!(f.over(Instant::now() + BREATH));
+            assert!(!f.over(Instant::now() + PAUSE, None), "the rest may follow a breath later");
+            assert!(f.over(Instant::now() + BREATH, None));
         }
         let mut f = Floor::saying(LINE);
         f.hear("Hold on. What about tomorrow morning instead?", Instant::now());

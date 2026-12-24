@@ -1,7 +1,7 @@
 """Journeys through the one window (ui/chat.html), driven headless; nothing takes the person's focus. The app's side of
 the bridge is a stand-in that answers the way thread_bridge.rs does.
 Run:  HOME=$PWD/target/ui-home <python with playwright> tests/ui/journeys.py     UI_SHOTS=<folder> keeps pictures."""
-import json, os, pathlib, re, sys, time
+import json, os, pathlib, re, sys, time, urllib.parse
 
 from playwright.sync_api import sync_playwright
 
@@ -39,6 +39,8 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'first-herd') r = {ok: true, herd: f.first, fresh: f.fresh, ready: true};
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'past') r = {turns: f.past};
+  else if (m.t === 'hand-over') r = {ok: true, path: '/Users/me/.openrappter/given/ab/' + m.name};
+  else if (m.t === 'page') r = f.pages[m.sha] ? {ok: true, at: f.pages[m.sha]} : {ok: false};
   else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
   else if (m.t === 'budge') r = {ok: !f.over};
   else if (m.t === 'jobs') r = {ok: true, jobs: f.jobs || [], planned: f.planned || []};
@@ -65,7 +67,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
 J = []
 def journey(fn): J.append(fn); return fn
 def fx(**kw):
-    f = {"signed_in": True, "inbox": [], "past": [], "plan": PLAN, "herd": HERD, "first": [HERD[2], HERD[1], HERD[3]], "cards": CARDS, "old": [], "stopped": [], "ears": {"ok": True}, "heard": "When is my dentist?"}
+    f = {"signed_in": True, "inbox": [], "past": [], "plan": PLAN, "herd": HERD, "pages": {}, "first": [HERD[2], HERD[1], HERD[3]], "cards": CARDS, "old": [], "stopped": [], "ears": {"ok": True}, "heard": "When is my dentist?"}
     f.update(kw); return f
 def page(ctx, **kw):
     pg = ctx.new_page(); pg.set_default_timeout(3000); pg.errors = []
@@ -124,9 +126,42 @@ def an_answer_with_everything(ctx):
     pg.click("text=Yes, later"); until(pg, "__sent.filter(m => m.t === 'desk').length === 2"); assert sent(pg, "desk")[1]["words"] == "later plan my week"
 
 @journey
+def the_pages_it_read_stand_under_the_answer(ctx):
+    pages = [{"title": "Copper gutters", "url": "https://www.gutters.example/copper?x=1", "read": True}, {"title": "<b>Bad</b>", "url": "https://two.example/a", "read": True}, {"title": "no", "url": "javascript:alert(1)", "read": True}]
+    job = dict(ITEM, job="play-1", pages=pages[:1])
+    pg = page(ctx, plan={"ok": True, "sentence": "About $30 a foot.", "pages": pages}, inbox=[job]); ask(pg, "what do they cost")
+    assert pg.inner_text(".them .from").replace("\n", " ") == "Read: gutters.example two.example"; shot(pg, "2b-pages"); plain(pg)
+    pg.click(".them .from >> text=gutters.example"); assert sent(pg, "open")[0]["url"] == pages[0]["url"]
+    pg.click("#forYouBtn") if pg.locator("#forYouBtn").count() else tell(pg, {"type": "for-you"}); pg.wait_for_selector("li.box .from"); assert pg.inner_text("li.box .from").replace("\n", " ") == "Read: gutters.example"; shot(pg, "2c-job-pages")
+    pg = page(ctx, plan={"ok": True, "sentence": "x", "pages": [dict(p, read=False, url="https://s%d.example" % i) for i, p in enumerate(pages[:1] * 8)]}); ask(pg, "x")
+    assert pg.inner_text(".them .from").startswith("Found:") and pg.locator(".them .from .page").count() == 6 and "and 2 more" in pg.inner_text(".them .from")
+
+@journey
+def what_it_drew_stands_under_its_words_and_reaches_nothing(ctx):
+    a, gone = "a" * 64, "0" * 64
+    ctx = ctx.browser.new_context(bypass_csp=True, viewport={"width": 640, "height": 692}, color_scheme="dark")   # this browser does not know the app's own address for a page
+    say = "function say(m){parent.postMessage(m,'*')}"
+    html = "<!doctype html><body style='margin:0;background:#cde'><h2>Two bars</h2><button onclick=\"say({rappter:'keep',content:'{}'})\">Keep</button><script>%s;var out='';try{out=String(parent.document.title)}catch(e){out='shut'}document.body.dataset.out=out;say({rappter:'size',h:180});say({t:'open',url:'https://x.example'})</script></body>" % say
+    pg = page(ctx, plan={"ok": True, "sentence": "Here are your two quotes.", "page": {"sha": a, "title": "Your two quotes"}}, pages={a: "data:text/html;charset=utf-8," + urllib.parse.quote(html)},
+              past=[{"me": True, "text": "draw"}, {"me": False, "text": "Old one.", "page": {"sha": gone, "title": "x"}}], inbox=[dict(ITEM, page={"sha": a, "title": "t"})])
+    until(pg, "__sent.some(m => m.t === 'page') && !document.querySelector('.drawn')")   # one that is not here any more leaves nothing behind
+    ask(pg, "draw my quotes"); until(pg, "document.querySelector('.them iframe') && document.querySelector('.them iframe').style.height === '180px'")
+    f = pg.frames[-1]; assert f.evaluate("document.body.dataset.out") == "shut", "it cannot look into the window"
+    assert pg.get_attribute(".them iframe", "sandbox") == "allow-scripts" and not sent(pg, "open"); shot(pg, "2c-drawn"); plain(pg)
+    f.click("button"); until(pg, "__sent.some(m => m.t === 'page-keep')"); assert sent(pg, "page-keep")[0]["sha"] == a
+    pg.click("text=Open it bigger"); assert sent(pg, "page-window")[0]["sha"] == a
+    pg.click("#forYouBtn"); pg.wait_for_selector("li.box iframe"); assert not pg.errors, pg.errors; ctx.close()
+
+@journey
 def words_never_become_markup(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "<img src=x onerror=alert(1)> **<b>x</b>**\n```\n<script>1</script>\n```\nend"}); ask(pg, "x")
     assert pg.locator(".them img, .them b, .them script").count() == 0 and pg.inner_text(".them pre") == "<script>1</script>"
+
+@journey
+def a_table_is_a_table(ctx):
+    pg = page(ctx, plan={"ok": True, "sentence": "The two offers:\n\n| | North | South |\n|---|---|:--:|\n| Price | **$12,400** | $11,800 |\n| Deposit | <i>x</i> |\n\nNorth is safer.\na | b\n|not one|"}); ask(pg, "compare"); until(pg, "document.querySelector('.them').innerText.includes('North is safer')")
+    assert pg.locator(".them th").all_inner_texts() == ["", "North", "South"] and pg.locator(".them td").all_inner_texts() == ["Price", "$12,400", "$11,800", "Deposit", "<i>x</i>", ""]
+    assert pg.locator(".them td strong").count() == 1 and pg.locator(".them i").count() == 0 and "a | b\n|not one|" in pg.inner_text(".them") and "---" not in pg.inner_text(".them"); shot(pg, "2d-table"); plain(pg)
 
 @journey
 def what_is_typed_while_it_works_goes_into_the_answer(ctx):
@@ -152,9 +187,9 @@ def a_finished_job_is_taken_further_from_what_it_made(ctx):
 
 @journey
 def a_job_on_a_clock_is_seen_done_now_and_stopped(ctx):
-    pg = page(ctx, planned=[{"key": "clock-1", "job": "Look at the prices for the gutters", "when": "Every Monday at 08:00", "next": "Monday 28 December", "by": "Rex"}])
+    pg = page(ctx, planned=[{"key": "clock-1", "job": "Look at the prices for the gutters", "when": "Every Monday at 08:00", "next": "Monday 28 December", "by": "Rex", "quiet": "Monday 21 December"}])
     tell(pg, {"type": "jobs", "n": 0, "planned": 1}); assert pg.inner_text("#jobsBtn") == "1 planned"; pg.click("#jobsBtn"); pg.wait_for_selector("#plays li"); t = pg.inner_text("#plays")
-    assert "Every Monday at 08:00, Rex does it" in t and "Next: Monday 28 December" in t, t; shot(pg, "3i-planned"); plain(pg)
+    assert "Every Monday at 08:00, Rex does it" in t and "Nothing new on Monday 21 December. Next: Monday 28 December" in t, t; shot(pg, "3i-planned"); plain(pg)
     pg.click("text=Do it now"); pg.wait_for_selector("#plays li >> nth=1"); assert sent(pg, "job-now")[0]["key"] == "clock-1"; tell(pg, {"type": "jobs", "n": 1, "planned": 1}); assert pg.inner_text("#jobsBtn") == "1 job"
     pg.click("[data-key=clock-1] >> text=Stop"); pg.click("text=Yes, stop it"); until(pg, "!document.querySelector('[data-key=clock-1]')"); assert sent(pg, "stop-job")[0]["key"] == "clock-1"
 
@@ -381,6 +416,18 @@ def finished_work_waits_for_a_yes(ctx):
     pg.click("text=Look"); pg.wait_for_selector("#items h3"); shot(pg, "13-for-you"); plain(pg)
     pg.click("text=Change it"); pg.fill("#items textarea", "Hi Sam, tomorrow."); pg.click("text=Save it"); until(pg, "document.getElementById('forYou').hidden")
     m = sent(pg, "inbox-act")[0]; assert (m["act"], m["text"], m["item"]) == ("edit", "Hi Sam, tomorrow.", "r1") and pg.is_hidden("#forYouBtn")
+
+@journey
+def a_picture_is_pasted_and_a_file_is_given_to_the_raptr_one_talks_to(ctx):
+    pg = page(ctx)
+    give = """([how, text]) => { const d = new DataTransfer(); if (text) d.setData('text/plain', text); d.items.add(new File(['hi'], 'Rent letter.png', {type: 'image/png'}));
+      const e = how === 'paste' ? new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true}) : new DragEvent('drop', {dataTransfer: d, bubbles: true, cancelable: true}); (how === 'paste' ? document.getElementById('box') : window).dispatchEvent(e); }"""
+    pg.evaluate(give, ["paste", "copied words"]); pg.wait_for_timeout(80); assert not sent(pg, "hand-over"), "words that bring a picture of themselves are words"
+    pg.fill("#box", "What do I owe?"); pg.evaluate(give, ["paste", ""]); pg.wait_for_selector(".them .words")
+    assert sent(pg, "hand-over")[0]["b64"] == "aGk=" and sent(pg, "desk")[0]["files"] == ["/Users/me/.openrappter/given/ab/Rent letter.png"] and sent(pg, "desk")[0]["words"] == "What do I owe?"
+    assert pg.inner_text(".msg.me .chip") == "Rent letter.png"; shot(pg, "3j-given"); plain(pg)
+    pg.click("#who"); pg.click("#others .other:has-text('Rex')"); until(pg, "document.getElementById('name').textContent === 'Rex'"); pg.evaluate(give, ["drop", ""])
+    until(pg, "__sent.some(m => m.t === 'ask-raptr')"); assert sent(pg, "ask-raptr")[0]["files"] and sent(pg, "ask-raptr")[0]["words"] == "Look at Rent letter.png" and pg.inner_text("#name") == "Rex"
 
 @journey
 def files_can_be_dropped_anywhere(ctx):

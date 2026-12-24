@@ -31,6 +31,8 @@ pub enum Effect {
     Settings(&'static str),
     /// Escape at the end: the window goes away.
     Hide,
+    /// Show a kept page in a window of its own: the person pressed for it.
+    Page(String),
 }
 
 /// The settings page behind "Open the setting" when it cannot hear.
@@ -84,9 +86,15 @@ pub static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new
 
 /// An answer as it is said aloud: without the marks of writing, and not longer than a person listens.
 pub fn aloud(words: &str) -> String {
-    let mut code = false;
+    let (mut code, mut table) = (false, false);
     let plain: Vec<String> = words.lines()
-        .filter(|l| { if l.trim_start().starts_with("```") { code = !code; return false; } !code })
+        .filter_map(|l| {
+            if l.trim_start().starts_with("```") { code = !code; return None; }
+            if code { return None; }
+            // A table is for the eyes.
+            let before = std::mem::replace(&mut table, l.trim_start().starts_with('|'));
+            if !table { Some(l) } else { (!before).then_some("The table is on the screen.") }
+        })
         .map(|l| l.trim().trim_start_matches(['#', '-', '>', ' ']).replace(['*', '`', '_'], "")).filter(|l| !l.is_empty())
         .map(|l| if l.ends_with(['.', '!', '?', ':', ',']) { l } else { format!("{l}.") }).collect();
     let all = plain.join(" ");
@@ -100,7 +108,7 @@ impl std::fmt::Debug for Effect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Effect::Ears(on, _) => write!(f, "Ears({on})"), Effect::SayOver(..) => write!(f, "SayOver"), Effect::Answer { need, label } => write!(f, "Answer({need}, {label})"),
-            Effect::Settings(p) => write!(f, "Settings({p})"), Effect::Hide => write!(f, "Hide"),
+            Effect::Settings(p) => write!(f, "Settings({p})"), Effect::Hide => write!(f, "Hide"), Effect::Page(s) => write!(f, "Page({s})"),
             Effect::Js(s) => write!(f, "Js({s})"), Effect::OpenPath(p) => write!(f, "OpenPath({})", p.display()),
             Effect::OpenUrl(u) => write!(f, "OpenUrl({u})"), Effect::Copy(t) => write!(f, "Copy({t})"),
             Effect::Badge(n) => write!(f, "Badge({n})"), Effect::Background(_) => write!(f, "Background"),
@@ -221,8 +229,23 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
         "copy" => m["text"].as_str().filter(|t| !t.is_empty() && t.len() < 4096).map(|t| vec![Effect::Copy(t.into())]).unwrap_or_default(),
         "open" => {
             if let Some(p) = m["path"].as_str().and_then(openable) { return vec![Effect::OpenPath(p)]; }
-            if let Some(u) = m["url"].as_str().filter(|u| u.starts_with("https://github.com/")) { return vec![Effect::OpenUrl(u.into())]; }
+            if let Some(u) = m["url"].as_str().filter(|u| u.starts_with("https://github.com/") || crate::chat::was_shown(u)) { return vec![Effect::OpenUrl(u.into())]; }
             vec![]
+        }
+        // A page that came with an answer: asked for by its fingerprint, shown in a frame with no way out (ui_page.rs).
+        "page" => {
+            let (root, sha) = (home.to_owned(), m["sha"].as_str().unwrap_or("").to_string());
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, match crate::ui_page::place_of(&root, &sha) { Some(at) => json!({"ok": true, "at": at}), None => json!({"ok": false}) }))))]
+        }
+        "page-keep" => { let _ = crate::ui_page::save_in_talk(home, m["sha"].as_str().unwrap_or(""), m["content"].as_str().unwrap_or("")); vec![] }
+        "page-window" => m["sha"].as_str().filter(|s| crate::ui_page::page_path(home, s).is_some_and(|p| p.is_file())).map(|s| vec![Effect::Page(s.into())]).unwrap_or_default(),
+        // A picture that was pasted, or a file that came without its path: kept, so that it can be read (given.rs).
+        "hand-over" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| {
+                let at = crate::given::keep(&root, m["name"].as_str().unwrap_or(""), m["b64"].as_str().unwrap_or(""));
+                sink(crate::chat::reply_script(&id, json!({"ok": at.is_some(), "path": at})));
+            }))]
         }
         "past" => vec![reply(crate::chat::past(home))],
         "ears" => vec![Effect::Ears(m["on"] == true, id)],
@@ -247,7 +270,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             // never from the app's own folder.
             let words = m["words"].as_str().unwrap_or("").to_string();
             let heard = m["heard"].as_str().map(String::from);
-            let files: Vec<String> = m["files"].as_array().map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            let files = crate::chat::list(&m["files"]);
             let cwd = files.first().map(PathBuf::from).filter(|p| p.is_absolute())
                 .map(|p| if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) }).unwrap_or_else(crate::needs::home);
             let at = home.to_path_buf();

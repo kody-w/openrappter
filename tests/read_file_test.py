@@ -1,0 +1,74 @@
+"""The ReadFile and Herd abilities by themselves: what may be read, and how each kind of file comes out.
+    python3 tests/read_file_test.py <folder with the Brainstem's agents/basic_agent.py>
+"""
+import importlib, json, os, shutil, stat, sys, tempfile, zipfile
+here, sys.argv[1] = os.path.dirname(os.path.abspath(__file__)), os.path.abspath(sys.argv[1])
+box = os.path.realpath(tempfile.mkdtemp()); mind = box + "/mind"
+def home(guid, card=None):
+    d = "%s/homes/%s" % (mind, guid); os.makedirs(d + "/agents")
+    shutil.copy(os.path.join(sys.argv[1], "agents", "basic_agent.py"), d + "/agents/")
+    shutil.copy(os.path.join(here, "..", "agents", "herd_agent.py"), d + "/agents/"); open(d + "/card.json", "w").write("{}")
+    if card: json.dump(card, open(d + "/raptr.json", "w"))
+    return d
+def ability(d, name):
+    os.chdir(d)   # the shared abilities lie beside the homes; a chat runs in its own home
+    sys.path.insert(0, mind if name == "read_file_agent" else d); [sys.modules.pop(m) for m in list(sys.modules) if m.startswith("agents")]
+    try: return importlib.import_module("agents." + name)
+    finally: sys.path.pop(0)
+os.makedirs(mind + "/agents")
+for a in (os.path.join(sys.argv[1], "agents", "basic_agent.py"), os.path.join(here, "..", "agents", "read_file_agent.py")): shutil.copy(a, mind + "/agents/")
+me, rex, job = home("me"), home("rex", {"name": "Rex", "for": "Business"}), home("job", {"name": "Compare", "play": "p1", "by": "me"})
+
+def packed(name, **parts):
+    with zipfile.ZipFile(box + "/" + name, "w") as z:
+        for k, v in parts.items(): z.writestr(k.replace("__", "/") + ".xml", v)
+w = 'xmlns:w="w"'
+packed("offer.docx", word__document='<w:document %s><w:body><w:p><w:r><w:t>Roof offer</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Tiles</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>$9,000</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>Tiles</w:t></w:r></w:p></w:body></w:document>' % w)
+packed("costs.xlsx", xl__workbook='<workbook><sheets><sheet name="May"/></sheets></workbook>', xl__sharedStrings="<sst><si><t>Rent</t></si></sst>",
+       xl__worksheets__sheet1='<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1"><v>1450</v></c></row></sheetData></worksheet>')
+packed("talk.pptx", ppt__presentation="<p/>", ppt__slides__slide1="<s><p><r><t>Hello</t></r></p></s>")
+packed("bomb.docx", word__document='<!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>')
+open(box + "/long.txt", "w").write("a" * 9000 + "The deposit is $500." + "b" * 9000)
+open(box + "/old.txt", "wb").write("Caf\xe9".encode("cp1252")); open(box + "/prog", "wb").write(b"\0\1\2\3" * 9); open(box + "/secret.txt", "w").write("no")
+os.makedirs(box + "/other"); open(box + "/other/long.txt", "w").write("another one"); open(box + "/scan.PDF", "w").write("x"); open(box + "/shut.pdf", "w").write("x")
+for_me = ["prog", "old.txt", "bomb.docx", "talk.pptx", "costs.xlsx", "offer.docx", "shut.pdf", "scan.PDF", "other/long.txt", "long.txt"]
+json.dump([{"path": "%s/%s" % (box, f), "to": "me"} for f in for_me] + [{"path": box + "/secret.txt", "to": "rex"}, {"path": box + "/gone.txt", "to": "me"}], open(mind + "/given.json", "w"))
+# In place of the app: it reads PDFs and pictures, and asks a raptr.
+app = box + "/app"; open(app, "w").write('#!/usr/bin/env python3\nimport sys, time\nif sys.argv[1] == "--picture-in":\n    if "blank" in sys.argv[2]: sys.exit(1)\n    open(sys.argv[3], "w").write("small"); sys.exit(0)\nif sys.argv[1] == "--herd-ask":\n    time.sleep(0.6); w = sys.stdin.read(); print(sys.argv[2] + " heard: " + w); sys.exit(sys.argv[2] == "Trike")\nprint("Due January 15" if "scan" in sys.argv[2] else "It is locked."); sys.exit("scan" not in sys.argv[2])\n')
+os.chmod(app, os.stat(app).st_mode | stat.S_IXUSR); os.environ["OPENRAPPTER_BIN"] = app
+
+R = ability(me, "read_file_agent"); a = R.ReadFileAgent(); read = lambda **k: json.loads(a.perform(**k))
+assert a.metadata["parameters"]["properties"]["file"]["enum"][:4] == ["*", "long.txt", "long.txt (2)", "scan.PDF"] and "gone.txt" not in str(a.metadata) and "secret" not in str(a.metadata)
+assert read(file="offer.docx")["text"] == "Roof offer\nTiles  |  $9,000\nTiles", read(file="offer.docx")
+assert read(file="costs.xlsx")["text"] == "[sheet May]\nA1: Rent  |  B1: 1450" and read(file="talk.pptx")["text"] == "[slide 1]\nHello" and read(file="old.txt")["text"] == "Caf\xe9"
+one = read(file="long.txt"); assert (one["part"], one["parts"], len(one["text"])) == (1, 3, 9000) and read(file="long.txt", part=2)["text"].startswith("The deposit is $500.") and read(file="long.txt", part="x")["part"] == 1
+assert "deposit" in read(file="long.txt", find="Deposit")["text"] and read(file="long.txt", find="refund")["places"] == 0 and read(file="long.txt (2)")["text"] == "another one"
+assert read(file="scan.PDF")["text"] == "Due January 15" and read(file="shut.pdf") == {"status": "error", "file": "shut.pdf", "message": "It is locked."}
+for f in ("secret.txt", box + "/secret.txt", "../secret.txt", "/etc/passwd", "gone.txt", "bomb.docx", "prog"): assert read(file=f)["status"] == "error", f
+for f in ("long.txt", box + "/long.txt"): assert json.loads(ability(rex, "read_file_agent").ReadFileAgent().perform(file=f))["status"] == "error"
+assert "secret.txt" in str(ability(rex, "read_file_agent").ReadFileAgent().metadata) and "long.txt" not in str(ability(rex, "read_file_agent").ReadFileAgent().metadata)
+assert "scan.PDF" in str(ability(job, "read_file_agent").ReadFileAgent().metadata), "a long job sees what the raptr it works for was given"
+
+# All of them at once: each by its name, long ones cut and said so, what can't be read says why.
+every = read(file="*"); by = {r["file"]: r for r in every["read"]}
+assert every["files"] == len(by) == 10 and by["offer.docx"]["text"].startswith("Roof offer") and "goes on" in by["long.txt"]["cut"] and len(by["long.txt"]["text"]) == 4000 and by["shut.pdf"]["message"] == "It is locked.", every
+r = read(file="*", find="January"); assert [x["file"] for x in r["read"] if "text" in x] == ["scan.PDF"] and r["message"] == "1 of 10 hold these words.", r
+
+# A picture comes with a small copy of itself for an AI that can look; without words it still counts, when there is a copy.
+for f in ("scan 2.png", "blank.jpg"): open(box + "/" + f, "w").write("x")
+json.dump([{"path": box + "/" + f, "to": "me"} for f in ("scan 2.png", "blank.jpg", "scan.PDF")], open(mind + "/given.json", "w"))
+R = ability(me, "read_file_agent"); a = R.ReadFileAgent()
+r = json.loads(a.perform(file="scan 2.png")); assert r["text"] == "Due January 15" and "guess nothing" in r["note"] and [p["name"] for p in a.pictures] == ["scan 2.png"] and __import__("base64").b64decode(a.pictures[0]["jpeg"]) == b"small", r
+R.words_in = lambda p: ("", None)
+assert json.loads(a.perform(file="scan 2.png"))["status"] == "success" and json.loads(a.perform(file="blank.jpg"))["status"] == "error" and a.pictures == []
+
+# Several raptrs at once, each asked once; one that fails does not take the others along.
+import time
+home("trike", {"name": "Trike", "for": "Side venture"}); H = ability(me, "herd_agent"); h = H.HerdAgent(); ask = lambda **k: json.loads(h.perform(**k))
+assert h.metadata["parameters"]["properties"]["asks"]["items"]["properties"]["raptr"]["enum"] == ["Rex", "Trike"], "a home at work on a job is none of them"
+t = time.time(); two = ask(asks=[{"raptr": "Rex", "words": "a"}, {"raptr": "Trike", "words": "b"}, {"raptr": "Rex", "words": "c"}])
+assert time.time() - t < 1.1, "side by side"
+assert (two["status"], two["message"], [x["status"] for x in two["answers"]], two["answers"][0]["message"]) == ("success", "1 of 2 answered.", ["success", "error"], "Rex heard: a\n\nc"), two
+assert ask(raptr="Rex", words="hi")["message"] == "Rex heard: hi" and ask(asks='[{"raptr": "Rex", "words": "hi"}]')["raptr"] == "Rex"
+for bad in ({}, {"asks": []}, {"asks": ["x"]}, {"asks": [{"raptr": "Rex"}]}, {"asks": [{"raptr": str(i), "words": "x"} for i in range(9)]}): assert ask(**bad)["status"] == "error", bad
+os.chdir("/"); shutil.rmtree(box); print("ok")

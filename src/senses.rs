@@ -18,6 +18,8 @@ pub trait Senses: Send + Sync {
     fn cancel(&self);
     /// Hear what is said while the creature itself speaks, with its own sound taken out. False: it cannot, here.
     fn over(&self, _id: i64, _partial: Words) -> bool { false }
+    /// How long it has been quiet for those ears: None when they can't tell, or no voice was heard yet.
+    fn over_quiet(&self) -> Option<std::time::Duration> { None }
     fn over_done(&self) {}
     fn type_words(&self, words: &str) -> bool;
     fn read_window(&self) -> Result<String, CreatureFailure>;
@@ -104,7 +106,12 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{hold_keys, MacSenses, Recording};
+pub use mac::{hold_keys, picture_in, words_in, MacSenses, Recording};
+/// The words in a PDF or a picture need the Mac's own eyes.
+#[cfg(not(target_os = "macos"))]
+pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs or pictures yet.".into()) }
+#[cfg(not(target_os = "macos"))]
+pub fn picture_in(_: &std::path::Path, _: &std::path::Path) -> bool { false }
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
@@ -118,9 +125,12 @@ mod mac {
         fn rappter_deaf();
         fn rappter_over(id: i64, file: *const c_char, partial: extern "C" fn(i64, *const c_char)) -> i32;
         fn rappter_over_done();
+        fn rappter_over_quiet() -> f64;
         fn rappter_free(text: *mut c_char);
         fn rappter_type(words: *const c_char) -> i32;
         fn rappter_read_window(out: *mut *mut c_char) -> i32;
+        fn rappter_words_in(path: *const c_char, out: *mut *mut c_char) -> i32;
+        fn rappter_picture_in(path: *const c_char, to: *const c_char) -> i32;
     }
     /// Takes over words the Swift side made.
     unsafe fn owned(text: *mut c_char) -> String {
@@ -128,6 +138,22 @@ mod mac {
         let words = CStr::from_ptr(text).to_string_lossy().into_owned();
         rappter_free(text);
         words
+    }
+
+    /// The words in a PDF or a picture (native/Read.swift), read on this Mac.
+    pub fn words_in(path: &std::path::Path) -> Result<String, String> {
+        let at = CString::new(path.display().to_string()).map_err(|_| "That is no file name.".to_string())?;
+        let mut out = std::ptr::null_mut();
+        let code = unsafe { rappter_words_in(at.as_ptr(), &mut out) };
+        let words = unsafe { owned(out) };
+        match code { 0 => Ok(words), 2 => Err("It is locked with a password. Open it, save it without one, and give it to me again.".into()), _ => Err("That is not a PDF or a picture I can open.".into()) }
+    }
+
+    /// A small copy of a picture, with nothing in it but the picture, for an AI that can look at one.
+    pub fn picture_in(path: &std::path::Path, to: &std::path::Path) -> bool {
+        let c = |p: &std::path::Path| CString::new(p.display().to_string()).ok();
+        let (Some(from), Some(to)) = (c(path), c(to)) else { return false };
+        unsafe { rappter_picture_in(from.as_ptr(), to.as_ptr()) == 0 }
     }
 
     static KEYS: OnceLock<Mutex<Sender<(TalkMode, bool)>>> = OnceLock::new();
@@ -158,6 +184,7 @@ mod mac {
         if let Ok(mut p) = OVER.lock() { *p = Some(to); }
         unsafe { rappter_over(id, file.as_ref().map(|f| f.as_ptr()).unwrap_or(std::ptr::null()), over) == 0 }
     }
+    fn quiet_over() -> Option<std::time::Duration> { let s = unsafe { rappter_over_quiet() }; (s >= 0.0).then(|| std::time::Duration::from_secs_f64(s)) }
     fn stop_over() { unsafe { rappter_over_done() } if let Ok(mut p) = OVER.lock() { *p = None; } }
 
     /// Ears that hear a recording in place of a person, for tests and proofs. No microphone is opened.
@@ -170,6 +197,7 @@ mod mac {
         fn cancel(&self) {}
         fn over(&self, id: i64, to: Words) -> bool { listen_over(id, Some(&self.1), to) }
         fn over_done(&self) { stop_over() }
+        fn over_quiet(&self) -> Option<std::time::Duration> { quiet_over() }
         fn type_words(&self, _: &str) -> bool { false }
         fn read_window(&self) -> Result<String, CreatureFailure> { Err(CreatureFailure::NothingToRead) }
     }
@@ -178,6 +206,7 @@ mod mac {
     impl Senses for MacSenses {
         fn over(&self, id: i64, to: Words) -> bool { self.may_hear() == HearingPermission::Allowed && listen_over(id, None, to) }
         fn over_done(&self) { stop_over() }
+        fn over_quiet(&self) -> Option<std::time::Duration> { quiet_over() }
         fn may_hear(&self) -> HearingPermission {
             match unsafe { rappter_may_hear() } { 0 => HearingPermission::Allowed, 1 => HearingPermission::Microphone, _ => HearingPermission::Speech }
         }
@@ -196,6 +225,25 @@ mod mac {
             let words = unsafe { owned(out) };
             match code { 0 => Ok(words), 1 => Err(CreatureFailure::Unavailable), _ => Err(CreatureFailure::NothingToRead) }
         }
+    }
+    #[cfg(test)]
+    #[test]
+    fn a_pdf_gives_its_words_a_picture_opens_and_a_text_is_neither() {
+        let d = std::env::temp_dir().join(format!("words-in-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
+        let mut pdf = String::from("%PDF-1.4\n"); let mut at = vec![];
+        let page = "BT /F1 18 Tf 40 100 Td (The deposit is 500 dollars) Tj ET";
+        for (n, o) in ["<</Type/Catalog/Pages 2 0 R>>".to_string(), "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(), "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>".into(),
+            format!("<</Length {}>>stream\n{page}\nendstream", page.len()), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".into()].iter().enumerate() { at.push(pdf.len()); pdf += &format!("{} 0 obj{o}endobj\n", n + 1); }
+        let x = pdf.len(); pdf += "xref\n0 6\n0000000000 65535 f \n"; for a in at { pdf += &format!("{a:010} 00000 n \n"); }
+        pdf += &format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{x}\n%%EOF");
+        std::fs::write(d.join("a.pdf"), pdf).unwrap(); std::fs::write(d.join("a.txt"), "words").unwrap();
+        assert_eq!(words_in(&d.join("a.pdf")).unwrap().trim(), "The deposit is 500 dollars");
+        assert!(words_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png"))).is_ok());
+        let small = d.join("small.jpg");
+        assert!(picture_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/pack-1024.png")), &small) && std::fs::read(&small).unwrap().starts_with(&[0xff, 0xd8]));
+        assert!(!picture_in(&d.join("a.txt"), &d.join("no.jpg")));
+        assert!(words_in(&d.join("a.txt")).unwrap_err().contains("not a PDF") && words_in(&d.join("none")).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
     /// The Swift side is in this program and answers. Asks for nothing and opens no microphone.
     #[cfg(test)]

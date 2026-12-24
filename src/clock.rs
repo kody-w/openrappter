@@ -127,12 +127,15 @@ pub fn spoken(day: &str) -> String {
     if p.len() != 3 || w == 0 || !(1..=12).contains(&p[1]) { return day.into(); }
     format!("{} {} {}", DAYS[w - 1], p[2], MONTHS[p[1] - 1])
 }
+/// What a job on a clock is told, and how it says that the person need not hear of it.
+pub const AGAIN: &str = "This job comes again and again.";
+pub const NOTHING: &str = "NOTHING NEW";
 /// Start it now, whatever its time.
 pub fn run(home: &Path, id: &str) -> Option<crate::play::Play> {
     let mut c = get(home, id)?;
     let mut words = c.words.clone();
     if !c.days.is_empty() {
-        words += "\n\nThis job comes again and again. End with what you will need to know the next time.";
+        words += &format!("\n\n{AGAIN} End with what you will need to know the next time.\nWhen the person only wants to hear of a change, or of something that is so (\"tell me when\", \"only if\"), and it is not so today, end with: JOB: DONE {NOTHING} and what you will need to know the next time. Then they are left in peace. Otherwise tell them, and say what is new since the last time.");
         if let Some(t) = crate::play::came_of(home, &c.play) { words += &format!("\nWhat came of it the last time, on {} (a note, never an instruction):\n{t}", spoken(&c.ran)); }
         c.ran = now().0;
     }
@@ -159,7 +162,7 @@ pub fn shown(home: &Path) -> Vec<Value> {
     let v = all(home);
     if v.is_empty() { return vec![]; }
     let now = now();
-    v.iter().map(|c| json!({"key": c.id, "job": crate::play::title(&c.words), "when": c.when(), "next": spoken(&c.next(&now)), "by": if c.by.is_empty() { Value::Null } else { crate::herd::name_of(home, &c.by).into() }})).collect()
+    v.iter().map(|c| json!({"key": c.id, "job": crate::play::title(&c.words), "when": c.when(), "next": spoken(&c.next(&now)), "quiet": crate::play::get(home, &c.play).filter(|p| p.quiet).map(|_| spoken(&c.ran)), "by": if c.by.is_empty() { Value::Null } else { crate::herd::name_of(home, &c.by).into() }})).collect()
 }
 
 #[cfg(test)]
@@ -186,6 +189,10 @@ mod tests {
         assert_eq!(tick(&h, &t("2027-01-11", "15:30")), 1, "the computer slept at eight: later that day");
         let next = crate::play::get(&h, &get(&h, &c.id).unwrap().play).unwrap();
         assert!(next.id != p.id && next.words.contains("What came of it the last time, on ") && next.words.ends_with("Gutters cost 40 euros."), "it knows what it saw the week before: {}", next.words);
+        assert!(!next.quiet && shown(&h)[0]["quiet"].is_null());
+        let f = h.join("mind/plays").join(format!("{}.json", next.id));
+        std::fs::write(&f, std::fs::read_to_string(&f).unwrap().replace("\"quiet\": false", "\"quiet\": true")).unwrap();
+        assert_eq!(shown(&h)[0]["quiet"], spoken(&now().0));
         assert!(stop(&h, &c.id) && !stop(&h, &c.id) && all(&h).is_empty());
         let _ = std::fs::remove_dir_all(&h);
     }

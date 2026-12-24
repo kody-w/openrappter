@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OpenRappter: the AI that eats other AIs</title>
-<meta name="description" content="You keep one AI. It keeps up. A small dinosaur at the top of your screen. Free and open, for Mac and Windows.">
+<meta name="description" content="You keep one AI. It keeps up. A small dinosaur at the top of your screen that uses every AI account you have, keeps private things at home, and learns. Free and open.">
 <meta property="og:title" content="OpenRappter: the AI that eats other AIs">
 <meta property="og:image" content="https://kody-w.github.io/openrappter/img/brand/og.png">
 <meta property="og:description" content="You keep one AI. It keeps up.">
@@ -27,6 +27,7 @@ h1{font-size:clamp(38px,7.5vw,66px);line-height:1.04;letter-spacing:-.02em;margi
 .cta{display:inline-block;background:var(--accent);color:#06170a;font-weight:700;text-decoration:none;padding:15px 26px;border-radius:14px}
 .cta.alt{background:var(--card);color:var(--ink);border:1px solid var(--line)}
 .cta:hover{filter:brightness(1.08)}
+.line{display:flex;gap:10px;justify-content:center;align-items:center;flex-wrap:wrap;margin:10px 0 22px}.line code{padding:13px 16px;border-radius:12px;font-size:15px;overflow-wrap:anywhere;text-align:left}.line button{font:inherit;font-weight:700;background:var(--accent);color:#06170a;border:0;border-radius:12px;padding:12px 20px;cursor:pointer}
 .sub{color:var(--muted);font-size:14px;margin-top:14px}
 section{padding:56px 0;border-top:1px solid var(--line)}
 h2{font-size:28px;letter-spacing:-.01em;margin:0 0 10px}
@@ -38,10 +39,7 @@ h2{font-size:28px;letter-spacing:-.01em;margin:0 0 10px}
 .big{font-size:30px;display:block;margin-bottom:8px}
 .story{font-size:20px;max-width:640px}
 .story p{margin:0 0 12px}
-.moods{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.mood{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center}
-.mood b{font-size:24px;white-space:nowrap}.mood span{color:var(--muted);font-size:15px}
-.gal{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.gal{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px}
 .gal figure{margin:0}
 .gal img{width:100%;border-radius:14px;border:1px solid var(--line);display:block}
 .gal figcaption{color:var(--muted);font-size:14px;margin-top:8px}
@@ -57,13 +55,15 @@ footer a{color:var(--ink)}
 <div class="wrap">
 <header>
   <div class="mark" aria-hidden="true">🦖</div>
-  <span class="tag">For Mac and Windows · free and open</span>
+  <span class="tag">OpenRappter 4 · free and open</span>
   <h1>The AI that eats other AIs.</h1>
   <p class="promise">You keep one AI. It keeps up.</p>
-  <p class="lead">A small dinosaur lives at the top of your screen. Ask it anything. It sees every AI on your computer, shows what fills your disk, and writes down what happened. It asks before it changes anything.</p>
+  <p class="lead">A small dinosaur lives at the top of your screen. Say or type what you want. It uses every AI account you have, keeps private things on your computer, and learns what it cannot do yet.</p>
+  <p class="sub">On a Mac, paste this line into Terminal:</p>
+  <div class="line"><code id="line">curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash</code><button type="button" id="copy">Copy</button></div>
   <div class="btns">
-    <a class="cta" href="https://github.com/kody-w/openrappter/releases/latest/download/OpenRappter-mac.dmg">Download for Mac</a>
-    <a class="cta alt" href="https://github.com/kody-w/openrappter/releases/latest/download/openrappter-windows-x64.zip">Download for Windows</a>
+    <a class="cta alt" href="https://github.com/kody-w/openrappter/releases/latest/download/OpenRappter-mac.dmg">Mac file (.dmg)</a>
+    <a class="cta alt" href="https://github.com/kody-w/openrappter/releases/latest/download/openrappter-windows-x64.zip">Windows file (.zip)</a>
   </div>
   <p class="sub"><a class="star" href="https://github.com/kody-w/openrappter">⭐ Star on GitHub <img src="https://img.shields.io/github/stars/kody-w/openrappter?style=flat&amp;label=stars&amp;color=7bd389" alt="GitHub stars" height="20"></a></p>
   <p class="sub">If OpenRappter helped you, a star helps other people find it.</p>
@@ -81,55 +81,41 @@ footer a{color:var(--ink)}
 <section>
   <h2>See it</h2>
   <div class="gal">
-    <figure><img src="img/brand/disk.png" alt="The box under the menu bar. Asked how much disk do you use, it answers: I use 0.6 megabytes of your disk. My limit is 3.0 gigabytes."><figcaption>Ask it anything from the top of your screen. It tells you what it uses.</figcaption></figure>
-    <figure><img src="img/brand/honest.png" alt="Asked what did I ask you today with no AI connected, it says it cannot think right now and will think it through later."><figcaption>With no AI connected, it says so. It never makes an answer up.</figcaption></figure>
-  </div>
-</section>
-
-<section>
-  <h2>Its moods</h2>
-  <p class="intro">The dinosaur sits in your menu bar. One look tells you what it is doing.</p>
-  <div class="moods">
-    <div class="mood"><b>🦖💤</b><span>asleep</span></div>
-    <div class="mood"><b>👀🦖</b><span>little life</span></div>
-    <div class="mood"><b>🦖🤔</b><span>thinking</span></div>
-    <div class="mood"><b>🦖💬</b><span>speaking</span></div>
-    <div class="mood"><b>🦖⚙️</b><span>busy</span></div>
-    <div class="mood"><b>🦖💚</b><span>proud</span></div>
-    <div class="mood"><b>🦖❗</b><span>needs you</span></div>
-    <div class="mood"><b>🦖🍽️</b><span>hungry</span></div>
-    <div class="mood"><b>🦖🎉</b><span>poke</span></div>
+    <figure><img src="img/brand/chat-4.png" alt="The chat. Told to learn to count the days until a date, it says it learned it and shows its check. Asked how many days from 24 December 2026 until 21 June 2027, it answers 179 days."><figcaption>It learned a new ability, tried it, and used it. You only asked.</figcaption></figure>
+    <figure><img src="img/brand/herd-4.png" alt="The herd and the cards. Three dinosaurs: Rappter, Bronto for home and family, Rex for the business. Beside them, every ability is a card."><figcaption>A helper for the business and one for home. Each has its own memory. Each ability is a card.</figcaption></figure>
   </div>
 </section>
 
 <section>
   <h2>What it does today</h2>
   <div class="grid">
-    <div class="card"><span class="big">🔎</span><h3>Find</h3><p>It hunts. One list of every AI on your computer: what it is, and if it is running. It only looks.</p></div>
-    <div class="card"><span class="big">🧹</span><h3>Tidy</h3><p>It keeps a clean nest. It maps what fills your disk and labels each part: can go, should stay, or you decide. Nothing goes without your yes.</p></div>
-    <div class="card"><span class="big">📓</span><h3>Record</h3><p>It remembers every meal. A plain log of what happened, kept on your computer. Save it to one file any time.</p></div>
-    <div class="card"><span class="big">🧠</span><h3>Teach</h3><p>It learns a new job from a skill file. Abilities you do not use wait on a shelf, and come down when you ask. One step puts everything back.</p></div>
-    <div class="card"><span class="big">🔀</span><h3>Switch</h3><p>It thinks with any brain. You pick who thinks for you.</p></div>
-    <div class="card"><span class="big">🍽️</span><h3>Says when it is hungry</h3><p>With no AI connected it says so plainly. It says "I don't know" instead of making an answer up.</p></div>
-    <div class="card"><span class="big">🔒</span><h3>Asks first</h3><p>A new program that wants in becomes a card. Nobody gets in until you say yes. Removing it keeps your things.</p></div>
+    <div class="card"><span class="big">💬</span><h3>One chat</h3><p>Everything goes through one chat. Type, or talk to it. Start talking while it speaks, and it stops and listens.</p></div>
+    <div class="card"><span class="big">🍽️</span><h3>All your AI accounts</h3><p>It uses the account that has room. When one does not answer, it goes on with the next.</p></div>
+    <div class="card"><span class="big">🔒</span><h3>Private stays home</h3><p>Passwords, keys, bank numbers and what you call private go to no account. The model that comes with your Mac answers those.</p></div>
+    <div class="card"><span class="big">🧠</span><h3>Learns, and takes it back</h3><p>Ask for something it cannot do, and it learns it. It tries a new ability before it keeps it. "Take that back" undoes it.</p></div>
+    <div class="card"><span class="big">🩹</span><h3>Mends itself</h3><p>What breaks is mended in a copy, tried in a closed box, and read by a second AI before it is used. You can turn this off.</p></div>
+    <div class="card"><span class="big">🦕</span><h3>A pack</h3><p>Your computers work together, and any of them can lead. A new one needs a code and your yes.</p></div>
   </div>
+  <p class="sub" style="text-align:left">Talking, mending itself and the private model are only on a Mac. The private model needs a Mac with Apple Intelligence.</p>
 </section>
 
 <section>
   <h2>Get started</h2>
   <ol class="steps">
-    <li>Download the file for your computer above.</li>
-    <li>On a Mac, open the file and drag OpenRappter into Applications. Then open it. The dinosaur appears in the menu bar.</li>
-    <li>On Windows, open the zip, then open openrappter.exe. Windows may say "Windows protected your PC", because the file is not signed yet. Click More info, then Run anyway.</li>
-    <li>Click the dinosaur and choose Sign me in. It thinks with an AI account you may already have.</li>
+    <li><b>On a Mac:</b> open Terminal, paste the line above and press Return. The dinosaur appears in the menu bar.</li>
+    <li>Apple has not checked this app. The line above checks that the file is the published one. If you use the .dmg instead, macOS stops it the first time: allow it in System Settings, Privacy &amp; Security.</li>
+    <li><b>On Windows:</b> open the zip, then open openrappter.exe. Windows may say "Windows protected your PC", because the file is not signed yet. Click More info, then Run anyway.</li>
+    <li>Say hello. It uses an AI account you are signed in to on this computer. If it finds none, it says so and shows you how to sign in.</li>
   </ol>
+  <p class="sub" style="text-align:left">You have OpenRappter 3.9? It cannot update itself to this one. Quit it and use the line above. Your old app is kept beside the new one.</p>
   <p class="sub" style="text-align:left">Want an AI to do the setup? Give it <a href="skill.md">skill.md</a>. It asks you before it downloads anything.</p>
 </section>
 
 <footer>
-  <p>🦖💚 MIT licensed · <a href="https://github.com/kody-w/openrappter">Source on GitHub</a> · <a href="https://github.com/kody-w/openrappter/blob/main/SECURITY.md">Security</a> · Made by KodySI</p>
-  <p>Looking for the older versions? The Swift Mac app is <a href="v2.html">here</a> (tag <code>legacy-v2-swift</code>); the first framework is tag <code>legacy-v1</code>. Old install links keep working.</p>
+  <p>🦖💚 MIT licensed · <a href="https://github.com/kody-w/openrappter">Project on GitHub</a> · <a href="https://github.com/kody-w/openrappter/tree/one">Source of this app</a> · <a href="https://github.com/kody-w/openrappter/blob/main/SECURITY.md">Security</a> · Made by KodySI</p>
+  <p>The TypeScript version for the command line is on the <a href="https://github.com/kody-w/openrappter/tree/main">main branch</a>. Looking for the older versions? The Swift Mac app is <a href="v2.html">here</a> (tag <code>legacy-v2-swift</code>); the first framework is tag <code>legacy-v1</code>. Old install links keep working.</p>
 </footer>
 </div>
+<script>document.getElementById("copy").onclick=function(){var b=this;navigator.clipboard.writeText(document.getElementById("line").textContent).then(function(){b.textContent="Copied"})}</script>
 </body>
 </html>

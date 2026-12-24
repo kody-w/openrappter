@@ -12,16 +12,16 @@ You set it up for the person. They never need a terminal.
 
 1. Ask the person before you download or install anything. Say what goes where.
 2. Use only the newest release from GitHub. Never build it from source for them.
-3. Do not change anything outside the app's own folder (`~/.openrappter`).
+3. Change nothing but the app itself and its own folder (`~/.openrappter`).
 
 ## On a Mac
 
-1. Download the app: https://github.com/kody-w/openrappter/releases/latest/download/OpenRappter-mac.dmg
-2. Open the file. Copy `OpenRappter.app` into Applications.
-3. Open OpenRappter from Applications. The creature appears in the menu bar.
-4. Check it: run `/Applications/OpenRappter.app/Contents/MacOS/openrappter --say "What can you do?"`. It answers in plain words.
+1. Tell the person: "This downloads OpenRappter and puts it in Applications. An older OpenRappter is kept beside it." Wait for their yes.
+2. If OpenRappter is open, ask them to quit it from the dinosaur's menu.
+3. Run `curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash`. It checks that the file is the published one, installs it and opens it. The dinosaur appears in the menu bar.
+4. Check it: run `/Applications/OpenRappter.app/Contents/MacOS/openrappter --say "What can you do?"`. It answers in plain words. (If Applications could not be written to, the app is in `~/Applications`.)
 
-The app is signed and notarized, so macOS opens it without a warning.
+Apple has not checked this app, so a .dmg that the person downloads in a browser must be allowed in System Settings, Privacy & Security. Tell them that; do not turn off any protection of the Mac.
 
 ## On Windows
 
@@ -32,7 +32,7 @@ The app is signed and notarized, so macOS opens it without a warning.
 
 ## Then
 
-Tell the person: "OpenRappter is ready. To let it think, open its menu and choose Sign me in."
+Tell the person: "OpenRappter is ready. It thinks with an AI account you are signed in to on this computer. If it finds none, it tells you how to sign in."
 
 ## One last thing
 

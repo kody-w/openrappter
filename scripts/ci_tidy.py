@@ -11,15 +11,20 @@ newest commit of an open pull request, or of main, such a job is asked for again
 
 The TypeScript tests on a Mac run once a night on main, and nothing but a mend goes in after a red one. So that nobody has to wait a
 day for the next night: when they failed they are asked for once more, and when main has moved on since, on what it is now.
+
+GitHub may leave out a run that is due at a set time. What runs on main every night is started when its last turn is more than a day ago.
 """
 
 import argparse
 import json
 import os
 import subprocess
+from datetime import datetime, timedelta, timezone
 
 WORKFLOW = "ci.yml"
 NIGHT, ON_A_MAC = "mac-proof.yml", "TypeScript (Node 22, macos-latest)"
+NIGHTLY = (NIGHT, "trouble.yml")
+SKIPPED = timedelta(hours=26)  # A day, and two hours in which GitHub may be late.
 UNFINISHED = ("queued", "in_progress")
 ATTEMPTS = 5
 NO_MACHINE = "was not acquired by Runner"
@@ -95,6 +100,26 @@ def after_the_night(base, tip, dry):
     return 1
 
 
+def skipped_nights(base, dry):
+    """Start what should have run on main last night and did not. -> the workflows that were started."""
+    started = []
+    for workflow in NIGHTLY:
+        turns = lines(f"{base}/actions/workflows/{workflow}/runs?branch=main&per_page=20",
+                      '.workflow_runs[]|select(.event=="schedule" or .event=="workflow_dispatch")|{created_at}')
+        last = max((datetime.fromisoformat(turn["created_at"].replace("Z", "+00:00")) for turn in turns), default=None)
+        if last and datetime.now(timezone.utc) - last < SKIPPED:
+            continue
+        print(f"{'would start' if dry else 'start'} {workflow} on main: {f'its last turn was {last:%Y-%m-%d %H:%M} UTC' if last else 'it never had a turn'}")
+        if dry:
+            continue
+        try:
+            gh("-X", "POST", f"{base}/actions/workflows/{workflow}/dispatches", "-f", "ref=main")
+            started.append(workflow)
+        except subprocess.CalledProcessError as error:
+            print(f"  not started: {error.stderr.strip()}")
+    return started
+
+
 def gh(*args):
     return subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
@@ -130,7 +155,9 @@ def main():
         except subprocess.CalledProcessError as error:  # Finished by itself since we looked.
             print(f"  not cancelled: {error.stderr.strip()}")
     # A pull request that touches the Mac app or the installer has a Mac run of its own. The one on main is seen to after the night.
-    asked = ask_again(base, heads | {tip}, args.dry_run) + ask_again(base, heads - {tip}, args.dry_run, NIGHT) + after_the_night(base, tip, args.dry_run)
+    asked = ask_again(base, heads | {tip}, args.dry_run) + ask_again(base, heads - {tip}, args.dry_run, NIGHT)
+    started = skipped_nights(base, args.dry_run)
+    asked += len(started) + (0 if NIGHT in started else after_the_night(base, tip, args.dry_run))
     print(f"{len(runs)} unfinished, {len(picked)} outdated, {done} cancelled, {asked} asked for again")
 
 

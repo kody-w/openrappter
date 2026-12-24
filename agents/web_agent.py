@@ -22,7 +22,7 @@ from agents.basic_agent import BasicAgent
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@kody-w/openrappter_web",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "display_name": "Web",
     "description": "Reads a page on the web, or searches it.",
     "author": "OpenRappter",
@@ -211,13 +211,13 @@ def around(text, look_for):
     return "\n".join(out), len(hit)
 
 
-def drawn(url):
+def drawn(url, further=False):
     """The words of a page that a program draws, from OpenRappter's own unseen view (`openrappter --page-in`), or None."""
     p = program()
     if not p:
         return None
     try:
-        out = subprocess.run([p, "--page-in"], input=url.encode(), capture_output=True, timeout=45)
+        out = subprocess.run([p, "--page-in"], input=(url + ("\nfurther" if further else "")).encode(), capture_output=True, timeout=75)
         page = json.loads(out.stdout.decode("utf-8", "replace")) if out.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
@@ -252,6 +252,7 @@ class WebAgent(BasicAgent):
                     "url": {"type": "string", "description": "For read: the whole address, as the person, a search or a page gave it."},
                     "find": {"type": "string", "description": "For read: words to look for on a long page. You get only the places where they stand."},
                     "part": {"type": "integer", "description": "For read: which part of a long page, from 1."},
+                    "further": {"type": "boolean", "description": "For read: the page said that it has more than was read, and they need it. Goes on down for up to 40 seconds. Keep it for the next parts of that page, too."},
                 },
                 "required": ["action"],
             },
@@ -262,7 +263,7 @@ class WebAgent(BasicAgent):
         try:
             url, query = str(kwargs.get("url") or "").strip(), str(kwargs.get("query") or "").strip()
             if kwargs.get("action") == "read" or (url and not query):
-                return self.read(url, kwargs.get("part"), str(kwargs.get("find") or "").strip())
+                return self.read(url, kwargs.get("part"), str(kwargs.get("find") or "").strip(), str(kwargs.get("further")).lower() == "true")
             return self.search(query)
         except Refused as e:
             return json.dumps({"status": "error", "message": str(e)})
@@ -271,7 +272,7 @@ class WebAgent(BasicAgent):
         except (OSError, http.client.HTTPException) as e:
             return json.dumps({"status": "error", "message": "The page did not answer (%s)." % (str(e) or type(e).__name__)[:120]})
 
-    def read(self, url, part, look_for=""):
+    def read(self, url, part, look_for="", further=False):
         if not url:
             raise Refused("Say which address to read.")
         if "://" not in url:
@@ -286,7 +287,7 @@ class WebAgent(BasicAgent):
             r.feed(text)
             title, text, links = " ".join(r.title.split())[:200], r.words(), r.links
             # Next to no words, but a program that would draw some. A page that turned us away is left alone.
-            page = drawn(url) if status == 200 and len(text) < 400 and b"<script" in body.lower() else None
+            page = drawn(url, further) if status == 200 and len(text) < 400 and b"<script" in body.lower() else None
             if page and len(page["text"]) > len(text):
                 url, title = str(page.get("url") or url), str(page.get("title") or title)[:200]
                 text = "\n".join(x for x in (" ".join(l.split()) for l in page["text"].split("\n")) if x)

@@ -28,12 +28,14 @@ fn senses() {
     println!("cargo:rerun-if-changed=native/Form.swift");
     println!("cargo:rerun-if-changed=native/Flat.swift");
     println!("cargo:rerun-if-changed=native/Days.swift");
+    println!("cargo:rerun-if-changed=native/Mail.swift");
+    println!("cargo:rerun-if-changed=native/Paper.swift");
     let out = std::env::var("OUT_DIR").unwrap();
     let arch = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") { "x86_64" } else { "arm64" };
     let sdk = Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]).output().expect("Xcode's command line tools (xcode-select --install)");
     let sdk = String::from_utf8(sdk.stdout).unwrap().trim().to_string();
     let built = Command::new("xcrun").args(["swiftc", "-parse-as-library", "-emit-library", "-static", "-whole-module-optimization", "-O", "-swift-version", "5", "-module-name", "RappterSenses",
-        "-runtime-compatibility-version", "none", "-target", &format!("{arch}-apple-macosx13.0"), "-sdk", &sdk, "native/Senses.swift", "native/Home.swift", "native/Over.swift", "native/Read.swift", "native/Page.swift", "native/Form.swift", "native/Flat.swift", "native/Days.swift", "-o", &format!("{out}/librappter_senses.a")])
+        "-runtime-compatibility-version", "none", "-target", &format!("{arch}-apple-macosx13.0"), "-sdk", &sdk, "native/Senses.swift", "native/Home.swift", "native/Over.swift", "native/Read.swift", "native/Page.swift", "native/Form.swift", "native/Flat.swift", "native/Days.swift", "native/Mail.swift", "native/Paper.swift", "-o", &format!("{out}/librappter_senses.a")])
         .status().expect("swiftc");
     assert!(built.success(), "native/Senses.swift did not build");
     println!("cargo:rustc-link-search=native={out}");

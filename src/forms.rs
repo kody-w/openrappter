@@ -107,6 +107,15 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     Some(code)
 }
 
+/// `openrappter --paper <new.pdf>`: draw what stands on the input there (agents/make_file_agent.py). Only where such files are made.
+pub fn paper_cli(home: &Path, args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--paper")?;
+    let mut what = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 8 << 20), &mut what);
+    let to = PathBuf::from(args.get(i + 1).map_or("", String::as_str));
+    Some(i32::from(!(to.extension().is_some_and(|e| e == "pdf") && crate::filing::made_here(home, &to) && crate::senses::paper(&what, &to))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

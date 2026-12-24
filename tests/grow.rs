@@ -75,6 +75,29 @@ fn a_broken_ability_is_mended_with_nobody_there_and_can_be_taken_back() {
 }
 
 #[test]
+fn an_ability_that_hides_its_own_mistake_is_mended_too() {
+    let r = rig("hides");
+    let file = r.home.join("mind/homes").join(r.door.me()).join("agents/split_agent.py");
+    let hides = OLD.replace("        return 'each pays %d' % (k['total'] // k['people'])", "        import json\n        try:\n            if k['total'] < 0: return json.dumps({'status': 'error', 'message': 'A bill is never below zero.'})\n            return 'each pays %d' % (k['total'] // k['people'])\n        except Exception as e:\n            return json.dumps({'status': 'error', 'message': str(e)})");
+    std::fs::write(&file, &hides).unwrap();
+    // An honest "no" is no fault.
+    assert!(said(r.port, "use Split {\"total\": -1, \"people\": 2}").contains("never below zero"));
+    assert!(openrappter::grow::round(&r.door, false).is_none(), "nothing broke");
+    said(r.port, "use Split {\"total\": 10, \"people\": 2}");
+    assert!(said(r.port, "use Split {\"total\": 10, \"people\": 0}").contains("by zero"));
+    // The first try only says it in other words, the second mends it.
+    let mended = hides.replace("            if k['total'] < 0", "            if not k.get('people'): return 'How many people are there?'\n            if k['total'] < 0");
+    script(&r, &[("Mend the Python file", py(&hides.replace("str(e)", "'Sorry: ' + str(e)"))), ("Mend the Python file", py(&mended)), ("Decide if the change may stay", "{\"ok\": true, \"why\": \"It asks.\", \"try\": []}".into())]);
+    let line = openrappter::grow::round(&r.door, false).unwrap();
+    assert!(line.starts_with("Mended Split."), "{line}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), mended);
+    // A talk that used it hears of it; another one does not.
+    let talk = |n: &str| json!([{"role": "assistant", "tool_calls": [{"function": {"name": n}}]}]);
+    let told = r.door.grow().mended_since(&talk("Split"));
+    assert!(told.len() == 1 && told[0].starts_with("Split, mended a minute ago: before that it broke with \"") && r.door.grow().mended_since(&talk("Web")).is_empty(), "{told:?}");
+}
+
+#[test]
 fn what_cannot_be_shown_is_left_and_nobody_gets_out() {
     let r = rig("leaves");
     let agents = r.home.join("mind/agents");

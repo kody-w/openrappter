@@ -721,7 +721,7 @@ impl Synapse {
         let mut job = job_for(card, &hdir, book, &body);
         job["hops"] = hops.into();
         if let Some(mut m) = minds {
-            for k in ["stop", "deck", "budge", "spare"] { if let Some(v) = m.as_object_mut().and_then(|m| m.remove(k)) { job[k] = v; } }
+            for k in ["stop", "deck", "budge", "spare", "since", "person"] { if let Some(v) = m.as_object_mut().and_then(|m| m.remove(k)) { job[k] = v; } }
             job["minds"] = m;
         }
         if let (Some(r), Some(sha)) = (&card.repo, &card.sha) {

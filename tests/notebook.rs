@@ -23,6 +23,9 @@ fn the_facts_book_shows_on_the_same_page() {
 fn it_speaks_to_the_owner() {
     assert_eq!(notebook::to_you("The user's favorite color is orange."), "Your favorite color is orange.");
     assert_eq!(notebook::to_you("The user is a builder."), "You are a builder.");
+    for (kept, shown) in [("The person lives in Denver.", "You live in Denver."), ("The person never drinks coffee and likes tea.", "You never drink coffee and like tea."),
+        ("The person's name is Sam Lee, and their landlord is Mr. Ortiz.", "Your name is Sam Lee, and your landlord is Mr. Ortiz."), ("The person has two kids and studies law.", "You have two kids and study law."),
+        ("The person teaches math and carries keys.", "You teach math and carries keys."), ("The dentist is Dr. Bee.", "The dentist is Dr. Bee.")] { assert_eq!(notebook::to_you(kept), shown); }
 }
 
 #[test]
@@ -79,4 +82,32 @@ fn a_book_that_cannot_be_read_is_never_overwritten() {
     std::fs::write(&fb.path, [0xff, 0xfe, 0x00, 0xc3]).unwrap();   // not text
     assert!(!fb.add("anything"));
     assert_eq!(std::fs::read(&fb.path).unwrap(), [0xff, 0xfe, 0x00, 0xc3]);
+}
+
+#[test]
+fn forgotten_is_gone_everywhere_and_can_be_put_back_at_once() {
+    let f = notebook::of_home(&temp("d")); let dir = f.parent().unwrap().to_owned();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&f, r#"{"a":{"message":"The person lives in Denver.","theme":"fact"},"b":{"message":"The person drinks tea."}}"#).unwrap();
+    std::fs::write(dir.join("replaced.json"), r#"{"x":{"message":"the person drinks TEA"},"y":{"message":"The person lives in Boston."}}"#).unwrap();
+    let nb = Notebook::new(f.clone(), None);
+    // Changed in their own words: the page shows those, and the AI is told whose "you" it is.
+    nb.fix("b", "You drink tea.").unwrap();
+    assert!(nb.lines().iter().any(|l| l.text == "You drink tea.")); assert!(std::fs::read_to_string(&f).unwrap().contains("Written by the person"));
+    nb.fix("b", "The person drinks tea.").unwrap();
+    let was = nb.whole("b"); nb.forget("b").unwrap(); nb.forget("nothing").unwrap();
+    let all = || std::fs::read_dir(&dir).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap().to_lowercase()).collect::<String>();
+    assert!(!all().contains("tea") && all().contains("boston") && all().contains("denver"), "{}", all());
+    let marks = |n: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(dir.join(n)).unwrap()).unwrap().as_object().unwrap().clone();
+    assert_eq!(marks("forgotten.json").len(), 1);
+    nb.put_back("b", was).unwrap(); assert!(nb.lines().iter().any(|l| l.text == "You drink tea.")); assert!(marks("forgotten.json").is_empty());
+    assert!(nb.put_back("b", Value::Null).is_err());
+}
+
+#[test]
+fn what_is_forgotten_is_marked_the_same_on_both_sides() {
+    let words = "The person's roofers: O\u{2019}Neil roofing, the Garc\u{ed}a sisters, insured bills_paid 2027, \u{dc}bung as es ings red";
+    let py = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).env("PYTHONDONTWRITEBYTECODE", "1").env("PYTHONIOENCODING", "utf-8").env("W", words)
+        .args(["-c", &format!("import sys,os,json; sys.path.insert(0, {:?}); import gate; print(json.dumps(gate.marks(os.environ['W'])))", concat!(env!("CARGO_MANIFEST_DIR"), "/synapse"))]).output().unwrap();
+    assert_eq!(serde_json::from_slice::<Vec<String>>(&py.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&py.stderr))), notebook::marks(words));
 }

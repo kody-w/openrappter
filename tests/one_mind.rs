@@ -353,6 +353,20 @@ fn nobody_signed_in_is_said_plainly_and_a_caller_cannot_name_a_program() {
 }
 
 #[test]
+fn it_can_say_which_account_answered_how_often() {
+    let r = rig("asked", 4, 5000);
+    for _ in 0..2 { assert_eq!(post(r.port, json!({"user_input": "think hi"})).0, 200); }
+    let day = openrappter::nightly::local_now().0;
+    let said = openrappter::minds::week(&r.home, &day).unwrap_or_default();
+    assert!(said.contains("answered 2 times"), "{said}");
+    // Days that are over a week old do not count; an account that was full is named, and nothing of what was said is kept.
+    let at = r.home.join("mind/asked.json");
+    std::fs::write(&at, json!({"2026-12-17": {"brainstem": {"chats": 9, "asks": 9}}, "2026-12-18": {"brainstem": {"chats": 3, "asks": 7, "full": 1}}, "2026-12-24": {"claude-main": {"chats": 5, "asks": 5}, "claude-two": {"chats": 1, "asks": 1}, "this-computer": {"full": 2}}}).to_string()).unwrap();
+    assert_eq!(openrappter::minds::week(&r.home, "2026-12-24").unwrap(), "Claude Code: answered 5 times\nGitHub Copilot: answered 3 times, for which it was asked 7 times; used up 1 time\nClaude Code (two): answered 1 time\nthe AI on this computer: did not answer; used up 2 times");
+    assert_eq!(openrappter::minds::week(&r.home, "2027-03-01"), None);
+}
+
+#[test]
 fn a_resting_account_is_asked_last_but_still_asked() {
     let m = Minds::only(Path::new("/nowhere"), vec![Mind::own_sign_in(), account("claude", "")]);
     assert_eq!(m.line(true).order[0].name, "brainstem");
@@ -458,6 +472,28 @@ fn the_gates_own_rules_hold() {
     assert!(one_mind::private("anything", Path::new("/no/python")), "when it cannot be told, it stays");
 }
 
+/// Where they live now takes the place of where they lived; the old line is put aside, not deleted.
+#[test]
+fn a_memory_that_was_replaced_goes_aside() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/memory_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn a_letter_and_a_table_become_files() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/make_file_test.py")).envs(cfg!(target_os = "macos").then_some(("OPENRAPPTER_BIN", env!("CARGO_BIN_EXE_openrappter")))).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn a_mail_is_written_and_never_sent() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/draft_mail_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+#[test]
+fn older_talks_are_found_without_what_was_private() {
+    let o = std::process::Command::new(PY).arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/past_talks_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
 /// A picture an ability read goes to the AI that answers, right after its words; not when a part of the talk is kept back.
 #[test]
 fn a_picture_goes_along_with_its_words_unless_something_in_them_stays_here() {
@@ -488,6 +524,15 @@ fn a_picture_goes_along_with_its_words_unless_something_in_them_stays_here() {
 fn every_ai_is_told_what_day_it_is() {
     let r = rig_with("when", 4, 5000, vec![account("other", "print(json.dumps({'content': p[-700:]}))")]);
     for _ in 0..2 { let a = said(r.port, "when is Monday"); assert!(a.matches("Right now it is ").count() == 1 && a.contains("on this person's computer") && a.contains(&openrappter::nightly::local_now().0[..4]), "{a}"); }
+}
+
+/// Who mentions something in passing has to say it only once. A job reads pages by itself: nothing it reads is kept as theirs.
+#[test]
+fn what_a_person_mentions_in_passing_is_kept_and_what_a_job_reads_is_not() {
+    let r = rig_with("mention", 4, 5000, vec![account("other", "print(json.dumps({'content': 'told' if 'tell you things only once' in p else 'not told'}))")]);
+    assert_eq!(said(r.port, "mention hello"), "told");
+    assert_eq!(said(r.port, "when hello"), "not told", "there is no memory to keep it with");
+    assert_eq!(post(r.port, json!({"user_input": "mention hello", "priority": "background"})).1["response"], "not told");
 }
 
 /// A page that was read can't have the person's words sent out by an address made of them (synapse/addresses.py).
@@ -641,6 +686,18 @@ fn what_an_ability_did_goes_along_with_the_next_question() {
 
 /// The person cuts in while it works: the words go into the running answer, and when that can't take them any more they
 /// are asked right after it. Only the window's own talk can be cut in on.
+#[test]
+fn whoever_sends_a_talk_along_gets_a_mind_that_knows_what_ran() {
+    let r = rig("ran", 4, 5000);
+    let seen = |talk: Value| -> Value { serde_json::from_str(post(r.port, json!({"user_input": "history", "conversation_history": talk})).1["response"].as_str().unwrap()).unwrap() };
+    let words = json!([{"role": "user", "content": "what does it cost?"}, {"role": "assistant", "content": "$14."}]);
+    assert_eq!(seen(words.clone()), words, "nothing ran, nothing is added");
+    let got = seen(json!([words[0], {"role": "assistant", "content": "$14.", "agent_logs": "[TripCost] {\"total\": 14.0}"}]));
+    assert_eq!((got[1]["tool_calls"][0]["function"]["name"].as_str(), got[2]["content"].as_str(), got[3]["content"].as_str()), (Some("TripCost"), Some("{\"total\": 14.0}"), Some("$14.")), "{got}");
+    assert!(!got.to_string().contains("agent_logs"));
+    assert_eq!(seen(got.clone()), got, "a talk in the mind's own form stays as it is");
+}
+
 #[test]
 fn what_is_said_while_it_works_goes_into_the_answer() {
     let seen = std::env::temp_dir().join(format!("one-mind-asked-{}", std::process::id()));

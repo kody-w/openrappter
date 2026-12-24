@@ -106,14 +106,16 @@ pub fn follow_keys(send: impl Fn(CreatureEvent) + Send + 'static, listening: imp
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{days, form, hold_keys, page_in, picture_in, words_in, MacSenses, Recording};
+pub use mac::{days, form, hold_keys, mail, page_in, paper, picture_in, words_in, MacSenses, Recording};
 /// The words in a PDF or a picture need the Mac's own eyes.
 #[cfg(not(target_os = "macos"))]
 pub fn words_in(_: &std::path::Path) -> Result<String, String> { Err("On this computer I can read texts, Word, Excel and PowerPoint files, but not PDFs or pictures yet.".into()) }
 #[cfg(not(target_os = "macos"))]
 pub fn picture_in(_: &std::path::Path, _: &std::path::Path) -> bool { false }
 #[cfg(not(target_os = "macos"))]
-pub fn page_in(_: &str, _: u16, _: f64) -> Option<String> { None }
+pub fn page_in(_: &str, _: u16, _: f64, _: f64) -> Option<String> { None }
+#[cfg(not(target_os = "macos"))]
+pub fn paper(_: &str, _: &std::path::Path) -> bool { false }
 #[cfg(not(target_os = "macos"))]
 pub fn days(_: &str, _: &str, _: bool) -> Option<String> { None }
 #[cfg(not(target_os = "macos"))]
@@ -137,7 +139,9 @@ mod mac {
         fn rappter_read_window(out: *mut *mut c_char) -> i32;
         fn rappter_words_in(path: *const c_char, out: *mut *mut c_char) -> i32;
         fn rappter_picture_in(path: *const c_char, to: *const c_char) -> i32;
-        fn rappter_page_in(url: *const c_char, gate: u16, longest: f64, more: *const c_char) -> *mut c_char;
+        fn rappter_page_in(url: *const c_char, gate: u16, longest: f64, asking: f64, more: *const c_char) -> *mut c_char;
+        fn rappter_paper(what: *const c_char, to: *const c_char) -> i32;
+        fn rappter_mail(draft: *const c_char, only: i32) -> i32;
         fn rappter_days(from: *const c_char, to: *const c_char, ask: i32) -> *mut c_char;
         fn rappter_form(path: *const c_char, values: *const c_char, to: *const c_char) -> *mut c_char;
     }
@@ -173,11 +177,20 @@ mod mac {
         Some(unsafe { owned(rappter_days(from.as_ptr(), to.as_ptr(), ask as i32)) })
     }
 
+    /// Draw a letter or a table as a PDF (native/Paper.swift).
+    pub fn paper(what: &str, to: &std::path::Path) -> bool {
+        let (Ok(w), Ok(t)) = (CString::new(what), CString::new(to.display().to_string())) else { return false };
+        unsafe { rappter_paper(w.as_ptr(), t.as_ptr()) == 0 }
+    }
+
+    /// Hand a finished mail with its files to the person's mail program (mail.rs). `only`: whether it could, opening nothing. Main thread.
+    pub fn mail(draft: &str, only: bool) -> bool { CString::new(draft).is_ok_and(|d| unsafe { rappter_mail(d.as_ptr(), only as i32) } == 1) }
+
     /// What a person would see on a page, as JSON (page_in.rs). Only on the main thread.
-    pub fn page_in(url: &str, gate: u16, longest: f64) -> Option<String> {
+    pub fn page_in(url: &str, gate: u16, longest: f64, asking: f64) -> Option<String> {
         let url = CString::new(url).ok()?;
         let more = CString::new(crate::page_in::MORE).ok()?;
-        let words = unsafe { owned(rappter_page_in(url.as_ptr(), gate, longest, more.as_ptr())) };
+        let words = unsafe { owned(rappter_page_in(url.as_ptr(), gate, longest, asking, more.as_ptr())) };
         (!words.is_empty()).then_some(words)
     }
 

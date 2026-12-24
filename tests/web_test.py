@@ -56,6 +56,7 @@ web({"https://shop.example/g": (200, head(Content_Type="text/html"), thin), "htt
 r = ask(action="read", url="https://shop.example/g"); assert os.name == "nt" or (r["status"], r["url"], r["title"], r["text"], r["links"]) == ("success", "https://shop.example/g/now", "Shop", "Gutter 10 ft\n$31.99", []), r
 assert ask(action="read", url="https://shop.example/broken")["text"] == "Loading" and ask(action="read", url="https://shop.example/no")["status"] == "error" and ask(action="read", url="fern.example")["title"] == "Fern & Co"
 assert os.name == "nt" or open(box + "/saw").read().split() == ["https://shop.example/g", "https://shop.example/broken"]
+ask(action="read", url="https://shop.example/g", further=True); assert os.name == "nt" or open(box + "/saw").read().split()[2:] == ["https://shop.example/g", "further"]
 del os.environ["OPENRAPPTER_BIN"]
 
 # A search: noise is no answer, one near hit is not enough, then the helper, and with nothing at all it says so.

@@ -15,6 +15,8 @@ pub enum Effect {
     Js(String),
     /// Open a saved artifact or receipt, in the background (`open -g`): never takes the keyboard or the pointer.
     OpenPath(PathBuf),
+    /// A finished mail, in the person's mail program (mail.rs).
+    Mail(crate::mail::Draft),
     /// Open GitHub's sign-in page, in the background.
     OpenUrl(String),
     Copy(String),
@@ -110,7 +112,7 @@ impl std::fmt::Debug for Effect {
             Effect::Ears(on, _) => write!(f, "Ears({on})"), Effect::SayOver(..) => write!(f, "SayOver"), Effect::Answer { need, label } => write!(f, "Answer({need}, {label})"),
             Effect::Settings(p) => write!(f, "Settings({p})"), Effect::Hide => write!(f, "Hide"), Effect::Page(s) => write!(f, "Page({s})"),
             Effect::Js(s) => write!(f, "Js({s})"), Effect::OpenPath(p) => write!(f, "OpenPath({})", p.display()),
-            Effect::OpenUrl(u) => write!(f, "OpenUrl({u})"), Effect::Copy(t) => write!(f, "Copy({t})"),
+            Effect::OpenUrl(u) => write!(f, "OpenUrl({u})"), Effect::Mail(d) => write!(f, "Mail({})", d.json()), Effect::Copy(t) => write!(f, "Copy({t})"),
             Effect::Badge(n) => write!(f, "Badge({n})"), Effect::Background(_) => write!(f, "Background"),
         }
     }
@@ -168,7 +170,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
                 sink(crate::chat::reply_script(&id, r))
             }))]
         }
-        "herd" | "herd-seen" | "first-herd" | "herd-computers" | "hatch" | "let-go" | "come-back" | "open-raptr" | "give-card" | "forget-card" | "card-back" => {
+        "herd" | "herd-seen" | "first-herd" | "herd-computers" | "hatch" | "let-go" | "come-back" | "open-raptr" | "give-card" | "forget-card" | "card-back" | "known" | "known-fix" | "known-forget" | "known-back" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::herd::handle(&root, &m)))))]
         }
@@ -237,7 +239,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             if let Some(u) = m["url"].as_str().filter(|u| u.starts_with("https://github.com/") || crate::chat::was_shown(u)) { return vec![Effect::OpenUrl(u.into())]; }
             vec![]
         }
-        "open-read" => m["path"].as_str().and_then(|p| crate::filing::to_open(home, p)).map(|p| vec![Effect::OpenPath(p)]).unwrap_or_else(|| vec![reply(json!({"ok": false}))]),
+        "open-read" => m["path"].as_str().and_then(|p| crate::filing::to_open(home, p)).map(|p| vec![match crate::mail::read(home, &p) { Some(d) if cfg!(target_os = "macos") => Effect::Mail(d), _ => Effect::OpenPath(p) }]).unwrap_or_else(|| vec![reply(json!({"ok": false}))]),
         // A page that came with an answer: asked for by its fingerprint, shown in a frame with no way out (ui_page.rs).
         "page" => {
             let (root, sha) = (home.to_owned(), m["sha"].as_str().unwrap_or("").to_string());

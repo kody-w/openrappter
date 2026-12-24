@@ -34,6 +34,16 @@ for cut in G.CUT_IN:
     assert G.Gate().stays([U("My wife has cancer, what do I say?"), U(cut + "Make it short.")])
     assert G.Gate().stays([U("What do I say to a friend?"), U(cut + "It is because my wife has cancer.")])
     assert G.Gate().stays([U("Plan a dinner"), U(cut + "For eight.")]) is None
+# A file handed over with the question is what "this" means, unless the question goes on in another way too.
+F = "\n\n(For this answer: the person handed you with this: newsletter.txt. Read it with ReadFile before you say what is in it)"
+assert G.Gate().stays(h[:2] + [U("What is in this newsletter?" + F)]) is None and G.Gate().stays(h[:2] + [U("What is in this newsletter?")])
+assert G.Gate().stays(h[:2] + [U("And this?" + F)]) and G.Gate().stays(h[:2] + [U("Does it say anything about her?" + F)])
+out = G.Gate().outside(h[:2] + [U("What is in this newsletter?" + F)]); assert "cancer" not in json.dumps(out) and G.STAYED in json.dumps(out)
+assert G.Gate().stays(h[:2] + [U("What is new in Boston this week?")]) is None and G.Gate().stays(h[:2] + [U("Is it worse this week?")]) and G.Gate().stays(h[:2] + [U("What helps with this?")])
+# What the worker says about remembering is not for the small AI, which has no memory to keep things with.
+W = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "synapse", "worker.py"), encoding="utf-8").read()
+at = W.index("KEEP = ("); KEEP = eval(W[at + 7:W.index("\n\n\n", at)])
+assert G.for_the_small_one([{"role": "system", "content": "I am Pip." + KEEP + "\n\nRight now it is Monday."}], None)[0][0]["content"] == "I am Pip.\n\nRight now it is Monday."
 # But a question that goes on from it stays.
 on = h[:2] + [U("And how do I tell the kids about it?")]
 assert G.Gate().stays(on)
@@ -97,4 +107,21 @@ assert G.told_plainly("LongJob", done({"planned": [{"job": "Look at the prices."
 assert G.told_plainly("LongJob", done({"jobs": [], "planned": []})) == "No job is under way, and none is planned."
 assert "sign me in" in G.told_plainly("LongJob", done({"started": [{"job": "Find bikes"}]})) and G.told_plainly("LongJob", done({"error": "Say the time like 08:00."}, "error")) == "Say the time like 08:00."
 assert G.told_plainly("LongJob", json.dumps({"status": "error", "message": "Say what the job is."})) == "Say what the job is." and G.told_plainly("ManageMemory", "Error: no") is None
+# What the web says goes to the person in the pages' own words; the small AI would make a version or an opening time of them.
+page = lambda **v: json.dumps({"status": "success", "note": "n", **v})
+got = G.told_plainly("Web", page(query="rust", results=[{"title": "Rust", "url": "https://rust-lang.org/", "words": "Fast and safe."}] * 6))
+assert got.count("**Rust**: Fast and safe.") == 4 and "add nothing" in got and "5." not in got, got
+got = G.told_plainly("Web", page(url="https://e.com", title="Ex*ample", text="One is here. " * 200)); assert "**Example**" in got and got.endswith("One is here.") and len(got) < 1100, got
+assert "I found nothing" in G.told_plainly("Web", json.dumps({"status": "error", "message": "I found nothing on that just now. Say so; make nothing up."}))
+assert G.told_plainly("Web", json.dumps({"status": "error", "message": "The page did not answer (x)."})) == "The page did not answer (x)."
+assert G.told_plainly("Web", page(url="u", title="t", text="", message="There are no words on this page for me: it is drawn by a program.")).startswith("There are no words")
+assert G.told_plainly("Web", page(query="x", results=[])) is None and G.told_plainly("Web", "not json") is None
+# A private question is not looked up, and an answer that only looks like it was is not shown.
+for q in ("My doctor says I have diabetes, find a page on what I may eat.", "search the web for my symptoms", "look up my medication", "read https://e.com for me"):
+    assert G.did_not_look(q, "Eat well.", "it is about somebody's health"), q
+for q in ("I have diabetes, is a banana okay?", "What is my daughter called?", "I found out that I am pregnant, what now?"):
+    assert G.did_not_look(q, "Yes, half of one.", "x") is None, q
+assert G.did_not_look("a banana?", "Here is what I found, in its own words.\n- **Mayo Clinic**: x", "x") and G.did_not_look("a banana?", "See https://made-up.org", "x")
+few, _ = G.for_the_small_one([U("find a page"), A(G.told_plainly("Web", page(query="q", results=[{"title": "T", "url": "https://t.com", "words": "w"}]))), U("and now?")], None)
+assert "own words" not in json.dumps(few), few
 print("the gate: %d stay, %d may go, all right" % (len(STAY), len(GO)))

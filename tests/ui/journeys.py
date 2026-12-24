@@ -53,6 +53,8 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'inbox-act') f.inbox = f.inbox.filter(function (x) { return x.id !== m.item; });
   else if (m.t === 'herd') r = {ok: true, cards: f.cards, raptrs: f.herd.map(h => h.kind === 'computer' ? h : ({...h, cards: f.cards.filter(c => !c.only || c.only === h.name).map(c => ({...c, own: !!c.only}))}))};
   else if (m.t === 'give-card') { var c0 = f.cards.filter(c => c.file === m.card)[0], to = f.herd.filter(h => h.key === m.to)[0]; f.cards = f.cards.concat([{...c0, ready: true, only: to.name, loose: true}]); r = {ok: true, sentence: to.name + ' has ' + c0.name + ' now.'}; }
+  else if (m.t === 'known') r = {ok: true, lines: f.known || []};
+  else if (m.t === 'known-forget') r = {ok: true, back: {message: 'x'}};
   else if (m.t === 'forget-card') { var who = f.herd.filter(h => h.key === m.key)[0], gone = f.cards.filter(c => c.file === m.card && c.only === who.name)[0]; f.aside = gone; f.cards = f.cards.filter(c => c !== gone); r = {ok: true, back: '7', sentence: who.name + ' forgot ' + gone.name + '. It is kept aside, not deleted.'}; }
   else if (m.t === 'card-back') { f.cards = f.cards.concat([f.aside]); r = {ok: true}; }
   else if (m.t === 'herd-computers') r = {ok: true, computers: [{key: 'p1', here: false, words: 'asleep since last night'}]};
@@ -396,6 +398,19 @@ def who_am_i_talking_to(ctx):
     pg.click("#others >> text=Bronto"); until(pg, "document.getElementById('name').textContent === 'Bronto'"); assert pg.is_hidden("#others")
     ask(pg, "what's for dinner?"); assert sent(pg, "ask-raptr")[0]["key"] == "b" * 32; shot(pg, "8-bronto")
     pg.click("#who"); pg.click("#others >> text=Yours"); assert pg.inner_text("#name") == "Rappter" and "dinner" not in pg.inner_text("#thread")
+
+@journey
+def what_it_knows_can_be_changed_and_forgotten(ctx):
+    pg = page(ctx, known=[{"line": "a", "words": "You live in Denver."}, {"line": "b", "words": "You drink tea and never coffee."}, {"line": "c", "words": "Your sister Mia has a birthday on May 4. " * 4}, {"line": "d", "words": "<b>x</b>"}])
+    pg.click("#who"); pg.click("text=What I know about you"); pg.wait_for_selector("text=You live in Denver."); plain(pg); shot(pg, "7b-known"); assert "<b>x</b>" in pg.inner_text("#others")
+    pg.click("text=You live in Denver."); pg.wait_for_selector(".known textarea"); shot(pg, "7c-change"); pg.fill(".known textarea", "You live in Boston."); pg.press(".known textarea", "Enter")
+    pg.wait_for_selector("text=You live in Boston."); m = sent(pg, "known-fix")[0]; assert (m["key"], m["line"], m["words"]) == ("", "a", "You live in Boston.")
+    pg.click("text=You drink tea"); pg.press(".known textarea", "Escape"); assert pg.is_visible("#others") and pg.locator(".known textarea").count() == 0 and len(sent(pg, "known-fix")) == 1
+    pg.click("text=You drink tea"); pg.click("text=Forget it"); pg.wait_for_selector("text=Forgotten."); assert "tea" not in pg.inner_text("#others")
+    pg.click(".known >> text=Put it back"); pg.wait_for_selector("text=You drink tea"); b = sent(pg, "known-back")[0]; assert b["line"] == "b" and b["back"] == {"message": "x"}
+    pg.click("#others >> text=Back"); pg.click("#others >> text=Rex"); until(pg, "document.getElementById('name').textContent === 'Rex'")
+    pg.click("#who"); pg.click("text=What Rex knows about you"); until(pg, "__sent.filter(m => m.t === 'known').length === 2"); assert sent(pg, "known")[1]["key"] == "c" * 32
+    pg = page(ctx); pg.click("#who"); pg.click("text=What I know about you"); pg.wait_for_selector("text=Nothing yet"); pg.click("#others >> text=Back"); pg.wait_for_selector("#others >> text=Bronto")
 
 @journey
 def let_one_go_and_bring_it_back(ctx):

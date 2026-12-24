@@ -99,7 +99,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
     }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR] {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB, crate::mind::READ_FILE, crate::mind::FILE_AWAY, crate::mind::FILL_FORM, crate::mind::CALENDAR, crate::mind::MAKE_FILE, crate::mind::PAST_TALKS, crate::mind::DRAFT_MAIL] {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
@@ -230,6 +230,7 @@ impl Door {
         if ask.get("user_input").and_then(Value::as_str).unwrap_or("").is_empty() {
             if let Some(m) = ask.get("message").filter(|m| m.is_string()).cloned() { ask.insert("user_input".into(), m); }
         }
+        crate::mind::with_what_ran(&mut ask);
         // An empty question is refused here in the Brainstem's own words, before a mind is woken for it.
         match ask.get("user_input") {
             Some(v) if !v.is_string() => return (400, json!({"error": "user_input must be a string"})),
@@ -345,6 +346,10 @@ impl Door {
         let mut job = line.job(&self.how());
         if let Some(s) = stop { job["stop"] = json!(s); }
         if let Some(d) = deck { job["deck"] = json!(d); }
+        let since = self.grow.mended_since(&ask["conversation_history"]);
+        if !since.is_empty() { job["since"] = json!(since); }
+        // What a person mentions in passing is kept (synapse/worker.py, KEEP); a job's reading is not.
+        job["person"] = json!(rank == PERSON && job["deck"].is_null());
         let tried = crate::brainstem::sign_in_in_use(&self.root);
         job["spare"] = json!(crate::brainstem::spare_sign_ins(&self.brainstem, &self.root));
         // The window's own talk can be cut in on (budge.rs); a job's or another program's chat cannot.
@@ -370,12 +375,14 @@ impl Door {
             // Each home's talks are its own: only the person's go in the person's folder.
             let place = if home == self.me { self.home.clone() } else { self.sy.state().join("talks").join(&home) };
             let asked = [vec![crate::mind::without_note(ask["user_input"].as_str().unwrap_or("")).trim().to_string()], taken].concat().join("\n\n");
-            crate::transcript::keep(&place, &id, named.is_none(), &asked, &out);
+            crate::transcript::keep(&place, &id, named.is_none(), &asked, &out, &went.calls);
             // What came too late for this answer is asked right after it, and both answers go back as one.
             if !late.is_empty() && !stop.is_some_and(Path::exists) {
                 let said = out["response"].as_str().unwrap_or("").to_string();
                 let mut before = ask["conversation_history"].as_array().cloned().unwrap_or_default();
-                before.extend([json!({"role": "user", "content": asked}), json!({"role": "assistant", "content": said})]);
+                // With what ran for the first answer, or the second one denies that anything did.
+                let turn = |r: &str, c: &str, l: &str| std::collections::BTreeMap::from([("role".to_string(), r.to_string()), ("content".into(), c.into()), ("agent_logs".into(), l.into()), ("calls".into(), went.calls.to_string())]);
+                before.extend(crate::mind::history_messages(&[turn("user", &asked, ""), turn("assistant", &said, out["agent_logs"].as_str().unwrap_or(""))]));
                 ask["conversation_history"] = json!(before);
                 ask["user_input"] = json!(late.join("\n\n"));
                 if ask["message"].is_string() { ask["message"] = ask["user_input"].clone(); }
@@ -492,7 +499,7 @@ impl Door {
         let Some(done) = String::from_utf8_lossy(events).lines().filter_map(|l| l.strip_prefix("data: ")).filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["type"] == "done") else { return };
         let named = asked["session_id"].as_str().filter(|s| !s.is_empty());
         let words = asked["user_input"].as_str().or(asked["message"].as_str()).unwrap_or("");
-        crate::transcript::keep(&self.home, named.or(done["session_id"].as_str()).unwrap_or("chat"), named.is_none(), crate::mind::without_note(words).trim(), &done);
+        crate::transcript::keep(&self.home, named.or(done["session_id"].as_str()).unwrap_or("chat"), named.is_none(), crate::mind::without_note(words).trim(), &done, &Value::Null);
     }
 
     /// What should be there at once and was not is written down, with where the time went.

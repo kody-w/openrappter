@@ -280,7 +280,7 @@ mod tests {
         let h = std::env::temp_dir().join(format!("orp-chat-past-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&h);
         assert_eq!(past(&h), json!({"turns": []}));
-        crate::transcript::keep(&h, WINDOW, false, "hi", &json!({"response": " Hello. ", "model": "m"}));
+        crate::transcript::keep(&h, WINDOW, false, "hi", &json!({"response": " Hello. ", "model": "m"}), &serde_json::Value::Null);
         assert_eq!(past(&h), json!({"turns": [{"me": true, "text": "hi"}, {"me": false, "text": "Hello."}]}));
         let (url, asked) = mind("200 OK", r#"{"response":"ok","session_id":"openrappter-app"}"#);
         answer("asdfadsf", &[], Path::new("/"), &url, &h);

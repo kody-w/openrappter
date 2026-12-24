@@ -287,7 +287,12 @@ pub fn note(names: &[String]) -> String { format!("the person handed you with th
 pub fn keep(home: &Path, name: &str, b64: &str) -> Option<String> {
     if b64.len() > MOST / 3 * 4 + 4 { return None; }
     let bytes = crate::ui_page::b64_decode(b64).filter(|b| !b.is_empty())?;
-    let clean: String = name.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| c.is_alphanumeric() || " ._-".contains(*c)).take(80).collect();
+    let clean: String = name.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| c.is_alphanumeric() || " ._-".contains(*c)).collect();
+    // A long name is cut, but keeps its ending: a mail is called by its whole subject, and the ending says that it is one.
+    let clean = match clean.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() && (1..=8).contains(&end.chars().count()) => format!("{}.{end}", stem.chars().take(80).collect::<String>().trim_end()),
+        _ => clean.chars().take(80).collect(),
+    };
     let clean = clean.trim_matches([' ', '.']).to_string();
     let clean = if clean.is_empty() { "pasted".into() } else { clean };
     let dir = home.join("given").join(&crate::premium::sha256_hex(&bytes)[..12]);
@@ -375,6 +380,8 @@ mod tests {
         assert!(named("what is in quote.txt or /not/there.pdf?").is_empty());
         let kept = keep(&h, "../../../x: my shot.png", "aGk=").unwrap();
         assert!(kept.ends_with("x my shot.png") && Path::new(&kept).starts_with(h.join("given")) && std::fs::read(&kept).unwrap() == b"hi", "{kept}");
+        let long = keep(&h, &format!("{} payment.eml", "Re: your overdue account needs your attention today ".repeat(4)), "aGk=").unwrap();
+        assert!(long.ends_with(".eml") && long.rsplit('/').next().unwrap().len() < 90, "{long}");
         assert!(keep(&h, "x", "").is_none() && keep(&h, "x", "no!").is_none() && keep(&h, "", "aGk=").unwrap().ends_with("pasted"));
         assert!(note(&["a (1).pdf".into()]).contains("a 1.pdf"));
         let _ = std::fs::remove_dir_all(&h);

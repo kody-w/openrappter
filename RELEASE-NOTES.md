@@ -1,4 +1,10 @@
-**OpenRappter 4.15.0.** It reads long web pages further: it goes down to the end and presses "Show more" for you, and nothing else.
+**OpenRappter 4.18.0.** It writes your mails: "answer that Friday is fine." The finished mail opens in your own mail program with one press, with the file it belongs to. You send it; it never does.
+
+**New in 4.17.0.** It makes files: a letter as a Word file, your costs as an Excel table, one press to open. It finds what you two said before, with the day. You see what it knows about you, line by line, and can change it or have it forgotten. And with no AI account signed in it still looks on the web, and gives you the pages in their own words, with nothing made up.
+
+**New in 4.16.0.** You tell it only once: what you mention in passing (where you live, that you have no scale) is kept, takes the place of what no longer holds, and what only a file or a page says is never kept as yours. It mends abilities that only answered "error", by itself. It knows what it did, and which of your AI accounts answered how often.
+
+**New in 4.15.0.** It reads long web pages further: it goes down to the end and presses "Show more" for you, and nothing else.
 
 **New in 4.14.0.** "What is on my week?" It looks into your calendar once you allow it, and says what clashes.
 

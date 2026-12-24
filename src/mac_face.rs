@@ -407,6 +407,8 @@ fn chat_msg(a: &mut App, raw: &str) {
             Effect::OpenPath(p) if !openrappter::no_ui::allow_or_say(&format!("opened {}", p.display())) => {}
             Effect::OpenUrl(u) if !openrappter::no_ui::allow_or_say(&format!("opened {u}")) => {}
             Effect::Copy(t) if !openrappter::no_ui::allow_or_say(&format!("copied {t:?} to the clipboard")) => {}
+            Effect::Mail(d) if !openrappter::no_ui::allow_or_say(&format!("opened a mail: {}", d.json())) => {}
+            Effect::Mail(d) => if d.files.is_empty() || !openrappter::senses::mail(&d.json(), false) { let _ = std::process::Command::new("/usr/bin/open").arg(d.link()).spawn(); }
             Effect::OpenPath(p) => { let _ = std::process::Command::new("/usr/bin/open").arg(&p).spawn(); }
             Effect::OpenUrl(u) => {
                 // The control panel was asked for to be looked at, so it comes to the front; a sign-in page stays behind.

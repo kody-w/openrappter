@@ -1,5 +1,34 @@
 # Changelog
 
+## 4.18.0
+
+- **It writes your mails.** Drop a mail on it: "answer that Friday is fine." The finished mail stands under the answer; pressed, it opens in your own mail program, filled in, with the letter it made attached. You look at it and send it. It cannot send anything itself.
+- **As a PDF, too.** A letter or a table to hand on that looks the same everywhere, also over many pages. On a Mac.
+- What it makes for you (a letter, a table) now has its button under the answer. In 4.17.0 the file was made, but nothing showed to open it.
+
+## 4.17.0
+
+- **With no AI account signed in it still finds pages.** The small AI on the Mac looks on the web and you get the pages, with their own words. It used to make a version or an opening time out of them.
+- A private question that asks for the web says so at once: it was not looked up, and why. The small AI can no longer answer as if it had looked.
+- **See what it knows about you.** Press its name, then "What I know about you": every line stands there. Press one to change it or to have it forgotten. Each raptr has its own.
+- **It finds what you two said before.** "Which roofer did I pick?", "what did we talk about on Tuesday?": it looks through the older talks and says the day. What was private, and what you asked it to forget, is not brought back.
+- **It makes files.** "Write my landlord a letter, as a Word file", "my monthly costs as an Excel table": the file stands under the answer and opens with one press. Sums go on counting.
+- **"Forget that I drink tea"** works for everyone, not only where a Brainstem brought an ability for it. Forgotten means gone.
+- "What is new this week?" after a private question is a question of its own.
+
+## 4.16.0
+
+- **Reads a very long page further** when you need the rest, for up to 40 seconds, and has the page ready for ten minutes, so its next part comes at once.
+- A page that still says "Loading" when it stops is told as unfinished, never as the whole.
+- **It mends abilities that hide their own mistakes.** Until now only an ability that crashed was noticed. One that caught its own mistake and only answered "error" was taken for well.
+- **It knows what it did.** What each ability was asked, in which order, and what it has mended since is part of the talk. So it no longer says that it never used an ability, or that a mended one is still broken. This also holds for other programs that send a kept transcript to `/chat`.
+- **You tell it only once.** What you mention in passing and what will still hold in a month (where you live, that you have no scale, how you like your eggs) is kept, and it says so in a few words. Not kept: what holds only today, passwords and numbers, health and money unless you ask, and anything that only a page, a file or a mail says.
+- **What changed takes the old one's place.** After "we moved to Boston" the memory about Denver is put aside (`replaced.json` beside the memory), not kept next to the new one. A line you wrote yourself stays.
+- After a private question, a file you hand over is looked at by itself. Until now "what is in this newsletter?" counted as going on from the private one, and the small AI on the Mac could not open it. What was private still goes nowhere.
+- **Ask which of your AI accounts answered how often** in the last 7 days, and which was used up. Only numbers are kept, 62 days, on your computer.
+- A mail dragged straight out of Mail onto the window is read as a mail, also when its subject is long.
+- When the door to its mind is slow, it writes down where the time went.
+
 ## 4.15.0
 
 - **Long pages, further down.** On a page drawn by a program it goes to the end, presses "Show more" or "Load more", and turns a list over with "Next", for up to ten seconds. It presses nothing else: nothing in a form, nothing that sends, no link.

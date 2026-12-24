@@ -49,7 +49,7 @@ private let see = """
 /// [{"url", "title", "text", "links"}, ...] as JSON, or nil: the page as it was first, then after each time it was asked for
 /// the rest (`more`, page_more.js). On the main thread only; the caller frees it.
 @MainActor @_cdecl("rappter_page_in")
-public func rappter_page_in(_ url: UnsafePointer<CChar>, _ gate: UInt16, _ longest: Double, _ more: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+public func rappter_page_in(_ url: UnsafePointer<CChar>, _ gate: UInt16, _ longest: Double, _ asking: Double, _ more: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
     guard #available(macOS 14.0, *), let to = URL(string: String(cString: url)), named(to), let port = NWEndpoint.Port(rawValue: gate) else { return nil }
     NSApplication.shared.setActivationPolicy(.prohibited)
     let c = WKWebViewConfiguration(), store = WKWebsiteDataStore.nonPersistent()
@@ -74,7 +74,7 @@ public func rappter_page_in(_ url: UnsafePointer<CChar>, _ gate: UInt16, _ longe
     v.load(URLRequest(url: to, timeoutInterval: longest))
     var end = Date().addingTimeInterval(longest)
     var last = end
-    var whole = false, grace = Date()
+    var whole = false, grace = Date(), said = "", idle = 0
     let ask = String(cString: more)
     var seen: [String] = [], best: String?, before = -1, same = 0, asked = false, next = Date(), rounds = 0, home: String?
     while Date() < end && !looker.over {
@@ -93,19 +93,24 @@ public func rappter_page_in(_ url: UnsafePointer<CChar>, _ gate: UInt16, _ longe
         guard same >= (rounds > 0 ? 2 : before > 400 ? 3 : 8) else { continue }
         if rounds > 0 && best == seen.last && Date() < grace { same = 0; continue }   // it may still be fetching what it was asked for
         // It stands still. When the last time brought nothing new, or it is enough, that was all of it.
-        if best == nil || best == seen.last { whole = true; break }
-        if rounds >= 10 || before > 200_000 { break }
-        if rounds == 0 { last = min(end, Date().addingTimeInterval(10)) }   // the rest may take ten seconds more
+        if best == nil { break }
+        let still = best == seen.last   // nothing came of the last time
+        idle = still ? idle + 1 : 0
+        if idle > 1 { whole = !said.contains("busy"); break }   // asked twice for nothing: the end, unless it says that it is fetching
+        if rounds >= Int(asking) || before > 200_000 { break }
+        if rounds == 0 { last = min(end, Date().addingTimeInterval(asking)) }   // so long may the rest take
         if Date() >= last { break }
-        seen.append(best!); same = 0; rounds += 1
+        if !still { seen.append(best!) }
+        same = 0; rounds += 1
         var did: String?, wait = Date().addingTimeInterval(2)
         v.evaluateJavaScript(ask, in: nil, in: .defaultClient) { r in if case .success(let any) = r { did = any as? String ?? "" } else { did = "" } }
         while did == nil && Date() < wait { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
-        if (did ?? "").isEmpty { whole = true; break }
+        said = did ?? ""
+        if said.isEmpty { whole = true; break }
         grace = Date().addingTimeInterval(2.5); wait = Date().addingTimeInterval(0.35); next = wait; end = min(last, Date().addingTimeInterval(5))
     }
     if let best, best != seen.last { seen.append(best) }
     v.stopLoading()
-    if !whole && rounds > 0 && !seen.isEmpty { seen.append("{\"more\":true}") }   // it stopped asking before the page had said all
+    if !whole && rounds > 0 && !seen.isEmpty { seen.append(said.contains("busy") ? "{\"more\":\"busy\"}" : "{\"more\":\"yes\"}") }   // it stopped asking before the page had said all
     return seen.isEmpty ? nil : strdup("[" + seen.joined(separator: ",") + "]")
 }

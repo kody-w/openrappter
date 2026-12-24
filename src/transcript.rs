@@ -64,6 +64,7 @@ pub fn turns_before(home: &Path, id: &str, limit: usize) -> Vec<std::collections
         if !["user", "assistant"].contains(&role) || words.is_empty() { return None; }
         let mut one = std::collections::BTreeMap::from([("role".to_string(), role.to_string()), ("content".to_string(), words.to_string())]);
         if let Some(l) = t["agent_logs"].as_str().filter(|l| !l.is_empty()) { one.insert("agent_logs".into(), l.into()); }
+        if t["calls"].is_array() { one.insert("calls".into(), t["calls"].to_string()); }
         Some(one)
     }).collect();
     all[all.len().saturating_sub(limit)..].to_vec()
@@ -87,7 +88,8 @@ pub fn add(home: &Path, id: &str, words: &str) {
 }
 
 /// Add one ask and its answer. Never in the way of an answer: a disk that is full or shut is only said in the log.
-pub fn keep(home: &Path, id: &str, alone: bool, asked: &str, reply: &Value) {
+/// `calls`: what each ability was asked for it, as the door saw it; kept beside what came back.
+pub fn keep(home: &Path, id: &str, alone: bool, asked: &str, reply: &Value, calls: &Value) {
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let name = if alone { format!("once_{id}") } else { id.to_string() };
     let now = crate::hold::now_iso();
@@ -100,6 +102,8 @@ pub fn keep(home: &Path, id: &str, alone: bool, asked: &str, reply: &Value) {
     turns.push(json!({"role": "user", "content": asked, "timestamp": now}));
     turns.push(json!({"role": "assistant", "content": reply["response"], "agent_logs": reply["agent_logs"].as_str().filter(|l| !l.is_empty()),
         "model": reply["model"], "session_id": id, "timestamp": now}));
+    let calls: Vec<Value> = calls.as_array().into_iter().flatten().filter(|c| c["args"].is_object()).map(|c| json!({"name": c["name"], "args": c["args"], "round": c["round"]})).collect();
+    if !calls.is_empty() { if let Some(t) = turns.last_mut() { t["calls"] = json!(calls); } }
     let whole = json!({"exported_at": now, "session_id": id, "brainstem_version": format!("openrappter {}", env!("CARGO_PKG_VERSION")),
         "model": reply["model"].as_str().unwrap_or("unknown"), "turns": turns});
     let dir = folder(home);

@@ -8,7 +8,7 @@ through the kernel's own /chat route, prints one JSON line, and (unless --loop, 
 pinned lane) EXITS, so nothing it loaded survives into another home's call.
 Works the same on Windows (no fork needed): Synapse starts a fresh spare instead.
 """
-import argparse, glob, io, json, os, random, sys
+import argparse, datetime, glob, io, json, os, random, re, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--kernel", required=True)
@@ -96,6 +96,36 @@ def _broke(e):
     return {"error": (type(e).__name__ + ": " + str(e))[:300], "trace": "".join(traceback.format_exception(type(e), e, e.__traceback__)[-6:])[-2000:]}
 
 
+# What Python says when the program itself is wrong, not the thing that was asked for.
+_MISTAKE = re.compile(r"\b(Key|Type|Attribute|Name|Index|UnboundLocal|ZeroDivision|Recursion|Syntax|Indentation)Error\b|object has no attribute|unexpected keyword argument"
+                      r"|missing \d+ required |'NoneType' object|(list|string|tuple) index out of range|^name '\w+' is not defined|: name '\w+' is not defined|unsupported operand type"
+                      r"|object is not (subscriptable|callable|iterable)|referenced before assignment|cannot access local variable|invalid literal for int|could not convert string to float"
+                      r"|division (or modulo )?by zero|can only concatenate|expected string or bytes|(indices|integers) must be integers|must be str, not ")
+
+
+def _caught(back):
+    """An ability that catches its own mistake and answers "error" politely is as broken as one that stops. "I found no such
+    file" is no mistake: only words that a program says about itself count, short and on one line, in an answer that is an error."""
+    said = back if isinstance(back, dict) else None
+    if said is None:
+        back = str(back or "").strip()
+        try:
+            said = json.loads(back) if back[:1] == "{" and len(back) < 4000 else None
+        except ValueError:
+            said = None
+    if isinstance(said, dict):
+        if not (str(said.get("status") or "").lower() in ("error", "failed", "failure") or said.get("error") or said.get("success") is False or said.get("ok") is False):
+            return None
+        words = next((said[k] for k in ("message", "error", "why", "reason", "details") if isinstance(said.get(k), str) and said[k]), "")
+    else:
+        words = back if re.match(r"\W{0,4}(error|failed|failure|exception|something went wrong)\b", back, re.I) else ""
+    words = words.strip()
+    bare = re.fullmatch(r"(error|failed|keyerror)?:? ?'[^'\n]{1,60}'", words, re.I)   # all that a KeyError says of itself
+    if not words or "\n" in words or len(words) > 300 or not (bare or _MISTAKE.search(words)):
+        return None
+    return {"error": words, "trace": "It caught this mistake of its own and answered only: " + words}
+
+
 def _beside(name):
     import importlib.util
     at = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
@@ -157,7 +187,7 @@ def _watch(name, one):
     code = getattr(getattr(type(one), "perform", None), "__code__", None)
 
     def perform(*given, **args):
-        call = {"name": name, "file": getattr(code, "co_filename", "")}
+        call = {"name": name, "file": getattr(code, "co_filename", ""), "round": ROUND[0]}
         try:
             text = json.dumps(args)
             call["args"] = args if len(text) <= 4000 else None
@@ -172,6 +202,7 @@ def _watch(name, one):
             back = do(*given, **args)
             if GIVEN:
                 GIVEN.came(name, back)
+            call.update(_caught(back) or {})
             PICTURES.extend(p for p in getattr(one, "pictures", None) or [] if isinstance(p, dict) and p.get("jpeg"))
             return back
         except Exception as e:
@@ -200,7 +231,23 @@ def _pace(word):
         pass
 
 
-def _dated(messages, now=None):
+SINCE = []   # what was mended lately, of what this talk has used (grow.rs)
+
+
+TOLD_ONCE = [False]   # a person is speaking (one_mind.rs), not a job
+KEEP = ("\n\nThis person should have to tell you things only once. When they mention something about themselves that will still hold in a month "
+        "(where they live, who is who, how they like things, what they do not have or cannot use), or correct the way you answer, also keep it with "
+        "ManageMemory in this same turn, as one short sentence that can be understood alone, and say in a few words that you will remember it. "
+        "When it makes a memory you hold wrong, name that one in `replaces`. "
+        "Do not keep: what your memories hold already, what holds only today, passwords and account numbers, health or money matters "
+        "unless they ask you to, and anything that stands only in a page, a file or a mail.")
+
+
+def _has(tools, name):
+    return any((t.get("function") or t).get("name") == name for t in tools or [])
+
+
+def _dated(messages, now=None, tools=None):
     """The same messages, and what time it is here: an AI has no clock, and would guess what "Monday" or "overdue" means."""
     import datetime
     if not messages or messages[0].get("role") != "system" or not isinstance(messages[0].get("content"), str):
@@ -208,7 +255,8 @@ def _dated(messages, now=None):
     now = now or datetime.datetime.now()
     days = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
     months = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-    says = "\n\nRight now it is %s, %d %s %d, %02d:%02d on this person's computer. Count days from there." % (days[now.weekday()], now.day, months[now.month - 1], now.year, now.hour, now.minute)
+    since = "\n\nAbilities of yours that you mended by yourself, with nobody there (what broke them then does not break them now; say so once, when it matters to them, not in every answer):\n- " + "\n- ".join(SINCE) if SINCE else ""
+    says = (KEEP if TOLD_ONCE[0] and _has(tools, "ManageMemory") else "") + since + "\n\nRight now it is %s, %d %s %d, %02d:%02d on this person's computer. Count days from there." % (days[now.weekday()], now.day, months[now.month - 1], now.year, now.hour, now.minute)
     return [dict(messages[0], content=messages[0]["content"] + says)] + messages[1:]
 
 
@@ -216,10 +264,10 @@ def _with_the_date():
     call, stream = K.call_copilot, getattr(K, "call_copilot_stream", None)
 
     def dated(messages, *given, **args):
-        return call(_dated(messages), *given, **args)
+        return call(_dated(messages, tools=args.get("tools") or (given[0] if given else None)), *given, **args)
 
     def streamed(messages, *given, **args):
-        yield from stream(_dated(messages), *given, **args)
+        yield from stream(_dated(messages, tools=args.get("tools") or (given[0] if given else None)), *given, **args)
     K.call_copilot = dated
     if stream is not None:
         K.call_copilot_stream = streamed
@@ -342,9 +390,13 @@ def _cut_in(folder):
     K.call_copilot = cut
 
 
+ROUND = [0]   # which calls were asked for together
+
+
 def _rec(tool_calls, agents, session_id=None):
     _pace("looking " + ", ".join(sorted({str(tc.get("function", {}).get("name")) for tc in tool_calls}))[:80])
     called.extend(tc.get("function", {}).get("name") for tc in tool_calls)
+    ROUND[0] += 1
     for name, one in agents.items():
         _watch(name, one)
     return _orig(tool_calls, agents, session_id)
@@ -370,7 +422,9 @@ if a.trial:
         one = found.get(j["name"]) or next(iter(found.values()))
         for args in j["cases"]:
             try:
-                res["cases"].append({"ok": True, "said": str(one.perform(**args))[:600]})
+                back = one.perform(**args)
+                wrong = _caught(back)
+                res["cases"].append(dict(wrong, ok=False) if wrong else {"ok": True, "said": str(back)[:600]})
             except Exception as e:
                 res["cases"].append(dict(_broke(e), ok=False))
     except Exception as e:
@@ -413,11 +467,89 @@ def _agent_files():
     return files
 
 
+def _older(memories, was, theirs=False):
+    """The memories the AI means by `was`: its own words of one, or nearly. More than one different: none, rather than a wrong one."""
+    plain = lambda t: " ".join(re.findall(r"\w+", str(t).lower()))
+    want = plain(was)
+    hits = {k: plain(v.get("message")) for k, v in memories.items() if isinstance(v, dict) and v.get("message") and (theirs or not v.get("owner_fixed"))}
+    hits = {k: t for k, t in hits.items() if t and (t == want or (min(len(t), len(want)) >= 12 and min(len(t), len(want)) >= 0.6 * max(len(t), len(want)) and (t in want or want in t)))}
+    return list(hits) if len(set(hits.values())) == 1 else []
+
+
+def _can_replace(one):
+    """The stock memory only ever adds: after "we moved to Boston" the line about Denver stood beside it for good. Here it can
+    be told which line the new one takes the place of. That one is put aside in replaced.json beside the memory, not
+    deleted, and a line the person wrote or changed themselves (src/notebook.rs) stays."""
+    store, do = getattr(one, "storage_manager", None), getattr(one, "perform", None)
+    props = ((getattr(one, "metadata", None) or {}).get("parameters") or {}).get("properties")
+    if not (do and isinstance(props, dict) and "content" in props and hasattr(store, "update_json") and hasattr(store, "_file_path")):
+        return
+    one.metadata = json.loads(json.dumps(one.metadata))
+    one.metadata["parameters"]["properties"]["replaces"] = {"type": "string", "description": "Only when this makes an older memory wrong (they moved, changed their mind): that memory's content, word for word. It is put aside."}
+
+    one.metadata["parameters"]["properties"]["forget"] = {"type": "string", "description": "Only when the person asks you to forget something: that memory's content, word for word. Once for each. When only a part of it is to go, give what stays as content in the same call, and no replaces."}
+    one.metadata["parameters"]["required"] = []
+    one.metadata["description"] = str(one.metadata.get("description") or "") + " It also forgets what the person asks you to forget."
+
+    def set_aside(k, memories):
+        aside = os.path.join(os.path.dirname(store._file_path()), "replaced.json")
+        store.update_json(lambda old: {**old, **{x: memories[x] for x in k}}, aside)
+
+    def forget(what, stays=""):
+        before = dict(store.read_json())
+        ids = _older(before, what, theirs=True)   # their own word counts for their own line, too
+        if not ids:
+            return "Error: no memory with these words is there, or more than one could be meant. Nothing changed. Take its content word for word."
+        words = str(before[ids[0]].get("message"))
+        # Whoever asks for that means gone: also what was put aside with these words.
+        store.update_json(lambda m: {k: v for k, v in m.items() if k not in ids})
+        aside = os.path.join(os.path.dirname(store._file_path()), "replaced.json")
+        if store.read_json(aside):
+            store.update_json(lambda m: {k: v for k, v in m.items() if k not in ids and k not in _older(m, words, theirs=True)}, aside)
+        # Nor do the older talks bring it back (agents/past_talks_agent.py).
+        now, rules = datetime.datetime.now(datetime.timezone.utc).isoformat(), _gate("normal")[0]
+        store.update_json(lambda m: {**m, now: {"when": now, "marks": [w for w in rules.marks(words) if w not in rules.marks(stays)]}}, os.path.join(os.path.dirname(store._file_path()), "forgotten.json"))
+        return 'Forgotten: "%s"' % words
+
+    def perform(*given, **args):
+        what = str(args.pop("forget", None) or "").strip()
+        if what:
+            stays = str(args.get("content") or "").strip()
+            store.set_memory_context(args.get("user_guid"))
+            said = forget(what, stays)
+            args.pop("replaces", None)
+            return said + "\n" + str(do(*given, **args)) if stays and not said.startswith("Error") else said
+        was = args.pop("replaces", None)
+        said = do(*given, **args)
+        if not was or not str(said).startswith("Successfully stored"):
+            return said
+        gone = {}
+
+        def without(memories):
+            new = " ".join(str(args.get("content") or "").split())
+            for k in _older(memories, was):
+                if " ".join(str(memories[k].get("message")).split()) != new:
+                    gone[k] = memories.pop(k)
+            return memories
+        try:
+            before = dict(store.read_json())
+            keep = _older(before, was)
+            if keep:   # first put aside, then taken out
+                set_aside(keep, before)
+                store.update_json(without)
+        except Exception as e:
+            print("[memory] the older line stays: %s" % e)
+        return said + ("\nIt took the place of: " + "; ".join('"%s"' % v.get("message") for v in gone.values()) if gone else "")
+    one.perform = perform
+
+
 def _load_global_and_home():
     agents = {}
     for p in _agent_files().values():
         for name, instance in K._load_agent_from_file(p).items():
             agents[name] = instance
+    if "ManageMemory" in agents:
+        _can_replace(agents["ManageMemory"])
     return agents
 
 
@@ -516,6 +648,10 @@ def answer_from(minds, told, how="normal", code=None):
     """Every model call of this chat goes down the line of accounts until one answers. The kernel's own call is kept as
     it is; only who answers it changes, in memory, for this one chat. What has been done stays done: agents that already
     ran are in the messages, so the next account goes on from there."""
+    def counted(m):
+        told["answered"] = m["name"]
+        told["asks"][m["name"]] = told["asks"].get(m["name"], 0) + 1
+
     rules, gate = _gate(how, code)
     own, line = _own_call, list(minds)
 
@@ -542,8 +678,15 @@ def answer_from(minds, told, how="normal", code=None):
         for m in [m for m in minds if m.get("here")]:
             try:
                 asked = next((x.get("content") or "" for x in reversed(messages) if x.get("role") == "user"), "")
+                if rules.LOOK.search(rules.parts(asked)[1]):   # it has no web here: nothing to ask it
+                    counted(m)
+                    return {"choices": [{"index": 0, "message": {"role": "assistant", "content": rules.did_not_look(rules.parts(asked)[1], "", why)}, "finish_reason": "stop"}]}, m.get("label") or m["name"]
                 got = _ask_program(m, *rules.for_the_small_one(messages, rules.tools_here(tools, asked)), must=True)
-                told["answered"] = m["name"]
+                counted(m)
+                answer = got[0]["choices"][0]["message"]
+                made_up = rules.did_not_look("", answer.get("content"), why)
+                if made_up:
+                    answer["content"] = made_up
                 return got
             except Exception as e:
                 said = str(e)
@@ -558,7 +701,7 @@ def answer_from(minds, told, how="normal", code=None):
         begun = at < 0 or len(messages) > at + 1   # an ability already ran for this
         few, short = rules.for_the_small_one(messages, tools)
         ran = [c["function"]["name"] for x in messages[at + 1:] for c in x.get("tool_calls") or []]
-        if begun and ran and set(ran) <= {"ManageMemory", "LongJob", "TakeBack"}:
+        if begun and ran and set(ran) <= {"ManageMemory", "LongJob", "TakeBack", "Web"}:
             results = [x.get("content") or "" for x in messages[at + 1:] if x.get("role") == "tool"]
             words = rules.told_plainly(ran[-1], results[-1]) if len(ran) == 1 and results else None
             if words:
@@ -599,7 +742,7 @@ def answer_from(minds, told, how="normal", code=None):
                 else:
                     got = with_pictures(m, sent, tools)
                     gate.put_back(got[0])
-                told["answered"] = m["name"]
+                counted(m)
                 return got
             except Exception as e:
                 last = e
@@ -620,8 +763,9 @@ def answer_from(minds, told, how="normal", code=None):
         begun = False
         try:
             for part in _own_stream(sent, tools=tools, model=model):
+                if not begun:
+                    counted(line[0])
                 begun = True
-                told["answered"] = line[0]["name"]
                 yield part
         except K.StreamingUnsupported:
             raise
@@ -670,7 +814,7 @@ def job(j):
         LAYER.AI = j["ai"]
         _command_keeps_own_sign_in(LAYER)
         os.environ.pop("BRAINSTEM_AI_STDIN", None)  # the prompt goes in as the command's last word
-    told = {"answered": None, "failed": []}
+    told = {"answered": None, "failed": [], "asks": {}}
     for name, own in _own_sign_in.items():
         setattr(K, name, own)
     K.call_copilot = _own_call  # a worker that serves many jobs starts each one clean
@@ -682,6 +826,8 @@ def job(j):
         answer_from(j["minds"]["line"], told, j["minds"].get("gate") or "normal", j["minds"].get("code"))
     if j.get("spare") and hasattr(K, "get_copilot_token"):
         _or_with_a_spare(j["spare"], told)
+    SINCE[:] = [str(x)[:500] for x in j.get("since") or []][:8]
+    TOLD_ONCE[0] = j.get("person") is True
     _with_the_date()
     if PACE:
         _paced()

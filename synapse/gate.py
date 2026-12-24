@@ -13,7 +13,7 @@ rules of OpenRappter's own:
   agent is asked to do.
 How strict: "normal"; "strict" (a contact detail alone also keeps the question here); "here" (nothing ever goes out).
 """
-import json, re
+import hashlib, json, re
 
 STAYED = "[This part stayed on the person's computer.]"
 NOTE = ("Privacy note: values such as [EMAIL_1] or [PHONE_2] stand for real ones that are put back on the person's computer after "
@@ -47,6 +47,13 @@ SAID_SO = re.compile(r"(?i)^\s*private(?:ly)?\s*[:,.!-]|\bbetween (?:us|you and 
                      r"\bkeep (?:this|it|that) (?:private|secret|to yourself|here|on (?:this|my) (?:mac|computer|laptop|machine))\b|"
                      r"\b(?:don'?t|don’t|do not|never) (?:send|share|upload) (?:this|it|that)\b")
 FOLLOWS = re.compile(r"(?i)\b(?:it|that|this|those|these|them|he|she|him|her|and|also|more|again|why|else)\b")
+# "This week" points at a day, not at what was said.
+A_TIME = re.compile(r"(?i)\b(?:this|these|that)\s+(?:past\s+|coming\s+)?(?:week|weekend|month|year|morning|afternoon|evening|night|spring|summer|autumn|fall|winter|christmas|season|days|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b")
+# With a file handed over (given.rs), "this" is the file. "And this?" or "what does it say about her?" still goes on.
+THE_FILE = re.compile(r"(?i)\b(?:it|that|this|those|these|them)\b")
+HANDED = "the person handed you with this: "
+# What the worker tells an AI that has the memory (worker.py, KEEP): not the small one, which would say it remembers and can't.
+ONLY_ONCE = re.compile(r"\n*This person should have to tell you things only once\..*?a file or a mail\.", re.S)
 WEB = re.compile(r"(?i)news|web|search|rss|wiki|weather")
 
 
@@ -129,12 +136,12 @@ class Gate:
                 continue
             whole = m.get("content") or ""
             cut = next((c for c in CUT_IN if whole.startswith(c)), "")
-            _, own, _ = parts(whole[len(cut):])
+            _, own, after = parts(whole[len(cut):])
             why = private(own, self.how == "strict")
             if cut and not why:
                 why = before
             # "And what should I ask the doctor about it?" goes on with a private question.
-            if not why and before and len(own.split()) <= 14 and FOLLOWS.search(own):
+            if not why and before and len(own.split()) <= 14 and FOLLOWS.search(A_TIME.sub("", THE_FILE.sub("", own) if HANDED in after else own)):
                 why = "it goes on from something private"
             out[i] = before = why
         return out
@@ -279,6 +286,49 @@ def with_their_words(args, sure, asked):
     return {**args, "jobs": jobs}
 
 
+# Asked to look on the web. A private question never does, and the small AI must not act as if it had.
+LOOK = re.compile(r"(?i)\b(?:find|search|look|google|show|give|get|open|read)\b[^.!?\n]{0,60}\b(?:pages?|web|online|internet|websites?|sites?|articles?|links?|sources?)\b|\b(?:google|search for|look up)\b|https?://")
+PAGES = "Here is what I found, in the pages' own words."
+PAGE = "From the page"
+DID_NOT_LOOK = "I didn't look on the web for that: %s, so it stays on this computer. Ask me about it in general, without the private part, and I'll look."
+
+
+def did_not_look(asked, said, why):
+    """The words for a private question that wanted the web, or for an answer that only looks like pages. None: the answer may stand."""
+    acts = re.match(r"\W*(?:Here is what I found|From the page)\b", str(said or ""), re.I) or re.search(r"https?://", str(said or ""))
+    return DID_NOT_LOOK % why if LOOK.search(asked or "") or acts else None
+
+
+def _own_words(text, most):
+    """The start of these words, to the end of a sentence where there is one."""
+    text = re.sub(r"\s*\n\s*", "\n", str(text or "")).replace("*", "").replace("`", "").strip()
+    if len(text) <= most:
+        return text
+    cut = text[:most]
+    at = max(cut.rfind(m) + 1 for m in (". ", "! ", "? ", "\n"))
+    return cut[:at].strip() if at > most // 3 else cut.rsplit(" ", 1)[0] + " ..."
+
+
+def _pages_plainly(r):
+    """What the web says, in the pages' own words. The small AI made a version and an opening time up out of them. The pages
+    themselves stand as buttons under the answer (src/mind.rs, `pages`: the first four of a search)."""
+    if not isinstance(r, dict):
+        return None
+    if r.get("status") != "success":
+        if "query" in r or "found nothing" in str(r.get("message")):
+            return "I found nothing on that just now. If you know a page, give me its address and I'll read it."
+        return str(r.get("message") or "") or None
+    small = "The AI on this computer is small, so I add nothing of my own."
+    if isinstance(r.get("results"), list):
+        rows = ["%d. **%s**: %s" % (i + 1, _own_words(x.get("title"), 90).replace("\n", " ") or "A page", _own_words(x.get("words"), 240).replace("\n", " ") or "no words given")
+                for i, x in enumerate([x for x in r["results"] if isinstance(x, dict) and str(x.get("url") or "").startswith("http")][:4])]
+        return PAGES + " " + small + "\n\n" + "\n".join(rows) if rows else None
+    words = _own_words(r.get("text"), 900)
+    if not words:
+        return str(r.get("message") or "") or None
+    return PAGE + "%s, in its own words. %s\n\n%s" % (" **%s**" % _own_words(r["title"], 90).replace("\n", " ") if r.get("title") else "", small, words)
+
+
 def told_plainly(name, result):
     """What one of OpenRappter's own hands did, in words made from its result, not by the small AI: quick, and always so.
     None: the AI says it."""
@@ -286,6 +336,8 @@ def told_plainly(name, result):
         r = json.loads(result)
     except ValueError:
         r = result
+    if name == "Web":
+        return _pages_plainly(r)
     if name == "ManageMemory":
         m = re.search(r'(?s)stored .*?: "(.+)"\s*$', result)
         return "I'll remember that: %s" % m.group(1) if m else None
@@ -323,7 +375,10 @@ def for_the_small_one(messages, tools):
     out = []
     for m in messages:
         words = m.get("content")
+        if m.get("role") == "assistant" and isinstance(words, str) and words.startswith((PAGES, PAGE)):
+            m = {**m, "content": "I looked on the web and showed the pages."}   # else it learns to write such pages itself
         if m.get("role") == "system" and isinstance(words, str):
+            words = ONLY_ONCE.sub("", words)
             words = re.sub(r"When a picture, chart, table, timer.*?Only show a page when it truly helps\.", "", words, flags=re.S)
             if words.lstrip().startswith("# Soul File"):
                 parts = re.split(r"(?m)^## ", words)
@@ -340,6 +395,22 @@ def for_the_small_one(messages, tools):
                  for k, v in (p.get("properties") or {}).items()}
         few.append({"type": "function", "function": {**f, "parameters": {**p, "properties": props}}})
     return out, few
+
+
+# To find words again: in the older talks (agents/past_talks_agent.py), and what was to be forgotten there.
+COMMON = set("""the and for that this with from what when where which who whom how why did does was were are you your our ours ours we me my mine his her
+its they them their have has had not but can could would should will about into over some any all one ever than then there here just say said tell told talk
+talked talks person user like know knows remember please last week month day yesterday today ago before earlier again""".split())
+
+
+def roots(text):
+    """Its words without their endings, so that roof finds roofs and roofing, and insured the insurance."""
+    return [re.sub(r"(?<=\w{3})(?:ings?|ers?|ed|es|s)$", "", w)[:5] for w in re.findall(r"[^\W_]+", str(text).lower()) if len(w) > 2 and w not in COMMON]
+
+
+def marks(text):
+    """The words of something forgotten, so that it can be told again without standing anywhere (src/notebook.rs has the same)."""
+    return sorted({hashlib.sha256(w.encode("utf-8")).hexdigest()[:16] for w in roots(text)})
 
 
 if __name__ == "__main__":   # words on the input: may they be handed to something other than /chat?

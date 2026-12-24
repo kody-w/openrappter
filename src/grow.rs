@@ -1,4 +1,5 @@
-//! It builds itself. When an ability breaks in a chat, what broke it is written down. Later, when nobody has asked
+//! It builds itself. When an ability breaks in a chat, what broke it is written down; also when the ability caught its own
+//! mistake and only answered "error". Later, when nobody has asked
 //! anything for a while, OpenRappter mends it with nobody there: it makes the fault happen again in a copy, one AI
 //! writes the mended file, the copy is run on the call that broke it and on calls that went well, a second AI reads the
 //! change and tries to break it, and only then does the file take the old one's place. The way back is kept
@@ -97,6 +98,16 @@ impl Grow {
             if n < most { v["rounds"] = json!(n + 1); ok = true; }
         });
         ok
+    }
+    /// What it mended in the last days, of the abilities this talk has used: else the mind goes on saying that they are broken.
+    pub fn mended_since(&self, talk: &Value) -> Vec<String> {
+        let used: std::collections::HashSet<&str> = talk.as_array().into_iter().flatten().flat_map(|m| m["tool_calls"].as_array().into_iter().flatten()).filter_map(|c| c["function"]["name"].as_str()).collect();
+        if used.is_empty() { return vec![]; }
+        self.read()["faults"].as_array().into_iter().flatten().filter(|f| f["state"] == "mended" && f["name"].as_str().is_some_and(|n| used.contains(n))).filter_map(|f| {
+            let ago = ((crate::jobs::now() - f["settled"].as_f64()?) / 60.0) as u64;
+            let ago = match ago { 0..=1 => "a minute ago".to_string(), 2..=119 => format!("{ago} minutes ago"), 120..=2879 => format!("{} hours ago", ago / 60), 2880..=10080 => format!("{} days ago", ago / 1440), _ => return None };
+            Some(format!("{}, mended {ago}: before that it broke with \"{}\". Every such failure in this talk came before the mending; it has not broken that way since.", f["name"].as_str()?, f["error"].as_str().unwrap_or("")))
+        }).collect()
     }
     /// What it did, newest last, in words.
     pub fn told(&self) -> Vec<String> {
@@ -207,7 +218,7 @@ fn mend(door: &Arc<Door>, f: &Value) -> Result<(String, Value), Stop> {
 
     let at = door.grow().home_of_the_builder().map_err(Stop::Later)?;
     let ask = format!("Mend the Python file {short}, which you just read. It is one ability of an assistant. It broke when it was called with these arguments:\n{}\n\nHow it broke:\n{}\n\n\
-        Rules: change as little as you can. Keep the class, its name, its parameters and what it answers when it goes well. Mend the cause: do not hide the fault behind a bare except. \
+        Rules: change as little as you can. Keep the class, its name, its parameters and what it answers when it goes well. Mend the cause: do not hide the fault behind an except, and where the file does that already, mend what it hides. \
         When the arguments themselves make no sense, answer in plain words what is needed instead of breaking. Bring in no new package, address, file access or program.\n\
         Answer with the whole mended file in one ```python block and nothing else.", f["args"], f["trace"].as_str().unwrap_or(""));
     let had = format!("The file {short}:\n```python\n{old}\n```");

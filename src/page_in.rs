@@ -11,7 +11,10 @@ use std::sync::{atomic::{AtomicU64, Ordering}, Arc};
 use std::time::Duration;
 
 pub const FLAG: &str = "--page-in";
-const LONGEST: f64 = 25.0;
+/// How long a page may take, and how much of that goes to asking it for the rest: the first time, and when it is read further.
+const LONGEST: [(f64, f64); 2] = [(25.0, 10.0), (50.0, 40.0)];
+/// So long a page that was read is still there for its next part, so that nobody waits for the same words twice.
+const KEPT: Duration = Duration::from_secs(600);
 /// Asks the page for the rest: down to its end, "Show more", the "Next" of a list, and nothing else.
 pub const MORE: &str = include_str!("../native/page_more.js");
 /// All that one page may bring in, and how many connections it may have at once.
@@ -86,9 +89,9 @@ fn gate(fine: fn(IpAddr) -> bool) -> std::io::Result<u16> {
 /// What stood on the page each time, as one page. When it only grew ("Show more"), as it is now. When something made way for
 /// something else ("Next"), both parts whole: nothing is cut out as "the same", for that may be the price of another thing.
 /// Up to three lines that gave way while it grew ("10 of 80") are still told.
-fn as_one(all: &str) -> Option<String> {
+fn as_one(all: &str, further: bool) -> Option<String> {
     let mut all: Vec<serde_json::Value> = serde_json::from_str(all).ok()?;
-    let more = all.pop_if(|v| v["more"] == true).is_some();
+    let left = all.pop_if(|v| v["more"].is_string()).map(|v| if v["more"] == "busy" { "the page still said that it was loading, so it may have more" } else { "the page has more than this; it was not read to its end" });
     let lines = |v: &serde_json::Value| -> Vec<String> { v["text"].as_str().unwrap_or("").lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect() };
     let mut out = all.first()?.clone();
     let (mut parts, mut gave) = (vec![lines(&out)], Vec::<String>::new());
@@ -103,18 +106,33 @@ fn as_one(all: &str) -> Option<String> {
     }
     let mut text = parts.iter().map(|p| p.join("\n")).collect::<Vec<_>>().join("\n[the next part of the list]\n");
     if !gave.is_empty() { text += &format!("\n[stood here before: {}]", gave.join(" / ")); }
-    if more { text += "\n[the page has more than this; it was not read to its end]"; }
+    if let Some(l) = left { text += &format!("\n[{l}{}]", if further { "" } else { ": read it with `further`" }); }
     out["text"] = text.into();
     Some(out.to_string())
 }
 
-pub fn cli(args: &[String]) -> Option<i32> {
+/// The words of this page if they were read a moment ago. What is older is thrown away here.
+fn kept(at: &std::path::Path, name: &str) -> Option<String> {
+    for f in std::fs::read_dir(at).ok()?.flatten() {
+        if f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|t| t > KEPT) { let _ = std::fs::remove_file(f.path()); }
+    }
+    std::fs::read_to_string(at.join(name)).ok()
+}
+
+pub fn cli(home: &std::path::Path, args: &[String]) -> Option<i32> {
     args.iter().position(|a| a == FLAG)?;
     let mut url = String::new();
     let _ = std::io::stdin().take(2000).read_to_string(&mut url);
-    let url = url.trim();
+    let (url, further) = url.trim().split_once('\n').map_or((url.trim(), false), |(u, w)| (u.trim(), w.trim() == "further"));
     if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::is_whitespace) { return Some(1); }
-    match gate(on_the_web).ok().and_then(|p| crate::senses::page_in(url, p, LONGEST)) { Some(s) => { println!("{}", as_one(&s).unwrap_or(s)); Some(0) } None => Some(1) }
+    let (at, name) = (home.join("mind").join("pages"), format!("{}.json", crate::premium::sha256_hex(format!("{further} {url}").as_bytes())));
+    if let Some(s) = kept(&at, &name) { println!("{s}"); return Some(0); }
+    let (longest, asking) = LONGEST[further as usize];
+    let Some(s) = gate(on_the_web).ok().and_then(|p| crate::senses::page_in(url, p, longest, asking)) else { return Some(1) };
+    let s = as_one(&s, further).unwrap_or(s);
+    if std::fs::create_dir_all(&at).is_ok() { let _ = crate::kept::write_private(&at.join(&name), s.as_bytes()); }
+    println!("{s}");
+    Some(0)
 }
 
 #[cfg(test)]
@@ -128,9 +146,17 @@ mod tests {
         assert_eq!(place("CONNECT 1.1.1.1:443 HTTP/1.1", on_the_web), Some("1.1.1.1:443".parse().unwrap()));
     }
     #[test]
+    fn a_page_read_a_moment_ago_is_there_for_its_next_part() {
+        let d = std::env::temp_dir().join(format!("orp-pages-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap();
+        for f in ["new", "old"] { std::fs::write(d.join(f), f).unwrap(); }
+        std::fs::File::options().write(true).open(d.join("old")).unwrap().set_modified(std::time::SystemTime::now() - KEPT - Duration::from_secs(5)).unwrap();
+        assert_eq!((kept(&d, "new"), kept(&d, "old"), d.join("old").exists(), kept(&d.join("no"), "x")), (Some("new".into()), None, false, None));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
     fn what_was_seen_is_one_page() {
         let page = |rows: &[&str]| serde_json::json!({"url": "u", "title": "t", "text": format!("Shop\n{}\nFooter", rows.join("\n")), "links": [[rows[0], "https://x.example/".to_string() + rows[0]]]});
-        let one = |all: &[serde_json::Value]| -> serde_json::Value { serde_json::from_str(&as_one(&serde_json::to_string(all).unwrap()).unwrap()).unwrap() };
+        let one = |all: &[serde_json::Value]| -> serde_json::Value { serde_json::from_str(&as_one(&serde_json::to_string(all).unwrap(), false).unwrap()).unwrap() };
         assert_eq!(one(&[page(&["A", "$5"])])["text"], "Shop\nA\n$5\nFooter");
         // "Show more": it grew, and two things at one price stay two.
         assert_eq!(one(&[page(&["A", "$5", "more"]), page(&["A", "$5", "B", "$5", "more"]), page(&["A", "$5", "B", "$5", "C", "$9"])])["text"], "Shop\nA\n$5\nB\n$5\nC\n$9\nFooter\n[stood here before: more]");
@@ -141,8 +167,10 @@ mod tests {
         let v = one(&[page(&["A", "$5"]), page(&["B", "$5"]), page(&["C", "$7"]), page(&["C", "$7", "D", "$7"])]);
         assert_eq!(v["text"], "Shop\nA\n$5\nFooter\n[the next part of the list]\nShop\nB\n$5\nFooter\n[the next part of the list]\nShop\nC\n$7\nD\n$7\nFooter");
         assert_eq!(v["links"].as_array().unwrap().len(), 3);
-        assert!(one(&[page(&["A"]), serde_json::json!({"more": true})])["text"].as_str().unwrap().ends_with("Footer\n[the page has more than this; it was not read to its end]"));
-        assert!(as_one("[]").is_none() && as_one("x").is_none());
+        assert!(one(&[page(&["A"]), serde_json::json!({"more": "yes"})])["text"].as_str().unwrap().ends_with("Footer\n[the page has more than this; it was not read to its end: read it with `further`]"));
+        let busy = format!("[{},{}]", page(&["A"]), r#"{"more":"busy"}"#);
+        assert!(as_one(&busy, false).unwrap().contains("was loading, so it may have more: read it with `further`]") && as_one(&busy, true).unwrap().contains("may have more]"));
+        assert!(as_one("[]", false).is_none() && as_one("x", false).is_none());
     }
     #[test]
     fn the_gate_leads_nowhere_near() {

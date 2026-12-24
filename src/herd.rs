@@ -262,6 +262,20 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     Some(i32::from(r.is_err()))
 }
 
+fn known(home: &Path, m: &Value) -> Value {
+    let own = me(home);
+    let who = m["key"].as_str().filter(|k| !k.is_empty()).map_or(Some(own.clone()), guid);
+    let Some(who) = who.filter(|w| !w.is_empty() && root(home).join("homes").join(w).is_dir()) else { return json!({"ok": true, "lines": []}) };
+    let book = crate::notebook::Notebook::new(crate::notebook::of_home(&root(home).join("homes").join(&who)), (who == own).then(|| crate::factbook::FactBook::for_this_mind(home)));
+    let line = m["line"].as_str().unwrap_or("");
+    let done = |r: Result<(), String>| match r { Ok(()) => json!({"ok": true}), Err(_) => json!({"ok": false, "sentence": "I could not write that down."}) };
+    match m["t"].as_str().unwrap_or("") {
+        "known-fix" => { let words: String = m["words"].as_str().unwrap_or("").trim().chars().take(2000).collect(); if words.is_empty() { json!({"ok": false}) } else { done(book.fix(line, &words)) } }
+        "known-forget" => { let was = book.whole(line); let mut r = done(book.forget(line)); if r["ok"] == true { r["back"] = was; } r }
+        "known-back" => done(match line.strip_prefix("fact:") { Some(f) => book.add(f), None => book.put_back(line, m["back"].clone()) }),
+        _ => json!({"ok": true, "lines": book.lines().into_iter().map(|l| json!({"line": l.id, "words": l.text})).collect::<Vec<_>>()}),
+    }
+}
 /// The page's messages about the herd (thread_bridge.rs runs them off the main thread).
 pub fn handle(home: &Path, m: &Value) -> Value {
     let key = m["key"].as_str().unwrap_or("");
@@ -283,6 +297,8 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         "give-card" => match give(home, key, m["card"].as_str().unwrap_or(""), m["to"].as_str().unwrap_or("")) { Ok(s) => json!({"ok": true, "sentence": s}), Err(e) => json!({"ok": false, "sentence": e}) },
         "forget-card" => forget(home, key, m["card"].as_str().unwrap_or("")),
         "card-back" => done(crate::abilities::Abilities::new(&root(home), vec![]).put_back(m["back"].as_str().unwrap_or("")).map(|_| ())),
+        // What this raptr knows about its person: seen, changed, forgotten (notebook.rs).
+        "known" | "known-fix" | "known-forget" | "known-back" => known(home, m),
         "herd-seen" => { if root(home).join(MARKED).is_file() { let _ = std::fs::write(root(home).join(MARKED), "seen"); } json!({"ok": true}) }
         "first-herd" => opened(home),
         // It may have learned its purpose or a new name just now: the window shows that at once.
@@ -314,6 +330,24 @@ mod tests {
         assert_eq!(short(&format!("Saves a note. You must {}", "call this ".repeat(20))), "Saves a note.");
         let s = short(&"every single word, ".repeat(12));
         assert!(s.ends_with("word...") || s.ends_with("single...") || s.ends_with("every..."), "{s}");
+    }
+    #[test]
+    fn each_raptr_shows_only_what_it_knows() {
+        let h = home("known"); let (mine, rex) = ("6faba43e-1111-4222-8333-bbbbbbbbbbbb", "6faba43e-1111-4222-8333-cccccccccccc");
+        std::fs::write(root(&h).join("me.guid"), mine).unwrap();
+        for (g, w) in [(mine, "The person lives in Denver."), (rex, "The person sells bikes.")] {
+            let f = crate::notebook::of_home(&root(&h).join("homes").join(g)); std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, json!({"a": {"message": w}}).to_string()).unwrap();
+        }
+        let ask = |m: Value| handle(&h, &m);
+        let words = |key: &str| ask(json!({"t": "known", "key": key}))["lines"].as_array().unwrap().iter().map(|l| l["words"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!((words(""), words(rex)), (vec!["You live in Denver.".into()], vec!["You sell bikes.".to_string()]));
+        assert!(words("../..").is_empty() && words("6faba43e-1111-4222-8333-dddddddddddd").is_empty());
+        assert_eq!(ask(json!({"t": "known-fix", "key": rex, "line": "a", "words": " "}))["ok"], false);
+        assert_eq!(ask(json!({"t": "known-fix", "key": rex, "line": "a", "words": "I sell boats."}))["ok"], true); assert_eq!(words(rex), ["I sell boats."]);
+        let gone = ask(json!({"t": "known-forget", "key": rex, "line": "a"})); assert!(words(rex).is_empty()); assert_eq!(words(""), ["You live in Denver."]);
+        ask(json!({"t": "known-back", "key": rex, "line": "a", "back": gone["back"]})); assert_eq!(words(rex), ["I sell boats."]);
+        let _ = std::fs::remove_dir_all(&h);
     }
     #[test]
     fn a_new_window_has_its_first_herd_once() {

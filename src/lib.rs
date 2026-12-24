@@ -93,6 +93,7 @@ pub mod trouble;
 pub mod cli_link;
 pub mod name;
 pub mod factbook;
+pub mod mail;
 pub mod notebook;
 pub mod checkin;
 pub mod feedback;

@@ -111,6 +111,8 @@ impl Minds {
             s.why = plain(why).into();
         }
         if let Some(n) = told["answered"].as_str() { let s = st.entry(n.into()).or_default(); s.rests_until = None; s.why.clear(); s.answered += 1; }
+        // Written down while the lock is held: one writer at a time.
+        count(&self.home, &crate::nightly::local_now().0, told);
     }
 
     /// For the person and for /health: each account, in plain words.
@@ -123,6 +125,53 @@ impl Minds {
                 "rests_for_s": rest.map(|t| (t - now).as_secs()), "why": rest.and(s.map(|s| s.why.clone()))})
         }).collect())
     }
+}
+
+fn day_number(day: &str) -> Option<i64> {
+    let mut p = day.splitn(3, '-').map(|x| x.parse::<i64>().ok());
+    Some(crate::accounts::days(p.next()??, p.next()??, p.next()??))
+}
+fn counts(home: &Path) -> PathBuf { home.join("mind").join("asked.json") }
+/// How long the days are kept.
+const DAYS_KEPT: usize = 62;
+
+/// Of each day and account: the chats it answered, how often it was asked for them, and how often it was used up. No words of any chat.
+fn count(home: &Path, day: &str, told: &Value) {
+    let full: std::collections::BTreeSet<&str> = told["failed"].as_array().into_iter().flatten().filter(|f| used_up(f["why"].as_str().unwrap_or(""))).filter_map(|f| f["name"].as_str()).collect();
+    let answered = told["answered"].as_str();
+    if answered.is_none() && full.is_empty() { return; }
+    let mut all: BTreeMap<String, BTreeMap<String, BTreeMap<String, u64>>> = std::fs::read(counts(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let today = all.entry(day.into()).or_default();
+    let mut add = |name: &str, what: &str, n: u64| if n > 0 { *today.entry(name.into()).or_default().entry(what.into()).or_default() += n };
+    if let Some(n) = answered { add(n, "chats", 1); }
+    for (n, k) in told["asks"].as_object().into_iter().flatten() { add(n, "asks", k.as_u64().unwrap_or(0)); }
+    for n in full { add(n, "full", 1); }
+    while all.len() > DAYS_KEPT { all.pop_first(); }
+    let _ = crate::kept::write_private(&counts(home), json!(all).to_string().as_bytes());
+}
+
+/// The last seven days in words, the busiest account first. None when nothing was asked.
+pub fn week(home: &Path, today: &str) -> Option<String> {
+    let all: BTreeMap<String, BTreeMap<String, BTreeMap<String, u64>>> = serde_json::from_slice(&std::fs::read(counts(home)).ok()?).ok()?;
+    let last = day_number(today)?;
+    let mut sum: BTreeMap<&str, [u64; 3]> = BTreeMap::new();
+    for (_, day) in all.iter().filter(|(d, _)| day_number(d).is_some_and(|d| d <= last && last - d < 7)) {
+        for (name, n) in day { let s = sum.entry(name).or_default(); for (i, k) in ["chats", "asks", "full"].iter().enumerate() { s[i] += n.get(*k).copied().unwrap_or(0); } }
+    }
+    let mut rows: Vec<_> = sum.into_iter().collect();
+    if rows.is_empty() { return None; }
+    rows.sort_by_key(|(_, n)| std::cmp::Reverse((n[0], n[1])));
+    let many = |n: u64, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
+    Some(rows.iter().map(|(name, [chats, asks, full])| {
+        let mut l = if *chats == 0 { format!("{}: did not answer", called(name)) } else { format!("{}: answered {}", called(name), many(*chats, "time")) };
+        if asks > chats { l.push_str(&format!(", for which it was asked {asks} times")); }
+        if *full > 0 { l.push_str(&format!("; used up {}", many(*full, "time"))); }
+        l
+    }).collect::<Vec<_>>().join("\n"))
+}
+/// An account as the person knows it.
+fn called(name: &str) -> String {
+    match name { "brainstem" => "GitHub Copilot".into(), "claude-main" => "Claude Code".into(), "this-computer" => "the AI on this computer".into(), n => n.strip_prefix("claude-").map_or_else(|| n.to_string(), |n| format!("Claude Code ({n})")) }
 }
 
 fn used_up(why: &str) -> bool { let w = why.to_lowercase(); ["429", "limit", "quota", "rate"].iter().any(|k| w.contains(k)) }

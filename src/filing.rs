@@ -160,16 +160,22 @@ fn place(home: &Path, to: &str, p: &Path) -> String {
 pub fn read_for(home: &Path, to: &str, logs: &str) -> Vec<Value> {
     let one = |n: &String, made: bool| { let p = crate::given::file(home, to, n)?; Some(json!({"name": p.file_name()?.to_string_lossy(), "in": place(home, to, &p), "path": p.to_string_lossy(), "made": made})) };
     let made = crate::mind::files_made(logs);
+    // A letter or a mail an ability wrote itself is noted here as the person's, so that it opens and can be read again.
+    for n in made.iter().filter(|n| Path::new(n).file_name().is_some_and(|f| f == n.as_str()) && crate::given::file(home, to, n).is_none()) {
+        let _ = crate::given::hand(home, to, &[home.join("given").join("filled").join(n).to_string_lossy().into_owned()]);
+    }
     made.iter().filter_map(|n| one(n, true)).chain(crate::mind::files_read(logs).iter().filter(|n| !made.contains(n)).filter_map(|n| one(n, false))).collect()
 }
+/// It lies where only what was made for the person to look at lies (forms::place).
+pub fn made_here(home: &Path, p: &Path) -> bool { p.parent().and_then(|d| d.canonicalize().ok()).is_some_and(|d| home.join("given").join("filled").canonicalize().is_ok_and(|f| f == d)) }
 /// What pressing one opens: the file itself when it is a paper or a picture; else the folder it lies in, so that a
 /// program that calls itself a bill never starts from here. Only files that were handed over.
 pub fn to_open(home: &Path, path: &str) -> Option<PathBuf> {
     let p = PathBuf::from(path);
     if !crate::given::was_given(home, &p) || !p.is_file() { return None; }
     const PAPERS: [&str; 22] = ["pdf", "png", "jpg", "jpeg", "heic", "gif", "tif", "tiff", "webp", "bmp", "txt", "md", "csv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers"];
-    // A calendar file only when it was made here (dates.rs): one from elsewhere may ask for more than a date.
-    let ours = p.extension().is_some_and(|e| e == "ics") && p.parent().and_then(|d| d.canonicalize().ok()).is_some_and(|d| home.join("given").join("filled").canonicalize().is_ok_and(|f| f == d));
+    // A calendar file (dates.rs) or a mail (mail.rs) only when it was made here: one from elsewhere may ask for more.
+    let ours = p.extension().is_some_and(|e| e == "ics" || e == "eml") && made_here(home, &p);
     if ours || p.extension().is_some_and(|e| PAPERS.contains(&e.to_string_lossy().to_lowercase().as_str())) { Some(p) } else { p.parent().map(Path::to_owned) }
 }
 
@@ -242,6 +248,18 @@ mod tests {
     use super::*;
     fn home(n: &str) -> PathBuf { let h = std::env::temp_dir().join(format!("filing-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(h.join("Bills")).unwrap(); let h = h.canonicalize().unwrap(); PathBuf::from(h.to_string_lossy().trim_start_matches(r"\\?\")) }
 
+    #[test]
+    fn a_file_an_ability_made_stands_under_the_answer_and_opens() {
+        let h = std::env::temp_dir().join(format!("or-made-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
+        let d = h.join("given/filled"); std::fs::create_dir_all(&d).unwrap(); std::fs::write(d.join("Letter.docx"), "x").unwrap(); std::fs::write(h.join("key"), "x").unwrap();
+        let log = "[MakeFile] {\"status\":\"success\",\"made\":\"Letter.docx\"}\n[MakeFile] {\"status\":\"success\",\"made\":\"../../key\"}\n[DraftMail] {\"status\":\"success\",\"made\":\"gone.eml\"}";
+        let under = read_for(&h, "a", log);
+        assert_eq!(under.len(), 1, "{under:?}"); assert_eq!((&under[0]["name"], &under[0]["made"]), (&json!("Letter.docx"), &json!(true)));
+        assert!(to_open(&h, under[0]["path"].as_str().unwrap()).unwrap().ends_with("Letter.docx"));
+        assert!(crate::given::file(&h, "a", "Letter.docx").is_some() && crate::given::file(&h, "b", "Letter.docx").is_none());
+        assert!(!crate::given::was_given(&h, &h.join("key").canonicalize().unwrap()));
+        let _ = std::fs::remove_dir_all(&h);
+    }
     #[test]
     fn proposed_said_yes_to_and_put_back() {
         let h = home("yes"); let d = h.join("Bills");

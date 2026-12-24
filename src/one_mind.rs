@@ -108,7 +108,8 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
     let me = own_home(&s.home, &root).map_err(say)?;
     let learned = crate::abilities::Abilities::new(&root, vec![root.join("agents"), root.join("homes").join(&me).join("agents")]);
     let sy = Synapse::new(Config { root: root.clone(), kernel: crate::brainstem::own_kernel(&root), python: s.python.clone(), worker, layer: None,
-        spares: 2, main_port: 0, style: Style::default_here(), keep_pinned: true, site: None, model: Some("kernel".into()),
+        // Where nothing can be forked (Windows), each call has a fresh worker too: one that was kept would sit in its home for ever.
+        spares: 2, main_port: 0, style: Style::default_here(), keep_pinned: false, site: None, model: Some("kernel".into()),
         max_wakes: s.max_wakes, wait_ms: s.wait_ms, socket: None, machines: Default::default() });
     let minds = match &s.minds { Some(v) => Arc::new(crate::minds::Minds::only(&s.home, v.clone())), None => crate::minds::Minds::here(&s.home) };
     let door = Arc::new(Door { grow: crate::grow::Grow::new(&s.home), last: Mutex::new(Instant::now()), learned, python: s.python.clone(), minds, home: s.home.clone(), root, brainstem: s.brainstem.clone(), me, sy, model: Mutex::new(None),
@@ -327,7 +328,10 @@ impl Door {
         }
         self.keep_in_step();
         self.minds.look_again();
-        let line = self.minds.line(self.signed_in());
+        // A long job never goes to the small AI on this computer: it would make up what it cannot do. The job waits.
+        let a_job = deck.is_some() && rank == BACKGROUND;
+        let small: Vec<String> = if a_job { self.minds.known().into_iter().filter(|m| m.here).map(|m| m.name).collect() } else { vec![] };
+        let line = self.minds.line_without(self.signed_in(), &small);
         if line.order.is_empty() { return (401, json!({"error": "No AI account is signed in on this computer yet."})); }
         let mut job = line.job(&self.how());
         if let Some(s) = stop { job["stop"] = json!(s); }
@@ -342,6 +346,7 @@ impl Door {
             Err(e) if e.starts_with("busy") => return (503, json!({"error": "I'm busy with other chats right now. Ask me again in a minute."})),
             Err(e) => return (500, json!({"error": e})),
         };
+        if a_job && out["synapse"]["minds"]["stayed"].is_string() { return (409, json!({"error": "It holds something private, so no AI outside this computer may see it, and the one here is too small for a long job."})); }
         let (taken, late) = turn.map(crate::budge::Turn::end).unwrap_or_default();
         let how = out.as_object_mut().and_then(|o| o.remove("synapse")).unwrap_or(Value::Null);
         self.grow.note(&how["calls"]);

@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 struct Rig { home: PathBuf, from: PathBuf, door: Arc<Door> }
 impl Drop for Rig { fn drop(&mut self) { self.door.stop(); let _ = std::fs::remove_dir_all(self.home.parent().unwrap()); } }
-fn door(home: &Path, from: &Path, seats: usize) -> Arc<Door> {
-    let d = one_mind::open(&Setup { home: home.into(), brainstem: from.into(), python: if cfg!(windows) { "python" } else { "python3" }.into(), max_wakes: seats, wait_ms: 30_000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+fn door(home: &Path, from: &Path, seats: usize) -> Arc<Door> { door_with(home, from, seats, vec![Mind::own_sign_in()]) }
+fn door_with(home: &Path, from: &Path, seats: usize, minds: Vec<Mind>) -> Arc<Door> {
+    let d = one_mind::open(&Setup { home: home.into(), brainstem: from.into(), python: if cfg!(windows) { "python" } else { "python3" }.into(), max_wakes: seats, wait_ms: 30_000, minds: Some(minds) }).unwrap();
     play::tend(&d);
     d
 }
@@ -230,4 +231,20 @@ fn how_a_reply_says_the_job_stands() {
     let talk: Vec<std::collections::BTreeMap<String, String>> = (0..60).map(|i| [("role".to_string(), "user".to_string()), ("content".to_string(), i.to_string())].into()).collect();
     let v = play::sent_along(&talk);
     assert_eq!((v.as_array().unwrap().len(), &v[0]["content"], &v[1]["content"], &v[2]["content"], &v[25]["content"]), (26, &json!("0"), &json!("1"), &json!("36"), &json!("59")));
+}
+
+/// The small AI on this computer makes up what it cannot do, so a long job waits for a bigger one, and says so.
+#[test]
+fn a_job_is_never_given_to_the_small_ai_on_this_computer() {
+    let mut r = rig("small", 3);
+    r.door.stop();
+    let here = Mind { name: "this-computer".into(), label: "Here".into(), argv: Some(vec!["/no/such/program".into()]), here: true, ..Mind::own_sign_in() };
+    std::fs::remove_file(r.from.join(".copilot_token")).unwrap();
+    let _ = std::fs::remove_file(r.home.join("mind/kernel/.copilot_token"));
+    r.door = door_with(&r.home, &r.from, 3, vec![Mind::own_sign_in(), here]);
+    let p = play::start(&r.home, "count 2", None).unwrap();
+    until("it says what it waits for", || now(&r, &p).line.starts_with("Waiting until you sign me in"));
+    assert!(now(&r, &p).live() && now(&r, &p).turns == 0);
+    assert!(play::stop(&r.home, &p.id));
+    assert_eq!(over(&r, &p).state, "stopped");
 }

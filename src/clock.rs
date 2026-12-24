@@ -120,7 +120,7 @@ impl Clock {
     }
 }
 /// `2026-12-28`: "Monday 28 December".
-fn spoken(day: &str) -> String {
+pub fn spoken(day: &str) -> String {
     const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     let p: Vec<usize> = day.split('-').filter_map(|x| x.parse().ok()).collect();
     let w = crate::factbook::weekday(day) as usize;

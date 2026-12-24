@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.6.0
+
+- **More from the AI on your Mac, with no account at all.** Apple's model now gets only what it needs to read, so it answers in about half the time. It remembers what you tell it word for word, plans "every Monday at 8", and tells you how your jobs stand, from the facts and not from its own guess.
+- **No made-up jobs.** A long job never runs on that small AI. It is noted, and begins when you sign in.
+- **On Windows, Stop stops**, with everything it started. And a finished job leaves no program behind.
+- "How do I store a password?" is a question, not something to keep.
+
 ## 4.5.0
 
 - **Give a job to a raptr.** Ask Rex for something long, and it is Rex who does it: with what Rex knows and Rex's own cards, while you go on talking to Rex. When it is over, Rex can tell you what came of it.

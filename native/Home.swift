@@ -79,7 +79,7 @@ private enum HomeMind {
         if must, !results.isEmpty {
             let session = LanguageModelSession(model: SystemLanguageModel(guardrails: .permissiveContentTransformations),
                 instructions: "You are the person's assistant. You just did what they asked. Say so in one short, plain sentence to them, from the result. If the result says it failed, say that.")
-            let said = try await session.respond(to: "They asked: \(asked.prefix(2000))\n\nThe result: \(results.joined(separator: "\n").prefix(2000))", options: GenerationOptions(maximumResponseTokens: 200)).content
+            let said = try await session.respond(to: "They asked: \(asked.prefix(2000))\n\nThe result: \(results.joined(separator: "\n").prefix(2000))", options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 200)).content
             return ["content": said]
         }
         // One agent, and the person asked for exactly what it does: it is filled in, not left to the model, which would say
@@ -88,7 +88,7 @@ private enum HomeMind {
             let schema = try GenerationSchema(root: HomeTool.object(f["parameters"] as? [String: Any] ?? [:], name, 0), dependencies: [])
             let session = LanguageModelSession(model: SystemLanguageModel(guardrails: .permissiveContentTransformations),
                 instructions: "Fill in what to hand to \(name): \(String((f["description"] as? String ?? "").prefix(600))) Keep the person's own facts, numbers and names exactly.")
-            let filled = try await session.respond(to: "The person says:\n" + String(asked.prefix(room / 3)), schema: schema, options: GenerationOptions(maximumResponseTokens: 500)).content
+            let filled = try await session.respond(to: "The person says:\n" + String(asked.prefix(room / 3)), schema: schema, options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 500)).content
             let args = (try? JSONSerialization.jsonObject(with: Data(filled.jsonString.utf8))) as? [String: Any] ?? [:]
             return ["tool_calls": [["name": name, "arguments": args]]]
         }

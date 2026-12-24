@@ -1,4 +1,6 @@
-**OpenRappter 4.5.0.** Press the round button once and talk back and forth, hands free. Give a long job to one of your raptrs, and it does it with what it knows and its own cards. Put a job on a clock: "every Monday at 8, look at the prices". Take a finished job further with a few words. Give a raptr a card for good, or let it forget one.
+**OpenRappter 4.6.0.** With no account at all, the AI on your Mac now does more: it remembers what you tell it word for word, plans "every Monday at 8", and answers in about half the time. What it can't do it doesn't make up: a long job waits until you sign in. On Windows, Stop now stops.
+
+**New in 4.5.0.** Press the round button once and talk back and forth, hands free. Give a long job to one of your raptrs, and it does it with what it knows and its own cards. Put a job on a clock: "every Monday at 8, look at the prices". Take a finished job further with a few words. Give a raptr a card for good, or let it forget one.
 
 **New in 4.4.0.** Talk while it works: what you say goes into the answer it is working on, and when you cut its voice off, it knows how much you heard. Tell a long job something on the way. And it is never signed out while your Brainstem is signed in.
 

@@ -70,4 +70,31 @@ call["tool_calls"][0]["function"]["name"] = "HackerNews"; assert G.Gate().stays(
 assert G.Gate("here").stays([U("hi")]) and G.Gate("strict").stays([U("mail a@example.com")])
 assert G.tools_here([{"function": {"name": "ManageMemory"}}, {"function": {"name": "Web"}}], "remember my pin is 4411") == [{"function": {"name": "ManageMemory"}}]
 assert G.tools_here([{"function": {"name": "ManageMemory"}}], "what is it") == []
+T = [{"function": {"name": n, "description": "d" * 400, "parameters": {"properties": {"a": {"type": "string", "description": "x" * 300}}}}} for n in ("ManageMemory", "LongJob", "ShowPage", "Web")]
+name = lambda q: [t["function"]["name"] for t in G.surely(T, q)[0]]
+for q in ("Remember that Ada is my daughter.", "my pin is 4411, save it", "Please don't forget the milk", "Can you remember that I like tea?", "I like tea. Remember that.", "Ada likes tea remember"):
+    assert name(q) == ["ManageMemory"], q
+for q in ("How do I store my password safely?", "What store sells bikes?", "Do you remember what I told you about Ada?", "Can you remember what my pin is?", "How can I save money?", "Is it safe to save this in a browser?", "Tell me about Steve Jobs"):
+    assert name(q) == [], q
+assert G.surely(T, "Compare the quotes in the background.")[1] == {"action": "start", "jobs": ["Compare the quotes in the background."]}
+q = "Every Monday at 8, look at the prices for gutters."
+assert G.with_their_words({"jobs": ["Look at the prices for gutters"], "deck": "gutters", "time": "08:00"}, {"action": "start"}, q) == {"action": "start", "jobs": ["Look at the prices for gutters"], "time": "08:00"}
+assert G.with_their_words({"jobs": ["Quote 1: the roof is in great condition"], "action": "start"}, {}, "Compare my three quotes")["jobs"] == ["Compare my three quotes"]
+assert G.with_their_words({"jobs": ["First job"], "action": "list"}, {}, "how") == {"jobs": ["First job"], "action": "list"}
+for q in ("Every Monday at 8, look at the prices.", "Look at the news at 7 every morning", "Could you check the tickets every day at 9?", "each evening tell me what I did"):
+    assert G.surely(T, q)[1] == {"action": "start"}, q
+for q in ("What happens every Monday at 8?", "I like the music in this cafe", "How loud is it in the background?", "Every good story has a villain", "every man at 40 needs a hobby"):
+    assert name(q) == [], q
+assert G.surely(T, "How are my jobs?")[1] == {"action": "list"} and name("How are my jobs?") == ["LongJob"] and name("show me the jobs") == ["LongJob"] and name("How do I find jobs in Berlin?") == []
+soul = "# Soul File - x\n# more\n\n## Identity\n\nbig\n\n## Personality\n\nkind\n\n## Tier 2 - y\n\ncurl\n\n## Who you are here\n\nRappter. When a picture, chart, table, timer\nor so. Only show a page when it truly helps.\n<memory>likes tea</memory>"
+m, t = G.for_the_small_one([{"role": "system", "content": soul}, U("hi")], T)
+assert m[0]["content"] == "## Personality\n\nkind\n\n## Who you are here\n\nRappter. \n<memory>likes tea</memory>", m
+assert [x["function"]["name"] for x in t] == ["ManageMemory", "LongJob", "Web"] and len(t[0]["function"]["parameters"]["properties"]["a"]["description"]) == 70 and len(T[0]["function"]["parameters"]["properties"]["a"]["description"]) == 300
+assert G.for_the_small_one([{"role": "system", "content": "I am Pip.\n## Identity\nmine"}], None) == ([{"role": "system", "content": "I am Pip.\n## Identity\nmine"}], []), "a soul of the person's own stays whole"
+done = lambda v, how="success": json.dumps({"status": how, "message": json.dumps(v)})
+assert G.told_plainly("ManageMemory", 'Successfully stored fact memory in shared memory: "My daughter is called Ada."') == "I'll remember that: My daughter is called Ada."
+assert G.told_plainly("LongJob", done({"planned": [{"job": "Look at the prices.", "when": "Every Monday at 08:00", "next": "Monday 28 December"}], "error": None})) == "Planned. Look at the prices: Every Monday at 08:00, next on Monday 28 December."
+assert G.told_plainly("LongJob", done({"jobs": [], "planned": []})) == "No job is under way, and none is planned."
+assert "sign me in" in G.told_plainly("LongJob", done({"started": [{"job": "Find bikes"}]})) and G.told_plainly("LongJob", done({"error": "Say the time like 08:00."}, "error")) == "Say the time like 08:00."
+assert G.told_plainly("LongJob", json.dumps({"status": "error", "message": "Say what the job is."})) == "Say what the job is." and G.told_plainly("ManageMemory", "Error: no") is None
 print("the gate: %d stay, %d may go, all right" % (len(STAY), len(GO)))

@@ -355,7 +355,8 @@ pub enum Style {
 
 impl Style {
     /// Fork where the system has it; spares on Windows.
-    pub fn default_here() -> Style { if cfg!(unix) { Style::Fork } else { Style::Spares } }
+    /// `SYNAPSE_STYLE=spares` works on a Mac as it does on Windows, to try it there.
+    pub fn default_here() -> Style { if cfg!(unix) && std::env::var("SYNAPSE_STYLE").as_deref() != Ok("spares") { Style::Fork } else { Style::Spares } }
 }
 
 /// How many Python processes Synapse keeps while awake and idle (no chat running).
@@ -467,6 +468,7 @@ impl Synapse {
         };
         cmd.arg("-u").arg(&self.cfg.worker).arg("--kernel").arg(&prof.kernel);
         if !mode.is_empty() { cmd.arg(mode); }
+        if self.cfg.style == Style::Spares { crate::procs::own_group(&mut cmd); }   // what it started ends with it
         if let Some(l) = &prof.layer { cmd.arg("--layer").arg(l); }
         if let Some(site) = &self.cfg.site { cmd.arg("--site").arg(site); }
         #[cfg(windows)]
@@ -756,7 +758,9 @@ impl Synapse {
             // A home with its own kernel, layer or settings gets a fresh worker of its own (the spares hold the default).
             let mut s = if own { self.spawn_python_for("", &prof)? } else { self.take_spare()? };
             let pid = s.child.id();
+            let over = called_off(&job, pid);
             let reply = ask(&mut s, &job);
+            over.store(true, std::sync::atomic::Ordering::SeqCst);
             drop(s.stdin);
             // Guaranteed unload: the worker must exit; if it has not within 10 s it is killed.
             let mut exit = None;
@@ -815,6 +819,19 @@ impl Synapse {
         serde_json::json!({"pids": pids, "count": pids.len(), "rss_kb": rss, "total_rss_mb": rss.iter().sum::<u64>() / 1024,
             "spare_count": {"ready": c.ready, "starting": c.starting, "taken": c.taken, "exited": c.exited}})
     }
+}
+
+/// Until the flag is set: when the sign to end is there (`stop` in the job), or it takes too long, this worker ends at
+/// once with everything it started. The children of a warm parent look for that sign themselves (worker.py).
+fn called_off(job: &serde_json::Value, pid: u32) -> Arc<std::sync::atomic::AtomicBool> {
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (o, sign, t0) = (over.clone(), job["stop"].as_str().map(PathBuf::from), Instant::now());
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(100));
+        if o.load(std::sync::atomic::Ordering::SeqCst) { return; }
+        if sign.as_ref().is_some_and(|s| s.exists()) || t0.elapsed() > LONGEST { return crate::procs::stop_tree_of(pid); }
+    });
+    over
 }
 
 fn ask(s: &mut Spare, job: &serde_json::Value) -> Result<serde_json::Value, String> {

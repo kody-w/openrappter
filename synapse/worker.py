@@ -430,7 +430,7 @@ def answer_from(minds, told, how="normal", code=None):
         for m in [m for m in minds if m.get("here")]:
             try:
                 asked = next((x.get("content") or "" for x in reversed(messages) if x.get("role") == "user"), "")
-                got = _ask_program(m, messages, rules.tools_here(tools, asked), must=True)
+                got = _ask_program(m, *rules.for_the_small_one(messages, rules.tools_here(tools, asked)), must=True)
                 told["answered"] = m["name"]
                 return got
             except Exception as e:
@@ -438,6 +438,40 @@ def answer_from(minds, told, how="normal", code=None):
                 told["failed"].append({"name": m["name"], "why": said[:300]})
         words = "I kept that on this computer because %s, and the AI here couldn't answer it. Nothing was sent anywhere." % why
         return {"choices": [{"index": 0, "message": {"role": "assistant", "content": words}, "finish_reason": "stop"}]}, "on this computer"
+
+    def small_one(m, messages, tools):
+        """The AI here is small. It picks an ability from short texts; then it reads that one whole, and fills in from
+        the person's own words what to hand over. What it can only mean is not left to it to pick."""
+        at = max((i for i, x in enumerate(messages) if x.get("role") == "user"), default=-1)
+        begun = at < 0 or len(messages) > at + 1   # an ability already ran for this
+        few, short = rules.for_the_small_one(messages, tools)
+        ran = [c["function"]["name"] for x in messages[at + 1:] for c in x.get("tool_calls") or []]
+        if begun and ran and set(ran) <= {"ManageMemory", "LongJob", "TakeBack"}:
+            results = [x.get("content") or "" for x in messages[at + 1:] if x.get("role") == "tool"]
+            words = rules.told_plainly(ran[-1], results[-1]) if len(ran) == 1 and results else None
+            if words:
+                return {"choices": [{"index": 0, "message": {"role": "assistant", "content": words}, "finish_reason": "stop"}]}, m.get("label") or m["name"]
+            return _ask_program(m, few, [], must=True)   # done; it only says so
+        asked = str(messages[at].get("content") or "")
+        only, sure = ([], {}) if begun else rules.surely(tools, asked)
+        if only and (sure.get("action") == "list" or sure.get("jobs")):
+            return {"choices": [{"index": 0, "message": {"role": "assistant", "content": None, "tool_calls": [{"id": "call_sure", "type": "function",
+                    "function": {"name": "LongJob", "arguments": json.dumps(sure)}}]}, "finish_reason": "tool_calls"}]}, m.get("label") or m["name"]
+        picked = None
+        if not only:
+            picked = _ask_program(m, few, short)
+            names = [c["function"]["name"] for c in picked[0]["choices"][0]["message"].get("tool_calls") or []]
+            only = [t for t in tools or [] if not begun and (t.get("function") or t).get("name") in names[:1]]
+            if not only or not ((only[0].get("function") or only[0]).get("parameters") or {}).get("properties"):
+                return picked
+        try:
+            full = _ask_program(m, few, only, must=True)
+            for c in full[0]["choices"][0]["message"].get("tool_calls") or []:
+                if c["function"]["name"] == "LongJob":
+                    c["function"]["arguments"] = json.dumps(rules.with_their_words(json.loads(c["function"]["arguments"]), sure, asked))
+            return full
+        except Exception:
+            return picked or _ask_program(m, few, short)
 
     def call(messages, tools=None):
         why = gate.stays(messages)
@@ -449,7 +483,7 @@ def answer_from(minds, told, how="normal", code=None):
             m = line[0]
             try:
                 if m.get("here"):
-                    got = _ask_program(m, messages, tools)
+                    got = small_one(m, messages, tools)
                 else:
                     got = own(sent, tools=tools) if not m.get("argv") else _ask_program(m, sent, tools)
                     gate.put_back(got[0])

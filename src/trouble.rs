@@ -19,7 +19,7 @@ pub fn redact(text: &str, home: &Path) -> String {
     let mut t = text.to_string();
     let h = home.display().to_string();
     if h.len() > 1 {
-        // The home folder only where it ends a path part: /Users/kw is hidden, /Users/kwame is not turned into ~ame.
+        // The home folder only where it ends a path part: /Users/sam is hidden, /Users/samuel is not turned into ~uel.
         let mut out = String::new(); let mut rest = t.as_str();
         while let Some(i) = rest.find(&h) {
             let after = &rest[i + h.len()..];
@@ -119,7 +119,7 @@ pub fn build(home: &Path, user_home: &Path, found: &[crate::find::Found]) -> (St
         let local = chosen.starts_with("http://127.0.0.1:") || chosen.starts_with("http://localhost:");
         b.push_str(&format!("- chosen: {}\n", if local { mind_line(&chosen) } else { "a mind on another computer".into() }));
     }
-    let kernel = home.join("kernel");
+    let kernel = crate::brainstem::retired_kernel(home);
     let unfinished = std::fs::read_dir(&kernel).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().contains("-incomplete-")).count();
     if unfinished > 0 { b.push_str(&format!("- {unfinished} unfinished setup folder(s) in the kernel home\n")); }
     b.push_str("\n**Helpers Find sees:**\n");

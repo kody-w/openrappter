@@ -53,6 +53,10 @@ def _nice(d):
 def line(s, hist, today, local_asks=0):
     """Plain line from a simple count (used when GitHub gives no percent, or as my own estimate)."""
     if not s:
+        if not local_asks:
+            # Nothing counted and GitHub silent: say so, never a made-up "0%" (climb 2026-12-13).
+            return ("I can't see how much free AI you've used right now: GitHub didn't answer. "
+                    "I keep working, and I tell you if it runs out.")
         used = min(100, round(100.0 * local_asks / FREE_CHATS))
         return ("By my own count you've used about %d%% of your free AI for this month. "
                 "After that I keep working with limited intelligence until next month." % used)

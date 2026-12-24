@@ -40,6 +40,8 @@ impl Speaker {
     pub fn new() -> Self { Self::default() }
     pub fn push(&mut self, words: &str) { if !words.trim().is_empty() { self.line.push_back(words.to_string()); } }
     pub fn listening(&mut self, on: bool) { self.listening = on; }
+    /// The person cut in: what was still in line is not said any more.
+    pub fn clear(&mut self) { self.line.clear(); }
     pub fn waiting(&self) -> usize { self.line.len() }
     /// True while a line is being said.
     pub fn speaking(&self) -> bool { self.since.is_some() }

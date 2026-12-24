@@ -21,6 +21,37 @@ def frames(name):
     except OSError: pass
     return out
 
+def _plain(html):
+    html = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", html)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
+
+def screen(day, forget=False):
+    """The tray's record: pages OpenRappter put on its own little screen that day (never anything else on the computer)."""
+    log = os.path.join(os.path.expanduser("~"), ".openrappter", "record", day + ".jsonl"); shown = []
+    try: lines = open(log, encoding="utf-8").read().splitlines()
+    except OSError: lines = []
+    for l in lines:
+        try: e = json.loads(l)
+        except ValueError: continue
+        if e.get("kind") == "screen": shown.append(e)
+    when = "today" if day == time.strftime("%Y-%m-%d") else "on " + time.strftime("%B %d", time.strptime(day, "%Y-%m-%d")).replace(" 0", " ")
+    if forget:
+        gone = 0
+        for e in shown:
+            for p in e.get("refs") or []:
+                if p.endswith(".html") and os.path.isfile(p): os.remove(p); gone += 1
+        return {"ok": True, "line": "I took back %d page%s I showed you %s. My record still says I showed you something, nothing more." % (gone, "" if gone == 1 else "s", when)}
+    if not shown: return {"ok": True, "shown": [], "line": "I showed you no pages %s." % when}
+    out = []
+    for e in shown[-10:]:
+        page = (e.get("refs") or [""])[0]; text = ""
+        try: text = _plain(open(page, encoding="utf-8", errors="replace").read())[:1200]
+        except OSError: text = "(this page was taken back)"
+        out.append({"time": e.get("time"), "what": e.get("what"), "page": page, "text": text})
+    last = out[-1]
+    return {"ok": True, "shown": out, "count": len(shown),
+            "line": "I showed you %d page%s %s. The last, at %s: %s" % (len(shown), "" if len(shown) == 1 else "s", when, str(last["time"])[11:16], last["what"].replace("Showed you a page: ", ""))}
+
 def names(): return sorted(d for d in os.listdir(home()) if os.path.isfile(os.path.join(home(), d, "controller.json"))) if os.path.isdir(home()) else []
 
 def versions(name):
@@ -50,9 +81,9 @@ class RecordAgent(BasicAgent):
         self.metadata = {"name": self.name,
             "description": "The record of everything your controllers did and learned. today says what ran and what was learned today; "
                            "replay shows one version, like 'tidy v1' or 'kaleidoscope v1'; versions lists them; call runs an old version; "
-                           "export saves the whole record to one file.",
+                           "export saves the whole record to one file. screen says what pages you were shown on my little screen (the tray) and what was on them, like 'what did I just see?' or 'what did you show me this morning?'; forget_screen takes those pages back.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["today", "replay", "versions", "call", "export"]},
+                "action": {"type": "string", "enum": ["today", "replay", "versions", "call", "export", "screen", "forget_screen"]},
                 "text": {"type": "string", "description": "replay, versions, call, export: a name and version in one line, like 'tidy v1'."},
                 "name": {"type": "string", "description": "or the controller's name alone"}, "version": {"type": "integer"},
                 "ask": {"type": "object", "description": "call: what to ask the old version."}}, "required": []}}
@@ -62,6 +93,7 @@ class RecordAgent(BasicAgent):
         if not text:   # a mind may name the parts instead of one line: name or controller, and version
             n = kw.get("name") or kw.get("controller") or ""; v = str(kw.get("version") or kw.get("v") or "").lstrip("v")
             text = ("%s v%s" % (n, v) if v else n).strip()
+        if action in ("screen", "forget_screen"): return screen(kw.get("day") or time.strftime("%Y-%m-%d"), forget=action == "forget_screen")
         if action == "today" and text and _parse(text)[0]: action = "replay"   # "kaleidoscope v1" alone means replay it
         if action == "today":
             day = kw.get("day") or time.strftime("%Y-%m-%d"); runs, learned = [], []

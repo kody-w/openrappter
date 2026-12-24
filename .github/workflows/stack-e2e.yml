@@ -1,0 +1,58 @@
+name: stack-e2e
+# BUILD.md M8 / ENGINEERING.md §4: the whole stack, installed the way a person installs it, on clean machines.
+# Only the top layer runs these (and owns bundle.lock). Mirrors the Brainstem's preflight bar: fresh + upgrade,
+# Windows PowerShell 5.1, auth endpoints blocked, and every release tag reinstallable.
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule: [{ cron: "41 6 * * *" }]
+permissions: { contents: read }
+jobs:
+  unix:
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: clean install · flag · upgrade N-1 -> N · rollback · carry · chaos · a real ask
+        run: bash scripts/stack-e2e.sh
+      - name: again with the sign-in and model endpoints blocked (nothing may hang or crash)
+        run: |
+          sudo sh -c 'printf "0.0.0.0 github.com\n0.0.0.0 api.github.com\n0.0.0.0 api.githubcopilot.com\n0.0.0.0 api.individual.githubcopilot.com\n" >> /etc/hosts'
+          python3 -c "import subprocess; subprocess.run(['bash','scripts/stack-e2e.sh'], timeout=900, check=True)"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "stack-e2e-${{ matrix.os }}", path: target/stack-e2e/report.json, if-no-files-found: ignore }
+  windows:
+    strategy: { fail-fast: false, matrix: { shell: [powershell, pwsh] } }
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: installer e2e under Windows PowerShell 5.1
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion
+          ./scripts/stack-e2e.ps1 -Bin target\release\openrappter.exe
+      - name: installer e2e under PowerShell 7
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion
+          ./scripts/stack-e2e.ps1 -Bin target\release\openrappter.exe
+  tags-reinstallable:
+    # Every released tag stays installable forever: each tag's install.sh must still refuse or install cleanly.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          for t in $(git tag -l 'v*' | sort -V | tail -5); do
+            git show "$t:install.sh" > /dev/null 2>&1 || { echo "$t predates the bundle installer"; continue; }
+            git show "$t:install.sh" | sh -n && echo "$t install.sh parses"
+          done

@@ -132,6 +132,12 @@ fn say_built_in_with(text: &str, twin: bool) -> Result<(), String> {
     let words = speakable(text);
     if words.is_empty() { return Err("There were no words to say.".into()); }
     stop();
+    // A test or a proof makes no sound: it takes as long as the words would.
+    if !crate::no_ui::allowed() && cfg!(unix) {
+        *NOW.lock().unwrap_or_else(|e| e.into_inner()) = Command::new("sleep").arg(format!("{:.1}", words.split_whitespace().count() as f64 / 2.8)).spawn().ok();
+        wait();
+        return Ok(());
+    }
     let mut c = if cfg!(target_os = "macos") { Command::new("/usr/bin/say") }
         else if cfg!(windows) { let mut c = Command::new("powershell"); c.args(["-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak([Console]::In.ReadToEnd())"]); c }
         else { let mut c = Command::new("espeak"); c.args(["-f", "/dev/stdin"]); c };

@@ -158,12 +158,33 @@ pub fn held(home: &Path) -> Vec<(String, &'static str)> {
 
 /// Give kept skills (one by name, or "all") to every tool. A tool that already has a skill of that name keeps its
 /// own: nothing is ever replaced. Returns (given, the plain lines).
-pub fn give(home: &Path, user_home: &Path, which: &str) -> Result<(usize, Vec<String>), String> {
+pub fn give(home: &Path, user_home: &Path, which: &str) -> Result<(usize, Vec<String>), String> { give_to(home, user_home, which, None, false) }
+
+/// `give`, only to the tools whose name contains `to` (refused when none does), and with `dry` only the paths it
+/// would write are listed: nothing is written.
+pub fn give_to(home: &Path, user_home: &Path, which: &str, to: Option<&str>, dry: bool) -> Result<(usize, Vec<String>), String> {
     let all = kept(home);
     let back = if which == "all" { held(home) } else { vec![] };
     let names: Vec<String> = if which == "all" { all.into_iter().filter(|n| !back.iter().any(|b| &b.0 == n)).collect() } else if all.iter().any(|n| n == which) { vec![which.to_string()] } else { return Err(format!("No skill named {which} is kept. See them with: openrappter --skills")) };
     let (mut given, mut own, mut lines) = (0, 0, vec![]);
-    let tools = tools(user_home);
+    let mut tools = tools(user_home);
+    if let Some(t) = to {
+        let names: Vec<String> = tools.iter().map(|x| x.0.clone()).collect();
+        tools.retain(|(label, _)| label.to_lowercase().contains(&t.to_lowercase()));
+        if tools.is_empty() { return Err(format!("No helper here is called {t}, so I gave nothing. Helpers here: {}.", if names.is_empty() { "none".into() } else { names.join(", ") })); }
+    }
+    if dry {
+        let mut lines = vec![format!("Nothing was written. This is where {} would go:", if names.len() == 1 { names[0].clone() } else { format!("{} skills", names.len()) })];
+        for (label, folder) in &tools {
+            for name in &names {
+                let dest = folder.join(name);
+                let state = if dest.exists() { " (already there, left alone)" } else { "" };
+                lines.push(format!("{label}: {}{state}", crate::tell::short_path(&dest)));
+            }
+        }
+        lines.push(format!("Next: openrappter --give {which}{}", to.map(|t| format!(" --to {t}")).unwrap_or_default()));
+        return Ok((0, lines));
+    }
     for (label, folder) in &tools {
         let (mut n, mut had) = (0, 0);
         for name in &names {
@@ -287,14 +308,21 @@ pub fn cli(home: &Path, user_home: &Path, args: &[String]) -> Option<i32> {
         offer_give(home, kept_now);
         return Some(0);
     }
-    if let Some(which) = after("--give") {
-        return Some(match give(home, user_home, which) { Ok((_, lines)) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 2 } });
+    if args.iter().any(|a| a == "--give") {
+        let which = after("--give").map(String::as_str).unwrap_or("all");
+        let dry = args.iter().any(|a| a == "--dry-run" || a == "--dry");
+        return Some(match give_to(home, user_home, which, after("--to").map(String::as_str), dry) { Ok((_, lines)) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 2 } });
     }
     if args.iter().any(|a| a == "--take-in") { for l in take_in(home, user_home) { println!("{l}"); } return Some(0); }
-    if let Some(which) = after("--take-back") { println!("{} taken back.", take_back(home, user_home, which)); return Some(0); }
+    if args.iter().any(|a| a == "--take-back") {
+        let which = after("--take-back").map(String::as_str).unwrap_or("all");
+        println!("{} taken back.", take_back(home, user_home, which));
+        return Some(0);
+    }
     if args.iter().any(|a| a == "--shelf") {
         let k = kept(home);
-        println!("{} skills kept.", k.len());
+        println!("{} skills kept{}", k.len(), if k.is_empty() { "." } else { ":" });
+        for n in &k { println!("  {n}"); }
         for l in libraries(home) { let n = l["skills"].as_array().map(|a| a.len()).unwrap_or(0); println!("  {}: {n} {}", l["url"].as_str().unwrap_or("?"), if n == 1 { "skill" } else { "skills" }); }
         for (label, folder) in tools(user_home) {
             let n = k.iter().filter(|n| folder.join(n).join(MARK).is_file()).count();

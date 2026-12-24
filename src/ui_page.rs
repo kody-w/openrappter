@@ -22,6 +22,14 @@ pub const MARK: &str = "|||UI|||";
 pub const MAX: usize = 512 * 1024;
 /// The shell every page is shown in.
 pub const SHELL: &str = include_str!("../ui/shell.html");
+/// The tray's face (TRAY.md): draws the card's own parts inside the shell, through the narrow handle the shell gives it.
+pub const FACE: &str = include_str!("../ui/tray.html");
+
+/// The shell with its face in place, put together once.
+fn shell_with_face() -> &'static str {
+    static S: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    S.get_or_init(|| SHELL.replacen("<!--__FACE__-->", FACE, 1))
+}
 /// The pinned reference reader (kody-w/rapp-1 at vendor/rapp-1/PIN.txt) and this host's own check beside it.
 const TOOL: &[(&str, &str)] = &[
     ("rapp_html.py", include_str!("../vendor/rapp-1/rapp_html.py")),
@@ -127,6 +135,7 @@ pub fn keep(home: &Path, bytes: &[u8]) -> Option<String> {
 /// A page the rappter made, kept with the answer it came with. A plain page becomes an in-place application that
 /// uses no outside site (one file to keep and pass on); a page that already is a container is kept as it is.
 pub fn remember(home: &Path, answer: &str, html: &str) -> Option<String> {
+    if crate::worlds::check_page(html).is_err() { return None; }
     let mut bytes = html.as_bytes().to_vec();
     if !html.contains("id=\"rapp-html-manifest\"") && !html.contains("<!--rapp-html/1 in-place: begin-->") {
         let dir = answers(home); std::fs::create_dir_all(&dir).ok()?;
@@ -143,7 +152,16 @@ pub fn remember(home: &Path, answer: &str, html: &str) -> Option<String> {
     if let Some(up) = idx.parent() { let _ = std::fs::create_dir_all(up); }
     let _ = std::fs::write(&idx, &sha);
     let _ = look(home, &sha);
+    screen_frame(home, &sha, &title_of(answer));
     Some(sha)
+}
+
+/// The tray's record (TRAY.md, "The tray is the only screen"): every page put on the tray's screen is one line in the
+/// Record, pointing at the kept page by its fingerprint, so "what did I just see?" replays exactly that page. Only
+/// pages that passed both doors (glance, worlds) get here; nothing outside OpenRappter's own window is ever recorded.
+pub fn screen_frame(home: &Path, sha: &str, title: &str) {
+    let page = answers(home).join(format!("{sha}.html")).display().to_string();
+    let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "screen", &format!("Showed you a page: {}", title.trim())).refs(&[page]));
 }
 
 /// The page that came with an answer, if one did.
@@ -208,10 +226,10 @@ fn card_sites(parts: &[Value]) -> Vec<String> {
 /// content policy. `focus`: the person opened it, so its typing field may take the keyboard.
 pub fn card(parts: &[Value], focus: bool) -> String {
     let sites = card_sites(parts);
-    let data = json!({"parts": parts, "focus": focus, "csp": csp(&sites)});
+    let data = json!({"parts": parts, "focus": focus, "csp": csp(&sites), "rec": crate::trace::on()});
     // Inside a script element: `<` never appears raw, so no text in the data can end the element.
     let text = data.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026");
-    SHELL.replace("__CSP__", &csp(&sites)).replace("/*__DATA__*/{}", &text)
+    shell_with_face().replacen("__CSP__", &csp(&sites), 1).replacen("/*__DATA__*/{}", &text, 1)
 }
 
 /// The shell with one page in it (a card that is only that page).
@@ -259,10 +277,14 @@ pub enum Msg {
     Type { tag: isize, text: String },
     /// What is typed so far, kept so a redraw never loses it.
     Draft(String),
+    /// A card's page chose one of that card's own options, with a short note (which items, say).
+    Choose { label: String, note: String },
     /// Escape: close the card, as the native card does.
     Close,
     /// The person pressed "Open in a window": the card's page in a window of its own (page_window.rs).
     PopOut,
+    /// The card recorder (trace.rs): something the shell or its page saw while recording.
+    Trace,
 }
 
 /// Read one message from the shell. Sizes are bounded; words are capped so a page cannot flood the mind.
@@ -290,8 +312,10 @@ pub fn parse(raw: &str) -> Option<Msg> {
         "press" => v["tag"].as_i64().filter(|t| (0..100_000).contains(t)).map(|t| Msg::Press(t as isize)),
         "type" => Some(Msg::Type { tag: v["tag"].as_i64().filter(|t| (0..100_000).contains(t))? as isize, text: s("text", 4000)? }),
         "draft" => Some(Msg::Draft(s("text", 4000).unwrap_or_default())),
+        "choose" => Some(Msg::Choose { label: s("label", 200).filter(|t| !t.trim().is_empty())?, note: s("note", 300).unwrap_or_default() }),
         "close" => Some(Msg::Close),
         "popout" => Some(Msg::PopOut),
+        "trace" => Some(Msg::Trace),
         _ => None,
     }
 }
@@ -336,7 +360,7 @@ fn ws_name_ok(n: &str) -> bool {
     !n.is_empty() && n.len() <= 100 && !n.starts_with('.') && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
 }
 
-fn b64_encode(b: &[u8]) -> String {
+pub fn b64_encode(b: &[u8]) -> String {
     const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
     for c in b.chunks(3) {
@@ -418,12 +442,30 @@ pub fn show_later(home: &Path, file: &Path) -> Result<(String, Value), String> {
     let meta = std::fs::metadata(file).map_err(|_| format!("There is no file at {}.", file.display()))?;
     if !meta.is_file() || meta.len() > SHOW_MAX { return Err("That is not a file of at most 16 MB.".into()); }
     let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+    // The one door (glance.rs): a page that would tire the person never shows; its maker gets a fix request.
+    if let crate::glance::Verdict::Fail(p) = crate::glance::now(home, &String::from_utf8_lossy(&bytes), &file.display().to_string()) {
+        return Err(format!("Not shown: it would not fit at a glance ({}). A fix request is in {}.", p.join("; "), home.join("fixes").display()));
+    }
+    // The worlds door (worlds.rs): this screen is one of the person's worlds; a page carrying another's marks never shows.
+    if let Err(why) = crate::worlds::check_page(&String::from_utf8_lossy(&bytes)) { return Err(format!("Not shown: {why}.")); }
     let sha = keep(home, &bytes).ok_or("It could not be kept.")?;
     let verdict = look(home, &sha);
     let title = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "A page".into());
     std::fs::create_dir_all(inbox(home)).map_err(|e| e.to_string())?;
-    std::fs::write(inbox(home).join(&sha), title).map_err(|e| e.to_string())?;
+    // A newer copy of the same file replaces any older one still in line: the person only sees the latest.
+    supersede(home, &title);
+    std::fs::write(inbox(home).join(&sha), &title).map_err(|e| e.to_string())?;
+    screen_frame(home, &sha, &title);
     Ok((sha, verdict))
+}
+
+fn supersede(home: &Path, title: &str) {
+    let Ok(d) = std::fs::read_dir(inbox(home)) else { return };
+    for e in d.filter_map(Result::ok) {
+        if is_sha(&e.file_name().to_string_lossy()) && std::fs::read_to_string(e.path()).is_ok_and(|t| t == title) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// How many pages wait for the card.
@@ -520,6 +562,8 @@ mod tests {
         assert_eq!(parse("not json"), None);
         assert_eq!(parse(r#"{"t":"press","tag":55}"#), Some(Msg::Press(55)));
         assert_eq!(parse(r#"{"t":"press","tag":-1}"#), None);
+        assert_eq!(parse(r#"{"t":"choose","label":"Approve","note":"1,3"}"#), Some(Msg::Choose { label: "Approve".into(), note: "1,3".into() }));
+        assert_eq!(parse(r#"{"t":"choose","label":" "}"#), None);
         assert_eq!(parse(r#"{"t":"type","tag":51,"text":"hi"}"#), Some(Msg::Type { tag: 51, text: "hi".into() }));
         assert_eq!(parse(r#"{"t":"close"}"#), Some(Msg::Close));
         assert_eq!(tool_words("Weather", &json!({"city": "Paris"})), Some(r#"Use the Weather tool with {"city":"Paris"}"#.into()));

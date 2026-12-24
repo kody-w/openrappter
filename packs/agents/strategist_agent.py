@@ -39,6 +39,30 @@ GATES = [
     ("contact", r"\b(issues?|discussions?|contributing|feedback|discord|forum)\b", "a place for feedback",
      "Say where feedback goes (issues or discussions) so launch-day comments have a home."),
 ]
+# A shop, bakery, class or local service is launched to neighbours and customers, not to Hacker News: it is
+# ready when people can see what it costs, how to order and where and when to get it.
+LOCAL_GATES = [
+    ("price", r"\b(price|prices|pricing|cost|costs|\$|€|£|per (cake|order|hour|session|class))\b|[$€£]\s?\d", "prices",
+     "List what it costs; people won't ask, they just won't order."),
+    ("order", r"\b(order|pre-?order|book|booking|reserve|sign up|call us|message us)\b", "how to order or book",
+     "Say exactly how to order: a link, a phone number or 'reply to this post'."),
+    ("where", r"\b(pick ?up|pickup|delivery|address|location|opening hours|hours|open (mon|tue|wed|thu|fri|sat|sun)\w*|at the shop)\b",
+     "where and when to get it (pickup, delivery or opening hours)", "Give the pickup place and times, or the delivery area."),
+    ("photo", r"!\[[^\]]*\]\([^)]+\)|\b(photo|picture|gallery|instagram)\b", "a photo",
+     "Add one good photo; it sells more than any sentence."),
+    ("contact", r"\b(phone|email|e-mail|whatsapp|contact|dm|message)\b", "a way to reach you",
+     "Add a phone number or email so customers can ask before ordering."),
+]
+LOCAL_PHASES = [
+    {"phase": "Prepare", "when": "T-7 to T-2 days", "goal": "Prices, how to order and pickup times are written down.",
+     "gates": ["price", "order", "where"]},
+    {"phase": "Soft launch", "when": "T-2 to T-1 days", "goal": "Five regulars or friends order; fix what confuses them.",
+     "gates": ["contact"]},
+    {"phase": "Local launch", "when": "T-0", "goal": "Post to local groups and your customer list; answer every message that day.",
+     "gates": ["photo"]},
+    {"phase": "Follow-up", "when": "T+1 to T+7 days", "goal": "Thank first customers; ask for a photo or review.",
+     "gates": []},
+]
 PHASES = [
     {"phase": "Prepare", "when": "T-7 to T-2 days", "goal": "Make the first five minutes work for a stranger.",
      "gates": ["install", "license", "demo"]},
@@ -61,7 +85,9 @@ def read(readme):
 
 def plain(s):
     """Markdown inline marks removed: links keep their text; bold, code and trailing list punctuation go."""
-    s = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)  # images and badges go
+    s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"<[^>]+>", "", s)
     s = re.sub(r"(\*\*|__|`)", "", s)
     return s.strip().rstrip(";,:").strip()
 
@@ -80,15 +106,17 @@ def profile(text):
     return {"name": name, "tagline": tagline, "features": features}
 
 
-def plan(readme, launch_date=""):
+def plan(readme, launch_date="", kind="software"):
     text = read(readme)
-    found = {k: bool(re.search(rx, text, re.I | re.M)) for k, rx, _, _ in GATES}
-    info = {k: (what, fix) for k, _, what, fix in GATES}
+    local = kind not in ("", "software")
+    gates, phase_list = (LOCAL_GATES, LOCAL_PHASES) if local else (GATES, PHASES)
+    found = {k: bool(re.search(rx, text, re.I | re.M)) for k, rx, _, _ in gates}
+    info = {k: (what, fix) for k, _, what, fix in gates}
     phases = []
-    for ph in PHASES:
+    for ph in phase_list:
         phases.append(dict(ph, gates=[{"gate": g, "needs": info[g][0], "status": "pass" if found[g] else "fail"} for g in ph["gates"]]))
     risks = [{"risk": f"Missing from the README: {info[k][0]}", "fix": info[k][1]} for k, ok in found.items() if not ok]
-    return {"project": profile(text), "launch_date": launch_date, "phases": phases, "risks": risks,
+    return {"project": profile(text), "launch_date": launch_date, "phases": phases, "risks": risks, "kind": kind or "software",
             "ready": not risks, "gates_passed": sum(found.values()), "gates_total": len(found)}
 
 
@@ -105,11 +133,11 @@ class StrategistAgent(BasicAgent):
         }
         super().__init__(name=self.name, metadata=self.metadata)
 
-    def perform(self, readme="", launch_date="", home=None, **kwargs):
+    def perform(self, readme="", launch_date="", kind="software", home=None, **kwargs):
         try:
             if not readme.strip():
                 raise ValueError("pass readme: a README path or its text")
-            result = plan(readme, launch_date)
+            result = plan(readme, launch_date, kind)
         except Exception as e:
             result = {"error": f"{type(e).__name__}: {e}"}
         return json.dumps(result, ensure_ascii=False)

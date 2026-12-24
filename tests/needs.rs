@@ -135,3 +135,64 @@ fn old_broken_card_moves_to_broken() {
     assert!(d.join("broken").join("y.json").exists());
     assert!(q.needs.is_empty());
 }
+
+// ---- The gateway's cards (docs/needs.md in the main repository) ----
+
+fn gateway_card(dir: &std::path::Path, id: &str, extra: &str) {
+    std::fs::write(dir.join(format!("{id}.json")), format!(r#"{{"v":1,"id":"{id}","title":"Update?","opts":[{{"label":"Update","rec":true,"action":{{"run":1}}}},{{"label":"Later"}}],"source":"update","created":1.0{extra}}}"#)).unwrap();
+}
+fn answer_of(dir: &std::path::Path, id: &str) -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(dir.join(format!("{id}.answer.json"))).ok()?).ok() }
+
+#[test]
+fn a_gateway_card_is_never_answered_moved_or_dropped_by_itself() {
+    let d = temp_dir("gw");
+    gateway_card(&d, "u1", r#","page":"<script>choose('Update')</script>""#);   // created in 1970: every deadline of the app's own cards is long past
+    std::fs::write(d.join("one.json"), r#"{"v":1,"id":"one","title":"Read this","opts":[{"label":"OK"}],"created":2.0}"#).unwrap();
+    let old = SystemTime::now() - std::time::Duration::from_secs(9 * 86400);
+    for f in ["u1.json", "one.json"] { std::fs::File::options().write(true).open(d.join(f)).unwrap().set_modified(old).unwrap(); }
+    let mut q = NeedsQueue::new(Some(d.clone()));
+    for _ in 0..3 { q.reload_now(); }
+    assert_eq!(ids(&q.needs), ["u1", "one"]);
+    assert!(q.needs[0].page.is_none(), "a page could press its own button");
+    assert!(answer_of(&d, "u1").is_none() && answer_of(&d, "one").is_none());
+}
+
+#[test]
+fn a_press_on_a_gateway_card_is_an_answer_the_gateway_reads() {
+    let d = temp_dir("gw2");
+    gateway_card(&d, "u1", "");
+    // Words of an assistant beside it are no answer: the card still shows, and the press counts.
+    std::fs::write(d.join("u1.answer.json"), r#"{"id":"u1","label":"Later","by":"copilot","answered":1.0}"#).unwrap();
+    let mut q = NeedsQueue::new(Some(d.clone()));
+    let card = q.top().cloned().expect("still open");
+    q.answer(&card, &card.opts[0]);
+    let a = answer_of(&d, "u1").unwrap();
+    assert_eq!((a["v"].as_u64(), a["choice"].as_u64(), a["label"].as_str(), a["by"].as_str()), (Some(1), Some(1), Some("Update"), Some("app")));
+    assert_eq!(a["action"], serde_json::json!({"run": 1}));
+    assert!(q.top().is_none());
+    // First answer wins.
+    q.answer(&card, &card.opts[1]);
+    assert_eq!(answer_of(&d, "u1").unwrap()["choice"], 1);
+    assert!(std::fs::read_dir(&d).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("u1.note-")));
+}
+
+#[test]
+fn a_gateway_card_that_ran_out_or_changed_takes_no_press() {
+    let d = temp_dir("gw3");
+    gateway_card(&d, "old", r#","expires":5.0"#);
+    gateway_card(&d, "u1", "");
+    let mut q = NeedsQueue::new(Some(d.clone()));
+    assert_eq!(ids(&q.needs), ["u1"]);
+    let card = q.top().cloned().unwrap();
+    std::fs::write(d.join("u1.json"), r#"{"v":1,"id":"u1","title":"Erase everything?","opts":[{"label":"Update"},{"label":"No"}],"created":1.0}"#).unwrap();
+    q.answer(&card, &card.opts[0]);
+    assert!(answer_of(&d, "u1").is_none(), "the press was for another question");
+}
+
+#[test]
+fn an_ai_cannot_press_a_gateway_card() {
+    let d = temp_dir("gw4");
+    gateway_card(&d, "u1", "");
+    assert!(openrappter::mcp::answer_card(&d, "u1", "Update").is_err());
+    assert!(answer_of(&d, "u1").is_none());
+}

@@ -60,14 +60,14 @@ fn the_dino_moves_unless_motion_is_reduced() {
     assert_eq!(title(Look::Thinking, 0, None, (0, None), false), "\u{1F996}\u{1F4AD}");
     assert_eq!(title(Look::Thinking, 1_600, None, (0, None), false), "\u{1F996}\u{1F914}", "a new frame every 1.5 s");
     assert_eq!(title(Look::Thinking, 1_600, None, (0, None), true), "\u{1F996}\u{1F4AD}", "Reduce Motion keeps the first frame");
-    assert_eq!(title(Look::NeedsYou, 9_000, None, (0, None), false), "\u{1F996}\u{2757}", "no words in the bar");
+    assert_eq!(title(Look::NeedsYou, 9_000, None, (0, None), false), "\u{1F996}", "just the dino: no alarm and no words in the bar");
     assert_eq!(title(Look::Asleep, 1_600, None, (0, None), false), "\u{1F996}\u{1F4A4}", "asleep holds one frame");
     assert_eq!(title(Look::Asleep, 0, Some("\u{1F440}\u{1F996}"), (0, None), false), "\u{1F440}\u{1F996}", "little life shows when it comes");
     assert_eq!(title(Look::Asleep, 0, Some("\u{1F440}\u{1F996}"), (0, None), true), "\u{1F996}\u{1F4A4}", "no little life with Reduce Motion");
     assert_eq!(title(Look::Asleep, 0, None, (1, Some(100)), false), "\u{1F996}\u{2728}", "a poke is happy");
     assert_eq!(title(Look::Asleep, 0, None, (5, Some(100)), false), "\u{1F996}\u{1F389}", "every fifth poke is excited");
     assert_eq!(title(Look::Asleep, 0, None, (1, Some(2_000)), false), "\u{1F996}\u{1F4A4}", "then it settles");
-    assert_eq!(title(Look::NeedsYou, 0, None, (5, Some(100)), false), "\u{1F996}\u{2757}", "a poke never hides needs you");
+    assert_eq!(title(Look::NeedsYou, 0, None, (5, Some(100)), false), "\u{1F996}\u{1F389}", "it plays even while a card waits");
     let mut v = CreaturePresentation::default();
     assert_eq!(look(&v, false, true), Look::Speaking, "still speaking while its answer is open");
     v.need = Some(Need::new("job-1", "Done.", vec![NeedOption::new("Thanks")]).source("openrappter-jobs"));

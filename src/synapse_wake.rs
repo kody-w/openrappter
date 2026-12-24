@@ -63,16 +63,19 @@ pub struct Settings {
     /// moves in and keeps its port).
     #[serde(default)]
     pub extra_old_ports: Vec<u16>,
-    /// Most homes awake at the same moment (team, jury, branch included). A wake that cannot start within
-    /// about 2 s is refused, never queued. Default 20.
+    /// Most homes awake at the same moment (team, jury, branch included). The rest wait in line. Default 20.
     #[serde(default = "twenty")]
     pub max_wakes: usize,
+    /// How long a chat waits in line for a free place before it is refused. Default 2000.
+    #[serde(default = "two_seconds")]
+    pub wait_ms: u64,
     /// Other computers, by name: the command that sends one chat there. Synapse adds `--home <home> <text>`.
     /// Example: {"pc": ["ssh", "my-pc-lan", "C:\\synapse\\synapse.exe", "ask", "--root", "C:\\synapse"]}.
     #[serde(default)]
     pub machines: std::collections::BTreeMap<String, Vec<String>>,
 }
 fn twenty() -> usize { 20 }
+fn two_seconds() -> u64 { crate::synapse_swarm::WAKE_WAIT_MS }
 fn yes() -> bool { true }
 fn two() -> usize { 2 }
 fn ten_minutes() -> u64 { 600 }

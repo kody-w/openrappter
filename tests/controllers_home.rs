@@ -9,7 +9,7 @@ fn first_start_makes_the_registry_and_never_overwrites() {
     let reg = root.join("controllers").join("registry.json");
     let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&reg).unwrap()).unwrap();
     let mut names: Vec<_> = v["controllers"].as_object().unwrap().keys().cloned().collect(); names.sort();
-    assert_eq!(names, vec!["ergonomics", "find", "kaleidoscope", "lungs", "memory-watch", "record", "set-one-up", "switch", "teach", "teach-me", "tidy", "usage-left"]);
+    assert_eq!(names, vec!["ask", "decide", "ergonomics", "find", "kaleidoscope", "lungs", "memory-watch", "record", "relay", "set-one-up", "switch", "teach", "teach-me", "tidy", "usage-left"]);
     assert_eq!(v["controllers"]["lungs"]["alias_of"], "tidy");
     fs::write(&reg, "{\"controllers\": {\"mine\": {}}}").unwrap();
     assert!(controllers_home(&root));

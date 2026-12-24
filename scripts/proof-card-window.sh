@@ -14,6 +14,7 @@ rm -rf "$OUT"; mkdir -p "$OUT/home/.openrappter"
 cp "$PAGE" "$OUT/desktop.html"
 export HOME="$OUT/home" OPENRAPPTER_MIND="http://127.0.0.1:9" OPENRAPPTER_PERMS_FAKE="mic,screen,ax" OPENRAPPTER_PAGE_PROOF=1 OPENRAPPTER_CHECK=1
 printf 'opened\n' > "$HOME/.openrappter/opened"
+mkdir -p "$HOME/.openrappter/onboarding"; printf '1\n' > "$HOME/.openrappter/onboarding/welcomed"   # not a first launch: no welcome page ahead of ours
 shot() {   # only that one window, by its number; never a rectangle of the screen
   [ -n "$1" ] || { echo "no picture: no window"; return; }
   for _ in 1 2 3 4 5; do screencapture -x -o -l"$1" "$2" 2>/dev/null && { echo "picture: $2"; return; }; sleep 1; done; echo "no picture: $2"

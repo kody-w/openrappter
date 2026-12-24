@@ -1,0 +1,1 @@
+101 warnings at rustc/clippy 1.100.1 (gates.yml pins this toolchain for the lint job). Lower it when you fix some.

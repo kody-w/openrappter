@@ -88,7 +88,7 @@ fn show_puts_a_checked_file_in_line_for_the_card_once() {
     if openrappter::jobs::python().is_none() { return; }
     let h = home("show");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_openrappter")).args(["--show", fixture("tidy.html").to_str().unwrap()])
-        .env("OPENRAPPTER_HOME", &h).output().unwrap();
+        .env("OPENRAPPTER_HOME", &h).env("OPENRAPPTER_GLANCE", "off").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{said} {}", String::from_utf8_lossy(&out.stderr));
     assert!(said.contains("rapp-html/1 container, checked") && said.contains("It is in the card now."), "{said}");

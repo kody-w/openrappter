@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Always loaded: the kernel's own and OpenRappter's own hands.
-pub const CORE: [&str; 6] = ["basic_agent.py", "context_memory_agent.py", "manage_memory_agent.py", "shelf_agent.py", "controller_shelf_agent.py", "show_page_agent.py"];
+pub const CORE: [&str; 8] = ["take_back_agent.py", "lead_agent.py", "basic_agent.py", "context_memory_agent.py", "manage_memory_agent.py", "shelf_agent.py", "controller_shelf_agent.py", "show_page_agent.py"];
 /// How many abilities may be loaded at once, beyond the core (see `docs/shelves.md` for why this number).
 pub const CAP: usize = 12;
 /// Unused this many days: back on the shelf.
@@ -27,13 +27,18 @@ pub const LEARNED: &str = "Skills I learned";
 
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
-/// The agent name the kernel registers for a file: its metadata "name", else the file name without `_agent.py`.
+/// The agent name the kernel registers for a file: `self.name = "X"`, else the first `"name": "X"` that is not a package
+/// name (`@who/what`), else the file name without `_agent.py`.
 pub fn agent_name(p: &Path) -> String {
     let text = std::fs::read_to_string(p).unwrap_or_default();
-    let re_name = text.find("\"name\"").and_then(|i| {
-        let rest = &text[i + 6..]; let q = rest.find('"')?; let rest = &rest[q + 1..]; let e = rest.find('"')?; Some(rest[..e].to_string())
-    });
-    re_name.filter(|n| !n.is_empty()).unwrap_or_else(|| p.file_name().map(|f| f.to_string_lossy().trim_end_matches("_agent.py").to_string()).unwrap_or_default())
+    // The words in quotes right after `mark` and its sign; None when something else (a variable) stands there.
+    let after = |mark: &str, sign: char| text.match_indices(mark).filter_map(|(i, _)| {
+        let rest = text[i + mark.len()..].trim_start().strip_prefix(sign)?.trim_start();
+        let q = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        rest[1..].split_once(q).map(|(n, _)| n.to_string())
+    }).find(|n| !n.is_empty() && !n.starts_with('@'));
+    after("self.name", '=').or_else(|| after("\"name\"", ':')).or_else(|| after("'name'", ':'))
+        .unwrap_or_else(|| p.file_name().map(|f| f.to_string_lossy().trim_end_matches("_agent.py").to_string()).unwrap_or_default())
 }
 
 /// One ability: its file, the shelf it lives on (None = loaded), and its name.
@@ -155,10 +160,15 @@ fn words_of(p: &Path) -> String {
     format!("{} {}", fname(p).replace('_', " "), d)
 }
 
+/// Words every question has: they say nothing about which ability is needed.
+const SMALL_WORDS: [&str; 46] = ["what", "when", "where", "which", "about", "know", "this", "that", "these", "those", "with", "from", "have", "your", "yours", "mine",
+    "does", "doing", "tell", "please", "could", "would", "should", "there", "their", "then", "than", "them", "they", "just", "only", "some", "into", "will", "were",
+    "been", "want", "need", "make", "give", "like", "sentence", "answer", "word", "words", "here"];
+
 /// Bring down from their shelves the abilities this ask needs (up to `room`), best match first. A word counts when
 /// it has 4 or more letters and appears in the ability's name or description. Returns the files brought down.
 pub fn bring_for(home: &Path, agents: &Path, ask: &str, room: usize) -> Vec<String> {
-    let words: Vec<String> = ask.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4).map(String::from).collect();
+    let words: Vec<String> = ask.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4 && !SMALL_WORDS.contains(w)).map(String::from).collect();
     if words.is_empty() { return vec![]; }
     let mut scored: Vec<(usize, Ability)> = list(agents).into_iter().filter_map(|a| {
         let shelf = a.shelf.clone()?;
@@ -174,8 +184,17 @@ pub fn bring_for(home: &Path, agents: &Path, ask: &str, room: usize) -> Vec<Stri
     files.into_iter().filter(|f| agents.join(f).is_file()).collect()
 }
 
-/// The creature's own Brainstem's agents folder under an OpenRappter home.
-pub fn agents_dir(home: &Path) -> PathBuf { home.join("kernel").join("src").join("rapp_brainstem").join("agents") }
+/// Bring this one ability down from its shelf.
+pub fn take_down(home: &Path, agents: &Path, file: &str) -> bool {
+    let Some(a) = list(agents).into_iter().find(|a| a.file == file) else { return false };
+    let Some(shelf) = a.shelf else { return true };
+    let n = apply(home, agents, vec![Move { from: shelf, to: String::new(), file: a.file }]);
+    if n > 0 { used(home, &[file.to_string()]); }
+    n > 0
+}
+
+/// The agents folder abilities come down into: the person's Brainstem's (brainstem.rs). `home` is kept for callers.
+pub fn agents_dir(home: &Path) -> PathBuf { crate::brainstem::agents_dir_for_home(home) }
 
 /// A fingerprint of a file's bytes (FNV-1a): tells an untouched copy from one the person changed.
 fn print_of(p: &Path) -> Option<String> {
@@ -360,6 +379,20 @@ mod tests {
         assert_eq!(line(&a), "I have 2 abilities: 1 ready, 1 on the shelf.");
     }
 
+    #[test]
+    fn a_name_is_the_agents_own_and_never_its_packages() {
+        let d = std::env::temp_dir().join(format!("or-agent-name-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for (body, want) in [
+            ("m = {\"name\": \"@openrappter/lead_agent\"}\nself.name = \"Lead\"\nx = {\"name\": self.name, \"description\": \"D\"}", "Lead"),
+            ("self.name = 'ContextMemory'\nx = {\"name\": self.name, \"description\": \"D\"}", "ContextMemory"),
+            ("x = {\"name\": \"Whale\"}", "Whale"), ("x = 1", "sea"),
+        ] {
+            let f = d.join("sea_agent.py"); std::fs::write(&f, body).unwrap();
+            assert_eq!(agent_name(&f), want);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
     #[test]
     fn two_loaded_files_never_share_an_agent_name() {
         let (h, a) = nest("dup");

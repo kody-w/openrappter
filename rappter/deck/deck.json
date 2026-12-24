@@ -1,0 +1,26 @@
+{
+  "deck": "Hatchling",
+  "cards": [
+    {
+      "file": "shelf_agent.py.card.Hatchling",
+      "agent": "shelf_agent.py",
+      "name": "Shelf",
+      "seed": 3703472548206609924,
+      "incantation": "BADGE GLOW FRIDGE STEAD PULSAR VALOR RUNE"
+    },
+    {
+      "file": "controller_shelf_agent.py.card.Hatchling",
+      "agent": "controller_shelf_agent.py",
+      "name": "Controller Shelf",
+      "seed": 6487236200741470208,
+      "incantation": "FORGE FORGE FRIDGE ZIGGURAT POTION AMISS SMELT"
+    },
+    {
+      "file": "show_page_agent.py.card.Hatchling",
+      "agent": "show_page_agent.py",
+      "name": "Show Page",
+      "seed": 18225728287131303936,
+      "incantation": "FORGE FORGE FRIDGE WILD RHYME SPLINTER BIND"
+    }
+  ]
+}

@@ -241,9 +241,7 @@ fn old_rest_cannot_collapse_new_listen_or_card() {
 fn only_one_question_can_be_in_flight() {
     let mut state = ready();
     let first = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "First question".into())));
-    assert_eq!(state.send(Ev::KeyDown(TalkMode::Ask)), NONE);
     assert_eq!(state.send(Ev::Submit(TalkMode::Ask, "Second question".into())), NONE);
-    state.send(Ev::KeyUp(TalkMode::Ask));
     assert_eq!(state.presentation.posture, Posture::Thinking);
     state.send(Ev::Replied(first, Ok(reply("First answer"))));
     assert_eq!(state.history.iter().map(|h| h["content"].as_str()).collect::<Vec<_>>(), ["First question", "First answer"]);
@@ -484,4 +482,34 @@ fn a_sign_in_waits_at_most_ten_minutes() {
     state.send(Ev::Wake(W::GiveUp(id)));
     assert_ne!(need_id(&state), Some("creature:signing-in"), "the waiting card is cleared");
     assert!(state.presentation.line.contains("Choose Sign me in"));
+}
+
+#[test]
+fn talking_while_it_thinks_adds_to_the_question_and_a_slip_of_the_key_loses_nothing() {
+    let mut state = ready();
+    let first = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "Plan my Friday".into())));
+    let listen = start_listening(&mut state, TalkMode::Ask);
+    assert_eq!(state.send(Ev::Replied(first, Ok(reply("The old answer")))), NONE, "the answer on its way is dropped");
+    state.send(Ev::KeyUp(TalkMode::Ask));
+    let asked = state.send(Ev::Heard(listen, "without the dentist".into()));
+    assert!(asked.iter().any(|e| matches!(e, E::Chat(_, q, _, _) if q.contains("Plan my Friday") && q.contains("without the dentist"))), "{asked:?}");
+    // Only touched: the same question goes on.
+    let id = match state.send(Ev::KeyDown(TalkMode::Ask)).last() { Some(E::Authorize(id)) => *id, e => panic!("{e:?}") };
+    state.send(Ev::KeyUp(TalkMode::Ask));
+    let again = state.send(Ev::Authorized(id, HearingPermission::Allowed));
+    assert!(again.iter().any(|e| matches!(e, E::Chat(_, q, _, _) if q.contains("Plan my Friday"))), "{again:?}");
+}
+
+#[test]
+fn what_is_said_over_the_answer_is_the_next_question_and_stop_is_only_quiet() {
+    let mut state = ready();
+    let first = effect_id(&state.send(Ev::Submit(TalkMode::Ask, "Plan my week".into())));
+    assert_eq!(state.send(Ev::CutIn("too early".into())), NONE, "nothing is being said yet");
+    state.send(Ev::Replied(first, Ok(reply("A long answer"))));
+    let asked = state.send(Ev::CutIn("what about tomorrow".into()));
+    let id = asked.iter().find_map(|e| match e { E::Chat(id, q, _, _) if q.contains("what about tomorrow") => Some(*id), _ => None }).expect("asked");
+    assert!(state.asked_by_voice(id), "and it is answered aloud");
+    state.send(Ev::Replied(id, Ok(reply("Free."))));
+    let quiet = state.send(Ev::CutIn("".into()));
+    assert!(quiet.contains(&E::StopVoice) && !quiet.iter().any(|e| matches!(e, E::Chat(..))), "{quiet:?}");
 }

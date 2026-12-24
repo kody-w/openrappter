@@ -19,7 +19,10 @@ pub struct Quiet {
 fn file(home: &Path) -> PathBuf { home.join("quiet.json") }
 
 impl Quiet {
-    pub fn load(home: &Path) -> Self { std::fs::read(file(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+    pub fn load(home: &Path) -> Self {
+        std::fs::read(file(home)).ok().and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(Self { quiet: true, in_row: 0 })
+    }
     pub fn save(&self, home: &Path) { let _ = std::fs::create_dir_all(home); let _ = std::fs::write(file(home), serde_json::to_vec(self).unwrap_or_default()); }
     /// A card that showed by itself was closed without a look. True when this one made it quiet.
     pub fn dismissed(&mut self) -> bool {
@@ -55,7 +58,11 @@ mod tests {
     #[test]
     fn quiet_survives_a_restart() {
         let h = std::env::temp_dir().join(format!("quiet-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h);
-        assert_eq!(Quiet::load(&h), Quiet::default());
+        let mut initial = Quiet::load(&h);
+        assert!(initial.quiet);
+        initial.resume();
+        initial.save(&h);
+        assert!(!Quiet::load(&h).quiet);
         let mut q = Quiet::default(); for _ in 0..IN_ROW { q.dismissed(); } q.save(&h);
         assert!(Quiet::load(&h).quiet);
         let _ = std::fs::remove_dir_all(&h);

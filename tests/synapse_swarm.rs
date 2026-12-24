@@ -89,7 +89,7 @@ fn root_with_home(name: &str) -> (std::path::PathBuf, std::sync::Arc<Synapse>) {
     std::fs::write(h.join("memory").join("old.json"), "old").unwrap();
     let sy = Synapse::new(Config { root: root.clone(), kernel: "k".into(), python: "p".into(), worker: "w".into(),
         layer: None, spares: 1, main_port: 0, style: Style::Spares, keep_pinned: true, site: None, model: None,
-        max_wakes: 20, socket: None, machines: Default::default() });
+        max_wakes: 20, wait_ms: 2000, socket: None, machines: Default::default() });
     (root, sy)
 }
 
@@ -153,4 +153,21 @@ fn repo_pointers_are_personal_and_exact() {
     assert!(parse_card(&format!(r#"{{"name":"t","repo":"kody-w/a","sha":"{sha}"}}"#)).is_ok());
     assert!(parse_card(r#"{"name":"t","repo":"kody-w/a"}"#).is_err());
     assert!(parse_card(&format!(r#"{{"name":"t","repo":"microsoft/a","sha":"{sha}"}}"#)).is_err());
+}
+
+#[test]
+fn the_line_lets_a_person_go_first_and_keeps_the_order() {
+    let g = WakeGate::new(1);
+    let order = std::sync::Mutex::new(vec![]);
+    let held = g.take(Duration::from_millis(10)).unwrap();
+    std::thread::scope(|s| {
+        for (n, (name, rank)) in [("work-1", BACKGROUND), ("work-2", BACKGROUND), ("person-1", PERSON), ("person-2", PERSON)].into_iter().enumerate() {
+            let (g, order) = (&g, &order);
+            s.spawn(move || { let _t = g.take_as(rank, Duration::from_secs(10)).unwrap(); order.lock().unwrap().push(name); });
+            while g.waiting() <= n { std::thread::sleep(Duration::from_millis(1)); }
+        }
+        drop(held);
+    });
+    assert_eq!(*order.lock().unwrap(), vec!["person-1", "person-2", "work-1", "work-2"]);
+    assert_eq!((g.running(), g.waiting()), (0, 0));
 }

@@ -5,12 +5,11 @@ A ready set of helpers (Brainstems) that work together. Each one is its own room
 and memory. One does the work, another checks it, and you see the result after the check.
 
 **Is it free?**
-OpenRappter has no account, bill or AI key of its own. Answers from a model count against your own GitHub Copilot
-plan, like any other Copilot chat. The starter packs' first runs use no model at all.
+OpenRappter has no account, bill or AI key of its own. Answers count against the AI plans you already have. The starter packs' first runs use no model at all.
 
 **Do I need GitHub Copilot?**
-For the built-in Brainstem, yes. Without it, another AI you already use (Claude Code, Copilot CLI, Codex and others)
-can take waiting jobs: `openrappter --next-job`, then `openrappter --job-answer <id> -`.
+No. It also answers with Claude Code when you are signed in to it, and on a new enough Mac with Apple's own model, which
+runs on the Mac itself. Any other AI you use can take waiting jobs: `openrappter --next-job`, then `openrappter --job-answer <id> -`.
 
 **Is it better than a single coding agent?**
 We have not published a same-task comparison yet, so we don't claim that. What we can say: in our test, the pack
@@ -34,6 +33,3 @@ nothing about users, revenue or valuation.
 
 **I used OpenRappter before. Do I need to do anything?**
 No. The program name, commands, app folder and saved files are unchanged. See [the Pack name](pack.md).
-
-**This is a release candidate. What does that mean?**
-It may still change before the final release. Please report problems ([troubleshooting](troubleshooting.md)).

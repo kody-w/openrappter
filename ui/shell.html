@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="__CSP__">
 <meta name="color-scheme" content="light dark">
-<title>OpenRappter Pack page</title>
+<title>OpenRappter</title>
 <!-- The card's shell (src/ui_page.rs). Trusted: it ships inside the app and is the only thing that talks to the app.
      The page it shows is not trusted: it runs in a sandboxed frame (allow-scripts only: its own opaque origin, no
      popups, no forms, no top navigation) under the same content policy, and reaches the app only by asking here. -->
@@ -12,6 +12,10 @@
   body { padding: 0 0 4px; }
   .badge { font-size: 11px; opacity: .7; margin: 0 0 6px; }
   .page { display: block; width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 10px; background: Canvas; }
+  body.owned .badge, body.owned .pagebox > .bar { display: none; }
+  body.rec * { caret-color: transparent; }
+  body.rec::before { content: '\25cf  Recording'; position: fixed; top: 4px; left: 50%; transform: translateX(-50%); z-index: 9; font: 600 11px -apple-system, sans-serif; color: #ff453a; pointer-events: none; }
+  body.owned .page { border: 0; border-radius: 0; background: transparent; }
   .bar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
   button { font: inherit; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--soft); color: inherit; cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -24,18 +28,6 @@
   img, video { max-width: 100%; border-radius: 8px; }
   .still { height: 200px; }
   .note { font-size: 11px; opacity: .65; margin-top: 8px; }
-  /* The card's own parts, as the native card draws them: 12 points apart, full-width buttons. */
-  #out > * + * { margin-top: 12px; }
-  .l { margin: 0; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-user-select: text; user-select: text; }
-  .s11 { font-size: 11px; } .s12 { font-size: 12px; } .s13 { font-size: 13px; } .s14 { font-size: 14px; } .s15 { font-size: 15px; } .s17 { font-size: 17px; } .s18 { font-size: 18px; }
-  .b { font-weight: 700; } .secondary { opacity: .6; } .attention { color: #ff9f0a; }
-  .rule { border: 0; border-top: 1px solid var(--line); margin-left: 0; margin-right: 0; }
-  button.wide { display: block; width: 100%; min-height: 28px; border-radius: 6px; font-weight: 500; }
-  button.wide.primary { font-weight: 600; }
-  button:focus-visible, .field:focus-visible, .check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .check { display: flex; align-items: center; gap: 6px; }
-  .field { width: 100%; box-sizing: border-box; border: 0; background: transparent; color: inherit; font: inherit; padding: 2px 0; outline: none; }
-  .field.s13 { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   body.win { padding: 8px 10px; box-sizing: border-box; height: 100vh; }
   body.win #out { display: flex; flex-direction: column; height: 100%; }
@@ -44,6 +36,7 @@
   .asked { outline: 2px solid var(--accent); }
 </style></head>
 <body><main id="out" aria-live="polite"></main>
+<!--__FACE__-->
 <script type="application/json" id="data">/*__DATA__*/{}</script>
 <script>
 (function () {
@@ -86,7 +79,10 @@
   function ask(words) { var now = Date.now(); if (!words || now - lastAsk < 2000) return false; lastAsk = now; send({ t: 'ask', text: String(words) }); return true; }
 
   // ---- The page: MCP Apps (JSON-RPC over postMessage) and rapp-cartridge/1.0 ----
-  function toPage(m) { if (frame && frame.contentWindow) frame.contentWindow.postMessage(m, '*'); }
+  function toPage(m) { if (D.rec && m && m.type !== 'rapp:trace') trace('to-page', m); if (frame && frame.contentWindow) frame.contentWindow.postMessage(m, '*'); }
+  // The card recorder (trace.rs): while it is on, what happens here goes to the app, which keeps it.
+  function trace(what, data) { if (D.rec) send({ t: 'trace', what: String(what), data: small(data) }); }
+  function small(d) { var j = JSON.stringify(d == null ? {} : d) || '{}'; return j.length <= 30000 ? JSON.parse(j) : { cut: true, start: j.slice(0, 30000) }; }
   function rpcResult(id, result) { toPage({ jsonrpc: '2.0', id: id, result: result }); }
   function rpcError(id, code, message) { toPage({ jsonrpc: '2.0', id: id, error: { code: code, message: message } }); }
   function wordsOf(p) {
@@ -101,7 +97,7 @@
     if (m.method && m.id !== undefined && m.id !== null) {
       switch (m.method) {
         case 'ui/initialize':
-          return rpcResult(m.id, { protocolVersion: p.protocolVersion || '2026-01-26', hostInfo: { name: 'OpenRappter Pack', version: '1' },
+          return rpcResult(m.id, { protocolVersion: p.protocolVersion || '2026-01-26', hostInfo: { name: 'OpenRappter', version: '1' },
             hostCapabilities: { openLinks: {}, serverTools: {}, logging: {} },
             hostContext: { theme: dark ? 'dark' : 'light', displayMode: 'inline', availableDisplayModes: ['inline'],
               locale: navigator.language, platform: 'desktop', containerDimensions: { maxWidth: 360 } } });
@@ -150,6 +146,29 @@
         var name = m.tool || a.agent || a.tool || '';
         if (!validName(name)) return toPage({ type: 'rapp:invoke:result', id: id, error: 'not_allowed: name the agent' });
         return tool(name, a, function (r) { toPage(r.ok ? { type: 'rapp:invoke:result', id: id, result: r.text } : { type: 'rapp:invoke:result', id: id, error: r.text }); });
+      case 'rapp:owns_choices':
+        // The page draws the whole card: its own choices, no frame, no second row of buttons.
+        document.body.classList.add('owned');
+        var labels = [];
+        document.querySelectorAll('button').forEach(function (b) {
+          var t = (b.textContent || '').trim(); if (t && t !== '\u22ef') labels.push(t);
+          b.style.display = 'none';
+        });
+        var t = document.querySelector('.tuck'); if (t) t.style.display = 'none';
+        toPage({ type: 'rapp:controls', labels: labels });
+        return size();
+      case 'rapp:tap':
+        // The page's own copy of a built-in control: run the real one, found by its words.
+        var want = String(m.label || ''), hit = null;
+        document.querySelectorAll('button').forEach(function (b) { if ((b.textContent || '').trim() === want) hit = b; });
+        if (hit) hit.click();
+        return;
+      case 'rapp:trace':
+        if (m.data && typeof m.data.x === 'number' && frame) { var fr = frame.getBoundingClientRect(); m.data.x += fr.left; m.data.y += fr.top; m.data.card = true; }
+        if (m.what === 'dom' && frame) { var fb = frame.getBoundingClientRect(); m.data.frame = { x: fb.left, y: fb.top, w: fb.width, h: fb.height }; }
+        return trace('page:' + String(m.what || ''), m.data);
+      case 'rapp:choose':
+        return send({ t: 'choose', label: String(m.label || ''), note: String(m.note || '') });
       case 'rapp:chat':
         return chat(String(m.message || ''), function (r) { toPage(r.ok ? { type: 'rapp:chat:result', id: id, reply: r.text } : { type: 'rapp:chat:result', id: id, error: r.text }); });
       case 'rapp:fetch':
@@ -164,6 +183,7 @@
   window.addEventListener('message', function (ev) {
     if (!frame || ev.source !== frame.contentWindow) return;
     var m = ev.data; if (!m || typeof m !== 'object') return;
+    if (D.rec && m.type !== 'rapp:trace' && m.method !== 'ui/notifications/size-changed') trace('from-page', m);
     if (m.jsonrpc === '2.0') onRpc(m);
     else if (typeof m.type === 'string' && m.type.indexOf('rapp:') === 0) onRapp(m);
   });
@@ -200,6 +220,18 @@
     'for(var i=0;i<k.length;i++){var r=k[i].getBoundingClientRect();if(r.bottom>h)h=r.bottom}h=Math.ceil(h+(window.scrollY||0))+16;' +
     'if(h<40||Math.abs(h-last)<2)return;last=h;n++;parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/size-changed",params:{height:h}},"*")}' +
     'addEventListener("load",function(){tell();if(window.ResizeObserver)new ResizeObserver(tell).observe(document.body)});setTimeout(tell,300)})()<\/script>';
+  // The recorder inside the page's sandbox: every tap and change, and the page as it looks after each.
+  var REC = '<script>(function(){function say(w,d){parent.postMessage({type:"rapp:trace",what:w,data:d},"*")}' +
+    'function who(e){var t=e&&e.closest?e.closest("button,a,summary,label,input,select,textarea,[onclick],[role=button]")||e:e;if(!t||!t.tagName)return{};' +
+    'return{tag:t.tagName.toLowerCase(),id:t.id||"",cls:String(t.className||"").slice(0,80),text:String(t.innerText||t.value||t.getAttribute("aria-label")||"").trim().slice(0,120)}}' +
+    'function snap(why){var d=document.documentElement;say("dom",{why:why,w:innerWidth,h:innerHeight,scroll:window.scrollY||0,full:d.scrollHeight,html:d.outerHTML.slice(0,25000)})}' +
+    'addEventListener("click",function(e){say("click",who(e.target));setTimeout(function(){snap("after click")},350)},true);' +
+    'addEventListener("change",function(e){var t=e.target;say("change",{who:who(t),value:t.type==="checkbox"?t.checked:String(t.value||"").slice(0,200)})},true);' +
+    'addEventListener("toggle",function(e){say("toggle",{who:who(e.target),open:!!e.target.open})},true);' +
+    'var st=0,lm=0,ls=0;addEventListener("scroll",function(){var n=Date.now();if(n-ls>80){ls=n;say("scroll",{y:window.scrollY||0})}clearTimeout(st);st=setTimeout(function(){say("scroll",{y:window.scrollY||0});snap("after scroll")},400)},true);addEventListener("mousemove",function(e){var n=Date.now();if(n-lm>50){lm=n;say("move",{x:e.clientX,y:e.clientY})}},true);addEventListener("mousedown",function(e){say("down",{x:e.clientX,y:e.clientY})},true);addEventListener("keydown",function(e){say("key",{k:e.key.length===1?(/\s/.test(e.key)?"space":"\u2022"):e.key})},true);' +
+    'addEventListener("error",function(e){say("error",{message:String(e.message||"error"),line:e.lineno||0})});' +
+    '["error","warn","log"].forEach(function(k){var o=console[k];console[k]=function(){try{say("console."+k,{args:[].slice.call(arguments).map(function(a){try{return typeof a==="string"?a:JSON.stringify(a)}catch(x){return String(a)}}).join(" ").slice(0,500)})}catch(x){}return o.apply(console,arguments)}});' +
+    'addEventListener("load",function(){snap("load")})})()<\/script>';
   // localStorage for a page in its sandbox (an opaque origin has none): kept in the page's own files
   // (localStorage.json, RAPP_Store SPEC 12) and given back when it opens again. sessionStorage lasts while it is open.
   function storageShim() {
@@ -225,7 +257,7 @@
     // The page's own copy of the policy, before its first byte (it also inherits the shell's).
     // Before its first byte: the page's own copy of the policy (it also inherits the shell's), and a few lines that
     // report its height the MCP Apps way, so a page that says nothing still fits. They run inside the page's sandbox.
-    frame.srcdoc = before(html, '<meta http-equiv="Content-Security-Policy" content="' + attr(D.csp) + '">' + FIT + storageShim());
+    frame.srcdoc = before(html, '<meta http-equiv="Content-Security-Policy" content="' + attr(D.csp) + '">' + FIT + (D.rec ? REC : '') + storageShim());
     out.appendChild(frame);
     var bar = el('div', 'bar');
     var big = false;
@@ -300,45 +332,59 @@
     out = root;
   }
 
-  // ---- The card: every part the native card has, drawn here (the native one stays as the fallback) ----
-  var firstField = null;
-  function press(tag) { send({ t: 'press', tag: tag }); }
-  PARTS.forEach(function (p) {
-    var e;
-    switch (p.kind) {
-      case 'label':
-        e = el('p', 'l s' + Math.round(p.size || 13) + (p.bold ? ' b' : '') + (p.tone ? ' ' + p.tone : ''), p.text || '');
-        if (p.lines) e.style.webkitLineClamp = String(p.lines);
-        break;
-      case 'rule': e = el('hr', 'rule'); break;
-      case 'button':
-        e = el('button', 'wide' + (p.primary ? ' primary' : ''), p.text || ''); e.type = 'button';
-        e.addEventListener('click', function () { press(p.tag); });
-        break;
-      case 'check':
-        e = el('label', 'check'); var c = el('input'); c.type = 'checkbox'; c.checked = !!p.on;
-        c.addEventListener('change', function () { press(p.tag); });
-        e.appendChild(c); e.appendChild(document.createTextNode(' ' + (p.text || '')));
-        break;
-      case 'input':
-        e = el('input', 'field s' + Math.round(p.size || 13)); e.type = 'text';
-        e.placeholder = p.placeholder || ''; e.value = p.value || ''; e.disabled = p.enabled === false;
-        e.setAttribute('aria-label', p.placeholder || 'Type here');
-        e.addEventListener('keydown', function (ev) {
-          if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); var w = e.value.trim(); if (w) { send({ t: 'type', tag: p.tag, text: w }); if (p.clears) e.value = ''; } }
-        });
-        e.addEventListener('input', function () { if (p.draft) send({ t: 'draft', text: e.value }); });
-        if (!firstField && !e.disabled) firstField = e;
-        break;
-      case 'page': e = el('div', 'pagebox'); drawPage(e); break;
-      default: return;
-    }
-    root.appendChild(e);
-  });
+
+  // ---- The tray's face (ui/tray.html) draws the card's own parts through this handle; it never talks to the app itself ----
+  var face = {};
+  var handle = {
+    parts: JSON.parse(JSON.stringify(PARTS)), root: root,
+    press: function (tag) { send({ t: 'press', tag: Number(tag) }); },
+    type: function (tag, words) { send({ t: 'type', tag: Number(tag), text: String(words) }); },
+    draft: function (words) { send({ t: 'draft', text: String(words) }); },
+    drawPage: function (into) { drawPage(into); },
+    size: function () { size(); }
+  };
+  try { face = (typeof window.trayFace === 'function' && window.trayFace(handle)) || {}; }
+  catch (e) { send({ t: 'error', message: 'tray face: ' + String(e && e.message || e) }); face = {}; }
+  // A face that drew nothing still leaves a card that works: every part plainly, each button pressing its tag.
+  if (!root.children.length && PARTS.length) {
+    PARTS.forEach(function (p) {
+      if (p.kind === 'label') root.appendChild(el('p', '', p.text || ''));
+      else if (p.kind === 'button') root.appendChild(button(p.text || '', !!p.primary, function () { handle.press(p.tag); }));
+      else if (p.kind === 'page') { var b = el('div', 'pagebox'); root.appendChild(b); drawPage(b); }
+    });
+  }
+  if (D.rec) {
+    document.body.classList.add('rec');
+    document.addEventListener('click', function (ev) { var b = ev.target.closest && ev.target.closest('button,input,label'); trace('shell-click', { text: b ? (b.textContent || b.value || '').trim().slice(0, 120) : '', cls: b ? b.className : String(ev.target.className || '') }); }, true);
+    trace('shell-loaded', { owned: document.body.classList.contains('owned'), w: innerWidth, h: innerHeight });
+    var layout = function () {
+      var items = [];
+      document.querySelectorAll('body *').forEach(function (el) {
+        var r = el.getBoundingClientRect(); if (!r.width || !r.height) return;
+        var cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none') return;
+        var tag = el.tagName.toLowerCase(), own = '';
+        el.childNodes.forEach(function (c) { if (c.nodeType === 3) own += c.textContent; });
+        own = own.trim();
+        var box = tag === 'button' || tag === 'iframe' || tag === 'input' || tag === 'textarea' || (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && r.width < innerWidth - 2);
+        if (!own && !box) return;
+        items.push({ k: tag, t: (tag === 'button' ? (el.textContent || '') : own).trim().slice(0, 120), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height),
+          bg: cs.backgroundColor, c: cs.color, fs: cs.fontSize, fw: cs.fontWeight, br: cs.borderRadius });
+      });
+      trace('layout', { w: innerWidth, h: innerHeight, items: items.slice(0, 400) });
+    };
+    var lt = 0; var relayout = function () { clearTimeout(lt); lt = setTimeout(layout, 250); };
+    relayout(); if (window.ResizeObserver) new ResizeObserver(relayout).observe(document.body);
+    new MutationObserver(relayout).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+    var lm = 0;
+    document.addEventListener('mousemove', function (e) { var n = Date.now(); if (n - lm > 50) { lm = n; trace('move', { x: e.clientX, y: e.clientY, card: true }); } }, true);
+    document.addEventListener('mousedown', function (e) { trace('down', { x: e.clientX, y: e.clientY, card: true }); }, true);
+    document.addEventListener('keydown', function (e) { trace('key', { k: e.key.length === 1 ? (/\s/.test(e.key) ? 'space' : '\u2022') : e.key }); }, true);
+    document.addEventListener('scroll', function () { trace('shell-scroll', { y: scrollY }); }, true);
+  }
   // Escape closes the card, as it does on the native one.
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { ev.preventDefault(); send({ t: 'close' }); } });
   // The typing field takes the keyboard only when the person opened the card themselves.
-  window.rappter.focusInput = function () { if (firstField) firstField.focus(); };
+  window.rappter.focusInput = function () { if (face && typeof face.focusInput === 'function') face.focusInput(); };
   if (D.focus) window.rappter.focusInput();
   if (window.ResizeObserver) new ResizeObserver(size).observe(document.body);
   size();

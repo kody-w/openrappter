@@ -8,7 +8,7 @@
 //!   POST /replay {run}                        run a recorded team or jury again and report what changed
 //! A home can be named `machine/home`; Synapse sends that chat to the other computer (settings `machines`).
 //!
-//! Guards: at most `max_wakes` homes awake at once; a wake that cannot start within 2 s is refused, never queued.
+//! Guards: at most `max_wakes` homes awake at once; the rest wait in line for `wait_ms` (default 2 s), then are refused.
 //! Homes asking homes stop at MAX_HOPS deep. The pure pieces are at the top and have tests.
 use crate::synapse::*;
 use serde_json::{json, Value};
@@ -22,33 +22,56 @@ pub const MAX_TEAM: usize = 64;
 
 // ── wake cap ──────────────────────────────────────────────────────────────────
 
-/// Counts homes awake right now. `take` waits at most `wait` for a free place, then refuses.
+/// Counts homes awake right now, and keeps the line for a free place: a person's chat goes before background work, and
+/// within the same rank whoever came first goes first. `take` waits at most `wait`, then refuses.
 pub struct WakeGate {
     cap: usize,
-    running: Mutex<usize>,
+    line: Mutex<Line>,
     cv: Condvar,
 }
+
+#[derive(Default)]
+struct Line { running: usize, next: u64, waiting: std::collections::BTreeSet<(u8, u64)> }
+
+/// Ranks in the line, first to last.
+pub const PERSON: u8 = 0;
+pub const BACKGROUND: u8 = 1;
 
 pub struct WakeTicket<'a>(&'a WakeGate);
 
 impl Drop for WakeTicket<'_> {
     fn drop(&mut self) {
-        *self.0.running.lock().unwrap() -= 1;
-        self.0.cv.notify_one();
+        self.0.line.lock().unwrap().running -= 1;
+        self.0.cv.notify_all();
     }
 }
 
 impl WakeGate {
-    pub fn new(cap: usize) -> Self { WakeGate { cap: cap.max(1), running: Mutex::new(0), cv: Condvar::new() } }
-    pub fn running(&self) -> usize { *self.running.lock().unwrap() }
-    pub fn take(&self, wait: Duration) -> Result<WakeTicket<'_>, String> {
-        let g = self.running.lock().unwrap();
-        let (mut g, _) = self.cv.wait_timeout_while(g, wait, |n| *n >= self.cap).unwrap();
-        if *g >= self.cap {
-            return Err(format!("busy: {} homes already awake (most {}); try again in a moment", *g, self.cap));
+    pub fn new(cap: usize) -> Self { WakeGate { cap: cap.max(1), line: Mutex::default(), cv: Condvar::new() } }
+    pub fn running(&self) -> usize { self.line.lock().unwrap().running }
+    pub fn waiting(&self) -> usize { self.line.lock().unwrap().waiting.len() }
+    pub fn take(&self, wait: Duration) -> Result<WakeTicket<'_>, String> { self.take_as(PERSON, wait) }
+    pub fn take_as(&self, rank: u8, wait: Duration) -> Result<WakeTicket<'_>, String> {
+        let end = Instant::now() + wait;
+        let mut g = self.line.lock().unwrap();
+        let me = (rank, g.next);
+        g.next += 1;
+        g.waiting.insert(me);
+        loop {
+            if g.running < self.cap && g.waiting.first() == Some(&me) {
+                g.waiting.remove(&me);
+                g.running += 1;
+                self.cv.notify_all(); // there may be room for the next one too
+                return Ok(WakeTicket(self));
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                g.waiting.remove(&me);
+                self.cv.notify_all();
+                return Err(format!("busy: {} homes already awake (most {}); try again in a moment", g.running, self.cap));
+            }
+            g = self.cv.wait_timeout(g, left).unwrap().0;
         }
-        *g += 1;
-        Ok(WakeTicket(self))
     }
 }
 

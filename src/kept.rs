@@ -29,9 +29,7 @@ fn yaml_field(text: &str, key: &str) -> Option<String> {
 
 fn throwaway(cwd: &str) -> bool {
     let t = std::env::temp_dir();
-    let t = t.to_string_lossy();
-    let t = t.trim_end_matches('/');
-    let under = |p: &str| p == t || p.starts_with(&format!("{t}/"));
+    let under = |p: &str| Path::new(p).starts_with(&t);
     // macOS shows the same temporary folders as /var/... and /private/var/..., /tmp and /private/tmp.
     under(cwd) || under(cwd.trim_start_matches("/private")) || under(&format!("/private{cwd}"))
         || ["/tmp", "/private/tmp"].iter().any(|t| cwd == *t || cwd.starts_with(&format!("{t}/")))
@@ -143,6 +141,13 @@ pub fn read_claude(file: &Path) -> Option<Talk> {
                 updated = at.to_string();
             }
         } else if !turns.is_empty() {
+            if ev["isApiErrorMessage"] == true {
+                flush(&mut turns, &mut said, &mut logs);
+                let text = blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
+                turns.push(json!({"role":"assistant","content":text,"interrupted":true}));
+                updated = at.to_string();
+                continue;
+            }
             for b in &blocks {
                 match b["type"].as_str().unwrap_or("") {
                     "text" => { let t = b["text"].as_str().unwrap_or("").trim(); if !t.is_empty() { said.push(t.to_string()); } }
@@ -163,25 +168,37 @@ pub fn read_claude(file: &Path) -> Option<Talk> {
 fn file_name(t: &Talk) -> String {
     let clean: String = t.title.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { ' ' }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect::<String>();
-    format!("{} {} ({}).json", t.started.get(..10).unwrap_or("undated"), if clean.is_empty() { "chat" } else { &clean }, t.id.chars().take(8).collect::<String>())
+    format!("{} {} ({}).brainstem.json", t.started.get(..10).unwrap_or("undated"), if clean.is_empty() { "chat" } else { &clean }, t.id.chars().take(8).collect::<String>())
 }
 
 /// The kept file for this talk: the one already kept under its id (a renamed talk keeps its file), else a new name.
-fn target(kept: &Path, t: &Talk) -> PathBuf {
-    let tag = format!("({}).json", t.id.chars().take(8).collect::<String>());
+fn target(kept: &Path, t: &Talk) -> (PathBuf, Option<Value>) {
+    let tag = format!("({})", t.id.chars().take(8).collect::<String>());
+    let legacy = format!("{tag}.json");
+    let portable = format!("{tag}.brainstem.json");
     std::fs::read_dir(kept).ok().into_iter().flatten().filter_map(Result::ok).map(|e| e.path())
-        .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&tag))
-            && std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v| v["session_id"] == t.id.as_str()))
-        .unwrap_or_else(|| kept.join(file_name(t)))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&legacy) || n.to_string_lossy().ends_with(&portable)))
+        .find_map(|p| {
+            let v: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+            (v["session_id"] == t.id && (v["source"] == t.source || v["source"].is_null())).then_some((p, Some(v)))
+        })
+        .unwrap_or_else(|| {
+            let path = kept.join(file_name(t));
+            if !path.exists() { return (path, None); }
+            let id = crate::premium::sha256_hex(t.id.as_bytes());
+            (kept.join(format!("{}-{id} {tag}.brainstem.json", t.source)), None)
+        })
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("json.tmp");
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
+    o.write(true).create_new(true);
     #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; o.mode(0o600); }
-    std::io::Write::write_all(&mut o.open(&tmp)?, bytes)?;
-    std::fs::rename(&tmp, path)
+    let mut file = o.open(&tmp)?;
+    let result = std::io::Write::write_all(&mut file, bytes).and_then(|_| std::fs::rename(&tmp, path));
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result
 }
 
 /// What one keep did.
@@ -205,22 +222,143 @@ fn session_folders(sessions: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(sessions).map(|d| d.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default()
 }
 
+fn read_hermes(path: &Path) -> Option<Talk> {
+    let data: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let turns: Vec<_> = data["messages"].as_array()?.iter().filter_map(|m| {
+        let role = m["role"].as_str()?;
+        let text = m["content"].as_str()?.trim();
+        (matches!(role, "user" | "assistant") && !text.is_empty()).then(|| json!({"role":role,"content":text}))
+    }).collect();
+    let title = turns.iter().find(|m| m["role"] == "user")?["content"].as_str()?.chars().take(60).collect();
+    let id = crate::premium::sha256_hex(path.to_string_lossy().as_bytes());
+    let started = data["started_at"].as_str().unwrap_or_default().to_string();
+    let updated = data["updated_at"].as_str().unwrap_or(&started).to_string();
+    Some(Talk { source: "hermes", id, title, started, updated, turns })
+}
+
+pub(crate) struct Source {
+    pub name: String,
+    pub files: Vec<PathBuf>,
+    read: fn(&Path) -> Option<Talk>,
+}
+
+/// Discover logs by name and metadata only. Read messages after approval.
+pub(crate) fn discovered() -> Vec<Source> {
+    fn eligible(path: &Path) -> bool {
+        path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+            && !path.ancestors().take_while(|p| *p != crate::needs::home()).any(Path::is_symlink)
+    }
+    let mut copilot = session_folders(&copilot_sessions());
+    copilot.retain(|p| eligible(&p.join("events.jsonl")) && !p.join("workspace.yaml").is_symlink());
+    copilot.sort();
+    let mut claude = claude_logs(&claude_projects());
+    claude.retain(|p| eligible(p));
+    claude.dedup();
+    let mut sources = vec![
+        Source { name: "Claude Code".into(), files: claude, read: read_claude },
+        Source { name: "Copilot CLI".into(), files: copilot, read: read_copilot },
+    ];
+    let root = crate::needs::home().join(".hermes");
+    let mut profiles = session_folders(&root.join("profiles"));
+    profiles.sort();
+    for folder in std::iter::once(&root).chain(&profiles) {
+        if root.is_symlink() || folder.is_symlink() { continue; }
+        let name = if folder == &root { "Hermes Agent".into() } else {
+            let Some(label) = folder.file_name().and_then(|s| s.to_str()) else { continue };
+            format!("Hermes Agent {}", label.strip_prefix("agent-").unwrap_or(label))
+        };
+        let mut files: Vec<_> = folder.join("sessions").read_dir().into_iter().flatten()
+            .flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json") && eligible(p)).collect();
+        files.sort();
+        sources.push(Source { name, files, read: read_hermes });
+    }
+    sources.retain(|s| !s.files.is_empty());
+    sources
+}
+
+pub(crate) fn handoff(talk: &Talk) -> String {
+    let mut lines = Vec::new();
+    let mut remaining = 3500;
+    for turn in talk.turns.iter().rev() {
+        if turn["interrupted"] == true { continue; }
+        let text = turn["content"].as_str().unwrap_or("").trim();
+        if text.is_empty() || text.starts_with("<task-notification>") { continue; }
+        let limit = remaining.min(900);
+        // Claude often streams many work updates in one turn. The interruption is at its end.
+        let excerpt = if lines.is_empty() && turn["role"] == "assistant" && text.chars().count() > limit {
+            let tail = text.chars().rev().take(limit).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+            format!("...{}", short(&tail, limit))
+        } else { short(text, limit) };
+        remaining = remaining.saturating_sub(excerpt.chars().count());
+        lines.push(format!("{}: {excerpt}", if turn["role"] == "user" { "You" } else { "Assistant" }));
+        if remaining < 80 || lines.len() == 8 { break; }
+    }
+    lines.reverse();
+    format!("{}\n\n{}", short(&talk.title, 120), lines.join("\n\n"))
+}
+
+pub(crate) fn import_discovered(home: &Path, sources: &[Source]) -> Result<(usize, usize, String), String> {
+    let mut skipped = 0;
+    let mut latest = None;
+    let mut kept = 0;
+    let mut seen = std::collections::HashSet::new();
+    for source in sources {
+        let saved = keep_and_observe(home, &source.files, None, |path| {
+            let Some(talk) = (source.read)(path) else { skipped += 1; return None; };
+            if talk.id.contains(['/', '\\']) || talk.started.contains(['/', '\\']) { skipped += 1; return None; }
+            if !seen.insert((talk.source, talk.id.clone())) { skipped += 1; return None; }
+            Some(talk)
+        }, |talk| {
+            let Some(last) = talk.turns.last() else { return };
+            let priority = if last["interrupted"] == true { 2 } else if last["role"] == "user" { 1 } else { 0 };
+            let rank = (priority, talk.updated.clone());
+            if latest.as_ref().is_none_or(|(best, _)| rank > *best) {
+                latest = Some((rank, handoff(talk)));
+            }
+        })?;
+        kept += saved.len();
+    }
+    Ok((kept, skipped, latest.map_or_else(String::new, |(_, text)| text)))
+}
+
 fn keep_these(home: &Path, folders: &[PathBuf], since: Option<&str>, read: fn(&Path) -> Option<Talk>) -> Result<Vec<Kept>, String> {
+    keep_and_observe(home, folders, since, read, |_| {})
+}
+
+fn keep_and_observe(home: &Path, folders: &[PathBuf], since: Option<&str>, mut read: impl FnMut(&Path) -> Option<Talk>, mut observe: impl FnMut(&Talk)) -> Result<Vec<Kept>, String> {
     let kept = dir(home);
     std::fs::create_dir_all(&kept).map_err(|e| format!("I couldn't make {}: {e}", kept.display()))?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o700)); }
     let mut done = vec![];
     for f in folders {
-        let Some(t) = read(f) else { continue };
+        let Some(mut t) = read(f) else { continue };
+        if t.id.contains(['/', '\\']) || t.started.contains(['/', '\\']) { continue; }
         if since.is_some_and(|s| t.started.get(..10).unwrap_or("") < s) { continue; }
-        let path = target(&kept, &t);
+        let (path, mut before) = target(&kept, &t);
+        // A client can rotate its log or still be writing the last reply during a scan.
+        if let Some(old) = before.as_mut() {
+            if let Some(turns) = old["turns"].as_array_mut() {
+                let shortened = turns.len() == t.turns.len() && turns.last().zip(t.turns.last()).is_some_and(|(a,b)| {
+                    let prior = a["content"].as_str().unwrap_or_default();
+                    let current = b["content"].as_str().unwrap_or_default();
+                    a["role"] == b["role"] && prior.len() > current.len() && prior.starts_with(current)
+                });
+                if turns.len() > t.turns.len() || shortened {
+                    t.turns = std::mem::take(turns);
+                    t.title = old["title"].as_str().unwrap_or(&t.title).to_owned();
+                    t.updated = old["updated_at"].as_str().unwrap_or(&t.updated).to_owned();
+                    observe(&t);
+                    continue;
+                }
+            }
+        }
+        observe(&t);
         let body = json!({"source": t.source, "session_id": t.id, "title": t.title, "started": t.started, "updated_at": t.updated, "turns": t.turns});
+        if before.as_ref() == Some(&body) { continue; }
         let bytes = serde_json::to_vec_pretty(&body).map_err(|e| e.to_string())?;
-        let before = std::fs::read(&path).ok();
-        if before.as_deref() == Some(&bytes[..]) { continue; }
         write_private(&path, &bytes).map_err(|e| format!("I couldn't keep {}: {e}", path.display()))?;
         let n = t.turns.len();
-        let tool = if t.source == "copilot" { "Copilot" } else { "Claude Code" };
+        let tool = match t.source { "copilot" => "Copilot", "hermes" => "Hermes Agent", _ => "Claude Code" };
         let what = if before.is_some() { format!("Kept more of your {tool} chat \"{}\" ({n} turns)", t.title) } else { format!("Kept your {tool} chat \"{}\" ({n} turns)", t.title) };
         let _ = crate::record::log_in(home, &crate::record::Event::new(t.source, "kept", &what).refs(&[path.display().to_string()]));
         done.push(if before.is_some() { Kept::Grew(t.title, n, path) } else { Kept::New(t.title, n, path) });
@@ -264,9 +402,23 @@ impl Keeper {
     }
 }
 
+/// Existing installations keep their watcher. Decide before the driver can create a
+/// first chat, and remember the choice even after onboarding has completed.
+pub fn automatic_history(home: &Path) -> bool {
+    let onboarding = home.join("onboarding");
+    let manual = onboarding.join("selected-only");
+    if manual.try_exists().unwrap_or(true) { return false; }
+    if onboarding.join("welcomed").is_file()
+        || home.join("chats").read_dir().is_ok_and(|mut files| files.any(|f| f.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "json")))) {
+        return true;
+    }
+    let _ = std::fs::create_dir_all(&onboarding).and_then(|_| std::fs::write(manual, b"1"));
+    false
+}
+
 /// While the app runs: a quiet thread of its own that keeps changed chats every `EVERY`. Never asks a model.
 pub fn start_keeping(home: PathBuf) {
-    if std::env::var_os("OPENRAPPTER_NO_KEEP_CHATS").is_some() { return; }
+    if !automatic_history(&home) || std::env::var_os("OPENRAPPTER_NO_KEEP_CHATS").is_some() { return; }
     std::thread::spawn(move || {
         let mut k = Keeper::new();
         loop {

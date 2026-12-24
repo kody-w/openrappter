@@ -126,7 +126,7 @@ fn a_moved_brainstem_keeps_its_port_and_model() {
     let s = parse_settings(&format!(r#"{{{BASE},"model":"kernel","extra_old_ports":[7181]}}"#)).unwrap();
     assert_eq!((s.model.as_deref(), s.extra_old_ports.as_slice()), (Some("kernel"), &[7181u16][..]));
     use openrappter::synapse::{build_routes, build_routes_allowing, Card, Lane};
-    let c = vec![Card { name: "orion".into(), old_port: Some(7181), lane: Lane::Quick, world: None, expires: None, ai: None, book: None, kernel: None, layer: None, python: None, env: Default::default(), repo: None, sha: None }];
+    let c = vec![Card { name: "orion".into(), old_port: Some(7181), lane: Lane::Quick, world: None, expires: None, ai: None, book: None, kernel: None, layer: None, python: None, env: Default::default(), repo: None, sha: None, grows: false }];
     assert!(build_routes(&c, 0, 7300..=7399).is_err()); // still refused unless named
     let r = build_routes_allowing(&c, 0, 7300..=7399, &[7181]).unwrap();
     assert_eq!(r.by_port.get(&7181).map(String::as_str), Some("orion"));

@@ -1,98 +1,84 @@
-# OpenRappter Pack
+**Your AI lives on.**
 
-<img src="assets/icon/pack.svg" alt="OpenRappter Pack: a small pack of raptors" width="128" align="right">
+# OpenRappter
+
+<img src="assets/icon/pack.svg" alt="OpenRappter: a small dinosaur" width="128" align="right">
 
 **One raptor answers. A pack gets it done.**
 
-**One helper on your computer that answers you, and a pack of helpers behind it that do the work, check each other,
-and ask you before anything new happens.**
+A small dinosaur at the top of your screen. Talk to it or type. It uses the AI accounts you already have, does small jobs
+on your computer, and asks before it does anything new. Free for people and AI agents.
 
-[![test](https://github.com/kody-w/openrappter/actions/workflows/test.yml/badge.svg)](https://github.com/kody-w/openrappter/actions/workflows/test.yml)
+## Try it
+
+1. **Mac:** `curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash`
+   **Windows:** the zip on the [releases page](https://github.com/kody-w/openrappter/releases/latest).
+2. Click the dinosaur and choose **Sign me in**.
+3. Ask for something in plain words, or hold Option and Space and say it.
+
+**Something wrong?** Say "something's wrong". Your report is not sent by itself.
+
+**Want it gone?** `openrappter --uninstall` removes it and tells you what it kept.
+
+---
+
+*Everything below is detail. You don't need it to get started.*
 
 > [!NOTE]
-> This is a release candidate. Looking for the older versions? The Swift Mac app is at tag
-> `legacy-v2-swift` and the first framework at tag `legacy-v1`; their downloads stay on the
+> This is the app, in one program (branch `one`). The TypeScript version that other computers may still run is on
+> [`main`](https://github.com/kody-w/openrappter/tree/main); both can work in one pack. Older versions stay on the
 > [releases page](https://github.com/kody-w/openrappter/releases).
 
-## Why a pack
+## What it does
 
-A single chat bot answers and grades its own homework. A pack splits the job: one helper does the work, another
-re-checks it, and you see the result only after the check.
+| | |
+|---|---|
+| **One door** | Everything goes through `/chat`, asked and answered exactly as a [Brainstem](https://github.com/kody-w/rapp-installer) does it. |
+| **All your AI accounts** | A GitHub Copilot sign-in and Claude Code, whichever has room. When one does not answer, the next one goes on. |
+| **Private stays home** | A password, a key, a bank number, or anything you call private goes to no account. Apple's model on your Mac answers. [How far that goes](docs/privacy.md) |
+| **Talk over it** | Start talking and it stops. Say "stop" and it is quiet. (Mac) |
+| **Teach it, take it back** | "Learn to ..." makes a new ability, tried before it stays. "Undo what you learned" takes it back. |
+| **It mends itself** | What breaks in a chat is mended in a copy, tried in a sandbox, read by a second AI, and only then put in place. `openrappter --grow` shows what it did, `--grow off` stops it. (Mac) |
+| **Your computers as a pack** | Any of them can lead: `openrappter --pack join`, then `openrappter --lead swarm "..."`. A question can be answered from any of them. |
+| **The herd and the binder** | Every helper with its own memory, and every ability as a card you can lay on the table. |
 
-- In our test, the pack caught every false status report we planted — 3 of 3 — and accepted none. *(Small sample.)*
-- One working day: 195 changes landed, zero reverted. *(One day, one owner.)*
-- In a 300-task simulation, a pack working in parallel finished tasks in about a quarter of the time of a single
-  worker. *(Simulation, not real users.)*
+How each part is tested: `cargo test`. What a fresh copy must pass is the Brainstem's own five-minute interview, asked
+through `/chat`.
 
-## Get started
+## From a terminal
 
-See the [quickstart](docs/quickstart.md). In short:
-
-1. Download the latest release from the [releases page](https://github.com/kody-w/openrappter/releases/latest):
-   `OpenRappter-mac.dmg` (Mac) or `openrappter-windows-x64.zip` (Windows).
-2. Mac: open the `.dmg`, drag OpenRappter Pack into Applications, then open it. It sits under the notch.
-   Windows: unpack the zip and double-click `openrappter.exe`; it sits by the clock.
-3. Click it and choose **Sign me in**, or ask it something.
-4. Try a starter pack from a copy of this repository:
+On a Mac the program is `/Applications/OpenRappter.app/Contents/MacOS/openrappter` (`openrappter.exe` on Windows);
+`openrappter --cli` puts it on your path.
 
 ```bash
-python3 packs/pack.py list
-python3 packs/pack.py try dev
+openrappter --say "What can you do?"
+openrappter "plan my week from todo.md"   # small jobs, in plain words
+openrappter inbox                         # what it finished and what waits for you
+openrappter --pack                        # your other computers
+openrappter --grow                        # what it mended by itself
 ```
-
-The starter packs' first runs use only Python's standard library: no model, no network, no account.
 
 ## Starter packs
 
-| Pack | Rooms | What you see |
-|---|---|---|
-| [Dev](docs/packs/dev.md) | Builder, Checker, Memory Keeper | The Checker re-runs the tests itself and says NOT VERIFIED before you saw the bug. |
-| [Research](docs/packs/research.md) | Researcher, Fact Checker, Summarizer | Every claim comes back verified with a citation, contradicted, or unsupported. |
-| [Daily Ops](docs/packs/daily-ops.md) | Triage, Planner, Reminder | Day two starts with day one's unfinished items. |
-| [Personal Twin](docs/packs/personal-twin.md) | Voice, Notes | A reply in your voice; what your notes don't answer is asked, not guessed. |
-| [Launch](docs/packs/launch.md) | Strategist, Channel Planner, Fact Checker, Scheduler | Launch drafts with every claim marked; posts with unverified claims are held. |
-| [Company](docs/packs/company.md) | Founder, Builder, Checker, Launcher, Ops | One sentence in: a prototype, a launch plan and a claims sheet. |
-| [Data](docs/packs/data.md) | Analyst, Calculator | The model never does the arithmetic: a query runs on every row of your file in a sandbox, with the code beside the answer. |
-| [Content](docs/packs/content.md) | Director, Writer, Narrator, Editor, Scrubber | A captioned clip of your pack at work, scrubbed and labelled AI-generated. Export only. |
-
-## Which AI runs it
-
-- **A Brainstem** on this computer, signed in with the GitHub Copilot account you already have. That is the default.
-- **A Brainstem you already have.** On first start OpenRappter asks, once each: **Use it**, **Copy its abilities**,
-  or **Use its sign-in**. Your Brainstem is never changed. `openrappter --estate` lists them.
-- **Any other AI you already use** (Claude Code, Copilot CLI, Codex, others) can take a waiting job:
-  `openrappter --next-job`, then `openrappter --job-answer <id> -` with the answer on standard input.
-
-You pay for answers through your own Copilot plan; OpenRappter has no account, bill or AI key of its own. What
-leaves your computer, and when: [privacy and data](docs/privacy.md).
-
-## Everyday use
-
-- **Errands** ("put my receipts from this week in one folder") end in one card with Open and Undo.
-- **Nobody gets in without you**: a new program that wants something becomes a card until you say yes.
-- **Skills from files**: `openrappter --add <file or GitHub link>`; `openrappter --skills` lists them all
-  (reference for AI agents: [skills.md](skills.md)).
-- **Something wrong?** Say "something's wrong" or run `openrappter --report`. Nothing is sent by itself. See
-  [troubleshooting](docs/troubleshooting.md).
-- **Want it gone?** `openrappter --uninstall` removes the program and tells you what it kept.
-
-From a terminal the program is `/Applications/OpenRappter.app/Contents/MacOS/openrappter` on a Mac and
-`openrappter.exe` on Windows; `openrappter --cli` puts it on your path. `openrappter --version` names the version.
+Ready sets of helpers that check each other. Their first runs need no model, no network and no account:
+[Dev](docs/packs/dev.md), [Research](docs/packs/research.md), [Daily Ops](docs/packs/daily-ops.md),
+[Personal Twin](docs/packs/personal-twin.md), [Launch](docs/packs/launch.md), [Company](docs/packs/company.md),
+[Data](docs/packs/data.md), [Content](docs/packs/content.md).
 
 ## More
 
 [Quickstart](docs/quickstart.md) · [FAQ](docs/faq.md) · [Troubleshooting](docs/troubleshooting.md) ·
-[Privacy and data](docs/privacy.md) · [The Pack name](docs/pack.md) · [Controllers](CONTROLLERS.md) ·
-[Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+[Privacy and data](docs/privacy.md) · [Controllers](CONTROLLERS.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## For builders
 
 ```bash
 cargo test                      # everything
 cargo build --release           # target/release/openrappter
-python3 tests/packs_test.py     # the starter packs
+BIN=target/release/openrappter VERSION=4.0.0 scripts/build-mac-app.sh
 ```
 
+One program in Rust, with Swift for the ears, the keys and Apple's model. The Brainstem stays Python and is never edited.
 Read [CREATURE.md](CREATURE.md) for how the creature behaves and [PRODUCT.md](PRODUCT.md) for what it is for.
 
 ## License

@@ -1,0 +1,166 @@
+<style>
+body{background:#080b11;color:#f4f7ff}
+.wrap{max-width:760px;margin:auto}
+main{padding:clamp(16px,5vw,44px);background:linear-gradient(transparent,#080b11 190px),url(data:image/jpeg;base64,GLASS_IMAGE) center top/100% auto no-repeat}
+main small{display:block;padding-top:130px;color:#bbeae3;letter-spacing:.06em}
+main h1{color:inherit;font:500 clamp(24px,5vw,40px)/1.25 system-ui;letter-spacing:-.035em;text-wrap:balance;margin:16px 0 26px}
+main button{background:none;border:0;color:inherit;cursor:pointer;font:inherit;padding:12px 16px}
+main button[aria-pressed]{color:#a8ebdc;padding:0;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.15em;overflow-wrap:anywhere}
+main button[aria-pressed=false]{color:#acb2bd;text-decoration:line-through}
+#keep{background:#d1fff4;color:#082e2b;font-weight:600;border-radius:24px}
+#keep:disabled{opacity:.5}
+#latest{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;max-height:38vh;overflow:auto}
+#latest:empty{display:none}
+#latest:not(:empty){margin-bottom:16px;padding:12px;background:#ffffff0a;border-radius:12px}
+main button:focus-visible,#latest:focus-visible{outline:2px solid #a8ebdc;outline-offset:2px}
+#reply{display:block;width:100%;box-sizing:border-box;background:none;border:0;border-bottom:1px solid #35424b;color:inherit;font:inherit;padding:12px 0;margin-bottom:16px}
+#reply::placeholder{color:#b0bdca}
+#feedback{color:#bbeae3}
+#sent{display:none}
+</style>
+<main>
+  <small>Your AI lives on.</small>
+  <h1 id="thought">I'm ready when you are.</h1>
+  <div id="actions" hidden>
+    <input id="reply" aria-label="Reply about which chats to save" autocomplete="off">
+    <div id="feedback" role="status"></div>
+    <button id="keep"></button><button id="skip">Leave them where they are</button>
+  </div>
+  <div id="latest" tabindex="0" aria-label="Message preview" role="region"></div>
+</main>
+<script>
+(() => {
+  const offer = HISTORY_DATA;
+  const thought = document.getElementById('thought');
+  if (!offer) return;
+  function submit(panel, command, restore) {
+    if (panel.hidden) return;
+    const request = rid;
+    panel.hidden = true;
+    function result(e) {
+      if (e.source !== parent || e.data?.id !== request || e.data?.jsonrpc !== '2.0' || e.data.method) return;
+      window.removeEventListener('message', result);
+      if (e.data.error) {
+        panel.hidden = false;
+        if (restore) restore();
+        else thought.textContent = "That didn't go through. Choose again.";
+      }
+    }
+    window.addEventListener('message', result);
+    ask(command);
+  }
+  if (offer.error) { thought.textContent = "I couldn't prepare a local copy. Nothing was imported."; return; }
+  if (offer.clients && !offer.latest) {
+    const panel = document.createElement('section');
+    const title = document.createElement('p');
+    title.textContent = offer.clients.active ? `${offer.clients.active} answers new questions.` : 'Who should answer new questions here?';
+    const {question, active, names, key} = offer.clients;
+    if (question) {
+      title.textContent = names.length ? `${active} didn’t answer. Who should I send this to?` : `${active} is unavailable. I found no other AI here.`;
+      document.getElementById('latest').textContent = question;
+    }
+    if (offer.sources) panel.append(title);
+    else thought.textContent = title.textContent;
+    function action(label, cmd) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.onclick = () => submit(panel, cmd);
+      panel.append(button);
+    }
+    names.forEach((name, i) => {
+      if (question) action(name === active ? `Try ${name} again` : `Switch to ${name} and send this`, `retry question: ${key} ${i}`);
+      else if (name !== active) action(`Send new questions to ${name}`, `connect assistant: ${key} ${i}`);
+    });
+    if (question) action('Don’t resend', `retry question: ${key} cancel`);
+    if (active && (!question || !names.length)) action('Disconnect', 'disconnect my AI');
+    document.querySelector('main').append(panel);
+  }
+  if (offer.latest) {
+    thought.textContent = `Send this excerpt to ${offer.provider || 'your current AI'} to pick up where you left off?`;
+    const latest = document.getElementById('latest');
+    latest.textContent = offer.latest;
+    const buttons = document.createElement('div');
+    for (const [label, command] of [['Send excerpt and continue','continue saved chat'],['Keep it on this computer','keep chat local']]) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.onclick = () => submit(buttons, `${command}: ${offer.resume}`);
+      buttons.append(button);
+    }
+    const switcher = document.createElement('button');
+    switcher.textContent = 'Choose another AI';
+    switcher.onclick = () => submit(buttons, 'show my AIs');
+    buttons.append(switcher);
+    latest.after(buttons);
+    return;
+  }
+  if (!offer.sources) return;
+  const actions = document.getElementById('actions');
+  const keep = document.getElementById('keep');
+  const sources = offer.sources;
+  const reply = document.getElementById('reply');
+  const feedback = document.getElementById('feedback');
+  reply.placeholder = sources.length > 1 ? `Say "Just ${sources[0].name}" or "All of it"` : 'Say "All of it" or "Nothing"';
+  const chosen = new Set(sources.keys());
+  function update() {
+    keep.disabled = !chosen.size;
+    keep.textContent = chosen.size === sources.length ? 'Save all chats here' : 'Save selected chats here';
+  }
+  thought.textContent = 'I found chats from ';
+  sources.forEach(({name,count}, i) => {
+    if (i) thought.append(i < sources.length-1 ? ', ' : sources.length === 2 ? ' and ' : ', and ');
+    const source = document.createElement('button');
+    source.textContent = name;
+    source.title = `${count} local ${count === 1 ? 'file' : 'files'}`;
+    source.setAttribute('aria-pressed', 'true');
+    source.onclick = () => {
+      reply.value = '';
+      feedback.textContent = '';
+      if (!chosen.delete(i)) chosen.add(i);
+      source.setAttribute('aria-pressed', String(chosen.has(i)));
+      update();
+    };
+    thought.append(source);
+  });
+  thought.append('.', document.createElement('br'), 'What should I swallow?');
+  function respond() {
+    const words = reply.value.trim().toLowerCase().replace(/[.!]+$/, '');
+    if (!words) return;
+    if (/^(nothing|none|no|skip|not now|leave them alone)$/.test(words)) return decide(false);
+    const all = /^(all|all of it|all of them|everything|swallow everything|save all chats)$/.test(words);
+    const except = /^(everything|all|all of it) (except|but) /;
+    const names = words.replace(except, '').replace(/^(just|only|save|swallow) /, '').split(/, *(?:and )?| and /);
+    const picks = new Set();
+    if (!all) for (const name of names) {
+      const matches = sources.map((s,i) => [s.name.toLowerCase(),i])
+        .filter(([label]) => label === name || (['claude','copilot','hermes'].includes(name) && label.startsWith(name+' ')));
+      if (matches.length !== 1) {
+        feedback.textContent = "I couldn't tell which chats you meant. Nothing saved.";
+        return;
+      }
+      picks.add(matches[0][1]);
+    }
+    chosen.clear();
+    sources.forEach((_,i) => { if (all || picks.has(i) !== except.test(words)) chosen.add(i); });
+    decide(chosen.size > 0);
+  }
+  reply.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) respond(); };
+  reply.oninput = () => {
+    feedback.textContent = '';
+    update();
+    if (reply.value.trim()) { keep.disabled = false; keep.textContent = 'Send reply'; }
+  };
+  function decide(save) {
+    if (actions.hidden) return;
+    const original = [...thought.childNodes];
+    thought.textContent = save ? 'Saving on this computer...' : "I'll leave them where they are.";
+    submit(actions, `local chats: ${save ? 'keep' : 'skip'} ${offer.id} ${[...chosen].join(',')}`, () => {
+      thought.replaceChildren(...original);
+      feedback.textContent = "That didn't go through. Try again.";
+    });
+  }
+  keep.onclick = () => reply.value.trim() ? respond() : decide(true);
+  document.getElementById('skip').onclick = () => decide(false);
+  update();
+  actions.hidden = false;
+})();
+</script>

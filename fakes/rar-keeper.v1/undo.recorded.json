@@ -1,0 +1,10 @@
+{
+  "command": "undo",
+  "data": {
+    "id": "d-20261214-135647",
+    "undone": true
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

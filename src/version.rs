@@ -26,7 +26,7 @@ pub fn is_newer(latest: &str, mine: &str) -> bool {
 pub fn update_offer(latest: &str, mine: &str) -> Option<crate::needs::Need> {
     if !is_newer(latest, mine) { return None; }
     let v = latest.trim_start_matches('v');
-    let mut n = crate::needs::Need::new(&format!("update-{v}"), "A newer OpenRappter Pack is ready",
+    let mut n = crate::needs::Need::new(&format!("update-{v}"), "A newer OpenRappter is ready",
         vec![crate::needs::NeedOption::new("Update").action(&format!("update:{latest}")), crate::needs::NeedOption::new("Later")]);
     n.ctx = Some(format!("Version {v}. Your set-ups and everything you've saved stay as they are."));
     Some(n)

@@ -71,7 +71,7 @@ fn serve_cmd(root: &Path, launchd: bool) {
     let cfg = Config { root: root.to_path_buf(), kernel: s.kernel.clone(), python: s.python.clone(), worker: s.worker.clone(),
         layer: s.layer.clone(), spares: s.spares, main_port: s.main_port().unwrap_or(0),
         style: s.style.unwrap_or(Style::default_here()), keep_pinned: s.keep_pinned, site: s.site_packages.clone(),
-        model: s.model.clone(), max_wakes: s.max_wakes, socket: s.socket_path(root), machines: s.machines.clone() };
+        model: s.model.clone(), max_wakes: s.max_wakes, wait_ms: s.wait_ms, socket: s.socket_path(root), machines: s.machines.clone() };
     let sy = Synapse::new(cfg);
     *sy.clock.lock().unwrap() = IdleClock::new(s.idle_secs, now_secs());
     sy.clean_expired();
@@ -227,7 +227,7 @@ fn build_plist(root: &Path, args: &[String], label: &str) -> String {
     let s = settings(root);
     let sy = Synapse::new(Config { root: root.to_path_buf(), kernel: s.kernel.clone(), python: s.python.clone(),
         worker: s.worker.clone(), layer: None, spares: 1, main_port: 0, style: Style::Spares, keep_pinned: true,
-        site: None, model: None, max_wakes: 1, socket: None, machines: Default::default() });
+        site: None, model: None, max_wakes: 1, wait_ms: s.wait_ms, socket: None, machines: Default::default() });
     let routes = build_routes_allowing(&sy.cards(), s.main_port().unwrap_or(0), 7300..=7399, &s.extra_old_ports)
         .unwrap_or_else(|e| die(&e));
     let ports: Vec<u16> = routes.by_port.keys().copied().collect();
@@ -248,7 +248,7 @@ fn old_ports(root: &Path) -> Vec<u16> {
     let s = settings(root);
     let sy = Synapse::new(Config { root: root.to_path_buf(), kernel: s.kernel.clone(), python: s.python.clone(),
         worker: s.worker.clone(), layer: None, spares: 1, main_port: 0, style: Style::Spares, keep_pinned: true,
-        site: None, model: None, max_wakes: 1, socket: None, machines: Default::default() });
+        site: None, model: None, max_wakes: 1, wait_ms: s.wait_ms, socket: None, machines: Default::default() });
     build_routes_allowing(&sy.cards(), s.main_port().unwrap_or(0), 7300..=7399, &s.extra_old_ports)
         .unwrap_or_else(|e| die(&e)).by_port.keys().copied().collect()
 }

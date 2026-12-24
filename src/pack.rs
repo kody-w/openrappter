@@ -24,7 +24,7 @@ pub const LOG_TAIL_BYTES: u64 = 256 * 1024;
 /// The most feed items sent to the page.
 pub const FEED_MAX: usize = 200;
 /// The person's own port; the Pack view never takes it.
-pub const RESERVED_PORT: u16 = 7071;
+pub const RESERVED_PORT: u16 = crate::brainstem::PERSON_PORTS[1];
 
 /// One line of synapse.log, shaped for people.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -352,7 +352,7 @@ pub fn list_packs(dir: &Path) -> Vec<StarterPack> {
 
 /// The Python that runs the packs: the app's own (kernel/bundle-*), else `python3` on PATH.
 pub fn python_for(packs: &Path) -> PathBuf {
-    let kernel = packs.parent().map(|r| r.join("kernel")).unwrap_or_default();
+    let kernel = packs.parent().map(crate::brainstem::retired_kernel).unwrap_or_default();
     std::fs::read_dir(&kernel).into_iter().flatten().flatten()
         .map(|e| e.path().join("python/bin/python3"))
         .find(|p| p.is_file())

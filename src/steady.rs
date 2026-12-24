@@ -1,0 +1,111 @@
+//! The screen stays still (ui-contract U1) and the health dot (U6).
+//!
+//! U1: while the person is looking at the card, a different card never replaces it by itself. A swap waits until the
+//! person acts (a press, a typed ask, opening or closing the box); until then it is counted and the icon shows "+N".
+//! U6: `bench/ready.sh` writes `~/.openrappter/ready.json`; a failed check marks the icon and names the failures.
+
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+/// How long after the person acted a swap still counts as theirs (the answer to a press arrives a moment later).
+pub const ACTED_GRACE: Duration = Duration::from_secs(3);
+
+/// Hold the card the person sees? `shown` is the card on screen, `next` the one that would replace it.
+pub fn hold(visible: bool, asked_for_it: bool, acted_recently: bool, pinned: bool, shown: Option<&str>, next: Option<&str>) -> bool {
+    if !visible || asked_for_it || acted_recently || shown == next { return false; }
+    // A different card would take the place of one on screen, or of anything the person pinned.
+    shown.is_some() || pinned
+}
+
+/// The last `ready.sh` result: None when there is none or it is older than `stale`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Health { pub ok: bool, pub failed: Vec<String> }
+
+pub fn health(home: &Path, stale: Duration) -> Option<Health> {
+    let p = home.join("ready.json");
+    let age = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok())?;
+    if age > stale { return None; }
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok()?;
+    let failed = v.get("failed").and_then(|f| f.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
+    Some(Health { ok: v.get("ok").and_then(|o| o.as_bool()).unwrap_or(false), failed })
+}
+
+/// The icon's mark: "⚠︎" when broken, then "+N" for held swaps or "•N" for what waits; nothing when all is well.
+pub fn mark(health: Option<&Health>, held: usize, waiting: usize) -> String {
+    let mut m = String::new();
+    if health.map(|h| !h.ok).unwrap_or(false) { m.push_str("\u{26A0}\u{FE0E}"); }
+    if held > 0 { m.push_str(&format!("+{held}")); } else if waiting > 0 { m.push_str(&format!("\u{2022}{waiting}")); }
+    m
+}
+
+/// The controllers the app keeps running by itself (ui-contract: Decide and Ask live in the app, nowhere else),
+/// with how often. Each run is quiet (no chat line) and its answer and time land in `controllers/kept.json`.
+pub const KEPT: &[(&str, &str, u64)] = &[("decide", "tick", 120), ("ask", "tick", 300)];
+
+/// Start the keeper: each controller runs, then waits its period, for as long as the app is up.
+pub fn keep_controllers(root: std::path::PathBuf) {
+    if std::env::var_os("OPENRAPPTER_NO_KEEP").is_some() { return; }
+    for (name, action, every) in KEPT.iter().copied() {
+        let root = root.clone();
+        // One thread each, so a long run of one (shaping can take minutes) never holds up the other.
+        std::thread::spawn(move || loop {
+            let got = crate::builtins::run_quiet(&root, name, action, &serde_json::json!({}));
+            note_kept(&root, name, got.as_ref());
+            std::thread::sleep(Duration::from_secs(every));
+        });
+    }
+}
+
+/// Record one keeper run: when, and whether the controller answered ok.
+pub fn note_kept(root: &Path, name: &str, got: Option<&serde_json::Value>) {
+    let f = root.join("controllers").join("kept.json");
+    let mut v: serde_json::Value = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
+    let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let ok = got.and_then(|g| g.get("ok")).and_then(|o| o.as_bool()).unwrap_or(false);
+    v[name] = serde_json::json!({"at": at, "ok": ok, "said": got.cloned().unwrap_or(serde_json::Value::Null)});
+    let tmp = f.with_extension("json.tmp");
+    if std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, &f); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_card_waits_while_one_is_on_screen() {
+        assert!(hold(true, false, false, false, Some("a"), Some("b")));
+        assert!(hold(true, false, false, false, Some("a"), None));
+        assert!(!hold(true, false, true, false, Some("a"), Some("b")), "the person's press brings the next one");
+        assert!(!hold(true, true, false, false, Some("a"), Some("b")), "asked for it");
+        assert!(!hold(false, false, false, false, Some("a"), Some("b")), "nothing on screen");
+        assert!(!hold(true, false, false, false, Some("a"), Some("a")), "same card updates in place");
+    }
+
+    #[test]
+    fn a_pinned_answer_is_not_replaced_by_a_card() {
+        assert!(hold(true, false, false, true, None, Some("b")));
+        assert!(!hold(true, false, false, false, None, Some("b")));
+    }
+
+    #[test]
+    fn health_reads_and_goes_stale() {
+        let d = std::env::temp_dir().join(format!("steady-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(health(&d, Duration::from_secs(60)), None);
+        std::fs::write(d.join("ready.json"), r#"{"ok":false,"failed":["GitHub sign-in"]}"#).unwrap();
+        let h = health(&d, Duration::from_secs(60)).unwrap();
+        assert_eq!(h, Health { ok: false, failed: vec!["GitHub sign-in".into()] });
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(health(&d, Duration::from_millis(5)), None);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn mark_is_quiet_when_all_is_well() {
+        let ok = Health { ok: true, failed: vec![] };
+        let bad = Health { ok: false, failed: vec!["x".into()] };
+        assert_eq!(mark(Some(&ok), 0, 0), "");
+        assert_eq!(mark(None, 0, 2), "\u{2022}2");
+        assert_eq!(mark(Some(&bad), 3, 2), "\u{26A0}\u{FE0E}+3");
+    }
+}

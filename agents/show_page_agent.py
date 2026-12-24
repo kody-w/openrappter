@@ -1,6 +1,6 @@
 """ShowPage: the rappter can show the person a page in its card, not only words.
 
-OpenRappter carries this file into its own Brainstem's agents folder (mind.rs, carry_hands). The kernel is not changed.
+OpenRappter gives this file to the person's Brainstem through its agents folder (the migration lays it down). The Brainstem is not changed.
 Each turn it tells the model the card can show one self-contained HTML page. The model either ends its reply with
 |||UI||| and the page, or calls this tool with the page; OpenRappter reads the page from the reply or from this tool's
 output, checks it as rapp-html/1, and shows it in a sandboxed frame with no internet.
@@ -9,6 +9,17 @@ try:
     from agents.basic_agent import BasicAgent
 except ImportError:  # run alone
     from basic_agent import BasicAgent
+
+__manifest__ = {
+    "schema": "rapp-agent/1.0",
+    "name": "@openrappter/show_page_agent",
+    "version": "1.0.0",
+    "display_name": "Show Page",
+    "description": "Show the person one self-contained page (a chart, table, timer or form) in their card, not only words.",
+    "author": "OpenRappter",
+    "tags": [],
+    "category": "productivity",
+}
 
 MAX = 512 * 1024
 

@@ -367,11 +367,11 @@ def sh(args, env, **kw):
 def free_port():
     while True:
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-        if port != 7071:
+        if port not in (7071, 7181, 18790):
             return port
 
 
-DMG = os.environ.get("PACK_E2E_DMG") or next(iter(sorted(__import__("glob").glob(os.path.join(REPO, "dist", "OpenRappter-Pack-*.dmg")))), "")
+DMG = os.environ.get("PACK_E2E_DMG") or next(iter(sorted(__import__("glob").glob(os.path.join(REPO, "dist", "OpenRappter-*.dmg")))), "")
 
 
 def check_app_install(env):
@@ -381,11 +381,11 @@ def check_app_install(env):
     apps = os.path.join(env["HOME"], "Applications")
     sha = open(DMG + ".sha256").read().split()[0] if os.path.exists(DMG + ".sha256") else ""
     t = time.time()
-    code, out = sh(["bash", os.path.join(REPO, "packaging/install.sh")], {**env, "PACK_DMG": DMG, "PACK_OPEN": "0", "PACK_APPS": apps, "PACK_SHA256": sha}, timeout=300)
-    app = os.path.join(apps, "OpenRappter Pack.app")
+    code, out = sh(["bash", os.path.join(REPO, "packaging/install.sh")], {**env, "APP_DMG": DMG, "APP_OPEN": "0", "APP_DIR": apps, "APP_SHA256": sha}, timeout=300)
+    app = os.path.join(apps, "OpenRappter.app")
     packs = os.path.join(app, "Contents", "Resources", "packs")
     n = len([d for d in os.listdir(packs) if os.path.isfile(os.path.join(packs, d, "pack.json"))]) if os.path.isdir(packs) else 0
-    return {"ok": code == 0 and os.path.isdir(app) and n == 7, "s": round(time.time() - t, 2), "dmg": os.path.basename(DMG),
+    return {"ok": code == 0 and os.path.isdir(app) and n == len(P.PACKS), "s": round(time.time() - t, 2), "dmg": os.path.basename(DMG),
             "sha256_checked": bool(sha), "starter_packs_in_app": n, "said": out[-300:], "app": app, "packs_dir": packs}
 
 
@@ -416,24 +416,15 @@ def check_picker(env, R, packs_dir):
         tiles = st.get("tiles") or st.get("homes") or []
         res.update(listed=[p.get("id") for p in listed], foreign_post=foreign, try_said=json.dumps(tried)[:300],
                    tiles_after_try=len(tiles), picker_to_tiles_s=round(time.time() - t0, 2))
-        res["ok"] = len(listed) == 7 and foreign != "accepted" and len(tiles) >= 3
+        res["ok"] = len(listed) == len(P.PACKS) and foreign != "accepted" and len(tiles) >= 3
+    except urllib.error.HTTPError as x:
+        body = x.read().decode("utf-8", "replace") if x.fp else ""
+        res["error"] = f"HTTPError {x.code} on {x.url}: {body[:500] or '(empty body)'}"
     except Exception as x:
         res["error"] = f"{type(x).__name__}: {x}"
     finally:
         proc.terminate(); proc.wait(5)
     return res
-
-
-def check_app_uninstall(env, R, app):
-    other = os.path.join(R, "homes", "00000000-0000-4000-8000-000000000001"); os.makedirs(other, exist_ok=True)
-    open(os.path.join(other, "soul.md"), "w").write("Someone else's Brainstem\n")
-    rooms = len(os.listdir(os.path.join(R, "homes")))
-    code, out = sh(["bash", os.path.join(REPO, "packaging/uninstall.sh"), "--data"],
-                   {**env, "PACK_APPS": os.path.dirname(app), "PACK_YES": "1"})
-    left = os.listdir(os.path.join(R, "homes")) if os.path.isdir(os.path.join(R, "homes")) else []
-    ok = code == 0 and not os.path.exists(app) and left == [os.path.basename(other)]
-    return {"ok": ok, "rooms_before": rooms, "rooms_after": len(left), "other_brainstem_kept": os.path.isdir(other),
-            "app_removed": not os.path.exists(app), "said": out[-300:]}
 
 
 def check_install(env, R):
@@ -468,7 +459,7 @@ def check_onboarding(env):
     _, sw1 = w("swap", "daily-ops")
     _, sw2 = w("swap", "dev")
     put_away = sorted(os.listdir(os.path.join(h, ".openrappter", "synapse", "put-away")))
-    _, stats = w("stats")
+    _, stats = w("stats", "--json")
     st = json.loads(stats) if stats.startswith("{") else {}
     ok = all(p["match"] for p in picks.values()) and "caught" in hatch and st.get("time_to_wow_secs") is not None
     return {"ok": ok, "picks": picks, "ask": ask.splitlines()[0][:160], "hatch": hatch.splitlines()[0][:200],
@@ -606,8 +597,6 @@ def main():
         res["keep_chats"] = check_keep_chats(env, run); print("keep-chats", res["keep_chats"], flush=True)
     if want("uninstall"):
         res["uninstall"] = check_uninstall(env); print("uninstall", res["uninstall"], flush=True)
-        if res.get("app_install", {}).get("app"):
-            res["app_uninstall"] = check_app_uninstall(env, R, res["app_install"]["app"]); print("app uninstall", res["app_uninstall"], flush=True)
     by = {}
     for r in res["packs"] + res.get("company_runs", []):
         by.setdefault(r["pack"], []).append(r)

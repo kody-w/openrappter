@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proof: the first minutes with OpenRappter Pack on the real Mac face, in a throwaway home (onboard.rs).
+# Proof: the first minutes with OpenRappter on the real Mac face, in a throwaway home (onboard.rs).
 # 0. A fresh install's very first launch: the welcome waits in the card by itself. Picture of the card panel.
 # 1-6. Each step's page opened in its own window (the harness presses "Open in a window" as a person's click
 #    would): welcome, recommendation, the 20-second preview (mid-run and done), the first task on their file with
@@ -33,7 +33,7 @@ window() {   # page-file picture-name seconds...
   for s in "$@"; do sleep $((s - waited)); waited=$s; shot "$id" "$OUT/$name-${s}s.png"; done
   kill $app 2>/dev/null; wait $app 2>/dev/null
 }
-step() { "$BIN" --welcome "$@" | tee -a "$OUT/steps.txt" | sed -n 's/^Page: //p' | tail -1; }
+step() { "$BIN" --welcome "$@" | tee -a "$OUT/steps.txt" | sed -n "s|^Saved to: ~|$HOME|p" | tail -1; }
 
 echo "== 0. first launch: the welcome waits in the card by itself"
 OPENRAPPTER_KEEP_CARD=1 OPENRAPPTER_WINDOW_IDS=1 "$BIN" > "$OUT/0-first-launch.log" 2>&1 & APP=$!
@@ -63,4 +63,4 @@ echo "== 3. watch it first";     P=$(step watch code-crew); window "$P" 3-previe
 echo "== 4. hatch my pack";      P=$(step hatch code-crew); window "$P" 4-first-task 4 11
 echo "== 5. bring your stuff";   window "$(step import "$OUT/export")" 5-bring-your-stuff 3; step import yes >/dev/null
 echo "== 6. add / swap";         step add research-desk >/dev/null; "$BIN" --say "swap pack" > /dev/null; window "$HOME/.openrappter/onboarding/pages/last.html" 6-swap 3
-"$BIN" --welcome stats | tee "$OUT/stats.json"
+"$BIN" --welcome stats --json | tee "$OUT/stats.json"

@@ -1,0 +1,1194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta name="color-scheme" content="light dark">
+<title>Rappter</title>
+<style>
+:root {
+  --bg: #f7f7f5;
+  --panel: #ffffff;
+  --text: #1d1f21;
+  --muted: #62676d;
+  --line: #e3e4e1;
+  --me: #2f6f5e;
+  --me-text: #ffffff;
+  --them: #ffffff;
+  --accent: #2f6f5e;
+  --accent-soft: #e4f0ec;
+  --danger: #a8402f;
+  --chip: #eef0ec;
+  --shadow: 0 6px 24px rgba(20, 30, 25, .14);
+  --focus: #1f7ae0;
+  --radius: 14px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161817;
+    --panel: #202322;
+    --text: #ecedeb;
+    --muted: #a3a8a5;
+    --line: #333836;
+    --me: #3f8a75;
+    --me-text: #ffffff;
+    --them: #242827;
+    --accent: #6cc3a8;
+    --accent-soft: #23382f;
+    --danger: #ef8a78;
+    --chip: #2c312f;
+    --shadow: 0 6px 24px rgba(0, 0, 0, .5);
+    --focus: #6aa9ff;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+button, textarea { font: inherit; color: inherit; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 8px; }
+
+header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  flex: none;
+}
+.mark { width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #9be0c6, #2f6f5e); flex: none; }
+header h1 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; }
+#who { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; }
+#choices { padding: 12px 16px; border-bottom: 1px solid var(--line); overflow: auto; max-height: 44vh; }
+#choices .row { flex-wrap: wrap; margin: 8px 0; }
+#recover pre, .handoff { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 28vh; overflow-y: auto; }
+#recover button, #helpers button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#helperName { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; flex: 1; min-width: 100px; }
+
+.btn {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+  min-height: 30px;
+  white-space: nowrap;
+}
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .btn.primary { color: #10201a; } }
+.btn.quiet { background: transparent; }
+.btn.danger { color: var(--danger); }
+.btn[disabled] { opacity: .55; cursor: default; }
+
+main#thread {
+  flex: 1; min-height: 0;
+  overflow-y: auto; overflow-x: hidden;
+  padding: 14px 12px 8px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.msg { max-width: 88%; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.msg.them { align-self: flex-start; }
+.msg.me { align-self: flex-end; align-items: flex-end; }
+.bubble {
+  padding: 8px 12px; border-radius: var(--radius);
+  white-space: pre-wrap; min-width: 0; max-width: 100%;
+}
+.me .bubble { background: var(--me); color: var(--me-text); border-bottom-right-radius: 4px; }
+.them .bubble { background: var(--them); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.quietline { align-self: stretch; max-width: 100%; color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 4px; }
+.working { color: var(--muted); }
+.working.done { color: var(--text); }
+.busy::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite ease-in-out; vertical-align: middle; }
+@keyframes pulse { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
+
+.chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: 100%; }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: var(--chip); color: var(--text);
+  border-radius: 6px; padding: 1px 7px; font-size: 12px; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chip::before { content: ""; width: 8px; height: 10px; border: 1.5px solid currentColor; border-radius: 2px; opacity: .6; flex: none; }
+
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+}
+.card h3 { margin: 0; font-size: 14px; }
+.preview { margin: 0; white-space: pre-wrap; color: var(--muted); font-size: 13px; font-family: inherit; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+details.how { font-size: 13px; color: var(--muted); }
+details.how summary { cursor: pointer; width: max-content; max-width: 100%; border-radius: 6px; }
+details.how ul { margin: 6px 0; padding-left: 18px; }
+details.how code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--chip); padding: 0 4px; border-radius: 4px; }
+.ask { display: flex; flex-direction: column; gap: 6px; }
+
+.signin-card .code {
+  font: 600 20px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em;
+  background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; width: max-content; max-width: 100%;
+}
+
+form#composer {
+  flex: none; display: flex; gap: 8px; align-items: flex-end;
+  padding: 10px 12px 12px; border-top: 1px solid var(--line); background: var(--panel);
+}
+#box {
+  flex: 1; min-width: 0; resize: none; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); padding: 8px 10px; max-height: 120px; line-height: 1.4;
+}
+#box:focus-visible { outline-offset: 0; border-radius: 12px; }
+#sendBtn { min-height: 36px; }
+
+#drop {
+  position: fixed; inset: 8px; border: 2px dashed var(--accent); border-radius: 16px;
+  background: color-mix(in srgb, var(--accent-soft) 88%, transparent);
+  display: none; align-items: center; justify-content: center; text-align: center;
+  font-size: 16px; font-weight: 600; color: var(--accent); z-index: 50; pointer-events: none; padding: 20px;
+}
+body.dragging #drop { display: flex; }
+
+#popup {
+  position: fixed; left: 12px; right: 12px; top: 56px; z-index: 30;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+  padding: 10px 12px; display: none; align-items: center; gap: 8px;
+  animation: slidein .18s ease-out;
+}
+#popup.show { display: flex; }
+#popup p { margin: 0; flex: 1; min-width: 0; }
+@keyframes slidein { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+#toast {
+  position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 60;
+  background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 999px; font-size: 13px;
+  max-width: calc(100% - 24px); text-align: center; opacity: 0; transition: opacity .15s; pointer-events: none;
+}
+#toast.show { opacity: 1; }
+
+#scrim { position: fixed; inset: 0; background: rgba(0,0,0,.25); z-index: 40; display: none; }
+#inbox {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(380px, 92vw); z-index: 41;
+  background: var(--panel); box-shadow: var(--shadow); border-left: 1px solid var(--line);
+  display: none; flex-direction: column; animation: slideover .2s ease-out;
+}
+body.inbox-open #scrim { display: block; }
+body.inbox-open #inbox { display: flex; }
+@keyframes slideover { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+#inbox .top { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+#inbox h2 { margin: 0; font-size: 15px; flex: 1; }
+#items { list-style: none; margin: 0; padding: 10px; overflow-y: auto; overflow-x: hidden; flex: 1; display: flex; flex-direction: column; gap: 10px; }
+#items li { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }
+#items h3 { margin: 0; font-size: 14px; }
+#items .time { font-size: 12px; color: var(--muted); }
+#items .preview { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#items textarea { width: 100%; min-height: 90px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 6px 8px; }
+.empty { color: var(--muted); text-align: center; padding: 30px 10px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+/* The herd and the binder: every raptr in a grid, the cards beside them. The box below stays, so a card can go on it. */
+#herd { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+#herd[hidden], body.herd-open #thread { display: none; }
+#herd section { overflow: auto; padding: 14px; min-width: 0; }
+#herd h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+#raptrs { flex: 3; }
+#binder { flex: 2; border-left: 1px solid var(--line); background: var(--panel); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.raptr {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; width: 100%;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px 8px; cursor: pointer;
+}
+.raptr:hover, .raptr.over { border-color: var(--accent); background: var(--accent-soft); }
+.raptr .face { font-size: 34px; line-height: 1.2; }
+.raptr.away .face { opacity: .35; }
+.raptr small, .play small { color: var(--muted); font-size: 12px; line-height: 1.3; }
+.raptr small { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cell { display: flex; flex-direction: column; gap: 2px; align-items: center; }
+#hatch { margin-top: 14px; }
+#hatch input, #find { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 6px 9px; min-width: 0; flex: 1; font: inherit; color: inherit; }
+#find { width: 100%; margin-bottom: 10px; }
+.play {
+  display: flex; flex-direction: column; gap: 3px; text-align: left; width: 100%; min-height: 96px; cursor: grab;
+  border: 1px solid var(--line); border-top: 5px solid hsl(var(--hue) 45% 50%); border-radius: 10px; background: var(--bg); padding: 8px 10px;
+}
+.play:hover { border-color: hsl(var(--hue) 45% 50%); }
+.play.resting { opacity: .7; }
+.play b { font-size: 13px; font-weight: 600; }
+#hand { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 14px 0; background: var(--panel); border-top: 1px solid var(--line); }
+#hand[hidden] { display: none; }
+#hand + form#composer { border-top: 0; }
+#hand .btn { min-height: 26px; }
+body.card-over form#composer { background: var(--accent-soft); }
+@media (max-width: 640px) { #herd { flex-direction: column; } #binder { border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header>
+  <span class="mark" aria-hidden="true"></span>
+  <h1><button type="button" class="btn" id="who" aria-expanded="false" aria-controls="choices">Rappter ▾</button></h1>
+  <button type="button" class="btn" id="herdBtn" aria-expanded="false" aria-controls="herd">Herd</button>
+  <button type="button" class="btn" id="exportChat" hidden>Export</button>
+  <button type="button" class="btn" id="panelBtn" aria-label="Open the control panel in your browser">Control panel</button>
+  <button type="button" class="btn" id="inboxBtn" aria-haspopup="dialog" aria-controls="inbox">Inbox (0)</button>
+</header>
+<div id="choices" hidden>
+  <div id="helpers" class="row"></div>
+  <div id="recover" aria-live="polite"></div>
+  <form id="createHelper" class="row">
+    <input id="helperName" required maxlength="48" placeholder="Name a new helper" aria-label="New helper name">
+    <select id="brain" aria-label="Provider"><option>Brainstem</option><option>Grok</option></select>
+    <button class="btn">Start chat</button>
+  </form>
+  <div id="providers" aria-live="polite"></div>
+</div>
+
+<main id="thread" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Conversation with Rappter"></main>
+
+<div id="herd" hidden>
+  <section id="raptrs" aria-label="Your raptrs">
+    <h2>Your raptrs. Press one to talk with it.</h2>
+    <div class="grid" id="raptrGrid"></div>
+    <form id="hatch" class="row">
+      <input id="hatchName" maxlength="40" required placeholder="Name a new raptr" aria-label="Name of the new raptr">
+      <input id="hatchWhat" maxlength="300" placeholder="What is it for?" aria-label="What the new raptr is for">
+      <button class="btn">Hatch</button>
+    </form>
+  </section>
+  <section id="binder" aria-label="Your cards">
+    <h2>Your cards. Drop one on the chat to use it.</h2>
+    <input id="find" type="search" placeholder="Find a card" aria-label="Find a card">
+    <div class="grid" id="cardGrid"></div>
+  </section>
+</div>
+
+<div id="hand" hidden><span class="chip" id="handName"></span><small>goes with your next words</small><button type="button" class="btn quiet" id="handDrop" aria-label="✕ Put the card back">✕</button></div>
+<form id="composer" autocomplete="off">
+  <label for="box" class="sr">Message to Rappter</label>
+  <textarea id="box" rows="1" placeholder="Ask Rappter, or drop a file here"></textarea>
+  <button type="submit" class="btn primary" id="sendBtn">Send</button>
+</form>
+
+<div id="popup" role="status" aria-live="polite">
+  <p id="popupText"></p>
+  <button type="button" class="btn primary" id="popupLook">Look</button>
+  <button type="button" class="btn quiet" id="popupClose" aria-label="✕ Dismiss">✕</button>
+</div>
+
+<div id="scrim" aria-hidden="true"></div>
+<aside id="inbox" role="dialog" aria-modal="true" aria-labelledby="inboxTitle">
+  <div class="top">
+    <h2 id="inboxTitle">Inbox</h2>
+    <button type="button" class="btn quiet" id="inboxClose" aria-label="✕ Close inbox">✕</button>
+  </div>
+  <ul id="items"></ul>
+</aside>
+
+<div id="drop" aria-hidden="true">Drop files or folders here</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var OFFLINE = "I can't reach the app right now. Try again in a moment.";
+  var $ = function (id) { return document.getElementById(id); };
+  var thread = $("thread"), box = $("box"), inboxBtn = $("inboxBtn"), inboxPanel = $("inbox"),
+      itemsList = $("items"), popup = $("popup"), popupText = $("popupText"), toastEl = $("toast");
+
+  // ---------- tiny helpers ----------
+  function el(tag, props, kids) {
+    var n = document.createElement(tag);
+    if (props) for (var k in props) {
+      if (k === "text") n.textContent = props[k];
+      else if (k === "cls") n.className = props[k];
+      else if (k === "on") for (var ev in props.on) n.addEventListener(ev, props.on[ev]);
+      else n.setAttribute(k, props[k]);
+    }
+    (kids || []).forEach(function (c) { if (c) n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return n;
+  }
+  function btn(label, onClick, cls, aria) {
+    var b = el("button", { type: "button", cls: "btn " + (cls || ""), text: label });
+    if (aria) b.setAttribute("aria-label", aria);
+    b.addEventListener("click", onClick);
+    return b;
+  }
+  function lastPart(p) {
+    var s = String(p == null ? "" : p).replace(/^file:\/\//, "").replace(/[\/\\]+$/, "");
+    var parts = s.split(/[\/\\]/);
+    return parts[parts.length - 1] || s;
+  }
+  // Full paths never show in the thread: keep only the last part.
+  function hidePaths(text) {
+    if (text == null) return "";
+    return String(text).replace(/(^|[\s("'`\[])((?:~|\.{1,2})?\/(?:[^\s\/"'`)\]]+\/)*([^\s\/"'`)\]]+)\/?)/g,
+      function (m, pre, whole, last) { return pre + last; });
+  }
+  function clip(text, maxLines, maxChars) {
+    var lines = String(text == null ? "" : text).split("\n");
+    var cut = lines.length > maxLines;
+    var out = lines.slice(0, maxLines).join("\n");
+    if (out.length > maxChars) { out = out.slice(0, maxChars).replace(/\s+\S*$/, ""); cut = true; }
+    return cut ? out.replace(/\s+$/, "") + "…" : out;
+  }
+  function cleanTitle(t) {
+    var s = hidePaths(t == null ? "" : String(t)).replace(/[\s:;,.!?\-–—…]+$/, "");
+    return s || "your work";
+  }
+  function doneText(t) { return "Done: " + cleanTitle(t) + ". It's in your inbox."; }
+  function motion() { return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"; }
+  function nearBottom() { return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80; }
+  function toBottom() { thread.scrollTo({ top: thread.scrollHeight, behavior: motion() }); }
+
+  var toastTimer;
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove("show"); }, 2600);
+  }
+
+  // ---------- host bridge ----------
+  var seq = 0, pending = {};
+  function send(msg) {
+    var id = ++seq;
+    msg.id = String(id);
+    return new Promise(function (resolve) {
+      pending[id] = resolve;
+      try {
+        if (window.__TAURI_INTERNALS__) {
+          window.__TAURI_INTERNALS__.invoke("chat_request", { raw: JSON.stringify(msg) }).catch(function () {
+            delete pending[id];
+            resolve({ id: id, ok: false, offline: true });
+          });
+        } else window.webkit.messageHandlers.rappter.postMessage(JSON.stringify(msg));
+      } catch (e) {
+        delete pending[id];
+        resolve({ id: id, ok: false, offline: true });
+      }
+    });
+  }
+  function parse(x) { if (typeof x === "string") { try { return JSON.parse(x); } catch (e) { return null; } } return x; }
+
+  // ---------- thread pieces ----------
+  function add(node, scroll) {
+    var stick = scroll || nearBottom();
+    thread.appendChild(node);
+    if (stick) toBottom();
+    return node;
+  }
+  function say(text, extra) {
+    var m = el("div", { cls: "msg them" }, [el("div", { cls: "bubble", text: hidePaths(text) })].concat(extra || []));
+    return add(m);
+  }
+  var lastOffline = null;
+  function sayOffline() {
+    if (lastOffline && lastOffline === thread.lastElementChild) return;
+    lastOffline = say(OFFLINE);
+  }
+  function chips(paths) {
+    if (!paths || !paths.length) return null;
+    return el("div", { cls: "chips" }, paths.map(function (p) {
+      var n = lastPart(p);
+      return el("span", { cls: "chip", title: n, text: n });
+    }));
+  }
+  function openThing(target) {
+    var msg = { t: "open" };
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target) && !/^file:/i.test(target)) msg.url = target; else msg.path = target;
+    send(msg).then(function (r) {
+      if (r && r.offline) sayOffline();
+      else if (r && r.ok === false) toast("That didn't open. Try again.");
+    });
+  }
+
+  // ---------- answers ----------
+  function normalize(a) {
+    a = a || {};
+    var c = a.card;
+    var carried = c && (c.sentence !== undefined || Array.isArray(c.preview) || (c.receipt && c.receipt.summary !== undefined) || (c.next && c.next.label !== undefined));
+    if (!carried) return a;
+    return {
+      ok: a.ok !== false,
+      offline: a.offline,
+      sentence: c.sentence !== undefined ? c.sentence : a.sentence,
+      card: (c.title || c.preview) ? { title: c.title, preview: Array.isArray(c.preview) ? c.preview.slice(0, 5).join("\n") : c.preview, open: c.open } : null,
+      openOnly: !(c.title || c.preview) && c.open ? c.open : null,
+      receiptSummary: c.receipt || null,
+      receipt: a.receipt,
+      next: c.next ? { ask: "", yes: c.next.label || "Yes", words: c.next.label || "", command: c.next.command } : a.next,
+      later: a.later
+    };
+  }
+
+  function renderAnswer(holder, raw) {
+    var a = normalize(raw);
+    holder.textContent = "";
+    holder.removeAttribute("aria-busy");
+    if (a.offline) { holder.appendChild(el("div", { cls: "bubble", text: OFFLINE })); return; }
+    if (a.ok === false) {
+      holder.appendChild(el("div", { cls: "bubble", text: hidePaths(a.sentence || "I couldn't do that one.") }));
+      return;
+    }
+    if (a.sentence || !a.later) holder.appendChild(el("div", { cls: "bubble", text: hidePaths(a.sentence || "Done.") }));
+
+    var card = a.card;
+    if (card && (card.title || card.preview || card.open)) {
+      var box2 = el("div", { cls: "card" });
+      if (card.title) box2.appendChild(el("h3", { text: hidePaths(card.title) }));
+      if (card.preview) {
+        var pv = Array.isArray(card.preview) ? card.preview.join("\n") : card.preview;
+        box2.appendChild(el("p", { cls: "preview", text: clip(hidePaths(pv), 5, 420) }));
+      }
+      if (card.open) {
+        box2.appendChild(el("div", { cls: "row" }, [btn("Open", function () { openThing(card.open); }, "primary")]));
+      }
+      holder.appendChild(box2);
+    } else if (a.openOnly) {
+      holder.appendChild(el("div", { cls: "row" }, [btn("Open", function () { openThing(a.openOnly); }, "primary")]));
+    }
+
+    var how = howIKnow(a);
+    if (how) holder.appendChild(how);
+    if (a.next) holder.appendChild(nextStep(a.next));
+    if (a.later) holder.parentNode && holder.parentNode.insertBefore(workingLine(a.later), holder.nextSibling);
+  }
+
+  function howIKnow(a) {
+    var r = a.receipt, rs = a.receiptSummary;
+    if (!r && !rs) return null;
+    var d = el("details", { cls: "how" }, [el("summary", { text: "How I know" })]);
+    if (rs) {
+      if (rs.summary) d.appendChild(el("p", { text: hidePaths(rs.summary) }));
+      if (rs.details && rs.details.length) d.appendChild(el("ul", null, rs.details.map(function (x) {
+        return el("li", { text: hidePaths(typeof x === "string" ? x : (x && (x.what || x.text || x.name)) || "") });
+      })));
+    }
+    if (r) {
+      if (r.steps && r.steps.length) d.appendChild(el("ul", null, r.steps.map(function (s) {
+        return el("li", { text: hidePaths(s && s.what) });
+      })));
+      if (r.files && r.files.length) {
+        d.appendChild(el("p", { text: "Files I read:" }));
+        d.appendChild(el("ul", null, r.files.map(function (f) {
+          var li = el("li", null, [lastPart(f.name) + " "]);
+          if (f.sha256) li.appendChild(el("code", { title: "Fingerprint", text: String(f.sha256).slice(0, 8) }));
+          return li;
+        })));
+      }
+      if (r.id != null) {
+        d.appendChild(el("div", { cls: "row" }, [btn("Receipt " + r.id, function () { if (r.path) openThing(r.path); }, "quiet")]));
+      }
+    }
+    return d;
+  }
+
+  function nextStep(n) {
+    var wrap = el("div", { cls: "ask" });
+    if (n.ask) wrap.appendChild(el("div", { cls: "bubble", text: hidePaths(n.ask) }));
+    var row = el("div", { cls: "row" });
+    row.appendChild(btn(n.yes || "Yes", function (e) {
+      row.remove();
+      if (n.inbox) openInbox(e.detail === 0, e.currentTarget);
+      else ask(n.words || n.yes || "", [], { echo: false, command: n.command });
+    }, "primary"));
+    row.appendChild(btn(n.no || "No", function () { row.remove(); }, ""));
+    wrap.appendChild(row);
+    return wrap;
+  }
+
+  // ---------- background work ----------
+  var laterLines = []; // {job, node, done}
+  function workingLine(later) {
+    var node = el("div", { cls: "quietline working" }, [el("span", { cls: "busy", text: "Working on it, I'll put it in your inbox." })]);
+    laterLines.push({ job: later && later.job, node: node, done: false });
+    return node;
+  }
+  function finishLine(item) {
+    var key = item.job != null ? item.job : item.id;
+    var hit = null, i;
+    for (i = 0; i < laterLines.length; i++) if (!laterLines[i].done && laterLines[i].job != null && laterLines[i].job === key) { hit = laterLines[i]; break; }
+    if (!hit && item.job == null) for (i = 0; i < laterLines.length; i++) if (!laterLines[i].done && laterLines[i].job === item.id) { hit = laterLines[i]; break; }
+    if (!hit) for (i = 0; i < laterLines.length; i++) if (!laterLines[i].done) { hit = laterLines[i]; break; }
+    if (!hit) return;
+    hit.done = true;
+    var n = hit.node;
+    n.textContent = "";
+    n.classList.add("done");
+    n.appendChild(el("span", { text: doneText(item.title) }));
+    n.appendChild(btn("Open inbox", function (e) { openInbox(e.detail === 0, e.currentTarget); }, ""));
+  }
+
+  // ---------- sending ----------
+  var assistant = null, helper = null, choices = $("choices"), who = $("who");
+  var mainThread = document.createDocumentFragment(), drafts = new Map(), menuVersion = 0;
+  function showAssistant(value) {
+    assistant = value || null;
+    who.textContent = (assistant ? assistant.name : "Rappter") + " ▾";
+    box.placeholder = assistant ? "Message " + assistant.name : "Ask Rappter, or drop a file here";
+  }
+  function toggleChoices(open) {
+    choices.hidden = !open;
+    who.setAttribute("aria-expanded", String(open));
+  }
+  function switchThread(next) {
+    drafts.set(helper ? helper.key : "", box.value);
+    if (!helper) while (thread.firstChild) mainThread.appendChild(thread.firstChild);
+    thread.replaceChildren();
+    helper = next;
+    $("exportChat").hidden = !next || !!next.raptr;
+    box.disabled = !!(next && next.handoff);
+    if (!next) {
+      thread.appendChild(mainThread);
+      showAssistant(assistant);
+    } else {
+      who.textContent = next.name + " ▾";
+      box.placeholder = next.handoff ? "Local copy · Nothing sent" : next.raptr ? "Message " + next.name : "Message " + next.name + " via " + next.provider;
+      if (!next.turns.length) say(next.raptr ? next.name + " is here." : next.name + " · New " + next.provider + " conversation");
+      next.turns.forEach(function (turn) {
+        thread.appendChild(el("div", { cls: "msg " + (turn.role === "user" ? "me" : "them") },
+          [el("div", { cls: "bubble", text: hidePaths(turn.content) })]));
+      });
+      if (next.handoff) offerContinuation(next);
+    }
+    box.value = drafts.get(next ? next.key : "") || "";
+    grow();
+    toggleChoices(false);
+    toBottom();
+  }
+    $("exportChat").addEventListener("click", function () {
+      if (!helper || who.disabled) return;
+      send({t:"export-helper",key:helper.key}).then(function (r) {
+        if (!r.folder) { toast(r.sentence || OFFLINE); return; }
+        toast("Saved brainstem.json");
+        openThing(r.folder);
+      });
+    });
+    function offerContinuation(chat) {
+      var preview = el("details", null, [el("summary", {text:"What would be sent"}), el("pre", {cls:"handoff",text:chat.handoff})]);
+      var actions = el("div", {cls:"row"});
+      var local = el("div",{cls:"row"});
+      var card = say("Saved here. Only the preview goes to the assistant you choose.", [preview, local, actions]);
+      function continueWith(target, label) {
+        return btn(label, function () {
+          if (who.disabled || helper !== chat) return;
+          who.disabled = true;
+          toggleChoices(false);
+          var status = el("small",{text:"Waiting for " + target.name + "…"});
+          card.appendChild(status);
+          send({t:"continue-chat",key:chat.key,digest:chat.digest,assistant:target}).then(function (r) {
+            who.disabled = false;
+            status.remove();
+            if (!r.provider) { say(r.sentence || OFFLINE); return; }
+            card.remove();
+            chat.provider = r.provider;
+            chat.handoff = null;
+            box.disabled = false;
+            box.placeholder = "Message " + chat.name + " via " + chat.provider;
+            say(r.sentence, [el("small",{text:r.provider + (r.saved ? "" : " · Not saved")})]);
+            toBottom();
+          });
+        },"primary");
+      }
+      function ready() {
+        actions.replaceChildren(continueWith(assistant, "Send preview to " + assistant.name + " and continue"));
+      }
+      send({t:"device-status"}).then(function (r) {
+        if (r.ok) local.appendChild(continueWith({name:"Apple Intelligence",thread:chat.key},
+          "Continue on this Mac with Apple Intelligence"));
+      });
+      if (assistant && assistant.name !== "Claude Code") { ready(); return; }
+      send({t:"assistants"}).then(function (r) {
+        var offer = r.offer || {};
+        (offer.names || []).forEach(function (name,index) {
+          if (name === "Claude Code") return;
+          actions.appendChild(btn("Connect " + name + " for new questions", function () {
+            if (who.disabled || helper !== chat) return;
+            who.disabled = true;
+            toggleChoices(false);
+            send({t:"choose",ticket:offer.key,index:index}).then(function (result) {
+              who.disabled = false;
+              if (!result.assistant || result.assistant.name !== name) { say(result.sentence || OFFLINE); return; }
+              assistant = result.assistant;
+              ready();
+            });
+          }));
+        });
+        if (!actions.childNodes.length) actions.textContent = "Your copy stays here.";
+      });
+    }
+    function discover(version) {
+      var area = $("recover");
+      area.replaceChildren();
+      send({t:"interruptions"}).then(function (r) {
+        if (version !== menuVersion) return;
+        if (r.wingman) area.appendChild(btn("Import Wingman bots and chats locally", function () {
+          this.disabled = true;
+          send({t:"import-wingman"}).then(function (result) {
+            toast(result.sentence || OFFLINE);
+            if (version === menuVersion && !choices.hidden) { toggleChoices(false); who.click(); }
+          });
+        }));
+        if (!r.chats || !r.chats.length) return;
+        var row = el("div", {cls:"row"});
+        area.appendChild(el("div",{text:"Claude stopped. Which chat should I bring over?"}));
+        area.appendChild(row);
+        r.chats.forEach(function (entry) {
+          var b = btn("Preview " + hidePaths(entry.name) + " · " + entry.session.slice(0,8), function () {
+            row.textContent = "Reading on this Mac…";
+            send({t:"preview-chat",key:entry.key}).then(function (p) {
+              if (version !== menuVersion) return;
+              if (!p.key) { row.textContent = p.sentence || OFFLINE; return; }
+              function keep(scope) { loadHelper({t:"keep-chat",key:p.key,digest:p.digest,scope:scope}); }
+              area.replaceChildren(el("pre",{text:p.preview}),el("div",{text:"What should I save on this Mac?"}),
+                el("div",{cls:"row"},[btn("Last steps",function(){keep("recent");}),
+                  btn("All " + p.count + " turns and tool notes",function(){keep("all");}),
+                  btn("Save nothing",function(){toggleChoices(false);})]));
+            });
+          });
+          b.title = entry.session;
+          row.appendChild(b);
+        });
+      });
+    }
+  function loadHelper(msg) {
+    who.disabled = box.disabled = true;
+    toggleChoices(false);
+    send(msg).then(function (r) {
+      who.disabled = false;
+      box.disabled = !!(helper && helper.handoff);
+      if (!r.key) { toast(r.sentence || OFFLINE); return; }
+      $("helperName").value = "";
+      switchThread(r);
+    });
+  }
+  $("createHelper").addEventListener("submit", function (e) {
+    e.preventDefault();
+    loadHelper({ t: "new-helper", name: $("helperName").value, provider: $("brain").value });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (inboxOpen) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); who.click(); }
+    if (e.key === "Escape" && !choices.hidden) { toggleChoices(false); who.focus(); }
+  });
+  function choose(msg) {
+    toggleChoices(false);
+    var prior = assistant ? assistant.thread : "desk";
+    drafts.set(prior, box.value);
+    who.disabled = box.disabled = true;
+    send(msg).then(function (r) {
+      who.disabled = box.disabled = false;
+      if (!r.offline) {
+        showAssistant(r.assistant);
+        box.value = drafts.get(assistant ? assistant.thread : "desk") || "";
+        grow();
+      }
+      say(r.sentence || OFFLINE);
+    });
+  }
+  who.addEventListener("click", function () {
+    toggleChoices(choices.hidden);
+    if (choices.hidden) return;
+    var list = $("helpers"), providers = $("providers"), version = ++menuVersion;
+    discover(version);
+    list.replaceChildren();
+    if (helper) list.appendChild(btn("Back to " + (assistant ? assistant.name : "Rappter"), function () { switchThread(null); }));
+    send({ t: "helpers" }).then(function (r) {
+      if (version !== menuVersion) return;
+      (r.helpers || []).forEach(function (item) {
+        list.appendChild(btn(item.name + " · " + item.provider, function () { loadHelper({ t: "open-helper", key: item.key }); }));
+      });
+    });
+    providers.hidden = !!helper;
+    if (helper) return;
+    providers.textContent = "Looking on this Mac…";
+    send({ t: "assistants" }).then(function (r) {
+      if (version !== menuVersion) return;
+      var offer = r.offer || {}, names = offer.names || [];
+      providers.textContent = r.offline ? OFFLINE : names.length ? "Who should get new questions?" : "No other assistants found on this Mac.";
+      var row = el("div", { cls: "row" });
+      names.forEach(function (name, index) {
+        if (!assistant || name !== assistant.name)
+          row.appendChild(btn("Send to " + name, function () { choose({ t: "choose", ticket: offer.key, index: index }); }));
+      });
+      if (assistant) row.appendChild(btn("Disconnect and use Rappter", function () {
+        choose({ t: "choose", disconnect: true, assistant: assistant });
+      }));
+      providers.appendChild(row);
+    });
+  });
+  function ask(words, files, opts) {
+    opts = opts || {};
+    if (opts.echo !== false) {
+      var mine = el("div", { cls: "msg me" });
+      if (words) mine.appendChild(el("div", { cls: "bubble", text: hidePaths(words) }));
+      var c = chips(files);
+      if (c) mine.appendChild(c);
+      add(mine, true);
+    }
+    var holder = el("div", { cls: "msg them", "aria-busy": "true" }, [el("div", { cls: "bubble busy", text: "On it…" })]);
+    add(holder, true);
+    var msg = { t: "desk", words: words, files: files || [] };
+    if (helper && helper.raptr || hand && !msg.files.length) {
+      msg = { t: "ask-raptr", words: words, key: helper ? helper.key : "", card: hand ? hand.file : undefined };
+      if (hand) holder.prepend(el("small", { text: "With " + hand.name }));
+      hold(null);
+    } else if (helper) {
+      msg = { t: "ask-helper", words: words, key: helper.key };
+    } else if (assistant && !msg.files.length && opts.command == null && opts.echo !== false) {
+      msg = { t: "message", words: words, assistant: assistant };
+      holder.appendChild(el("small", { text: assistant.name }));
+    }
+    if (opts.command != null) msg.command = opts.command;
+    who.disabled = true;
+    if (!herdPage.hidden) herd(false);
+    toggleChoices(false);
+    send(msg).then(function (r) {
+      who.disabled = false;
+      var stick = nearBottom();
+      renderAnswer(holder, r);
+      if (r.saved === false) holder.appendChild(el("small", { text: "This answer couldn't be saved." }));
+      if (msg.assistant) holder.prepend(el("small", { text: msg.assistant.name }));
+      if (stick) toBottom();
+    });
+  }
+
+  $("composer").addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (who.disabled || box.disabled) return;
+    var words = box.value.trim();
+    if (!words) return;
+    box.value = "";
+    grow();
+    ask(words, []);
+  });
+  box.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      $("composer").requestSubmit ? $("composer").requestSubmit() : $("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    }
+  });
+  function grow() { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight + 2, 120) + "px"; }
+  box.addEventListener("input", grow);
+
+  // ---------- drag and drop ----------
+  var dragDepth = 0;
+  function hasFiles(e) { var t = e.dataTransfer && e.dataTransfer.types; return t && Array.prototype.indexOf.call(t, "Files") !== -1 || (t && Array.prototype.indexOf.call(t, "text/uri-list") !== -1); }
+  window.addEventListener("dragenter", function (e) { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
+  window.addEventListener("dragover", function (e) { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+  window.addEventListener("dragleave", function () { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove("dragging"); });
+  window.addEventListener("drop", function (e) {
+    e.preventDefault();
+    dragDepth = 0;
+    document.body.classList.remove("dragging");
+    if (helper || assistant || who.disabled) { toast("Use Rappter for local files."); return; }
+    var paths = [], dt = e.dataTransfer;
+    var uris = dt.getData && dt.getData("text/uri-list");
+    if (uris) uris.split(/\r?\n/).forEach(function (u) {
+      u = u.trim();
+      if (!u || u[0] === "#") return;
+      if (/^file:/i.test(u)) { try { paths.push(decodeURIComponent(new URL(u).pathname)); } catch (x) { paths.push(u); } }
+    });
+    if (!paths.length && dt.files) Array.prototype.forEach.call(dt.files, function (f) { paths.push(f.path || f.webkitRelativePath || f.name); });
+    if (!paths.length) return;
+    var typed = box.value.trim();
+    var words = typed || "look at " + paths.map(lastPart).join(", ");
+    if (typed) { box.value = ""; grow(); }
+    ask(words, paths);
+  });
+
+  // ---------- inbox ----------
+  var items = [], lastBadge = null, inboxOpen = false, openedByKeyboard = false, returnFocus = null;
+  function setItems(list) { items = Array.isArray(list) ? list.slice() : []; countChanged(); renderItems(); }
+  function countChanged() {
+    var n = items.length;
+    inboxBtn.textContent = "Inbox (" + n + ")";
+    if (n !== lastBadge) { lastBadge = n; send({ t: "badge", n: n }); }
+  }
+  function upsert(item) {
+    if (!item) return;
+    var at = -1;
+    for (var i = 0; i < items.length; i++) if (items[i].id === item.id) { at = i; break; }
+    if (at >= 0) items[at] = item; else items.unshift(item);
+    countChanged();
+    renderItems();
+  }
+  function when(t) {
+    if (t == null || t === "") return "";
+    var d = typeof t === "number" ? new Date(t < 1e12 ? t * 1000 : t) : new Date(t);
+    if (isNaN(d.getTime())) return String(t);
+    var s = (Date.now() - d.getTime()) / 1000;
+    if (s < 60) return "Just now";
+    if (s < 3600) return Math.floor(s / 60) + " min ago";
+    if (s < 86400) return Math.floor(s / 3600) + " hr ago";
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+  function renderItems() {
+    var ae = document.activeElement;
+    var focusLi = ae && itemsList.contains(ae) ? ae.closest("li") : null;
+    var focusText = focusLi && ae.tagName === "BUTTON" ? ae.textContent : null;
+    var have = {};
+    Array.prototype.slice.call(itemsList.children).forEach(function (li) {
+      if (li.classList.contains("empty") || !li.dataset.id) { li.remove(); return; }
+      have[li.dataset.id] = li;
+    });
+    var keepIds = {};
+    items.forEach(function (it) { keepIds[String(it.id)] = true; });
+    Object.keys(have).forEach(function (k) { if (!keepIds[k]) { have[k].remove(); delete have[k]; } });
+    if (!items.length) { itemsList.appendChild(el("li", { cls: "empty", text: "Nothing waiting. Finished work lands here." })); return; }
+    items.forEach(function (it, i) {
+      var id = String(it.id), node = have[id];
+      if (node && node._item !== it && !node._editing && !node._busy) {
+        var fresh = itemRow(it);
+        var hadFocus = node === focusLi;
+        node.replaceWith(fresh);
+        node = fresh;
+        if (hadFocus && inboxOpen) {
+          var same = Array.prototype.find.call(fresh.querySelectorAll("button"), function (b) { return b.textContent === focusText; }) || fresh.querySelector("button");
+          if (same) same.focus({ preventScroll: true });
+        }
+      } else if (node) {
+        node._item = it;
+      } else {
+        node = itemRow(it);
+      }
+      if (itemsList.children[i] !== node) itemsList.insertBefore(node, itemsList.children[i] || null);
+    });
+  }
+  function itemRow(it) {
+    var li = el("li", { "data-id": String(it.id), "aria-label": it.title || "Finished work" });
+    li._item = it;
+    li.appendChild(el("h3", { text: it.title || "Finished work" }));
+    var t = when(it.time);
+    if (t) li.appendChild(el("span", { cls: "time", text: t }));
+    if (it.preview) li.appendChild(el("p", { cls: "preview", text: hidePaths(it.preview) }));
+    var editor = null;
+    var row = el("div", { cls: "row" });
+    var approve = btn("Approve", function () {
+      if (editor) act(it, "edit", li, editor.value); else act(it, "approve", li);
+    }, "primary");
+    var edit = btn("Edit", function () {
+      if (editor) {
+        editor.remove(); editor = null; li._editing = false;
+        approve.textContent = "Approve"; edit.textContent = "Edit";
+      } else {
+        editor = el("textarea", { "aria-label": "Edit " + (it.title || "draft") });
+        editor.value = it.draft != null ? it.draft : (it.preview || "");
+        li.insertBefore(editor, row);
+        li._editing = true;
+        approve.textContent = "Save & approve"; edit.textContent = "Cancel";
+        editor.focus();
+      }
+    }, "");
+    var discard = btn("Discard", function () { act(it, "discard", li); }, "danger");
+    row.appendChild(approve); row.appendChild(edit); row.appendChild(discard);
+    li.appendChild(row);
+    return li;
+  }
+  function act(it, kind, li, text) {
+    var buttons = li.querySelectorAll("button, textarea");
+    buttons.forEach(function (b) { b.disabled = true; });
+    li._busy = true;
+    var msg = { t: "inbox-act", item: it.id, act: kind };
+    if (kind === "edit") msg.text = text;
+    send(msg).then(function (r) {
+      if (r && r.ok === true) {
+        var hadFocus = li.contains(document.activeElement);
+        var next = li.nextElementSibling || li.previousElementSibling;
+        items = items.filter(function (x) { return x.id !== it.id; });
+        countChanged();
+        renderItems();
+        if (hadFocus && inboxOpen) {
+          var target = next && next.dataset && itemsList.querySelector('li[data-id="' + CSS.escape(next.dataset.id) + '"] button');
+          (target || $("inboxClose")).focus({ preventScroll: true });
+        }
+        toast(kind === "discard" ? "Discarded" : "✓ Approved");
+      } else {
+        li._busy = false;
+        buttons.forEach(function (b) { b.disabled = false; });
+        toast(r && r.offline ? "That didn't go through. " + OFFLINE : "That didn't go through. Try again.");
+      }
+    });
+  }
+  function refreshInbox() {
+    send({ t: "inbox" }).then(function (r) { if (r && Array.isArray(r.items)) setItems(r.items); });
+  }
+  function focusables() {
+    return Array.prototype.filter.call(inboxPanel.querySelectorAll("button, textarea, [tabindex]:not([tabindex='-1'])"),
+      function (n) { return !n.disabled && n.offsetParent !== null; });
+  }
+  function openInbox(byKeyboard, from) {
+    dismissed = 0;
+    queue.length = 0;
+    hidePopup();
+    if (inboxOpen) return;
+    inboxOpen = true;
+    openedByKeyboard = !!byKeyboard;
+    returnFocus = from || document.activeElement;
+    document.body.classList.add("inbox-open");
+    inboxBtn.setAttribute("aria-expanded", "true");
+    renderItems();
+    refreshInbox();
+    if (openedByKeyboard) { var f = focusables(); (f[1] || f[0]).focus({ preventScroll: true }); }
+  }
+  function closeInbox() {
+    if (!inboxOpen) return;
+    var hadFocus = inboxPanel.contains(document.activeElement);
+    inboxOpen = false;
+    document.body.classList.remove("inbox-open");
+    inboxBtn.setAttribute("aria-expanded", "false");
+    if (openedByKeyboard || hadFocus) {
+      var back = returnFocus && document.contains(returnFocus) && returnFocus !== document.body ? returnFocus : inboxBtn;
+      back.focus({ preventScroll: true });
+    }
+    returnFocus = null;
+  }
+  $("panelBtn").addEventListener("click", function () { send({ t: "panel" }); });
+  inboxBtn.addEventListener("click", function (e) { inboxOpen ? closeInbox() : openInbox(e.detail === 0, inboxBtn); });
+  $("inboxClose").addEventListener("click", closeInbox);
+  $("scrim").addEventListener("click", closeInbox);
+  document.addEventListener("keydown", function (e) {
+    if (!inboxOpen) return;
+    if (e.key === "Escape") { e.preventDefault(); closeInbox(); return; }
+    if (e.key === "Tab") {
+      var f = focusables();
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1], ae = document.activeElement;
+      if (!inboxPanel.contains(ae)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+      else if (e.shiftKey && ae === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && ae === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+
+  // ---------- popups (news never changes the thread) ----------
+  var queue = [], showing = null, dismissed = 0;
+  function news(text) {
+    if (showing || dismissed >= 3) { queue.push(text); return; }
+    showPopup(text);
+  }
+  function showPopup(text) {
+    showing = text;
+    popupText.textContent = text;
+    popup.classList.add("show");
+    send({ t: "notify", text: text });
+  }
+  function hidePopup() { showing = null; popup.classList.remove("show"); }
+  function dismissPopup() {
+    if (!showing) return;
+    hidePopup();
+    dismissed++;
+    if (dismissed < 3 && queue.length) showPopup(queue.shift());
+  }
+  $("popupLook").addEventListener("click", function (e) { openInbox(e.detail === 0, inboxBtn); });
+  $("popupClose").addEventListener("click", dismissPopup);
+  document.addEventListener("click", function (e) {
+    if (showing && !popup.contains(e.target)) dismissPopup();
+  }, true);
+
+  // ---------- sign in ----------
+  var signinLine = null, signinCard = null;
+  function showSigninLine() {
+    if (signinLine) return;
+    signinLine = el("div", { cls: "quietline" }, [
+      el("span", { text: "You're not signed in. Work on this Mac still works meanwhile." }),
+      btn("Sign in", function () {
+        send({ t: "signin", action: "creature:sign-in" }).then(function (r) { if (r && r.offline) sayOffline(); });
+      }, "")
+    ]);
+    add(signinLine);
+  }
+  function dropSigninLine() { if (signinLine) { signinLine.remove(); signinLine = null; } }
+  function renderSigninCard(c) {
+    c = c || {};
+    var fresh = !signinCard;
+    if (fresh) signinCard = el("div", { cls: "msg them signin-card" });
+    var keep = signinCard.contains(document.activeElement) ? document.activeElement.textContent : null;
+    signinCard.textContent = "";
+    var card = el("div", { cls: "card" });
+    if (c.line) card.appendChild(el("p", { cls: "", text: hidePaths(c.line), style: "margin:0" }));
+    if (c.code && !c.done) {
+      card.appendChild(el("div", { cls: "code", "aria-label": "Sign-in code " + String(c.code).split("").join(" "), text: c.code }));
+      var row = el("div", { cls: "row" }, [
+        btn("Copy code", function () {
+          send({ t: "copy", text: c.code }).then(function (r) { toast(r && r.offline ? OFFLINE : "✓ Code copied"); });
+        }, "primary"),
+        c.url ? btn("Open page", function () { openThing(c.url); }, "") : null
+      ].filter(Boolean));
+      card.appendChild(row);
+    }
+    signinCard.appendChild(card);
+    if (fresh) add(signinCard);
+    if (keep) {
+      var same = Array.prototype.find.call(signinCard.querySelectorAll("button"), function (b) { return b.textContent === keep; });
+      if (same) same.focus({ preventScroll: true });
+    }
+    if (c.done) dropSigninLine();
+  }
+
+  // ---------- public face for the app ----------
+  window.rappter = {
+    reply: function (r) {
+      r = parse(r);
+      if (!r || r.id == null) return;
+      var f = pending[r.id];
+      if (f) { delete pending[r.id]; f(r); }
+    },
+    event: function (ev) {
+      ev = parse(ev);
+      if (!ev) return;
+      if (ev.type === "done" && ev.item) {
+        upsert(ev.item);
+        finishLine(ev.item);
+        var text = doneText(ev.item.title);
+        if (!inboxOpen) news(text);
+      } else if (ev.type === "auth") {
+        if (ev.signed_in) dropSigninLine();
+        else showSigninLine();
+      } else if (ev.type === "sign-in" && ev.card) {
+        renderSigninCard(ev.card);
+      }
+    },
+    state: function () {
+      return {
+        dismissed: dismissed,
+        queued: queue.length,
+        inbox: items.length,
+        working: laterLines.filter(function (l) { return !l.done; }).length
+      };
+    }
+  };
+
+  // ---------- the herd and the binder ----------
+  var herdPage = $("herd"), herdBtn = $("herdBtn"), binder = [], hand = null, dragged = null;
+  function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
+  function hold(card) {
+    hand = card;
+    $("hand").hidden = !card;
+    $("handName").textContent = card ? card.name : "";
+    if (card) box.focus();
+  }
+  function herd(open) {
+    herdPage.hidden = !open;
+    document.body.classList.toggle("herd-open", open);
+    herdBtn.setAttribute("aria-expanded", String(open));
+    herdBtn.textContent = open ? "Back to the chat" : "Herd";
+    toggleChoices(false);
+    if (open) lookAtHerd(); else toBottom();
+  }
+  function lookAtHerd() {
+    send({ t: "herd" }).then(function (r) {
+      if (!r.raptrs) { toast(r.sentence || OFFLINE); return; }
+      $("raptrGrid").replaceChildren.apply($("raptrGrid"), r.raptrs.map(raptr));
+      binder = r.cards || [];
+      showCards();
+      if (r.raptrs.some(function (x) { return x.kind === "computer"; })) send({ t: "herd-computers" }).then(function (c) {
+        (c.computers || []).forEach(function (m) {
+          var n = document.querySelector('[data-raptr="' + m.key + '"]');
+          if (n && !m.here) { n.classList.add("away"); n.querySelector("small").textContent = m.words; }
+        });
+      });
+    });
+  }
+  function talkTo(r) {
+    herd(false);
+    if (r.kind === "me") { if (helper) switchThread(null); return; }
+    if (!helper || helper.key !== r.key) loadHelper({ t: "open-raptr", key: r.key });
+  }
+  function raptr(r) {
+    var b = el("button", { type: "button", cls: "raptr", "data-raptr": r.key }, [
+      el("span", { cls: "face", "aria-hidden": "true", text: r.kind === "computer" ? "💻" : r.kind === "me" ? "🦖" : hue(r.key) % 2 ? "🦕" : "🦖" }),
+      el("b", { text: r.name }), el("small", { text: r.about })]);
+    if (r.kind === "here") b.querySelector(".face").style.filter = "hue-rotate(" + (40 + hue(r.key) % 280) + "deg)";
+    b.addEventListener("click", function () { talkTo(r); });
+    b.addEventListener("dragover", function (e) { if (dragged) { e.preventDefault(); e.stopPropagation(); b.classList.add("over"); } });
+    b.addEventListener("dragleave", function () { b.classList.remove("over"); });
+    b.addEventListener("drop", function (e) { if (!dragged) return; e.preventDefault(); e.stopPropagation(); hold(dragged); dragged = null; talkTo(r); });
+    if (r.kind !== "here") return el("div", { cls: "cell" }, [b]);
+    return el("div", { cls: "cell" }, [b, btn("Let go", function () {
+      send({ t: "let-go", key: r.key }).then(function (x) {
+        if (!x.ok) { toast(x.sentence || OFFLINE); return; }
+        if (helper && helper.key === r.key) switchThread(null);
+        var cell = b.parentNode;
+        cell.replaceChildren(el("small", { text: r.name + " is out. It forgot nothing." }), btn("Bring it back", function () { send({ t: "come-back", key: r.key }).then(lookAtHerd); }));
+      });
+    }, "quiet", "Let " + r.name + " go")]);
+  }
+  function showCards() {
+    var want = $("find").value.trim().toLowerCase();
+    var some = binder.filter(function (c) { return !want || (c.name + " " + c.about).toLowerCase().indexOf(want) !== -1; });
+    $("cardGrid").replaceChildren.apply($("cardGrid"), some.map(function (c) {
+      var b = el("button", { type: "button", cls: "play" + (c.ready ? "" : " resting"), draggable: "true", title: "Use " + c.name }, [el("b", { text: c.name }), el("small", { text: c.about })]);
+      b.style.setProperty("--hue", hue(c.name));
+      b.addEventListener("click", function () { hold(c); });
+      b.addEventListener("dragstart", function (e) { dragged = c; e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", c.name); });
+      b.addEventListener("dragend", function () { dragged = null; document.body.classList.remove("card-over"); });
+      return b;
+    }));
+    if (!some.length) $("cardGrid").appendChild(el("small", { text: want ? "No card like that." : "No cards yet." }));
+  }
+  herdBtn.addEventListener("click", function () { herd(herdPage.hidden); });
+  $("find").addEventListener("input", showCards);
+  $("handDrop").addEventListener("click", function () { hold(null); });
+  $("hatch").addEventListener("submit", function (e) {
+    e.preventDefault();
+    send({ t: "hatch", name: $("hatchName").value, what: $("hatchWhat").value }).then(function (r) {
+      if (!r.key) { toast(r.sentence || OFFLINE); return; }
+      $("hatchName").value = $("hatchWhat").value = "";
+      toast(r.name + " hatched.");
+      lookAtHerd();
+    });
+  });
+  // A card let go over the chat: the thread or the box.
+  [$("composer"), $("hand"), thread].forEach(function (n) {
+    n.addEventListener("dragover", function (e) { if (!dragged) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; document.body.classList.add("card-over"); });
+    n.addEventListener("dragleave", function () { document.body.classList.remove("card-over"); });
+    n.addEventListener("drop", function (e) {
+      if (!dragged) return;
+      e.preventDefault(); e.stopPropagation();
+      document.body.classList.remove("card-over");
+      hold(dragged); dragged = null;
+    });
+  });
+
+  // ---------- start ----------
+  var hello = send({ t: "hello" });
+  who.disabled = box.disabled = true;
+  say("What should I work on?");
+  hello.then(function (r) {
+    who.disabled = box.disabled = false;
+    showAssistant(r && r.assistant);
+    if (!r || r.offline) { sayOffline(); countChanged(); return; }
+    if (r.signed_in === false) showSigninLine();
+    if (Array.isArray(r.inbox)) setItems(r.inbox); else countChanged();
+    refreshInbox();
+    showPast();
+  });
+  // The conversation goes on where it was: what was said before stands above the first line, and new words are not moved.
+  function showPast() {
+    var first = thread.firstChild;
+    send({ t: "past" }).then(function (r) {
+      var turns = r && Array.isArray(r.turns) ? r.turns : [];
+      if (!turns.length) return;
+      var stick = nearBottom();
+      turns.forEach(function (t) {
+        thread.insertBefore(el("div", { cls: t.me ? "msg me past" : "msg them past" }, [el("div", { cls: "bubble", text: hidePaths(t.text) })]), first);
+      });
+      if (stick) toBottom();
+    });
+  }
+  renderItems();
+})();
+</script>
+</body>
+</html>

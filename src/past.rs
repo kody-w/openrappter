@@ -53,7 +53,14 @@ pub fn mark_bursts(turns: &mut [Turn]) {
 }
 
 /// An ask that names a throwaway check folder (a proof's temp copy) came from a check, not a person.
-pub fn names_a_check_folder(asked: &str) -> bool { ["/private/tmp/", "/scratchpad/", "/var/folders/"].iter().any(|p| asked.contains(p)) }
+pub fn names_a_check_folder(asked: &str) -> bool {
+    asked.starts_with("[Copilot") || ["/private/tmp/", "/scratchpad/", "/var/folders/"].iter().any(|p| asked.contains(p))
+}
+
+/// An answer that only says no AI could be reached, put in plain words for the list.
+pub fn no_answer(said: &str) -> bool {
+    ["Your accounts have no free help left, and no helper", "I couldn't reach my thinking part", "I can't think of an answer right now"].iter().any(|p| said.starts_with(p))
+}
 
 /// One line in the past-asks list: the same words asked on one day shown once.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,7 +108,7 @@ pub fn one_line(s: &str, n: usize) -> String {
 
 /// The short line under an ask: the answer's start, and "asked 5 times" when it repeats.
 pub fn preview(r: &Row) -> String {
-    let p = one_line(&r.said, 60);
+    let p = if no_answer(&r.said) { "No answer: the AI was not reachable then".to_string() } else { one_line(&r.said, 90) };
     if r.times > 1 { format!("{p} (asked {} times)", r.times) } else { p }
 }
 
@@ -127,7 +134,7 @@ pub fn data(turns: &[Turn], p: usize, tests: bool, open: Option<usize>, today: &
     let p = p.min(n - 1);
     let hidden = if tests { 0 } else { turns.iter().filter(|t| t.check).count() };
     let list: Vec<serde_json::Value> = page(&rows, p).iter().map(|r| serde_json::json!({
-        "n": r.turn, "asked": one_line(&r.asked, 60), "preview": preview(r), "day": day_label(&r.day, today), "times": r.times })).collect();
+        "n": r.turn, "asked": one_line(&r.asked, 120), "preview": preview(r), "day": day_label(&r.day, today), "times": r.times })).collect();
     let opened = open.and_then(|i| turns.get(i).map(|t| serde_json::json!({"n": i, "asked": t.asked, "said": t.said, "day": day_label(t.at.get(0..10).unwrap_or(""), today)})));
     serde_json::json!({"heading": list_heading(&rows, today), "rows": list, "page": p + 1, "pages": n,
         "older": p + 1 < n, "newer": p > 0, "tests": tests, "hidden": hidden, "open": opened,
@@ -164,6 +171,17 @@ pub fn starter() -> Vec<Turn> {
 mod tests {
     use super::*;
     fn t(asked: &str, at: &str) -> Turn { Turn { asked: asked.into(), said: format!("answer to {asked}"), at: at.into(), check: false } }
+
+    #[test]
+    fn copilot_asks_are_test_asks_and_failures_read_plainly() {
+        let mut turns = vec![t("[Copilot, handling a card for Sam] Install Node?", "2026-12-12T10:00:00Z"), t("weather", "2026-12-12T11:00:00Z")];
+        turns[1].said = "Your accounts have no free help left, and no helper is on this computer.".into();
+        mark_bursts(&mut turns);
+        assert!(turns[0].check && !turns[1].check);
+        let r = rows(&turns, false);
+        assert_eq!(r.len(), 1);
+        assert_eq!(preview(&r[0]), "No answer: the AI was not reachable then");
+    }
 
     #[test]
     fn groups_newest_first_and_collapses_repeats_per_day() {

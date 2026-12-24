@@ -6,6 +6,24 @@ fn tmp(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); d
 }
 
+#[test]
+fn fresh_installs_stay_selected_only_after_welcome_and_first_chat() {
+    let home = tmp("selected");
+    assert!(!automatic_history(&home));
+    std::fs::write(home.join("onboarding/welcomed"), "1").unwrap();
+    std::fs::create_dir_all(home.join("chats")).unwrap();
+    std::fs::write(home.join("chats/day.json"), "{}").unwrap();
+    assert!(!automatic_history(&home));
+}
+
+#[test]
+fn existing_installations_keep_their_watcher() {
+    let home = tmp("existing");
+    std::fs::create_dir_all(home.join("chats")).unwrap();
+    std::fs::write(home.join("chats/day.json"), "{}").unwrap();
+    assert!(automatic_history(&home));
+}
+
 /// A Copilot session folder. `cwd` is where the session worked.
 fn session(root: &Path, id: &str, cwd: &str, name: Option<&str>, lines: &[&str]) {
     let d = root.join(id);
@@ -47,6 +65,11 @@ fn keeps_what_was_said_and_leaves_out_helpers_throwaways_and_the_log() {
     assert!(keep(&home, &sessions, None).unwrap().is_empty(), "unchanged talks are left alone");
     let record = std::fs::read_dir(home.join("record")).unwrap().filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect::<String>();
     assert_eq!(record.matches("\"kept\"").count(), 1, "one Record line per new keep");
+
+    let archive = std::fs::read(path).unwrap();
+    session(&sessions, "aaaaaaaa-1111", "/Users/me/project", Some("Missing chats"), &[START, &u1, &s1, &s2, &u2, &said("Any")]);
+    assert!(keep(&home, &sessions, None).unwrap().is_empty());
+    assert_eq!(std::fs::read(path).unwrap(), archive);
 
     let more = user("one more", "2026-12-11T10:02:00Z");
     session(&sessions, "aaaaaaaa-1111", "/Users/me/project", Some("Missing chats, renamed"), &[START, &u1, &s1, &u2, &s3, &more]);
@@ -100,7 +123,8 @@ fn claude_log(root: &Path, project: &str, id: &str, lines: &[String]) -> PathBuf
     f
 }
 fn cl(kind: &str, id: &str, cwd: &str, extra: &str, content: serde_json::Value) -> String {
-    let mut v: serde_json::Value = serde_json::from_str(&format!(r#"{{"type":"{kind}","sessionId":"{id}","cwd":"{cwd}","timestamp":"2026-12-10T09:00:00Z","isSidechain":false{extra}}}"#)).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&format!(r#"{{"type":"{kind}","sessionId":"{id}","timestamp":"2026-12-10T09:00:00Z","isSidechain":false{extra}}}"#)).unwrap();
+    v["cwd"] = serde_json::json!(cwd);
     v["message"] = serde_json::json!({"role": kind, "content": content});
     v.to_string()
 }

@@ -27,7 +27,11 @@ if [ -e "$HOME/.openrappter" ] || [ -e "$APP" ]; then step "fresh account" FAIL 
 # 1. Install from the .dmg, the way a person does.
 M=$(mktemp -d); if hdiutil attach -quiet -nobrowse -readonly -mountpoint "$M" "$DMG" && cp -R "$M/OpenRappter.app" /Applications/ && hdiutil detach -quiet "$M"; then
   step "installs from the .dmg" PASS; else step "installs from the .dmg" FAIL "hdiutil or copy failed"; fi
-v=$("$B" --version 2>&1); [[ "$v" == openrappter* ]] && step "the installed program runs" PASS "$v" || step "the installed program runs" FAIL "$v"
+if v=$("$B" --version 2>&1) && grep -Eq '^openrappter [0-9]+\.[0-9]+\.[0-9]+[^ ]* \((stable|preview)\)$' <<<"$v"; then
+  step "the installed program runs" PASS "$v"
+else
+  step "the installed program runs" FAIL "$v"
+fi
 
 # 2. First launch with no Brainstem at all: the app starts its own, from the launcher it carries.
 open "$APP"
@@ -65,8 +69,11 @@ ti=$("$B" --take-in 2>&1); [[ "$ti" == *"Took in tidy-notes"* ]] && step "--take
 if [ -n "$rf" ] && ! grep -q "$USER\|$HOME" "$rf"; then step "report has nothing private" PASS; else step "report has nothing private" FAIL "${rf:-no report}"; fi
 
 # 9. Use it from a terminal by name.
-"$B" --cli >/dev/null 2>&1; n=$(zsh -c 'source ~/.zshrc 2>/dev/null; openrappter --version' 2>&1)
-[[ "$n" == openrappter* ]] && step "--cli by name" PASS || step "--cli by name" FAIL "$n"
+if "$B" --cli >/dev/null 2>&1 && n=$(zsh -c 'source ~/.zshrc 2>/dev/null; openrappter --version' 2>&1) && [[ -n "$v" && "$n" == "$v" ]]; then
+  step "--cli by name" PASS
+else
+  step "--cli by name" FAIL "${n:-CLI setup failed}"
+fi
 
 # 10. A kernel restart cleans a leftover setup (the race of two starts): plant one, stop the kernel, let the app
 # start it again, look.

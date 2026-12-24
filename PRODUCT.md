@@ -22,13 +22,14 @@ Your AI is files you own on your own computer (a Brainstem home), not an account
 - Talks are saved as files under ~/.openrappter/chats; cards come from ~/.openrappter/needs.
 
 ## Capabilities and Constraints
-- Rust, one codebase; native per OS (AppKit on Mac, Win32 on Windows). No web view.
+- Rust, one codebase; native per OS (AppKit on Mac, Win32 on Windows). One web view only: the tray's page (TRAY.md).
 - Never print a promise the app cannot keep (for example a key that is not built).
 - Never pop a window during tests or unasked.
 - Machinery (Brainstems, Synapse, controllers, logs, settings) stays behind "More".
 - Hold-keys: built in the Swift Mac app; not yet in Rust.
 
 ## Brand Commitments
+- The tray is OpenRappter's only screen; its look, rules, doors and record are fixed in TRAY.md.
 - Name: OpenRappter; a creature, not a robot. Plain words on every screen; no "AI" and no jargon on screen; one primary button per card.
 
 ## Evidence on Hand

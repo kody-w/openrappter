@@ -378,7 +378,11 @@ pub fn offer_stop(home: &Path, ps: &str) -> usize {
     let dir = home.join("needs");
     let asked: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     let mut n = 0;
+    let keep = daemons(ps_args().as_deref().unwrap_or(""));
     for (pid, name, secs) in left_running_ids(ps, after()) {
+        // A watcher a helper keeps on purpose (git's fsmonitor daemon) is not a forgotten job: stopping it only made
+        // the helper start a new one, and a new card came back each time (2026-12-13).
+        if keep.contains(&pid) { continue; }
         let id = format!("doing-left-{pid}");
         if asked.iter().any(|f| f.starts_with(&id)) { continue; }
         NeedsQueue::new(Some(dir.clone())).add(&Need::new(&id, &format!("A {name} job a helper started {} ago is still running. Stop it?", how_long(secs)),
@@ -405,6 +409,9 @@ pub fn stop(home: &Path, rest: &str) -> String {
     }
     let ok = std::process::Command::new("kill").arg(pid.to_string()).status().map(|s| s.success()).unwrap_or(false);
     if !ok { return "I couldn't stop it.".into(); }
+    // Say "stopped" only when it is gone: a signal sent is not a job ended.
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    if still_running(ps_look().as_deref(), pid, name, after()) == Some(true) { return "I asked it to stop, but it is still running.".into(); }
     let _ = crate::record::log_in(home, &crate::record::Event::new("you", "tidy", &format!("Stopped a {name} job a helper had left running")));
     "Stopped it. The helper that started it was not touched.".into()
 }
@@ -417,6 +424,19 @@ pub fn left_running_line(v: &[(String, u64)]) -> Option<String> {
     let (name, secs) = v.first()?;
     let long = how_long(*secs);
     Some(if v.len() == 1 { format!("1 job a helper started has been running for over a day ({name}, {long})") } else { format!("{} jobs helpers started have been running for over a day (longest: {name}, {long})", v.len()) })
+}
+
+/// Programs meant to run for a long time, by their full command line: git's file-monitor daemon and the like.
+pub fn daemons(args: &str) -> std::collections::HashSet<u32> {
+    args.lines().filter_map(|l| {
+        let l = l.trim_start(); let (pid, rest) = l.split_once(' ')?;
+        (rest.contains("fsmonitor--daemon") || rest.contains(" daemon run") || rest.ends_with(" daemon")).then(|| pid.parse().ok()).flatten()
+    }).collect()
+}
+
+fn ps_args() -> Option<String> {
+    let o = std::process::Command::new("ps").args(["-Ao", "pid=,args="]).stdin(std::process::Stdio::null()).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
 fn ps_look() -> Option<String> {
@@ -462,10 +482,34 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
         return Some(0);
     }
     if args.iter().any(|a| a == "--doing") {
-        let l = find_lines(home, crate::jobs::now());
-        if l.is_empty() { println!("{}", nobody_words(!read(home, crate::jobs::now()).is_empty())); }
-        for x in l { println!("{x}"); }
+        let now = crate::jobs::now();
+        let mut l = find_lines(home, now);
+        let done: Vec<String> = crate::record::read_since(home, 86400.0).events.iter()
+            .filter(|e| ["pack", "hatch", "skill", "draft", "plan", "approved"].contains(&e.kind.as_str())).map(crate::record::said).collect();
+        if crate::tell::json_wanted(args) {
+            println!("{}", serde_json::json!({"working": l, "done_today": done, "inbox": crate::inbox::waiting(home).len()}));
+            return Some(0);
+        }
+        if l.is_empty() { l.push(nobody_words(!read(home, now).is_empty()).to_string()); }
+        if !done.is_empty() { l.push(format!("Finished in the last day ({}):", done.len())); l.extend(done.iter().cloned()); }
+        let waiting = crate::inbox::waiting(home).len();
+        let t = crate::tell::Tell { lines: l, ..Default::default() };
+        let t = if waiting > 0 { t.line(&format!("{waiting} waiting for your yes.")).next("openrappter inbox") } else if done.is_empty() { t.next("pack list") } else { t.next("openrappter --record") };
+        t.print(false);
         return Some(0);
     }
     None
+}
+
+
+#[cfg(test)]
+mod daemon_tests {
+    #[test]
+    fn git_file_watchers_are_not_forgotten_jobs() {
+        // 2026-12-13: "A git job a helper started 24 hours ago" was git's fsmonitor daemon; each Stop made a new one.
+        let args = "76804 /usr/bin/git -c core.fsmonitor= fsmonitor--daemon run\n812 /usr/bin/git fetch origin\n";
+        let d = super::daemons(args);
+        assert!(d.contains(&76804));
+        assert!(!d.contains(&812), "a real stuck fetch is still offered");
+    }
 }

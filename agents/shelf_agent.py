@@ -21,7 +21,9 @@ __manifest__ = {
     "version": "1.0.0",
     "display_name": "Shelf",
     "description": "Keep skill libraries, give skills to every AI tool, and send jobs to the account with room.",
+    "author": "OpenRappter",
     "tags": ["skills", "accounts"],
+    "category": "productivity",
     "requires_env": [],
     "example_call": "Keep the skills from https://github.com/someone and give them to all my AI tools.",
 }

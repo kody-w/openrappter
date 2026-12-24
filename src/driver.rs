@@ -15,6 +15,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub trait MindLink: Send + Sync {
     fn find(&self) -> Result<MindHealth, CreatureFailure>;
     fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure>;
+    /// The same for the person's own turn: the one that `stop` calls off. Work in the background is never called off by it.
+    fn turn(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { self.chat(message, session, history) }
+    /// Call off the person's turn that is being answered, if there is one.
+    fn stop(&self) {}
     /// The GitHub sign-in, when the mind can do it: a code to paste, then "is it done yet?". A mind that cannot says Unavailable.
     fn start_login(&self) -> Result<crate::creature::LoginCode, CreatureFailure> { Err(CreatureFailure::Unavailable) }
     fn login_progress(&self) -> Result<crate::creature::LoginProgress, CreatureFailure> { Err(CreatureFailure::Unavailable) }
@@ -22,6 +26,8 @@ pub trait MindLink: Send + Sync {
 
 /// What the runner does with the computer itself: open a page, show a file, use the clipboard. The app uses
 /// `DeviceHands`; tests use `NoHands` (or their own) so nothing ever opens on the screen during a test.
+pub use crate::senses::{NoSenses, Senses};
+
 pub trait Hands: Send + Sync {
     fn open_page(&self, url: &str);
     fn show_file(&self, path: &Path);
@@ -64,11 +70,13 @@ fn helper(mut cmd: std::process::Command, input: Option<&str>) -> Option<Vec<u8>
 
 impl Hands for DeviceHands {
     fn open_page(&self, url: &str) {
+        if !crate::no_ui::allow_or_say(&format!("opened {url} in the browser")) { return; }
         #[cfg(target_os = "macos")] { let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn(); }
         #[cfg(windows)] { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn(); }
         #[cfg(not(any(target_os = "macos", windows)))] { let _ = std::process::Command::new("xdg-open").arg(url).spawn(); }
     }
     fn show_file(&self, path: &Path) {
+        if !crate::no_ui::allow_or_say(&format!("shown {} in the Finder", path.display())) { return; }
         #[cfg(target_os = "macos")] { let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(path).spawn(); }
         #[cfg(windows)] { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn(); }
         #[cfg(not(any(target_os = "macos", windows)))] { if let Some(p) = path.parent() { let _ = std::process::Command::new("xdg-open").arg(p).spawn(); } }
@@ -81,6 +89,7 @@ impl Hands for DeviceHands {
         helper(cmd, None).map(|b| String::from_utf8_lossy(&b).into_owned())
     }
     fn set_clipboard(&self, text: &str) -> bool {
+        if !crate::no_ui::allow_or_say(&format!("copied {text:?} to the clipboard")) { return false; }
         #[cfg(target_os = "macos")] let cmd = std::process::Command::new("/usr/bin/pbcopy");
         #[cfg(windows)] let cmd = { let mut c = std::process::Command::new("powershell"); c.args(["-NoProfile", "-NonInteractive", "-Command",
             "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())"]); c };
@@ -134,15 +143,16 @@ fn hand_worker(hands: Arc<dyn Hands>) -> Sender<E> {
 /// `choice`: a home whose settings may name the mind the person chose (estate.rs); it is tried first, every look.
 /// `own`: (its own Brainstem's address, that Brainstem's home, the app's home). Once it answers signed in, it is
 /// given the strongest model the account can use, once per run (mind::prefer_strongest).
-pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() + Send + Sync>>, pub choice: Option<PathBuf>, pub own: Option<(String, PathBuf, PathBuf)>, found: Mutex<Option<String>>, last_choice: Mutex<Option<String>>, tuned: Arc<std::sync::atomic::AtomicBool> }
+pub struct Brainstems { pub addresses: Vec<String>, pub start: Option<Box<dyn Fn() -> bool + Send + Sync>>, pub choice: Option<PathBuf>, pub own: Option<(String, PathBuf, PathBuf)>, asking: Mutex<Option<(String, String)>>, found: Mutex<Option<String>>, last_choice: Mutex<Option<String>>, tuned: Arc<std::sync::atomic::AtomicBool> }
 impl Brainstems {
-    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, choice: None, own: None, found: Mutex::new(None), last_choice: Mutex::new(None), tuned: Default::default() } }
+    pub fn new(addresses: Vec<String>) -> Self { Self { addresses, start: None, choice: None, own: None, asking: Mutex::new(None), found: Mutex::new(None), last_choice: Mutex::new(None), tuned: Default::default() } }
     fn chosen(&self) -> Option<String> { self.choice.as_deref().and_then(crate::estate::chosen) }
     fn look(&self) -> Option<MindHealth> {
         // The chosen Brainstem only counts while the folder answering on its port is the one the person chose.
         let chosen = self.choice.as_deref().and_then(crate::estate::chosen_checked);
         *self.last_choice.lock().unwrap() = self.chosen();
-        for a in chosen.iter().chain(self.addresses.iter()) {
+        let opened = crate::brainstem::mind_opened();
+        for a in chosen.iter().chain(opened.iter()).chain(self.addresses.iter()) {
             if let Ok(h) = MindClient::with_timeout(a, Duration::from_secs(10)).health() {
                 *self.found.lock().unwrap() = Some(a.clone());
                 if let Some((url, kernel_home, home)) = self.own.clone().filter(|(u, _, _)| u == a && h.status == "ok") {
@@ -186,16 +196,36 @@ impl MindLink for Brainstems {
         if let Some(h) = self.helper() { return Ok(MindHealth::new("ok", "helper", h.kind.label(), 0)); }
         if let Some(h) = self.look() { return Ok(h); }
         let Some(start) = &self.start else { return Err(CreatureFailure::Unavailable) };
-        start();
+        if !start() { return Err(CreatureFailure::Unavailable); }
+        if let Some(h) = self.look() { return Ok(h); }
         for _ in 0..30 { std::thread::sleep(Duration::from_secs(2)); if let Some(h) = self.look() { return Ok(h); } }
         Err(CreatureFailure::Unavailable)
     }
-    fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> {
+    fn chat(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { self.ask_mind(message, session, history, false) }
+    fn turn(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, CreatureFailure> { self.ask_mind(message, session, history, true) }
+    fn stop(&self) {
+        let Some((at, key)) = self.asking.lock().unwrap().take() else { return };
+        std::thread::spawn(move || { MindClient::with_timeout(&at, Duration::from_secs(5)).stop(&key); });
+    }
+    fn start_login(&self) -> Result<crate::creature::LoginCode, CreatureFailure> {
+        let a = self.found.lock().unwrap().clone().ok_or(CreatureFailure::Unavailable)?;
+        MindClient::with_timeout(&a, Duration::from_secs(30)).start_login().map_err(failure)
+    }
+    fn login_progress(&self) -> Result<crate::creature::LoginProgress, CreatureFailure> {
+        let a = self.found.lock().unwrap().clone().ok_or(CreatureFailure::Unavailable)?;
+        MindClient::with_timeout(&a, Duration::from_secs(30)).login_progress().map_err(failure)
+    }
+}
+impl Brainstems {
+    fn ask_mind(&self, message: &str, session: Option<&str>, history: &[BTreeMap<String, String>], turn: bool) -> Result<MindReply, CreatureFailure> {
         // Layers, if any are on, may add to the words, change the reply, or answer while the mind is not signed in.
         let home = crate::needs::home().join(".openrappter");
         // No mind reachable: answer without a model (still.rs), never a "find my mind" stop.
         let still = |signed_in: bool| { let t = crate::still::answer_as(&home, message, clock_words(), signed_in); Ok(MindReply { text: t.clone(), senses: Default::default(), session_id: None, raw: t, agent_logs: String::new() }) };
-        if let Some(h) = self.helper() {
+        // Private words never go to an outside helper: the door keeps them here (gate.py).
+        let kept = self.helper().is_some() && crate::one_mind::private(message, &crate::brainstem::python()) && crate::one_mind::wake();
+        if kept { *self.found.lock().unwrap() = Some(crate::mind::own_mind_url()); }
+        if let Some(h) = self.helper().filter(|_| !kept) {
             let abilities = crate::jobs::agents_on_offer(&home);
             let asked = crate::helper_mind::answer(&abilities, history, message,
                 &|p| crate::helper_mind::ask(&h, p, Duration::from_secs(180)), &|f, a| crate::jobs::run_agent_file(f, a));
@@ -204,12 +234,25 @@ impl MindLink for Brainstems {
                 Err(_) => still(true),
             };
         }
-        let Some(mut a) = self.address_for_ask() else { return still(true) };
+        let Some(mut a) = self.address_for_ask() else {
+            // Its Brainstem was expected and isn't answering: one plain line, then what it can say without it.
+            if crate::mind::own_mind_url() != crate::mind::NO_MIND { return still(true).map(|mut r: MindReply| { r.text = format!("{}. {}", crate::brainstem::DOWN_LINE, r.text); r.raw = r.text.clone(); r }); }
+            return still(true);
+        };
         let words = crate::layers::before_ask(&home, message);
         // Ability shelves: the abilities this ask needs come down from their shelves first (shelves.rs).
         let _ = crate::shelves::before_ask(&home, message);
-        let ask = |at: &str| MindClient::with_timeout(at, Duration::from_secs(180)).chat(&words, session, history);
+        // The key lets it be called off, and makes a second send of the same words the same question.
+        let key = crate::premium::sha256_hex(format!("{:?} {message}", std::time::SystemTime::now()).as_bytes());
+        let longest = crate::synapse::LONGEST + Duration::from_secs(150);
+        let ask = |at: &str| {
+            if turn { *self.asking.lock().unwrap() = Some((at.to_string(), key.clone())); }
+            let r = MindClient::with_timeout(at, longest).keyed(&key).chat(&words, session, history);
+            self.asking.lock().unwrap().take_if(|a| a.1 == key);
+            r
+        };
         let mut r = ask(&a);
+        if matches!(r, Err(MindError::BadStatus(499))) { return Err(CreatureFailure::Unavailable); }   // called off: nobody waits for it
         // The mind went away mid-talk: look again once and ask whichever answers now. When it was this creature's own
         // mind and none answers, start it again (as finding it does) and ask once more; the talk so far is kept (#483).
         if matches!(r, Err(MindError::Unreachable(_)) | Err(MindError::BadStatus(_))) {
@@ -220,8 +263,7 @@ impl MindLink for Brainstems {
             let mut back = now.clone().filter(|b| *b != a);
             if now.is_none() && self.is_own(&a) {
                 if let Some(start) = &self.start {
-                    start();
-                    for _ in 0..30 { std::thread::sleep(Duration::from_secs(2)); if self.look().is_some() { back = self.found.lock().unwrap().clone(); break; } }
+                    if start() { for _ in 0..30 { std::thread::sleep(Duration::from_secs(2)); if self.look().is_some() { back = self.found.lock().unwrap().clone(); break; } } }
                 }
             }
             if let Some(b) = back { a = b; r = ask(&a); }
@@ -229,18 +271,10 @@ impl MindLink for Brainstems {
         let r = r.map(|mut reply| { reply.text = crate::layers::after_reply(&home, message, &reply.text); reply });
         // Practice: ask the offline path the same question, off to the side, changing nothing (shadow.rs).
         if let Ok(reply) = &r { let (h, m, t) = (home.clone(), message.to_string(), reply.text.clone()); std::thread::spawn(move || crate::shadow::record(&h, &m, &t)); }
-        // Not signed in: answer with no model (paid layers first, then the saved-chat engine and the basics).
+        // Not signed in: answer with no model (downloaded layers first, then the saved-chat engine and the basics).
         if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot)) { return still(false); }
-        if matches!(r, Err(MindError::Hungry(_)) | Err(MindError::NoCopilot) | Err(MindError::ToolsMissing)) == false && r.is_err() { return still(true); }
+        if !matches!(r, Ok(_) | Err(MindError::Hungry(_)) | Err(MindError::NoCopilot) | Err(MindError::ToolsMissing)) { return still(true); }
         r.map_err(failure)
-    }
-    fn start_login(&self) -> Result<crate::creature::LoginCode, CreatureFailure> {
-        let a = self.found.lock().unwrap().clone().ok_or(CreatureFailure::Unavailable)?;
-        MindClient::with_timeout(&a, Duration::from_secs(30)).start_login().map_err(failure)
-    }
-    fn login_progress(&self) -> Result<crate::creature::LoginProgress, CreatureFailure> {
-        let a = self.found.lock().unwrap().clone().ok_or(CreatureFailure::Unavailable)?;
-        MindClient::with_timeout(&a, Duration::from_secs(30)).login_progress().map_err(failure)
     }
 }
 
@@ -285,6 +319,9 @@ pub fn save_turn_from(chats: &Path, session: Option<&str>, asked: &str, said: &s
     let mut user = json!({"role": "user", "content": asked, "timestamp": at});
     if check { user["from"] = json!("check"); }
     let mut answer = json!({"role": "assistant", "content": said, "timestamp": at});
+    // An answer from the account pool comes back as a local turn; its record of agents rides beside it.
+    let pooled = if logs.trim().is_empty() { crate::builtins::take_switch_logs() } else { String::new() };
+    let logs = if logs.trim().is_empty() { pooled.as_str() } else { logs };
     if !logs.trim().is_empty() { answer["agent_logs"] = json!(logs); }
     let pair = json!([user, answer]);
     let Ok(_held) = crate::file_lock::FileLock::take(&path.with_extension("lock"), Duration::from_secs(60)) else {
@@ -365,26 +402,32 @@ impl Driver {
         Self::start_with_recheck(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY)
     }
     /// The app's way: with real hands, so Open buttons and the sign-in code work on this computer.
-    pub fn start_with_hands(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, hands: Arc<dyn Hands>) -> Self {
+    pub fn start_with_hands(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, hands: Arc<dyn Hands>, senses: Arc<dyn Senses>) -> Self {
         // The running app keeps your chats as they change (kept.rs); no separate job needed.
         if let Some(home) = needs_dir.parent() { crate::kept::start_keeping(home.to_path_buf()); }
-        Self::start_full(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY, hands)
+        Self::start_whole(link, needs_dir, chats_dir, changed, crate::creature::RECHECK_EVERY, hands, senses)
     }
     /// The same, with how often (seconds) a signed-out mind is looked at again. Tests make it short.
     pub fn start_with_recheck(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, recheck_every: f64) -> Self {
         Self::start_full(link, needs_dir, chats_dir, changed, recheck_every, Arc::new(NoHands))
     }
     pub fn start_full(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, recheck_every: f64, hands: Arc<dyn Hands>) -> Self {
+        Self::start_whole(link, needs_dir, chats_dir, changed, recheck_every, hands, Arc::new(NoSenses))
+    }
+    /// With senses too: it hears, types where the cursor is, and reads the front window.
+    pub fn start_whole(link: Arc<dyn MindLink>, needs_dir: PathBuf, chats_dir: PathBuf, changed: Arc<dyn Fn() + Send + Sync>, recheck_every: f64, hands: Arc<dyn Hands>, senses: Arc<dyn Senses>) -> Self {
         let (tx, rx) = channel::<CreatureEvent>(); let view = Arc::new(Mutex::new(CreaturePresentation::default()));
         let (back, shown) = (tx.clone(), view.clone());
         start_jobs(link.clone(), needs_dir.clone(), tx.clone());
         std::thread::spawn(move || {
             // The hands work on their own thread, in order, so a slow clipboard or browser never stops the creature.
             let hand = hand_worker(hands);
+            let ear = crate::senses::ear_worker(senses.clone(), back.clone());
             let mut creature = CreatureStateMachine::new(); creature.set_recheck_every(recheck_every); let job_home = needs_dir.parent().map(Path::to_path_buf); let mut cards = NeedsQueue::new(Some(needs_dir)); let mut seen: Vec<String> = vec![];
             let mut first = Some(CreatureEvent::FindMind);
             let (mut narrator, mut looked) = (crate::narrate::Narrator::new(), 0.0_f64);
             let speaker = Arc::new(Mutex::new(crate::narrate::Speaker::new()));
+            let mut aloud = false;
             loop {
                 let event = match first.take() { Some(e) => Some(e), None => match rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(e) => Some(e), Err(RecvTimeoutError::Timeout) => None, Err(RecvTimeoutError::Disconnected) => return } };
@@ -408,7 +451,7 @@ impl Driver {
                                                 if let Some(p) = page { senses.insert("ui".to_string(), p); }
                                                 Ok(MindReply { text: words.clone(), senses, session_id: session.clone(), raw: words, agent_logs: String::new() })
                                             }
-                                            crate::companion::Turn::Mind(m) => l.chat(&m, session.as_deref(), &history),
+                                            crate::companion::Turn::Mind(m) => l.turn(&m, session.as_deref(), &history),
                                         };
                                         // A line the mind puts in quotes after reading the Record must be in the Record.
                                         let r = r.map(|mut reply| { if let Some(home) = dir.parent() { reply.text = crate::quotes::checked(home, &reply.text, asked_at); } reply });
@@ -422,7 +465,7 @@ impl Driver {
                                             reply
                                         });
                                         // The saved talk keeps the person's own words, without the note to the mind about answer length.
-                                        let asked = message.split("\n\nAnswer in under").next().unwrap_or(&message);
+                                        let asked = message.split("\n\nAnswer in under").next().unwrap_or(&message).split(crate::creature::SCREEN_NOTE).next().unwrap_or(&message);
                                         if let Ok(reply) = &r { save_turn_from(&dir, reply.session_id.as_deref().or(session.as_deref()), asked, &reply.text, false, &reply.agent_logs); }
                                         let _ = b.send(CreatureEvent::Replied(id, r));
                                     });
@@ -431,15 +474,17 @@ impl Driver {
                                 // screen, so speaking is over at once and the reason is kept in the log.
                                 // Replies wait in line and are never said while the person is talking (see speak_next).
                                 E::Speak(id, words) => {
-                                    if creature.asked_by_voice(id) || job_home.as_ref().is_some_and(|h| crate::voice::is_on(h)) { speaker.lock().unwrap().push(&words); }
+                                    if creature.asked_by_voice(id) || job_home.as_ref().is_some_and(|h| crate::voice::is_on(h)) { aloud |= creature.asked_by_voice(id); speaker.lock().unwrap().push(&words); }
                                     let _ = back.send(CreatureEvent::Spoken(id));
                                 }
+                                E::Cancel(crate::creature::CreatureLane::Turn) => link.stop(),
                                 E::StopVoice => crate::voice::stop(),
                                 E::Wait(seconds, wake) => { let b = back.clone(); std::thread::spawn(move || { std::thread::sleep(Duration::from_secs_f64(seconds.max(0.0))); let _ = b.send(CreatureEvent::Wake(wake)); }); }
                                 E::Answer(need, option) => {
                                     cards.answer(&need, &option);
                                     // Undo, Keep, Try again and steer lines on job and night cards are carried out here.
-                                    if let (Some(action), Some(home)) = (option.action.clone(), job_home.clone()) {
+                                    // Never for a gateway card: its action is for whoever asked there.
+                                    if let (Some(action), Some(home), false) = (option.action.clone(), job_home.clone(), need.is_gateway()) {
                                         if action == crate::checkin::OFF { if let Err(e) = crate::checkin::turn_off(&home) { eprintln!("openrappter: could not turn the morning check-in off: {e}"); } }
                                         if crate::nightly::is_own_card(&action) {
                                             let label = option.label.clone();
@@ -453,7 +498,13 @@ impl Driver {
                                 e @ (E::ShowCode(_) | E::RestoreClipboard | E::Open(_)) => { let _ = hand.send(e); }
                                 E::PollLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginPolled(id, l.login_progress())); }); }
                                 E::ConfirmLogin(id) => { let (l, b) = (link.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::LoginConfirmed(id, l.find())); }); }
-                                _ => {}   // ears, screen reading and start-at-sign-in are not built on this runner yet
+                                E::Authorize(id) => { let (n, b) = (senses.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::Authorized(id, n.may_hear())); }); }
+                                E::StartEars(id) => { let _ = ear.send(crate::senses::Ear::Start(id)); }
+                                E::StopEars(id) => { let _ = ear.send(crate::senses::Ear::Stop(id)); }
+                                E::CancelEars => { let _ = ear.send(crate::senses::Ear::Cancel); }
+                                E::ReadScreen(id, _) => { let (n, b) = (senses.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::ScreenRead(id, n.read_window())); }); }
+                                E::Dictate(id, words) => { let (n, b) = (senses.clone(), back.clone()); std::thread::spawn(move || { let _ = b.send(CreatureEvent::Dictated(id, n.type_words(&words))); }); }
+                                _ => {}   // start-at-sign-in is not built on this runner yet
                             }
                         }
                     }
@@ -471,7 +522,13 @@ impl Driver {
                     sp.listening(creature.presentation.posture == crate::creature::Posture::Listening);
                     if let (Some(words), Some(home)) = (sp.next(crate::jobs::now()), job_home.clone()) {
                         let sp2 = speaker.clone();
-                        std::thread::spawn(move || { let heard = crate::voice::say(&home, &words); if let Err(why) = &heard { eprintln!("{why}"); }
+                        // Asked aloud, answered aloud: the person can talk over it.
+                        let over = std::mem::take(&mut aloud).then(|| (senses.clone(), back.clone()));
+                        std::thread::spawn(move || {
+                            let watch = over.map(|(s, b)| talk_over(s, b, &words, sp2.clone()));
+                            let heard = crate::voice::say(&home, &words); if let Err(why) = &heard { eprintln!("{why}"); }
+                            // Said to the end, or cut short: whoever cut in keeps the floor until they have finished.
+                            if let Some(w) = watch { w(); }
                             sp2.lock().unwrap().done(heard.is_ok(), crate::jobs::now()); });
                     }
                 }
@@ -499,8 +556,38 @@ impl Driver {
     }
     pub fn send(&self, event: CreatureEvent) { let _ = self.tx.send(event); }
     pub fn view(&self) -> CreaturePresentation { self.view.lock().unwrap().clone() }
+    /// Whether it is listening, or about to, from any thread (for the hold keys).
+    pub fn listening_probe(&self) -> impl Fn() -> bool + Send + 'static { let v = self.view.clone(); move || v.lock().map(|p| p.posture == crate::creature::Posture::Listening).unwrap_or(false) }
+    /// A way to tell it something, from any thread.
+    pub fn teller(&self) -> impl Fn(CreatureEvent) + Send + 'static { let tx = self.tx.clone(); move |e| { let _ = tx.send(e); } }
     /// Whether its mind is ready, from any thread (for work that waits for that, like the first-win card).
     pub fn ready_probe(&self) -> impl Fn() -> bool + Send + 'static { let v = self.view.clone(); move || v.lock().map(|p| p.ready).unwrap_or(false) }
+}
+
+/// Listen while `line` is said (turn.rs). The moment somebody talks over it the voice stops; when they have finished, what
+/// they said is the next question. Returns what to call when the line is over: it waits only for a person still talking.
+fn talk_over(senses: Arc<dyn Senses>, back: std::sync::mpsc::Sender<CreatureEvent>, line: &str, speaker: Arc<Mutex<crate::narrate::Speaker>>) -> impl FnOnce() {
+    use std::time::Instant;
+    static ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+    let floor = Arc::new(Mutex::new(crate::turn::Floor::saying(line)));
+    let f = floor.clone();
+    let id = ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let on = senses.over(id, Arc::new(move |_, words| {
+        if f.lock().unwrap().hear(&words, Instant::now()) == crate::turn::Heard::CutIn { crate::voice::stop(); speaker.lock().unwrap().clear(); }
+    }));
+    move || {
+        if !on { return; }
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let f = floor.lock().unwrap();
+            if !f.theirs() || f.over(Instant::now()) || Instant::now() > end { break; }
+            drop(f);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        senses.over_done();
+        let f = floor.lock().unwrap();
+        if f.theirs() { let _ = back.send(CreatureEvent::CutIn(f.asked().unwrap_or_default())); }
+    }
 }
 
 /// The creature's look on the icon by the clock (or in the menu bar): the dino of the old OpenRappterBar, one set of
@@ -522,7 +609,7 @@ impl Look {
             Look::Listening => &["\u{1F996}\u{1F442}"],
             Look::Thinking => &["\u{1F996}\u{1F4AD}", "\u{1F996}\u{1F914}"],
             Look::Speaking => &["\u{1F996}\u{1F4AC}"],
-            Look::NeedsYou => &["\u{1F996}\u{2757}"],
+            Look::NeedsYou => &["\u{1F996}"],   // no alarm in the bar (owner, 2026-12-23): just the dino; the tooltip and the card say it
             Look::Hungry => &["\u{1F996}\u{1F37D}"],
             Look::Busy => &["\u{1F996}\u{2699}\u{FE0F}", "\u{1F996}\u{1F528}"],
             Look::Proud => &["\u{1F996}\u{2728}", "\u{1F996}\u{1F49A}"],
@@ -581,7 +668,7 @@ pub fn poke(count: u32, ms_since: u128) -> Option<&'static str> {
 /// The title the bar shows now. With Reduce Motion on: the first frame only, no little life, no poke dance.
 pub fn title(l: Look, ms: u128, life: Option<&str>, pokes: (u32, Option<u128>), reduce_motion: bool) -> String {
     if !reduce_motion {
-        if l != Look::NeedsYou { if let (n, Some(since)) = pokes { if let Some(t) = poke(n, since) { return t.into(); } } }
+        if let (n, Some(since)) = pokes { if let Some(t) = poke(n, since) { return t.into(); } }
         if l == Look::Asleep { if let Some(t) = life { return t.into(); } }
     }
     let f = l.frames();
@@ -643,5 +730,20 @@ mod save_turn_race {
         let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).expect("valid JSON");
         assert_eq!(doc["turns"].as_array().unwrap().len(), 400);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pool_answer_keeps_its_agent_record_in_the_saved_chat_once() {
+        let d = std::env::temp_dir().join(format!("orp-pool-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crate::builtins::note_switch_logs("[Steward] Factory: 88 pieces built.");
+        super::save_turn(&d, None, "how is the factory doing", "It is idle.");
+        super::save_turn(&d, None, "thanks", "You're welcome.");
+        let f = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().map_or(false, |x| x == "json")).unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
+        let t = doc["turns"].as_array().unwrap();
+        assert_eq!(t[1]["agent_logs"], serde_json::json!("[Steward] Factory: 88 pieces built."));
+        assert!(t[3].get("agent_logs").is_none(), "the record is used once, never pinned to a later answer");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

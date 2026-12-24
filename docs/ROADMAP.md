@@ -55,7 +55,7 @@ Each stage ships only when its proof passes on a machine that did not build it.
 - Your Mac, your Windows laptop and your phone (AI Raptr) share one memory and name: "bring my creature" on a
   new computer brings everything.
 - Wildhaven spans devices inside OpenRappter; it never controls a device itself (five levels).
-- This is the paid part: sync between your own devices, never custody of your stuff.
+- Sync between your own devices, never custody of your stuff.
 - **Proof:** a fact fixed on the Mac is right on the phone within a minute; a new computer is set up by one ask.
 
 ### Stage 5: Linux and the long tail (backlog, by ruling 2026-12-04)
@@ -76,21 +76,10 @@ Each stage ships only when its proof passes on a machine that did not build it.
 
 1. "Helper" in place of "AI" on screen: right word?
 2. Should "what do you remember" also show and fix the Brainstem's own hidden memory?
-3. The notebook and sync: open in this public repo, or kept private as the paid part?
-4. Apple Developer ID and Windows signing certificate: whose account pays for them?
+3. Apple Developer ID and Windows signing certificate: whose account pays for them?
 
-## The line: free and paid (drawn 2026-12-08)
+## Free for people and agents
 
-**Free, in this public repo:** everything one person needs on one computer. Ask, name, memory you can see and fix,
-cards, quiet, voice, the check-in, the controller shelf, Find, Tidy, the Record (local, exportable), installers,
-updater, and the empty unlock slot.
-
-**The keeper moved in (2026-12-11):** "It evolves" (your helpers get better on your own work, with Undo), privacy
-veil, shadow twin, rewind, split and merge, and kept chats are now part of this repo (`keeper/`, `docs/keeper/`).
-Still private: Synapse, the phone app, night school, and later sync across your devices.
-
-**How paid unlocks:** one app for everyone. A paying person is given read access to the private repo on GitHub. In
-the free app they press "Unlock more" and sign in with GitHub; the app checks that access, downloads the paid pack
-from that repo's latest release, checks its fingerprints and runs it beside the app. Losing access unloads the pack;
-the free app keeps working and their own data is never touched. The paid pack only adds; it never changes how the free
-app behaves.
+All OpenRappter features ship without a subscription, license key, or paid account check.
+The keeper is included in this repository. Public layers install without GitHub sign-in.
+Private data stays private, and extensions still need permission to act.

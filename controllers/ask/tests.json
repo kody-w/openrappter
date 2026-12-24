@@ -1,0 +1,10 @@
+[
+ {
+  "ask": {
+   "action": "tiles"
+  },
+  "expect": {
+   "ok": true
+  }
+ }
+]

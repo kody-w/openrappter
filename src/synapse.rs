@@ -62,6 +62,10 @@ pub struct Card {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha: Option<String>,
+    /// Optional: this home may grow (its agents write new agents, its soul, files), as a Brainstem of its own may. Only its
+    /// card stays fixed. Off: anything changed outside `memory/` fails the call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grows: bool,
 }
 
 /// What a worker is started with. Homes with the same profile share one warm parent.
@@ -312,6 +316,11 @@ pub fn file_set(dir: &Path) -> FileSet {
 
 // ── runtime ───────────────────────────────────────────────────────────────────
 
+/// Who waits for which chat to end.
+type Waiting = Arc<Mutex<BTreeMap<u64, std::sync::mpsc::Sender<(u32, i32)>>>>;
+/// How long one answer may take.
+pub const LONGEST: Duration = Duration::from_secs(400);
+
 pub struct Config {
     pub root: PathBuf,   // holds homes/ and synapse/ (state); any folder works (portable)
     pub kernel: PathBuf, // the pinned kernel folder (brainstem.py)
@@ -328,8 +337,9 @@ pub struct Config {
     pub site: Option<PathBuf>,
     /// Passed to workers as SYNAPSE_MODEL ("kernel" = the kernel's own choice).
     pub model: Option<String>,
-    /// Most homes awake at once; a wake that cannot start within about 2 s is refused.
+    /// Most homes awake at once; the rest wait in line for `wait_ms`, then are refused.
     pub max_wakes: usize,
+    pub wait_ms: u64,
     /// The socket file workers use to ask another home (passed to them as SYNAPSE_SOCKET).
     pub socket: Option<PathBuf>,
     /// Other computers: name -> command that sends one chat there.
@@ -360,7 +370,7 @@ pub fn warm_workers(style: Style, spares: usize, pinned_homes_seen: usize, keep_
 struct Zygote {
     child: Child,
     stdin: Mutex<ChildStdin>,
-    waiting: Arc<Mutex<BTreeMap<u64, std::sync::mpsc::Sender<(u32, i32)>>>>,
+    waiting: Waiting,
     next: std::sync::atomic::AtomicU64,
 }
 
@@ -378,8 +388,10 @@ pub struct Synapse {
     log_lock: Mutex<()>,
     pub clock: Mutex<crate::synapse_wake::IdleClock>,
     zygotes: Mutex<BTreeMap<Profile, Arc<Zygote>>>,
-    home_locks: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
+    home_locks: Mutex<BTreeMap<String, Arc<crate::synapse_swarm::WakeGate>>>,
     pub wakes: crate::synapse_swarm::WakeGate,
+    /// Worker starts that failed in a row, and what the last one said.
+    bad_starts: Mutex<(u32, String)>,
 }
 
 pub fn now_secs() -> u64 {
@@ -390,7 +402,7 @@ impl Synapse {
     pub fn new(cfg: Config) -> Arc<Self> {
         let want = cfg.spares;
         let wakes = crate::synapse_swarm::WakeGate::new(cfg.max_wakes);
-        Arc::new(Synapse { wakes, cfg, count: Mutex::new(SpareCount::new(want)), ready: Mutex::new(vec![]),
+        Arc::new(Synapse { bad_starts: Default::default(), wakes, cfg, count: Mutex::new(SpareCount::new(want)), ready: Mutex::new(vec![]),
             pinned: Mutex::new(BTreeMap::new()), log_lock: Mutex::new(()),
             clock: Mutex::new(crate::synapse_wake::IdleClock::new(600, now_secs())),
             zygotes: Mutex::new(BTreeMap::new()), home_locks: Mutex::new(BTreeMap::new()) })
@@ -403,9 +415,7 @@ impl Synapse {
         fields["event"] = event.into();
         let _g = self.log_lock.lock().unwrap();
         let _ = std::fs::create_dir_all(self.state());
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.state().join("synapse.log")) {
-            let _ = writeln!(f, "{fields}");
-        }
+        crate::logcap::append_line(&self.state().join("synapse.log"), &fields.to_string(), crate::logcap::LIMIT);
         eprintln!("{fields}");
     }
 
@@ -464,6 +474,7 @@ impl Synapse {
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console (conhost) per worker
         }
         let _ = std::fs::create_dir_all(self.state());
+        crate::logcap::cap(&self.state().join("workers.log"), crate::logcap::LIMIT);
         let errlog = std::fs::OpenOptions::new().create(true).append(true)
             .open(self.state().join("workers.log")).map_err(|e| e.to_string())?;
         cmd.env("PYTHONDONTWRITEBYTECODE", "1").env("NO_PROXY", "*").env("no_proxy", "*")
@@ -495,9 +506,11 @@ impl Synapse {
                     me.log("spare.ready", serde_json::json!({"pid": s.child.id()}));
                     me.ready.lock().unwrap().push(s);
                     me.count.lock().unwrap().became_ready();
+                    *me.bad_starts.lock().unwrap() = (0, String::new());
                 }
                 Err(e) => {
                     me.count.lock().unwrap().failed_to_start();
+                    { let mut b = me.bad_starts.lock().unwrap(); b.0 += 1; b.1 = e.clone(); }
                     me.log("spare.failed", serde_json::json!({"error": e}));
                 }
             });
@@ -512,7 +525,7 @@ impl Synapse {
         }
         let sp = self.spawn_python_for("--zygote", prof)?;
         self.log("zygote.ready", serde_json::json!({"pid": sp.child.id(), "kernel": prof.kernel.display().to_string()}));
-        let waiting: Arc<Mutex<BTreeMap<u64, std::sync::mpsc::Sender<(u32, i32)>>>> = Arc::default();
+        let waiting: Waiting = Arc::default();
         let w2 = Arc::clone(&waiting);
         let mut stdout = sp.stdout;
         std::thread::spawn(move || loop {
@@ -537,13 +550,23 @@ impl Synapse {
         let mut j = job.clone();
         j["id"] = id.into();
         j["reply"] = reply.display().to_string().into();
+        // Where a sign to end at once would be put (`stop` in worker.py).
+        let stops = self.state().join("stops");
+        let _ = std::fs::create_dir_all(&stops);
+        if j["stop"].is_null() { j["stop"] = stops.join(reply.file_name().unwrap_or_default()).display().to_string().into(); }
+        let stop = PathBuf::from(j["stop"].as_str().unwrap_or(""));
         let (tx, rx) = std::sync::mpsc::channel();
         z.waiting.lock().unwrap().insert(id, tx);
         {
             let mut w = z.stdin.lock().unwrap();
             writeln!(w, "{j}").and_then(|_| w.flush()).map_err(|e| format!("send to warm parent: {e}"))?;
         }
-        let (pid, exit) = rx.recv_timeout(Duration::from_secs(400)).map_err(|_| "no answer from the child in 400 s".to_string())?;
+        let (pid, exit) = match rx.recv_timeout(LONGEST) { Ok(r) => r, Err(_) => {
+            // Nobody waits for it any more: it is told to end, and what it still writes is not kept.
+            let _ = std::fs::write(&stop, "1");
+            std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(5)); for f in [&reply, &reply.with_extension("json.tmp"), &stop] { let _ = std::fs::remove_file(f); } });
+            return Err(format!("no answer from the child in {} s", LONGEST.as_secs()));
+        } };
         let text = std::fs::read_to_string(&reply).map_err(|e| format!("child {pid} left no reply (exit {exit}): {e}"))?;
         let _ = std::fs::remove_file(&reply);
         let v = serde_json::from_str(&text).map_err(|e| format!("child reply: {e}"))?;
@@ -553,7 +576,10 @@ impl Synapse {
 
     fn take_spare(self: &Arc<Self>) -> Result<Spare, String> {
         let t0 = Instant::now();
+        *self.bad_starts.lock().unwrap() = (0, String::new());
         loop {
+            // Several in a row that cannot start at all will not start in four minutes either: say so now.
+            { let b = self.bad_starts.lock().unwrap(); if b.0 >= 6 { return Err(format!("no worker can start: {}", b.1)); } }
             {
                 let mut c = self.count.lock().unwrap();
                 if c.take() {
@@ -613,29 +639,76 @@ impl Synapse {
         self.call(home, body, None, hops)
     }
 
+    /// One chat, waiting in line at this rank (`synapse_swarm::PERSON` or `BACKGROUND`).
+    pub fn chat_as(self: &Arc<Self>, rank: u8, home: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.call_as(rank, home, body, None, 0, None)
+    }
+
+    /// The same, thought by these accounts (minds.rs). Never taken from a request: only this program may name a program to run.
+    pub fn chat_with(self: &Arc<Self>, rank: u8, home: &str, body: serde_json::Value, minds: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.call_as(rank, home, body, None, 0, Some(minds))
+    }
+
+    /// Replies nobody came for (they hold what was said) go at the start.
+    pub fn sweep(&self) {
+        for d in ["replies", "stops"] { for e in std::fs::read_dir(self.state().join(d)).into_iter().flatten().flatten() {
+            if e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > LONGEST + Duration::from_secs(60)) { let _ = std::fs::remove_file(e.path()); }
+        } }
+    }
     /// Any other path on a home's port: the kernel answers it (the web page at /, /agents, ...).
     /// Returns (status, content type, body bytes). The same unload check applies.
     pub fn pass_through(self: &Arc<Self>, home: &str, method: &str, path: &str, content_type: &str, body: &[u8])
         -> Result<(u16, String, Vec<u8>), String> {
         let raw = serde_json::json!({"method": method, "path": path, "content_type": content_type,
                                      "body_latin1": bytes_to_latin1(body)});
-        let r = self.call(home, serde_json::Value::Null, Some(raw), 0)?;
+        self.raw_reply(self.call(home, serde_json::Value::Null, Some(raw), 0)?).map(|(c, t, b, _)| (c, t, b))
+    }
+
+    /// The same, thought by these accounts. Also what the worker says about them.
+    #[allow(clippy::type_complexity)]
+    pub fn pass_through_with(self: &Arc<Self>, home: &str, method: &str, path: &str, content_type: &str, body: &[u8], minds: serde_json::Value)
+        -> Result<(u16, String, Vec<u8>, serde_json::Value), String> {
+        let raw = serde_json::json!({"method": method, "path": path, "content_type": content_type, "body_latin1": bytes_to_latin1(body)});
+        self.raw_reply(self.call_as(crate::synapse_swarm::PERSON, home, serde_json::Value::Null, Some(raw), 0, Some(minds))?)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn raw_reply(&self, r: serde_json::Value) -> Result<(u16, String, Vec<u8>, serde_json::Value), String> {
         let w = &r["synapse"]["raw_reply"];
         Ok((w["status"].as_u64().unwrap_or(502) as u16, w["content_type"].as_str().unwrap_or("").to_string(),
-            latin1_to_bytes(w["body_latin1"].as_str().unwrap_or(""))))
+            latin1_to_bytes(w["body_latin1"].as_str().unwrap_or("")), r["synapse"]["minds"].clone()))
     }
 
     fn call(self: &Arc<Self>, home: &str, body: serde_json::Value, raw: Option<serde_json::Value>, hops: u32) -> Result<serde_json::Value, String> {
+        self.call_as(crate::synapse_swarm::PERSON, home, body, raw, hops, None)
+    }
+
+    fn call_as(self: &Arc<Self>, rank: u8, home: &str, body: serde_json::Value, raw: Option<serde_json::Value>, hops: u32, minds: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
         let card = self.cards().into_iter().find(|c| c.name == home).ok_or(format!("no home {home:?}"))?;
         let book = book_path(&card, &self.state());
-        self.call_in(&card, &self.homes_dir().join(home), home, &book, body, raw, hops)
+        self.call_in_as(rank, &card, &self.homes_dir().join(home), home, &book, body, raw, hops, minds)
     }
 
     /// One wake of the home folder `hdir` (a real home, or a throwaway or branch copy). `key` names its undo folder.
     #[allow(clippy::too_many_arguments)]
     pub fn call_in(self: &Arc<Self>, card: &Card, hdir: &Path, key: &str, book: &Path, body: serde_json::Value,
                    raw: Option<serde_json::Value>, hops: u32) -> Result<serde_json::Value, String> {
-        let _wake = self.wakes.take(Duration::from_millis(crate::synapse_swarm::WAKE_WAIT_MS))
+        self.call_in_as(crate::synapse_swarm::PERSON, card, hdir, key, book, body, raw, hops, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call_in_as(self: &Arc<Self>, rank: u8, card: &Card, hdir: &Path, key: &str, book: &Path, body: serde_json::Value,
+                  raw: Option<serde_json::Value>, hops: u32, minds: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+        // Looking at a home that may grow (its /health, its page) changes nothing: it waits for no chat of that home,
+        // and takes no undo copy.
+        let look = card.grows && raw.as_ref().is_some_and(|r| r["method"] == "GET");
+        let wait = Duration::from_millis(self.cfg.wait_ms);
+        // A pinned home answers one call at a time, whatever the style. Its own line comes before the shared one, so
+        // calls waiting for one home never hold places other homes could use.
+        let home_line = (card.lane == Lane::Pinned && !look)
+            .then(|| Arc::clone(self.home_locks.lock().unwrap().entry(key.to_string()).or_insert_with(|| Arc::new(crate::synapse_swarm::WakeGate::new(1)))));
+        let _turn = match &home_line { Some(l) => Some(l.take_as(rank, wait.max(Duration::from_secs(400)))?), None => None };
+        let _wake = self.wakes.take_as(rank, wait)
             .inspect_err(|e| self.log("refused.busy", serde_json::json!({"home": key, "why": e})))?;
         let home = key;
         let hdir = hdir.to_path_buf();
@@ -643,6 +716,7 @@ impl Synapse {
         let _ = std::fs::create_dir_all(book.parent().unwrap());
         let mut job = job_for(card, &hdir, book, &body);
         job["hops"] = hops.into();
+        if let Some(mut m) = minds { if let Some(s) = m.as_object_mut().and_then(|m| m.remove("stop")) { job["stop"] = s; } job["minds"] = m; }
         if let (Some(r), Some(sha)) = (&card.repo, &card.sha) {
             let (src, fetched) = crate::synapse_repo::ensure(&self.state(), r, sha)?;
             if fetched { self.log("repo.fetched", serde_json::json!({"home": key, "repo": r, "sha": sha})); }
@@ -653,16 +727,11 @@ impl Synapse {
         let prof = Profile::of(card, &self.cfg.kernel, self.cfg.layer.as_deref());
         let own = !prof.is_default(&self.cfg.kernel, self.cfg.layer.as_deref());
 
-        // A pinned home answers one call at a time, whatever the style.
-        let home_lock = (card.lane == Lane::Pinned)
-            .then(|| Arc::clone(self.home_locks.lock().unwrap().entry(home.to_string()).or_default()));
-        let _turn = home_lock.as_ref().map(|l| l.lock().unwrap());
-
         let (reply, pid, exit) = if self.cfg.style == Style::Fork {
-            let before = file_set(&hdir);
-            let snap = self.snapshot(home, &hdir)?;
+            let before = if look { FileSet::new() } else { file_set(&hdir) };
+            let snap = if look { String::new() } else { self.snapshot(home, &hdir)? };
             let (w, pid, exit) = self.ask_fork(&job, &prof)?;
-            (finish(w, before, file_set(&hdir), snap), pid, Some(exit))
+            (finish(w, before, if look { FileSet::new() } else { file_set(&hdir) }, snap), pid, Some(exit))
         } else if card.lane == Lane::Pinned && self.cfg.keep_pinned && !own {
             let slot = Arc::clone(self.pinned.lock().unwrap().entry(home.to_string()).or_default());
             let mut g = slot.lock().unwrap(); // one call at a time per pinned home
@@ -700,6 +769,12 @@ impl Synapse {
         sy["worker_pid"] = pid.into();
         sy["worker_exit"] = serde_json::to_value(exit).unwrap();
         sy["seconds"] = ((t0.elapsed().as_secs_f64() * 100.0).round() / 100.0).into();
+        if card.grows {
+            let (kept, grown): (Vec<_>, Vec<_>) = sy["unload"]["leaks"].as_array().cloned().unwrap_or_default().into_iter()
+                .partition(|l| l.as_str().is_some_and(|l| l.ends_with(": card.json")));
+            sy["unload"]["leaks"] = kept.into();
+            sy["unload"]["grown"] = grown.into();
+        }
         let clean = sy["unload"]["leaks"].as_array().is_some_and(|a| a.is_empty());
         self.log("chat", serde_json::json!({"home": home, "pid": pid, "unload_clean": clean}));
         if !clean {
@@ -751,10 +826,11 @@ fn finish(w: serde_json::Value, before: FileSet, after: FileSet, snap: String) -
         let rep = unload_check(&before, &after);
         out["synapse"]["unload"] = serde_json::to_value(&rep).unwrap();
         out["synapse"]["undo_snapshot"] = snap.into();
+        out["synapse"]["minds"] = w["minds"].clone();
         return out;
     }
     out["synapse"] = serde_json::json!({"status": w["status"], "error": w.get("error"), "agents_called": w["agents_called"],
-        "rand": w.get("rand"),
+        "rand": w.get("rand"), "minds": w.get("minds"), "calls": w.get("calls"),
         "agents_loaded": w["agents_loaded"], "undo_snapshot": snap, "unload": rep,
         "base_files": before.len(), "files_after": after.len()});
     out
@@ -816,7 +892,8 @@ pub fn read_request_full(stream: &mut impl Read) -> Option<(String, String, Stri
 /// Write a reply exactly as the kernel gave it (status, content type, bytes).
 pub fn write_raw(stream: &mut impl Write, code: u16, content_type: &str, body: &[u8]) {
     let ct = if content_type.is_empty() { "application/octet-stream" } else { content_type };
-    let _ = write!(stream, "HTTP/1.1 {code} {}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+    // No other page may show this one inside itself, or guess at what it was given.
+    let _ = write!(stream, "HTTP/1.1 {code} {}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
         if code < 400 { "OK" } else { "Error" }, body.len());
     let _ = stream.write_all(body);
 }

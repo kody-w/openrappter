@@ -2,15 +2,13 @@
 //! pages. This is a client, never a brain. Same rules and same files as the Mac app's Mind.swift.
 //! The web calls are plain HTTP/1.1 to a local address, written by hand: one call, one connection, a time limit.
 use crate::creature::{LoginCode, LoginProgress, MindHealth, MindReply};
-use crate::needs::home;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,18 +80,21 @@ pub struct MindClient {
     pub base_url: String,
     /// The longest one whole call may take.
     pub timeout: Duration,
+    /// What its chats can be called off by (`keyed`).
+    key: Option<String>,
 }
 
 impl MindClient {
     /// The Mac app's own limit for a call: 45 seconds.
     pub fn new(base_url: &str) -> Self { Self::with_timeout(base_url, Duration::from_secs(45)) }
-    pub fn with_timeout(base_url: &str, timeout: Duration) -> Self { Self { base_url: base_url.into(), timeout } }
+    pub fn with_timeout(base_url: &str, timeout: Duration) -> Self { Self { base_url: base_url.into(), timeout, key: None } }
     pub fn port(&self) -> Option<u16> { parts(&self.base_url).map(|p| p.1) }
 
     /// One call: the status and the body, or why the mind could not be reached.
     fn call(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), MindError> {
         let lost = |e: &dyn std::fmt::Display| MindError::Unreachable(e.to_string());
         let (host, port, prefix) = parts(&self.base_url).ok_or_else(|| MindError::Unreachable(self.base_url.clone()))?;
+        if port == 0 || (!crate::no_ui::allowed() && PERSON_PORTS.contains(&port)) { return Err(MindError::Unreachable(self.base_url.clone())); }
         let end = Instant::now() + self.timeout;
         let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| MindError::Unreachable("The request timed out.".into()));
         let mut stream = None;
@@ -121,6 +122,11 @@ impl MindClient {
             if let Some(answer) = whole_answer(&buf, n == 0) { return answer.map_err(MindError::Unreachable); }
         }
     }
+
+    /// Every chat of this client carries this key, by which it can be called off (`stop`).
+    pub fn keyed(mut self, key: &str) -> Self { self.key = Some(key.into()); self }
+    /// Call off the chat with this key. Only OpenRappter's own door knows how; a plain Brainstem goes on.
+    pub fn stop(&self, key: &str) -> bool { self.call("POST", "/chat/stop", Some(json!({"key": key}).to_string().as_bytes())).is_ok_and(|(s, d)| s == 200 && object(&d).is_some_and(|o| o.get("stopped") == Some(&json!(true)))) }
 
     pub fn health(&self) -> Result<MindHealth, MindError> {
         let (status, data) = self.call("GET", "/health", None)?;
@@ -168,8 +174,17 @@ impl MindClient {
 
     /// One turn. Sends both `message` (rapp-chat/1.0) and the older name `user_input` so any mind answers.
     pub fn chat(&self, message: &str, session_id: Option<&str>, history: &[BTreeMap<String, String>]) -> Result<MindReply, MindError> {
-        let mut body = json!({"schema": "rapp-chat/1.0", "message": message, "user_input": message, "conversation_history": history});
+        self.chat_to(None, message, session_id, history, None)
+    }
+    /// The same for another raptr's home (`to`, a GUID), and with a note that goes along for this one turn.
+    pub fn chat_to(&self, to: Option<&str>, message: &str, session_id: Option<&str>, history: &[BTreeMap<String, String>], note: Option<&str>) -> Result<MindReply, MindError> {
+        let convo = history_messages(history);
+        // A Brainstem takes no system message from outside (it answers 400), so a note stands after the words.
+        let message = &match note { Some(n) => format!("{message}{NOTE}{n})"), None => message.to_string() };
+        let mut body = json!({"schema": "rapp-chat/1.0", "message": message, "user_input": message, "conversation_history": convo});
         if let Some(s) = session_id { body["session_id"] = json!(s); }
+        if let Some(g) = to { body["user_guid"] = json!(g); }
+        if let Some(k) = &self.key { body["idempotency_key"] = json!(k); }
         let (status, data) = self.call("POST", "chat", Some(body.to_string().as_bytes()))?;
         let obj = object(&data).unwrap_or_default();
         let err = text(&obj, "error").unwrap_or_default();
@@ -188,6 +203,76 @@ impl MindClient {
             None => { senses.remove("ui"); }
         }
         Ok(MindReply { text: words, senses, session_id: text(&obj, "session_id").or_else(|| text(&obj, "sessionId")), raw: response, agent_logs: text(&obj, "agent_logs").unwrap_or_default() })
+    }
+}
+
+/// Where a note of the app's own begins, after the person's words (gate.py and the transcript know it too).
+pub const NOTE: &str = "\n\n(For this answer: ";
+/// The person's words alone.
+pub fn without_note(words: &str) -> &str { words.split(NOTE).next().unwrap_or(words) }
+
+/// Earlier turns as the mind should see them. An answer that ran agents (its `agent_logs`) goes back as real
+/// tool-call structure: assistant tool_calls, each agent's result, then the words. Text alone made the mind
+/// deny, 4 times in 5, that it had checked anything. The call arguments are not returned by the mind, so they
+/// are marked as not recorded rather than shown as empty.
+pub fn history_messages(history: &[BTreeMap<String, String>]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (turn, h) in history.iter().enumerate() {
+        let role = h.get("role").cloned().unwrap_or_default();
+        let content = h.get("content").cloned().unwrap_or_default();
+        let calls = if role == "assistant" { agent_calls(h.get("agent_logs").map(String::as_str).unwrap_or("")) } else { vec![] };
+        if !calls.is_empty() {
+            let ids: Vec<String> = (0..calls.len()).map(|i| format!("call_hist_{turn}_{i}")).collect();
+            out.push(json!({"role": "assistant", "content": "", "tool_calls": calls.iter().zip(&ids).map(|((name, _), id)| json!({
+                "id": id, "type": "function",
+                "function": {"name": name, "arguments": "{\"note\": \"the arguments of this earlier call were not recorded\"}"}})).collect::<Vec<_>>()}));
+            for ((name, result), id) in calls.iter().zip(&ids) {
+                out.push(json!({"role": "tool", "tool_call_id": id, "name": name, "content": result.chars().take(2000).collect::<String>()}));
+            }
+        }
+        out.push(json!({"role": role, "content": content}));
+    }
+    out
+}
+
+/// `[Agent] result` blocks from a mind's agent_logs (a result may span lines until the next `[Agent]`).
+fn agent_calls(logs: &str) -> Vec<(String, String)> {
+    let mut calls: Vec<(String, String)> = Vec::new();
+    for line in logs.lines() {
+        let head = line.strip_prefix('[').and_then(|r| r.split_once(']'))
+            .filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        match head {
+            Some((name, rest)) => calls.push((name.to_string(), rest.trim_start().to_string())),
+            None => if let Some(last) = calls.last_mut() { last.1.push('\n'); last.1.push_str(line); },
+        }
+    }
+    calls
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    fn turn(role: &str, content: &str, logs: Option<&str>) -> BTreeMap<String, String> {
+        let mut m = BTreeMap::from([("role".to_string(), role.to_string()), ("content".to_string(), content.to_string())]);
+        if let Some(l) = logs { m.insert("agent_logs".into(), l.into()); }
+        m
+    }
+    #[test]
+    fn an_answer_that_ran_agents_goes_back_as_tool_calls() {
+        let h = vec![turn("user", "newest download?", None), turn("assistant", "a.html", Some("[Files] Newest:\n- a.html\n[Battery] 80%"))];
+        let m = history_messages(&h);
+        assert_eq!(m.len(), 5, "{m:?}");
+        assert_eq!(m[1]["tool_calls"][0]["function"]["name"], "Files");
+        assert_eq!(m[1]["tool_calls"][1]["function"]["name"], "Battery");
+        assert_eq!(m[2]["role"], "tool"); assert_eq!(m[2]["content"], "Newest:\n- a.html");
+        assert_eq!(m[2]["tool_call_id"], m[1]["tool_calls"][0]["id"]);
+        assert_eq!(m[4]["content"], "a.html");
+        assert!(m.iter().all(|x| x.get("agent_logs").is_none()));
+    }
+    #[test]
+    fn plain_turns_stay_plain() {
+        let m = history_messages(&[turn("user", "hi", None), turn("assistant", "hello", Some("[?] Skipped malformed tool call"))]);
+        assert_eq!(m, vec![json!({"role": "user", "content": "hi"}), json!({"role": "assistant", "content": "hello"})]);
     }
 }
 
@@ -237,72 +322,36 @@ fn parse_senses(reply: &str) -> (String, BTreeMap<String, String>) {
     (reply[..first.0].trim().to_string(), senses)
 }
 
-// ---- Find the mind, or start our own ----
+// ---- Find the mind: the person's one global Brainstem (brainstem.rs) ----
 
-pub const SERVICE_LABEL: &str = "com.openrappter.kernel";
+/// The login item the retired kernel copy used. Only named so uninstall and the migration can take it away.
+pub const SERVICE_LABEL: &str = crate::brainstem::RETIRED_SERVICE;
 
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
-pub type ServiceCommand = Arc<dyn Fn(&[String]) -> i32 + Send + Sync>;
 pub type MakeClient = Arc<dyn Fn(&str, Duration) -> MindClient + Send + Sync>;
 
-/// Attach or launch. Tried in order: `OPENRAPPTER_MIND`, the app's own mind on :18790, the usual Brainstem on :7071.
-/// Launch = the pinned Brainstem (kernel.json + run.sh) in its own home on :18790. It never touches another one.
+/// Attach to the Brainstem: `OPENRAPPTER_MIND` when a run names one, else the global Brainstem (brainstem.rs).
+/// OpenRappter never starts a Brainstem of its own: when none answers, `launch` asks the keeper to heal it.
 #[derive(Clone)]
 pub struct MindRunner {
-    child: Arc<Mutex<Option<Child>>>,
     pub candidates: Vec<String>,
-    /// The folder holding kernel.json + run.sh.
-    pub kernel_dir: PathBuf,
-    /// `~/.openrappter/kernel`: the mind's own home.
-    pub kernel_home: PathBuf,
-    pub own_port: u16,
     pub log: Log,
-    /// Where the "start at sign-in" file goes; `None` = the usual place.
-    pub service_path: Option<PathBuf>,
-    /// Talks to the system's service keeper. Returns its exit number (0 = fine).
-    pub command: ServiceCommand,
-    pub tools_ready: Arc<dyn Fn() -> bool + Send + Sync>,
-    /// `~/.openrappter/no-autostart`: while this file is there, the person has said "do not start by yourself".
-    pub no_autostart: PathBuf,
-    pub automatic_startup_disabled: bool,
     pub make_client: MakeClient,
-}
-
-fn filed<T>(r: std::io::Result<T>) -> Result<T, MindError> { r.map_err(|e| MindError::Files(e.to_string())) }
-
-/// Write whole or not at all: a reader never sees half a file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), MindError> {
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    filed(fs::write(&tmp, bytes))?;
-    filed(fs::rename(&tmp, path))
+    /// How to heal the Brainstem when it doesn't answer (the keeper's `ensure`); tests swap it.
+    pub heal: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl MindRunner {
-    /// With this program's own surroundings.
-    pub fn new(kernel_dir: PathBuf) -> Self { Self::with_env(kernel_dir, None, &std::env::vars().collect()) }
+    pub fn new() -> Self { Self::with_env(&std::env::vars().collect()) }
 
-    pub fn with_env(kernel_dir: PathBuf, kernel_home: Option<PathBuf>, env: &HashMap<String, String>) -> Self {
+    pub fn with_env(env: &HashMap<String, String>) -> Self {
         let mut candidates = vec![];
         if let Some(s) = env.get("OPENRAPPTER_MIND").filter(|s| !s.is_empty() && !s.chars().any(char::is_whitespace)) { candidates.push(s.clone()); }
-        candidates.push("http://127.0.0.1:18790".to_string());
-        // OPENRAPPTER_OWN_MIND=1: never share a Brainstem someone else installed on :7071; run your own.
-        if env.get("OPENRAPPTER_OWN_MIND").map(String::as_str) != Some("1") { candidates.push("http://127.0.0.1:7071".into()); }
-        Self {
-            child: Arc::new(Mutex::new(None)), candidates, kernel_dir,
-            kernel_home: kernel_home.unwrap_or_else(|| home().join(".openrappter").join("kernel")),
-            own_port: env.get("OPENRAPPTER_OWN_PORT").and_then(|p| p.parse().ok()).unwrap_or(18790), log: Arc::new(|_| {}), service_path: None, command: Arc::new(launchctl), tools_ready: Arc::new(|| true),
-            no_autostart: env.get("HOME").map(PathBuf::from).unwrap_or_else(home).join(".openrappter").join("no-autostart"),
-            automatic_startup_disabled: env.contains_key("OPENRAPPTER_NO_LOGIN_ITEM"),
-            make_client: Arc::new(|url, limit| MindClient::with_timeout(url, limit)),
-        }
+        let global = own_mind_url();
+        if global != NO_MIND && !candidates.contains(&global) { candidates.push(global); }
+        Self { candidates, log: Arc::new(|_| {}), make_client: Arc::new(|url, limit| MindClient::with_timeout(url, limit)),
+            heal: Arc::new(crate::one_mind::wake) }
     }
-
-    fn own_url(&self) -> String { format!("http://127.0.0.1:{}", self.own_port) }
-    fn is_stopped(&self) -> bool { self.no_autostart.exists() }
-    fn child_running(&self) -> bool { self.child.lock().unwrap().as_mut().map(|c| matches!(c.try_wait(), Ok(None))).unwrap_or(false) }
-    fn domain() -> String { format!("gui/{}", user_number()) }
-    fn service_name() -> String { format!("{}/{SERVICE_LABEL}", Self::domain()) }
-    fn run(&self, args: &[&str]) -> i32 { (self.command)(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>()) }
 
     /// The first candidate whose /health answers.
     pub fn attach(&self) -> Option<(MindClient, MindHealth)> {
@@ -315,172 +364,27 @@ impl MindRunner {
         None
     }
 
-    /// Start the pinned Brainstem as a child of this program (once). Returns its process number.
-    pub fn launch(&self) -> Result<u32, MindError> {
-        let mut child = self.child.lock().unwrap();
-        if let Some(c) = child.as_mut() { if matches!(c.try_wait(), Ok(None)) { return Ok(c.id()); } }
-        let next = filed(start_kernel(&self.kernel_dir.join("run.sh"), &self.kernel_home, self.own_port))?;
-        let pid = next.id();
-        (self.log)(&format!("launched kernel pid {pid} home {} port {}", self.kernel_home.display(), self.own_port));
-        *child = Some(next);
-        Ok(pid)
-    }
+    /// Ensure, then heal: ask the keeper to bring the Brainstem back. True when it answers again.
+    pub fn launch(&self) -> bool { (self.log)(crate::brainstem::DOWN_LINE); (self.heal)() }
 
-    /// Attach, or launch and wait up to `wait` seconds for /health.
-    pub fn attach_or_launch(&self, wait: f64) -> Result<(MindClient, MindHealth), MindError> {
-        carry_hands(&self.kernel_home);
+    /// Attach, or heal and look again.
+    pub fn attach_or_launch(&self) -> Result<(MindClient, MindHealth), MindError> {
         if let Some(a) = self.attach() { return Ok(a); }
-        self.launch()?;
-        let own = MindClient::with_timeout(&self.own_url(), Duration::from_secs(3));
-        let end = Instant::now() + Duration::from_secs_f64(wait.max(0.0));
-        while Instant::now() < end {
-            if let Ok(h) = own.health() {
-                carry_hands(&self.kernel_home);
-                (self.log)(&format!("own kernel healthy v{}", h.version));
-                return Ok((MindClient::new(&own.base_url), h));
-            }
-            std::thread::sleep(Duration::from_secs(2));
-        }
-        Err(MindError::Unreachable(format!("own kernel did not answer /health within {}s", wait as i64)))
-    }
-
-    /// An installed or already loaded mind may simply be starting. Never bounce it to discover it.
-    pub fn prepare_service(&self, allow_startup: bool) -> Result<(), MindError> {
-        if !(self.tools_ready)() { return Err(MindError::ToolsMissing); }
-        let loaded = self.run(&["print", &Self::service_name()]) == 0;
-        if self.automatic_startup_disabled || (self.is_stopped() && !allow_startup) {
-            return if loaded { self.refresh_launcher() } else { self.launch().map(|_| ()) };
-        }
-        if allow_startup { return self.install_service(true); }
-        if loaded { return self.refresh_launcher(); }
-        if self.service_installed() {
-            self.refresh_launcher()?;
-            if self.child_running() { return Ok(()); }
-            let status = self.run(&["bootstrap", &Self::domain(), &self.launch_agent_path().to_string_lossy()]);
-            return if status == 0 { Ok(()) } else { Err(MindError::ServiceFailed(status)) };
-        }
-        self.install_service(false)
-    }
-
-    /// Attach, or get our own mind going and look for it `attempts` times, two seconds apart (the Mac app tries 900).
-    /// `sleep` does the waiting and may give up by returning an error; `on_waiting` hears about a slow start.
-    pub fn find_mind(&self, attempts: usize, sleep: &mut dyn FnMut(f64) -> Result<(), MindError>, mut on_waiting: Option<&mut dyn FnMut()>) -> Result<(MindClient, MindHealth), MindError> {
-        if let Some(attached) = self.attach() {
-            if self.service_installed() || self.kernel_home.join("launcher").exists() {
-                if let Err(e) = self.refresh_launcher() { (self.log)(&format!("attached mind is ready; launcher refresh failed: {e:?}")); }
-            }
-            return Ok(attached);
-        }
-        self.prepare_service(false)?;
-        let own = (self.make_client)(&self.own_url(), Duration::from_secs(3));
-        for attempt in 0..attempts {
-            if let Ok(health) = own.health() { return Ok(((self.make_client)(&own.base_url, Duration::from_secs(45)), health)); }
-            if attempt >= 30 && attempt % 30 == 0 { if let Some(f) = on_waiting.as_mut() { f(); } }
-            sleep(2.0)?;
-        }
-        Err(MindError::Unreachable("Mind did not become ready".into()))
-    }
-
-    // ---- The mind outlives the app (the Mac's own service keeper) ----
-
-    pub fn launch_agent_path(&self) -> PathBuf {
-        self.service_path.clone().unwrap_or_else(|| home().join("Library").join("LaunchAgents").join(format!("{SERVICE_LABEL}.plist")))
-    }
-    pub fn service_installed(&self) -> bool { self.launch_agent_path().exists() }
-
-    /// Copies kernel.json + run.sh into the mind's home (so the service does not depend on where the app lives),
-    /// writes the service file, and loads it. It is restarted if it stops and started at sign-in. Never touches :7071.
-    pub fn install_service(&self, allow_startup: bool) -> Result<(), MindError> {
-        if !(self.tools_ready)() { return Err(MindError::ToolsMissing); }
-        if self.automatic_startup_disabled || (self.is_stopped() && !allow_startup) { return self.launch().map(|_| ()); }
-        let dst = self.kernel_home.join("launcher");
-        self.refresh_launcher()?;
-        let logs = self.kernel_home.join("logs");
-        filed(fs::create_dir_all(&logs))?;
-        let x = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-        let p = |path: &Path| x(&path.to_string_lossy());
-        let plist = format!(concat!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
-            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
-            "<plist version=\"1.0\">\n<dict>\n",
-            "\t<key>EnvironmentVariables</key>\n\t<dict>\n",
-            "\t\t<key>OPENRAPPTER_KERNEL_HOME</key>\n\t\t<string>{home}</string>\n",
-            "\t\t<key>OPENRAPPTER_KERNEL_PORT</key>\n\t\t<string>{port}</string>\n",
-            "\t\t<key>PATH</key>\n\t\t<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>\n\t</dict>\n",
-            "\t<key>KeepAlive</key>\n\t<true/>\n",
-            "\t<key>Label</key>\n\t<string>{label}</string>\n",
-            "\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/bin/sh</string>\n\t\t<string>{run}</string>\n\t</array>\n",
-            "\t<key>RunAtLoad</key>\n\t<true/>\n",
-            "\t<key>StandardErrorPath</key>\n\t<string>{err}</string>\n",
-            "\t<key>StandardOutPath</key>\n\t<string>{out}</string>\n",
-            "\t<key>ThrottleInterval</key>\n\t<integer>60</integer>\n",
-            "</dict>\n</plist>\n"),
-            home = p(&self.kernel_home), port = self.own_port, label = SERVICE_LABEL, run = p(&dst.join("run.sh")),
-            err = p(&logs.join("kernel.err.log")), out = p(&logs.join("kernel.log")));
-        let agent = self.launch_agent_path();
-        if let Some(d) = agent.parent() { filed(fs::create_dir_all(d))?; }
-        write_atomic(&agent, plist.as_bytes())?;
-        if allow_startup {
-            let status = self.run(&["enable", &Self::service_name()]);
-            if status != 0 { return Err(MindError::ServiceFailed(status)); }
-        }
-        if self.run(&["print", &Self::service_name()]) == 0 || self.child_running() { return Ok(()); }
-        let r = self.run(&["bootstrap", &Self::domain(), &agent.to_string_lossy()]);
-        (self.log)(&format!("service {SERVICE_LABEL} bootstrap exit {r}"));
-        if r == 0 { Ok(()) } else { Err(MindError::ServiceFailed(r)) }
-    }
-
-    /// Swapping the files whole refreshes future starts without interrupting a mind that is already running.
-    pub fn refresh_launcher(&self) -> Result<(), MindError> {
-        let mut files = vec![];
-        for name in ["kernel.json", "run.sh"] { files.push((name, filed(fs::read(self.kernel_dir.join(name)))?)); }
-        if let Ok(b) = fs::read(self.kernel_dir.join("run-with-system-python.sh")) { files.push(("run-with-system-python.sh", b)); }
-        // The app's own Python and kernel, when it carries them: the launcher is told where they are.
-        let bundle = self.kernel_dir.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" }));
-        let from = if bundle.join("python").join("bin").join("python3").exists() { bundle.to_string_lossy().into_owned() } else { String::new() };
-        files.push(("bundle-from", from.into_bytes()));
-        let dst = self.kernel_home.join("launcher");
-        filed(fs::create_dir_all(&dst))?;
-        for (name, data) in files {
-            let to = dst.join(name);
-            if to.exists() && filed(fs::read(&to))? == data { continue; }
-            write_atomic(&to, &data)?;
-        }
-        #[cfg(unix)]
-        { use std::os::unix::fs::PermissionsExt; filed(fs::set_permissions(dst.join("run.sh"), fs::Permissions::from_mode(0o755)))?; let _ = fs::set_permissions(dst.join("run-with-system-python.sh"), fs::Permissions::from_mode(0o755)); }
-        Ok(())
-    }
-
-    pub fn stop_starting_at_login(&self) -> Result<(), MindError> {
-        if self.service_installed() { filed(fs::remove_file(self.launch_agent_path()))?; }
-        let status = self.run(&["disable", &Self::service_name()]);
-        if status == 0 { Ok(()) } else { Err(MindError::ServiceFailed(status)) }
-    }
-
-    pub fn remove_service(&self) {
-        self.run(&["bootout", &Self::service_name()]);
-        let _ = fs::remove_file(self.launch_agent_path());
+        self.launch();
+        self.attach().ok_or_else(|| MindError::Unreachable(crate::brainstem::DOWN_LINE.into()))
     }
 }
 
-// ---- The only places that reach outside this program ----
+impl Default for MindRunner { fn default() -> Self { Self::new() } }
 
-/// Start the pinned Brainstem: its run.sh, told where its home is and which port to answer on.
-/// Give the creature's own mind the creature's own hands: the Shelf and controller shelf agent files, dropped into the agents folder of
-/// its own Brainstem (only that one: the mind's own home, never another Brainstem on this computer). The Brainstem
-/// itself is never changed; an agent file in its agents folder is how anything is added to one. Also notes where
-/// this program is, so the agent calls this program and nothing else that shares its name. True when it is there.
-pub fn carry_hands(kernel_home: &Path) -> bool {
-    if let (Ok(me), Some(root)) = (std::env::current_exe(), kernel_home.parent()) { let _ = fs::write(root.join("program"), me.to_string_lossy().as_bytes()); }
-    let agents = kernel_home.join("src").join("rapp_brainstem").join("agents");
-    if !agents.is_dir() { return false; }
-    let Some((name, src)) = crate::jobs::AGENT_FILES.iter().find(|(n, _)| *n == "shelf_agent.py") else { return false };
-    // The controller shelf: finds an already built Brainstem controller on this computer only when no other tool fits.
-    // ShowPage: the card can show a page, not only words (ui_page.rs).
-    [(*name, *src), CONTROLLER_SHELF, SHOW_PAGE].iter().all(|(name, src)| {
-        let to = agents.join(name);
-        fs::read_to_string(&to).ok().as_deref() == Some(*src) || fs::write(&to, src.as_bytes()).is_ok()
-    })
+/// The hands OpenRappter gives the person's Brainstem: agent files it adds through the Brainstem's agents folder
+/// (the migration lays them down, with an undo). Name and source.
+pub fn hands() -> Vec<(&'static str, &'static str)> {
+    let mut v = vec![];
+    if let Some((name, src)) = crate::jobs::AGENT_FILES.iter().find(|(n, _)| *n == "shelf_agent.py") { v.push((*name, *src)); }
+    v.push(CONTROLLER_SHELF);
+    v.push(SHOW_PAGE);
+    v
 }
 
 // ---- The creature's own mind thinks with the strongest model the account can use ----
@@ -520,6 +424,13 @@ impl MindClient {
         let ids = v["models"].as_array().into_iter().flatten().filter(|m| m["available"].as_bool() == Some(true)).filter_map(|m| m["id"].as_str().map(String::from)).collect();
         Ok((ids, v["current"].as_str().unwrap_or_default().to_string()))
     }
+    /// The agent files the Brainstem has loaded (`GET /agents`).
+    pub fn agent_files(&self) -> Result<Vec<String>, MindError> {
+        let (status, data) = self.call("GET", "/agents", None)?;
+        if status != 200 { return Err(MindError::BadStatus(status)); }
+        let v: Value = serde_json::from_slice(&data).map_err(|_| MindError::BadBody(start_of(&data)))?;
+        Ok(crate::brainstem::agent_files_from(&v))
+    }
     pub fn set_model(&self, id: &str) -> Result<(), MindError> {
         let (status, _) = self.call("POST", "/models/set", Some(json!({"model": id}).to_string().as_bytes()))?;
         if status == 200 { Ok(()) } else { Err(MindError::BadStatus(status)) }
@@ -531,8 +442,8 @@ impl MindClient {
 /// remembers what it chose itself (`<home>/model.json`) and only moves its own choice (so a newer Opus is taken up
 /// when it comes). A kernel pick cleared since ("auto") is the person's choice too.
 /// Ok(Some(model)) it set one; Ok(None) nothing to do; Err(()) not ready yet (no real model list): try again later.
-pub fn prefer_strongest(client: &MindClient, kernel_home: &Path, home: &Path) -> Result<Option<String>, ()> {
-    let sticky = fs::read_to_string(kernel_home.join("src").join("rapp_brainstem").join(".brainstem_model")).ok()
+pub fn prefer_strongest(client: &MindClient, brainstem_dir: &Path, home: &Path) -> Result<Option<String>, ()> {
+    let sticky = fs::read_to_string(brainstem_dir.join(".brainstem_model")).ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["model"].as_str().map(String::from));
     let mine = fs::read_to_string(home.join("model.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["model"].as_str().map(String::from));
     if sticky != mine && (sticky.is_some() || mine.is_some()) { return Ok(None); }
@@ -546,26 +457,28 @@ pub fn prefer_strongest(client: &MindClient, kernel_home: &Path, home: &Path) ->
     Ok(Some(wanted))
 }
 
-/// The creature's own Brainstem's address: :18790, or `OPENRAPPTER_OWN_PORT` (for proofs beside a running one).
-pub fn own_mind_url() -> String { format!("http://127.0.0.1:{}", std::env::var("OPENRAPPTER_OWN_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(18790)) }
 
-/// The kernel folder this app carries: `OPENRAPPTER_KERNEL_DIR`, else `Contents/Resources/kernel` beside the program.
-pub fn app_kernel_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("OPENRAPPTER_KERNEL_DIR").map(PathBuf::from) { return d.join("run.sh").exists().then_some(d); }
-    kernel_dir_for(&std::env::current_exe().ok()?)
-}
+/// The mind's address: OpenRappter's own `/chat` (one_mind.rs). App, command line and helpers ask the same one, so they
+/// share one assistant and one history. With side effects off and nothing named, `NO_MIND`, so a test never reaches the
+/// person's own.
+pub fn own_mind_url() -> String { crate::brainstem::mind_url() }
 
-/// Where a program's own kernel sits: `Contents/Resources/kernel` in a Mac app, or `kernel` beside the program
-/// (the Windows zip and the Linux folder). The first one with a run.sh wins.
-pub fn kernel_dir_for(exe: &Path) -> Option<PathBuf> {
-    let dir = exe.parent()?;
-    [dir.parent().map(|p| p.join("Resources").join("kernel")), Some(dir.join("kernel"))]
-        .into_iter().flatten().find(|d| d.join("run.sh").exists())
-}
+/// An address no Brainstem answers on (port 0 cannot be connected to): "no Brainstem here".
+pub const NO_MIND: &str = "http://127.0.0.1:0";
+
+/// The person's own Brainstem ports, never contacted from a test, a proof or a redirected HOME.
+pub use crate::brainstem::PERSON_PORTS;
+
+pub use crate::brainstem::{app_kernel_dir, kernel_dir_for};
+
 
 /// The one tool a new creature's mind gets beyond the kernel's own and the Shelf: the controller shelf.
 pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include_str!("../agents/controller_shelf_agent.py"));
 /// The card's pages: tells the model each turn that it may show one self-contained HTML page under its words.
+/// Undo the newest ability it learned, when the person asks (abilities.rs).
+pub const TAKE_BACK: (&str, &str) = ("take_back_agent.py", include_str!("../agents/take_back_agent.py"));
+/// Give the person's other computers a job (hive.rs).
+pub const LEAD: (&str, &str) = ("lead_agent.py", include_str!("../agents/lead_agent.py"));
 pub const SHOW_PAGE: (&str, &str) = ("show_page_agent.py", include_str!("../agents/show_page_agent.py"));
 
 /// The standard home for this computer's controllers: `<openrappter home>/controllers` with its `registry.json`,
@@ -625,42 +538,4 @@ pub fn seed_aliases(dir: &Path, aliases: &[(&str, &str)]) -> bool {
     if !changed { return true; }
     let tmp = reg.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default()).is_ok() && fs::rename(&tmp, &reg).is_ok()
-}
-
-/// How the kernel's launcher runs here: on Windows the PowerShell one beside run.sh (no sh needed), else run.sh.
-pub fn launcher(run_sh: &Path) -> Command {
-    let ps1 = run_sh.with_file_name("run.ps1");
-    if cfg!(windows) && ps1.is_file() {
-        let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(ps1); c
-    } else {
-        let mut c = Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" }); c.arg(run_sh); c
-    }
-}
-
-fn start_kernel(run_sh: &Path, kernel_home: &Path, port: u16) -> std::io::Result<Child> {
-    // Its own log, never the caller's output: a started mind outlives a one-off ask and must not hold its terminal.
-    let logs = kernel_home.join("logs"); let _ = fs::create_dir_all(&logs);
-    crate::logcap::cap(&logs.join("kernel.log"), crate::logcap::LIMIT);
-    let log = fs::OpenOptions::new().create(true).append(true).open(logs.join("kernel.log"))?;
-    let mut c = launcher(run_sh);
-    c.env("OPENRAPPTER_KERNEL_HOME", kernel_home).env("OPENRAPPTER_KERNEL_PORT", port.to_string())
-        .stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
-    // Started from the windowless face: no console window, and not stopped with it.
-    #[cfg(windows)]
-    { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000 | 0x0000_0200); }
-    c.spawn()
-}
-
-/// The Mac's service keeper. On any other desktop it is not there and this answers -1.
-pub fn launchctl(args: &[String]) -> i32 {
-    Command::new("/bin/launchctl").args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1)
-}
-
-/// The signed-in person's number, which the Mac's service keeper wants. Zero where there is no such thing.
-fn user_number() -> u32 {
-    #[cfg(unix)]
-    { extern "C" { fn getuid() -> u32; } unsafe { getuid() } }
-    #[cfg(not(unix))]
-    { 0 }
 }

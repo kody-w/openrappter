@@ -28,7 +28,11 @@ impl Nightly {
     }
     pub fn folder(&self) -> PathBuf { self.shift.folder.as_ref().map(PathBuf::from).unwrap_or_else(|| user_home().join("Downloads")) }
     pub fn agents(&self) -> PathBuf {
-        self.agents.as_ref().map(PathBuf::from).unwrap_or_else(|| user_home().join(".openrappter").join("kernel").join("src").join("rapp_brainstem").join("agents"))
+        self.agents.as_ref().map(PathBuf::from).unwrap_or_else(crate::brainstem::agents_dir)
+    }
+    /// The agents folder for an OpenRappter home: the one set here, else that home's Brainstem's (brainstem.rs).
+    pub fn agents_in(&self, home: &Path) -> PathBuf {
+        self.agents.as_ref().map(PathBuf::from).unwrap_or_else(|| crate::brainstem::agents_dir_for_home(home))
     }
 }
 

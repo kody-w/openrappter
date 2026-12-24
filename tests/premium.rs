@@ -1,6 +1,6 @@
-// Paid parts are Mac-only for now (the Windows keychain is not built), and these tests build packs with `zip`.
+// These tests build packs with `zip`.
 #![cfg(not(windows))]
-//! Unlock more (premium.rs), against a local fake GitHub: no network in any of these.
+//! Public packs, against a local fake GitHub: no network in any of these.
 use openrappter::premium::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,39 +44,12 @@ impl Net for FakeNet {
     fn post_form(&self, url: &str, _form: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> { self.seen.borrow_mut().push((url.into(), None)); self.take(url) }
 }
 
-#[derive(Default)]
-struct FakeVault(RefCell<Option<String>>);
-impl Vault for FakeVault {
-    fn get(&self) -> Option<String> { self.0.borrow().clone() }
-    fn put(&self, t: &str) -> Result<(), String> { *self.0.borrow_mut() = Some(t.into()); Ok(()) }
-    fn forget(&self) { *self.0.borrow_mut() = None; }
-}
-
-const REPO: &str = "https://api.github.com/repos/airaptr/openrappter-keeper";
-
-fn github_with_pack(net: &FakeNet, access: u16, z: &[u8], m: &[u8]) {
-    net.on(REPO, access, b"{}");
-    net.on(&format!("{REPO}/releases/latest"), 200, br#"{"assets":[{"id":11,"name":"paid-manifest.json"},{"id":12,"name":"openrappter-paid.zip"}]}"#);
-    net.on(&format!("{REPO}/releases/assets/11"), 200, m);
-    net.on(&format!("{REPO}/releases/assets/12"), 200, z);
-}
-
 #[test]
 fn sha256_matches_known_values() {
     assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     let long = vec![b'a'; 1000];
     assert_eq!(sha256_hex(&long), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
-}
-
-#[test]
-fn access_status_maps_to_paid_free_or_nothing() {
-    assert_eq!(access_from_status(200), Access::Paid);
-    assert_eq!(access_from_status(404), Access::Free);
-    assert_eq!(access_from_status(403), Access::Free);
-    assert_eq!(access_from_status(401), Access::SignedOut);
-    assert_eq!(access_from_status(500), Access::Unknown);
-    assert_eq!(access_from_status(0), Access::Unknown);
 }
 
 #[test]
@@ -156,59 +129,6 @@ fn install_is_all_or_nothing_and_undo_is_one_step() {
 }
 
 #[test]
-fn losing_access_removes_only_the_paid_folder() {
-    let d = tmp("revoke");
-    std::fs::create_dir_all(d.join("record")).unwrap();
-    std::fs::write(d.join("record/today.jsonl"), "mine\n").unwrap();
-    std::fs::write(d.join("settings.json"), "{}").unwrap();
-    let home = PaidHome::new(&d.join("paid"));
-    let (z, m) = make_pack(&d, "1.0.0", "one\n");
-    let vault = FakeVault::default(); vault.put("ghu_abcdefghijklmnop").unwrap();
-
-    let net = FakeNet::default(); github_with_pack(&net, 200, &z, &m);
-    assert_eq!(refresh(&net, &home, &vault, 1000.0), Outcome::Unlocked("1.0.0".into()));
-    assert!(net.seen.borrow().iter().all(|(_, t)| t.as_deref() == Some("ghu_abcdefghijklmnop")), "every GitHub ask carries the sign-in");
-    assert_eq!(refresh(&net, &home, &vault, 2000.0), Outcome::Current("1.0.0".into()));
-
-    // GitHub busy: nothing changes.
-    let busy = FakeNet::default(); busy.on(REPO, 502, b"");
-    assert!(matches!(refresh(&busy, &home, &vault, 3000.0), Outcome::Unchanged(_)));
-    assert_eq!(home.current().as_deref(), Some("1.0.0"));
-
-    // 404: the pack goes, the person's own things stay.
-    let gone = FakeNet::default(); gone.on(REPO, 404, b"{}");
-    assert_eq!(refresh(&gone, &home, &vault, 4000.0), Outcome::Off);
-    assert!(home.current().is_none() && !home.root.join("1.0.0").exists());
-    assert_eq!(std::fs::read_to_string(d.join("record/today.jsonl")).unwrap(), "mine\n");
-    assert!(d.join("settings.json").is_file());
-    assert_eq!(words(&Outcome::Off).0, "Paid parts are off. Everything else still works.");
-
-    // 401: the sign-in is forgotten too.
-    let net = FakeNet::default(); github_with_pack(&net, 200, &z, &m);
-    refresh(&net, &home, &vault, 5000.0);
-    let out = FakeNet::default(); out.on(REPO, 401, b"{}");
-    assert_eq!(refresh(&out, &home, &vault, 6000.0), Outcome::Off);
-    assert!(vault.get().is_none());
-    // Never removes a folder that isn't called paid.
-    assert!(PaidHome::new(&d).remove_all().is_err());
-    assert!(d.join("record").is_dir());
-    let _ = std::fs::remove_dir_all(d);
-}
-
-#[test]
-fn recheck_runs_once_a_day() {
-    let d = tmp("daily");
-    let home = PaidHome::new(&d.join("paid"));
-    let vault = FakeVault::default(); vault.put("ghu_abcdefghijklmnop").unwrap();
-    let net = FakeNet::default(); net.on(REPO, 404, b"{}");
-    assert!(recheck_if_due(&net, &home, &vault, 100.0).is_none(), "never unlocked here: no check at all");
-    home.mark_checked(100.0);
-    assert!(recheck_if_due(&net, &home, &vault, 100.0 + 3600.0).is_none());
-    assert_eq!(recheck_if_due(&net, &home, &vault, 100.0 + RECHECK_SECS).unwrap(), Outcome::NoAccess);
-    let _ = std::fs::remove_dir_all(d);
-}
-
-#[test]
 fn device_flow_waits_slows_and_signs_in() {
     let net = FakeNet::default();
     net.on("https://github.com/login/device/code", 200, br#"{"device_code":"dc1","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#);
@@ -229,32 +149,6 @@ fn device_flow_waits_slows_and_signs_in() {
 }
 
 #[test]
-fn unlock_end_to_end_against_the_fake() {
-    let d = tmp("unlock");
-    let home = PaidHome::new(&d.join("paid"));
-    let (z, m) = make_pack(&d, "1.0.0", "one\n");
-    let net = FakeNet::default();
-    net.on("https://github.com/login/device/code", 200, br#"{"device_code":"dc1","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","interval":1}"#);
-    net.on("https://github.com/login/oauth/access_token", 200, br#"{"access_token":"ghu_abcdefghijklmnop"}"#);
-    github_with_pack(&net, 200, &z, &m);
-    let vault = FakeVault::default();
-    let said = RefCell::new(vec![]);
-    // The pack's entry is python3 -m keeper collect; this fake pack's keeper exits at once, harmlessly.
-    unlock(&net, &vault, &home, Some("Iv1.x".into()), &|_| {}, &|s| said.borrow_mut().push(match s { Step::Code(c) => code_words(&c), Step::Done(o) => words(&o).0, Step::NotOpen => NOT_OPEN_YET.into() }));
-    stop_pack();
-    let said = said.into_inner();
-    assert!(said[0].contains("WDJB-MJHT"), "{said:?}");
-    assert_eq!(said[1], UNLOCKED);
-    assert_eq!(vault.get().as_deref(), Some("ghu_abcdefghijklmnop"));
-    assert_eq!(home.current().as_deref(), Some("1.0.0"));
-
-    let none = RefCell::new(vec![]);
-    unlock(&FakeNet::default(), &vault, &home, None, &|_| {}, &|s| none.borrow_mut().push(matches!(s, Step::NotOpen)));
-    assert_eq!(none.into_inner(), vec![true]);
-    let _ = std::fs::remove_dir_all(d);
-}
-
-#[test]
 fn entry_runs_gently_with_the_pack_on_its_path() {
     let d = tmp("entry");
     let home = PaidHome::new(&d.join("paid"));
@@ -271,23 +165,6 @@ fn entry_runs_gently_with_the_pack_on_its_path() {
     std::fs::write(home.root.join("1.0.0/keeper/__main__.py"), "changed\n").unwrap();
     assert!(entry_command(&home).is_none());
     let _ = std::fs::remove_dir_all(d);
-}
-
-#[test]
-fn client_id_comes_from_the_build_or_the_environment() {
-    std::env::set_var("OPENRAPPTER_UNLOCK_CLIENT_ID", "Iv1.test");
-    assert_eq!(client_id().as_deref(), Some("Iv1.test"));
-    std::env::set_var("OPENRAPPTER_UNLOCK_CLIENT_ID", " ");
-    assert_eq!(client_id(), option_env!("OPENRAPPTER_UNLOCK_CLIENT_ID").map(str::to_string).filter(|s| !s.trim().is_empty()));
-    std::env::remove_var("OPENRAPPTER_UNLOCK_CLIENT_ID");
-}
-
-#[test]
-fn card_words_are_plain() {
-    let plain = |s: &str| !s.split(|c: char| !c.is_alphanumeric()).any(|w| w == "AI" || w == "AIs");
-    for o in [Outcome::Unlocked("1".into()), Outcome::NoAccess, Outcome::Off, Outcome::Unchanged("x".into())] { let (a, b) = words(&o); assert!(plain(&a) && plain(&b)); }
-    assert!(plain(NOT_OPEN_YET) && plain(TITLE));
-    assert!(token_ok("ghu_abcdefghijklmnop") && !token_ok("ghu abc def ghi") && !token_ok("short"));
 }
 
 /// The proof against a real pack built by the private repo's scripts/build-pack.sh. Reads
@@ -326,35 +203,7 @@ fn serve(net: &FakeNet, repo: &str, access: u16, z: &[u8], m: &[u8]) {
 }
 
 #[test]
-fn layer_repos_named_by_the_base_pack_follow_each_persons_access() {
-    let t = tmp("layers");
-    let (bz, bm) = pack_of(&t, "1.0.0", &[("layers.json", r#"{"layers":[{"name":"holo","repo":"airaptr/layer-holo"},{"name":"wise","repo":"airaptr/layer-wise"},{"name":"../bad","repo":"x/y"}]}"#)]);
-    let (hz, hm) = pack_of(&t, "2.0.0", &[("layer.json", r#"{"name":"holo","contract":1,"run":"layer.py","moments":["hungry"]}"#), ("layer.py", "print('{}')")]);
-    let net = FakeNet::default();
-    github_with_pack(&net, 200, &bz, &bm);
-    serve(&net, "airaptr/layer-holo", 200, &hz, &hm);
-    net.on("https://api.github.com/repos/airaptr/layer-wise", 404, b"{}");
-    let vault = FakeVault::default(); vault.put("tok_abcdefghijk").unwrap();
-    let home = PaidHome::new(&t.join("paid"));
-    assert!(matches!(refresh(&net, &home, &vault, 1.0), Outcome::Unlocked(_)));
-    assert!(t.join("paid-layers/holo/2.0.0/layer.py").exists(), "the layer they have access to is on");
-    assert!(!t.join("paid-layers/wise/current").exists(), "the one they don't is not");
-    assert!(!t.join("paid-layers/../bad").exists() && !t.join("bad").exists(), "a bad name is never used");
-    assert_eq!(openrappter::layers::found(&t).len(), 1);
-    // Access to the layer repo taken away: that layer comes off, the base stays.
-    net.on("https://api.github.com/repos/airaptr/layer-holo", 404, b"{}");
-    net.routes.borrow_mut().get_mut("https://api.github.com/repos/airaptr/layer-holo").unwrap().remove(0);
-    let o = refresh(&net, &home, &vault, 2.0);
-    let left: Vec<String> = std::fs::read_dir(t.join("paid-layers/holo")).map(|d| d.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
-    assert!(openrappter::layers::found(&t).is_empty() && home.current().is_some(), "{o:?} left {left:?}");
-    // Base access gone: everything off, plain OpenRappter.
-    net.routes.borrow_mut().insert(REPO.into(), vec![(404, b"{}".to_vec())]);
-    refresh(&net, &home, &vault, 3.0);
-    assert!(home.current().is_none() && !t.join("paid-layers/holo").exists());
-}
-
-#[test]
-fn a_chosen_rar_stack_brings_its_layers_for_people_with_access_and_dropping_it_takes_them_off() {
+fn public_layers_need_no_sign_in_and_survive_a_missing_release() {
     let t = tmp("stack");
     let (hz, hm) = pack_of(&t, "1.0.0", &[("layer.json", r#"{"name":"holo","contract":1,"run":"layer.py","moments":["hungry"]}"#), ("layer.py", "print('{}')")]);
     let net = FakeNet::default();
@@ -363,24 +212,21 @@ fn a_chosen_rar_stack_brings_its_layers_for_people_with_access_and_dropping_it_t
     net.on(&format!("{RAR_STACKS}/nope/pack.json"), 404, b"");
     serve(&net, "airaptr/layer-holo", 200, &hz, &hm);
     net.on("https://api.github.com/repos/airaptr/layer-wise", 404, b"{}");
-    net.on(REPO, 404, b"{}"); // no base pack needed for a stack
-    let vault = FakeVault::default(); vault.put("tok_abcdefghijk").unwrap();
     let home = PaidHome::new(&t.join("paid"));
     let dir = stacks_dir(&home);
     assert!(choose_stack(&net, &dir, "nope").is_err());
     assert!(choose_stack(&net, &dir, "agents-only").is_err(), "a stack that isn't for OpenRappter is refused");
     assert!(choose_stack(&net, &dir, "../x").is_err());
     assert_eq!(choose_stack(&net, &dir, "homeowner").unwrap(), "Homeowner");
-    refresh(&net, &home, &vault, 1.0);
+    refresh_layers(&net, &home, 1.0);
     let on: Vec<String> = openrappter::layers::found(&t).into_iter().map(|l| l.name).collect();
-    assert_eq!(on, vec!["holo".to_string()], "only the layer this person has access to");
-    // Signed out: everything off.
-    vault.forget(); refresh(&net, &home, &vault, 2.0);
-    assert!(openrappter::layers::found(&t).is_empty());
-    vault.put("tok_abcdefghijk").unwrap(); refresh(&net, &home, &vault, 3.0);
+    assert_eq!(on, vec!["holo".to_string()], "only the published layer");
+    assert!(net.seen.borrow().iter().all(|(url, token)| token.is_none() && !url.contains("/login/")));
+    net.routes.borrow_mut().insert("https://api.github.com/repos/airaptr/layer-holo/releases/latest".into(), vec![(404, vec![])]);
+    refresh_layers(&net, &home, 2.0);
     assert_eq!(openrappter::layers::found(&t).len(), 1);
     // Dropping the stack takes its layers off.
-    assert!(drop_stack(&dir, "homeowner")); refresh(&net, &home, &vault, 4.0);
+    assert!(drop_stack(&dir, "homeowner")); refresh_layers(&net, &home, 4.0);
     assert!(openrappter::layers::found(&t).is_empty());
 }
 
@@ -393,13 +239,11 @@ fn two_chosen_stacks_layer_on_together_and_a_shared_layer_stays_while_either_wan
     net.on(&format!("{RAR_STACKS}/homeowner/pack.json"), 200, br#"{"schema":"rapp-rar-stack/1.2","name":"homeowner","install":{"type":"openrappter_layers","layers":[{"name":"holo","repo":"o/holo"},{"name":"garden","repo":"o/garden"}]}}"#);
     net.on(&format!("{RAR_STACKS}/student/pack.json"), 200, br#"{"schema":"rapp-rar-stack/1.2","name":"student","install":{"type":"openrappter_layers","layers":[{"name":"holo","repo":"o/holo"},{"name":"wise","repo":"o/wise"}]}}"#);
     serve(&net, "o/holo", 200, &az, &am); serve(&net, "o/wise", 200, &bz, &bm); serve(&net, "o/garden", 200, &cz, &cm);
-    net.on(REPO, 404, b"{}");
-    let vault = FakeVault::default(); vault.put("tok_abcdefghijk").unwrap();
     let home = PaidHome::new(&t.join("paid")); let dir = stacks_dir(&home);
     choose_stack(&net, &dir, "homeowner").unwrap(); choose_stack(&net, &dir, "student").unwrap();
-    refresh(&net, &home, &vault, 1.0);
+    refresh_layers(&net, &home, 1.0);
     let names = || { let mut v: Vec<String> = openrappter::layers::found(&t).into_iter().map(|l| l.name).collect(); v.sort(); v };
     assert_eq!(names(), vec!["garden", "holo", "wise"], "both stacks' layers are on together");
-    drop_stack(&dir, "homeowner"); refresh(&net, &home, &vault, 2.0);
+    drop_stack(&dir, "homeowner"); refresh_layers(&net, &home, 2.0);
     assert_eq!(names(), vec!["holo", "wise"], "the shared layer stays because the other stack still wants it");
 }

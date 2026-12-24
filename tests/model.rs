@@ -64,11 +64,11 @@ fn client(url: &str) -> MindClient { MindClient::with_timeout(url, Duration::fro
 fn a_fresh_own_mind_is_given_opus_not_the_fastest_or_gpt_4o() {
     let (url, sets) = kernel(vec![("claude-haiku-5.5", true), ("claude-opus-5.5", true), ("gpt-4o", true)], "claude-haiku-5.5");
     let (k, home) = homes("fresh");
-    assert_eq!(prefer_strongest(&client(&url), &k, &home), Ok(Some("claude-opus-5.5".into())));
+    assert_eq!(prefer_strongest(&client(&url), &k.join("src/rapp_brainstem"), &home), Ok(Some("claude-opus-5.5".into())));
     assert_eq!(*sets.lock().unwrap(), vec!["claude-opus-5.5"]);
     // Then the person goes back to "auto" in the kernel's page (it clears its saved pick): that choice stays.
     std::fs::remove_file(k.join("src/rapp_brainstem/.brainstem_model")).ok();
-    assert_eq!(prefer_strongest(&client(&url), &k, &home), Ok(None));
+    assert_eq!(prefer_strongest(&client(&url), &k.join("src/rapp_brainstem"), &home), Ok(None));
     assert_eq!(sets.lock().unwrap().len(), 1);
 }
 
@@ -83,7 +83,7 @@ fn before_the_real_model_list_comes_it_waits_and_never_takes_a_placeholder() {
         let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
     });
     let (k, home) = homes("placeholder");
-    assert_eq!(prefer_strongest(&client(&url), &k, &home), Err(()));
+    assert_eq!(prefer_strongest(&client(&url), &k.join("src/rapp_brainstem"), &home), Err(()));
     assert!(!home.join("model.json").exists());
 }
 
@@ -92,7 +92,7 @@ fn a_model_the_person_chose_is_never_changed() {
     let (url, sets) = kernel(vec![("claude-opus-5.5", true), ("gpt-4o", true)], "gpt-4o");
     let (k, home) = homes("person");
     sticky(&k, "gpt-4o");
-    assert_eq!(prefer_strongest(&client(&url), &k, &home), Ok(None));
+    assert_eq!(prefer_strongest(&client(&url), &k.join("src/rapp_brainstem"), &home), Ok(None));
     assert!(sets.lock().unwrap().is_empty());
 }
 
@@ -103,6 +103,6 @@ fn its_own_earlier_choice_moves_up_to_a_newer_opus_and_an_unavailable_one_is_nev
     sticky(&k, "claude-opus-5.5");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("model.json"), json!({"model": "claude-opus-5.5"}).to_string()).unwrap();
-    assert_eq!(prefer_strongest(&client(&url), &k, &home), Ok(Some("claude-opus-6".into())));
+    assert_eq!(prefer_strongest(&client(&url), &k.join("src/rapp_brainstem"), &home), Ok(Some("claude-opus-6".into())));
     assert_eq!(*sets.lock().unwrap(), vec!["claude-opus-6"]);
 }

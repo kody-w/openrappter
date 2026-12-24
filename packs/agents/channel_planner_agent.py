@@ -36,7 +36,15 @@ CHANNELS = {
     "x": {"name": "X thread", "rule": "A hook, one feature per post, a link last.", "best_time": "weekday 09:00 local"},
     "reddit": {"name": "Reddit", "rule": "Post where it fits the community's rules; lead with the problem, not the product.",
                "best_time": "weekday morning US"},
+    "local": {"name": "Local groups (Instagram, neighborhood and Facebook groups)", "rule": "A photo first, then what, the price and how to order. Neighbors, not investors.",
+              "best_time": "Thursday or Friday evening, before the weekend"},
+    "email": {"name": "Email to your customers", "rule": "Short and personal: what's new, the price, how to order, by when.",
+              "best_time": "weekday 07:00 local"},
+    "flyer": {"name": "Counter sign and flyer", "rule": "Big name, one line on what it is, price, how to order. Readable from two meters.",
+              "best_time": "up a week before"},
 }
+CHANNELS_FOR = {"software": ["hn", "ph", "x", "reddit"], "physical product": ["local", "email", "flyer"],
+                "service": ["local", "email", "flyer"], "marketplace": ["local", "email", "x"], "content": ["x", "email", "reddit"]}
 HYPE = re.compile(r"\b(revolutionary|game.?chang\w*|best ever|disrupt\w*|blazing(ly)?|insanely|world.?class)\b", re.I)
 
 
@@ -77,6 +85,16 @@ def drafts(project, extra_claims, channels):
             title = f"Thread: {name}"
             posts = [f"1/ {sentence(tag) or name}"] + [f"{i}/ {f}" for i, f in enumerate(feat_s + extra, 2)] + [f"{len(feat_s + extra) + 2}/ Link and feedback welcome."]
             body = "\n\n".join(posts)
+        elif ch == "local":
+            title = fit(f"New: {name} - {short}", 90)
+            body = "\n".join([f"{sentence(tag) or name}"] + [f"- {f}" for f in feat_s] + [" ".join(extra), "Message us to order."])
+        elif ch == "email":
+            title = fit(f"{name}: {short}", 70)
+            body = "\n\n".join(filter(None, ["Hi,", sentence(tag), "\n".join(f"- {f}" for f in feat_s), " ".join(extra),
+                                              "Reply to this email to order."]))
+        elif ch == "flyer":
+            title = name
+            body = "\n".join(filter(None, [short, *feat_s[:3], "Ask at the counter or message us to order."]))
         else:
             title = fit(f"I built {name}: {short}", 100)
             body = "\n\n".join(filter(None, [f"The problem: {short}.", "What I made:\n" + "\n".join(f"- {f}" for f in feat_s),
@@ -98,7 +116,8 @@ class ChannelPlannerAgent(BasicAgent):
             "parameters": {"type": "object", "properties": {
                 "project": {"type": "object", "description": "{name, tagline, features} from the Strategist."},
                 "claims": {"type": "string", "description": "Extra claims: path or text, one per line."},
-                "channels": {"type": "array", "items": {"type": "string", "enum": list(CHANNELS)}}},
+                "channels": {"type": "array", "items": {"type": "string", "enum": list(CHANNELS)}},
+                "kind": {"type": "string", "description": "software (default), physical product, service, marketplace or content"}},
                 "required": ["project"]},
         }
         super().__init__(name=self.name, metadata=self.metadata)
@@ -109,7 +128,8 @@ class ChannelPlannerAgent(BasicAgent):
                 project = json.loads(project)
             extra = [re.sub(r"^\s*[-*]\s+", "", l).strip() for l in read(claims).splitlines()
                      if l.strip() and not l.strip().startswith("#")]
-            result = drafts(project or {"name": "Your project"}, extra, [c for c in (channels or list(CHANNELS)) if c in CHANNELS])
+            chosen = channels or CHANNELS_FOR.get(kwargs.get("kind") or "software", CHANNELS_FOR["software"])
+            result = drafts(project or {"name": "Your project"}, extra, [c for c in chosen if c in CHANNELS])
         except Exception as e:
             result = {"error": f"{type(e).__name__}: {e}"}
         return json.dumps(result, ensure_ascii=False)

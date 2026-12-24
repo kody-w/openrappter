@@ -11,12 +11,12 @@ anywhere else closes it (a card waiting for your answer stays until you answer i
 Close three cards in a row without a look, and they stop popping up: from then on they wait for you, the creature
 gets a small dot, and its tooltip says how many wait. Click the creature when you want to see them, one at a time.
 Doing anything in a card (a button, a click into the page) counts as a look and starts the count again. To have
-cards pop up again, right-click the creature and choose **Let cards pop up again**.
+cards pop up again, right-click the creature and choose **Let cards pop up again** (or click it and tap the same words on the Ask home).
 
 ## The card is HTML
 
 The whole card is one HTML document in one web view: the box you type in, what you asked, the answer, its page,
-cards that need you (their options and the line you can type to steer them), and the menu's cards (Your helpers,
+cards that need you (their options and the line you can type to steer them), and the Ask home's cards (Your helpers,
 Tidy, Record). Buttons, boxes and fields are real controls: Tab moves between them, Return sends, Escape closes, and
 VoiceOver reads them. If the web view ever stops, the same card is drawn natively instead, so it is never missing.
 The web view costs about 30 MB while the card is open; 90 seconds after the card goes away it is let go, and its web

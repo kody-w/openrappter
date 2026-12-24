@@ -1,5 +1,66 @@
 # Changelog
 
+## 4.0.0
+
+- **One door.** Everything goes through `/chat`, as with a Brainstem. A fresh copy passes the Brainstem's five-minute interview.
+- **All your AI accounts.** It uses the one that has room, and goes on with the next when one does not answer.
+- **Private stays home.** Passwords, keys, bank numbers and what you call private go to no account. Apple's model on your Mac answers.
+- **Talk over it.** Start talking and it stops.
+- **Teach it, and take it back.** New abilities are tried before they stay. One sentence undoes them.
+- **It mends itself.** What breaks is mended in a copy, tried in a sandbox and read by a second AI before it is used. `openrappter --grow off` stops this.
+- **Your computers as a pack.** Any of them can lead. Joining needs a code and a yes. It works with the TypeScript version too.
+- **The herd and the binder.** Every helper with its own memory, every ability as a card.
+
+### Also in 4.0.0: OpenRappter as the top layer (L3)
+
+Your AI lives on. Built on RAPP · Brainstem inside · RarKeeper inside.
+
+- **Free for everyone.** Public layers no longer require paid access or an activation login. Missing releases leave installed layers intact.
+- **Installation and release.** Both downloads are checked before replacing the app. Setup errors and pending sign-in no longer report success. Tag builds assemble macOS, Windows and Linux assets in a single draft after verifying signatures; native signing and publication still require review.
+
+- **One brain.** OpenRappter thinks through your global Brainstem over its own API (`/health`, `/chat`, `/agents`). It no
+  longer carries or starts a kernel copy (`~/.openrappter/kernel`, port 18790). `openrappter migrate` plans the move of
+  that copy's agents into your Brainstem's `agents/`; `--apply` does it with a backup, and `--undo <id>` puts it back.
+- **Ensure, then heal.** If your Brainstem or keeper stops mid-run you see one plain line ("Your Brainstem isn't
+  running"), the keeper heals it, and OpenRappter recovers. It never crashes and never starts a Brainstem itself.
+- **RarKeeper inside.** `openrappter keep` (filed, loose, undo), the keeper's questions arrive as decision cards (UI
+  "Decide" cards are now called decision cards, so they aren't confused with RAR cards).
+- **Your rappter.** On first run your rappter hatches into your RAR through the keeper: its soul (kept in OpenRappter,
+  sent with each ask; never written into the Brainstem) and the starter deck of RAR cards (`Hatchling`).
+  `openrappter cards` shows the card table; summon a card by its seed, its 7 words or a QR link.
+- **Beside any AI.** `openrappter mcp` (contract `contracts/openrappter-mcp.v1.json`): chat, needs, answer, status,
+  cards, deck_use, summon, ais, handoff. `openrappter handoff <ai> <task>` hands work to Copilot CLI, Claude Code, Codex
+  or Gemini. `openrappter connect [ai|--all]` registers the MCP server with your other AIs; `disconnect` restores each
+  file exactly (`--dry-run` shows first). Nothing else ever touches another AI's settings.
+- **Lose nothing.** `openrappter carry` keeps an open copy of everything OpenRappter knows about you (chats, memory,
+  settings, decisions, the rappter) in your Brainstem's data folder; `carry --restore` brings it back after a reinstall.
+- **The product installer** (`install.sh`, `install.ps1`, `bundle.lock`): app, then keeper, then Brainstem ensured, then
+  your rappter. Behind `OPENRAPPTER_BUNDLE=1` until every layer has a signed release.
+- **Keeper contract:** `contracts/rar-keeper.v1.json` is the provider's (with `deck-list`, `deck-use`, `summon`);
+  the keeper fake answers in shapes recorded from the real program (`scripts/record_keeper.sh`), and
+  `tests/keeper_contract.rs` checks every invocation, every recording and the fake against them. The starter agents now
+  carry full `rapp-agent/1.0` manifests.
+- **Rigor:** nine CI gates (`gates.yml`), stack end-to-end tests (`stack-e2e.yml`), releases from tags only with
+  SHA256SUMS, cosign keyless signatures and an SBOM. `LAYERS.md`, `REPOS.md`, `ENGINEERING.md`, `BUILD.md`,
+  `brand/` (FAMILY, BRAND, STACK), `docs/adr/`, `runbooks/`.
+
+## 3.10.0 (candidate, not released)
+
+- Ask in plain words: the front desk takes a message, answers small talk, splits several jobs in one message, and puts the results in your inbox as drafts and plans.
+- `openrappter inbox`: what it finished and what waits for you; the chat window's badge always equals the inbox.
+- Sign-in status agrees everywhere (`--find` reads the Brainstem's own sign-in); a guessed sign-in flag leads to `login`.
+- `pack hatch`: sorts the pitch by kind, fits the right template, keeps the pitch's own names, and marks as verified only what actually ran; the result is one card.
+- Offline notes and reminders; hand work off, see what is ready, approve it. Notebook: recall by person, forget by key words.
+- Weekly wins in `--record` and `--welcome stats`; `inbox --help`; one inbox item per repeated run.
+- Chat window: dark mode, keyboard and screen-reader checked, drop files or folders in, a "Working on it" notice that turns into a done notice.
+- `OPENRAPPTER_NO_SIDE_EFFECTS=1` turns off the browser, clipboard, Finder, notifications and sign-in prompts in one switch (for tests and scripts). Notifications never come from a run with HOME redirected or `OPENRAPPTER_TEST` set.
+- Starter packs use your own input: Daily Ops, Research, Personal Twin (`--message`), Dev (your own project, never written to), Data (your own CSV or export) and Launch read the file or folder you give them, including messy projects, exports and READMEs, kept between runs; the demo runs only when you give none.
+- Plain output by default: each pack run ends with Proof, Saved to and Next; `--json` on request.
+- Launch claim checks match meaning and numbers, report verdicts first, and never check their own output.
+- Each pack run is written to the Record (`~/.openrappter/record/DAY.jsonl`, kind `pack`) and to the onboarding log (event `pack.run`).
+- `tests/repro/`: one repro test per friction point found by the synthetic-user panels.
+- Measured (synthetic-user panel, same 8 users, one run each, judged by a model): 3.9.0 reached the goal for 0 of 8 users, SUS 15.3; this candidate 7 of 8 (the other one partial), SUS 50.3, useful output for 8 of 8. Small sample. How it was measured: docs/claims.md.
+
 ## 3.9.0
 
 - The Sandbox (`packs/agents/sandbox_agent.py`): runs Python with no network, no other programs, no reading your home folder, `/tmp` or `/etc`, writes only in a scratch folder that is deleted afterwards, and CPU, time and file-size limits (macOS). `tests/sandbox_test.py` tries each way out.

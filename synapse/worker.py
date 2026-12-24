@@ -17,6 +17,7 @@ ap.add_argument("--zygote", action="store_true",
                 help="Mac/Linux: stay warm; fork one clean child per job; the child answers, writes its reply file, exits")
 ap.add_argument("--site", help="extra site-packages folder (Windows: run the real Python, not the venv launcher)")
 ap.add_argument("--loop", action="store_true", help="pinned lane: serve many jobs for one home")
+ap.add_argument("--trial", action="store_true", help="grow.rs: load one ability file and run it on the calls given on stdin, once, with no AI")
 a = ap.parse_args()
 
 out = sys.stdout
@@ -74,16 +75,88 @@ if not a.layer:
         K.MODEL = _m
 K._register_shims()
 
+
+def _never_install(package):
+    """The kernel would run pip in the middle of a chat, in the Python the person's own Brainstem runs on, for whatever
+    name an agent file imports. Here an ability whose package is missing is left out of this one chat, and the log says so."""
+    print("[synapse] left out: an ability needs the package %r, which is not installed" % (package,))
+    return False
+
+
+if hasattr(K, "_auto_install"):
+    K._auto_install = _never_install
+
 _orig = K.run_tool_calls
 called = []
+calls = []   # what each ability was asked, and how it broke when it did: what mending it starts from (grow.rs)
+
+
+def _broke(e):
+    import traceback
+    return {"error": (type(e).__name__ + ": " + str(e))[:300], "trace": "".join(traceback.format_exception(type(e), e, e.__traceback__)[-6:])[-2000:]}
+
+
+def _watch(name, one):
+    do = getattr(one, "perform", None)
+    if do is None or getattr(do, "_watched", False):
+        return
+    code = getattr(getattr(type(one), "perform", None), "__code__", None)
+
+    def perform(*given, **args):
+        call = {"name": name, "file": getattr(code, "co_filename", "")}
+        try:
+            text = json.dumps(args)
+            call["args"] = args if len(text) <= 4000 else None
+        except (TypeError, ValueError):
+            call["args"] = None
+        if len(calls) < 20:
+            calls.append(call)
+        try:
+            return do(*given, **args)
+        except Exception as e:
+            call.update(_broke(e))
+            raise
+    perform._watched = True
+    try:
+        one.perform = perform
+    except AttributeError:
+        pass
 
 
 def _rec(tool_calls, agents, session_id=None):
     called.extend(tc.get("function", {}).get("name") for tc in tool_calls)
+    for name, one in agents.items():
+        _watch(name, one)
     return _orig(tool_calls, agents, session_id)
 
 
 K.run_tool_calls = _rec
+
+
+if a.trial:
+    j = json.loads(sys.stdin.read())
+    LS._DATA_DIR = j["memory"]
+    os.chdir(j["dir"])
+    res = {"loads": False, "why": "", "abilities": {}, "cases": []}
+    try:
+        found = K._load_agent_from_file(j["file"])
+        if not found:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("trial_agent", j["file"])
+            spec.loader.exec_module(importlib.util.module_from_spec(spec))
+            raise ImportError("there is no ability in this file")
+        res["loads"] = True
+        res["abilities"] = {n: (getattr(x, "metadata", None) or {}).get("parameters") for n, x in found.items()}
+        one = found.get(j["name"]) or next(iter(found.values()))
+        for args in j["cases"]:
+            try:
+                res["cases"].append({"ok": True, "said": str(one.perform(**args))[:600]})
+            except Exception as e:
+                res["cases"].append(dict(_broke(e), ok=False))
+    except Exception as e:
+        res["why"] = _broke(e)["trace"]
+    out.write(json.dumps(res) + "\n"); out.flush()
+    os._exit(0)
 
 
 PLACEHOLDER_TOKENS = {"own-ai"}
@@ -130,6 +203,155 @@ def _load_global_and_home():
 
 GLOBAL_AGENTS = None
 
+MIND_RULES = """You are the language model inside a Brainstem, a local AI server. Another program sends you a conversation
+and reads your reply. Answer as that model would.
+
+Rules:
+- Do not use any tools of your own. Everything you need is below.
+- Reply with exactly one JSON object and nothing else, in one of these two shapes:
+  {"content": "<your reply to the person>"}
+  {"tool_calls": [{"name": "<a tool name from TOOLS>", "arguments": {<its arguments>}}]}
+- Use a tool only when TOOLS lists one that fits. After a tool result appears in the conversation, answer
+  the person with {"content": ...} using that result.
+"""
+
+
+def _objects(text):
+    """Every top-level JSON object found in text, in order."""
+    found, dec, i = [], json.JSONDecoder(), 0
+    while True:
+        i = text.find("{", i)
+        if i < 0:
+            return found
+        try:
+            obj, end = dec.raw_decode(text, i)
+            if isinstance(obj, dict):
+                found.append(obj)
+            i = end
+        except ValueError:
+            i += 1
+
+
+def _ask_program(mind, messages, tools, must=False):
+    """One model call answered by a program on this computer: the ask on its standard input, the answer on its output.
+    (The way of asking is @kody-w/own_ai's, from the grail-layers pack.)"""
+    import subprocess, tempfile, time
+    if mind.get("reach") and not any(os.environ.get(k) for k in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")):
+        import socket
+        try:
+            socket.create_connection((mind["reach"], 443), 4).close()
+        except OSError:
+            raise RuntimeError("no network")
+    offer = [t.get("function", t) for t in (tools or [])]
+    prompt = json.dumps({"messages": messages, "tools": tools or [], "must": must}) if mind.get("here") else MIND_RULES + "\nTOOLS:\n" + json.dumps(offer) + "\n\nCONVERSATION:\n" + json.dumps(messages)
+    env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN", "COPILOT_GITHUB_TOKEN")}
+    env.update(mind.get("env") or {})
+    with tempfile.TemporaryDirectory(prefix="openrappter-mind-") as empty:
+        done = subprocess.run(mind["argv"], input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=float(mind.get("seconds") or 110), cwd=empty, env=env)
+    said = (done.stdout or "").strip()
+    if done.returncode != 0 or not said:
+        raise RuntimeError(((done.stderr or "").strip() or said or "it gave no answer")[-300:])
+    names = {t.get("name") for t in offer}
+    if mind.get("here") and any("refused" in o for o in _objects(said)):
+        return {"choices": [{"index": 0, "message": {"role": "assistant", "content": "I'd rather not answer that one."}, "finish_reason": "stop"}]}, mind.get("label")
+    picked = [o for o in _objects(said) if "content" in o or "tool_calls" in o]
+    reply = picked[-1] if picked else {"content": said}
+    calls = [c for c in (reply.get("tool_calls") or []) if isinstance(c, dict) and c.get("name") in names]
+    if calls:
+        message = {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "call_%d_%d" % (int(time.time() * 1000), n), "type": "function",
+             "function": {"name": c["name"], "arguments": json.dumps(c.get("arguments") or {})}} for n, c in enumerate(calls)]}
+    else:
+        message = {"role": "assistant", "content": str(reply.get("content") or ("" if picked else said))}
+        if not message["content"].strip():
+            raise RuntimeError("it gave an empty answer")
+    return {"choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if calls else "stop"}]}, mind.get("label") or mind["name"]
+
+
+_own_call, _own_stream = K.call_copilot, getattr(K, "call_copilot_stream", None)
+
+
+def _gate(how, code=None):
+    """gate.py, beside this file: what may leave this computer. Without it nothing is asked of anyone."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rappter_gate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gate.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m, m.Gate(how, code)
+
+
+def answer_from(minds, told, how="normal", code=None):
+    """Every model call of this chat goes down the line of accounts until one answers. The kernel's own call is kept as
+    it is; only who answers it changes, in memory, for this one chat. What has been done stays done: agents that already
+    ran are in the messages, so the next account goes on from there."""
+    rules, gate = _gate(how, code)
+    own, line = _own_call, list(minds)
+
+    def stay(messages, tools, why):
+        """Answered on this computer or not at all: this never goes on to an account outside."""
+        told["stayed"] = why
+        said = None
+        for m in [m for m in minds if m.get("here")]:
+            try:
+                asked = next((x.get("content") or "" for x in reversed(messages) if x.get("role") == "user"), "")
+                got = _ask_program(m, messages, rules.tools_here(tools, asked), must=True)
+                told["answered"] = m["name"]
+                return got
+            except Exception as e:
+                said = str(e)
+                told["failed"].append({"name": m["name"], "why": said[:300]})
+        words = "I kept that on this computer because %s, and the AI here couldn't answer it. Nothing was sent anywhere." % why
+        return {"choices": [{"index": 0, "message": {"role": "assistant", "content": words}, "finish_reason": "stop"}]}, "on this computer"
+
+    def call(messages, tools=None):
+        why = gate.stays(messages)
+        if why:
+            return stay(messages, tools, why)
+        sent = gate.outside(messages)
+        last = None
+        while line:
+            m = line[0]
+            try:
+                if m.get("here"):
+                    got = _ask_program(m, messages, tools)
+                else:
+                    got = own(sent, tools=tools) if not m.get("argv") else _ask_program(m, sent, tools)
+                    gate.put_back(got[0])
+                told["answered"] = m["name"]
+                return got
+            except Exception as e:
+                last = e
+                body = getattr(getattr(e, "response", None), "text", "") or ""
+                told["failed"].append({"name": m["name"], "why": (type(e).__name__ + ": " + str(e) + " " + body)[:300]})
+                if len(line) == 1:
+                    break
+                line.pop(0)
+        raise last if last is not None else RuntimeError("No AI account is signed in on this computer.")
+
+    def stream(messages, tools=None, model=None):
+        # Only the kernel's own sign-in can answer word by word. For any other account, and when that sign-in fails
+        # before its first word, the kernel takes its own way back to the whole answer (`call` above).
+        # What stays here, or goes out with parts hidden, is answered whole too.
+        sent = [] if gate.stays(messages) else gate.outside(messages)
+        if not sent or gate.out or not line or line[0].get("argv"):
+            raise K.StreamingUnsupported(501, "this account answers all at once", model or K.MODEL)
+        begun = False
+        try:
+            for part in _own_stream(sent, tools=tools, model=model):
+                begun = True
+                told["answered"] = line[0]["name"]
+                yield part
+        except K.StreamingUnsupported:
+            raise
+        except Exception as e:
+            if begun:
+                raise
+            raise K.StreamingUnsupported(502, str(e)[:200], model or K.MODEL)
+    K.call_copilot = call
+    if _own_stream is not None:
+        K.call_copilot_stream = stream
+
 
 def job(j):
     global GLOBAL_AGENTS
@@ -153,6 +375,7 @@ def job(j):
     K._flight_log = []
     K._tlog_load()
     called.clear()
+    calls.clear()
     os.environ["SYNAPSE_HOPS"] = str(int(j.get("hops") or 0))  # how deep a home asking a home is (ask_home_agent.py)
     if j.get("ai"):  # the home's card names its own answering command (e.g. copilot); the layer runs it
         if LAYER is None or not hasattr(LAYER, "AI"):
@@ -160,6 +383,14 @@ def job(j):
         LAYER.AI = j["ai"]
         _command_keeps_own_sign_in(LAYER)
         os.environ.pop("BRAINSTEM_AI_STDIN", None)  # the prompt goes in as the command's last word
+    told = {"answered": None, "failed": []}
+    K.call_copilot = _own_call  # a worker that serves many jobs starts each one clean
+    if _own_stream is not None:
+        K.call_copilot_stream = _own_stream
+    if (j.get("minds") or {}).get("bare"):  # only words: this chat gets no abilities at all (grow.rs)
+        K.load_agents = lambda *_: {}
+    if j.get("minds") is not None:
+        answer_from(j["minds"]["line"], told, j["minds"].get("gate") or "normal", j["minds"].get("code"))
     try:
         with K.app.test_client() as c:
             if j.get("raw"):  # any path Synapse does not own (the web page at /, /agents, ...): the kernel answers
@@ -175,7 +406,7 @@ def job(j):
     finally:
         K._tlog_save()
     res.update({"agents_called": list(called), "worker_pid": os.getpid(), "rand": random.getrandbits(32),
-                "agents_loaded": sorted(_agent_files())})
+                "agents_loaded": sorted(_agent_files()), "minds": told, "calls": list(calls)})
     return res
 
 
@@ -193,12 +424,22 @@ if a.zygote:
         with _out_lock:
             out.write(json.dumps({"id": jid, "pid": pid, "exit": os.waitstatus_to_exitcode(st)}) + "\n"); out.flush()
 
+    def _called_off(sign):
+        """The person spoke on, or closed it: this answer ends at once, with every program it started."""
+        import signal, time
+        while not os.path.exists(sign):
+            time.sleep(0.15)
+        os.killpg(0, signal.SIGKILL)
+
     for line in sys.stdin:
         if not line.strip():
             continue
         j = json.loads(line)
         pid = os.fork()
         if pid == 0:
+            os.setpgid(0, 0)   # its own group, so that what it started ends with it
+            if j.get("stop"):
+                threading.Thread(target=_called_off, args=(j["stop"],), daemon=True).start()
             random.seed()  # a fresh seed per child: forked children must not share the parent's random numbers
             try:
                 res = job(j)

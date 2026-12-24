@@ -72,8 +72,9 @@ def add(notes, text, source="chat", tags=None):
     return True
 
 
-def chunks_from_markdown(text):
-    """One note per paragraph or list item; a heading is kept as the note's tag."""
+def chunks_from_markdown(text, per_line=False):
+    """One note per paragraph or list item; a heading is kept as the note's tag. per_line (plain .txt files): every
+    non-blank line is its own note, since a to-do or errands list has no bullets or blank lines between items."""
     out, heading, para = [], "", []
 
     def flush():
@@ -93,6 +94,8 @@ def chunks_from_markdown(text):
             flush()
         else:
             para.append(s)
+            if per_line:
+                flush()
     flush()
     return out
 
@@ -120,7 +123,7 @@ def import_path(home, path):
         try:
             with open(f, encoding="utf-8") as fh:
                 text = fh.read()
-            chunks = chunks_from_json(json.loads(text)) if f.endswith(".json") else chunks_from_markdown(text)
+            chunks = chunks_from_json(json.loads(text)) if f.endswith(".json") else chunks_from_markdown(text, per_line=f.lower().endswith(".txt"))
         except (OSError, ValueError, UnicodeDecodeError) as e:
             skipped.append({"file": f, "why": type(e).__name__})
             continue

@@ -1,6 +1,6 @@
 //! The pack engine plug point (docs/PACK-ENGINE.md).
 //!
-//! OpenRappter Pack shows several Brainstems working together. What decides whether a Brainstem's claim holds, what
+//! OpenRappter shows several Brainstems working together. What decides whether a Brainstem's claim holds, what
 //! the pack does next, and how it gets better over time is a *pack engine*. The app ships a small open engine that
 //! works on its own; a different engine can be plugged in locally as a separate process that speaks one JSON object
 //! per line on stdin/stdout. The app never imports engine code: it starts a command and reads its answers, the same

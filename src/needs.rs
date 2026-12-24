@@ -11,7 +11,7 @@ pub struct NeedOption {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rec: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "words_only")]
     pub action: Option<String>,
 }
 
@@ -37,6 +37,20 @@ pub struct Need {
     /// is the words and whose action is this value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steer: Option<String>,
+    /// An HTML page the card shows in place of `ctx` (the buttons stay the card's own). Text cards look as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// 1 on the gateway's cards (docs/needs.md in the main repository). Its rules are its own: see `is_gateway`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<u32>,
+    /// When the gateway stops waiting, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<f64>,
+}
+
+/// The gateway's `action` may be any value. Only words mean something here; the answer copies the rest from the file.
+fn words_only<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(d)? { Some(serde_json::Value::String(t)) => Some(t), _ => None })
 }
 
 fn number_or_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
@@ -49,7 +63,7 @@ fn number_or_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>,
 
 impl Need {
     pub fn new(id: &str, title: &str, opts: Vec<NeedOption>) -> Self {
-        Self { id: id.into(), title: title.into(), ctx: None, opts, source: None, created: None, steer: None }
+        Self { id: id.into(), title: title.into(), ctx: None, opts, source: None, created: None, steer: None, page: None, v: None, expires: None }
     }
     pub fn source(mut self, s: &str) -> Self { self.source = Some(s.into()); self }
     pub fn steer(mut self, action: &str) -> Self { self.steer = Some(action.into()); self }
@@ -57,10 +71,19 @@ impl Need {
     pub fn is_optional_permission(&self) -> bool {
         self.source.as_deref() == Some("openrappter") && (self.id == "permission-texts" || self.id.starts_with("creature:permission-"))
     }
+    /// A card of the gateway: an approval somebody's program waits for. Only the person's own press answers it. It is
+    /// never answered by default, never moved or taken for a mere note, and it is over when the gateway says so.
+    pub fn is_gateway(&self) -> bool { self.v == Some(1) }
     fn is_door(&self) -> bool { self.source.as_deref() == Some("doors") }
     /// A suggestion nobody is waiting on (a follow-up, a sense, a habit, the morning check-in). It never pops open or speaks
     /// by itself, it goes stale after an hour, and "Later" puts it away for good.
     pub fn is_quiet(&self) -> bool { QUIET_SOURCES.contains(&self.source.as_deref().unwrap_or("")) }
+    /// A decision for the person (ui-contract Decide mode): it waits for their click, is never answered by default, and
+    /// never goes stale; only the person's press (or "Later") moves it.
+    /// The keeper's questions (keeper.rs) are decisions too: only the person, or an AI answering for them, settles one.
+    pub fn is_decision(&self) -> bool { matches!(self.source.as_deref(), Some("decide") | Some(crate::keeper::CARD_SOURCE)) }
+    /// Shows only when the person opens the box (quiet suggestions and decisions).
+    pub fn waits_for_click(&self) -> bool { self.is_quiet() || self.is_decision() }
     pub fn is_stale(&self, now: f64) -> bool { self.is_quiet() && now - self.created.unwrap_or(0.0) > QUIET_LIFE }
     fn default_option(&self) -> Option<&NeedOption> {
         self.opts.iter().find(|o| o.rec == Some(true)).or(if self.opts.len() == 1 { self.opts.first() } else { None })
@@ -200,7 +223,7 @@ impl NeedsQueue {
         for f in files.iter().filter(|f| { let n = name(f); n.ends_with(".json") && !n.ends_with(".answer.json") && !n.starts_with('.') }) {
             // A card whose answer sits beside it (named the same way) is closed: no need to open it at all.
             let stem = name(f).trim_end_matches(".json").to_string();
-            if answered.contains(&stem) {
+            if answered.contains(&stem) && !self.only_note(&stem) {
                 if older(f, 600) { shelve(f); shelve(&self.dir.join(format!("{stem}.answer.json"))); }
                 continue;
             }
@@ -209,6 +232,8 @@ impl NeedsQueue {
             let slot = self.read.entry(name(f)).or_insert_with(|| (ver, parse()));
             if slot.0 != ver { *slot = (ver, parse()); }
             let n: Need = match &slot.1 {
+                // No page on a gateway card: a page has a script, and a script must not press for the person.
+                Some(n) if n.is_gateway() => Need { page: None, ..n.clone() },
                 Some(n) => n.clone(),
                 // Unreadable: maybe still being written. Left alone over a minute, it moves to needs/broken.
                 None => {
@@ -220,18 +245,25 @@ impl NeedsQueue {
                     continue;
                 }
             };
-            if answered.contains(&n.id) {
+            // The one door (glance.rs): a card's page shows only once it passed the glance check.
+            if let Some(page) = &n.page {
+                if let Some(home) = self.dir.parent() {
+                    if crate::glance::soon(home, page, &format!("card {}", n.id)) != crate::glance::Verdict::Pass { continue; }
+                }
+            }
+            if answered.contains(&n.id) && !n.is_gateway() {
                 if older(f, 600) { shelve(f); shelve(&self.dir.join(format!("{}.answer.json", n.id))); }
                 continue;
             }
-            if !n.is_door() && !n.is_optional_permission() && older(f, 2 * 86400) { shelve(f); continue; }
+            if n.is_gateway() && n.expires.map(|e| e <= now()).unwrap_or(false) { continue; }
+            if !n.is_gateway() && !n.is_door() && !n.is_optional_permission() && !n.is_decision() && older(f, 2 * 86400) { shelve(f); continue; }
             if self.snoozed.contains(&n.id) || n.is_stale(now()) { continue; }
             found.push(n);
         }
         let here: HashSet<String> = files.iter().map(name).collect();
         self.read.retain(|k, _| here.contains(k));
         // Only when the person is needed does a card pop: a note settles at once and joins the quiet stream.
-        let (fyi, mut found): (Vec<Need>, Vec<Need>) = found.into_iter().partition(|n| !n.is_door() && n.opts.len() == 1 && n.opts[0].action.is_none());
+        let (fyi, mut found): (Vec<Need>, Vec<Need>) = found.into_iter().partition(|n| !n.is_gateway() && !n.is_door() && n.opts.len() == 1 && n.opts[0].action.is_none());
         if !fyi.is_empty() {
             for n in &fyi { self.auto_answer(n); }
             let ids: HashSet<&String> = fyi.iter().map(|n| &n.id).collect();
@@ -249,7 +281,7 @@ impl NeedsQueue {
         let mut newest: HashMap<String, Need> = HashMap::new();
         let mut kept: Vec<Need> = vec![];
         for n in found.drain(..) {
-            if n.source.as_deref() == Some("claude-code") {
+            if !n.is_gateway() && n.source.as_deref() == Some("claude-code") {
                 if let Some(sess) = n.id.split('-').nth(1).map(str::to_string) {
                     if let Some(cur) = newest.get(&sess) {
                         if cur.created.unwrap_or(0.0) >= n.created.unwrap_or(0.0) { self.auto_answer(&n); continue; }
@@ -263,7 +295,7 @@ impl NeedsQueue {
         let mut open: Vec<Need> = vec![];
         for n in kept {
             // A suggestion is never answered for the person: it goes stale instead.
-            let pick = if n.is_door() || n.is_optional_permission() || n.is_quiet() { None } else { n.default_option().cloned() };
+            let pick = if n.is_gateway() || n.is_door() || n.is_optional_permission() || n.waits_for_click() { None } else { n.default_option().cloned() };
             if let Some(opt) = pick {
                 let c = self.first_seen.get(&n.id).copied().unwrap_or(t);
                 let wait = if n.opts.len() == 1 { 30.0 } else { 600.0 };
@@ -304,13 +336,70 @@ self.seen_stamp = None;         let p = self.dir.join(format!("{}.json", need.id
         if let Some(o) = n.opts.iter().find(|o| o.rec == Some(true)).or(n.opts.first()) { self.write(n, o, Some("default")); }
     }
 
+    /// Beside a gateway card: a file that is no answer (no numbered choice). It closes nothing.
+    fn only_note(&self, id: &str) -> bool {
+        let read = |n: String| fs::read(self.dir.join(n)).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        let Some(a) = read(format!("{id}.answer.json")) else { return false };
+        if a["v"] == 1 && a["choice"].is_u64() { return false; }
+        read(format!("{id}.json")).map(|c| c["v"] == 1).unwrap_or(false)
+    }
+
+    /// The person's press on a gateway card, in the form the gateway reads: the number of the option, published whole
+    /// and only if nobody answered before. False when it could not be (typed words, answered or gone meanwhile).
+    fn write_choice(&self, need: &Need, opt: &NeedOption) -> bool {
+        let Some(i) = need.opts.iter().position(|o| o == opt) else { return false };
+        let Some(card) = fs::read(self.dir.join(format!("{}.json", need.id))).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return false };
+        // What was pressed must be what the file still asks.
+        if card["v"] != 1 || card["title"] != need.title.as_str() || card["opts"][i]["label"] != opt.label.as_str()
+            || card["expires"].as_f64().map(|e| e <= now()).unwrap_or(false) { return false; }
+        let mut a = serde_json::json!({"v": 1, "id": need.id, "choice": i + 1, "label": opt.label, "by": "app", "answered": now()});
+        if let Some(x) = card["opts"][i].get("action") { a["action"] = x.clone(); }
+        let path = self.dir.join(format!("{}.answer.json", need.id));
+        if self.only_note(&need.id) {
+            let _ = fs::rename(&path, self.dir.join(format!("{}.note-{}.txt", need.id, now() as u64)));
+        }
+        let tmp = self.dir.join(format!("{}.answer.{}.tmp", need.id, std::process::id()));
+        let done = fs::write(&tmp, a.to_string()).and_then(|_| private(&tmp)).and_then(|_| fs::hard_link(&tmp, &path)).is_ok();
+        let _ = fs::remove_file(&tmp);
+        done
+    }
+
     fn write(&self, need: &Need, opt: &NeedOption, by: Option<&str>) {
+        if need.is_gateway() { if by.is_none() { self.write_choice(need, opt); } return; }
         let a = NeedAnswer { id: need.id.clone(), label: opt.label.clone(), action: opt.action.clone(), answered: now(), by: by.map(str::to_string) };
         if let Ok(b) = serde_json::to_vec(&a) { let _ = write_atomic(&self.dir.join(format!("{}.answer.json", need.id)), &b); }
     }
 }
 
+#[cfg(unix)]
+fn private(p: &Path) -> std::io::Result<()> { use std::os::unix::fs::PermissionsExt; fs::set_permissions(p, fs::Permissions::from_mode(0o600)) }
+#[cfg(not(unix))]
+fn private(_: &Path) -> std::io::Result<()> { Ok(()) }
+
 /// The person's home folder on any desktop.
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn a_card_carries_its_page_and_old_cards_still_read() {
+        let with: Need = serde_json::from_str(r#"{"id":"p","title":"T","ctx":"plain","opts":[{"label":"Ok"}],"page":"<h1>Hi</h1>"}"#).unwrap();
+        assert_eq!(with.page.as_deref(), Some("<h1>Hi</h1>"));
+        assert!(serde_json::to_string(&with).unwrap().contains("\"page\""));
+        let old: Need = serde_json::from_str(r#"{"id":"o","title":"T","ctx":"plain","opts":[{"label":"Ok"}]}"#).unwrap();
+        assert!(old.page.is_none());
+        assert!(!serde_json::to_string(&old).unwrap().contains("\"page\""));
+    }
+
+    #[test]
+    fn a_decision_waits_for_the_person_and_never_goes_stale() {
+        let d: Need = serde_json::from_str(r#"{"id":"decide-x","title":"Q?","opts":[{"label":"Approve"}],"source":"decide","created":1}"#).unwrap();
+        assert!(d.is_decision() && d.waits_for_click());
+        assert!(!d.is_quiet(), "a quiet card goes stale and Later drops it for good; a decision does neither");
+        assert!(!d.is_stale(1e12));
+    }
 }

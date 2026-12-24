@@ -139,9 +139,17 @@ def signed_in():
                 out.append({"tool": tool, "name": name, "own_folder": os.path.join(pool, tool, name)})
     return out
 
+def masked(name):
+    """An email shown so its owner knows it, never in full: replies are saved to chat files (2026-12-12: the full
+    address was written into a saved chat three times)."""
+    m = re.match(r"^([^@\s]+)@([^@\s]+)$", name or "")
+    if not m: return name
+    local = m.group(1)
+    return "%s\u2026@%s" % (local[:2], m.group(2)) if len(local) > 2 else "\u2026@%s" % m.group(2)
+
 def plain_account(a):
-    """An account in words a person uses: never a tool's code name."""
-    t, n = a["tool"], a["name"]
+    """An account in words a person uses: never a tool's code name, and never a full email address."""
+    t, n = a["tool"], masked(a["name"])
     if t == "github": return "your GitHub account is %s" % n
     if t == "claude-code": return "your Claude account is %s" % n
     if t == "copilot": return {"this-computer": "your GitHub Copilot sign-in is ready", "brainstem": "your Brainstem's GitHub Copilot sign-in is ready"}.get(n, "a GitHub Copilot sign-in is ready")

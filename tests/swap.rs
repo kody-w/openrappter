@@ -53,6 +53,65 @@ fn swap_in_with_missing_staged_puts_the_old_app_back() {
     assert_eq!(fs::read_to_string(app.join("mark")).unwrap(), "old");
 }
 
+/// An app whose program is a small script.
+#[cfg(unix)]
+fn app(at: &std::path::Path, mark: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let p = swap::program(at);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(at.join("mark"), mark).unwrap();
+    fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+}
+#[cfg(unix)]
+fn mark(at: &std::path::Path) -> String { fs::read_to_string(at.join("mark")).unwrap_or_default() }
+
+#[cfg(unix)]
+#[test]
+fn a_new_app_that_does_not_even_start_never_moves_in() {
+    let d = tmp("dead");
+    let (a, n) = (d.join("OpenRappter.app"), d.join("OpenRappter.new.app"));
+    app(&a, "old", "exit 0"); app(&n, "new", "exit 1");
+    assert_eq!(swap::try_new(&d.join("home"), &n, &a, "v9").unwrap_err(), "the new app does not start");
+    assert_eq!(mark(&a), "old");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bad_update_puts_the_old_app_back_and_a_good_one_stays() {
+    use std::{cell::RefCell, time::Duration};
+    let d = tmp("trial");
+    let (home, a, n) = (d.join("home"), d.join("OpenRappter.app"), d.join("OpenRappter.new.app"));
+    app(&a, "old", "exit 0"); app(&n, "new", "exit 0");
+    // It opens but never shows that it works.
+    swap::try_new(&home, &n, &a, "v9").unwrap();
+    assert_eq!(mark(&a), "new");
+    let opened = RefCell::new(vec![]);
+    assert!(!swap::watch(&home, &a, Duration::from_millis(300), |p| opened.borrow_mut().push(mark(p)), |_| {}));
+    assert_eq!(*opened.borrow(), ["new", "old"], "the old one is opened again");
+    assert_eq!(mark(&a), "old");
+    // A good one stays, and the old one is kept to go back to.
+    app(&n, "newer", "exit 0");
+    swap::try_new(&home, &n, &a, "v10").unwrap();
+    assert!(swap::watch(&home, &a, Duration::from_secs(5), |_| swap::well(&home), |_| {}));
+    assert_eq!((mark(&a), mark(&swap::previous(&home, &a))), ("newer".into(), "old".into()));
+    swap::back(&home, &a, "asked").unwrap();
+    assert_eq!((mark(&a), mark(&swap::previous(&home, &a))), ("old".into(), "newer".into()), "and back again is possible too");
+}
+
+#[cfg(unix)]
+#[test]
+fn with_nobody_waiting_the_third_start_brings_the_old_app_back() {
+    let d = tmp("alone");
+    let (home, a, n) = (d.join("home"), d.join("OpenRappter.app"), d.join("OpenRappter.new.app"));
+    app(&a, "old", "exit 0"); app(&n, "new", "exit 0");
+    swap::try_new(&home, &n, &a, "v9").unwrap();
+    assert!(!swap::starting(&home, &a) && !swap::starting(&home, &a));
+    assert!(swap::starting(&home, &a), "the third time");
+    assert_eq!(mark(&a), "old");
+    assert!(!swap::starting(&home, &a), "and that is the end of it");
+}
+
 /// kernel/run.sh: a crash after `mv src src.old-*` must not lose the person's agents or data.
 #[cfg(unix)]
 mod kernel_swap {

@@ -1,0 +1,28 @@
+{
+  "command": "deck-use",
+  "data": {
+    "deck": "Hatchling",
+    "id": "d-20261214-144624",
+    "loaded": 3,
+    "replaced": [],
+    "skipped": [],
+    "unloaded": [],
+    "written": [
+      {
+        "path": "~/.brainstem/src/rapp_brainstem/agents/controller_shelf_agent.py",
+        "sha256": "6d6c1a9149354e7722b4a6b3a9fd6d887aa260f3b90c785b9d18146921be6d43"
+      },
+      {
+        "path": "~/.brainstem/src/rapp_brainstem/agents/shelf_agent.py",
+        "sha256": "ea9528345ece701b70cf4b1466cd8df13322e5f2c96cb91751da01faa06fc11b"
+      },
+      {
+        "path": "~/.brainstem/src/rapp_brainstem/agents/show_page_agent.py",
+        "sha256": "120d056735e2031a421f9f2f95b61d92d31662ff0c61f55c7af9ff0101f3880c"
+      }
+    ]
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

@@ -166,7 +166,7 @@ pub fn clashes(found: &[Ability]) -> Vec<String> {
 /// Every ability in the skills folder and the Brainstem's agents folder. The same file seen twice is listed once;
 /// two different abilities with one tool name are both listed (see `clashes`).
 pub fn list(home: &Path) -> Vec<Ability> {
-    let agents = crate::nightly::Nightly::load(home).agents();
+    let agents = crate::nightly::Nightly::load(home).agents_in(home);
     // The Brainstem's agents: the top (loaded) and every shelf (one folder down), so jobs and chat see the same ones.
     let mut places = vec![dir(home), agents.clone()];
     let mut shelves: Vec<PathBuf> = std::fs::read_dir(&agents).into_iter().flatten().flatten().map(|e| e.path())

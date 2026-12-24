@@ -1,0 +1,28 @@
+{
+  "command": "adopt",
+  "data": {
+    "branch": null,
+    "commit": "b48de038d4465e890d393f0ffc0d50b8caca92fb",
+    "filed": [
+      {
+        "file": "orphans/@me/openrappter-rappter/controller_shelf_agent.py.card.Hatchling",
+        "name": "controller_shelf_agent.py.card.Hatchling",
+        "origin": "~/.openrappter/rappter/deck/controller_shelf_agent.py.card.Hatchling",
+        "rapp": true,
+        "replaced": false,
+        "sha256": "bb00b0dfc58ab8b42c83489e90c13be44ca4f8ae56619d6c583aa0064180dc67",
+        "shas": [
+          "bb00b0dfc58ab8b42c83489e90c13be44ca4f8ae56619d6c583aa0064180dc67"
+        ]
+      }
+    ],
+    "held": [],
+    "id": "f-20261214-144623",
+    "pr": null,
+    "rapp_nonconformant": 0,
+    "rar": "local:~/.rar-keeper/home-rar"
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

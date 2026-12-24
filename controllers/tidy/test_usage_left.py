@@ -18,6 +18,9 @@ class Left(unittest.TestCase):
     def test_out(self): self.assertEqual(u.model_line(pc(100), MODELS, "gpt-4o", [], T, {}), OUT)
     def test_reset_missing(self): self.assertIn("until next month", u.model_line(dict(pc(), reset=None), MODELS, "gpt-4o", [], T, {}))
     def test_count_path(self): self.assertIn("You've used 26% of your free AI", u.line(snap(37), [], T))
+    def test_no_count_and_no_github_is_not_zero_percent(self):
+        l = u.line(None, [], T, local_asks=0)
+        self.assertNotIn("0%", l); self.assertIn("can't see", l)
     def test_estimate(self): self.assertTrue(u.line(None, [], T, local_asks=12).startswith("By my own count you've used about 24%"))
     def test_details_keep_helper_and_cost(self):
         d = u.details(pc(), MODELS, "claude-haiku-4.5", {"gpt-4o": 0.2}); self.assertEqual((d["in_plan"], d["use"], d["per_ask_percent"]), (False, "gpt-4o", 0.2))
@@ -26,7 +29,7 @@ class Left(unittest.TestCase):
         a = u.UsageLeftAgent(fetch=lambda: dict(pc(), models=MODELS), today=lambda: T, store=None)
         r = json.loads(a.perform(model="gpt-4o")); self.assertIn("12% of your free AI", r["line"]); self.assertEqual(r["details"]["current"], "gpt-4o")
         a = u.UsageLeftAgent(fetch=lambda: (_ for _ in ()).throw(OSError()), today=lambda: T, store=None)
-        self.assertIn("By my own count", json.loads(a.perform())["line"])
+        self.assertIn("can't see how much free AI", json.loads(a.perform())["line"])   # nothing counted: no made-up 0%
 def moments_days():
     return u.moments({}, {"used": 52, "month": "2026-12", "model_ok": True, "days_left": 6}, "x", "gpt-4o", "Jan 1st")[0][0]
 def W(used, ok=True, month="2026-12"): return {"used": used, "month": month, "model_ok": ok}

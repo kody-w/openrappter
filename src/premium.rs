@@ -1,43 +1,15 @@
-//! Unlock more: the free app's empty slot for the paid parts (docs/ROADMAP.md, "The line: free and paid").
-//!
-//! A paying person is given read access to one private repo on GitHub. Here they sign in with GitHub's device flow
-//! for a GitHub App (the token can only read repos that app is installed on), the app checks that the repo answers,
-//! downloads the paid pack from that repo's latest release, checks every file's fingerprint, unpacks it beside the
-//! app and starts its one entry command as a separate process. Losing access takes the pack away again; nothing else
-//! in `~/.openrappter` is ever touched. The free app never imports or reads paid code: it only verifies bytes,
-//! unpacks them and starts a command.
-//!
-//! The sign-in token lives only in the system keychain: never a file, never a log line, never a command argument.
+//! Verified, optional packs from public releases. Pack downloads never need an OpenRappter account.
+//! Legacy paths and manifest names remain readable so updates do not strand existing installations.
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The private repo whose readers get the paid parts.
-pub const KEEPER_REPO: &str = "airaptr/openrappter-keeper";
 pub const PACK_ZIP: &str = "openrappter-paid.zip";
 pub const PACK_MANIFEST: &str = "paid-manifest.json";
-pub const KEYCHAIN_SERVICE: &str = "openrappter-unlock";
-pub const KEYCHAIN_ACCOUNT: &str = "github";
 pub const RECHECK_SECS: f64 = 86400.0;
 /// The programs a pack's entry may start. Anything else is refused.
 pub const ENTRY_PROGRAMS: &[&str] = &["python3", "python"];
-
-pub const TITLE: &str = "Unlock more";
-pub const NOT_OPEN_YET: &str = "Paid parts aren't open yet. Everything here still works.";
-pub const OFF: &str = "Paid parts are off. Everything else still works.";
-pub const NO_ACCESS: &str = "This GitHub account doesn't have the paid parts yet. Everything else still works.";
-pub const UNLOCKED: &str = "Unlocked. The paid parts are on.";
-
-/// The GitHub App's client id: `OPENRAPPTER_UNLOCK_CLIENT_ID` at run time, else the one built in, else none (paid
-/// isn't open yet). A client id is public, not a secret.
-pub fn client_id() -> Option<String> {
-    std::env::var("OPENRAPPTER_UNLOCK_CLIENT_ID").ok().filter(|s| !s.trim().is_empty())
-        .or_else(|| option_env!("OPENRAPPTER_UNLOCK_CLIENT_ID").map(str::to_string).filter(|s| !s.trim().is_empty()))
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Fingerprints: SHA-256, small and dependency-free.
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
@@ -80,25 +52,6 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Access: what the private repo's answer means.
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    /// The repo answered: this person has the paid parts.
-    Paid,
-    /// The repo is hidden from this person (404) or refused (403): free.
-    Free,
-    /// The sign-in itself was refused (401): forget it.
-    SignedOut,
-    /// No answer worth acting on (offline, GitHub busy): change nothing.
-    Unknown,
-}
-
-pub fn access_from_status(code: u16) -> Access {
-    match code { 200 => Access::Paid, 403 | 404 => Access::Free, 401 => Access::SignedOut, _ => Access::Unknown }
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // The pack's manifest.
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -128,7 +81,7 @@ fn safe_rel(p: &str) -> bool {
 
 pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
     let m: Manifest = serde_json::from_slice(bytes).map_err(|e| format!("the pack's list can't be read ({e})"))?;
-    if let Some(s) = &m.schema { if s != "openrappter-paid/1" { return Err(format!("the pack's list is a kind this app doesn't know ({s})")); } }
+    if let Some(s) = &m.schema { if s != "openrappter-pack/1" && s != "openrappter-paid/1" { return Err(format!("the pack's list is a kind this app doesn't know ({s})")); } }
     if !plain_name(&m.version) { return Err("the pack's version isn't plain".into()); }
     if m.entry.is_empty() || !ENTRY_PROGRAMS.contains(&m.entry[0].as_str()) { return Err("the pack's start command isn't one this app runs".into()); }
     if m.files.is_empty() { return Err("the pack's list is empty".into()); }
@@ -249,20 +202,13 @@ impl PaidHome {
         Ok(m.version.clone())
     }
 
-    /// Take the paid parts away: the whole `paid` folder, and nothing outside it.
-    pub fn remove_all(&self) -> Result<(), String> {
-        if self.root.file_name().map(|n| n != "paid").unwrap_or(true) { return Err("refusing to remove a folder that isn't the paid folder".into()); }
-        if self.root.exists() { std::fs::remove_dir_all(&self.root).map_err(|e| format!("can't remove the paid parts ({e})"))?; }
-        Ok(())
-    }
-
     pub fn last_checked(&self) -> Option<f64> { std::fs::read_to_string(self.root.join("checked")).ok().and_then(|s| s.trim().parse().ok()) }
     pub fn mark_checked(&self, now: f64) { if std::fs::create_dir_all(&self.root).is_ok() { let _ = write_atomic(&self.root.join("checked"), &format!("{now:.0}")); } }
     /// Once a day is enough.
     pub fn due(&self, now: f64) -> bool { self.last_checked().map(|t| now - t >= RECHECK_SECS || now < t).unwrap_or(true) }
 }
 
-/// Unzip `zip` into the empty folder `into` with the system's own tool (no paid code is read, only unpacked).
+/// Unzip `zip` into the empty folder `into` with the system's own tool (no pack code is read, only unpacked).
 pub fn unpack(zip: &Path, into: &Path) -> Result<(), String> {
     std::fs::create_dir_all(into).map_err(|e| format!("can't make a place for the pack ({e})"))?;
     let ok = if cfg!(windows) {
@@ -277,7 +223,7 @@ pub fn unpack(zip: &Path, into: &Path) -> Result<(), String> {
 pub fn install_pack(home: &PaidHome, zip: &[u8], manifest: &[u8]) -> Result<String, String> {
     let m = parse_manifest(manifest)?;
     if let Some(z) = &m.zip_sha256 { if &sha256_hex(zip) != z { return Err("the pack doesn't match its fingerprint".into()); } }
-    std::fs::create_dir_all(&home.root).map_err(|e| format!("can't make the paid folder ({e})"))?;
+    std::fs::create_dir_all(&home.root).map_err(|e| format!("can't make the pack folder ({e})"))?;
     let tag = format!("staging-{}-{}", std::process::id(), crate::jobs::now() as u64);
     let zpath = home.root.join(format!("{tag}.zip"));
     let staging = home.root.join(&tag);
@@ -321,7 +267,7 @@ pub fn start_pack(home: &PaidHome) -> bool {
     g.is_some()
 }
 
-/// Stop the pack this app started (on quit, or when the paid parts go off).
+/// Stop the pack this app started (on quit).
 pub fn stop_pack() {
     if let Ok(mut g) = RUNNING.lock() { if let Some(mut c) = g.take() { let _ = c.kill(); let _ = c.wait(); } }
 }
@@ -428,126 +374,20 @@ pub fn wait_for_token(net: &dyn Net, client: &str, d: &DeviceCode, sleep: &dyn F
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The token's only home: the system keychain.
-
-pub trait Vault {
-    fn get(&self) -> Option<String>;
-    fn put(&self, token: &str) -> Result<(), String>;
-    fn forget(&self);
-}
-
-pub struct Keychain;
-#[cfg(target_os = "macos")]
-impl Keychain {
-    /// `security -i` reads its commands from standard input, so the token is never a command-line argument.
-    fn interactive(line: &str) -> bool {
-        use std::io::Write;
-        let Ok(mut c) = Command::new("/usr/bin/security").arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
-        if let Some(mut i) = c.stdin.take() { let _ = i.write_all(line.as_bytes()); let _ = i.write_all(b"\n"); }
-        c.wait().map(|s| s.success()).unwrap_or(false)
-    }
-}
-#[cfg(target_os = "macos")]
-impl Vault for Keychain {
-    fn get(&self) -> Option<String> {
-        let o = Command::new("/usr/bin/security").args(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"])
-            .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-        let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        (o.status.success() && token_ok(&t)).then_some(t)
-    }
-    fn put(&self, token: &str) -> Result<(), String> {
-        if !token_ok(token) { return Err("the sign-in looks wrong".into()); }
-        let ok = Keychain::interactive(&format!("add-generic-password -U -s {KEYCHAIN_SERVICE} -a {KEYCHAIN_ACCOUNT} -l \"OpenRappter unlock\" -w {token}"));
-        if ok && self.get().as_deref() == Some(token) { Ok(()) } else { Err("the sign-in couldn't be kept in the keychain".into()) }
-    }
-    fn forget(&self) {
-        let _ = Command::new("/usr/bin/security").args(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    }
-}
-/// Off the Mac the keychain isn't wired yet: nothing is kept, so paid stays off (never a file in its place).
-#[cfg(not(target_os = "macos"))]
-impl Vault for Keychain {
-    fn get(&self) -> Option<String> { None }
-    fn put(&self, _token: &str) -> Result<(), String> { Err("keeping the sign-in safely isn't built for this computer yet".into()) }
-    fn forget(&self) {}
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The whole check: access, then the latest pack.
-
-pub fn check_access(net: &dyn Net, token: &str) -> Access { check_access_in(net, token, KEEPER_REPO) }
-pub fn check_access_in(net: &dyn Net, token: &str, repo: &str) -> Access {
-    match net.get(&format!("https://api.github.com/repos/{repo}"), "application/vnd.github+json", Some(token)) {
-        Ok((code, _)) => access_from_status(code),
-        Err(_) => Access::Unknown,
-    }
-}
-
-/// The latest release's manifest and zip, downloaded through the asset API (bytes, not a web page).
-pub fn fetch_latest(net: &dyn Net, token: &str) -> Result<(Vec<u8>, Vec<u8>), String> { fetch_latest_in(net, token, KEEPER_REPO) }
-pub fn fetch_latest_in(net: &dyn Net, token: &str, repo: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let (code, body) = net.get(&format!("https://api.github.com/repos/{repo}/releases/latest"), "application/vnd.github+json", Some(token))?;
-    if code != 200 { return Err(format!("there's no paid pack to download yet ({code})")); }
+// Public release assets only. A missing or unavailable release never revokes an installed pack.
+fn fetch_latest_in(net: &dyn Net, repo: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let (code, body) = net.get(&format!("https://api.github.com/repos/{repo}/releases/latest"), "application/vnd.github+json", None)?;
+    if code != 200 { return Err(format!("there's no public pack to download yet ({code})")); }
     let rel: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "the release couldn't be read".to_string())?;
     let id = |name: &str| rel.get("assets").and_then(|a| a.as_array()).and_then(|a| a.iter().find(|x| x.get("name").and_then(|n| n.as_str()) == Some(name)))
         .and_then(|x| x.get("id")).and_then(|i| i.as_u64());
-    let (Some(mid), Some(zid)) = (id(PACK_MANIFEST), id(PACK_ZIP)) else { return Err("the release has no paid pack in it".into()) };
+    let Some((mid, zid)) = id("pack-manifest.json").zip(id("openrappter-pack.zip"))
+        .or_else(|| id(PACK_MANIFEST).zip(id(PACK_ZIP))) else { return Err("the release has no public pack in it".into()) };
     let asset = |i: u64| -> Result<Vec<u8>, String> {
-        let (c, b) = net.get(&format!("https://api.github.com/repos/{repo}/releases/assets/{i}"), "application/octet-stream", Some(token))?;
+        let (c, b) = net.get(&format!("https://api.github.com/repos/{repo}/releases/assets/{i}"), "application/octet-stream", None)?;
         if c == 200 { Ok(b) } else { Err(format!("the pack couldn't be downloaded ({c})")) }
     };
     Ok((asset(mid)?, asset(zid)?))
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Outcome {
-    /// A new pack is in place.
-    Unlocked(String),
-    /// The pack in place is already the latest.
-    Current(String),
-    /// Signed in but no access: no pack (and none removed, since there was none).
-    NoAccess,
-    /// Access is gone: the pack was removed.
-    Off,
-    /// Couldn't tell (offline): nothing changed.
-    Unchanged(String),
-}
-
-/// Check access and bring the pack in line with it. Never touches anything outside `home.root`.
-pub fn refresh(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> Outcome {
-    let o = refresh_base(net, home, vault, now);
-    // The layers it names follow it: on with access, off without (and all off when the base pack is gone).
-    let _ = refresh_layers(net, home, vault, now);
-    o
-}
-fn refresh_base(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> Outcome {
-    let Some(token) = vault.get() else {
-        if home.current().is_some() { stop_pack(); let _ = home.remove_all(); return Outcome::Off; }
-        return Outcome::Unchanged("not signed in".into());
-    };
-    match check_access(net, &token) {
-        Access::Paid => {
-            let r = fetch_latest(net, &token).and_then(|(m, z)| {
-                let mv = parse_manifest(&m)?.version;
-                if home.current().as_deref() == Some(mv.as_str()) && home.current_dir().zip(home.manifest(&mv)).map(|(d, man)| verify_dir(&d, &man).is_ok()).unwrap_or(false) {
-                    return Ok(Outcome::Current(mv));
-                }
-                install_pack(home, &z, &m).map(Outcome::Unlocked)
-            });
-            home.mark_checked(now);
-            r.unwrap_or_else(Outcome::Unchanged)
-        }
-        a @ (Access::Free | Access::SignedOut) => {
-            if a == Access::SignedOut { vault.forget(); }
-            let had = home.current().is_some();
-            stop_pack();
-            let _ = home.remove_all();
-            if a == Access::Free { home.mark_checked(now); }
-            if had { Outcome::Off } else { Outcome::NoAccess }
-        }
-        Access::Unknown => Outcome::Unchanged("GitHub couldn't be reached".into()),
-    }
 }
 
 fn plain_repo(r: &str) -> bool { r.split('/').count() == 2 && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !r.contains("..") && !r.starts_with('/') }
@@ -567,7 +407,7 @@ pub fn chosen_stacks(dir: &Path) -> Vec<serde_json::Value> {
 pub const RAR_STACKS: &str = "https://kody-w.github.io/RAR/stacks";
 
 /// Choose a RAR stack: fetch its pack.json, check it names OpenRappter layers, keep it. Returns its display name.
-/// The layers it names come on at the next check, each only if this person has access to that layer's repo.
+/// The layers it names come on at the next check, from public releases.
 pub fn choose_stack(net: &dyn Net, dir: &Path, name: &str) -> Result<String, String> {
     if !plain_name(name) { return Err("That isn't a set-up name.".into()); }
     let (code, body) = net.get(&format!("{RAR_STACKS}/{name}/pack.json"), "application/json", None)?;
@@ -590,10 +430,8 @@ fn remove_layer(root: &Path, name: &str) {
     let _ = std::fs::remove_dir_all(root.join(name));
 }
 
-/// Layer repos: the base pack may name more private repos (`layers.json`: {"layers": [{"name", "repo"}]}), each a
-/// layer of its own. A person is given a layer by being given access to its repo; each is checked and kept on its
-/// own (`paid-layers/<name>/`), and taken off when access goes. Returns each layer's name and what happened.
-pub fn refresh_layers(net: &dyn Net, base: &PaidHome, vault: &dyn Vault, now: f64) -> Vec<(String, Outcome)> {
+/// Refresh selected layers without credentials. Keep the last verified copy when offline.
+pub fn refresh_layers(net: &dyn Net, base: &PaidHome, now: f64) -> Vec<(String, Result<String, String>)> {
     let root = base.root.parent().map(|p| p.join("paid-layers")).unwrap_or_else(|| base.root.join("..").join("paid-layers"));
     // Named by the base pack's layers.json, and by every RAR stack this person chose (stacks/<name>.json).
     let mut lists: Vec<serde_json::Value> = vec![];
@@ -606,60 +444,26 @@ pub fn refresh_layers(net: &dyn Net, base: &PaidHome, vault: &dyn Vault, now: f6
         let Some((n, r)) = l["name"].as_str().zip(l["repo"].as_str()) else { continue };
         if plain_name(n) && plain_repo(r) && !named.iter().any(|(x, _)| x == n) { named.push((n.to_string(), r.to_string())); }
     }
-    if vault.get().is_none() { named.clear(); }
     // Layers no longer named (or base pack gone) are taken off.
     if let Ok(d) = std::fs::read_dir(&root) {
         for e in d.filter_map(Result::ok) { let n = e.file_name().to_string_lossy().to_string(); if !named.iter().any(|(x, _)| *x == n) { remove_layer(&root, &n); } }
     }
-    let Some(token) = vault.get() else { return vec![] };
+    base.mark_checked(now);
     named.into_iter().map(|(name, repo)| {
         let home = PaidHome::new(&root.join(&name));
-        let out = match check_access_in(net, &token, &repo) {
-            Access::Paid => {
-                let r = fetch_latest_in(net, &token, &repo).and_then(|(m, z)| {
-                    let mv = parse_manifest(&m)?.version;
-                    if home.current().as_deref() == Some(mv.as_str()) && home.current_dir().zip(home.manifest(&mv)).map(|(d, man)| verify_dir(&d, &man).is_ok()).unwrap_or(false) { return Ok(Outcome::Current(mv)); }
-                    install_pack(&home, &z, &m).map(Outcome::Unlocked)
-                });
-                home.mark_checked(now); r.unwrap_or_else(Outcome::Unchanged)
+        let result = fetch_latest_in(net, &repo).and_then(|(manifest, zip)| {
+            let version = parse_manifest(&manifest)?.version;
+            if home.current().as_deref() == Some(&version) && home.current_dir().zip(home.manifest(&version))
+                .is_some_and(|(dir, m)| verify_dir(&dir, &m).is_ok()) {
+                return Ok(version);
             }
-            Access::Free | Access::SignedOut => { let had = home.current().is_some(); remove_layer(&root, &name); if had { Outcome::Off } else { Outcome::NoAccess } }
-            Access::Unknown => Outcome::Unchanged("GitHub couldn't be reached".into()),
-        };
-        (name, out)
+            install_pack(&home, &zip, &manifest)
+        });
+        (name, result)
     }).collect()
-}
-
-/// Once a day, if this computer was ever unlocked. None when nothing was due.
-pub fn recheck_if_due(net: &dyn Net, home: &PaidHome, vault: &dyn Vault, now: f64) -> Option<Outcome> {
-    if !home.root.exists() || !home.due(now) { return None; }
-    Some(refresh(net, home, vault, now))
-}
-
-/// What a card says for an outcome: (headline, one line).
-pub fn words(o: &Outcome) -> (String, String) {
-    match o {
-        Outcome::Unlocked(v) | Outcome::Current(v) => (UNLOCKED.into(), format!("Paid pack {v} is in place. Everything you had still works the same.")),
-        Outcome::NoAccess => (TITLE.into(), NO_ACCESS.into()),
-        Outcome::Off => (OFF.into(), String::new()),
-        Outcome::Unchanged(why) => (TITLE.into(), format!("That didn't work: {why}. Nothing changed.")),
-    }
 }
 
 /// The code card's line.
 pub fn code_words(d: &DeviceCode) -> String {
     format!("Your code is {}. Press Open GitHub, type the code there and say yes. I'll wait here.", d.user_code)
-}
-
-/// The whole unlock, start to end. `show` is told each step (the code to type, then the result).
-pub enum Step { Code(DeviceCode), Done(Outcome), NotOpen }
-pub fn unlock(net: &dyn Net, vault: &dyn Vault, home: &PaidHome, client: Option<String>, sleep: &dyn Fn(u64), show: &dyn Fn(Step)) {
-    let Some(client) = client else { show(Step::NotOpen); return };
-    let d = match request_code(net, &client) { Ok(d) => d, Err(e) => { show(Step::Done(Outcome::Unchanged(e))); return } };
-    show(Step::Code(d.clone()));
-    let token = match wait_for_token(net, &client, &d, sleep) { Ok(t) => t, Err(e) => { show(Step::Done(Outcome::Unchanged(e))); return } };
-    if let Err(e) = vault.put(&token) { show(Step::Done(Outcome::Unchanged(e))); return; }
-    let o = refresh(net, home, vault, crate::jobs::now());
-    if matches!(o, Outcome::Unlocked(_) | Outcome::Current(_)) { start_pack(home); }
-    show(Step::Done(o));
 }

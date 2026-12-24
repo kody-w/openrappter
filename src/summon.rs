@@ -1,7 +1,7 @@
 //! Summon from RAR. RAR's distros page shows every stack as a pack with a summon card (chant, QR code, "Summon it").
 //! The browser is paired once with this Mac; after that "Summon it" opens `http://127.0.0.1:<port>/s/stack/<name>?k=<key>`
 //! (or `/s/<seed>`), the same addresses RAR's own summon sidecar answers. OpenRappter answers them itself: it chooses
-//! that stack, and the stack's layers come on for this person where their GitHub access allows. Loopback only; every
+//! that stack, and the stack's layers come on for this person from public releases. Loopback only; every
 //! request needs the pairing key.
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -59,7 +59,7 @@ fn page(title: &str, line: &str) -> String {
 <p><a href='{RAR}/distros.html'>Back to the packs</a></p>", t = esc(title), l = esc(line))
 }
 
-/// Summon one stack: choose it, check access now, say what came on.
+/// Summon one stack: choose it, fetch its public layers, say what came on.
 #[cfg(target_os = "macos")]
 pub fn summon_stack(name: &str) -> (String, String) {
     use crate::premium as p;
@@ -67,10 +67,10 @@ pub fn summon_stack(name: &str) -> (String, String) {
     match p::choose_stack(&p::Curl, &p::stacks_dir(&home), name) {
         Err(e) => ("Couldn't summon that".into(), e),
         Ok(d) => {
-            let _ = p::refresh(&p::Curl, &home, &p::Keychain, crate::jobs::now());
+            let _ = p::refresh_layers(&p::Curl, &home, crate::jobs::now());
             let on: Vec<String> = crate::layers::found(&crate::record::default_home()).into_iter().map(|l| l.name).collect();
             (format!("OpenRappter is set up for {d}"), if on.is_empty() {
-                "Nothing new came on: this set-up's parts need access you don't have yet. Ask whoever gave you the set-up.".into()
+                "No layers are available yet. Check the public release and your connection.".into()
             } else { format!("On now: {}.", on.join(", ")) })
         }
     }

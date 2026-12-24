@@ -34,7 +34,7 @@ The next step fixes it.
 the view is looking somewhere else.
 
 **Cards stopped popping up.** Close three cards in a row without a look and they wait for a click on the creature
-instead. Right-click it to let them pop up again.
+instead. Right-click it and choose **Let cards pop up again** (or tap the same words on the Ask home).
 
 **A skill was refused.** A RAPP skill whose fingerprint does not match is refused whole. Get it again from its source.
 

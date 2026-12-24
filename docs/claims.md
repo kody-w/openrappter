@@ -2,6 +2,28 @@
 
 Only measured numbers go here. Each claim names how it was measured; anything not measured is not claimed.
 
+## 3.10.0 candidate
+
+Measured 2026-12-12 with the synthetic-user panel (each user is a model role-playing a person with a goal, in a
+clean HOME; a model judge reads the sealed command log and says achieved, partial or failed; each user also fills in
+the System Usability Scale). Same 8 users (a3, a4, a5, b3, b5, c1, d1, d2), one run each.
+
+| Build | Goal achieved | Partial | Failed | SUS (mean) | Useful output |
+|---|---|---|---|---|---|
+| 3.9.0 (A/A run, mini-aa-r0) | 0 | 4 | 4 | 15.3 | not measured |
+| 057ba5a0 (Fix A, mini-r1) | 4 | 4 | 0 | not measured | not measured |
+| 8dafd377 (train-4, mini-r2) | 6 | 2 | 0 | 50.9 | 8 of 8 |
+| 751f45cf (train-5, mini-r3) | 7 | 1 | 0 | 50.3 | 8 of 8 |
+
+What this does and does not show:
+
+- 8 users, one run each, a model judge and model-filled SUS: a small, noisy sample. The earlier 25-user run on
+  3.9.0 (panel 1) gave 6 achieved, 7 partial, 12 failed; on these 8 users it gave 0, 1 and 7, so 3.9.0 itself
+  varies from run to run.
+- SUS did not move from train-4 to train-5 (50.9, then 50.3) and is still below the commonly used average of 68.
+  The lowest scores in mini-r3 were 20 and 25 (users d1 and d2).
+- In mini-r3 one user (a3) only partly reached the goal.
+
 ## 3.9.0: Sandbox, Data Pack, sandboxed Dev Pack checker
 
 Measured 2026-12-11 on an Apple M4 Max laptop with `python3 e2e/pack_e2e.py --only dev,data --repeat 3 --vs-single`

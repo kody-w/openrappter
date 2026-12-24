@@ -1,4 +1,4 @@
-# Your first five minutes with OpenRappter Pack
+# Your first five minutes with OpenRappter
 
 A pack is a few Brainstems that split the work. One of them checks the others before anything reaches you. The
 welcome shows you that on your own work in under five minutes.

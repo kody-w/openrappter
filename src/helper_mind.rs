@@ -241,6 +241,8 @@ pub fn sign_in(home: &Path, kind: Kind) -> Result<String, String> {
     if kind != Kind::Claude { return Err("Only Claude Code signs in from here.".into()); }
     if probe(kind).is_some() { return Ok("Claude Code is already signed in.".into()); }
     let program = program(kind).ok_or("Claude Code isn't on this computer.")?;
+    // Its sign-in opens a browser: never from a test, a proof or a redirected HOME.
+    if !crate::no_ui::allow_or_say("started `claude auth login` (it opens a browser)") { return Err("Sign in to Claude Code from a terminal: claude auth login".into()); }
     let mut child = std::process::Command::new(&program).args(["auth", "login"])
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
         .spawn().map_err(|e| format!("Claude Code could not be started: {e}"))?;

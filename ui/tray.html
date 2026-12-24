@@ -1,0 +1,657 @@
+<!-- The tray's face: draws one card's parts into tray.root. Fragment only. -->
+<style>
+  :root { color-scheme: light dark; }
+  #out {
+    --tf-text: #1d1d1f;
+    --tf-dim: #6e6e73;
+    --tf-attention: #c45500;
+    --tf-accent: #0062cc;
+    --tf-accent-text: #ffffff;
+    --tf-btn: rgba(0, 0, 0, 0.06);
+    --tf-btn-hover: rgba(0, 0, 0, 0.10);
+    --tf-line: rgba(0, 0, 0, 0.14);
+    --tf-field: #ffffff;
+    --tf-focus: #0062cc;
+    box-sizing: border-box;
+    max-width: 100%;
+    overflow-x: clip;
+    color: var(--tf-text);
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  @media (prefers-color-scheme: dark) {
+    #out {
+      --tf-text: #f2f2f7;
+      --tf-dim: #a1a1a6;
+      --tf-attention: #ff9f0a;
+      --tf-accent: #0062cc;
+      --tf-btn: rgba(255, 255, 255, 0.10);
+      --tf-btn-hover: rgba(255, 255, 255, 0.16);
+      --tf-line: rgba(255, 255, 255, 0.18);
+      --tf-field: rgba(255, 255, 255, 0.06);
+      --tf-focus: #4da3ff;
+    }
+  }
+  #out, #out * { box-sizing: border-box; min-width: 0; }
+  #out .tf-label {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+  #out .tf-label.tf-bold { font-weight: 600; }
+  #out .tf-label.tf-attention { color: var(--tf-attention); }
+  #out .tf-label.tf-dim { color: var(--tf-dim); }
+  #out .tf-label.tf-clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  #out .tf-rule {
+    border: 0;
+    border-top: 1px solid var(--tf-line);
+    margin: 2px 0;
+    width: 100%;
+  }
+  #out .tf-row { display: flex; gap: 6px; width: 100%; position: sticky; bottom: 0; z-index: 1; padding: 2px 0; }
+  html.tf-scroll #out .tf-row { background: color-mix(in srgb, Canvas 72%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  body.rec #out { padding-top: 20px; }
+  body.owned #out .tf-row, body.owned #out .tf-qbar { display: none; }
+  #out .tf-qbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+  #out .tf-qbar > .tf-btn { align-self: center; }
+  #out .tf-qbar > .tf-more { margin-left: auto; }
+  #out .tf-pagecue { align-self: flex-end; min-width: 32px; }
+  #out .tf-disc { display: flex; align-items: flex-end; gap: 4px; width: 100%; }
+  #out .tf-disc > .tf-label { flex: 1 1 auto; }
+  #out .tf-list > .tf-disc { padding-left: 19px; }
+  #out .tf-btn.tf-quiet.tf-more-text { align-self: flex-end; flex: none; min-height: 28px; min-width: 32px; padding: 0 6px;
+    border: 1px solid var(--tf-dim); color: var(--tf-text); }
+  #out .pagebox { position: relative; }
+  #out .pagebox.tf-cap iframe.page { max-height: var(--tf-cap, 240px); }
+  #out .pagebox > .bar:empty { display: none; }
+  #out .tf-fade { position: absolute; left: 0; right: 0; height: 22px; pointer-events: none; z-index: 1;
+    background: linear-gradient(to bottom, color-mix(in srgb, Canvas 0%, transparent), Canvas 80%); }
+  #out .pagebox .tf-btn.tf-quiet.tf-pagecue { position: absolute; right: 6px; z-index: 2; margin: 0; min-width: 44px; min-height: 28px; height: 28px; padding: 0 10px;
+    border: 1px solid var(--tf-dim); background: Canvas; color: var(--tf-text); }
+  #out .pagebox .tf-btn.tf-quiet.tf-pagecue:hover { background: Canvas; }
+  #out .pagebox .tf-btn.tf-quiet.tf-pagecue.tf-open { position: static; display: block; margin: 4px 6px 0 auto; }
+  #out .pagebox.tf-big iframe.page { max-height: none; }
+  #out .tf-row > .tf-btn { flex: 1 1 0; }
+  #out .tf-btn {
+    min-height: 28px;
+    max-width: 100%;
+    padding: 4px 10px;
+    border: 1px solid var(--tf-line);
+    border-radius: 7px;
+    background: var(--tf-btn);
+    color: var(--tf-text);
+    font: inherit;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: center;
+    cursor: pointer;
+  }
+  #out .tf-btn:hover { background: var(--tf-btn-hover); }
+  #out .tf-btn:focus-visible { outline: 2px solid var(--tf-focus); outline-offset: 1px; }
+  #out .tf-check input:focus-visible { outline: 2px solid var(--tf-focus); outline-offset: 1px; }
+  #out .tf-btn.tf-primary {
+    background: var(--tf-accent);
+    border-color: var(--tf-accent);
+    color: var(--tf-accent-text);
+    font-weight: 600;
+  }
+  #out .tf-btn.tf-primary:hover { filter: brightness(1.08); }
+  #out .tf-btn.tf-quiet {
+    align-self: flex-start;
+    background: transparent;
+    border-color: transparent;
+    color: var(--tf-dim);
+  }
+  #out .tf-btn.tf-quiet:hover { background: var(--tf-btn); color: var(--tf-text); }
+  #out .tf-btn.tf-more { align-self: flex-end; min-width: 36px; font-size: 15px; line-height: 1; }
+  #out .tuck {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--tf-line);
+  }
+  #out .tuck[hidden] { display: none; }
+  #out .tf-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-height: 28px;
+    padding: 4px 0;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  #out .tf-list { display: flex; flex-direction: column; gap: 4px; max-height: 340px; overflow-y: auto; overflow-x: hidden;
+    overscroll-behavior: contain; padding-right: 2px; flex: none; }
+  #out .tf-list > .tf-label { margin-left: 19px; }
+  #out .tf-check input { margin: 2px 0 0; flex: none; }
+  #out .tf-input {
+    width: 100%;
+    max-width: 100%;
+    min-height: 28px;
+    padding: 5px 8px;
+    border: 1px solid var(--tf-line);
+    border-radius: 7px;
+    background: var(--tf-field);
+    color: var(--tf-text);
+    font: inherit;
+  }
+  #out .tf-input::placeholder { color: var(--tf-dim); }
+  #out .tf-input:focus { outline: 2px solid var(--tf-focus); outline-offset: 0; }
+  #out .tf-input:disabled { color: var(--tf-dim); border-style: dashed; }
+  #out .tf-heading, #out .tf-compose { display: flex; align-items: center; gap: 6px; }
+  #out .tf-heading strong { flex: 1; font-size: 15px; }
+  #out .tf-heading .tf-btn { padding: 3px 6px; font-size: 18px; }
+  #out .tf-compose .tf-input { flex: 1; padding: 8px 10px; }
+  #out .tf-compose .tf-btn { width: 32px; height: 32px; border-radius: 50%; font-size: 17px; }
+  #out .tf-compose .tf-btn:disabled { opacity: .45; cursor: default; }
+  #out .pagebox { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+  #out .pagebox img, #out .pagebox video, #out .pagebox canvas, #out .pagebox svg,
+  #out .pagebox table, #out .pagebox pre { max-width: 100%; }
+  #out .pagebox pre { white-space: pre-wrap; }
+</style>
+<script>
+(function () {
+  "use strict";
+
+  var MACHINERY = [
+    "Pin", "Unpin", "📌 Pin", "📌 Unpin", "⏺ Record", "Talk it through",
+    "Not now", "Later", "Bigger", "Smaller", "Open in a window", "Show the file"
+  ];
+
+  function isMachinery(text) {
+    return MACHINERY.indexOf(String(text == null ? "" : text).trim()) !== -1;
+  }
+
+  function str(v) {
+    return v == null ? "" : String(v);
+  }
+
+  function call(tray, name, args) {
+    try {
+      if (tray && typeof tray[name] === "function") {
+        return tray[name].apply(tray, args || []);
+      }
+    } catch (e) {
+      if (window.console) console.error(e);
+    }
+  }
+
+  function setTitle(parts) {
+    var first = null, firstBold = null;
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (!p || p.kind !== "label") continue;
+      if (!first) first = p;
+      if (p.bold && !firstBold) { firstBold = p; break; }
+    }
+    var pick = firstBold || first;
+    if (!pick) return;
+    var words = str(pick.text).replace(/\s+/g, " ").trim();
+    var chars = Array.from(words);
+    if (chars.length > 60) words = chars.slice(0, 59).join("") + "…";
+    document.title = words;
+  }
+
+  function drawLabel(p) {
+    var el = document.createElement("p");
+    el.className = "tf-label";
+    el.textContent = str(p.text);
+    var size = Number(p.size);
+    el.style.fontSize = (isFinite(size) && size > 0 ? size : 13) + "px";
+    if (p.bold) el.classList.add("tf-bold");
+    if (p.tone === "attention") el.classList.add("tf-attention");
+    else if (p.tone === "info" || p.tone === "secondary") el.classList.add("tf-dim");
+    var lines = Math.floor(Number(p.lines));
+    if (isFinite(lines) && lines > 0) {
+      el.classList.add("tf-clamp");
+      el.style.webkitLineClamp = String(lines);
+      el.style.lineClamp = String(lines);
+      el.dataset.lines = String(lines);
+    }
+    return el;
+  }
+
+  function drawButton(tray, p, primary) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "tf-btn" + (primary ? " tf-primary" : "");
+    b.textContent = str(p.text);
+    var tag = p.tag;
+    b.addEventListener("click", function () { call(tray, "press", [tag]); });
+    return b;
+  }
+
+  function drawCheck(tray, p) {
+    var label = document.createElement("label");
+    label.className = "tf-check";
+    var box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = !!p.on;
+    var span = document.createElement("span");
+    span.textContent = str(p.text);
+    var tag = p.tag;
+    box.addEventListener("change", function () { call(tray, "press", [tag]); });
+    label.appendChild(box);
+    label.appendChild(span);
+    return label;
+  }
+
+  function drawInput(tray, p) {
+    var f = document.createElement("input");
+    f.type = "text";
+    f.className = "tf-input";
+    f.autocomplete = "off";
+    f.spellcheck = true;
+    var ph = str(p.placeholder);
+    if (ph) { f.placeholder = ph; f.setAttribute("aria-label", ph); }
+    f.value = str(p.value);
+    if (p.enabled === false) f.disabled = true;
+    var size = Number(p.size);
+    if (isFinite(size) && size > 0) f.style.fontSize = size + "px";
+    var tag = p.tag;
+    var composing = false;
+    f.addEventListener("compositionstart", function () { composing = true; });
+    f.addEventListener("compositionend", function () { composing = false; });
+    function submit() {
+      if (composing || f.disabled) return;
+      var words = f.value.trim();
+      if (!words) return;
+      call(tray, "type", [tag, words]);
+      if (p.clears) {
+        f.value = "";
+        if (send) send.disabled = true;
+        if (p.draft) call(tray, "draft", [""]);
+      }
+    }
+    f.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || composing || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      submit();
+    });
+    if (!p.draft) return f;
+    var composer = document.createElement("div");
+    composer.className = "tf-compose";
+    var send = document.createElement("button");
+    send.type = "button";
+    send.className = "tf-btn tf-primary";
+    send.textContent = "\u2191";
+    send.setAttribute("aria-label", "Send");
+    send.disabled = f.disabled || !f.value.trim();
+    send.addEventListener("click", submit);
+    f.addEventListener("input", function () {
+      send.disabled = !f.value.trim();
+      call(tray, "draft", [f.value]);
+    });
+    composer.append(f, send);
+    return composer;
+  }
+
+  function splitRows(root) {
+    var rows = root.querySelectorAll(".tf-row");
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var kids = Array.prototype.slice.call(row.children);
+      for (var k = 1; k < kids.length; k++) {
+        var tall = kids.some(function (b) { return b.parentNode === row && b.getBoundingClientRect().height > 46; });
+        if (!tall) break;
+        var next = document.createElement("div");
+        next.className = "tf-row";
+        row.parentNode.insertBefore(next, row.nextSibling);
+        var at = kids.findIndex(function (b) { return b.parentNode === row && b.getBoundingClientRect().height > 46; });
+        var from = Math.max(at, 1);
+        kids.slice(from).forEach(function (b) { next.appendChild(b); });
+        row = next; kids = Array.prototype.slice.call(row.children); k = 0;
+      }
+    }
+  }
+
+  // A long run of checkboxes (with the reasons under them) scrolls in its own list.
+  function groupChecks(root) {
+    var kids = Array.prototype.slice.call(root.children);
+    var run = [], checks = 0;
+    function flush() {
+      while (run.length && !run[run.length - 1].classList.contains("tf-check") &&
+             !run[run.length - 1].classList.contains("tf-label")) run.pop();
+      if (checks >= 4 && run.length) {
+        var list = document.createElement("div");
+        list.className = "tf-list";
+        root.insertBefore(list, run[0]);
+        run.forEach(function (el) { list.appendChild(el); });
+      }
+      run = []; checks = 0;
+    }
+    kids.forEach(function (el) {
+      if (el.classList.contains("tf-check")) { run.push(el); checks++; }
+      else if (run.length && el.classList.contains("tf-label")) run.push(el);
+      else flush();
+    });
+    flush();
+  }
+
+  function disclose(tray, root) {
+    var labels = root.querySelectorAll(".tf-label.tf-clamp");
+    for (var i = 0; i < labels.length; i++) {
+      (function (el) {
+        if (el.scrollHeight <= el.clientHeight + 2) return;
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "tf-btn tf-quiet tf-more-text";
+        b.textContent = "Show all";
+        b.setAttribute("aria-expanded", "false");
+        b.addEventListener("click", function () {
+          var open = b.getAttribute("aria-expanded") !== "true";
+          if (open) { el.classList.remove("tf-clamp"); el.style.webkitLineClamp = ""; el.style.lineClamp = ""; }
+          else { el.classList.add("tf-clamp"); el.style.webkitLineClamp = el.dataset.lines; el.style.lineClamp = el.dataset.lines; }
+          b.setAttribute("aria-expanded", open ? "true" : "false");
+          b.textContent = open ? "Show less" : "Show all";
+          call(tray, "size");
+        });
+        var wrap = document.createElement("div");
+        wrap.className = "tf-disc";
+        el.parentNode.insertBefore(wrap, el);
+        wrap.appendChild(el);
+        wrap.appendChild(b);
+      })(labels[i]);
+    }
+  }
+
+  function tidy(root, quiets, sheet) {
+    if (quiets.length < 2) return;
+    quiets.sort(function (a, b) { return a.compareDocumentPosition(b) & 4 ? -1 : 1; });
+    var bar = document.createElement("div");
+    bar.className = "tf-qbar";
+    root.insertBefore(bar, quiets[0]);
+    quiets.forEach(function (q) { bar.appendChild(q); });
+    if (sheet && sheet.parentNode === root) root.insertBefore(sheet, bar.nextSibling);
+  }
+
+  function watchScroll() {
+    var de = document.documentElement;
+    function check() {
+      var se = document.scrollingElement || de;
+      var on = se.scrollHeight > window.innerHeight + 1;
+      if (de.classList.contains("tf-scroll") !== on) de.classList.toggle("tf-scroll", on);
+    }
+    check();
+    window.addEventListener("resize", check);
+    if (window.ResizeObserver) new ResizeObserver(check).observe(document.body);
+  }
+
+  // A page is shown whole when the whole card still fits in 600px; otherwise capped, with a mark in sight to see all.
+  function pages(tray, root, boxes) {
+    boxes.forEach(function (box) {
+      var f = box.querySelector("iframe.page");
+      if (!f) return;
+      var cue = null, opened = false, fade = null;
+      function asked() { return parseFloat(f.style.height) || f.getBoundingClientRect().height || 0; }
+      function decide() {
+        if (opened || box.classList.contains("tf-big") || document.body.classList.contains("owned")) {
+          box.classList.remove("tf-cap");
+        } else {
+          var capped = box.classList.contains("tf-cap");
+          var shown = f.getBoundingClientRect().height;
+          var whole = root.getBoundingClientRect().height + Math.max(0, asked() - shown);
+          var cap = whole > 600 && asked() > 162;
+          if (cap) {
+            var other = root.getBoundingClientRect().height - shown;
+            var room = Math.floor(Math.min(asked(), Math.max(160, 600 - other - 2)));
+            box.style.setProperty("--tf-cap", room + "px");
+          }
+          if (cap !== capped) box.classList.toggle("tf-cap", cap);
+        }
+        var need = box.classList.contains("tf-cap") || opened;
+        if (need && !cue) {
+          cue = document.createElement("button");
+          cue.type = "button";
+          cue.className = "tf-btn tf-quiet tf-pagecue";
+          cue.setAttribute("aria-expanded", "false");
+          cue.textContent = "Show all";
+          cue.addEventListener("click", function () {
+            opened = !opened;
+            cue.setAttribute("aria-expanded", opened ? "true" : "false");
+            cue.textContent = opened ? "Show less" : "Show all";
+            cue.classList.toggle("tf-open", opened);
+            if (!opened && !box.classList.contains("tf-big")) box.classList.add("tf-cap");
+            else box.classList.remove("tf-cap");
+            decide();
+            call(tray, "size");
+          });
+          box.insertBefore(cue, f.nextSibling);
+        }
+        var cut = box.classList.contains("tf-cap");
+        if (cue) cue.style.top = opened ? "" : (f.offsetTop + f.getBoundingClientRect().height - 32) + "px";
+        if (cut && !fade) { fade = document.createElement("div"); fade.className = "tf-fade"; fade.setAttribute("aria-hidden", "true"); box.insertBefore(fade, f.nextSibling); }
+        if (fade) {
+          fade.hidden = !cut;
+          if (cut) fade.style.top = (f.offsetTop + f.getBoundingClientRect().height - 22) + "px";
+        }
+      }
+      decide();
+      if (window.MutationObserver) new MutationObserver(decide).observe(f, { attributes: true, attributeFilter: ["style"] });
+      box.querySelectorAll("button").forEach(function (b) {
+        var t = b.textContent.trim();
+        if (t === "Bigger" || t === "Smaller") b.addEventListener("click", function () { setTimeout(decide, 0); });
+      });
+    });
+  }
+
+  window.trayFace = function (tray) {
+    tray = tray || {};
+    var root = tray.root || document.getElementById("out");
+    var parts = Array.isArray(tray.parts) ? tray.parts : [];
+    var api = {
+      focusInput: function () {
+        if (!root) return;
+        var f = root.querySelector("input.tf-input:not(:disabled)");
+        if (f) f.focus();
+      }
+    };
+    if (!root) return api;
+
+    try { setTitle(parts); } catch (e) { if (window.console) console.error(e); }
+
+    var machineryCount = 0;
+    for (var i = 0; i < parts.length; i++) {
+      var q = parts[i];
+      if (q && q.kind === "button" && isMachinery(q.text)) machineryCount++;
+    }
+
+    var primaryUsed = false;
+    var row = null;
+    var tucked = [];
+    var saves = [];
+    var pageBoxes = [];
+    var ask = parts.some(function (p) { return p && p.kind === "input" && p.draft; });
+    var heading = document.createElement("div");
+    heading.className = "tf-heading";
+    var composer;
+
+    function place(el) {
+      row = null;
+      root.appendChild(el);
+    }
+
+    var headNorm = null;
+    // U12: a break after a 60+ character line not ending . ? ! : ; and before a lowercase letter is a terminal's wrap.
+    function mendWraps(t) {
+      var L = t.split("\n"), out = L[0];
+      for (var k = 1; k < L.length; k++) {
+        var a = L[k - 1].replace(/\s+$/, ""), b = L[k];
+        var lower = false;
+        try { lower = /^\p{Ll}/u.test(b); } catch (e) { lower = /^[a-z]/.test(b); }
+        if (a.length >= 60 && !/[.?!:;]$/.test(a) && lower) out = out.replace(/[ \t]+$/, "") + " " + b;
+        else out += "\n" + b;
+      }
+      return out;
+    }
+    function echoNorm(t) {
+      return str(t).toLowerCase().replace(/\s+/g, " ").trim().replace(/[\s?.!:\u2026]+$/, "");
+    }
+    for (var j = 0; j < parts.length; j++) {
+      var p = parts[j];
+      if (!p || typeof p !== "object") continue;
+      if (p.kind !== "label") headNorm = null;
+      try {
+        switch (p.kind) {
+          case "label":
+            var prevHead = headNorm;
+            headNorm = null;
+            if (p.bold) {
+              headNorm = echoNorm(p.text) || null;
+            } else if (prevHead) {
+              p = Object.assign({}, p, { text: mendWraps(str(p.text)) });
+              var lns = str(p.text).split("\n");
+              if (lns.length > 1 && echoNorm(lns[0]) === prevHead) {
+                var restText = lns.slice(1).join("\n").replace(/^\s*\n/, "");
+                if (!restText.trim()) break;
+                p = Object.assign({}, p, { text: restText });
+              } else if (lns.length === 1 && echoNorm(lns[0]) === prevHead) {
+                break;
+              }
+            }
+            place(drawLabel(p));
+            break;
+          case "rule":
+            var hr = document.createElement("hr");
+            hr.className = "tf-rule";
+            place(hr);
+            break;
+          case "button":
+            var primary = false;
+            if (p.primary && !primaryUsed) { primary = true; primaryUsed = true; }
+            var b = drawButton(tray, p, primary);
+            if (ask && p.text === "Earlier asks") {
+              b.classList.add("tf-quiet");
+              b.title = p.text;
+              b.setAttribute("aria-label", p.text);
+              b.textContent = "\u21ba";
+              heading.appendChild(b);
+            } else if (isMachinery(p.text)) {
+              b.classList.add("tf-quiet");
+              place(b);
+              tucked.push(b);
+            } else if (String(p.text == null ? "" : p.text).trim() === "\u23F9 Save recording") {
+              b.classList.add("tf-quiet");
+              place(b);
+              saves.push(b);
+            } else {
+              if (!row || row.children.length >= 3) {
+                row = document.createElement("div");
+                row.className = "tf-row";
+                root.appendChild(row);
+              }
+              row.appendChild(b);
+            }
+            break;
+          case "check":
+            place(drawCheck(tray, p));
+            break;
+          case "input":
+            if (p.draft) composer = drawInput(tray, p);
+            else place(drawInput(tray, p));
+            break;
+          case "page":
+            // Only the idle shortcuts page follows history. Answer pages precede it.
+            if (heading.childElementCount && !p.asked && !p.answer) break;
+            var box = document.createElement("div");
+            box.className = "pagebox";
+            place(box);
+            pageBoxes.push(box);
+            call(tray, "drawPage", [box]);
+            break;
+          default:
+            break;
+        }
+      } catch (e) {
+        if (window.console) console.error(e);
+      }
+    }
+
+    // Machinery the host drew inside page boxes counts too.
+    var boxMachinery = [];
+    pageBoxes.forEach(function (box) {
+      var found = box.querySelectorAll("button");
+      for (var k = 0; k < found.length; k++) {
+        if (isMachinery(found[k].textContent)) boxMachinery.push(found[k]);
+      }
+    });
+
+    pageBoxes.forEach(function (box) {
+      box.querySelectorAll("button").forEach(function (b) {
+        var t = b.textContent.trim();
+        if (t === "Bigger" || t === "Smaller") b.addEventListener("click", function () {
+          box.classList.toggle("tf-big", b.textContent.trim() === "Smaller");
+          call(tray, "size");
+        });
+      });
+    });
+    try { groupChecks(root); } catch (e) { if (window.console) console.error(e); }
+    try { splitRows(root); disclose(tray, root); } catch (e) { if (window.console) console.error(e); }
+
+    var quiets = saves.slice();
+    if (tucked.length + boxMachinery.length < 2) { quiets = quiets.concat(tucked); tucked = []; }
+    var more = null;
+    if (tucked.length + boxMachinery.length >= 2) {
+      more = document.createElement("button");
+      more.type = "button";
+      more.className = "tf-btn tf-quiet tf-more";
+      more.textContent = "⋯";
+      more.setAttribute("aria-label", "More");
+      more.setAttribute("aria-expanded", "false");
+      var sheet = document.createElement("div");
+      sheet.className = "tuck";
+      sheet.id = "tf-tuck";
+      sheet.hidden = true;
+      more.setAttribute("aria-controls", sheet.id);
+      tucked.forEach(function (b) { sheet.appendChild(b); });
+      boxMachinery.forEach(function (b) { sheet.appendChild(b); });
+      more.addEventListener("click", function () {
+        var open = sheet.hidden;
+        sheet.hidden = !open;
+        more.setAttribute("aria-expanded", open ? "true" : "false");
+        call(tray, "size");
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape" || sheet.hidden || !more.isConnected) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sheet.hidden = true;
+        more.setAttribute("aria-expanded", "false");
+        more.focus();
+        call(tray, "size");
+      }, true);
+      place(more);
+      place(sheet);
+      quiets.push(more);
+    }
+    try { tidy(root, quiets, sheet); } catch (e) { if (window.console) console.error(e); }
+    if (composer) {
+      if (!root.querySelector(".tf-rule, .tf-label, .pagebox")) {
+        var greeting = document.createElement("strong");
+        greeting.textContent = "What can I do for you?";
+        heading.prepend(greeting);
+      }
+      if (more && !saves.length) heading.appendChild(more);
+      if (heading.childElementCount) root.prepend(heading);
+      root.appendChild(composer);
+    }
+    try { pages(tray, root, pageBoxes); } catch (e) { if (window.console) console.error(e); }
+    try { watchScroll(); } catch (e) { if (window.console) console.error(e); }
+
+    return api;
+  };
+})();
+</script>

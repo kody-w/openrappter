@@ -59,6 +59,17 @@ fn opt<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
 }
 
+const FEEDBACK_HELP: &str = "Your own notes on how it went. They stay on this computer and are never sent.
+  openrappter --feedback on         start keeping notes
+  openrappter --feedback off        stop (notes already kept stay)
+  openrappter --feedback status     on or off, and how many notes
+  openrappter --feedback note \"<words>\" [--score 1-5]   keep a note
+  openrappter --feedback mark start|wow|stuck|done      mark a moment
+  openrappter --feedback show       read them back
+  openrappter --feedback export <file>   copy them to a file you can read first
+  openrappter --feedback clear      delete them
+Next: openrappter --feedback on";
+
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let i = args.iter().position(|a| a == "--feedback")?;
     let verb = args.get(i + 1).map(String::as_str).unwrap_or("status");
@@ -91,7 +102,14 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
         }
         "show" => {
             let all = read_all(home);
-            for e in &all { println!("{e}"); }
+            if crate::tell::json_wanted(args) { for e in &all { println!("{e}"); } return Some(0); }
+            if all.is_empty() { println!("No feedback notes yet."); }
+            for (i, e) in all.iter().enumerate() {
+                let when = e["t"].as_f64().map(|t| crate::record::local(t)).map(|s| s.get(..16).unwrap_or("").replace('T', " ")).unwrap_or_default();
+                let what = match e["kind"].as_str() { Some("mark") => format!("marked {}", e["mark"].as_str().unwrap_or("")), _ => e["text"].as_str().unwrap_or("").to_string() };
+                let extra = [e["pack"].as_str().map(|p| format!("pack {p}")), e["score"].as_u64().map(|n| format!("score {n} of 5"))].into_iter().flatten().collect::<Vec<_>>();
+                println!("{}. {when}: {what}{}", i + 1, if extra.is_empty() { String::new() } else { format!(" ({})", extra.join(", ")) });
+            }
             for (p, s) in time_to_wow(&all) { println!("time to wow{}: {s} s", if p.is_empty() { String::new() } else { format!(" ({p})") }); }
             0
         }
@@ -103,7 +121,8 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
             }
         }
         "clear" => { let _ = std::fs::remove_file(file(home)); println!("Feedback notes deleted."); 0 }
-        _ => { eprintln!("--feedback on|off|status|note|mark|show|export|clear"); 2 }
+        "help" | "--help" | "-h" => { println!("{FEEDBACK_HELP}"); 0 }
+        _ => { eprintln!("{FEEDBACK_HELP}"); 2 }
     };
     Some(code)
 }

@@ -1,0 +1,109 @@
+name: gates
+# The nine gates of ENGINEERING.md §3, on every pull request and every push to main. Each job is one gate so it can be
+# made a required check by name (branch protection is the owner's call and is not turned on from here).
+on:
+  pull_request:
+  push: { branches: [one] }
+permissions: { contents: read }
+concurrency: { group: "gates-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build-lint:
+    name: "gate: build + lint"
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: "1.100.1", components: clippy }
+      - run: cargo build --locked --all-targets
+      - name: no new warnings (ADR 0006)
+        run: |
+          cargo clippy --locked --all-targets 2> clippy.txt || true
+          python3 scripts/warn_ratchet.py clippy.txt
+
+  unit:
+    name: "gate: unit (85% on core)"
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: llvm-tools-preview }
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-llvm-cov }
+      - name: unit and stack tests in a throwaway HOME, with coverage
+        run: |
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          cargo llvm-cov --locked --lib --test stack --test keeper_contract --json --summary-only --output-path cov.json
+      - run: python3 scripts/coverage_gate.py cov.json
+
+  contract:
+    name: "gate: contract"
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: openrappter-mcp.v1 (provider) and the Brainstem and keeper fakes (consumer), empty HOME
+        run: |
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          cargo test --locked --test stack --test keeper_contract
+      - name: the recorded keeper envelopes still match rar-keeper.v1
+        run: python3 -c "import json,glob; [json.load(open(f))['schema']=='rar-keeper/1' or exit(f) for f in glob.glob('fakes/rar-keeper.v1/*.recorded.json')]"
+
+  layer-lint:
+    name: "gate: layer lint"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/layer_lint.py
+
+  brand-lint:
+    name: "gate: brand lint"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/brand_lint.py
+
+  privacy:
+    name: "gate: privacy"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: no personal paths, private names, tokens or secrets in added lines
+        env: { PRIVACY_DENY: "${{ secrets.PRIVACY_DENY }}", BOUNDARY_DENY: "${{ secrets.BOUNDARY_DENY }}" }
+        run: |
+          python3 scripts/privacy_check.py "origin/${{ github.base_ref || 'main' }}"
+          python3 scripts/boundary_check.py "origin/${{ github.base_ref || 'main' }}"
+
+  supply-chain:
+    name: "gate: supply chain + SBOM"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with: { command: check advisories licenses sources bans }
+      - name: lockfile committed and current
+        run: test -f Cargo.lock && cargo metadata --locked --format-version 1 > /dev/null
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-cyclonedx }
+      - run: cargo cyclonedx --format json --override-filename openrappter.sbom
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: "openrappter.sbom.json" }
+
+  secret-scan:
+    name: "gate: secret scan"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: gitleaks over this change (GitHub secret scanning and push protection are repo settings, on by the owner)
+        uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+
+  docs:
+    name: "gate: docs"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: python3 scripts/docs_check.py "origin/${{ github.base_ref || 'main' }}"

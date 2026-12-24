@@ -1,5 +1,5 @@
 //! Answering with no model (the "Shared Presents" and "Living Holograms" papers): when no mind can be reached,
-//! OpenRappter still answers, from what it can do without thinking. First a paid layer that answers offline; then
+//! OpenRappter still answers, from what it can do without thinking. First a downloaded layer that answers offline; then
 //! the record itself: a past answer to the same question, replayed and said to be from before; then a few fixed
 //! reflexes (the time, the date, what it can do). It never pretends to think: every answer says where it came from.
 
@@ -124,6 +124,9 @@ pub fn clock(asked: &str, now: (&str, &str)) -> Option<String> {
     None
 }
 
+/// The signed-out miss in the app, where the menu is. A terminal says `openrappter login` instead (login.rs).
+pub const SIGN_IN_GUI: &str = "I can't think until you sign in: open my menu and choose Sign me in. Until then I can check your free space or find big files.";
+
 fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>, signed_in: bool, replay: bool) -> String {
     let q = asked.to_lowercase();
     if let Some(t) = clock(asked, now) { return t; }
@@ -141,6 +144,30 @@ fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>,
     if q.contains("what can you do") || q.contains("help") {
         return "Right now I can tell you the time and date, check your free space, find big files, and repeat what I said before.".into();
     }
-    if !signed_in { return "I can't think until you sign in: open my menu and choose Sign me in. Until then I can check your free space or find big files.".into(); }
+    // Greetings and thanks come first: they are never a search of the notes ("thanks" vs "send thanks card").
+    let bare = q.trim().trim_end_matches(['?', '.', '!']);
+    if ["hi", "hello", "hey", "hi there", "hello there", "good morning", "good afternoon", "good evening", "thanks", "thank you", "thank you so much", "thanks a lot"].contains(&bare) {
+        return if bare.starts_with("thank") { "You're welcome.".into() }
+            else { "Hi! I can keep notes and reminders, tell the time and date, and work on files on this Mac. Say \"remind me tomorrow to ...\" or \"what's ready\".".into() };
+    }
+    // The person's own notes, word for word: "What are Acme's preferences?" finds the note about Acme.
+    if let Some(t) = crate::factbook::recall_about(&crate::factbook::FactBook::for_this_mind(home), asked) { return t; }
+    // "What are my reminders?": the reminders are notes with a due date; no model is needed to read them back.
+    let book = crate::factbook::FactBook::for_this_mind(home);
+    // "What's my sister's name?": one named thing ("sister") and a word like "name" is enough to find the note.
+    let one: Vec<String> = q.split(|c: char| !c.is_alphanumeric() && c != '\'').map(|w| w.trim_end_matches("'s").to_string())
+        .filter(|w| w.len() >= 4 && !["what", "whats", "what's", "where", "when", "which", "name", "number", "address", "called", "does", "have", "about", "tell", "your", "know", "remember", "please"].contains(&w.as_str())).collect();
+    // Only for a question: a bare word or a statement never reads notes back.
+    let question = q.trim_end().ends_with('?') || ["what", "who", "where", "when", "which", "how", "tell me", "do you", "did i", "show", "list"].iter().any(|w| q.trim_start().starts_with(w));
+    if question && one.len() == 1 {
+        let hits: Vec<String> = book.facts().into_iter().filter(|f| f.split(|c: char| !c.is_alphanumeric()).any(|x| x.eq_ignore_ascii_case(&one[0]))).collect();
+        if !hits.is_empty() { return format!("From your notes: {}", hits.iter().rev().take(3).rev().map(|f| f.trim_end_matches('.').to_string() + ".").collect::<Vec<_>>().join(" ")); }
+    }
+    if q.contains("reminder") || q.contains("remind me about") || (q.contains("remind") && (q.starts_with("what") || q.starts_with("show"))) {
+        let due: Vec<String> = book.facts().into_iter().filter(|f| f.contains("(due ")).collect();
+        return if due.is_empty() { "You have no reminders yet. Say \"remind me tomorrow to ...\" and I keep one.".into() }
+            else { format!("Your reminders:\n{}", due.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n")) };
+    }
+    if !signed_in { return SIGN_IN_GUI.into(); }
     "I can't think right now, and I haven't answered this before. Ask me again in a little while and I'll think it through.".into()
 }

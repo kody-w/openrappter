@@ -13,6 +13,17 @@ try:
 except ImportError:   # outside a Brainstem (a test, a judge): a stand-in with the same shape
     class BasicAgent:
         def __init__(self, name=None, metadata=None): self.name, self.metadata = name, metadata or {}
+
+__manifest__ = {
+    "schema": "rapp-agent/1.0",
+    "name": "@openrappter/controller_shelf_agent",
+    "version": "1.0.0",
+    "display_name": "Controller Shelf",
+    "description": "Find an already built controller on this computer when none of the built-in tools can do the job, and run it.",
+    "author": "OpenRappter",
+    "tags": [],
+    "category": "productivity",
+}
 ROOTS = [os.path.join(os.path.expanduser("~"), ".openrappter", "controllers")]
 EXTRA = os.path.join(os.path.expanduser("~"), ".openrappter", "controllers.txt")
 SKIP = {"openrappter_proof_agent.py"}

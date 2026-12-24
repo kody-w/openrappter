@@ -77,6 +77,17 @@ pub fn file_says_signed_in(text: &str, key: &str) -> bool {
     }
 }
 
+/// The ports to look on: `OPENRAPPTER_FIND_PORTS=8123,8124` instead of the plug's own range (tests use a random
+/// port). The person's own Brainstem ports 7071 and 7181 are never on an override list.
+pub fn scan_ports(h: &Health, over: Option<&str>) -> Vec<u16> {
+    match over.filter(|s| !s.trim().is_empty()) {
+        Some(list) => list.split(',').filter_map(|p| p.trim().parse::<u16>().ok()).filter(|p| !crate::brainstem::PERSON_PORTS.contains(p)).collect(),
+        // Tests, proofs and redirected homes never knock on the person's own Brainstem ports.
+        None if !crate::no_ui::allowed() => h.port_list().into_iter().filter(|p| !crate::mind::PERSON_PORTS.contains(p)).collect(),
+        None => h.port_list(),
+    }
+}
+
 impl Health {
     pub fn port_list(&self) -> Vec<u16> {
         match self.ports.as_slice() { [a, b] if b > a => (*a..=*b).collect(), p => p.to_vec() }
@@ -179,6 +190,7 @@ pub fn judge(plug: &Plug, seen: &Seen) -> Vec<Found> {
         return seen.answering.iter().map(|g| {
             let mut why = format!("answering on {}", ports_words(&g.ports));
             if let Some(f) = &g.folder { why.push_str(&format!(", from {}", short_home(f))); }
+            match seen.signed_in { Some(true) => why.push_str(", signed in"), Some(false) => why.push_str(", not signed in: run openrappter login"), None => {} }
             let state = if seen.signed_in == Some(false) { State::NotSignedIn } else { State::Ready };
             mk(state, why, g.ports.clone(), g.folder.clone())
         }).chain(busy).collect();
@@ -250,6 +262,7 @@ fn running() -> Vec<String> {
 
 /// GET a path on this computer; the JSON reply if it answered 200 within the time.
 pub fn get_local(port: u16, path: &str, wait: Duration) -> Option<Value> {
+    if !crate::no_ui::allowed() && crate::mind::PERSON_PORTS.contains(&port) { return None; }
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = TcpStream::connect_timeout(&addr, wait).ok()?;
     s.set_read_timeout(Some(wait)).ok()?; s.set_write_timeout(Some(wait)).ok()?;
@@ -267,6 +280,9 @@ pub fn get_local(port: u16, path: &str, wait: Duration) -> Option<Value> {
 
 /// Which ports are open, many at once (a closed port on this computer says no at once).
 fn open_ports(ports: &[u16]) -> Vec<u16> {
+    let quiet = !crate::no_ui::allowed();
+    let ports: Vec<u16> = ports.iter().copied().filter(|p| !(quiet && crate::mind::PERSON_PORTS.contains(p))).collect();
+    let ports = ports.as_slice();
     let chunks: Vec<Vec<u16>> = ports.chunks(ports.len().div_ceil(32).max(1)).map(|c| c.to_vec()).collect();
     let hands: Vec<_> = chunks.into_iter().map(|c| std::thread::spawn(move || {
         c.into_iter().filter(|p| TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], *p)), Duration::from_millis(1000)).is_ok()).collect::<Vec<u16>>()
@@ -275,8 +291,8 @@ fn open_ports(ports: &[u16]) -> Vec<u16> {
     out.sort(); out
 }
 
-fn ask_health(h: &Health) -> (Vec<Group>, Vec<Group>) {
-    let open = open_ports(&h.port_list());
+fn ask_health(h: &Health) -> (Vec<Group>, Vec<Group>, Option<bool>) {
+    let open = open_ports(&scan_ports(h, std::env::var("OPENRAPPTER_FIND_PORTS").ok().as_deref()));
     // One second each, then three, then eight for a port that was open but slow, all at once. Only the slow ones
     // wait longer. On a busy computer one second twice was not enough: the count of Brainstems changed from one look
     // to the next (5, then 6, then 5), and a list that changes by itself cannot be trusted.
@@ -291,7 +307,14 @@ fn ask_health(h: &Health) -> (Vec<Group>, Vec<Group>) {
         Some(_) => silent.iter().filter_map(|p| Some((*p, folder_of_port(*p)?))).collect(),
         None => vec![],
     };
-    (group(h, &replies), busy_groups(h, &folders))
+    (group(h, &replies), busy_groups(h, &folders), health_signed_in(&replies))
+}
+
+/// What the answers themselves say about sign-in (a Brainstem's `"copilot": "✓"`): signed in when any one is, None
+/// when no answer says. The same rule `--estate` uses, so `--find`, `--estate` and `--say` agree.
+pub fn health_signed_in(replies: &[(u16, Value)]) -> Option<bool> {
+    let said: Vec<bool> = replies.iter().filter_map(|(_, v)| v["copilot"].as_str().map(|c| c == "\u{2713}" || c == "ok")).collect();
+    if said.is_empty() { None } else { Some(said.contains(&true)) }
 }
 
 /// The folder the program holding this port runs in.
@@ -351,10 +374,10 @@ pub fn look(plug: &Plug, dirs: &[PathBuf], procs: &[String]) -> Seen {
     let command = d.commands.iter().find_map(|c| which(c, dirs)).map(|p| p.to_string_lossy().into_owned());
     let app = d.apps.iter().map(|a| a.replace('~', &crate::needs::home().to_string_lossy())).find(|a| Path::new(a).exists());
     let process = d.processes.iter().any(|p| procs.iter().any(|r| r == p));
-    let (answering, busy) = d.health.as_ref().map(ask_health).unwrap_or_default();
+    let (answering, busy, health_signed) = d.health.as_ref().map(ask_health).unwrap_or_default();
     let installed = command.is_some() || app.is_some() || process || !answering.is_empty() || !busy.is_empty();
     // Sign-in commands can be slow to start (a big program); they get three seconds, the rest one.
-    let signed_in = match (&plug.signed_in, installed) { (Some(s), true) => check_signed_in(s, dirs, Duration::from_secs(8)), _ => None };
+    let signed_in = match (&plug.signed_in, installed) { (Some(s), true) => check_signed_in(s, dirs, Duration::from_secs(8)), _ => health_signed };
     let busy_on_for = busy.iter().filter_map(|g| Some((g.folder.clone()?, age_of_port(*g.ports.first()?)?))).collect();
     Seen { command, app, process, answering, busy, busy_on_for, signed_in }
 }

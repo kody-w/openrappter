@@ -102,11 +102,42 @@ pub const TEACH: &[(&str, &[u8])] = &[
     ("tests.json", include_bytes!("../controllers/teach/tests.json")),
 ];
 /// The five built-ins: name, the line people read, the files.
+pub const DECIDE: &[(&str, &[u8])] = &[
+    ("chain.jsonl", include_bytes!("../controllers/decide/chain.jsonl")),
+    ("controller.json", include_bytes!("../controllers/decide/controller.json")),
+    ("decide_agent.py", include_bytes!("../controllers/decide/decide_agent.py")),
+    ("index.html", include_bytes!("../controllers/decide/index.html")),
+    ("proof/self-check.json", include_bytes!("../controllers/decide/proof/self-check.json")),
+    ("rapp.py", include_bytes!("../controllers/decide/rapp.py")),
+    ("test_decide.py", include_bytes!("../controllers/decide/test_decide.py")),
+    ("tests.json", include_bytes!("../controllers/decide/tests.json")),
+];
+pub const ASK: &[(&str, &[u8])] = &[
+    ("ask_agent.py", include_bytes!("../controllers/ask/ask_agent.py")),
+    ("chain.jsonl", include_bytes!("../controllers/ask/chain.jsonl")),
+    ("controller.json", include_bytes!("../controllers/ask/controller.json")),
+    ("index.html", include_bytes!("../controllers/ask/index.html")),
+    ("proof/self-check.json", include_bytes!("../controllers/ask/proof/self-check.json")),
+    ("test_ask.py", include_bytes!("../controllers/ask/test_ask.py")),
+    ("tests.json", include_bytes!("../controllers/ask/tests.json")),
+];
+pub const RELAY: &[(&str, &[u8])] = &[
+    ("relay_agent.py", include_bytes!("../controllers/relay/relay_agent.py")),
+    ("test_relay.py", include_bytes!("../controllers/relay/test_relay.py")),
+    ("chain.jsonl", include_bytes!("../controllers/relay/chain.jsonl")),
+    ("controller.json", include_bytes!("../controllers/relay/controller.json")),
+    ("index.html", include_bytes!("../controllers/relay/index.html")),
+    ("tests.json", include_bytes!("../controllers/relay/tests.json")),
+    ("proof/self-check.json", include_bytes!("../controllers/relay/proof/self-check.json")),
+];
 pub const BUILT_INS: &[(&str, &str, &[(&str, &[u8])])] = &[
+    ("relay", "Ask the assistant you connected in OpenRappter.", RELAY),
     ("find", "Finds the assistants, tools and accounts on this computer and makes each one a controller.", FIND),
     ("tidy", "Keeps this computer healthy. It fixes things only with your yes.", TIDY),
     ("record", "Keeps every run, lesson and version, so you can replay any of them.", RECORD),
     ("switch", "Picks who answers you. It falls back to a helper on this computer when free help runs out.", SWITCH),
+    ("decide", "Asks you one thing at a time, in plain words, with my pick first.", DECIDE),
+    ("ask", "Shows what I can do right now; one tap each.", ASK),
     ("teach", "Learns a new job from one chat and fits your controllers to how you work.", TEACH),
 ];
 /// Older names kept working: each points at the built-in that now keeps its promise.

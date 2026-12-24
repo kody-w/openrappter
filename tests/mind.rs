@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -188,11 +187,20 @@ fn hungry_kernel_is_hungry_not_crash() {
 #[test]
 fn runner_attaches_to_first_live_candidate() {
     let k = FakeKernel::new();
-    let mut runner = MindRunner::with_env(PathBuf::from("/nonexistent"), None, &HashMap::from([("OPENRAPPTER_MIND".to_string(), k.url())]));
+    let mut runner = MindRunner::with_env(&HashMap::from([("OPENRAPPTER_MIND".to_string(), k.url())]));
     runner.candidates.insert(0, "http://127.0.0.1:1".into());   // a dead one first
     let attached = runner.attach();
     assert_eq!(attached.and_then(|a| a.0.port()), Some(k.port));
     k.stop();
+}
+
+#[test]
+fn runner_tries_only_the_named_mind_and_the_persons_brainstem() {
+    // A named mind comes first; the retired kernel port is never a candidate any more, and a test never reaches 7071.
+    let env = HashMap::from([("OPENRAPPTER_MIND".to_string(), "http://127.0.0.1:18795".to_string())]);
+    let runner = MindRunner::with_env(&env);
+    assert_eq!(runner.candidates.first().map(String::as_str), Some("http://127.0.0.1:18795"));
+    assert!(runner.candidates.iter().all(|c| !c.ends_with(":18790") && !c.ends_with(":7071")), "{:?}", runner.candidates);
 }
 
 // ---- MindProtocolRegressionTests ----
@@ -292,22 +300,19 @@ fn device_code_requires_safe_page_and_nonempty_code() {
 }
 
 #[test]
-fn the_creatures_own_mind_is_given_the_shelf_agent_and_no_other_folder_is_touched() {
+fn the_migration_gives_the_brainstem_its_hands_and_undo_takes_back_only_those() {
     let root = std::env::temp_dir().join(format!("or-hands-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let kernel = root.join("kernel");
-    // Before the mind's own Brainstem is there, nothing is made up.
-    std::fs::create_dir_all(&kernel).unwrap();
-    assert!(!openrappter::mind::carry_hands(&kernel));
-    assert!(!kernel.join("src").exists());
-    let agents = kernel.join("src/rapp_brainstem/agents");
+    let agents = root.join("brainstem/agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("other_agent.py"), "x").unwrap();
-    assert!(openrappter::mind::carry_hands(&kernel));
+    let p = openrappter::migrate::Paths { retired_agents: root.join("kernel/src/agents"), brainstem_agents: agents.clone(), backups: root.join("home/migrations") };
+    let (id, _) = openrappter::migrate::apply(&p).unwrap();
     assert!(std::fs::read_to_string(agents.join("shelf_agent.py")).unwrap().contains("class ShelfAgent"));
     assert!(std::fs::read_to_string(agents.join("controller_shelf_agent.py")).unwrap().contains("class ControllerShelfAgent"));
     assert!(std::fs::read_to_string(agents.join("show_page_agent.py")).unwrap().contains("class ShowPageAgent"));
-    assert_eq!(std::fs::read_to_string(agents.join("other_agent.py")).unwrap(), "x");
-    assert!(root.join("program").is_file(), "the creature notes where it is, for when the computer starts the mind");
+    openrappter::migrate::undo(&p, &id).unwrap();
+    let left: Vec<_> = std::fs::read_dir(&agents).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, vec![std::ffi::OsString::from("other_agent.py")]);
     let _ = std::fs::remove_dir_all(&root);
 }

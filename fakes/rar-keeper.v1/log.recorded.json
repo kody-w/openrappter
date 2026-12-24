@@ -1,0 +1,120 @@
+{
+  "command": "log",
+  "data": {
+    "entries": [
+      {
+        "action": "deck-use",
+        "at": "2026-12-14T13:56:47Z",
+        "deck": "Hatchling",
+        "id": "d-20261214-135647",
+        "kept": [],
+        "previous": {},
+        "removed": [],
+        "said": "Loaded the Hatchling deck: 3 agents are in your Brainstem now. (undo: rar-keeper undo --last)",
+        "undone": false,
+        "written": [
+          {
+            "path": "~/.brainstem/src/rapp_brainstem/agents/controller_shelf_agent.py",
+            "sha256": "6d6c1a9149354e7722b4a6b3a9fd6d887aa260f3b90c785b9d18146921be6d43"
+          },
+          {
+            "path": "~/.brainstem/src/rapp_brainstem/agents/shelf_agent.py",
+            "sha256": "ea9528345ece701b70cf4b1466cd8df13322e5f2c96cb91751da01faa06fc11b"
+          },
+          {
+            "path": "~/.brainstem/src/rapp_brainstem/agents/show_page_agent.py",
+            "sha256": "120d056735e2031a421f9f2f95b61d92d31662ff0c61f55c7af9ff0101f3880c"
+          }
+        ]
+      },
+      {
+        "action": "file",
+        "at": "2026-12-14T13:56:46Z",
+        "branch": null,
+        "by": "person",
+        "commit": "f1ef50aacd41f4bf9ed8953e04feaea17d0a2246",
+        "files": [
+          {
+            "file": "orphans/@me/openrappter-rappter/show_page_agent.py.card.Hatchling",
+            "name": "show_page_agent.py.card.Hatchling",
+            "origin": "~/.openrappter/rappter/deck/show_page_agent.py.card.Hatchling",
+            "rapp": false,
+            "replaced": false,
+            "sha256": "12f1f0e2e343d8652c0640b3fe5581776b943e8f1f04b92cd3bbaeadd11b8316",
+            "shas": [
+              "12f1f0e2e343d8652c0640b3fe5581776b943e8f1f04b92cd3bbaeadd11b8316"
+            ]
+          }
+        ],
+        "id": "f-20261214-135646",
+        "pr": null,
+        "rar": "local:~/.rar-keeper/home-rar",
+        "tree": "~/.rar-keeper/home-rar",
+        "undone": false
+      },
+      {
+        "action": "file",
+        "at": "2026-12-14T13:56:46Z",
+        "branch": null,
+        "by": "person",
+        "commit": "00d9f1f591b5480167e940d5406b93bff8970954",
+        "files": [
+          {
+            "file": "orphans/@me/openrappter-rappter/shelf_agent.py.card.Hatchling",
+            "name": "shelf_agent.py.card.Hatchling",
+            "origin": "~/.openrappter/rappter/deck/shelf_agent.py.card.Hatchling",
+            "rapp": false,
+            "replaced": false,
+            "sha256": "e71413ead294a4e02d3565a4f325e82924470caa76425dd11daeb30f29d43e77",
+            "shas": [
+              "e71413ead294a4e02d3565a4f325e82924470caa76425dd11daeb30f29d43e77"
+            ]
+          }
+        ],
+        "id": "f-20261214-135646",
+        "pr": null,
+        "rar": "local:~/.rar-keeper/home-rar",
+        "tree": "~/.rar-keeper/home-rar",
+        "undone": false
+      },
+      {
+        "action": "file",
+        "at": "2026-12-14T13:56:46Z",
+        "branch": null,
+        "by": "person",
+        "commit": "53e4977d729de76549ab36953f8dfc6e5c06781a",
+        "files": [
+          {
+            "file": "orphans/@me/openrappter-rappter/controller_shelf_agent.py.card.Hatchling",
+            "name": "controller_shelf_agent.py.card.Hatchling",
+            "origin": "~/.openrappter/rappter/deck/controller_shelf_agent.py.card.Hatchling",
+            "rapp": false,
+            "replaced": false,
+            "sha256": "bb00b0dfc58ab8b42c83489e90c13be44ca4f8ae56619d6c583aa0064180dc67",
+            "shas": [
+              "bb00b0dfc58ab8b42c83489e90c13be44ca4f8ae56619d6c583aa0064180dc67"
+            ]
+          }
+        ],
+        "id": "f-20261214-135646",
+        "pr": null,
+        "rar": "local:~/.rar-keeper/home-rar",
+        "tree": "~/.rar-keeper/home-rar",
+        "undone": false
+      },
+      {
+        "action": "connect",
+        "ais": [
+          "brainstem"
+        ],
+        "at": "2026-12-14T13:56:45Z",
+        "id": "c-20261214-135645",
+        "said": "Connected your Brainstem, so you can just ask them. (undo: rar-keeper disconnect)",
+        "undone": false
+      }
+    ]
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

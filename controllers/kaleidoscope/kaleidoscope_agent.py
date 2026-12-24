@@ -45,8 +45,8 @@ def generations():
     return out
 
 def _mind():
-    for url in [os.environ.get("OPENRAPPTER_MIND", ""), "http://127.0.0.1:%s" % os.environ.get("OPENRAPPTER_OWN_PORT", "18790")]:
-        if not url: continue
+    named = os.environ.get("OPENRAPPTER_MIND", "")  # a named mind is the only one asked; never fall through to the person's kernel
+    for url in [named] if named else ["http://127.0.0.1:%s" % os.environ.get("OPENRAPPTER_OWN_PORT", "18790")]:
         try:
             urllib.request.urlopen(url.rstrip("/") + "/health", timeout=3); return url.rstrip("/")
         except Exception: continue

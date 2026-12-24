@@ -132,13 +132,13 @@ fn plain_failure(e: &CreatureFailure) -> &'static str {
 /// The one line `--say` prints when its Brainstem gives no answer: plain words, never the program's own error name.
 pub fn say_failure(e: &CreatureFailure) -> &'static str {
     match e {
-        CreatureFailure::Hungry => "Its Brainstem is running but not signed in. Open OpenRappter and choose Sign me in.",
+        CreatureFailure::Hungry => "Sign in to let me think with AI: run openrappter login. Meanwhile I will keep your notes and work on files on this Mac.",
         CreatureFailure::NoCopilot => COPILOT_LINE,
         CreatureFailure::ToolsMissing => "Its Brainstem is missing a tool it needs. Open OpenRappter to set it up.",
         _ => "No Brainstem answered on this computer. Open OpenRappter to start its own, then ask again.",
     }
 }
-const COPILOT_LINE: &str = "This GitHub account has no Copilot. Enable Copilot for it, then open OpenRappter and choose Sign me in.";
+const COPILOT_LINE: &str = "This GitHub account has no Copilot. Enable Copilot for it, then run: openrappter login.";
 
 /// Files the reply says it saved: `Saved: <path>` lines first, then any full path in the reply that exists now and
 /// was changed after the job started.
@@ -457,6 +457,6 @@ mod say_failure_words {
             assert!(!w.contains(&format!("{e:?}")), "{w}");
             assert!(w.ends_with('.'));
         }
-        assert!(say_failure(&CreatureFailure::Hungry).contains("Sign me in"));
+        assert!(say_failure(&CreatureFailure::Hungry).contains("openrappter login"));
     }
 }

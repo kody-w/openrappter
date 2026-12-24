@@ -1,0 +1,24 @@
+# bundle.lock — Your AI lives on.
+# The one set of versions known to work together (ENGINEERING.md §7). Only the top layer keeps it, and it moves only
+# after the stack end-to-end tests pass (.github/workflows/stack-e2e.yml). One entry per line: <key> <value...>.
+# Assets: <component>.<platform> <file> <sha256>  ("-" = no release yet; the installer refuses it).
+schema openrappter-bundle/1
+channel nightly
+released false
+passed_e2e -
+openrappter.repo kody-w/openrappter
+openrappter.version unreleased
+openrappter.darwin-universal openrappter-mac-universal.tar.gz -
+openrappter.linux-x86_64 openrappter-linux-x86_64.tar.gz -
+openrappter.windows-x86_64 openrappter-windows-x64.zip -
+rar-keeper.repo kody-w/rar-keeper
+rar-keeper.version unreleased
+rar-keeper.contract rar-keeper.v1
+rar-keeper.darwin-arm64 rar-keeper-aarch64-apple-darwin.tar.gz -
+rar-keeper.darwin-x86_64 rar-keeper-x86_64-apple-darwin.tar.gz -
+rar-keeper.linux-x86_64 rar-keeper-x86_64-unknown-linux-gnu.tar.gz -
+rar-keeper.windows-x86_64 rar-keeper-x86_64-pc-windows-msvc.zip -
+# The Brainstem is installed and kept by RarKeeper from this distribution tag (the installer's own --version flag).
+# An existing Brainstem from another distribution is adopted as it is: never re-pointed, reinstalled or downgraded.
+brainstem.repo kody-w/rapp-installer
+brainstem.tag brainstem-v0.6.16

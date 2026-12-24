@@ -272,6 +272,59 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
             Err(e) => { eprintln!("Could not write {to}: {e}"); 1 }
         });
     }
-    println!("{}", plain_all(&r));
+    if crate::tell::json_wanted(args) { println!("{}", json(&r)); return Some(0); }
+    let mut lines: Vec<String> = wins_line(&wins(home, 7.0)).into_iter().collect();
+    lines.extend(r.events.iter().map(said));
+    if r.events.is_empty() { lines.push("Nothing in the record for that time.".into()); }
+    if r.skipped > 0 { lines.push(format!("{} line{} could not be read and {} skipped.", r.skipped, if r.skipped == 1 { "" } else { "s" }, if r.skipped == 1 { "was" } else { "were" })); }
+    let waiting = crate::inbox::waiting(home).len();
+    let t = crate::tell::Tell { lines, ..Default::default() }.saved(&dir(home))
+        .next(if waiting > 0 { "openrappter inbox" } else if r.events.is_empty() { "pack list" } else { "openrappter --record --since 7d" });
+    println!("{}", t.plain());
     Some(0)
+}
+
+/// The person's wins over the last `days` days, counted from the Record: plans and drafts made (files saved by pack,
+/// hatch, draft and plan events), items approved in the inbox, and tasks ticked (`- [x]`) in those saved files.
+#[derive(Debug, Default, PartialEq)]
+pub struct Wins { pub plans: usize, pub drafts: usize, pub approved: usize, pub tasks_done: usize }
+
+pub fn wins(home: &Path, days: f64) -> Wins {
+    let r = read_since(home, days * 86400.0);
+    let mut seen = HashSet::new();
+    let mut w = Wins::default();
+    for e in &r.events {
+        if e.kind == "approved" { w.approved += 1; continue; }
+        if !["pack", "hatch", "draft", "plan"].contains(&e.kind.as_str()) { continue; }
+        for f in &e.refs {
+            if !seen.insert(f.clone()) { continue; }
+            let p = Path::new(f);
+            if !p.is_file() { continue; }
+            let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if name.contains("plan") { w.plans += 1; } else { w.drafts += 1; }
+            let text = std::fs::read_to_string(p).unwrap_or_default();
+            w.tasks_done += text.lines().filter(|l| { let t = l.trim_start().trim_start_matches(['-', '*']).trim_start(); t.starts_with("[x]") || t.starts_with("[X]") }).count();
+        }
+    }
+    w
+}
+
+/// "This week: 3 plans, 2 drafts, 2 approved, 14 tasks done." None when there is nothing yet.
+pub fn wins_line(w: &Wins) -> Option<String> {
+    let n = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
+    let mut parts = vec![];
+    if w.plans > 0 { parts.push(n(w.plans, "plan", "plans")); }
+    if w.drafts > 0 { parts.push(n(w.drafts, "draft", "drafts")); }
+    if w.approved > 0 { parts.push(format!("{} approved", w.approved)); }
+    if w.tasks_done > 0 { parts.push(n(w.tasks_done, "task done", "tasks done")); }
+    (!parts.is_empty()).then(|| format!("This week: {}.", parts.join(", ")))
+}
+
+/// One sentence for an event, for a person: `21:03 Daily Ops Pack: ran Daily Ops Pack on todo.txt. Files: ~/...`.
+pub fn said(e: &Event) -> String {
+    let mut s = format!("{} {}: {}", e.time.get(11..16).unwrap_or(""), e.who, e.what.trim_end_matches('.'));
+    s.push('.');
+    if !e.refs.is_empty() { s.push_str(&format!(" Files: {}.", e.refs.iter().map(|r| crate::tell::short_path(Path::new(r))).collect::<Vec<_>>().join(", "))); }
+    if !e.undo.is_empty() { s.push_str(&format!(" To undo: {}.", undo_command(&e.undo))); }
+    s
 }

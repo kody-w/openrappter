@@ -1,4 +1,4 @@
-//! The first minutes with OpenRappter Pack (docs/onboarding.md): pick a starter pack in two taps (or "just ask me"),
+//! The first minutes with OpenRappter (docs/onboarding.md): pick a starter pack in two taps (or "just ask me"),
 //! optionally give it something you're working on, watch the pack do a sample task, hatch it, and see its first task
 //! run on your own content, side by side with what one helper alone would have handed back.
 //!
@@ -409,6 +409,15 @@ pub fn events(home: &Path) -> Vec<Value> {
     std::fs::read_to_string(log_path(home)).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
+/// The quickest wow of a pack run from the command line (`<home>/synapse/packs/<id>.first-run.json`), in seconds.
+pub fn pack_wow(home: &Path) -> Option<f64> {
+    std::fs::read_dir(home.join("synapse/packs")).ok()?.flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".first-run.json"))
+        .filter_map(|e| serde_json::from_slice::<Value>(&std::fs::read(e.path()).ok()?).ok())
+        .filter(|v| v["wow"] == true).filter_map(|v| v["time_to_wow_s"].as_f64())
+        .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.min(x))))
+}
+
 /// Seconds from the welcome to the first wow, from the local log.
 pub fn time_to_wow(home: &Path) -> Option<f64> {
     let ev = events(home);
@@ -611,7 +620,7 @@ ul.notes{max-height:220px;overflow:auto;padding-left:18px}.k{color:var(--mute);f
 /// How a page talks to the app: one ask, the same words a person could type.
 const BRIDGE: &str = r#"
 var rid=1;function ask(t){try{parent.postMessage({jsonrpc:"2.0",id:rid++,method:"ui/message",params:{role:"user",content:[{type:"text",text:t}]}},"*")}catch(e){}var n=document.getElementById('sent');if(n){n.textContent='Sent: '+t.split('\n')[0];}}
-try{parent.postMessage({jsonrpc:"2.0",id:rid++,method:"ui/initialize",params:{protocolVersion:"2026-01-26",appInfo:{name:"OpenRappter Pack",version:"1"},appCapabilities:{}}},"*");parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}},"*")}catch(e){}
+try{parent.postMessage({jsonrpc:"2.0",id:rid++,method:"ui/initialize",params:{protocolVersion:"2026-01-26",appInfo:{name:"OpenRappter",version:"1"},appCapabilities:{}}},"*");parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}},"*")}catch(e){}
 var voices=false;function say(who,t,i){if(!voices||!window.speechSynthesis)return;var u=new SpeechSynthesisUtterance(who+'. '+t);u.pitch=[1,1.25,0.85,1.1][i%4];u.rate=1.08;speechSynthesis.speak(u)}
 "#;
 
@@ -619,8 +628,191 @@ fn page(title: &str, body: &str, script: &str) -> String {
     format!("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{STYLE}</style></head><body><div class=\"wrap\">{body}<p class=\"k\" id=\"sent\"></p></div><script>{BRIDGE}{script}</script></body></html>", esc(title))
 }
 
-/// The welcome: two taps, a recommendation, "watch it first" or "hatch my pack"; or "just ask me".
+fn fingerprint(source: &crate::kept::Source) -> String {
+    let files: Vec<_> = source.files.iter().map(|path| {
+        let log = if path.is_dir() { path.join("events.jsonl") } else { path.clone() };
+        let stamp = log.metadata().ok().map(|m| (m.len(), m.modified().ok()));
+        (log, stamp)
+    }).collect();
+    crate::premium::sha256_hex(format!("{:?}{files:?}", source.name).as_bytes())
+}
+
+pub(crate) fn ticket() -> String {
+    use std::hash::BuildHasher;
+    let nonce = || std::collections::hash_map::RandomState::new().hash_one(now_ms());
+    format!("{:016x}{:016x}", nonce(), nonce())
+}
+
+fn clients() -> Vec<Value> {
+    let dirs = crate::find::search_dirs();
+    [("Claude Code", "claude"), ("Copilot CLI", "copilot"), ("Hermes Agent", "hermes")]
+        .into_iter().filter_map(|(name, cmd)| {
+            let mut program = crate::find::which(cmd, &dirs)?;
+            if cfg!(windows) && !program.is_file() { program.set_extension("exe"); }
+            program.is_absolute().then(|| json!({"name":name,"program":program}))
+        }).collect()
+}
+
+pub(crate) fn client_offer(home: &Path, question: Option<&str>) -> Value {
+    let found = clients();
+    let active = crate::settings::get(home, "relay");
+    if found.is_empty() && active.is_none() { return Value::Null; }
+    let key = ticket();
+    let record = json!({"at":now_ms(),"clients":found,"active":active,"key":key,"question":question});
+    let path = if question.is_some() { dir(home).join("retry.json") } else { dir(home).join(format!("clients-{key}")) };
+    if std::fs::create_dir_all(dir(home)).and_then(|_| crate::kept::write_private(&path, record.to_string().as_bytes())).is_err() {
+        return Value::Null;
+    }
+    let names: Vec<_> = found.iter().map(|c| &c["name"]).collect();
+    json!({"key":key,"names":names,"active":active.map(|c| c["name"].clone()),"question":question})
+}
+
+pub(crate) fn connect(home: &Path, choice: &str, retry: bool) -> String {
+    let expired = if retry { "Nothing sent. That choice is no longer current." } else { "Nothing changed. Say “show my AIs” for a fresh choice." };
+    let Some((key, pick)) = choice.split_once(' ') else { return expired.into() };
+    if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) { return expired.into(); }
+    let path = if retry { dir(home).join("retry.json") } else { dir(home).join(format!("clients-{key}")) };
+    let Some(record) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return expired.into() };
+    if record["key"] != key || retry != record["question"].is_string()
+        || std::fs::remove_file(path).is_err() || now_ms().checked_sub(record["at"].as_u64().unwrap_or(0)).is_none_or(|age| age > 900_000)
+        || record["active"] != crate::settings::get(home, "relay").unwrap_or(Value::Null) {
+        return expired.into();
+    }
+    if retry && pick == "cancel" { return "Nothing sent to another AI.".into(); }
+    let Ok(i) = pick.parse::<usize>() else { return expired.into() };
+    let Some(mut selected) = clients().get(i).cloned() else { return expired.into() };
+    if record["clients"][i] != selected { return expired.into(); }
+    if !crate::mind::controllers_home(home) || !home.join("controllers/relay/relay_agent.py").is_file() {
+        return "I couldn't set up the connection.".into();
+    }
+    if retry && record["active"]["program"] == selected["program"] && record["active"]["name"] == selected["name"] {
+        selected = record["active"].clone();
+    } else {
+        selected["thread"] = json!(ticket());
+        if crate::settings::set(home, "relay", Some(selected.clone())).is_err() { return expired.into(); }
+        let _ = std::fs::remove_file(dir(home).join("retry.json"));
+    }
+    if let Some(question) = record["question"].as_str() {
+        return relay(home, question, &selected);
+    }
+    let line = format!("I'll send new questions to {}. Say “show my AIs” to switch or disconnect.", selected["name"].as_str().unwrap_or_default());
+    if let Some(page) = recovery_page(home) { return with_page(&line, page); }
+    let offer = history_offer(home);
+    if offer.is_null() { line } else { with_page(&line, welcome_with(offer)) }
+}
+
+pub(crate) fn connections(home: &Path) -> String {
+    let offer = client_offer(home, None);
+    if offer.is_null() { return "I couldn't find a supported assistant to connect here.".into(); }
+    with_page("Choose who answers new questions.", welcome_with(json!({"clients":offer})))
+}
+
+pub(crate) fn relay(home: &Path, question: &str, selected: &Value) -> String {
+    let Some(thread) = selected["thread"].as_str() else { return connections(home) };
+    let _ = std::fs::remove_file(dir(home).join("retry.json"));
+    if question.len() > 60000 { return "That question is too long. Nothing sent.".into(); }
+    let reply = crate::builtins::run_quiet(home, "relay", "ask", &json!({"text":question,"thread":thread}));
+    if let Some(answer) = reply.as_ref().and_then(|r| r["answer"].as_str()) {
+        return answer.replace(crate::ui_page::MARK, "");
+    }
+    let line = reply.as_ref().and_then(|r| r["line"].as_str()).unwrap_or("The connected assistant didn't answer.");
+    if crate::settings::get(home, "relay").as_ref() != Some(selected) { return line.into(); }
+    let offer = client_offer(home, Some(question));
+    if offer.is_null() { return line.into(); }
+    with_page(line, welcome_with(json!({"clients":offer})))
+}
+
+fn history_offer(home: &Path) -> Value {
+    crate::kept::automatic_history(home);
+    let sources = crate::kept::discovered();
+    if sources.is_empty() { return Value::Null; }
+    let id = ticket();
+    let digest = sources.iter().map(fingerprint).collect::<Vec<_>>().join(",");
+    let path = dir(home).join(format!("offer-{id}"));
+    let record = format!("{} {digest}", now_ms());
+    if std::fs::create_dir_all(dir(home)).and_then(|_| crate::kept::write_private(&path, record.as_bytes())).is_err() {
+        return json!({"error":true});
+    }
+    let names: Vec<_> = sources.iter().map(|s| json!({"name":s.name,"count":s.files.len()})).collect();
+    json!({"sources":names, "id":id})
+}
+
+fn history_choice(home: &Path, choice: &str) -> String {
+    let expired = "That offer is no longer current. Open Welcome for a fresh count.";
+    let Some((action, rest)) = choice.split_once(' ') else { return expired.into(); };
+    let (id, selected) = rest.split_once(' ').unwrap_or((rest, ""));
+    if !matches!(action, "keep" | "skip") || id.len()!=32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { return expired.into(); }
+    let path = dir(home).join(format!("offer-{id}"));
+    let Ok(record) = std::fs::read_to_string(&path) else { return expired.into(); };
+    if std::fs::remove_file(path).is_err() { return expired.into(); }
+    if action=="skip" { return "No chats were imported.".into(); }
+    let Some((issued, digest)) = record.split_once(' ') else { return expired.into(); };
+    if now_ms().saturating_sub(issued.parse().unwrap_or(0)) > 900_000 {
+        return with_page("I refreshed the list. Nothing was imported.", welcome_page(home));
+    }
+    let mut sources = crate::kept::discovered();
+    let expected: Vec<_> = digest.split(',').collect();
+    let indices = if selected == "all" {
+        (0..sources.len()).collect::<Vec<_>>()
+    } else {
+        let Ok(indices) = selected.split(',').map(str::parse::<usize>).collect::<Result<Vec<_>, _>>() else { return expired.into() };
+        indices
+    };
+    if sources.len() != expected.len() || indices.iter().any(|&i| i >= sources.len() || expected[i] != fingerprint(&sources[i])) {
+        return with_page("The list changed. Nothing was imported.", welcome_page(home));
+    }
+    sources = sources.into_iter().enumerate().filter_map(|(i,s)| indices.contains(&i).then_some(s)).collect();
+    match crate::kept::import_discovered(home, &sources) {
+        Ok((n, skipped, text)) => {
+            let mut summary = format!("{n} {} saved on this computer.", if n == 1 { "chat" } else { "chats" });
+            if skipped > 0 { summary.push_str(&format!(" {skipped} skipped.")); }
+            if text.is_empty() { return summary; }
+            if crate::kept::write_private(&dir(home).join("handoff.txt"), text.as_bytes()).is_err() { return summary; }
+            recovery_page(home).map_or_else(|| summary.clone(), |page| with_page(&summary, page))
+        }
+        Err(_) => with_page("Import stopped. Previously saved copies are still here.", welcome_page(home)),
+    }
+}
+
+// Retain one local excerpt, not a copy per approval. New previews invalidate older buttons.
+fn recovery_page(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir(home).join("handoff.txt")).ok()?;
+    let key = ticket();
+    let active = crate::settings::get(home, "relay");
+    let record = json!({"at":now_ms(),"provider":active,"key":key,"digest":crate::premium::sha256_hex(text.as_bytes())});
+    crate::kept::write_private(&dir(home).join("resume.json"), record.to_string().as_bytes()).ok()?;
+    Some(welcome_with(json!({"latest":text,"resume":key,"provider":record["provider"]["name"]})))
+}
+
+pub(crate) fn take_handoff(home: &Path, key: &str) -> Option<(String, Value)> {
+    if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    let path = dir(home).join("resume.json");
+    let record = std::fs::read_to_string(&path).ok()?;
+    let data: Value = serde_json::from_str(&record).ok()?;
+    if data["key"] != key || data["provider"] != crate::settings::get(home, "relay").unwrap_or(Value::Null)
+        || now_ms().checked_sub(data["at"].as_u64()?)? > 900_000 { return None; }
+    let text = std::fs::read_to_string(dir(home).join("handoff.txt")).ok()?;
+    if data["digest"] != crate::premium::sha256_hex(text.as_bytes()) { return None; }
+    std::fs::remove_file(path).ok()?;
+    Some((text, data["provider"].clone()))
+}
+
 pub fn welcome_page(home: &Path) -> String {
+    let mut offer = history_offer(home);
+    let available = client_offer(home, None);
+    if offer.is_null() && available.is_null() { return starter_page(home); }
+    offer["clients"] = available;
+    welcome_with(offer)
+}
+
+fn welcome_with(history: Value) -> String {
+    let glass = crate::ui_page::b64_encode(include_bytes!("../assets/welcome.jpg"));
+    let body = include_str!("../ui/handoff.html").replace("GLASS_IMAGE", &glass)
+        .replace("HISTORY_DATA", &history.to_string().replace('<', "\\u003c"));
+    page("OpenRappter", &body, "")
+}
+
+fn starter_page(home: &Path) -> String {
     let all = packs(home);
     let mut table = serde_json::Map::new();
     for (h, _) in HELPS { for (f, _) in FROMS {
@@ -629,7 +821,7 @@ pub fn welcome_page(home: &Path) -> String {
         }
     } }
     let chips = |id: &str, list: &[(&str, &str)]| list.iter().map(|(k, l)| format!("<button class=\"chip\" data-q=\"{id}\" data-v=\"{k}\">{}</button>", esc(l))).collect::<String>();
-    let body = format!(r#"<h1>Welcome to OpenRappter Pack</h1>
+    let body = format!(r#"<h1>Welcome to OpenRappter</h1>
 <p class="sub">One helper answers. A pack splits the work, and one Brainstem checks the others before anything reaches you. Two taps to pick yours.</p>
 <h2>What do you want help with first?</h2><div class="chips">{}</div>
 <h2>What are you coming from?</h2><div class="chips">{}</div>
@@ -651,7 +843,7 @@ document.querySelectorAll('.chip').forEach(function(c){{c.onclick=function(){{do
 var fname='pasted.txt';document.getElementById('file').onchange=function(e){{var f=e.target.files[0];if(!f)return;fname=f.name;var r=new FileReader();r.onload=function(){{document.getElementById('paste').value=String(r.result).slice(0,1700)}};r.readAsText(f)}};
 document.body.addEventListener('dragover',function(e){{e.preventDefault()}});document.body.addEventListener('drop',function(e){{e.preventDefault();var f=e.dataTransfer.files[0];if(f){{document.getElementById('file').files=e.dataTransfer.files;document.getElementById('file').onchange({{target:{{files:[f]}}}})}}}});
 function useIt(){{var t=document.getElementById('paste').value.trim();if(!t)return;ask('Pack picker: help='+(pick.help||'')+' from='+(pick.from||'')+' file='+fname+'\n'+t.slice(0,1700))}}"#, js(&Value::Object(table)));
-    page("Welcome to OpenRappter Pack", &body, &script)
+    page("Welcome to OpenRappter", &body, &script)
 }
 
 /// A recommendation as its own page (after "just ask me" or a file).
@@ -751,6 +943,7 @@ pub fn first_launch(home: &Path) -> bool {
     let marker = dir(home).join("welcomed");
     if marker.exists() || home.join("chats").read_dir().map(|mut d| d.next().is_some()).unwrap_or(false) { return false; }
     let _ = std::fs::create_dir_all(dir(home));
+    crate::kept::automatic_history(home);
     let _ = std::fs::write(&marker, now_ms().to_string());
     log(home, "welcome.shown", json!({"how": "first launch"}));
     let file = dir(home).join("pages").join("welcome.html");
@@ -765,10 +958,36 @@ pub fn answer(home: &Path, text: &str) -> Option<String> {
     let first = lower.lines().next().unwrap_or("").trim_end_matches(['.', '!']).to_string();
     let voice = crate::voice::is_on(home);
 
+    if matches!(lower.as_str(), "resume saved chat" | "pick up where i left off") {
+        return Some(match recovery_page(home) {
+            Some(page) => with_page("Here's where you left off.", page),
+            None => with_page("Let's find the chat you want to continue.", welcome_page(home)),
+        });
+    }
+    if first == "show my ais" { return Some(connections(home)); }
+    if first == "disconnect my ai" && lower == first {
+        if crate::settings::set(home, "relay", None).is_err() { return Some("I couldn't disconnect.".into()); }
+        let _ = std::fs::remove_file(dir(home).join("relay-context.json"));
+        let _ = std::fs::remove_file(dir(home).join("retry.json"));
+        return Some("Disconnected. Your saved chats are still here.".into());
+    }
+    if let Some(choice) = lower.strip_prefix("connect assistant: ") {
+        return Some(connect(home, choice, false));
+    }
+    if let Some(choice) = lower.strip_prefix("retry question: ") {
+        return Some(connect(home, choice, true));
+    }
+    if let Some(choice) = lower.strip_prefix("local chats: ") {
+        return Some(history_choice(home, choice));
+    }
+
     if ["welcome", "pick a starter pack", "show me the welcome", "start over"].contains(&first.as_str()) {
         if !events(home).iter().any(|e| e["event"] == "welcome.shown") { log(home, "welcome.shown", json!({"how": "asked"})); }
         set(home, "asking", json!(false));
-        return Some(with_page("Here are the starter packs. Two taps and I'll pick one for you.", welcome_page(home)));
+        if first == "pick a starter pack" || first == "start over" {
+            return Some(with_page("Here are the starter packs.", starter_page(home)));
+        }
+        return Some(with_page("Welcome to OpenRappter.", welcome_page(home)));
     }
     if first == "just ask me" {
         set(home, "asking", json!(true));
@@ -878,18 +1097,58 @@ fn recommend_reply(home: &Path, help: Option<&'static str>, from: Option<&'stati
     with_page(&words, rec_page(&rec, help, from, sample.as_ref().map(|s| s.0.as_str())))
 }
 
+/// A file's text, or for a folder the text of its readable files (names first), up to 256 KB in all.
+fn read_file_or_folder(p: &Path) -> std::io::Result<String> {
+    if !p.is_dir() { return std::fs::read_to_string(p); }
+    let mut files = vec![];
+    let mut stack = vec![p.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d)?.flatten() {
+            let q = e.path();
+            if e.file_name().to_string_lossy().starts_with('.') { continue; }
+            if q.is_dir() { stack.push(q); } else { files.push(q); }
+        }
+    }
+    files.sort();
+    let mut out = String::new();
+    for f in &files {
+        if out.len() > 256 * 1024 { break; }
+        if let Ok(t) = std::fs::read_to_string(f) {
+            out.push_str(&format!("--- {}\n{t}\n", f.strip_prefix(p).unwrap_or(f).display()));
+        }
+    }
+    Ok(out)
+}
+
 /// `openrappter --welcome [step...]`: the same steps from the command line. Pages are written to
 /// `<home>/onboarding/pages/` and their paths printed.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let i = args.iter().position(|a| a == "--welcome")?;
     let rest: Vec<&str> = args[i + 1..].iter().map(String::as_str).collect();
     let file_arg = rest.iter().position(|a| *a == "--file").and_then(|k| rest.get(k + 1)).map(PathBuf::from);
-    let words: Vec<&str> = rest.iter().copied().take_while(|a| *a != "--file").collect();
+    let words: Vec<&str> = rest.iter().copied().take_while(|a| *a != "--file").filter(|a| *a != "--json").collect();
     let line = match words.as_slice() {
         [] => "welcome".to_string(),
+        ["history", action @ ("keep" | "skip"), id, selection @ ..] => format!("local chats: {action} {id} {}", selection.join(" ")),
         ["stats"] => {
             let ev = events(home);
-            println!("{}", json!({"time_to_wow_secs": time_to_wow(home), "hatched": hatched(home), "events": ev.len(), "log": log_path(home)}));
+            let runs: Vec<&Value> = ev.iter().filter(|e| e["event"] == "pack.run").collect();
+            let mut used: Vec<String> = vec![];
+            for e in &runs { if let Some(p) = e["pack"].as_str() { if !used.iter().any(|u| u == p) { used.push(p.into()); } } }
+            let waiting = crate::inbox::waiting(home).len();
+            let w = crate::record::wins(home, 7.0);
+            if crate::tell::json_wanted(args) {
+                println!("{}", json!({"time_to_wow_secs": time_to_wow(home), "hatched": hatched(home), "events": ev.len(), "log": log_path(home),
+                    "pack_runs": runs.len(), "packs_used": used, "inbox": waiting,
+                    "week": {"plans": w.plans, "drafts": w.drafts, "approved": w.approved, "tasks_done": w.tasks_done}}));
+                return Some(0);
+            }
+            let mut t = crate::tell::Tell { lines: crate::record::wins_line(&w).into_iter().collect(), ..Default::default() }.line(&format!("Pack runs: {}{}", runs.len(), if used.is_empty() { ".".to_string() } else { format!(" ({}).", used.join(", ")) }));
+            let h = hatched(home);
+            if !h.is_empty() { t = t.line(&format!("Packs hatched here: {}.", h.join(", "))); }
+            t = t.line(&match time_to_wow(home).or_else(|| pack_wow(home)) { Some(s) => format!("Time to first wow: {s:.1} seconds."), None => "No first wow yet.".into() });
+            t = t.line(&format!("Waiting in your inbox: {waiting}."));
+            t.saved(&log_path(home)).next(if waiting > 0 { "openrappter inbox" } else if runs.is_empty() { "pack list" } else { "openrappter --record" }).print(false);
             return Some(0);
         }
         ["pick", h, f] => format!("pack picker: help={h} from={f}"),
@@ -904,22 +1163,37 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
         _ => { eprintln!("openrappter --welcome [pick <help> <from> [--file F] | ask <words> | watch <pack> | hatch <pack> | add <pack> | swap <pack> | import <path>... | import yes|no | stats]"); return Some(2); }
     };
     let line = match (&file_arg, words.first()) {
-        (Some(f), Some(&"pick")) => match std::fs::read_to_string(f) {
+        (Some(f), Some(&"pick")) => match read_file_or_folder(f) {
             Ok(t) => format!("{line} file={}\n{t}", f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
-            Err(e) => { eprintln!("{}: {e}", f.display()); return Some(1); }
+            Err(_) => { eprintln!("I couldn't read {}. Point --file at a text file or a folder.", f.display()); return Some(1); }
         },
         _ => line,
     };
     if words.is_empty() && !events(home).iter().any(|e| e["event"] == "welcome.shown") { log(home, "welcome.shown", json!({"how": "command line"})); }
-    let Some(said) = answer(home, &line) else { eprintln!("That isn't a step I know."); return Some(2) };
+    let said = match answer(home, &line) {
+        Some(s) => s,
+        // A known step with words it can't place (a pack name it doesn't have, or a wish): say so and show the packs.
+        None if matches!(words.first(), Some(&"ask" | &"watch" | &"swap")) => {
+            let what = words[1..].join(" ");
+            let Some(list) = answer(home, "pick a starter pack") else { eprintln!("I have no packs to offer yet."); return Some(1) };
+            let (w, p) = split(&list);
+            let head = if what.is_empty() { "Say which pack.".to_string() }
+                else if words[0] == "ask" { format!("I can't answer \"{what}\" here without a mind, but a starter pack may do it.") }
+                else { format!("I don't have a pack called \"{what}\" yet.") };
+            format!("{head} {w}{}",
+                p.map(|h| format!("\n{}{h}", crate::ui_page::MARK)).unwrap_or_default())
+        }
+        None => { eprintln!("That isn't a step I know."); return Some(2) }
+    };
     let (w, p) = split(&said);
     println!("{w}");
     if let Some(html) = p {
         let name = words.first().copied().unwrap_or("welcome");
         let out = dir(home).join("pages").join(format!("{}-{}.html", events(home).len(), name));
         let _ = std::fs::create_dir_all(out.parent().unwrap());
-        if std::fs::write(&out, html).is_ok() { println!("Page: {}", out.display()); }
+        if crate::kept::write_private(&out, html.as_bytes()).is_ok() { println!("Saved to: {}", crate::tell::short_path(&out)); }
     }
+    if matches!(words.first(), Some(&"ask" | &"watch" | &"swap")) && w.contains("Here are the starter packs") { println!("Next: openrappter --welcome pick <what you want help with> <where your stuff is>, or pack list"); }
     Some(0)
 }
 

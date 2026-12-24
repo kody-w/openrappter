@@ -16,8 +16,8 @@
   .row { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit; font: inherit;
          padding: 5px 6px; border-radius: 8px; cursor: pointer; transition: background .15s; animation: in .2s ease-out both; }
   .row:hover { background: rgba(127,127,127,.15); }
-  .ask { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .said { font-size: 11px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ask { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .said { font-size: 11px; opacity: .7; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .story-marker { font-size: 10px; color: var(--accent); margin-left: 4px; font-weight: 600; }
   .bar { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
   .bar button { font: inherit; padding: 3px 10px; border-radius: 8px; border: 1px solid rgba(127,127,127,.4); background: none; color: inherit; cursor: pointer; }
@@ -63,7 +63,6 @@ function draw(d) {
     var b = el('button', 'row'); b.setAttribute('data-item', String(r.n));
     b.appendChild(el('div', 'ask', r.asked));
     b.appendChild(el('div', 'said', r.preview));
-    if (r.times > 1) b.querySelector('.ask').appendChild(el('span', 'story-marker', '\u00d7' + r.times));
     b.onclick = function () { invoke('open_ask', { n: r.n }); };
     drawer.appendChild(b);
   });

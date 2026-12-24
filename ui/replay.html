@@ -1,0 +1,109 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenRappter card recording</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#111318;color:#f2f2f4;font:15px/1.4 -apple-system,system-ui,sans-serif;display:flex;gap:16px;padding:16px;box-sizing:border-box;min-height:100vh}
+#left{flex:none;display:flex;flex-direction:column;gap:8px}
+#card{position:relative;width:360px;height:640px;background:#1b1e25;border-radius:14px;overflow:hidden;box-shadow:0 8px 30px #0008}
+#card .it{position:absolute;box-sizing:border-box;overflow:hidden;white-space:pre-wrap;line-height:1.25;pointer-events:none}
+#card iframe{position:absolute;border:0;background:#111318}
+#cur{position:absolute;width:18px;height:18px;margin:-2px 0 0 -2px;pointer-events:none;z-index:9;transition:left .05s linear,top .05s linear;display:none}
+#cur svg{filter:drop-shadow(0 1px 2px #000)}
+.rip{position:absolute;width:36px;height:36px;margin:-18px;border-radius:50%;border:3px solid #f0883e;pointer-events:none;z-index:8;animation:rip .6s ease-out forwards}
+@keyframes rip{from{transform:scale(.3);opacity:1}to{transform:scale(1.4);opacity:0}}
+#keyb{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:#000c;border-radius:8px;padding:4px 10px;font-size:14px;z-index:9;display:none}
+#side{flex:1;display:flex;flex-direction:column;min-width:0}
+#ctl{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+button,select{font:inherit;background:#2c313c;color:inherit;border:0;border-radius:8px;padding:6px 12px;cursor:pointer}
+#bar{width:100%;margin:4px 0 10px}
+#find{background:#2a1f12;border-left:4px solid #f0883e;border-radius:8px;padding:8px 12px;margin-bottom:8px}
+#now{font-size:18px;font-weight:600;margin:4px 0 8px;min-height:24px}
+#steps{flex:1;overflow:auto;margin:0;padding:0;list-style:none;max-height:60vh}
+#steps li{padding:4px 8px;border-radius:6px;cursor:pointer;color:#a8adb7}
+#steps li.on{background:#2c313c;color:#fff}
+.t{display:inline-block;width:58px;color:#7ee787}
+</style></head><body>
+<div id="left"><div id="card"><div id="cur"><svg width="18" height="22" viewBox="0 0 18 22"><path d="M1 1l0 17 4.5-4 3 7 3-1.3-3-6.8 6.3-.4z" fill="#fff" stroke="#000" stroke-width="1.2"/></svg></div><div id="keyb"></div></div><div id="cap" style="color:#a8adb7;font-size:13px"></div></div>
+<div id="side">
+ <div id="ctl"><button id="play">▶ Play</button><button id="prev">◀ Step</button><button id="next">Step ▶</button>
+ <label>Speed <select id="speed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option></select></label>
+ <span id="meta" style="color:#a8adb7"></span></div>
+ <input type="range" id="bar" min="0" step="0.01" value="0">
+ <div id="find"></div>
+ <div id="now"></div>
+ <ol id="steps"></ol>
+</div>
+<script type="application/json" id="trace">/*__TRACE__*/{}</script>
+<script>
+const T=JSON.parse(document.getElementById('trace').textContent);const E=T.events||[];
+const $=id=>document.getElementById(id);const END=E.length?E[E.length-1].t:0;
+$('meta').textContent=E.length+' events · '+(Math.round((T.seconds||0)*10)/10)+'s · v'+(T.version||'?');$('bar').max=END;
+const W=e=>e.kind==='frame'||e.kind==='native-move'?e.kind:((e.data||{}).what||'');const X=e=>e.kind==='frame'||e.kind==='native-move'?(e.data||{}):(((e.data||{}).data)||{});
+const NOISE=/^(native-move|frame|move|down|key|shell-scroll|layout|page:move|page:down|page:key|page:scroll|page:dom|to-page|from-page)$/;
+function b64(s){try{return decodeURIComponent(escape(atob(s)))}catch(e){return ''}}
+function say(e){const d=e.data||{},w=W(e),x=X(e);
+ if(e.kind==='started')return'Recording started';if(e.kind==='stopped')return'Recording saved';
+ if(e.kind==='card')return'Card showed: '+((d.parts||[]).map(p=>p.text).filter(Boolean)[0]||d.line||'a card');
+ if(e.kind==='pin')return d.pinned?'Pinned the card':'Unpinned the card';if(e.kind==='closed')return'Closed the card';
+ if(w==='shell-click')return'Clicked “'+(x.text||'').trim()+'”';if(w==='page:click')return'Clicked “'+(x.text||x.tag||'')+'” in the page';
+ if(w==='page:toggle')return(x.open?'Opened':'Closed')+' “'+((x.who||{}).text||'').slice(0,60)+'”';
+ if(w==='page:change')return'Changed '+((x.who||{}).text||'a field');
+ if(w==='shell-loaded')return'Card drawn ('+x.w+'×'+x.h+')';if(w.startsWith('page:console')||w==='page:error')return'Page said: '+(x.args||x.message||'');
+ if(d.t==='press')return'Button pressed';return w||e.kind}
+// indexes of the newest layout / page / pointer at or before time t
+const L=[],P=[],M=[],D=[],K=[],S=[],F=[];
+E.forEach((e,i)=>{const w=W(e),x=X(e);
+ if(e.kind==='frame')F.push(i);if(w==='layout')L.push(i);if(w==='page:dom'||(e.kind==='card'))P.push(i);
+ if(((w==='move'||w==='page:move'||w==='down'||w==='page:down')&&x.card)||e.kind==='native-move')M.push(i);
+ if(w==='down'||w==='page:down')D.push(i);if(w==='key'||w==='page:key')K.push(i);if(w==='page:scroll')S.push(i)});
+const before=(arr,t)=>{let lo=0,hi=arr.length-1,r=-1;while(lo<=hi){const m=(lo+hi)>>1;if(E[arr[m]].t<=t){r=arr[m];lo=m+1}else hi=m-1}return r};
+const card=$('card');let shownL=-2,shownP=-2,frameEl=null,frameRect=null;
+function drawLayout(i){card.querySelectorAll('.it').forEach(n=>n.remove());frameRect=null;if(i<0)return;const L0=X(E[i]);
+ card.style.width=L0.w+'px';card.style.height=L0.h+'px';
+ (L0.items||[]).forEach(it=>{if(it.k==='iframe'){frameRect=it;return}const n=document.createElement('div');n.className='it';
+  Object.assign(n.style,{left:it.x+'px',top:it.y+'px',width:it.w+'px',height:it.h+'px',background:it.bg,color:it.c,fontSize:it.fs,fontWeight:it.fw,borderRadius:it.br,padding:it.k==='button'?'0 6px':'0',display:it.k==='button'?'flex':'block',alignItems:'center',justifyContent:'center'});
+  n.textContent=it.t;card.insertBefore(n,$('cur'))})}
+function pageAt(i){if(i<0)return null;const e=E[i];if(e.kind==='card'){const p=((e.data||{}).parts||[]).find(p=>p.kind==='page');return p&&p.look&&p.look.page_b64?{html:b64(p.look.page_b64)}:null}const x=X(e);return{html:x.html,frame:x.frame,h:x.h}}
+function drawPage(i){if(frameEl){frameEl.remove();frameEl=null}const pg=pageAt(i);if(!pg||!pg.html)return;
+ const r=pg.frame||frameRect||{x:12,y:40,w:336,h:pg.h||320};frameEl=document.createElement('iframe');frameEl.setAttribute('sandbox','allow-same-origin');
+ Object.assign(frameEl.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});frameEl.srcdoc=pg.html;card.insertBefore(frameEl,$('cur'))}
+let lastRip=-1;
+let shownF=-2,img=null;const webOff=t=>{const fi=before(F,t);const w=fi>=0?X(E[fi]).web:null;return w?{x:w.x,y:w.y}:{x:0,y:0}};
+function pos(i,t){const e=E[i],x=X(e);if(!F.length||e.kind==='native-move')return{x:x.x,y:x.y};const o=webOff(t);return{x:x.x+o.x,y:x.y+o.y}}
+function render(t,jump){if(F.length){const fi=before(F,t<E[F[0]].t?E[F[0]].t:t);if(fi!==shownF){shownF=fi;const x=X(E[fi]);card.style.width=x.w+'px';card.style.height=x.h+'px';card.style.borderRadius='12px';
+  if(!img){img=document.createElement('img');img.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%';card.insertBefore(img,card.firstChild)}img.src='data:image/jpeg;base64,'+x.jpg}
+ }else{const li=before(L,t);if(li!==shownL){shownL=li;drawLayout(li);shownP=-2}
+ const pi=before(P,t);if(pi!==shownP){shownP=pi;drawPage(pi)}
+ const si=before(S,t);if(frameEl){const y=si>=0?X(E[si]).y||0:0;try{frameEl.contentWindow.scrollTo({top:y,behavior:jump?'instant':'smooth'})}catch(e){}frameEl.onload=()=>{try{frameEl.contentWindow.scrollTo(0,y)}catch(e){}}}
+ }
+ const mi=before(M,t),cur=$('cur');if(mi>=0){const x=pos(mi,t);cur.style.display='block';cur.style.left=x.x+'px';cur.style.top=x.y+'px'}else cur.style.display='none';
+ const di=before(D,t);if(di>=0&&di!==lastRip&&t-E[di].t<0.6){lastRip=di;const x=pos(di,t);const r=document.createElement('div');r.className='rip';r.style.left=x.x+'px';r.style.top=x.y+'px';card.append(r);setTimeout(()=>r.remove(),650)}
+ const ki=before(K,t),kb=$('keyb');if(ki>=0&&t-E[ki].t<0.8){kb.style.display='block';kb.textContent='⌨ '+X(E[ki]).k}else kb.style.display='none';
+ // fallback for recordings made before the layout was kept
+ if(!F.length&&!L.length&&shownL===-1&&!card.querySelector('.it')){const c=[...E].reverse().find(e=>e.kind==='card'&&e.t<=t);if(c){((c.data||{}).parts||[]).forEach((p,k)=>{if(p.kind==='page')return;const n=document.createElement('div');n.className='it';Object.assign(n.style,{left:'12px',top:(8+k*28)+'px',width:'336px',color:'#fff',fontWeight:p.bold?'600':'400'});n.textContent=p.text||'';card.insertBefore(n,$('cur'))})}}
+ $('bar').value=t;$('cap').textContent=t.toFixed(1)+'s of '+END.toFixed(1)+'s';
+ const si2=steps.findLastIndex(s=>E[s].t<=t);[...$('steps').children].forEach((li,k)=>li.classList.toggle('on',k===si2));if(si2>=0)$('now').textContent=say(E[steps[si2]])}
+const steps=E.map((e,i)=>i).filter(i=>!NOISE.test(W(E[i])));
+steps.forEach((i,k)=>{const e=E[i],li=document.createElement('li');li.innerHTML='<span class="t"></span>';li.firstChild.textContent=e.t+'s';li.append(say(e));li.onclick=()=>{stop();seek(e.t+0.001)};$('steps').append(li)});
+(function(){const f=[];let clicks=0,scrolls=0,maxY=0,first=null,moves=0;
+ E.forEach(e=>{const w=W(e),x=X(e);
+  if(x.full&&x.h&&x.full>x.h+4)f.push('Page needs '+x.full+'px but the card gives it '+x.h+'px, so you had to scroll ('+Math.round(x.full/x.h*10)/10+'x the slot).');
+  if(w==='page:scroll'){scrolls++;maxY=Math.max(maxY,x.y||0)}if(w==='move'||w==='page:move')moves++;
+  if(w==='shell-click'||w==='page:click'){clicks++;if(first===null&&!/record/i.test(x.text||''))first=e.t}
+  if(w==='page:error'||w==='page:console.error')f.push('Page error: '+String(x.message||x.args||'').slice(0,120));
+  if(e.kind==='closed')f.push('Closed the card at '+e.t+'s.')});
+ if(scrolls)f.push('Scrolled the page (down to '+maxY+'px).');
+ f.push(clicks+' click'+(clicks==1?'':'s')+(first!==null?'; first real action at '+first+'s.':'; no action besides recording.'));
+ if(!moves)f.push('No pointer path in this recording (made before pointer tracking).');
+ if(T.dropped)f.push(T.dropped+' events were dropped (recording too long).');
+ T.findings=[...new Set(f)];$('find').innerHTML='<b>What went wrong</b><br>'+T.findings.map(x=>'&bull; '+x.replace(/</g,'&lt;')).join('<br>')})();
+let now=0,playing=false,last=0;
+function seek(t){now=Math.max(0,Math.min(END,t));render(now,true)}
+function frame(ts){if(!playing)return;now+=(ts-last)/1000*(+$('speed').value);last=ts;if(now>=END){now=END;render(now);stop();return}render(now);requestAnimationFrame(frame)}
+function stop(){playing=false;$('play').textContent='▶ Play'}
+$('play').onclick=()=>{if(playing){stop();return}if(now>=END)seek(0);playing=true;$('play').textContent='⏸ Pause';last=performance.now();requestAnimationFrame(frame)};
+const stepTo=d=>{stop();const k=steps.findLastIndex(s=>E[s].t<=now+1e-6)+d;const s=steps[Math.max(0,Math.min(steps.length-1,k))];if(s!==undefined)seek(E[s].t+0.001)};
+$('prev').onclick=()=>stepTo(-1);$('next').onclick=()=>stepTo(1);$('bar').oninput=e=>{stop();seek(+e.target.value)};
+document.onkeydown=e=>{if(e.key==='ArrowRight')stepTo(1);if(e.key==='ArrowLeft')stepTo(-1);if(e.key===' '){e.preventDefault();$('play').click()}};
+const tm=/t=([\d.]+)/.exec(location.hash);const h=parseInt(location.hash.slice(1));if(tm)seek(+tm[1]);else seek(h&&steps[h-1]!==undefined?E[steps[h-1]].t+0.001:0);
+</script></body></html>

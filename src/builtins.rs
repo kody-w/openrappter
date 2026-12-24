@@ -11,7 +11,8 @@ use std::time::Duration;
 /// The one small program that runs a controller action and prints its answer. Standard library only.
 const RUN: &str = r#"
 import importlib.util, json, os, sys
-c, action, args, home = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4]
+c, action, home = sys.argv[1:]
+args = json.load(sys.stdin)
 root = os.path.join(home, "controllers", c); sys.path.insert(0, root)
 f = os.path.join(root, c.replace("-", "_") + "_agent.py")
 s = importlib.util.spec_from_file_location("builtin_" + c.replace("-", "_"), f); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
@@ -22,12 +23,34 @@ print(json.dumps(json.loads(r) if isinstance(r, str) else r))
 
 /// Run one controller action. None when the controller is not here or did not answer.
 pub fn run(home: &Path, controller: &str, action: &str, args: &Value) -> Option<Value> {
+    let got = run_quiet(home, controller, action, args);
+    // A controller that answered leaves its record in the saved chat, as an agent call does, so a claim like
+    // "I found 1 other Brainstem" can be checked against what ran (the switch keeps the mind's own records).
+    if controller != "switch" {
+        if let Some(v) = &got { note_switch_logs(&ran_record(controller, action, v)); }
+    }
+    got
+}
+
+/// Run one controller action without a line in the saved chat: for the app's own background upkeep.
+pub fn run_quiet(home: &Path, controller: &str, action: &str, args: &Value) -> Option<Value> {
     if !home.join("controllers").join(controller).is_dir() { return None; }
     let mut c = crate::layers::py_cmd(crate::layers::python());
-    c.env("PYTHONDONTWRITEBYTECODE", "1").arg("-B").arg("-c").arg(RUN).arg(controller).arg(action).arg(args.to_string()).arg(home);
-    let out = crate::procs::run_within(&mut c, Duration::from_secs(900))?;
+    c.env("PYTHONDONTWRITEBYTECODE", "1").arg("-B").arg("-c").arg(RUN).arg(controller).arg(action).arg(home);
+    let out = crate::procs::run_within_input(&mut c, args.to_string().as_bytes(), Duration::from_secs(900))?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     text.lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok())
+}
+
+/// A pool with at least one account and a cloud model: then the mind's memory is the one notebook.
+pub fn pool_has_cloud(home: &Path) -> bool {
+    std::fs::read_dir(home.join("accounts")).map(|mut d| d.next().is_some()).unwrap_or(false) && cloud_model(home)
+}
+
+/// One line for the saved chat: which controller ran on this computer, and what it said back.
+pub fn ran_record(controller: &str, action: &str, v: &Value) -> String {
+    let said: String = v["line"].as_str().or(v["summary"].as_str()).unwrap_or("").chars().take(300).collect();
+    format!("On this computer: {controller} {action} ran. {said}").trim_end().to_string()
 }
 
 fn pending_path(home: &Path) -> std::path::PathBuf { home.join("pending-offer.json") }
@@ -108,6 +131,8 @@ fn says_no(t: &str) -> bool { matches!(t.trim().trim_end_matches('.').to_lowerca
 fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     let l = t.to_lowercase();
     let has = |w: &[&str]| w.iter().any(|x| l.contains(x));
+    // A trigger phrase inside a longer, many-part message is not a command (climb 2026-12-13).
+    let focus = focused(&l);
     let after = |key: &str| -> String { l.find(key).map(|i| t[i + key.len()..].trim().trim_start_matches(':').trim().to_string()).unwrap_or_default() };
     if l.starts_with("is this plain") || l.starts_with("check plain words") || l.starts_with("check this line") {
         let text = t.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
@@ -140,19 +165,19 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     }
     if has(&["what did you learn", "what have you learned"]) { return Some(("record", "today", json!({}))); }
     if l.starts_with("replay ") { return Some(("record", "replay", json!({"text": after("replay")}))); }
-    if has(&["what ais", "which ais", "what assistants", "which assistants"]) { return Some(("find", "scan", json!({}))); }
-    if has(&["sign-ins", "signed in", "my accounts", "what accounts", "which accounts"]) { return Some(("find", "accounts", json!({}))); }
-    if has(&["other account", "switch account", "next account"]) { return Some(("switch", "swap", json!({}))); }
-    if has(&["who answers", "who is answering"]) { return Some(("switch", "which", json!({}))); }
-    if has(&["set up a helper", "set up the helper", "helper on this computer", "on-device helper", "on device helper"]) && !has(&["ask the helper"]) {
+    if focus && has(&["what ais", "which ais", "what assistants", "which assistants"]) { return Some(("find", "scan", json!({}))); }
+    if focus && has(&["sign-ins", "signed in", "my accounts", "what accounts", "which accounts"]) { return Some(("find", "accounts", json!({}))); }
+    if focus && has(&["other account", "switch account", "next account"]) { return Some(("switch", "swap", json!({}))); }
+    if focus && has(&["who answers", "who is answering"]) { return Some(("switch", "which", json!({}))); }
+    if focus && has(&["set up a helper", "set up the helper", "helper on this computer", "on-device helper", "on device helper"]) && !has(&["ask the helper"]) {
         return Some(("switch", "check", json!({})));
     }
     if has(&["how much space do you use", "how much disk do you use", "your footprint", "how big are you", "how much room do you use"]) { return Some(("tidy", "footprint", json!({}))); }
-    if has(&["what fills", "what is filling", "what takes up"]) { return Some(("tidy", "what_fills", json!({}))); }
+    if focus && has(&["what fills", "what is filling", "what takes up"]) { return Some(("tidy", "what_fills", json!({}))); }
     // A named group: "clear the app caches", "free up the old installers", "clear the browser caches".
     // The one-scan report and the person's per-item sort (rule 3808).
-    if has(&["what can i clear", "what could i clear", "what can you clear", "tidy report"]) { return Some(("tidy", "report", json!({}))); }
-    if has(&["map my disk", "what is on my disk", "what's on my disk", "where did my space go"]) { return Some(("tidy", "map", json!({}))); }
+    if focus && has(&["what can i clear", "what could i clear", "what can you clear", "tidy report"]) { return Some(("tidy", "report", json!({}))); }
+    if focus && has(&["map my disk", "what is on my disk", "what's on my disk", "where did my space go"]) { return Some(("tidy", "map", json!({}))); }
     let nums: Vec<u64> = l.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect();
     if (l.starts_with("clear ") || l.starts_with("delete ")) && !nums.is_empty() && l.chars().filter(|c| c.is_alphabetic()).count() < 12 {
         return Some(("tidy", "choose", json!({"nums": nums})));
@@ -164,7 +189,7 @@ fn route(t: &str) -> Option<(&'static str, &'static str, Value)> {
     }
     for (words, kind) in [("coding tool leftovers", "ai-leftovers"), ("app caches", "caches"), ("old installers", "old-installers"), ("browser caches", "browser-caches"), ("old temp", "old-temp"),
                           ("the trash", "trash"), ("recycle bin", "recycle")] {
-        if l.contains(words) && (l.contains("clear") || l.contains("free") || l.contains("move") || l.contains("empty") || l.contains("delete")) {
+        if focus && l.contains(words) && (l.contains("clear") || l.contains("free") || l.contains("move") || l.contains("empty") || l.contains("delete")) {
             return Some(("tidy", "tidy", json!({"only": kind})));
         }
     }
@@ -250,13 +275,49 @@ pub fn first_offer(home: &Path, reply: &str) -> Option<String> {
     if reply.contains("github.com/login/device") || reply.to_lowercase().contains("copilot sign-in") { let _ = std::fs::write(&mark, "1"); return None; }
     let _ = std::fs::create_dir_all(home); let _ = std::fs::write(&mark, "1");
     // A helper as the mind (Copilot CLI, Claude Code) is signed in already: never ask for a second sign-in.
-    let signed = crate::helper_mind::chosen(home).is_some() || [home.join("kernel/src/rapp_brainstem/.copilot_token"), crate::needs::home().join(".brainstem/src/rapp_brainstem/.copilot_token")].iter().any(|p| p.is_file());
+    let signed = crate::helper_mind::chosen(home).is_some() || crate::brainstem::has_sign_in();
     let first_win = "Try one thing now: say what fills my disk, and I show you the biggest folders.";
     Some(if signed { first_win.into() } else { format!("For full help, sign in with your GitHub Copilot: say sign me in. Until then I still tell the time, keep notes and look after this computer. {first_win}") })
 }
 
 /// The app's own answer for a built-in ask, or for any ask when the device has an account pool. None: not ours.
+thread_local! {
+    /// The agent_logs of the last answer the account pool (switch) gave on this thread, for the saved chat.
+    static SWITCH_LOGS: std::cell::RefCell<String> = std::cell::RefCell::new(String::new());
+}
+
+/// Keep the agent_logs of a pool answer for this thread's next saved turn.
+pub fn note_switch_logs(logs: &str) { SWITCH_LOGS.with(|l| *l.borrow_mut() = logs.to_string()); }
+
+/// The agent_logs the last pool answer on this thread carried (once: taking them clears them).
+pub fn take_switch_logs() -> String { SWITCH_LOGS.with(|l| std::mem::take(&mut *l.borrow_mut())) }
+
+/// A shortcut word is an order to this app only when the whole ask is short (a command) or names the app itself.
+/// "My friend told me to uninstall Zoom ... what's in Downloads?" is not "uninstall yourself" (climb 2026-12-13:
+/// it offered to remove itself and waited for a yes).
+/// Whose conversation this ask belongs to. Background senders (the card steward, scripted rounds) set
+/// OPENRAPPTER_COMPANION so their turns never fill the owner's own history (2026-12-13: 14 of the owner's last 20
+/// remembered asks were card traffic, and its style leaked into his answers).
+pub fn companion() -> String {
+    std::env::var("OPENRAPPTER_COMPANION").ok().map(|c| c.trim().to_lowercase())
+        .filter(|c| !c.is_empty() && c.len() <= 32 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
+        .unwrap_or_else(|| "default".into())
+}
+
+/// One focused request: a single sentence of at most 12 words, or one that names the app.
+pub fn focused(l: &str) -> bool {
+    let sentences = l.split(|c| matches!(c, '.' | '?' | '!' | ';' | '\n')).filter(|s| s.split_whitespace().count() > 1).count();
+    (l.split_whitespace().count() <= 12 && sentences <= 1) || meant_for_me(l)
+}
+
+pub fn meant_for_me(l: &str) -> bool {
+    let words = l.split_whitespace().count();
+    words <= 6 || ["openrappter", "yourself", "your abilities", "your own", "this app", "you have", "do you have"].iter().any(|w| l.contains(w))
+}
+
 pub fn answer(home: &Path, asked: &str) -> Option<String> {
+    let _ = take_switch_logs();   // each ask starts with no record: one left by a card or job never sticks to it
+    SWITCH_LOGS.with(|l| l.borrow_mut().clear());
     if says_no(asked) && pending_path(home).exists() {
         if let Ok(Some(p)) = take_pending(home) { fate(home, &p, "declined"); }
         return Some("OK, I left it as it is.".into());
@@ -280,13 +341,13 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
     let l = asked.to_lowercase();
     // "Something's wrong": a report with nothing private in it, and one card to send it (trouble.rs).
     if crate::trouble::is_report_ask(asked) { return Some(crate::trouble::answer(home)); }
-    if l.contains("uninstall") { return Some(uninstall(home, false)); }
+    if l.contains("uninstall") && meant_for_me(&l) { return Some(uninstall(home, false)); }
     // The estate: the other Brainstems on this computer, each offered again on a card (estate.rs).
     if crate::estate::is_find_ask(asked) { return Some(crate::estate::answer(home)); }
     if crate::estate::is_own_ask(asked) { return crate::estate::apply(home, "estate:own:"); }
     if crate::feed::is_feed_ask(asked) { return Some(crate::feed::answer(home)); }
     // Ability shelves: how many it has, and one step back.
-    if l.contains("abilities") && !l.contains("undo") {
+    if l.contains("abilities") && !l.contains("undo") && meant_for_me(&l) {
         let a = crate::shelves::agents_dir(home);
         return Some(if a.is_dir() { crate::shelves::line(&a) } else { "I have no abilities yet. Sign me in, and I set up my own.".into() });
     }
@@ -309,18 +370,25 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
     }
     // Things the app knows for certain answer here in every tier; a small helper made these up when it was asked instead.
     if matches!(l.trim().trim_end_matches(['?', '.', '!']), "who are you" | "what are you") {
-        return Some("I'm OpenRappter Pack, a helper that lives on your computer. One raptor answers; a pack gets it done. I keep notes, look after this computer, and think with the AI you connect.".into());
+        return Some("I'm OpenRappter, a helper that lives on your computer. One raptor answers; a pack gets it done. I keep notes, look after this computer, and think with the AI you connect.".into());
     }
     if l.contains("how do i sign in") || l.contains("how do i log in") {
         return Some("Say sign me in. I show you a GitHub code, and you type it at github.com/login/device.".into());
     }
-    // Remembering, notes and recall stay on this computer, in its own fact book, in every tier (never a helper's guess).
-    if ["remember ", "remember:", "make a note", "note:", "forget "].iter().any(|p| l.trim_start().starts_with(p)) { return None; }
-    if ["what is my ", "what's my ", "whats my ", "who is my ", "where is my "].iter().any(|p| l.trim_start().starts_with(p)) {
-        let book = crate::factbook::FactBook::for_this_mind(home);
-        if let Some(said) = crate::factbook::recall(&book, asked) { return Some(said); }   // kept here: no model needed
+    // One notebook. With a cloud model in the pool, remembering, forgetting and "what's my ..." all go to the mind's
+    // memory (day run 2026-12-13: "remember" went to this computer's fact book, the correction to the mind, and
+    // "what's my sister's name?" read the stale fact book back). Without one, they stay in the fact book on this
+    // computer (never a small helper's guess).
+    let one_notebook = pool_has_cloud(home);
+    if !one_notebook {
+        if ["remember ", "remember:", "make a note", "note:", "forget "].iter().any(|p| l.trim_start().starts_with(p)) { return None; }
+        if ["what is my ", "what's my ", "whats my ", "who is my ", "where is my "].iter().any(|p| l.trim_start().starts_with(p)) {
+            let book = crate::factbook::FactBook::for_this_mind(home);
+            if let Some(said) = crate::factbook::recall(&book, asked) { return Some(said); }   // kept here: no model needed
+        }
     }
 
+    if crate::settings::get(home, "relay").is_some() { return None; }
     // With accounts in the pool, every other ask goes through switch: the companion keeps each turn and who answered.
     let pool = home.join("accounts");
     if std::fs::read_dir(&pool).map(|mut d| d.next().is_some()).unwrap_or(false) {
@@ -335,8 +403,12 @@ pub fn answer(home: &Path, asked: &str) -> Option<String> {
             if let Some(v) = arithmetic(&l) { return Some(v); }
         }
         // The plain-words rule rides on every ask to a model: short sentences, active voice.
-        let text = format!("{asked}\n\nAnswer in short, plain sentences of under 20 words each, in active voice.");
-        let r = run(home, "switch", "ask", &json!({"text": text, "companion": "default"}))?;
+        // Facts written to this computer's fact book before there was one notebook still reach the mind.
+        let notes = if one_notebook { crate::factbook::FactBook::for_this_mind(home).preamble() } else { String::new() };
+        let text = format!("{notes}{asked}\n\nAnswer in short, plain sentences of under 20 words each, in active voice.");
+        let r = run(home, "switch", "ask", &json!({"text": text, "companion": companion()}))?;
+        // The mind's record of which agents ran rides along to the saved chat (driver::save_turn_from).
+        note_switch_logs(r["agent_logs"].as_str().unwrap_or(""));
         return Some(words("switch", "ask", &r));
     }
     None
@@ -376,6 +448,8 @@ pub fn model_connected(home: &Path) -> bool {
         if thinks && !tripped { return true; }
     }
     let mut urls = vec![crate::mind::own_mind_url()];
+    // The Brainstem chosen with `--estate use` thinks for the creature as well.
+    if let Some(u) = crate::estate::chosen(home) { urls.push(u); }
     if let Ok(m) = std::env::var("OPENRAPPTER_MIND") { if !m.is_empty() { urls.push(m); } }
     urls.iter().any(|u| answers_health(u))
 }
@@ -386,6 +460,7 @@ pub fn answers_health(url: &str) -> bool {
     use std::io::{Read, Write};
     let hp = url.trim_start_matches("http://").trim_end_matches('/');
     let Ok(addr) = hp.parse::<std::net::SocketAddr>() else { return false };
+    if addr.port() == 0 || (!crate::no_ui::allowed() && crate::mind::PERSON_PORTS.contains(&addr.port())) { return false; }
     let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)) else { return false };
     let _ = s.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
     if s.write_all(format!("GET /health HTTP/1.0\r\nHost: {hp}\r\n\r\n").as_bytes()).is_err() { return false; }
@@ -412,4 +487,100 @@ pub fn arithmetic(l: &str) -> Option<String> {
     let v = match p[1] { "*" => a * b, "+" => a + b, "-" => a - b, "/" if b != 0.0 => a / b, _ => return None };
     let n = if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{:.4}", v).trim_end_matches('0').to_string() };
     Some(format!("{} {} {} is {n}.", p[0], match p[1] { "*" => "times", "+" => "plus", "-" => "minus", _ => "divided by" }, p[2]))
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::meant_for_me;
+
+    #[test]
+    fn a_word_inside_a_longer_ask_is_not_an_order() {
+        assert!(!meant_for_me("my friend told me to uninstall zoom because it's slow. anyway, what's the newest file in my downloads?"));
+        assert!(!meant_for_me("i read that ai abilities are overhyped. what's my battery at?"));
+    }
+
+    #[test]
+    fn compound_messages_are_not_commands_but_focused_asks_are() {
+        use super::focused;
+        assert!(!focused("i signed in to my bank's other account yesterday. what's my battery at?"));
+        assert!(!focused("my friend asked what takes up space on his phone. anyway how many files are on my desktop?"));
+        assert!(focused("switch to my other account"));
+        assert!(focused("where did my space go on this mac"));
+        assert!(focused("what can i clear?"));
+    }
+
+    #[test]
+    fn background_senders_get_their_own_companion() {
+        std::env::remove_var("OPENRAPPTER_COMPANION");
+        assert_eq!(super::companion(), "default");
+        std::env::set_var("OPENRAPPTER_COMPANION", "steward");
+        assert_eq!(super::companion(), "steward");
+        std::env::set_var("OPENRAPPTER_COMPANION", "../../etc");
+        assert_eq!(super::companion(), "default", "a name that could leave the companions folder is ignored");
+        std::env::remove_var("OPENRAPPTER_COMPANION");
+    }
+
+    #[test]
+    fn short_commands_and_asks_about_the_app_still_work() {
+        assert!(meant_for_me("uninstall"));
+        assert!(meant_for_me("please uninstall yourself"));
+        assert!(meant_for_me("what abilities do you have"));
+        assert!(meant_for_me("i want to uninstall openrappter from this mac because i'm switching computers next week"));
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::{note_switch_logs, ran_record, take_switch_logs};
+    use serde_json::json;
+
+    #[test]
+    fn a_controller_answer_leaves_a_checkable_record() {
+        // Day run 2026-12-13: "I found 1 other Brainstem" was saved with no record, so no one could check it.
+        let r = ran_record("find", "brainstems", &json!({"line": "I found 1 other Brainstem."}));
+        assert_eq!(r, "On this computer: find brainstems ran. I found 1 other Brainstem.");
+    }
+
+    #[test]
+    fn a_record_is_taken_once() {
+        note_switch_logs("On this computer: tidy space ran.");
+        assert!(take_switch_logs().contains("tidy space"));
+        assert_eq!(take_switch_logs(), "", "a second turn must not inherit the first turn's record");
+    }
+}
+
+#[cfg(test)]
+mod one_notebook_tests {
+    use super::{answer, pool_has_cloud};
+
+    fn home(with_cloud: bool) -> std::path::PathBuf {
+        let h = std::env::temp_dir().join(format!("orp-notebook-{}-{}", std::process::id(), with_cloud));
+        let _ = std::fs::remove_dir_all(&h);
+        let a = h.join("accounts").join(if with_cloud { "copilot" } else { "ollama" }).join("one");
+        std::fs::create_dir_all(&a).unwrap();
+        let acct = if with_cloud { r#"{"tool":"copilot","mind_url":"http://127.0.0.1:9"}"# } else { r#"{"tool":"ollama"}"# };
+        std::fs::write(a.join("account.json"), acct).unwrap();
+        std::fs::create_dir_all(h.join("memory")).unwrap();
+        h
+    }
+
+    #[test]
+    fn with_a_cloud_model_the_fact_book_never_answers_whats_my() {
+        // Day run 2026-12-13: "what's my sister's name?" read a stale fact book while the mind had the correction.
+        let h = home(true);
+        let book = crate::factbook::FactBook::for_this_mind(&h);
+        assert!(book.add("my sister's name is Priyanka"));
+        assert!(pool_has_cloud(&h));
+        let said = answer(&h, "What's my sister's name?").unwrap_or_default();
+        assert!(!said.contains("Priyanka"), "the fact book answered instead of the one notebook: {said}");
+    }
+
+    #[test]
+    fn without_a_cloud_model_the_fact_book_still_answers() {
+        let h = home(false);
+        let book = crate::factbook::FactBook::for_this_mind(&h);
+        assert!(book.add("my sister's name is Priya"));
+        assert!(!pool_has_cloud(&h));
+        assert!(answer(&h, "What's my sister's name?").unwrap_or_default().contains("Priya"));
+    }
 }

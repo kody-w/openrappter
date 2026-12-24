@@ -1,0 +1,73 @@
+//! Every chat is kept as the file a Brainstem exports (brainstem.json): what was asked, what ran, and the answer. So it
+//! can be backed up, opened in a Brainstem, or run again on any of the two. Same folder, names and shape as the
+//! TypeScript gateway's (`gateway/transcript.ts`), so the history it kept carries on here.
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Of the asks that stood alone (no conversation named), only the newest stay.
+const MOST_ALONE: usize = 500;
+const MOST_IN_ONE: u64 = 4 << 20;
+
+pub fn folder(home: &Path) -> PathBuf { home.join("transcripts") }
+
+/// The id comes from whoever asks: only a plain one is a file name as it stands. Not one with capitals: many disks
+/// take `Work` and `work` for the same.
+pub fn file(home: &Path, id: &str) -> PathBuf {
+    let device = ["con", "prn", "aux", "nul"].contains(&id)
+        || (id.len() == 4 && (id.starts_with("com") || id.starts_with("lpt")) && id.as_bytes()[3].is_ascii_digit());
+    let plain = !device && (1..=80).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    if plain { return folder(home).join(format!("{id}.json")); }
+    let mut name = String::new();
+    for c in id.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' { name.push(c) } else if !name.ends_with('_') { name.push('_') }
+    }
+    let name: String = name.chars().take(40).collect();
+    folder(home).join(format!("{name}-{}.json", &crate::premium::sha256_hex(id.as_bytes())[..12]))
+}
+
+fn read(home: &Path, id: &str) -> Option<Value> {
+    serde_json::from_slice::<Value>(&std::fs::read(file(home, id)).ok()?).ok().filter(|v| v["turns"].is_array())
+}
+
+/// The last `limit` turns of a conversation, oldest first, as (role, words).
+pub fn said_before(home: &Path, id: &str, limit: usize) -> Vec<(String, String)> {
+    let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().iter().filter_map(|t| {
+        let (role, words) = (t["role"].as_str()?, t["content"].as_str()?.trim());
+        (["user", "assistant"].contains(&role) && !words.is_empty()).then(|| (role.to_string(), words.to_string()))
+    }).collect();
+    all[all.len().saturating_sub(limit)..].to_vec()
+}
+
+/// Add one ask and its answer. Never in the way of an answer: a disk that is full or shut is only said in the log.
+pub fn keep(home: &Path, id: &str, alone: bool, asked: &str, reply: &Value) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let name = if alone { format!("once_{id}") } else { id.to_string() };
+    let now = crate::hold::now_iso();
+    let mut turns = read(home, &name).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default();
+    // It is read and written whole each time: a very long talk is put away under the day, and goes on with its last turns.
+    let at = file(home, &name);
+    if std::fs::metadata(&at).is_ok_and(|m| m.len() > MOST_IN_ONE) && std::fs::rename(&at, at.with_extension(format!("{}.json", now.chars().filter(char::is_ascii_digit).collect::<String>()))).is_ok() {
+        turns.drain(..turns.len().saturating_sub(40));
+    }
+    turns.push(json!({"role": "user", "content": asked, "timestamp": now}));
+    turns.push(json!({"role": "assistant", "content": reply["response"], "agent_logs": reply["agent_logs"].as_str().filter(|l| !l.is_empty()),
+        "model": reply["model"], "session_id": id, "timestamp": now}));
+    let whole = json!({"exported_at": now, "session_id": id, "brainstem_version": format!("openrappter {}", env!("CARGO_PKG_VERSION")),
+        "model": reply["model"].as_str().unwrap_or("unknown"), "turns": turns});
+    let dir = folder(home);
+    let made = std::fs::create_dir_all(&dir).and_then(|_| crate::kept::write_private(&file(home, &name), format!("{whole:#}").as_bytes()));
+    if let Err(e) = made { eprintln!("could not keep the chat: {e}"); return; }
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)); }
+    if alone { drop_oldest_alone(&dir); }
+}
+
+fn drop_oldest_alone(dir: &Path) {
+    let mut alone: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("once_"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    if alone.len() <= MOST_ALONE { return; }
+    alone.sort();
+    for (_, p) in &alone[..alone.len() - MOST_ALONE] { let _ = std::fs::remove_file(p); }
+}

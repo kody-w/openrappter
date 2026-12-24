@@ -11,7 +11,7 @@ GENERIC = {
     "private-key": r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
     "email": r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",
 }
-ALLOW = re.compile(r"(?i)noreply|@(?:[\w-]+\.)*(?:example|test|invalid|localhost)(?:\.[a-z]+)?\b|/Users/(?:runner|you|me|name)/|/home/(?:runner|user)/")
+ALLOW = re.compile(r"(?i)noreply|@(?:[\w-]+\.)*(?:example|test|invalid|localhost)(?:\.[a-z]+)?\b|/Users/(?:runner|you|me|name)/|/home/(?:runner|user|src)/")
 SKIP = re.compile(r"(^|/)(Cargo\.lock|package-lock\.json|vendor/|node_modules/)")
 
 

@@ -43,8 +43,58 @@ FAIL_LINE = re.compile(r"^(FAIL|ERROR): (\S+) \(([^)]+)\)", re.M)
 PYTEST_FAIL = re.compile(r"^FAILED (\S+::\S+)", re.M)
 
 
-UNITTEST = ("import sys, unittest\n"
-            "unittest.main(module=None, argv=['unittest', 'discover', '-s', '.', '-p', 'test*.py'])\n")
+# Finds tests the way people write them: unittest classes AND plain pytest-style test_ functions, in tests/ folders
+# without __init__.py, with a src/ layout on the path; vendored and tool folders (.venv, node_modules) are skipped.
+UNITTEST = r"""
+import importlib.util, inspect, os, sys, unittest
+root = os.getcwd()
+SKIP = {"venv", "node_modules", "__pycache__", "build", "dist", "site-packages", "env"}
+for p in (os.path.join(root, "src"), root):
+    if os.path.isdir(p):
+        sys.path.insert(0, p)
+
+
+class Fn(unittest.FunctionTestCase):
+    def __init__(self, fn, where):
+        super().__init__(fn)
+        self.where = where
+
+    def id(self):
+        return f"{self.where}.{self._testFunc.__name__}"
+
+    def __str__(self):
+        return f"{self._testFunc.__name__} ({self.where})"
+
+
+suite, loader = unittest.TestSuite(), unittest.TestLoader()
+for d, dirs, files in os.walk(root):
+    dirs[:] = sorted(x for x in dirs if x not in SKIP and not x.startswith("."))
+    for f in sorted(files):
+        if not (f.endswith(".py") and (f.startswith("test") or f.endswith("_test.py"))):
+            continue
+        path = os.path.join(d, f)
+        name = os.path.relpath(path, root)[:-3].replace(os.sep, ".")
+        if d not in sys.path:
+            sys.path.insert(1, d)
+        spec = importlib.util.spec_from_file_location(name, path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except Exception as e:
+            def broken(e=e):
+                raise e
+            broken.__name__ = "import"
+            suite.addTest(Fn(broken, name))
+            continue
+        suite.addTests(loader.loadTestsFromModule(mod))
+        for n, fn in sorted(vars(mod).items()):
+            if n.startswith("test") and inspect.isfunction(fn) and fn.__module__ == name:
+                if not inspect.signature(fn).parameters:
+                    suite.addTest(Fn(fn, name))
+r = unittest.TextTestRunner(verbosity=1).run(suite)
+sys.exit(0 if r.wasSuccessful() and r.testsRun else 1)
+"""
 
 
 def evidence(out, ws, limit=4000):
@@ -72,19 +122,21 @@ def check(workspace, command="", timeout=120, claim=""):
     start = time.time()
     sandboxed = not command and sandbox_agent is not None and sandbox_agent.available()
     if sandboxed:
-        argv = ["python", "-m", "unittest", "discover", "-s", ".", "-p", "test*.py"]
+        argv = ["python", "find-and-run-tests"]
         r = sandbox_agent.run_sandboxed(UNITTEST, copy_dir=ws, workroot=os.path.dirname(ws))
         code = r["exit"] if r["exit"] >= 0 else None
         out = r["stdout"] + r["stderr"]
     else:
-        argv = shlex.split(command) if command else [sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test*.py"]
+        argv = shlex.split(command) if command else [sys.executable, "-c", UNITTEST]
         code, out = _run(argv, ws, timeout)
+        if not command:
+            argv = ["python", "find-and-run-tests"]
     failing = [f"{m[2]}.{m[1]}" for m in FAIL_LINE.findall(out)] + PYTEST_FAIL.findall(out)
     ran = re.search(r"^Ran (\d+) tests?", out, re.M)
     # Zero tests found is not a pass.
     verdict = "verified" if code == 0 and not (ran and ran.group(1) == "0") else "not verified"
     said_pass = bool(re.search(r"\b(pass(es|ed)?|done|works|fixed|green)\b", claim, re.I))
-    res = {"verdict": verdict, "exit_code": code, "command": " ".join(argv), "sandboxed": sandboxed,
+    res = {"ran": int(ran.group(1)) if ran else None, "verdict": verdict, "exit_code": code, "command": " ".join(argv), "sandboxed": sandboxed,
            "seconds": round(time.time() - start, 2), "failing": failing,
            "tail": "\n".join(out.strip().splitlines()[-12:])}
     if verdict != "verified":

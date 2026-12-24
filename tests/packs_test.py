@@ -7,17 +7,19 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKS = os.path.join(REPO, "packs")
-SCRATCH = os.path.join(REPO, "tests", ".packs-scratch")
+SCRATCH = os.path.join(REPO, "tests", ".packs-scratch", str(os.getpid()))  # per run, so two runs at once never wipe each other
 sys.path.insert(0, PACKS)
 sys.path.insert(0, os.path.join(PACKS, "agents"))
 
 import pack  # noqa: E402
+from pack import short  # noqa: E402
 import builder_agent, channel_planner_agent, checker_agent, fact_checker_agent, memory_keeper_agent  # noqa: E401,E402
 import planner_agent, reminder_agent, researcher_agent, scheduler_agent, strategist_agent  # noqa: E401,E402
 import summarizer_agent, triage_agent, voice_agent, founder_agent, prototyper_agent  # noqa: E401,E402
@@ -202,6 +204,383 @@ class CompanyExams(Scratch):
         self.assertEqual(proto["not_built_yet"], ["predicts frost"])
 
 
+
+# Panel-1 friction #5: (pitch, kind, words the output must show, words it must not show).
+PITCHES = [
+    ("Match parents with vetted local math tutors by budget and schedule.", "marketplace", ["TutorMatch", "math tutors", "parents"], ["Show HN", "todo", "command line"]),
+    ("A website where customers pre-order birthday cakes and pick a pickup time.", "physical product", ["birthday cakes", "pickup"], ["Show HN", "WebsiteCustomers", "command line"]),
+    ("A tutor finder for parents that matches vetted local math tutors by budget and schedule.", "marketplace", ["TutorMatch", "math tutors"], ["Show HN", "FinderMatch"]),
+    ("Connect dog owners with trusted sitters nearby.", "marketplace", ["SitterMatch", "sitters", "dog owners"], ["Show HN", "command line"]),
+    ("Saturday piano lessons for adult beginners.", "service", ["PianoLessons", "adult beginners", "double-book"], ["Show HN", "command line"]),
+    ("Mobile dog grooming for busy pet owners.", "service", ["DogGrooming", "busy pet owners"], ["Show HN", "command line"]),
+    ("We bake gluten-free sourdough bread for cafes in Leeds.", "physical product", ["SourdoughBread", "cafes in Leeds"], ["Show HN", "BakeGluten"]),
+    ("Hand-poured soy candles sold at weekend markets.", "physical product", ["SoyCandles", "soy candles"], ["Show HN", "command line"]),
+    ("A weekly podcast for new managers about hard conversations.", "content", ["episode", "new managers"], ["Show HN", "command line"]),
+    ("A newsletter for indie game developers that rounds up funding deadlines.", "content", ["issue", "indie game developers"], ["Show HN", "command line"]),
+    ("A CLI that syncs dotfiles across machines.", "software", ["can't build this offline", "DotfilesCLI"], ["Show HN", "Adds, lists"]),
+    ("A browser extension that diffs CSS spacing against Figma tokens", "software", ["can't build this offline"], ["completes browsers", "    VERIFIED "]),
+    ("A tolerance stack-up calculator for machined assemblies", "software", ["can't build this offline"], ["completes tolerances", "    VERIFIED "]),
+    ("A shared grocery list for roommates that splits the bill automatically.", "software", ["GroceryList", "roommates"], ["SharedGrocery"]),
+    ("A meal planner for busy parents that builds a shopping list.", "software", ["MealPlanner", "Show HN"], []),
+]
+
+
+# Real-world pitches, messy and short: none is software, so none may get the app template, Show HN, or a VERIFIED
+# line that is not backed by a named test that ran.
+MESSY = [
+    ("dog walking app?", "service", "DogWalking"),
+    ("etsy for pottery", "marketplace", "PotteryMatch"),
+    ("uber for lawn mowing", "marketplace", "LawnMatch"),
+    ("airbnb for parking spaces", "marketplace", "ParkingSpaceMatch"),
+    ("fiverr but for local handymen", "marketplace", "HandymanMatch"),
+    ("sell my grandma's hot sauce", "physical product", "HotSauce"),
+    ("handmade leather wallets", "physical product", "LeatherWallets"),
+    ("custom dog collars, ship nationwide", "physical product", "DogCollars"),
+    ("meal prep boxes for gym people", "physical product", "PrepBoxes"),
+    ("house cleaning in austin", "service", "HouseCleaning"),
+    ("guitar lessons for kids online", "service", "GuitarLessons"),
+    ("wedding photography", "service", "WeddingPhotography"),
+    ("mobile car detailing service", "service", "CarDetailing"),
+    ("I want to start a true crime podcast", "content", "TrueCrimePodcast"),
+    ("youtube channel reviewing budget gadgets", "content", "BudgetGadgets"),
+    ("a newsletter about local city council votes", "content", "CouncilVotes"),
+    ("an ebook on sourdough for beginners", "content", "SourdoughEbook"),
+    ("tutors for SAT prep", "service", "PrepTutors"),
+    ("babysitter marketplace for night shift nurses", "marketplace", "BabysitterMatch"),
+    ("rent out camping gear to neighbors", "marketplace", "CampingGearMatch"),
+]
+
+class HatchKinds(Scratch):
+    """pack hatch classifies the pitch, keeps its nouns, fits the template to the kind, and never marks an unbuilt
+    claim VERIFIED: only claims backed by a test that ran and passed are."""
+
+    def test_kind_and_nouns(self):
+        for pitch, kind, _, _ in PITCHES:
+            with self.subTest(pitch=pitch):
+                self.assertEqual(founder_agent.hatch(pitch).get("kind"), kind)
+
+    def test_hatch_output_fits_the_pitch(self):
+        for i, (pitch, kind, good, bad) in enumerate(PITCHES):
+            with self.subTest(pitch=pitch):
+                root = os.path.join(self.dir, f"r{i}")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = pack.main(["hatch", pitch, "--root", root])
+                text = out.getvalue()
+                self.assertEqual(code, 0, text)
+                for w in good:
+                    self.assertIn(w, text)
+                for w in bad:
+                    self.assertNotIn(w, text)
+                if kind != "software":
+                    self.assertNotRegex(text, r"(?i)show hn|product hunt|\bCLI\b|todo")
+                res = json.load(open(os.path.join(root, "packs", "company.first-run.json")))
+                claims = open(os.path.join(root, "homes", res["rooms"]["founder"], "company", "CLAIMS.md")).read()
+                rows = [l for l in claims.splitlines() if l.startswith("| ") and not l.startswith("| Claim")]
+                idea = founder_agent.hatch(pitch)
+                # The promise and what the business is are never VERIFIED, however they are worded.
+                for r in rows[:1 + bool(idea["promise"])]:
+                    self.assertIn("UNVERIFIED", r)
+                # Every VERIFIED row names the executed evidence.
+                for r in rows:
+                    if "| verified |" in r:
+                        self.assertRegex(r, r"\| (test_\w+\.\w+\.test_\w+ \(ran, passed\)|tests\.md:1) \|$")
+
+    def test_messy_real_world_pitches(self):
+        for i, (pitch, kind, name) in enumerate(MESSY):
+            with self.subTest(pitch=pitch):
+                idea = founder_agent.hatch(pitch)
+                self.assertEqual((idea["kind"], idea["name"]), (kind, name))
+                proto = prototyper_agent.build(idea)
+                self.assertNotIn("app.py", proto["files"])
+                root = os.path.join(self.dir, f"m{i}")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = pack.main(["hatch", pitch, "--root", root])
+                text = out.getvalue()
+                self.assertEqual(code, 0, text)
+                self.assertNotRegex(text, r"(?i)show hn|product hunt|\bCLI\b|todo|command line|from the command")
+                tested = {t["claim"] for t in proto["tested"]} | {"The prototype passes its tests."}
+                for line in text.splitlines():
+                    if line.strip().startswith("VERIFIED") and not line.endswith("…"):  # "…": the cut-short preview line
+                        self.assertIn(line.strip()[len("VERIFIED"):].strip(), tested)
+                card = json.load(open(os.path.join(root, "packs", "company.first-run.json")))["card"]
+                self.assertRegex(card["sentence"], r"^I turned your idea into " + name)
+                self.assertTrue(card["open"].endswith("PLAN.md") and os.path.exists(card["open"]))
+                self.assertTrue(card["next"]["label"] and card["next"]["command"] and os.path.exists(card["receipt"]["path"]))
+
+    def test_bakery_details_and_a_plain_folder(self):
+        """d1-maria (mini-r3): details in the pitch shape the prototype and plan; the plan is in ~/OpenRappter/company/."""
+        pitch = ("A pre-order birthday cake website for my neighborhood bakery where customers choose a cake flavor, "
+                 "size, message, and pickup time at our shop.")
+        root = os.path.join(self.dir, "bakery")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(pack.main(["hatch", pitch, "--root", root]), 0)
+        text = out.getvalue()
+        self.assertIn("VERIFIED   Records each order's flavor, size and message", text)
+        self.assertNotIn("from home", text)
+        name = founder_agent.hatch(pitch)["name"]
+        plan = os.path.join(self.dir, "OpenRappter", "company", name, "PLAN.md")
+        self.assertTrue(os.path.isfile(plan) and "your shop" in open(plan).read())
+        self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(plan), "prototype", "orders.py")))
+        readme = open(os.path.join(os.path.dirname(plan), "prototype", "README.md")).read()
+        self.assertIn("What exists today is an order list", readme)
+        self.assertIn("not a website", readme)
+        self.assertIn("- The website itself: lets customers choose", readme)
+        card = json.load(open(os.path.join(root, "packs", "company.first-run.json")))["card"]
+        self.assertEqual(os.path.realpath(card["open"]), os.path.realpath(plan))
+
+    def test_pitch_workflows_are_built_and_tested(self):
+        """c6-mateo / c3-ben (gen-2): the pitch's own workflows become tested functions, not a generic template."""
+        spec = self.write("wholesale_spec.md", "# wholesale-ops Pack Spec\nDomain: Specialty coffee B2B wholesale\nCore workflows:\n"
+                          "1. Log cafe sample-kit dispatches (cafe name, roast date, tracking ID)\n"
+                          "2. Calculate weekly roast batch weights with 18% green-to-roasted moisture loss\n"
+                          "3. Flag overdue net-30 wholesale invoices\n")
+        cases = [(["hatch", "--import", spec, "Wholesale", "coffee", "roastery", "ops:", "log", "cafe", "sample-kit", "dispatches,",
+                   "calculate", "weekly", "roast", "batch", "weights", "with", "18%", "green-to-roasted", "moisture", "loss,",
+                   "and", "flag", "overdue", "net-30", "invoices"],
+                  ["Logs cafe sample-kit dispatches with cafe name, roast date and tracking ID", "100 in gives 82 out", "(net-30)"]),
+                 (["hatch", "An internal vendor invoice tracker that logs vendor name, dollar amount, due date, and approval status, "
+                            "and exports overdue invoices to CSV"],
+                  ["Logs vendor invoices with vendor name, dollar amount, due date and approval status", "Exports the overdue invoices to CSV"])]
+        for i, (argv, lines) in enumerate(cases):
+            with self.subTest(i=i):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(pack.main(argv + ["--root", os.path.join(self.dir, f"w{i}")]), 0)
+                text = out.getvalue()
+                for l in lines:
+                    self.assertRegex(text, r"(?m)^\s*VERIFIED\s+.*" + re.escape(l))
+                self.assertNotIn("pre-order", text)
+                self.assertNotIn("Show HN", text)
+                self.assertNotIn("Adds, lists and completes", text)
+
+    def test_hatch_ends_with_its_test_run_and_how_to_run_it(self):
+        """c3-ben (train-13): after hatch he never ran the prototype. The output ends with the test result and a command."""
+        root = os.path.join(self.dir, "ben")
+        with contextlib.redirect_stdout(io.StringIO()):
+            pack.main(["hatch", "dog walking app?", "--root", root])  # an earlier idea in the same rooms
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            pack.main(["hatch", "An internal vendor invoice tracker that logs vendor name, dollar amount, due date, and "
+                                "approval status, and exports overdue invoices to CSV", "--root", root])
+        text = out.getvalue()
+        cmd = "cd ~/OpenRappter/company/VendorInvoice/prototype && python3 -m unittest -v"
+        self.assertIn("Ran its 3 tests: all pass.", text)
+        self.assertIn("Run it yourself: " + cmd, text)
+        self.assertEqual(text.strip().splitlines()[-1], "Next: " + cmd)
+        rec = os.path.join(self.dir, ".openrappter", "record")
+        last = json.loads(open(os.path.join(rec, sorted(os.listdir(rec))[-1])).read().splitlines()[-1])
+        self.assertIn(cmd, last["what"])
+        import subprocess
+        r = subprocess.run(cmd.replace("~", self.dir), shell=True, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Ran 3 tests", r.stderr)
+
+    def test_rehatch_never_deletes_what_you_edited_or_added(self):
+        """Owner rule: clearing the prototype keeps every file the person edited or added (in place or in a named
+        backup); only generated files that are still exactly as generated go."""
+        root = os.path.join(self.dir, "keep")
+        with contextlib.redirect_stdout(io.StringIO()):
+            pack.main(["hatch", "An internal vendor invoice tracker that logs vendor name, dollar amount, due date, and "
+                                "approval status, and exports overdue invoices to CSV", "--root", root])
+        company = os.path.join(self.dir, "OpenRappter", "company", "VendorInvoice")
+        proto = os.path.join(company, "prototype")
+        with open(os.path.join(proto, "ops.py"), "a") as f:
+            f.write("\n# my own change\n")
+        with open(os.path.join(proto, "notes.txt"), "w") as f:
+            f.write("call the accountant\n")
+        rooms = json.load(open(os.path.join(root, "packs", "company.first-run.json")))["rooms"]
+        room_proto = os.path.join(root, "homes", rooms["builder"], "prototype")
+        with open(os.path.join(room_proto, "mine.md"), "w") as f:
+            f.write("room note\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            pack.main(["hatch", "An internal vendor invoice tracker app for the ops team", "--root", root])
+        text = out.getvalue()
+
+        def kept(folder, name, words):
+            import glob
+            places = [os.path.join(folder, name)] + glob.glob(folder + ".bak-*/" + name) + \
+                glob.glob(os.path.dirname(folder) + ".bak-*/" + os.path.basename(folder) + "/" + name)
+            hits = [p for p in places if os.path.isfile(p) and words in open(p).read()]
+            self.assertTrue(hits, f"{name} lost")
+            return hits[0]
+        for name, words in (("ops.py", "# my own change"), ("notes.txt", "call the accountant")):
+            where = kept(proto, name, words)
+            if os.path.dirname(where) != proto:
+                self.assertIn(short(where.split(".bak-")[0]) + ".bak-", text)
+        kept(room_proto, "mine.md", "room note")
+        self.assertFalse(os.path.exists(os.path.join(proto, "test_ops.py")), "stale generated file left behind")
+        self.assertTrue(os.path.isfile(os.path.join(proto, "app.py")))
+        # A third hatch with nothing changed removes nothing of the person's and makes no new backup.
+        before = sorted(os.listdir(os.path.dirname(company)))
+        with contextlib.redirect_stdout(io.StringIO()):
+            pack.main(["hatch", "An internal vendor invoice tracker app for the ops team", "--root", root])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(company))), before)
+
+    def test_unsafe_names_and_linked_folders_are_refused(self):
+        for bad in ("", ".", "..", "../evil", "a/b", "~x", "/abs"):
+            with self.assertRaises(ValueError, msg=bad):
+                pack.company_dir(bad)
+        elsewhere = os.path.join(self.dir, "elsewhere")
+        os.makedirs(elsewhere)
+        with open(os.path.join(elsewhere, "precious.txt"), "w") as f:
+            f.write("keep me\n")
+        company = os.path.join(self.dir, "OpenRappter", "company")
+        os.makedirs(company)
+        os.symlink(elsewhere, os.path.join(company, "VendorInvoice"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            pack.main(["hatch", "An internal vendor invoice tracker app for the ops team", "--root", os.path.join(self.dir, "lnk")])
+        self.assertIn("is a link to somewhere else; I left it alone", out.getvalue())
+        self.assertEqual(sorted(os.listdir(elsewhere)), ["precious.txt"])
+        self.assertTrue(os.path.islink(os.path.join(company, "VendorInvoice")))
+        # An older hatch's folder (no manifest) is moved aside whole, never deleted.
+        old = os.path.join(company, "Older")
+        os.makedirs(os.path.join(old, "prototype"))
+        with open(os.path.join(old, "prototype", "app.py"), "w") as f:
+            f.write("edited\n")
+        b = pack.safe_reset(old, company)
+        self.assertFalse(os.path.exists(old))
+        self.assertEqual(open(os.path.join(b, "prototype", "app.py")).read(), "edited\n")
+
+    def test_card_next_label_matches_its_next_step(self):
+        """One next action: the label says what the command does (never 'Run the prototype' next to 'open PLAN.md')."""
+        import types
+        for pitch, run in (("dog walking app?", True), ("A browser extension that diffs CSS spacing against Figma tokens", False)):
+            p = pack.Pack(os.path.join(self.dir, "lbl" + str(run)), "company")
+            p.install()
+            with contextlib.redirect_stdout(io.StringIO()):
+                _, _, d = pack.first_company(p, types.SimpleNamespace(pitch=pitch, date=None))
+            self.assertEqual(d["next"].startswith("cd "), run, d["next"])
+            self.assertEqual(d["next_label"] == "Run the prototype yourself", run, d["next_label"])
+        # The copy to ~/OpenRappter fails (a linked folder): the card falls back to the room's plan, labelled as such.
+        company = os.path.join(self.dir, "OpenRappter", "company")
+        os.makedirs(company, exist_ok=True)
+        os.makedirs(os.path.join(self.dir, "elsewhere2"))
+        shutil.rmtree(os.path.join(company, "BrowserExtension"))
+        os.symlink(os.path.join(self.dir, "elsewhere2"), os.path.join(company, "BrowserExtension"))
+        p = pack.Pack(os.path.join(self.dir, "lblx"), "company")
+        p.install()
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, _, d = pack.first_company(p, types.SimpleNamespace(pitch="A browser extension that diffs CSS spacing against Figma tokens", date=None))
+        self.assertNotEqual(d["next_label"], "Run the prototype yourself")
+
+    def test_steps_printed_before_a_crash_are_kept(self):
+        """If hatch fails part way, the steps it already printed still reach the screen before the error."""
+        import types
+        real = pack._first_company
+
+        def boom(p, a):
+            print("    Founder: step one done")
+            raise RuntimeError("boom")
+        out = io.StringIO()
+        pack._first_company = boom
+        try:
+            with contextlib.redirect_stdout(out), self.assertRaises(RuntimeError):
+                pack.first_company(None, types.SimpleNamespace(pitch="x", date=None))
+        finally:
+            pack._first_company = real
+        self.assertIn("Founder: step one done", out.getvalue())
+
+    def test_a_backup_cut_short_is_named(self):
+        """If moving the person's files aside fails part way, the message names the backup holding what was moved."""
+        root = os.path.join(self.dir, "half")
+        with contextlib.redirect_stdout(io.StringIO()):
+            pack.main(["hatch", "An internal vendor invoice tracker app for the ops team", "--root", root])
+        proto = os.path.join(self.dir, "OpenRappter", "company", "VendorInvoice", "prototype")
+        for n in ("a.txt", "b.txt"):
+            with open(os.path.join(proto, n), "w") as f:
+                f.write(n)
+        real, calls = os.rename, []
+
+        def flaky(src, dst):
+            calls.append(src)
+            if len(calls) == 2:
+                raise OSError("disk full")
+            return real(src, dst)
+        out = io.StringIO()
+        pack.os.rename = flaky
+        try:
+            with contextlib.redirect_stdout(out):
+                pack.main(["hatch", "An internal vendor invoice tracker app for the ops team", "--root", root])
+        finally:
+            pack.os.rename = real
+        text = out.getvalue()
+        self.assertNotIn("untouched", text)
+        backups = [d for d in os.listdir(os.path.dirname(os.path.dirname(proto))) if ".bak-" in d]
+        self.assertTrue(backups)
+        self.assertIn(short(os.path.join(os.path.dirname(os.path.dirname(proto)), backups[0])), text)
+        for n in ("a.txt", "b.txt"):  # each is either still in place or in the named backup
+            self.assertTrue(os.path.exists(os.path.join(proto, n)) or
+                            os.path.exists(os.path.join(os.path.dirname(os.path.dirname(proto)), backups[0], "prototype", n)), n)
+
+    def test_what_hatch_wrote_is_shown_first(self):
+        """d5-fatima / c3-ben: stdout was cut before any UNVERIFIED line, and nobody looked in the prototype folder.
+        The first 25 lines show every claim's verdict, the plan's first steps and the prototype's files."""
+        for i, pitch in enumerate(("Match parents with vetted local math tutors by budget and schedule.",
+                                   "An internal vendor invoice tracker that logs vendor name, dollar amount, due date, and "
+                                   "approval status, and exports overdue invoices to CSV")):
+            with self.subTest(pitch=pitch):
+                root = os.path.join(self.dir, f"pv{i}")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    pack.main(["hatch", pitch, "--root", root])
+                top = "\n".join(out.getvalue().splitlines()[:25])
+                res = json.load(open(os.path.join(root, "packs", "company.first-run.json")))
+                name = res["card"]["title"]
+                folder = os.path.join(self.dir, "OpenRappter", "company", name)
+                rows = [l for l in open(os.path.join(folder, "CLAIMS.md")).read().splitlines()
+                        if l.startswith("| ") and not l.startswith("| Claim")]
+                self.assertTrue(rows)
+                for r in rows[:6]:
+                    claim, status = [c.strip() for c in r.strip("|").split("|")[:2]]
+                    verdict = "VERIFIED" if status == "verified" else r"(UNVERIFIED|NOT BUILT YET)"
+                    self.assertRegex(top, verdict + r"\s+" + re.escape(claim[:40]))
+                for line in [l for l in open(os.path.join(folder, "PLAN.md")).read().splitlines() if l.startswith("- ")][:3]:
+                    self.assertIn(line[2:40], top)
+                for f in os.listdir(os.path.join(folder, "prototype")):
+                    if not f.startswith("."):
+                        self.assertIn(f, top)
+                self.assertIn("~/OpenRappter/company/" + name + "/CLAIMS.md", top)
+                self.assertNotIn(self.dir, top)
+                self.assertNotIn("{", top)
+
+    def test_names_read_like_names(self):
+        for bad in ("MowingProMatch", "TutorServiceMatch", "ItemMatch", "CouncilVotesNewsletterWeekly", "PodcastPodcast", "Egg"):
+            self.assertTrue(founder_agent.name_problems(bad), bad)
+        for pitch in [x[0] for x in PITCHES] + [x[0] for x in MESSY]:
+            with self.subTest(pitch=pitch):
+                name = founder_agent.hatch(pitch)["name"]
+                self.assertEqual(founder_agent.name_problems(name), [], name)
+        for pitch, name in (("uber for lawn mowing", "LawnMatch"), ("airbnb for parking spaces", "ParkingSpaceMatch"),
+                            ("A weekly podcast for new managers about hard conversations.", "HardConversations")):
+            self.assertEqual(founder_agent.hatch(pitch)["name"], name)
+
+    def test_pack_name_and_tasks_are_not_hatched(self):
+        for words, hint in (("daily-ops", "pack try daily-ops"), ("research", "pack try research"),
+                            ("Check the python project in proj and find any failing tests", "pack try dev")):
+            with self.subTest(words=words):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    pack.main(["hatch", words, "--root", os.path.join(self.dir, words[:8])])
+                self.assertNotIn("Hatch 🥚", out.getvalue())
+                self.assertIn(hint, out.getvalue())
+
+    def test_unbuilt_promise_is_unverified_whatever_the_phrasing(self):
+        for pitch in ("TutorMatch: we match parents with vetted local math tutors by budget and schedule.",
+                      "Parents get matched with vetted math tutors by budget.",
+                      "A tutoring marketplace that matches parents and vetted tutors."):
+            with self.subTest(pitch=pitch):
+                root = os.path.join(self.dir, "p" + str(abs(hash(pitch)) % 1000))
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    pack.main(["hatch", pitch, "--root", root])
+                self.assertNotRegex(out.getvalue(), r"(?m)^\s*VERIFIED\s+.*(?i:match|vetted|budget|tutoring)")
+
+
 class ContentExams(Scratch):
     def test_scrubber_removes_private_data_and_labels(self):
         secret = "ghp_" + "a" * 36
@@ -329,7 +708,7 @@ class FirstRuns(Scratch):
         claims = self.write("proj/claims.md", "- Widget renders 1,000 charts per second\n")
         code, res, _, out = self.first_run("launch", "--readme", readme, "--claims", claims)
         self.assertEqual(code, 0)
-        self.assertEqual(res["detail"], {"verified": 2, "contradicted": 0, "unsupported": 1})
+        self.assertEqual({k: res["detail"][k] for k in ("verified", "contradicted", "unsupported")}, {"verified": 0, "contradicted": 0, "unsupported": 3})  # the README's own lines are never checked against the README
         self.assertIn("Show HN: Widget - Widget turns CSV files into charts", out)
 
 
@@ -338,3 +717,7 @@ if __name__ == "__main__":
         unittest.main()
     finally:
         shutil.rmtree(SCRATCH, ignore_errors=True)
+        try:
+            os.rmdir(os.path.dirname(SCRATCH))
+        except OSError:
+            pass

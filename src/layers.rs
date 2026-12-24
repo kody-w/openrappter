@@ -11,7 +11,7 @@
 //! - `hungry`      the mind is not signed in. in `{home, words}`            out `{text}`
 //!
 //! Where layers live: `~/.openrappter/layers/<name>/` (your own) and `~/.openrappter/paid-layers/<name>/<version>/`
-//! (each from a private repo you were given access to; see premium::refresh_layers).
+//! (downloaded from public releases; see premium::refresh_layers).
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -29,7 +29,7 @@ pub struct Layer { pub name: String, pub dir: PathBuf, pub run: PathBuf, pub mom
 /// Every layer on this computer, in name order. Only ones built for this contract, with a file that exists.
 pub fn found(home: &Path) -> Vec<Layer> {
     let kids = |p: PathBuf| std::fs::read_dir(p).map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
-    // Your own layers, then each paid layer's current version (paid-layers/<name>/current names the version folder).
+    // Your own layers, then each downloaded layer's current version (paid-layers/<name>/current names the version folder).
     let mut dirs = kids(home.join("layers"));
     dirs.extend(kids(home.join("paid-layers")).into_iter().filter_map(|l| std::fs::read_to_string(l.join("current")).ok().map(|v| l.join(v.trim()))));
     let mut out = vec![];
@@ -39,7 +39,7 @@ pub fn found(home: &Path) -> Vec<Layer> {
         let Some(run) = v["run"].as_str().filter(|r| !r.contains("..") && !r.starts_with('/')).map(|r| d.join(r)) else { continue };
         if !run.exists() { continue; }
         let mut moments: Vec<String> = v["moments"].as_array().map(|a| a.iter().filter_map(|m| m.as_str()).filter(|m| MOMENTS.contains(m)).map(str::to_string).collect()).unwrap_or_default();
-        // A paid layer joins only the moments the person allowed (your own layers are yours: always allowed).
+        // A downloaded layer joins only the moments the person allowed (your own layers are yours: always allowed).
         let name = v["name"].as_str().unwrap_or("layer").to_string();
         if d.starts_with(home.join("paid-layers")) { let ok = allowed(home, &name); moments.retain(|m| ok.contains(m)); }
         out.push(Layer { name, dir: d, run, moments });
@@ -141,19 +141,19 @@ pub fn hungry(home: &Path, words: &str) -> Option<String> {
 }
 
 
-// ── What each paid layer is allowed to do ────────────────────────────────────────────────────────────────────
-// Like a phone asking before an app reads your photos: a paid layer names the moments it wants; it joins only the
+// ── What each downloaded layer is allowed to do ────────────────────────────────────────────────────────────────────
+// Like a phone asking before an app reads your photos: a downloaded layer names the moments it wants; it joins only the
 // ones you allowed, once. A later version that wants more asks again; until then it keeps what was allowed.
 
 fn allowed_file(home: &Path) -> PathBuf { home.join("layers-allowed.json") }
 
-/// The moments the person allowed for one paid layer.
+/// The moments the person allowed for one downloaded layer.
 pub fn allowed(home: &Path, name: &str) -> Vec<String> {
     std::fs::read(allowed_file(home)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v[name].as_array().cloned()).unwrap_or_default().iter().filter_map(|m| m.as_str().map(str::to_string)).collect()
 }
 
-/// Allow these moments for one paid layer (adds to what was allowed).
+/// Allow these moments for one downloaded layer (adds to what was allowed).
 pub fn allow(home: &Path, name: &str, moments: &[String]) -> std::io::Result<()> {
     let mut v = std::fs::read(allowed_file(home)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     let mut have = allowed(home, name);
@@ -163,7 +163,7 @@ pub fn allow(home: &Path, name: &str, moments: &[String]) -> std::io::Result<()>
     std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap_or_default())?; std::fs::rename(tmp, f)
 }
 
-/// Paid layers that want something not yet allowed: (name, the moments still to ask about).
+/// Downloaded layers that want something not yet allowed: (name, the moments still to ask about).
 pub fn waiting(home: &Path) -> Vec<(String, Vec<String>)> {
     let kids = std::fs::read_dir(home.join("paid-layers")).map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
     let mut out = vec![];

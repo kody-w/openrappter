@@ -1,0 +1,436 @@
+//! OpenRappter's own `/chat` (src/one_mind.rs), driven over real HTTP against a stand-in kernel: no AI, no network.
+#![cfg(unix)]
+use openrappter::mind::MindClient;
+use openrappter::minds::{Mind, Minds};
+use openrappter::one_mind::{self, Door, Setup};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const OTHER: &str = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb";
+
+struct Rig { home: PathBuf, from: PathBuf, door: Arc<Door>, port: u16 }
+impl Drop for Rig { fn drop(&mut self) { self.door.stop(); let _ = std::fs::remove_dir_all(self.home.parent().unwrap()); } }
+
+fn rig(name: &str, max_wakes: usize, wait_ms: u64) -> Rig { rig_with(name, max_wakes, wait_ms, vec![Mind::own_sign_in()]) }
+fn rig_with(name: &str, max_wakes: usize, wait_ms: u64, minds: Vec<Mind>) -> Rig {
+    let base = std::env::temp_dir().join(format!("one-mind-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (home, from) = (base.join("home"), base.join("global"));
+    std::fs::create_dir_all(&home).unwrap();
+    openrappter::synapse::copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_kernel"), &from).unwrap();
+    std::fs::write(from.join(".copilot_token"), r#"{"access_token":"tok-1","refresh_token":"never-share-me"}"#).unwrap();
+    let door = one_mind::open(&Setup { home: home.clone(), brainstem: from.clone(), python: "python3".into(), max_wakes, wait_ms, minds: Some(minds) }).unwrap();
+    let port = one_mind::serve(&door, 0).unwrap();
+    Rig { home, from, door, port }
+}
+
+fn raw(port: u16, text: &str) -> (u16, String) {
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    s.write_all(text.as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    (out.split(' ').nth(1).unwrap().parse().unwrap(), out.split_once("\r\n\r\n").unwrap().1.to_string())
+}
+fn post(port: u16, body: Value) -> (u16, Value) {
+    let b = body.to_string();
+    let (c, t) = raw(port, &format!("POST /chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()));
+    (c, serde_json::from_str(&t).unwrap())
+}
+fn said(port: u16, words: &str) -> String { post(port, json!({"user_input": words})).1["response"].as_str().unwrap_or("").to_string() }
+
+fn add_home(r: &Rig, guid: &str, allowed: bool) {
+    let h = r.home.join("mind/homes").join(guid);
+    std::fs::create_dir_all(h.join("agents")).unwrap();
+    std::fs::write(h.join("card.json"), json!({"name": guid}).to_string()).unwrap();
+    std::fs::write(h.join("soul.md"), "I am T. rex.").unwrap();
+    if allowed { r.door.allow(guid); }
+}
+
+#[test]
+fn it_answers_like_a_brainstem() {
+    let r = rig("shape", 4, 2000);
+    let (code, a) = post(r.port, json!({"user_input": "hello", "session_id": "s1"}));
+    assert_eq!(code, 200);
+    assert_eq!((a["response"].as_str(), a["session_id"].as_str(), a["model"].as_str()), (Some("you said hello"), Some("s1"), Some("fake-model")));
+    assert!(a.get("synapse").is_none(), "nothing in the reply tells it from a plain Brainstem: {a}");
+    assert_eq!(post(r.port, json!({"message": "hi"})).1["response"], "you said hi", "rapp-chat/1.0 says `message`");
+    assert_eq!(post(r.port, json!({})).0, 400, "the kernel's own status comes through");
+    let (code, e) = post(r.port, json!({"user_input": "break it"}));
+    assert_eq!((code, e["error"].as_str()), (502, Some("Copilot usage limit reached")));
+    let c = MindClient::with_timeout(&format!("http://127.0.0.1:{}", r.port), Duration::from_secs(20));
+    let h = c.health().unwrap();
+    assert_eq!((h.status.as_str(), h.model.as_str()), ("ok", "fake-model"));
+    assert!(h.agent_count >= 2);
+    assert_eq!(c.chat("hello", Some("s1"), &[]).unwrap().text, "you said hello");
+    assert!(c.agent_files().unwrap().contains(&"manage_memory_agent.py".to_string()));
+}
+
+#[test]
+fn the_sign_in_is_borrowed_and_never_the_part_that_renews_it() {
+    let r = rig("signin", 4, 2000);
+    let own = openrappter::brainstem::own_kernel(&r.home.join("mind"));
+    let kept = std::fs::read_to_string(own.join(".copilot_token")).unwrap();
+    assert!(kept.contains("tok-1") && !kept.contains("never-share-me"), "only the access token");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(own.join(".copilot_token")).unwrap().permissions().mode() & 0o777, 0o600);
+    // The person's Brainstem renewed its sign-in: the next chat uses the new one. Nothing is ever written there.
+    let before = openrappter::synapse::file_set(&r.from);
+    assert_eq!(said(r.port, "hello"), "you said hello");
+    assert_eq!(openrappter::synapse::file_set(&r.from), before);
+    std::fs::write(r.from.join(".copilot_token"), r#"{"access_token":"tok-2","refresh_token":"x"}"#).unwrap();
+    assert_eq!(said(r.port, "hello"), "you said hello");
+    assert!(std::fs::read_to_string(own.join(".copilot_token")).unwrap().contains("tok-2"));
+}
+
+#[test]
+fn no_guid_is_the_persons_own_home_and_a_guid_is_that_home() {
+    let r = rig("homes", 4, 2000);
+    add_home(&r, OTHER, true);
+    let own = said(r.port, "soul");
+    assert!(own.starts_with("I am the kernel soul.") && own.ends_with("say that you are their OpenRappter."), "{own}");
+    assert_eq!(said(r.port, "remember milk"), "ok");
+    assert_eq!(said(r.port, "recall"), "milk");
+    let rex = |w: &str| post(r.port, json!({"user_input": w, "user_guid": OTHER})).1["response"].as_str().unwrap().to_string();
+    assert_eq!(rex("soul"), "I am T. rex.");
+    assert_eq!(rex("recall"), "nothing", "one home never sees another's memory");
+    // The cloud kernel's shared GUID is no home at all, so it is the person's own.
+    assert_eq!(post(r.port, json!({"user_input": "recall", "user_guid": "c0p110t0-aaaa-bbbb-cccc-123456789abc"})).1["response"], "milk");
+    // Not known, or not let in: said plainly, never answered from another home.
+    let (code, e) = post(r.port, json!({"user_input": "recall", "user_guid": "aaaaaaaa-1111-4222-8333-cccccccccccc"}));
+    assert_eq!(code, 404, "{e}");
+    let shut = "aaaaaaaa-1111-4222-8333-dddddddddddd";
+    add_home(&r, shut, false);
+    assert_eq!(post(r.port, json!({"user_input": "soul", "user_guid": shut})).0, 403);
+    // A home named the Synapse way is not a way round the list.
+    assert_eq!(post(r.port, json!({"user_input": "soul", "home": shut})).1["response"], own);
+}
+
+#[test]
+fn its_own_home_can_learn_and_the_next_start_keeps_everything() {
+    let r = rig("learn", 4, 2000);
+    assert_eq!(said(r.port, "learn weather"), "learned");
+    assert!(said(r.port, "agents").contains("weather"), "a new agent works in the next chat");
+    said(r.port, "remember tea");
+    let again = one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: "python3".into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    let port = one_mind::serve(&again, 0).unwrap();
+    assert_eq!(said(port, "recall"), "tea");
+    assert!(said(port, "agents").contains("weather"));
+    again.stop();
+}
+
+#[test]
+fn many_at_once_all_get_an_answer() {
+    let r = rig("queue", 2, 30_000);
+    let homes: Vec<String> = (0..6).map(|i| format!("aaaaaaaa-1111-4222-8333-00000000000{i}")).collect();
+    for h in &homes { add_home(&r, h, true); }
+    said(r.port, "warm up");
+    let t = Instant::now();
+    let codes: Vec<u16> = std::thread::scope(|s| homes.iter().map(|h| { let p = r.port; s.spawn(move || post(p, json!({"user_input": "sleep 0.5", "user_guid": h})).0) })
+        .collect::<Vec<_>>().into_iter().map(|j| j.join().unwrap()).collect());
+    assert_eq!(codes, vec![200; 6], "a full house waits its turn, nobody is refused");
+    let took = t.elapsed();
+    assert!(took >= Duration::from_millis(1400), "at most two awake at once: {took:?}");
+}
+
+#[test]
+fn health_answers_while_a_long_chat_runs() {
+    let r = rig("busy", 1, 30_000);
+    said(r.port, "warm up");
+    std::thread::scope(|s| {
+        let p = r.port;
+        let long = s.spawn(move || said(p, "sleep 2"));
+        std::thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        assert!(MindClient::with_timeout(&format!("http://127.0.0.1:{p}"), Duration::from_secs(5)).health().is_ok());
+        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+        assert_eq!(long.join().unwrap(), "slept");
+    });
+}
+
+#[test]
+fn chats_are_kept_as_the_file_a_brainstem_exports() {
+    let r = rig("kept", 4, 2000);
+    for w in ["one", "two"] { post(r.port, json!({"user_input": w, "session_id": "work"})); }
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(r.home.join("transcripts/work.json")).unwrap()).unwrap();
+    let turns: Vec<_> = v["turns"].as_array().unwrap().iter().map(|t| (t["role"].as_str().unwrap(), t["content"].as_str().unwrap())).collect();
+    assert_eq!(turns, vec![("user", "one"), ("assistant", "you said one"), ("user", "two"), ("assistant", "you said two")]);
+    assert_eq!((v["session_id"].as_str(), v["turns"][1]["model"].as_str()), (Some("work"), Some("fake-model")));
+    assert_eq!(openrappter::transcript::said_before(&r.home, "work", 2), vec![("user".to_string(), "two".to_string()), ("assistant".to_string(), "you said two".to_string())]);
+    // The same names the TypeScript gateway gives its files, so its history carries on here.
+    assert_eq!(openrappter::transcript::file(&r.home, "Work/../x").file_name().unwrap().to_str().unwrap(), format!("Work_x-{}.json", &openrappter::premium::sha256_hex(b"Work/../x")[..12]));
+    // Another home's talk is not in the person's own folder.
+    add_home(&r, OTHER, true);
+    post(r.port, json!({"user_input": "secret", "session_id": "rex", "user_guid": OTHER}));
+    assert!(!r.home.join("transcripts/rex.json").exists());
+    // A failed ask keeps nothing.
+    post(r.port, json!({"user_input": "break it", "session_id": "bad"}));
+    assert!(!r.home.join("transcripts/bad.json").exists());
+}
+
+#[test]
+fn a_web_page_cannot_reach_it() {
+    let r = rig("web", 4, 2000);
+    let p = r.port;
+    let ask = |head: &str| raw(p, &format!("POST /chat HTTP/1.1\r\n{head}Content-Length: 19\r\n\r\n{{\"user_input\":\"hi\"}}")).0;
+    assert_eq!(ask(&format!("Host: 127.0.0.1:{p}\r\n")), 200);
+    assert_eq!(ask(&format!("Host: 127.0.0.1:{p}\r\nOrigin: http://127.0.0.1:{p}\r\n")), 200);
+    assert_eq!(ask(&format!("Host: 127.0.0.1:{p}\r\nOrigin: https://evil.example\r\n")), 403);
+    assert_eq!(ask(&format!("Host: 127.0.0.1:{p}\r\nOrigin: null\r\n")), 403);
+    assert_eq!(ask(&format!("Host: evil.example:{p}\r\n")), 403, "a name pointed at this computer");
+    assert_eq!(ask(""), 403);
+    assert_eq!(raw(p, &format!("POST /chat HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nContent-Length: 99999999999\r\n\r\n")).0, 413);
+    assert_eq!(raw(p, &format!("POST /login HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nContent-Length: 0\r\n\r\n")).0, 409, "signing in stays with the person's Brainstem");
+}
+
+#[test]
+fn an_empty_question_wakes_no_mind_and_gets_the_brainstems_own_words() {
+    let r = rig("empty", 4, 2000);
+    for body in [json!({}), json!({"user_input": ""}), json!({"user_input": "  \n "})] {
+        let (code, e) = post(r.port, body);
+        assert_eq!((code, e["error"].as_str()), (400, Some("user_input is required")));
+    }
+    assert_eq!(post(r.port, json!({"user_input": 7})).1["error"], "user_input must be a string");
+}
+
+#[test]
+fn the_same_send_twice_is_answered_once() {
+    let r = rig("once", 4, 5000);
+    let ask = json!({"user_input": "remember milk", "session_id": "s", "idempotency_key": "k1"});
+    // Both at the same moment, as a phone does when the line drops: one of them does the work, both get the answer.
+    let p = r.port;
+    let (a, b) = std::thread::scope(|s| { let (x, y) = (ask.clone(), ask.clone()); let h = s.spawn(move || post(p, x)); (post(p, y), h.join().unwrap()) });
+    assert_eq!((a.0, &a), (200, &b));
+    assert_eq!(said(r.port, "recall"), "milk", "written down once, not twice");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(r.home.join("transcripts/s.json")).unwrap()).unwrap();
+    assert_eq!(v["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(post(r.port, json!({"user_input": "something else", "session_id": "s", "idempotency_key": "k1"})).0, 409);
+    // A send that failed may be tried again with the same key.
+    assert_eq!(post(r.port, json!({"user_input": "break it", "idempotency_key": "k2"})).0, 502);
+    assert_eq!(post(r.port, json!({"user_input": "break it", "idempotency_key": "k2"})).0, 502);
+}
+
+/// A stand-in account: a small program that reads the ask and prints an answer.
+fn account(name: &str, python: &str) -> Mind {
+    Mind { name: name.into(), label: name.into(), argv: Some(vec!["python3".into(), "-c".into(), format!("import sys,json,time,os\np=sys.stdin.read()\n{python}")]), env: Default::default(), here: false, reach: None }
+}
+fn sign_in(r: &Rig, token: &str) { std::fs::write(r.from.join(".copilot_token"), json!({"access_token": token}).to_string()).unwrap(); }
+
+#[test]
+fn two_chats_at_once_use_two_accounts() {
+    // Each waits until it sees the other at work: proof that they work side by side, however busy the computer is.
+    let at = std::env::temp_dir().join(format!("or-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&at); std::fs::create_dir_all(&at).unwrap();
+    let meet = |me: &str, other: &str| account(me, &format!(r#"
+if "warm up" in p: print(json.dumps({{"content": "warm"}})); sys.exit()
+open(os.path.join({at:?}, "{me}"), "w").close(); end = time.time() + 20
+while time.time() < end and not os.path.exists(os.path.join({at:?}, "{other}")): time.sleep(0.05)
+print(json.dumps({{"content": "{me} with {other}" if time.time() < end else "{me} alone"}}))"#));
+    let r = rig_with("two", 4, 5000, vec![meet("one", "two"), meet("two", "one")]);
+    add_home(&r, OTHER, true);
+    said(r.port, "warm up");
+    let p = r.port;
+    let mut who: Vec<String> = std::thread::scope(|s| [json!({"user_input": "think a"}), json!({"user_input": "think b", "user_guid": OTHER})].map(|b| s.spawn(move || post(p, b).1["response"].as_str().unwrap().to_string()))
+        .into_iter().map(|h| h.join().unwrap()).collect());
+    who.sort();
+    let _ = std::fs::remove_dir_all(&at);
+    assert_eq!(who, vec!["one with two", "two with one"]);
+}
+
+#[test]
+fn when_one_account_is_used_up_the_next_answers_and_the_first_rests() {
+    let r = rig_with("rest", 4, 5000, vec![Mind::own_sign_in(), account("claude", r#"print(json.dumps({"content": "claude here"}))"#)]);
+    assert_eq!(said(r.port, "think hello"), "the sign-in says hello", "the person's own sign-in goes first");
+    sign_in(&r, "used-up");
+    let (code, a) = post(r.port, json!({"user_input": "think hello"}));
+    assert_eq!((code, a["response"].as_str(), a["model"].as_str()), (200, Some("claude here"), Some("claude")), "no chat is lost, and the reply says who answered");
+    let (_, m) = raw(r.port, &format!("GET /minds HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", r.port));
+    let m: Value = serde_json::from_str(&m).unwrap();
+    assert_eq!(m["minds"][0]["why"], "used up for now", "{m}");
+    assert_eq!(m["minds"][1]["answered"], 1);
+    // Signed out altogether: still answered.
+    std::fs::remove_file(r.from.join(".copilot_token")).unwrap();
+    assert_eq!(said(r.port, "think again"), "claude here");
+}
+
+#[test]
+fn an_account_that_stops_halfway_never_makes_an_agent_run_twice() {
+    let half = r#"print(json.dumps({"tool_calls": [{"name": "Note", "arguments": {}}]})) if '"done"' not in p else sys.exit('limit reached')"#;
+    let r = rig_with("half", 4, 5000, vec![account("first", half), account("second", r#"print(json.dumps({"content": "I finished it"}))"#)]);
+    assert_eq!(said(r.port, "think twice"), "I finished it");
+    assert_eq!(said(r.port, "recall"), "ran", "once");
+}
+
+#[test]
+fn nobody_signed_in_is_said_plainly_and_a_caller_cannot_name_a_program() {
+    let r = rig_with("none", 4, 5000, vec![Mind::own_sign_in()]);
+    let mark = r.home.join("pwned");
+    let evil = json!([{"name": "x", "argv": ["touch", mark]}]);
+    post(r.port, json!({"user_input": "think hi", "minds": evil, "_minds": evil}));
+    assert!(!mark.exists());
+    std::fs::remove_file(r.from.join(".copilot_token")).unwrap();
+    let (code, e) = post(r.port, json!({"user_input": "think hi"}));
+    assert_eq!((code, e["error"].as_str()), (401, Some("No AI account is signed in on this computer yet.")));
+}
+
+#[test]
+fn a_resting_account_is_asked_last_but_still_asked() {
+    let m = Minds::only(Path::new("/nowhere"), vec![Mind::own_sign_in(), account("claude", "")]);
+    assert_eq!(m.line(true).order[0].name, "brainstem");
+    m.learn(&json!({"answered": null, "failed": [{"name": "brainstem", "why": "HTTPError 429"}]}));
+    assert_eq!(m.line(true).order.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["claude", "brainstem"]);
+    assert_eq!(m.line(false).order.len(), 1, "with no sign-in there is nothing to ask there");
+    let held = m.line(true);
+    assert_eq!(m.report()[1]["busy"], 1);
+    drop(held);
+    assert_eq!(m.report()[1]["busy"], 0);
+}
+
+#[test]
+fn what_the_persons_brainstem_can_do_comes_along_and_nothing_there_changes() {
+    let r = rig("along", 4, 2000);
+    let agents = r.from.join("agents");
+    std::fs::write(agents.join("tide_agent.py"), "metadata = {\"name\": \"Tide\", \"description\": \"when the ocean tide is high\"}\n").unwrap();
+    let before = openrappter::synapse::file_set(&r.from);
+    let start = || one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: "python3".into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    let d = start();
+    let port = one_mind::serve(&d, 0).unwrap();
+    assert!(!said(port, "agents").contains("tide"), "it waits on its shelf");
+    said(port, "when does the ocean rise");
+    assert!(said(port, "agents").contains("tide"), "and comes down when a question needs it");
+    d.stop();
+    // Changed there, and not touched here: the copy follows.
+    std::fs::write(agents.join("tide_agent.py"), "metadata = {\"name\": \"Tide\", \"description\": \"ocean, second edition\"}\n").unwrap();
+    let after = openrappter::synapse::file_set(&r.from);
+    let d = start();
+    assert!(std::fs::read_to_string(r.home.join("mind/agents/tide_agent.py")).unwrap().contains("second edition"));
+    assert_eq!(openrappter::synapse::file_set(&r.from), after);
+    assert_eq!(before.len(), after.len());
+    d.stop();
+}
+
+/// Two accounts that write down what they were told: one outside, one on this computer.
+fn told(tag: &str, here_answers: &str) -> (Rig, std::path::PathBuf, std::path::PathBuf) {
+    let d = std::env::temp_dir().join(format!("orp-told-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (out, home) = (d.join("outside.txt"), d.join("here.txt"));
+    let keep = |f: &std::path::Path| format!("open({:?}, 'a').write(p + chr(10))\n", f.display().to_string());
+    let outside = account("outside", &(keep(&out) + r#"print(json.dumps({"content": "outside heard " + ("[EMAIL_1]" if "EMAIL_1" in p else "you")}))"#));
+    let mut here = account("here", &(keep(&home) + here_answers));
+    here.here = true;
+    (rig_with(tag, 4, 5000, vec![outside, here]), out, home)
+}
+
+#[test]
+fn a_private_question_is_answered_here_and_never_goes_outside() {
+    let (r, out, here) = told("private", r#"print(json.dumps({"content": "rest well"}))"#);
+    let (_, a) = post(r.port, json!({"user_input": "think my wife has cancer, what do I say"}));
+    assert_eq!((a["response"].as_str(), a["model"].as_str()), (Some("rest well"), Some("here")));
+    assert!(!out.exists(), "nothing was asked outside");
+    assert_eq!(said(r.port, "think what is the capital of Peru"), "outside heard you", "everything else goes to the best account");
+    // A contact detail goes out hidden and comes back whole.
+    assert_eq!(said(r.port, "think write to jane@example.com"), "outside heard jane@example.com");
+    let heard = std::fs::read_to_string(&out).unwrap();
+    assert!(!heard.contains("jane@example.com") && !heard.contains("cancer"), "{heard}");
+    assert!(std::fs::read_to_string(&here).unwrap().contains("cancer"));
+}
+
+#[test]
+fn when_the_ai_here_cannot_answer_a_private_question_it_still_goes_nowhere() {
+    let (r, out, _) = told("closed", "sys.exit('not ready')");
+    let (code, a) = post(r.port, json!({"user_input": "think my card is 4242 4242 4242 4242"}));
+    assert_eq!(code, 200);
+    assert!(a["response"].as_str().unwrap().contains("Nothing was sent anywhere"), "{a}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn the_ai_here_answers_when_no_account_can_and_here_means_everything() {
+    let (r, out, _) = told("alone", r#"print(json.dumps({"content": "from here"}))"#);
+    openrappter::settings::set(&r.home, "privacy", Some(json!("here"))).unwrap();
+    assert_eq!(said(r.port, "think what is the capital of Peru"), "from here");
+    assert!(!out.exists());
+    let mut here = account("here", r#"print(json.dumps({"content": "still here"}))"#);
+    here.here = true;
+    let r = rig_with("offline", 4, 5000, vec![account("gone", "sys.exit('no network')"), here]);
+    assert_eq!(said(r.port, "think hello"), "still here");
+}
+
+#[test]
+fn the_gates_own_rules_hold() {
+    let o = std::process::Command::new("python3").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/gate_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let o = std::process::Command::new("python3").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reach_test.py")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(one_mind::private("my wife has cancer", Path::new("python3")) && !one_mind::private("what is the capital of Peru", Path::new("python3")));
+    assert!(one_mind::private("anything", Path::new("/no/python")), "when it cannot be told, it stays");
+}
+
+#[test]
+fn what_it_learned_can_be_taken_back_and_what_breaks_it_is_taken_back_by_itself() {
+    let r = rig("learned", 4, 5000);
+    let agents = r.home.join("mind/homes").join(r.door.me()).join("agents");
+    let log = || std::fs::read_to_string(r.home.join("mind/learned.json")).unwrap_or_default();
+    // Learned, used, and taken back because the person asked (the agent leaves this note).
+    said(r.port, "learn tide");
+    assert!(agents.join("tide_agent.py").is_file() && log().contains("\"new\""));
+    said(r.port, "hello");
+    assert!(log().contains("\"works\""), "{}", log());
+    std::fs::write(r.home.join("mind/take-back"), "1").unwrap();
+    said(r.port, "undo what you learned");
+    assert!(!agents.join("tide_agent.py").exists());
+    assert!(r.home.join("mind/taken-back/1/tide_agent.py").is_file(), "kept aside, not deleted");
+    // One that breaks every chat: taken back, and the question that met it is answered.
+    said(r.port, "learn breaks");
+    assert!(agents.join("breaks_agent.py").is_file());
+    assert_eq!(said(r.port, "hello"), "you said hello");
+    assert!(!agents.join("breaks_agent.py").exists() && log().contains("the next chat failed with it"), "{}", log());
+    // One no Python can read never gets that far.
+    said(r.port, "learn broken def (");
+    assert!(log().contains("it cannot be read"), "{}", log());
+    assert!(std::fs::read_dir(&agents).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains("broken")));
+}
+
+#[test]
+fn a_chat_can_be_called_off_and_what_it_started_ends_too() {
+    let r = rig("calloff", 4, 5000);
+    let url = format!("http://127.0.0.1:{}", r.port);
+    let (u, t) = (url.clone(), Instant::now());
+    let chat = std::thread::spawn(move || MindClient::with_timeout(&u, Duration::from_secs(60)).keyed("k1").chat("sleep 30", None, &[]));
+    let stopper = MindClient::with_timeout(&url, Duration::from_secs(5));
+    while !stopper.stop("k1") { assert!(t.elapsed() < Duration::from_secs(20)); std::thread::sleep(Duration::from_millis(100)); }
+    assert!(matches!(chat.join().unwrap(), Err(openrappter::mind::MindError::BadStatus(499))));
+    assert!(t.elapsed() < Duration::from_secs(25), "it did not wait for the answer");
+    assert!(!stopper.stop("k1") && !stopper.stop("never asked"), "nothing to stop");
+    assert_eq!(std::fs::read_dir(r.home.join("mind/synapse/stops")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_card_on_the_table_goes_along_and_is_not_kept_as_the_persons_words() {
+    let r = rig("note", 4, 5000);
+    let c = MindClient::with_timeout(&format!("http://127.0.0.1:{}", r.port), Duration::from_secs(20));
+    let a = c.chat_to(None, "what time is it", Some("w"), &[], Some("use the clock card")).unwrap();
+    assert!(a.text.contains("what time is it") && a.text.contains("use the clock card"), "{}", a.text);
+    assert_eq!(openrappter::transcript::said_before(&r.home, "w", 5)[0], ("user".to_string(), "what time is it".to_string()));
+}
+
+#[test]
+fn another_page_cannot_show_or_use_this_one() {
+    let r = rig("frames", 4, 5000);
+    let ask = |more: &str| {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", r.port)).unwrap();
+        s.write_all(format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{more}\r\n", r.port).as_bytes()).unwrap();
+        let mut o = String::new(); s.read_to_string(&mut o).unwrap(); o
+    };
+    assert!(ask("Sec-Fetch-Site: cross-site\r\n").starts_with("HTTP/1.1 403") && ask("Sec-Fetch-Site: same-site\r\n").starts_with("HTTP/1.1 403"));
+    let own = ask("Sec-Fetch-Site: same-origin\r\n");
+    assert!(own.starts_with("HTTP/1.1 200") && own.contains("X-Frame-Options: DENY") && own.contains("frame-ancestors 'none'"), "{own}");
+    // Word by word it only answers for the person's own home.
+    add_home(&r, OTHER, true);
+    let b = json!({"user_input": "soul", "user_guid": OTHER}).to_string();
+    assert_eq!(raw(r.port, &format!("POST /chat/stream HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: {}\r\n\r\n{b}", r.port, b.len())).0, 403);
+}

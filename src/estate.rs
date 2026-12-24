@@ -17,8 +17,8 @@ impl Stem {
     pub fn url(&self) -> String { format!("http://127.0.0.1:{}", self.port) }
 }
 
-/// The creature's own Brainstem folder under its home.
-pub fn own_folder(home: &Path) -> PathBuf { home.join("kernel").join("src").join("rapp_brainstem") }
+/// The Brainstem folder OpenRappter thinks with: the person's own global one (brainstem.rs). `home` is kept for callers.
+pub fn own_folder(home: &Path) -> PathBuf { crate::brainstem::dir_for_home(home) }
 
 fn same(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) { (Ok(x), Ok(y)) => x == y, _ => a == b }
@@ -48,11 +48,26 @@ pub fn stems_from(replies: &[(u16, Value)], own: &Path) -> Vec<Stem> {
 }
 
 /// Every other Brainstem answering on this computer now.
-pub fn look(home: &Path) -> Vec<Stem> {
+pub fn look(home: &Path) -> Vec<Stem> { stems_from(&replies(), &own_folder(home)) }
+
+/// The port my own Brainstem answers on, when it is running.
+pub fn own_port(home: &Path) -> Option<(u16, bool)> {
+    let own = own_folder(home);
+    replies().into_iter().find(|(_, h)| h["brainstem_dir"].as_str().map(|d| same(Path::new(d), &own)).unwrap_or(false))
+        .map(|(p, h)| (p, h["copilot"].as_str().map(|c| c == "\u{2713}" || c == "ok").unwrap_or(false)))
+}
+
+/// Why a Brainstem can't think yet, and the one step that fixes it.
+pub const NOT_SIGNED_IN: &str = "not signed in, so it can't think yet: run openrappter login";
+
+fn replies() -> Vec<(u16, Value)> {
     let Some(plug) = crate::find::BUILT_IN.iter().filter_map(|t| crate::find::parse_plug(t).ok()).find(|p| p.name == "RAPP Brainstem") else { return vec![] };
-    let ports: Vec<u16> = crate::find::find_all(&[plug]).into_iter().flat_map(|f| f.ports).collect();
-    let replies: Vec<(u16, Value)> = ports.into_iter().filter_map(|p| crate::find::get_local(p, "/health", Duration::from_secs(2)).map(|h| (p, h))).collect();
-    stems_from(&replies, &own_folder(home))
+    // Tests, proofs and redirected homes look only at the ports they name, never at the person's own Brainstems.
+    let open = crate::no_ui::allowed();
+    let mut ports: Vec<u16> = if open { crate::find::find_all(&[plug]).into_iter().flat_map(|f| f.ports).collect() } else { vec![] };
+    // Brainstems on ports the built-in look doesn't cover: `OPENRAPPTER_ESTATE_PORTS=8123,8124`.
+    for p in std::env::var("OPENRAPPTER_ESTATE_PORTS").unwrap_or_default().split(',').filter_map(|p| p.trim().parse::<u16>().ok()) { if !ports.contains(&p) && !(crate::mind::PERSON_PORTS.contains(&p) && !open) { ports.push(p); } }
+    ports.into_iter().filter_map(|p| crate::find::get_local(p, "/health", Duration::from_secs(2)).map(|h| (p, h))).collect()
 }
 
 /// A `KEY=value` line in a Brainstem's `.env`, resolved against its folder.
@@ -121,6 +136,7 @@ fn print_of(p: &Path) -> Option<String> {
 /// creature's agents is left out (nothing is ever replaced). Returns (copied, left out).
 pub fn copy_abilities(home: &Path, from: &Path, agents: &Path) -> (Vec<String>, Vec<String>) {
     let shelf = agents.join(shelf_name(from));
+    refresh(home, from, agents);
     let have = every_file_name(agents);
     let (mut copied, mut left) = (vec![], vec![]);
     for f in agent_files(&agents_of(from)) {
@@ -137,6 +153,25 @@ pub fn copy_abilities(home: &Path, from: &Path, agents: &Path) -> (Vec<String>, 
         let _ = std::fs::write(copies_file(home), serde_json::to_vec_pretty(&all).unwrap_or_default());
     }
     (copied, left)
+}
+
+/// A copy nobody changed follows its original when that one is changed.
+fn refresh(home: &Path, from: &Path, agents: &Path) {
+    let Some(mut all) = std::fs::read(copies_file(home)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return };
+    let key = from.display().to_string();
+    let Some(list) = all["copied"][&key].as_array_mut() else { return };
+    let (places, files) = (crate::shelves::list(agents), agent_files(&agents_of(from)));
+    let mut changed = false;
+    for entry in list.iter_mut() {
+        let (Some(name), Some(print)) = (entry["name"].as_str().map(String::from), entry["print"].as_str().map(String::from)) else { continue };
+        let Some(src) = files.iter().find(|f| f.file_name().is_some_and(|n| n.to_string_lossy() == name)) else { continue };
+        let now = print_of(src);
+        if now.is_none() || now.as_deref() == Some(print.as_str()) { continue; }
+        let copy = places.iter().filter(|a| a.file == name).map(|a| match &a.shelf { Some(s) => agents.join(s).join(&name), None => agents.join(&name) })
+            .find(|p| print_of(p).as_deref() == Some(print.as_str()));
+        if copy.is_some_and(|c| std::fs::copy(src, c).is_ok()) { entry["print"] = json!(now); changed = true; }
+    }
+    if changed { let _ = std::fs::write(copies_file(home), serde_json::to_vec_pretty(&all).unwrap_or_default()); }
 }
 
 /// Undo a copy: take back only the copies still exactly as they were copied, wherever the shelves moved them (the
@@ -170,7 +205,7 @@ pub fn chosen_checked(home: &Path) -> Option<String> {
 }
 
 /// The access token of a Brainstem folder's saved GitHub sign-in (its `.copilot_token`), if it holds one.
-fn access_of(folder: &Path) -> Option<String> {
+pub(crate) fn access_of(folder: &Path) -> Option<String> {
     let p = folder.join(".copilot_token");
     if !std::fs::symlink_metadata(&p).ok()?.is_file() { return None; }
     let v: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
@@ -186,7 +221,7 @@ fn print_of_token(t: &str) -> String {
 pub fn own_signed_in(home: &Path) -> bool { access_of(&own_folder(home)).is_some() }
 
 /// Write `{"access_token": ...}` into the own Brainstem's folder, private to its owner, whole or not at all.
-fn write_access(own: &Path, token: &str) -> Result<(), String> {
+pub(crate) fn write_access(own: &Path, token: &str) -> Result<(), String> {
     let tmp = own.join(format!(".copilot_token.{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     {
@@ -209,7 +244,9 @@ pub fn share_sign_in(home: &Path, from: &Path) -> Result<(), String> {
     if !owned_by_me(from) { return Err("That Brainstem's folder isn't yours, so I didn't use its sign-in.".into()); }
     let token = access_of(from).ok_or("That Brainstem isn't signed in yet.")?;
     let own = own_folder(home);
-    if !own.is_dir() { return Err("My own Brainstem isn't set up yet. Try again in a minute.".into()); }
+    // The person's global Brainstem keeps its own sign-in (its userspace); OpenRappter never writes a token into it.
+    if own == crate::brainstem::dir() { return Err("Your Brainstem signs in by itself: say sign me in.".into()); }
+    if !own.is_dir() { return Err("My Brainstem isn't set up yet. Try again in a minute.".into()); }
     if access_of(&own).is_some() { return Err("I'm already signed in.".into()); }
     write_access(&own, &token)?;
     let _ = crate::settings::set(home, "shared_sign_in", Some(json!({"from": from.display().to_string(), "print": print_of_token(&token)})));
@@ -220,6 +257,7 @@ pub fn share_sign_in(home: &Path, from: &Path) -> Result<(), String> {
 /// renewed its access token, share the new one. A sign-in the person made in the own Brainstem since is theirs:
 /// sharing stops. Returns whether it passed one on.
 pub fn resync_sign_in(home: &Path) -> bool {
+    if own_folder(home) == crate::brainstem::dir() { return false; }
     let Some(rec) = crate::settings::get(home, "shared_sign_in") else { return false };
     let (Some(from), Some(print)) = (rec["from"].as_str().map(PathBuf::from), rec["print"].as_str().map(String::from)) else { return false };
     let own = own_folder(home);
@@ -235,6 +273,8 @@ pub fn resync_sign_in(home: &Path) -> bool {
 
 /// Undo the shared sign-in: only while the own Brainstem still holds exactly the one shared.
 pub fn unshare_sign_in(home: &Path) -> bool {
+    // Never take a sign-in out of the person's global Brainstem: it is its own (its userspace), not one OpenRappter shared.
+    if own_folder(home) == crate::brainstem::dir() { let _ = crate::settings::set(home, "shared_sign_in", None); return false; }
     let Some(rec) = crate::settings::get(home, "shared_sign_in") else { return false };
     let to = own_folder(home).join(".copilot_token");
     let same = access_of(&own_folder(home)).map(|t| Some(print_of_token(&t).as_str()) == rec["print"].as_str()).unwrap_or(false);
@@ -338,11 +378,18 @@ pub fn apply(home: &Path, action: &str) -> Option<String> {
         return Some(format!("Took back {} copied abilities. Your Brainstem was never changed.", uncopy(home, &folder, &crate::shelves::agents_dir(home))));
     }
     let port: u16 = rest.parse().ok()?;
-    let Some(stem) = look_at(home, port) else { return Some("That Brainstem isn't answering right now, so I left everything as it was.".into()) };
+    let Some(stem) = look_at(home, port) else {
+        if let Some((p, signed)) = own_port(home).filter(|(p, _)| *p == port) {
+            let _ = p;
+            return Some(if signed { "That's the Brainstem I already think with, so there is nothing to use or copy.".into() }
+                else { "That's the Brainstem I already think with, so there is nothing to use or copy. It's not signed in, so I can't think yet: run openrappter login.".into() });
+        }
+        return Some("That Brainstem isn't answering right now, so I left everything as it was. To think with AI without it, run openrappter login.".into())
+    };
     match verb {
         "signin" => Some(match share_sign_in(home, &stem.folder) {
             Ok(()) => {
-                let _ = crate::record::log_in(home, &crate::record::Event::new("you", "estate", &format!("Signed my own Brainstem in with the sign-in from the Brainstem in {}", stem.folder.display())).undo("openrappter --estate unsignin"));
+                let _ = crate::record::log_in(home, &crate::record::Event::new("you", "estate", &format!("Signed the Brainstem I think with in, with the sign-in from the Brainstem in {}", stem.folder.display())).undo("openrappter --estate unsignin"));
                 "Done. I'm signed in with your Brainstem's sign-in: no second sign-in needed.".into()
             }
             Err(why) => why,
@@ -350,17 +397,19 @@ pub fn apply(home: &Path, action: &str) -> Option<String> {
         "use" => {
             if crate::settings::set(home, "mind", Some(json!(stem.url()))).and_then(|_| crate::settings::set(home, "mind_folder", Some(json!(stem.folder.display().to_string())))).is_err() { return Some("I couldn't save that choice.".into()); }
             let _ = crate::record::log_in(home, &crate::record::Event::new("you", "estate", &format!("Made the Brainstem in {} my mind", stem.folder.display())).undo("openrappter --estate own"));
-            Some(format!("Done. I'm using your Brainstem now, with its {} abilities.", stem.abilities))
+            Some(if stem.signed_in { format!("Done. I'm using your Brainstem now, with its {} abilities.", stem.abilities) }
+                else { format!("Done. I'm using your Brainstem now, with its {} abilities. It's {NOT_SIGNED_IN}.", stem.abilities) })
         }
         "copy" => {
             let (copied, left) = copy_abilities(home, &stem.folder, &crate::shelves::agents_dir(home));
             let _ = crate::record::log_in(home, &crate::record::Event::new("you", "estate", &format!("Copied {} abilities from the Brainstem in {}", copied.len(), stem.folder.display())).undo(&format!("openrappter --estate uncopy {}", stem.folder.display())));
-            Some(match (copied.len(), left.len()) {
+            let said: String = match (copied.len(), left.len()) {
                 (0, 0) => "That Brainstem has no abilities of its own to copy.".into(),
                 (0, _) => "I already have all of its abilities.".into(),
                 (c, 0) => format!("Copied {c} abilities. I bring each one down when you ask for it."),
                 (c, l) => format!("Copied {c} abilities. {l} I already had stayed as they were."),
-            })
+            };
+            Some(if stem.signed_in { said } else { format!("{said} That Brainstem is {NOT_SIGNED_IN}.") })
         }
         _ => None,
     }
@@ -378,12 +427,15 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let port = port.as_str();
     match verb {
         Some(v @ ("use" | "copy" | "uncopy" | "own" | "no" | "signin" | "unsignin" | "helper")) => {
-            match apply(home, &format!("estate:{v}:{port}")) { Some(l) => { println!("{l}"); Some(0) } None => { eprintln!("Give the port, e.g. --estate {v} 7071"); Some(2) } }
+            match apply(home, &format!("estate:{v}:{port}")) { Some(l) => { println!("{l}"); Some(0) } None => { eprintln!("Give the port, e.g. --estate {v} 7074"); Some(2) } }
         }
         _ => {
             let all = look(home);
             if all.is_empty() { println!("No other Brainstem is answering on this computer."); }
-            for s in &all { println!("port {}  {} abilities  {}  {}", s.port, s.abilities, if s.signed_in { "signed in" } else { "not signed in" }, s.folder.display()); }
+            for s in &all { println!("port {}  {} abilities  {}  {}", s.port, s.abilities, if s.signed_in { "signed in".to_string() } else { NOT_SIGNED_IN.to_string() }, s.folder.display()); }
+            if let Some((p, signed)) = own_port(home) {
+                println!("port {p}  the Brainstem I think with  {}", if signed { "signed in" } else { NOT_SIGNED_IN });
+            }
             println!("My mind: {}", chosen(home).unwrap_or_else(|| "my own".into()));
             Some(0)
         }

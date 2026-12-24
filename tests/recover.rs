@@ -41,7 +41,7 @@ fn the_own_mind_that_died_mid_talk_is_started_again_and_answers_the_same_ask() {
     let mut minds = Brainstems::new(vec![url.clone()]);
     minds.own = Some((url.clone(), home.join(".openrappter/kernel"), home.join(".openrappter")));
     let (s2, n2) = (seen.clone(), started.clone());
-    minds.start = Some(Box::new(move || { *n2.lock().unwrap() += 1; brainstem(port, s2.clone()); }));
+    minds.start = Some(Box::new(move || { *n2.lock().unwrap() += 1; brainstem(port, s2.clone()); true }));
     let pretend_found = { let l = TcpListener::bind(("127.0.0.1", port)).unwrap(); let s = seen.clone();
         let t = std::thread::spawn(move || { let (mut c, _) = l.accept().unwrap(); let mut b = [0u8; 2048]; let _ = c.read(&mut b);
             let body = r#"{"status": "ok", "version": "0.6.17", "model": "m", "agents": ["A"], "copilot": "✓"}"#;

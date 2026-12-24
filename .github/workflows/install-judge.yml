@@ -4,10 +4,12 @@ name: install-judge
 # against the installed program: first launch with no Brainstem, a real GitHub sign-in code, Feed me, --add,
 # --skills, --take-in, a private report, --cli, and a kernel restart that must clean setup leftovers.
 # Steps that need a person (approving the sign-in on GitHub) are reported as skipped, never as passed.
+#
+# RETIRED from the gates by docs/adr/0001 (one brain): judge v3 checks the app's own kernel on 18790, which OpenRappter
+# no longer carries. Its job (the real install on a fresh machine) moved to stack-e2e.yml, which installs through the
+# product installer with the layers below ensured. Kept runnable by hand for the 3.9 line only.
 on:
-  pull_request:
   workflow_dispatch:
-  schedule: [{ cron: "17 7 * * *" }]
 jobs:
   mac:
     runs-on: macos-latest

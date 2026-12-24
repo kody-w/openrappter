@@ -7,7 +7,7 @@
 //!   --call-list                             the agents a call may name
 //!   --keep-chats [--since DAY] [--from D]   keep your Copilot chats as Brainstem chat files you own (chats/kept)
 //! `--box <folder>/needs` points at another creature home, exactly as with --serve. The mind is `OPENRAPPTER_MIND`,
-//! else the creature's own Brainstem on :18790.
+//! else the person's Brainstem (brainstem.rs).
 use crate::driver::Brainstems;
 use crate::jobs::{apply, run, JobBox};
 use crate::needs::home as user_home;
@@ -17,7 +17,7 @@ use std::path::PathBuf;
 fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a String> { args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)) }
 
 fn mind() -> Brainstems {
-    Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain(["http://127.0.0.1:18790".to_string()]).collect())
+    Brainstems::new(std::env::var("OPENRAPPTER_MIND").ok().into_iter().filter(|s| !s.is_empty()).chain([crate::mind::own_mind_url()]).collect())
 }
 
 fn full(p: &str) -> String { std::fs::canonicalize(p).map(|p| p.display().to_string()).unwrap_or_else(|_| p.to_string()) }
@@ -39,7 +39,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
     if args.iter().any(|a| a == "--skills") {
         let all = crate::skills::list(&home);
         if all.is_empty() { println!("No skills yet. Add one: openrappter --add <file or GitHub link>"); return Some(0); }
-        let agents = crate::nightly::Nightly::load(&home).agents();
+        let agents = crate::nightly::Nightly::load(&home).agents_in(&home);
         let place = |a: &crate::skills::Ability| -> String {
             if !a.usable { return format!("refused ({})", a.note); }
             match (a.kind, a.path.parent()) {
@@ -74,7 +74,10 @@ pub fn cli(args: &[String]) -> Option<i32> {
         });
     }
     if let Some(from) = after(args, "--add") {
-        return Some(match crate::skills::add(&home, from) { Ok(lines) => { for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 1 } });
+        return Some(match crate::skills::add(&home, from) { Ok(lines) => {
+            let name = std::path::Path::new(from).parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| from.clone());
+            let _ = crate::record::log_in(&home, &crate::record::Event::new("you", "skill", &format!("Added the skill {name}")).refs(&[crate::skills::dir(&home).display().to_string()]));
+            for l in lines { println!("{l}"); } 0 } Err(e) => { eprintln!("{e}"); 1 } });
     }
     if args.iter().any(|a| a == "--next-job") {
         match crate::jobs::next_for_mind(&home) {

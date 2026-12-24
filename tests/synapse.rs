@@ -1,7 +1,7 @@
 use openrappter::synapse::*;
 
 fn card(name: &str, port: Option<u16>, lane: Lane) -> Card {
-    Card { name: name.into(), old_port: port, lane, world: Some("personal".into()), expires: None, ai: None, book: None, kernel: None, layer: None, python: None, env: Default::default(), repo: None, sha: None }
+    Card { name: name.into(), old_port: port, lane, world: Some("personal".into()), expires: None, ai: None, book: None, kernel: None, layer: None, python: None, env: Default::default(), repo: None, sha: None, grows: false }
 }
 
 #[test]

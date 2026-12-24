@@ -4,7 +4,9 @@
 
 Download the latest release from the [releases page](https://github.com/kody-w/openrappter/releases/latest):
 
-- **Mac:** `OpenRappter-mac.dmg`. Open it, drag OpenRappter Pack into Applications, open it. It sits under the notch.
+- **Mac:** in Terminal: `curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash`. Or download `OpenRappter-mac.dmg`,
+  drag OpenRappter into Applications and open it; Apple has not checked this file, so the first time macOS asks you to
+  allow it under System Settings, Privacy & Security. The dinosaur sits at the top of your screen.
 - **Windows:** `openrappter-windows-x64.zip`. Unpack it and double-click `openrappter.exe`. It sits by the clock.
 
 ## 2. Sign in
@@ -31,7 +33,7 @@ The starter packs live in this repository's `packs/` folder and need Python 3. T
 network and no account.
 
 ```bash
-git clone https://github.com/kody-w/openrappter.git
+git clone -b one https://github.com/kody-w/openrappter.git
 cd openrappter
 python3 packs/pack.py list          # the packs
 python3 packs/pack.py try dev       # install the Dev Pack and run it once

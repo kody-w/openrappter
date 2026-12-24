@@ -1,6 +1,11 @@
 // On Windows the program carries a small note for the system: draw sharp on big screens, use today's button look,
 // and never ask for administrator rights.
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        tauri_build::build();
+        senses();
+    }
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default(); let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     println!("cargo:rerun-if-changed=windows/openrappter.manifest");
     if os == "windows" && env == "msvc" {
@@ -8,4 +13,26 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", m.display());
     }
+}
+
+/// Hearing, typing and reading the front window are written in Swift (native/Senses.swift) and become part of the program.
+#[cfg(target_os = "macos")]
+fn senses() {
+    use std::process::Command;
+    println!("cargo:rerun-if-changed=native/Senses.swift");
+    println!("cargo:rerun-if-changed=native/Home.swift");
+    println!("cargo:rerun-if-changed=native/Over.swift");
+    let out = std::env::var("OUT_DIR").unwrap();
+    let arch = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") { "x86_64" } else { "arm64" };
+    let sdk = Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]).output().expect("Xcode's command line tools (xcode-select --install)");
+    let sdk = String::from_utf8(sdk.stdout).unwrap().trim().to_string();
+    let built = Command::new("xcrun").args(["swiftc", "-parse-as-library", "-emit-library", "-static", "-whole-module-optimization", "-O", "-swift-version", "5", "-module-name", "RappterSenses",
+        "-runtime-compatibility-version", "none", "-target", &format!("{arch}-apple-macosx13.0"), "-sdk", &sdk, "native/Senses.swift", "native/Home.swift", "native/Over.swift", "-o", &format!("{out}/librappter_senses.a")])
+        .status().expect("swiftc");
+    assert!(built.success(), "native/Senses.swift did not build");
+    println!("cargo:rustc-link-search=native={out}");
+    println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
+    println!("cargo:rustc-link-lib=static=rappter_senses");
+    // For macOS 13 and up Swift asks for parts of itself by this path; they are part of the system.
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }

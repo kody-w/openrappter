@@ -49,7 +49,7 @@ fn first_run_walkthrough() {
     let o = run(&home, &["--say", "what time is it"]);
     assert!(o.status.success() && out(&o).starts_with("It's "), "3a. time ask: {}", out(&o));
     let o = run(&home, &["--say", "write me a short poem about rivers"]);
-    assert!(out(&o).contains("Sign me in"), "3b. ask before sign-in: {}", out(&o));
+    assert!(out(&o).contains("openrappter login") && !out(&o).contains("open my menu") && out(&o).trim().lines().count() == 1, "3b. ask before sign-in: {}", out(&o));
 
     // 4. No skills yet, and how to add one.
     let o = run(&home, &["--skills"]);

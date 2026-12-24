@@ -3,7 +3,8 @@
 ## Report a problem
 
 Please do not open a public issue. Use GitHub's private report:
-**Security → Report a vulnerability** on this repository. You will hear back within a week.
+**Security → Report a vulnerability** on this repository. We triage within 72 hours, and fix or mitigate a
+high-severity issue within 14 days (ENGINEERING.md §6).
 
 ## What OpenRappter promises
 
@@ -14,6 +15,22 @@ Please do not open a public issue. Use GitHub's private report:
 - `--uninstall` keeps your data in `~/.openrappter` and tells you so.
 - Skills from a link are pinned to one commit; a RAPP skill whose fingerprint does not match is refused.
 - Plain skills are instructions only and are never run.
+
+## Threat model (the stack layer; reviewed every major release)
+
+OpenRappter is the top layer (LAYERS.md). It talks to the layers below only through their contracts.
+
+| Asset | Threat | What stops it |
+|---|---|---|
+| The Brainstem (L1) | OpenRappter patching or restyling it | It never writes the Brainstem's code or soul; `layer_lint.py` and `brand_lint.py` fail the build; the stack tests check its files are byte-for-byte unchanged. |
+| Your sign-in | Copied, moved or overwritten | OpenRappter never writes a sign-in into your Brainstem; a sign-in is the Brainstem's own job. |
+| Other AIs' settings | Silently edited | Only `openrappter connect`, on request, with a ledger; `disconnect` restores each file exactly. |
+| Hand-off | A task run somewhere it can write your files | Each hand-off runs in its own folder under `~/.openrappter/handoff/`, with the other AI's own permission rules. |
+| The MCP server | Another AI answering a decision for you | `answer` refuses cards only a person may decide and records `by: mcp` on the others. |
+| Summoned cards | A card swapped in transit | The keeper checks the card's sha256 against its seed before filing; OpenRappter never writes card files itself. |
+| Your data | Kept only inside OpenRappter | `carry` keeps an open copy in your Brainstem's data folder, secrets excluded; the uninstall test checks nothing is lost. |
+| Installs and updates | A tampered download | `bundle.lock` pins every component's sha256; release assets are cosign-signed by the release workflow; a build that won't start is rolled back. |
+| The network | A port someone else can reach | No listening port. The Brainstem is reached on `127.0.0.1` as a client only. |
 
 ## Starter packs
 

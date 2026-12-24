@@ -1,33 +1,33 @@
 #!/bin/bash
-# OpenRappter Pack beta, one line:
-#   curl -fsSL https://raw.githubusercontent.com/kody-w/openrappter/main/packaging/install.sh | bash
+# OpenRappter for a Mac, one line:
+#   curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash
 #
-# Puts "OpenRappter Pack.app" in ~/Applications (no admin password), checks its signature, and opens it.
-#   PACK_DMG=<file>       install from a .dmg you already have instead of downloading
-#   PACK_DMG_URL=<url>    where to download it (default: the newest release's OpenRappter-Pack.dmg)
-#   PACK_SHA256=<hex>     refuse the .dmg unless it has this checksum
-#   PACK_APPS=<folder>    where to put the app (default ~/Applications; /Applications needs sudo)
-#   PACK_OPEN=0           don't open it afterwards
+# Puts OpenRappter.app in /Applications, or in ~/Applications when it may not write there, and opens it. An app that is
+# there already is kept beside it as "OpenRappter before.app".
+#   APP_DMG=<file>     install from a .dmg you already have instead of downloading
+#   APP_SHA256=<hex>   refuse the .dmg unless it has this checksum (default: the one published with the release)
+#   APP_DIR=<folder>   where to put the app
+#   APP_OPEN=0         don't open it afterwards
 set -euo pipefail
-NAME="OpenRappter Pack"
-URL=${PACK_DMG_URL:-https://github.com/kody-w/openrappter/releases/latest/download/OpenRappter-Pack.dmg}
-APPS=${PACK_APPS:-$HOME/Applications}
-[ "$(uname -s)" = Darwin ] || { echo "OpenRappter Pack's installer is for macOS." >&2; exit 1; }
-W="$HOME/.openrappter/pack/install-work"; rm -rf "$W"; mkdir -p "$W" "$APPS"
-trap '[ -d "$W/mnt" ] && hdiutil detach -quiet "$W/mnt" 2>/dev/null; rm -rf "$W"' EXIT
-DMG=${PACK_DMG:-}
-if [ -z "$DMG" ]; then echo "Downloading $NAME..."; curl -fL --progress-bar -o "$W/pack.dmg" "$URL"; DMG="$W/pack.dmg"; fi
-if [ -n "${PACK_SHA256:-}" ]; then
-  [ "$(shasum -a 256 "$DMG" | cut -d' ' -f1)" = "$PACK_SHA256" ] || { echo "Checksum mismatch; not installing." >&2; exit 1; }
+URL=https://github.com/kody-w/openrappter/releases/latest/download/OpenRappter-mac.dmg
+[ "$(uname -s)" = Darwin ] || { echo "This installs the Mac app. For Windows see https://kody-w.github.io/openrappter/" >&2; exit 1; }
+DIR=${APP_DIR:-/Applications}; [ -w "$DIR" ] || [ -n "${APP_DIR:-}" ] || DIR=$HOME/Applications
+W=$(mktemp -d); trap 'hdiutil detach -quiet "$W/mnt" 2>/dev/null || true; rm -rf "$W"' EXIT
+DMG=${APP_DMG:-}; SUM=${APP_SHA256:-}
+if [ -z "$DMG" ]; then
+  echo "Downloading OpenRappter..."; DMG="$W/app.dmg"; curl -fL --progress-bar -o "$DMG" "$URL"
+  [ -n "$SUM" ] || SUM=$(curl -fsSL "$URL.sha256" | cut -d' ' -f1)
 fi
-mkdir -p "$W/mnt"; hdiutil attach -quiet -nobrowse -readonly -mountpoint "$W/mnt" "$DMG"
-[ -d "$W/mnt/$NAME.app" ] || { echo "No $NAME.app in that .dmg." >&2; exit 1; }
-codesign --verify --deep --strict "$W/mnt/$NAME.app" || { echo "The app's signature does not check out; not installing." >&2; exit 1; }
-rm -rf "$APPS/$NAME.app"; ditto "$W/mnt/$NAME.app" "$APPS/$NAME.app"
-hdiutil detach -quiet "$W/mnt"; rmdir "$W/mnt"
-# A notarized download opens normally. A beta that isn't notarized yet would be blocked as "downloaded from the
-# internet"; only then, and only for this app, the quarantine mark is removed.
-if ! spctl -a -t exec "$APPS/$NAME.app" 2>/dev/null; then xattr -dr com.apple.quarantine "$APPS/$NAME.app" 2>/dev/null || true; fi
-echo "Installed: $APPS/$NAME.app"
-[ "${PACK_OPEN:-1}" = 1 ] && open "$APPS/$NAME.app"
-echo "To remove it: curl -fsSL https://raw.githubusercontent.com/kody-w/openrappter/main/packaging/uninstall.sh | bash"
+if [ -n "$SUM" ] && [ "$(shasum -a 256 "$DMG" | cut -d' ' -f1)" != "$SUM" ]; then echo "The download is not the published file; nothing was installed." >&2; exit 1; fi
+mkdir -p "$W/mnt" "$DIR"; hdiutil attach -quiet -nobrowse -readonly -mountpoint "$W/mnt" "$DMG"
+codesign --verify --deep --strict "$W/mnt/OpenRappter.app" || { echo "The app is damaged; nothing was installed." >&2; exit 1; }
+ditto "$W/mnt/OpenRappter.app" "$DIR/.OpenRappter.new.app"
+if [ -d "$DIR/OpenRappter.app" ]; then
+  if /usr/bin/pgrep -f "^$DIR/OpenRappter.app/Contents/MacOS/openrappter" >/dev/null; then
+    rm -rf "$DIR/.OpenRappter.new.app"; echo "OpenRappter is open. Quit it from the dinosaur's menu, then run this again." >&2; exit 1; fi
+  rm -rf "$DIR/OpenRappter before.app"; mv "$DIR/OpenRappter.app" "$DIR/OpenRappter before.app"; echo "The one you had is kept as: $DIR/OpenRappter before.app"
+fi
+mv "$DIR/.OpenRappter.new.app" "$DIR/OpenRappter.app"
+echo "Installed: $DIR/OpenRappter.app"
+[ "${APP_OPEN:-1}" = 1 ] && open "$DIR/OpenRappter.app"
+echo "To remove it: '$DIR/OpenRappter.app/Contents/MacOS/openrappter' --uninstall"

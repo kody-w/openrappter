@@ -1,4 +1,4 @@
-//! The first minutes with OpenRappter Pack (onboard.rs): picking, watching, hatching on the person's own file,
+//! The first minutes with OpenRappter (onboard.rs): picking, watching, hatching on the person's own file,
 //! bringing notes in with consent, swapping back, and the local time-to-wow log. Temp homes only.
 use openrappter::onboard::{self, *};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,177 @@ fn welcome(home: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&o.stdout).to_string()
 }
 fn plain(s: &str) -> bool { !s.split(|c: char| !c.is_alphanumeric()).any(|w| w == "AI" || w == "AIs") }
+
+#[cfg(unix)]
+#[test]
+fn connect_switch_and_disconnect_use_separate_controller_conversations() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = fresh("clients");
+    let app = home.join(".openrappter");
+    for client in ["claude", "copilot", "hermes"] {
+        let file = home.join(client);
+        std::fs::write(&file, format!("#!/bin/sh\necho {client}\ncat\n")).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let say = |text: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_openrappter")).arg("--say").arg(text)
+            .env_clear().env("HOME",&home).env("USERPROFILE",&home).env("OPENRAPPTER_OWN_PORT","9")
+            .env("PATH",format!("{}:/usr/bin:/bin",home.display())).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let connect = |i: usize| {
+        say("show my AIs");
+        let html = std::fs::read_to_string(app.join("onboarding/pages/last.html")).unwrap();
+        let offer: serde_json::Value = serde_json::from_str(html.split_once("const offer = ").unwrap().1.lines().next().unwrap().trim_end_matches(';')).unwrap();
+        let command = format!("connect assistant: {} {i}",offer["clients"]["key"].as_str().unwrap());
+        assert!(say(&command).contains("new questions"));
+        assert!(say(&command).contains("Nothing changed"));
+    };
+    connect(0);
+    assert!(say("Draft a violet poem").contains("claude"));
+    assert!(say("Revise that poem").contains("violet"));
+    std::fs::write(app.join("onboarding/handoff.txt"), "Recover the blue draft").unwrap();
+    let preview = || {
+        let html = std::fs::read_to_string(app.join("onboarding/pages/last.html")).unwrap();
+        let offer: serde_json::Value = serde_json::from_str(html.split_once("const offer = ").unwrap().1.lines().next().unwrap().trim_end_matches(';')).unwrap();
+        assert_eq!(offer["latest"], "Recover the blue draft");
+        format!("continue saved chat: {}", offer["resume"].as_str().unwrap())
+    };
+    say("pick up where I left off");
+    let old = preview();
+    connect(1);
+    assert_ne!(old, preview());
+    assert!(say(&old).contains("where you left off"));
+    let next = say("Draft a green poem");
+    assert!(next.contains("copilot") && !next.contains("violet") && !next.contains("blue"));
+    let continued = say(&preview());
+    assert!(continued.contains("copilot") && continued.contains("blue") && !continued.contains("violet"));
+    connect(2);
+    assert!(say("Draft another poem").contains("hermes"));
+    std::fs::remove_file(home.join("hermes")).unwrap();
+    assert!(say("Draft a red poem").contains("No assistant connected"));
+    let file = app.join("onboarding/pages/last.html");
+    let html = std::fs::read_to_string(&file).unwrap();
+    let offer: serde_json::Value = serde_json::from_str(html.split_once("const offer = ").unwrap().1.lines().next().unwrap().trim_end_matches(';')).unwrap();
+    assert_eq!(offer["clients"]["question"], "Draft a red poem");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
+    let retry = format!("retry question: {} 1", offer["clients"]["key"].as_str().unwrap());
+    assert_eq!(openrappter::settings::get(&app,"relay").unwrap()["name"], "Hermes Agent");
+    let answer = say(&retry);
+    assert!(answer.contains("copilot") && answer.contains("red poem"));
+    assert!(!answer.contains("green") && !answer.contains("blue") && !answer.contains("another poem"));
+    assert!(say(&retry).contains("Nothing sent"));
+    assert!(!app.join("onboarding/retry.json").exists());
+    assert!(say("Make it rhyme").contains("red poem"));
+    let client = home.join("copilot");
+    std::fs::write(&client, "#!/bin/sh\nexit 1\n").unwrap();
+    let failed = |text: &str| {
+        assert!(say(text).contains("didn't answer"));
+        let record: serde_json::Value = serde_json::from_slice(&std::fs::read(app.join("onboarding/retry.json")).unwrap()).unwrap();
+        format!("retry question: {}", record["key"].as_str().unwrap())
+    };
+    let stale = failed("Write about stars");
+    let skipped = failed("Write about snow");
+    assert!(say(&format!("{stale} 0")).contains("Nothing sent"));
+    assert!(say(&format!("{skipped} cancel")).contains("Nothing sent"));
+    assert!(!app.join("onboarding/retry.json").exists());
+    let current = failed("Make it shorter");
+    std::fs::write(&client, "#!/bin/sh\necho copilot\ncat\n").unwrap();
+    let reply = say(&format!("{current} 1"));
+    assert!(reply.contains("red poem") && reply.contains("Make it shorter"));
+    assert!(!reply.contains("snow") && !reply.contains("stars"));
+    assert!(say("disconnect my AI").contains("Disconnected"));
+    assert!(openrappter::settings::get(&app,"relay").is_none());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn interrupted_work_beats_a_newer_chat_and_only_the_preview_is_shared_once() {
+    use openrappter::companion::{before_ask, Turn};
+    let home = fresh("resume");
+    let app = home.join(".openrappter");
+    let project = home.join(".claude/projects/sample");
+    std::fs::create_dir_all(&project).unwrap();
+    let log = project.join("build.jsonl");
+    let events = r#"{"type":"user","sessionId":"build","timestamp":"2026-01-01","message":{"content":"Finish the build"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Next: fix the import"},{"type":"tool_use","input":"private log"}]}}
+{"type":"assistant","timestamp":"2026-01-02","isApiErrorMessage":true,"message":{"content":"quota reached"}}"#;
+    std::fs::write(&log, events).unwrap();
+    std::fs::write(project.join("later.jsonl"), r#"{"type":"user","sessionId":"later","timestamp":"2026-03-01","message":{"content":"unrelated"}}
+{"type":"assistant","timestamp":"2026-03-02","message":{"content":"done"}}"#).unwrap();
+    let page = |name: &str| {
+        let html = std::fs::read_to_string(app.join("onboarding/pages").join(name)).unwrap();
+        serde_json::from_str::<serde_json::Value>(html.split_once("const offer = ").unwrap().1.lines().next().unwrap().trim_end_matches(';')).unwrap()
+    };
+    let offer = || {
+        welcome(&home, &[]);
+        page("1-welcome.html")["id"].as_str().unwrap().to_owned()
+    };
+    let id = offer();
+    std::fs::write(&log, format!("{events}\n")).unwrap();
+    assert!(welcome(&home, &["history","keep",&id,"all"]).contains("list changed"));
+    assert!(welcome(&home, &["history","keep",&offer()]).contains("no longer current"));
+    assert!(!app.join("chats/kept").exists());
+    assert!(welcome(&home, &["history","keep",&offer(),"all"]).contains("2 chats saved"));
+    let preview = page("1-history.html");
+    let note = preview["latest"].as_str().unwrap();
+    assert!(note.contains("Finish the build") && note.contains("fix the import"));
+    assert!(!note.contains("unrelated") && !note.contains("private log") && !note.contains("quota"));
+    let command = format!("continue saved chat: {}", preview["resume"].as_str().unwrap());
+    assert!(matches!(before_ask(&app, &command), Turn::Mind(m) if m.ends_with(note)));
+    assert!(matches!(before_ask(&app, &command), Turn::Local(_)));
+    assert!(welcome(&home, &["history","keep",&offer(),"all"]).contains("0 chats saved"));
+    let key = page("1-history.html")["resume"].as_str().unwrap().to_owned();
+    assert!(matches!(before_ask(&app, &format!("keep chat local: {key}")), Turn::Local(_)));
+    assert!(matches!(before_ask(&app, &format!("continue saved chat: {key}")), Turn::Local(_)));
+    let files: Vec<_> = app.join("chats/kept").read_dir().unwrap().flatten().collect();
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|f| f.file_name().to_string_lossy().ends_with(".brainstem.json")));
+    let snapshot: Vec<_> = files.iter().map(|f| std::fs::read(f.path()).unwrap()).collect();
+    std::fs::write(&log, events.lines().next().unwrap()).unwrap();
+    assert!(welcome(&home, &["history","keep",&offer(),"all"]).contains("0 chats saved"));
+    assert_eq!(page("1-history.html")["latest"], note);
+    for (file, bytes) in files.iter().zip(snapshot) {
+        assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn discovery_waits_for_one_current_choice_and_only_keeps_selected_chats() {
+    let home = fresh("discovery");
+    let app = home.join(".openrappter");
+    let hermes = home.join(".hermes/profiles/agent-3/sessions");
+    let copilot = home.join(".copilot/session-state/sample");
+    std::fs::create_dir_all(&hermes).unwrap();
+    std::fs::create_dir_all(&copilot).unwrap();
+    std::fs::write(hermes.join("one.json"), r#"{"messages":[{"role":"user","content":"private example"}]}"#).unwrap();
+    std::fs::write(copilot.join("events.jsonl"), r#"{"type":"user.message","data":{"content":"excluded example"}}"#).unwrap();
+    let offer = || {
+        welcome(&home, &[]);
+        let pages = app.join("onboarding/pages");
+        let path = pages.read_dir().unwrap().flatten().map(|e| e.path()).find(|p| p.ends_with("1-welcome.html")).unwrap();
+        let html = std::fs::read_to_string(path).unwrap();
+        assert!(html.contains("Hermes Agent 3") && html.contains("Copilot CLI"));
+        assert!(!html.contains("private example") && !html.contains("type=\"file\""));
+        let data: serde_json::Value = serde_json::from_str(html.split_once("const offer = ").unwrap().1.lines().next().unwrap().trim_end_matches(';')).unwrap();
+        data["id"].as_str().unwrap().to_owned()
+    };
+    let id = offer();
+    assert!(welcome(&home, &["history","skip",&id]).contains("No chats"));
+    assert!(welcome(&home, &["history","keep",&id]).contains("no longer current"));
+    let id = offer();
+    std::fs::rename(hermes.join("one.json"), hermes.join("two.json")).unwrap();
+    assert!(welcome(&home, &["history","keep",&id,"all"]).contains("list changed"));
+    let kept = app.join("chats/kept");
+    assert!(!kept.exists());
+    assert!(welcome(&home, &["history","keep",&offer(),"1"]).contains("1 chat saved"));
+    let files: Vec<_> = kept.read_dir().unwrap().flatten().collect();
+    assert_eq!(files.len(), 1);
+    assert!(std::fs::read_to_string(files[0].path()).unwrap().contains("private example"));
+    std::fs::remove_dir_all(home).unwrap();
+}
 
 #[test]
 fn every_starter_sample_has_a_mistake_the_checker_catches_and_one_helper_ships() {
@@ -84,7 +255,7 @@ fn a_fresh_install_picks_watches_hatches_on_its_own_file_and_logs_the_wow_locall
     std::fs::write(&mine, "function sum(xs) {\n  let s = 0;\n  for (let i = 0; i <= xs.length; i++) { s += xs[i]; }\n  return s;\n}\n").unwrap();
 
     let w = welcome(&home, &[]);
-    assert!(w.contains("Page:") && plain(&w), "{w}");
+    assert!(w.contains("Saved to:") && plain(&w), "{w}");
     let r = welcome(&home, &["pick", "code", "claude-code", "--file", mine.to_str().unwrap()]);
     assert!(r.contains("Code Crew") && r.contains("Also good"), "{r}");
     let v = welcome(&home, &["watch", "code-crew"]);
@@ -100,7 +271,7 @@ fn a_fresh_install_picks_watches_hatches_on_its_own_file_and_logs_the_wow_locall
     for h in &homes { assert!(openrappter::synapse::parse_card(&std::fs::read_to_string(h.path().join("card.json")).unwrap()).is_ok()); }
     assert!(std::fs::read_to_string(oh.join("synapse/synapse/synapse.log")).unwrap().contains("\"event\":\"chat\""));
 
-    let stats: serde_json::Value = serde_json::from_str(welcome(&home, &["stats"]).trim()).unwrap();
+    let stats: serde_json::Value = serde_json::from_str(welcome(&home, &["stats", "--json"]).trim()).unwrap();
     assert!(stats["time_to_wow_secs"].as_f64().is_some_and(|t| t < 300.0), "{stats}");
     let ev = events(&oh);
     for e in ["welcome.shown", "picked", "sample.given", "recommended", "preview.watched", "hatched", "first_task.ran", "wow"] {
@@ -131,7 +302,7 @@ fn bringing_stuff_shows_a_preview_and_keeps_nothing_without_a_yes() {
     std::fs::write(notes.join("photo.png"), [0u8; 8]).unwrap();
 
     let p = welcome(&home, &["import", notes.to_str().unwrap()]);
-    assert!(p.contains("Found 3 notes in 2 files") && p.contains("Page:"), "{p}");
+    assert!(p.contains("Found 3 notes in 2 files") && p.contains("Saved to:"), "{p}");
     assert!(!oh.join("onboarding/imported.jsonl").exists(), "a preview writes nothing");
     assert!(welcome(&home, &["import", "no"]).contains("Nothing was kept"));
     assert!(welcome(&home, &["import", "yes"]).contains("nothing waiting"));

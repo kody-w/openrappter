@@ -25,6 +25,15 @@ r = keep(a.perform("export", text="sample"))
 res["4 export writes one file with frames and versions"] = r["ok"] and sum(1 for _ in open(r["file"])) == 4
 r = keep(a.perform("replay", text="nothing v1"))
 res["5 an unknown name gets a plain answer"] = r["ok"] is False
+day = time.strftime("%Y-%m-%d"); rd = os.path.join(home, ".openrappter", "record"); os.makedirs(rd)
+pg = os.path.join(home, "page.html"); open(pg, "w").write("<html><style>b{}</style><h1>Your Saturday</h1><p>Dentist at 3</p></html>")
+open(os.path.join(rd, day + ".jsonl"), "w").write("\n".join(json.dumps(x) for x in [
+    {"time": day + "T08:00:00-05:00", "who": "you", "what": "tidied", "kind": "tidy"},
+    {"time": day + "T08:10:00-05:00", "who": "openrappter", "what": "Showed you a page: Your Saturday", "kind": "screen", "refs": [pg]}]) + "\n")
+r = keep(a.perform("screen"))
+res["7 screen replays only pages shown on the tray, with what was on them"] = r["count"] == 1 and "Dentist at 3" in r["shown"][0]["text"] and "b{}" not in r["shown"][0]["text"] and "08:10" in r["line"]
+r = keep(a.perform("forget_screen"))
+res["8 forget_screen takes the pages back; the record keeps only that one was shown"] = not os.path.exists(pg) and "taken back" in a.perform("screen")["shown"][0]["text"]
 bad = [l for l in lines if l and not erg.check(l)["ok"]]
 res["6 every line people read is plain"] = not bad and all(lines)
 n = sum(bool(v) for v in res.values()); print(json.dumps({"score": n, "of": len(res), "checks": res, "bad_lines": bad}, indent=1)); sys.exit(0 if n == len(res) else 1)

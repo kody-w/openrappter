@@ -16,7 +16,7 @@ pub struct Notebook {
 }
 
 /// The shared memory file inside a Brainstem folder.
-pub fn file(brainstem_dir: &Path) -> PathBuf { brainstem_dir.join(".brainstem_data").join("shared_memories").join("memory.json") }
+pub fn file(brainstem_dir: &Path) -> PathBuf { crate::brainstem::shared_memory_file(brainstem_dir) }
 
 /// Said to the owner, not about him: "The user's favorite color" reads "Your favorite color".
 pub fn to_you(s: &str) -> String {

@@ -23,7 +23,7 @@ view reads. The first runs use only Python's standard library: no model, no netw
 | **Daily Ops** | Triage, Planner, Reminder | a personal agent that forgets | Day 2 starts with day 1's unfinished items and the reminder you set yesterday. |
 | **Personal Twin** | Voice, Notes | a chat bot that guesses | A reply in your greeting/sign-off from your notes; the one question your notes don't answer is asked, not guessed. |
 | **Launch** | Strategist, Channel Planner, Fact Checker, Scheduler | a chat bot that writes hype | Drop in a README: a phased plan, Show HN/PH/X/Reddit drafts, every claim marked verified or unverified, posts with unverified claims held. |
-| **Company** | Founder, Builder, Checker, Launcher, Ops | an idea and one chat bot | One sentence in: a prototype whose tests pass, a launch plan, and a claims sheet. What the pitch promises but the prototype doesn't do yet is marked UNVERIFIED. |
+| **Company** | Founder, Builder, Checker, Launcher, Ops | an idea and one chat bot | One sentence in, in plain words: it says what kind of business it is (service, marketplace, physical product, content or software) and builds the part that runs today with its tests (a matcher, a booking sheet, a pre-order book, a publishing calendar, or a small app), a plan and channels that fit (Show HN only for software), and a claims sheet. Only claims a test ran and passed are VERIFIED; everything else is UNVERIFIED. A request to check your own project points you to the Dev Pack instead. |
 | **Data** | Analyst, Calculator | pasting a spreadsheet into a chat bot | The Analyst writes a small query, the Calculator runs it on all 1,500 rows in a sandbox and gives the exact total with the code beside it; a query that reaches outside the file is refused. |
 | **Content** | Director, Writer, Narrator, Editor, Scrubber | wanting to show what your AIs did | After any pack run: a narrated, captioned clip (30 s vertical + a longer horizontal cut) of your AIs at work and the checker catching a mistake; private data scrubbed, labelled AI-generated, exported only, never uploaded. |
 
@@ -70,6 +70,11 @@ kept as a tag); JSON may be a list of strings, a list of `{"text": ...}` objects
 | Data | Calculator `sources/` | your CSV files (`.csv` is also taken for this pack) the Calculator runs queries on |
 | Content | Scrubber | your private words (one per line), removed from every export | what the Founder may answer from |
 
+Daily Ops on your own list: `pack try daily-ops todo.md` reads every line of a file you point at; on a notes folder
+it takes only the to-do lines (checkboxes, `TODO:`, "need to ...", lines starting with an action verb), each once. It
+saves `~/OpenRappter/daily-ops/plan-DAY.md` for today and tomorrow and `reminders-TOMORROW.ics`. Tick a line
+(`- [x]`) or pass `--done "task"` and the next run remembers it; unticked lines carry over.
+
 ## Layout
 
 - `pack.py`: install, import, first runs, timing.
@@ -77,3 +82,10 @@ kept as a tag); JSON may be a list of strings, a list of `{"text": ...}` objects
 - `<pack>/souls/*.md`: one soul per room (its first line is the tile title in the Pack view).
 - `agents/*_agent.py`: neutral single-file agents (standard library only), copied into each room that uses them.
 - Exams: `python3 tests/packs_test.py` (every agent alone, then every pack end to end with HOME redirected).
+
+## The result card
+
+Every run's JSON (`--json`, and `packs/<id>.first-run.json`) carries a `card` for the chat window:
+`sentence` (one plain sentence, no pack names or flags), `title`, `preview` (up to 5 short lines), `open` (absolute
+path of the saved result, or null), `receipt` (`summary`, `details`, `path` and `id` of the "How I know" file under
+`~/OpenRappter/receipts/`), `next` (one action: `label`, `command`) and `inbox` (true with `--later`).

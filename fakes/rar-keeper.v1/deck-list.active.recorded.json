@@ -1,0 +1,21 @@
+{
+  "command": "deck-list",
+  "data": {
+    "active": "Hatchling",
+    "cards": 3,
+    "decks": [
+      {
+        "cards": [
+          "controller_shelf_agent",
+          "shelf_agent",
+          "show_page_agent"
+        ],
+        "deck": "Hatchling"
+      }
+    ],
+    "loose_cards": 0
+  },
+  "exit": 0,
+  "ok": true,
+  "schema": "rar-keeper/1"
+}

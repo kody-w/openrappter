@@ -17,6 +17,12 @@ START = [
 ]
 
 
+def counted(say, n):
+    """"{n} new files" reads "1 new file" when there is one."""
+    text = say.replace("{n}", str(n))
+    return re.sub(r"\b1 (new )?files\b", lambda m: "1 " + (m.group(1) or "") + "file", text) if n == 1 else text
+
+
 def store(home):
     d = Path(home) / "habits"; d.mkdir(parents=True, exist_ok=True); return d
 
@@ -70,7 +76,7 @@ def fire(rules, world, seen):
         elif r["watch"] == "idle_minutes":
             over = str(world.get("idle_minutes", 0) >= int(r["at"]) if str(r["at"]).isdigit() else False).lower()
             value, fires = over, over == "true" and before != "true"
-        if fires: said.append(r["say"].replace("{n}", str(n)))
+        if fires: said.append(counted(r["say"], n))
         now[key(r)] = value
     return said, now
 

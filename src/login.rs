@@ -33,7 +33,7 @@ pub fn signed_out_for(ask: &str, signed_in_other: Option<u16>) -> String {
     let Some(folder) = code_folder(ask) else { return signed_out_line(signed_in_other) };
     let line = signed_out_line(signed_in_other);
     let first = line.split(". Meanwhile").next().unwrap_or(&line);
-    format!("{first}. Meanwhile I can check your code on this Mac with no sign-in: run pack try dev {folder} (it runs the tests and shows what fails). {NO_ACCOUNT}")
+    format!("{first}. Meanwhile I can check your code on this computer with no sign-in: run pack try dev {folder} (it runs the tests and shows what fails). {NO_ACCOUNT}")
 }
 
 /// The project folder a code ask names: the first part of a source path ("billing_retry/retry.py" -> "billing_retry"),
@@ -52,8 +52,8 @@ pub fn signed_out_line(signed_in_other: Option<u16>) -> String {
     let first = if signed_in_other.is_some() { "Sign in to let me think with AI: you already have a signed-in assistant on this Mac, so run openrappter connect".to_string() }
         else { "Sign in to let me think with AI: run openrappter login".to_string() };
     let meanwhile = match file_here() {
-        Some(f) => format!("Meanwhile I'll keep your notes and work on files on this Mac, like your {f}: run pack try daily-ops --import {f}"),
-        None => "Meanwhile I'll keep your notes and work on files on this Mac: run pack try daily-ops --import <your file>".into(),
+        Some(f) => format!("Meanwhile I'll keep your notes and work on files on this computer, like your {f}: run pack try daily-ops --import {f}"),
+        None => "Meanwhile I'll keep your notes and work on files on this computer: run pack try daily-ops --import <your file>".into(),
     };
     format!("{first}. {meanwhile}. {NO_ACCOUNT}")
 }

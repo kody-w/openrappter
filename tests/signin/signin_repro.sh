@@ -27,7 +27,7 @@ o=$("$BIN" --say "How do I update my BirthdayCakes launch plan for my real baker
 echo "$o" | grep -qiwE "brainstem|port|estate" && { echo "FAIL #maria: jargon in the signed-out answer"; fail=1; }
 echo "$o" | grep -q "pack try daily-ops --import PLAN.md" || { echo "FAIL #maria: doesn't point at her PLAN.md"; fail=1; }
 echo "$o" | grep -q "github.com/signup" || { echo "FAIL #maria: no line for people without GitHub"; fail=1; }
-echo "$o" | grep -q "Sign in to let me think with AI" && echo "$o" | grep -q "Meanwhile I'll keep your notes and work on files on this Mac" || { echo "FAIL #maria: not the app's plain sign-in words"; fail=1; }
+echo "$o" | grep -q "Sign in to let me think with AI" && echo "$o" | grep -q "Meanwhile I'll keep your notes and work on files on this computer" || { echo "FAIL #maria: not the app's plain sign-in words"; fail=1; }
 rm -f PLAN.md
 # --- #8: --estate use <port> on a signed-in Brainstem routes --say there.
 python3 "$HERE/fake_brainstem.py" "$H/other-brainstem" > "$H/port" & FB=$!

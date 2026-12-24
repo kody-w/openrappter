@@ -477,7 +477,7 @@ fn signing_in_here_is_kept_here_and_never_in_the_persons_brainstem() {
     assert!(used().contains("ghu_madehere1234"));
     // The person signs in to their own Brainstem later: that newer one is used.
     std::thread::sleep(Duration::from_millis(1100));
-    std::fs::write(r.from.join(".copilot_token"), r#"{"access_token":"ghu_theirs123456"}"#).unwrap();
+    std::fs::write(r.from.join(".copilot_token"), r#"{"access_token":"tok-2"}"#).unwrap();
     said(r.port, "hello");
-    assert!(used().contains("ghu_theirs123456"));
+    assert!(used().contains("tok-2"));
 }

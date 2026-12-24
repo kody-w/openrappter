@@ -148,7 +148,7 @@ fn offline(home: &Path, asked: &str, now: (&str, &str), skip_said: Option<&str>,
     let bare = q.trim().trim_end_matches(['?', '.', '!']);
     if ["hi", "hello", "hey", "hi there", "hello there", "good morning", "good afternoon", "good evening", "thanks", "thank you", "thank you so much", "thanks a lot"].contains(&bare) {
         return if bare.starts_with("thank") { "You're welcome.".into() }
-            else { "Hi! I can keep notes and reminders, tell the time and date, and work on files on this Mac. Say \"remind me tomorrow to ...\" or \"what's ready\".".into() };
+            else { "Hi! I can keep notes and reminders, tell the time and date, and work on files on this computer. Say \"remind me tomorrow to ...\" or \"what's ready\".".into() };
     }
     // The person's own notes, word for word: "What are Acme's preferences?" finds the note about Acme.
     if let Some(t) = crate::factbook::recall_about(&crate::factbook::FactBook::for_this_mind(home), asked) { return t; }

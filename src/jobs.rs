@@ -132,7 +132,7 @@ fn plain_failure(e: &CreatureFailure) -> &'static str {
 /// The one line `--say` prints when its Brainstem gives no answer: plain words, never the program's own error name.
 pub fn say_failure(e: &CreatureFailure) -> &'static str {
     match e {
-        CreatureFailure::Hungry => "Sign in to let me think with AI: run openrappter login. Meanwhile I will keep your notes and work on files on this Mac.",
+        CreatureFailure::Hungry => "Sign in to let me think with AI: run openrappter login. Meanwhile I will keep your notes and work on files on this computer.",
         CreatureFailure::NoCopilot => COPILOT_LINE,
         CreatureFailure::ToolsMissing => "Its Brainstem is missing a tool it needs. Open OpenRappter to set it up.",
         _ => "No Brainstem answered on this computer. Open OpenRappter to start its own, then ask again.",

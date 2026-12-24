@@ -76,7 +76,7 @@ def first_screen_has_no_packs_or_settings(ctx):
 def signed_out_first_run_still_works_offline(ctx):
     pg = open_page(ctx, fx(signed_in=False))
     assert pg.locator(".signin").count() == 1
-    assert pg.inner_text(".signin") == "Sign in to let me think with AI. Sign in Meanwhile I'll keep your notes and work on files on this Mac."
+    assert pg.inner_text(".signin") == "Sign in to let me think with AI. Sign in Meanwhile I'll keep your notes and work on files on this computer."
     assert pg.locator(".signin button").inner_text() == "Sign in"
     low = pg.inner_text("body").lower(); assert "can't think" not in low and "pack" not in low
     pg.click(".signin button"); assert sent(pg, "signin")[0]["action"] == "creature:sign-in"

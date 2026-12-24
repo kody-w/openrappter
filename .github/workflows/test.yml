@@ -29,7 +29,8 @@ jobs:
           ls ~/.brainstem && exit 1
           cargo build --release -q --bin openrappter
           target/release/openrappter --say "What is 17 times 3?" | tee said.txt
-          grep -q 51 said.txt
+          # Without a sign-in only a Mac has a model of its own; elsewhere it says how to sign in.
+          grep -qE '51|Sign in' said.txt && ! grep -q 'think yet' said.txt
           test -d ~/.openrappter/mind/python && test ! -e ~/.brainstem
       - name: the Windows download carries no kernel copy (one brain, ADR 0001)
         if: runner.os == 'Windows'
@@ -51,7 +52,8 @@ jobs:
         run: |
           ls ~/.brainstem && exit 1
           target/release/openrappter --say "What is 17 times 3?" | tee said.txt
-          grep -q 51 said.txt
+          # Without a sign-in only a Mac has a model of its own; elsewhere it says how to sign in.
+          grep -qE '51|Sign in' said.txt && ! grep -q 'think yet' said.txt
           test -d ~/.openrappter/mind/python && test ! -e ~/.brainstem
       - run: cargo test --locked --test kept --test premium
       - name: the five built-in controllers' own tests, in a fresh home

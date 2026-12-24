@@ -50,7 +50,7 @@ fn the_signed_out_line_is_plain_one_line_and_says_what_still_works() {
         for w in openrappter::login::JARGON { assert!(!l.split(|c: char| !c.is_alphanumeric() && c != '-').any(|x| x == *w), "{w} in: {l}"); }
         assert!(!l.contains('\n') && l.contains("pack try daily-ops") && l.contains("github.com/signup"), "{l}");
         let raw = signed_out_line(other);
-        assert!(raw.starts_with("Sign in to let me think with AI") && raw.contains("Meanwhile I'll keep your notes and work on files on this Mac"), "{raw}");
+        assert!(raw.starts_with("Sign in to let me think with AI") && raw.contains("Meanwhile I'll keep your notes and work on files on this computer"), "{raw}");
     }
     assert!(signed_out_line(None).contains("openrappter login"));
     assert!(signed_out_line(Some(8123)).contains("openrappter connect"));

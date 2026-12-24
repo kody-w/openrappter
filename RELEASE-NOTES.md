@@ -12,5 +12,5 @@
 
 **Install on a Mac:** `curl -fsSL https://kody-w.github.io/openrappter/app.sh | bash`. Apple has not checked this app. If you download the .dmg yourself, macOS asks you to allow it under System Settings, Privacy & Security. For the same reason OpenRappter 3.9 can't update itself to this one: use the line above.
 
-**Windows and Linux:** the front door, the abilities and the packs. Talking, mending itself and Apple's model are only on a Mac. The Windows file is not signed.
+**Windows and Linux:** the front door, the abilities and the packs, with GitHub Copilot or Claude Code signed in. Talking, mending itself and Apple's model are only on a Mac. The Windows file is not signed.
 

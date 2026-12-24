@@ -110,6 +110,12 @@ impl<'a> Pdf<'a> {
         let Some(o) = self.load(n) else { return };
         match o.get("Kids").and_then(|k| self.real(k)) { Some(Obj::Arr(k)) => for k in k { if let Obj::Ref(k) = k { self.pages(k, out, deep + 1); } }, _ => out.push(o) }
     }
+    /// All fields of the form's own list, also those in groups.
+    fn fields(&self, of: &Obj, out: &mut Vec<u32>, deep: usize) {
+        if deep > 40 || out.len() > 20_000 { return; }
+        let Some(Obj::Arr(all)) = self.real(of) else { return };
+        for o in all { if let Obj::Ref(n) = o { out.push(n); if let Some(k) = self.load(n).and_then(|o| o.get("Kids").cloned()) { self.fields(&k, out, deep + 1); } } }
+    }
     fn add(&mut self, o: Obj) -> u32 { let n = self.at.keys().chain(self.new.keys()).max().map_or(1, |n| n + 1); self.new.insert(n, o); n }
     fn done(mut self) -> Vec<u8> {
         let mut out = self.b.to_vec();
@@ -141,6 +147,9 @@ pub fn set(b: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
     let Obj::Ref(root) = pdf.trailer.get("Root")?.clone() else { return None };
     let Obj::Ref(tree) = pdf.load(root)?.get("Pages")?.clone() else { return None };
     let mut pages = vec![]; pdf.pages(tree, &mut pages, 0);
+    // macOS 26 writes a field twice, for the page and for the form's list, and reads the second: so both are set.
+    let mut listed = vec![];
+    if let Some(f) = pdf.load(root)?.get("AcroForm").and_then(|f| pdf.real(f)).and_then(|f| f.get("Fields").cloned()) { pdf.fields(&f, &mut listed, 0); }
     // First what goes off, so that one of several that goes on has the last word.
     for m in marks.iter().filter(|m| !m.on).chain(marks.iter().filter(|m| m.on)) {
         let Obj::Arr(all) = pdf.real(pages.get(m.page.checked_sub(1)?)?.get("Annots")?)? else { return None };
@@ -150,6 +159,7 @@ pub fn set(b: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
             w.get("Subtype") == Some(&name("Widget")) && r.len() == 4 && [r[0].min(r[2]), r[1].min(r[3]), (r[2] - r[0]).abs(), (r[3] - r[1]).abs()].iter().zip(m.rect).all(|(a, b)| (a - b).abs() < 0.6)
         }))?;
         let mut w = pdf.load(n)?;
+        let twins: Vec<u32> = listed.iter().copied().filter(|t| *t != n && pdf.load(*t).is_some_and(|o| ["T", "Parent", "Rect"].iter().all(|k| o.get(k) == w.get(k)))).collect();
         let looks = w.get("AP").and_then(|a| pdf.real(a)).and_then(|a| a.get("N").cloned()).and_then(|n| pdf.real(&n));
         // What it is called when it is on: the name of its drawing that is not "Off".
         let is_stream = |o: &Obj| o.get("BBox").is_some();
@@ -169,7 +179,30 @@ pub fn set(b: &[u8], marks: &[Mark]) -> Option<Vec<u8>> {
             Some(p) => { let mut group = pdf.load(p)?; if m.on || group.get("V") == Some(&name(on.as_deref().unwrap_or("Yes"))) { group.set("V", name(&state)); pdf.new.insert(p, group); } }
             None => w.set("V", name(&state)),
         }
+        for t in twins { pdf.new.insert(t, w.clone()); }
         pdf.new.insert(n, w);
     }
     Some(pdf.done())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_field_that_stands_there_twice_is_set_twice() {
+        let box_at = |t: &str, y: u32| format!("<</Type/Annot/Subtype/Widget{t}/Rect[10 {y} 24 {}]/FT/Btn/AS/Off/AP<</N<</Mine 12 0 R/Off 12 0 R>>>>>>", y + 14);
+        let parts = ["<</Type/Catalog/Pages 2 0 R/AcroForm 4 0 R>>".to_string(), "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(), "<</Type/Page/Parent 2 0 R/Annots[5 0 R 6 0 R 7 0 R]>>".into(), "<</Fields[8 0 R 9 0 R]>>".into(),
+            box_at("/T(a)", 10), box_at("/Parent 9 0 R", 40), box_at("/Parent 9 0 R", 70), box_at("/T(a)", 10), "<</T(g)/FT/Btn/V/Off/Kids[10 0 R 11 0 R]>>".into(), box_at("/Parent 9 0 R", 40), box_at("/Parent 9 0 R", 70), "<</BBox[0 0 14 14]/Length 0>>stream\n\nendstream".into()];
+        let (mut pdf, mut at) = (String::from("%PDF-1.4\n"), vec![]);
+        for (n, p) in parts.iter().enumerate() { at.push(pdf.len()); pdf += &format!("{} 0 obj{p}endobj\n", n + 1); }
+        let x = pdf.len();
+        pdf += &format!("xref\n0 13\n0000000000 65535 f \n{}trailer<</Size 13/Root 1 0 R>>\nstartxref\n{x}\n%%EOF", at.iter().map(|a| format!("{a:010} 00000 n \n")).collect::<String>());
+        let on = |y: f64| Mark { page: 1, rect: [10.0, y, 14.0, 14.0], on: true };
+        let out = set(pdf.as_bytes(), &[on(10.0), on(70.0)]).unwrap();
+        // The table of the update says where the new ones stand.
+        let words = String::from_utf8(out[pdf.len()..].to_vec()).unwrap();
+        let new = |n: u32| words.split(&format!("\n{n} 0 obj\n")).nth(1).map(|w| w.split("endobj").next().unwrap().to_string());
+        for n in [5, 8, 7, 11] { assert!(new(n).is_some_and(|w| w.contains("/AS /Mine")), "{n}: {words}"); }
+        assert!(new(6).is_none() && new(10).is_none() && new(9).unwrap().contains("/V /Mine") && new(5).unwrap() == new(8).unwrap());
+    }
 }

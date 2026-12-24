@@ -1,4 +1,5 @@
-//! PDF forms with fields: what they ask for, and a filled copy (`agents/fill_form_agent.py`, the FillForm ability).
+//! Forms: what they ask for, and a filled copy (`agents/fill_form_agent.py`, the FillForm ability). A PDF with fields has them
+//! filled (native/Form.swift); on one that is only a page to print, a scan or a photo, the words are set on its lines (native/Flat.swift).
 //!
 //! Only a form the person handed over can be filled. The form itself stays as it is; the copy lies in `<home>/given/`, stands
 //! under the answer to open with one press, and is sent nowhere. What only the person should write (a signature, a number that
@@ -19,7 +20,7 @@ fn ask(form: &Path, values: Option<(&Map<String, Value>, &Path)>) -> Result<Vec<
     let v: Value = serde_json::from_str(&v).map_err(|_| "I could not read this form.")?;
     if let Some(e) = v["error"].as_str() { return Err(e.into()); }
     let mut all = v["fields"].as_array().cloned().unwrap_or_default();
-    if all.is_empty() { return Err("This has no fields to fill in: it is a page to print and write on. Say what belongs on each line instead.".into()); }
+    if all.is_empty() { return Err("I found no fields on this, and no lines to write on. Say what belongs where instead.".into()); }
     for f in all.iter_mut() { if theirs(f) { f["left to the person"] = true.into(); f["now"] = "".into(); } }
     Ok(all)
 }
@@ -38,18 +39,25 @@ fn marks(fields: &[Value], values: &Map<String, Value>) -> Vec<crate::pdf_marks:
     out
 }
 /// Without what only this program needs.
-fn told(mut fields: Vec<Value>) -> Vec<Value> { for f in fields.iter_mut() { if let Some(f) = f.as_object_mut() { f.remove("rect"); f.remove("group"); } } fields }
-/// A copy beside no other of its name.
-fn place(home: &Path, form: &Path) -> std::io::Result<PathBuf> {
+fn told(mut fields: Vec<Value>) -> Vec<Value> { for f in fields.iter_mut() { if let Some(f) = f.as_object_mut() { f.remove("rect"); f.remove("group"); f.remove("paper"); } } fields }
+/// What was written on which clean form, beside a copy of one without fields.
+fn note(copy: &Path) -> PathBuf { copy.with_extension("form.json") }
+/// A new file beside no other of its name, where everything lies that is made for the person to look at.
+pub fn place(home: &Path, stem: &str, ext: &str) -> std::io::Result<PathBuf> {
     let dir = home.join("given").join("filled");
     std::fs::create_dir_all(&dir)?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?; }
-    let stem = form.file_stem().unwrap_or_default().to_string_lossy().trim_end_matches(" filled").to_string();
-    Ok((1..).map(|n| dir.join(if n == 1 { format!("{stem} filled.pdf") } else { format!("{stem} filled {n}.pdf") })).find(|p| !p.exists()).expect("one is free"))
+    Ok((1..).map(|n| dir.join(if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} {n}.{ext}") })).find(|p| !p.exists()).expect("one is free"))
 }
 fn work(home: &Path, to: &str, name: &str, values: &Value) -> Result<Value, String> {
     let form = crate::given::file(home, to, name).ok_or("That form was not handed to me. Ask the person to drop it on the window.")?;
-    let fields = ask(&form, None)?;
+    // A page that was written on before: its lines are looked for on the clean form again, and what was written is written anew.
+    let before: Value = std::fs::read(note(&form)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let clean = before["from"].as_str().map(PathBuf::from);
+    if clean.as_ref().is_some_and(|c| !c.is_file()) { return Err("The empty form this copy was made from is gone. Ask the person for it.".into()); }
+    let mut fields = ask(clean.as_ref().unwrap_or(&form), None)?;
+    if let Some(v) = before["values"].as_object() { for (n, v) in v { if let Some(f) = n.parse::<usize>().ok().and_then(|n| fields.get_mut(n.wrapping_sub(1))) { f["now"] = v.clone(); } } }
+    let paper = fields[0]["paper"] == true;
     let Some(values) = values.as_object().filter(|v| !v.is_empty()) else { return Ok(json!({"form": name, "fields": told(fields)})) };
     let (mut fine, mut not) = (Map::new(), vec![]);
     for (n, v) in values {
@@ -61,8 +69,16 @@ fn work(home: &Path, to: &str, name: &str, values: &Value) -> Result<Value, Stri
         }
     }
     if fine.is_empty() { return Err("None of these can be filled in by me. Signatures, passwords and numbers of cards, accounts and identity are the person's to write.".into()); }
-    let at = place(home, &form).map_err(|e| e.to_string())?;
-    let mut after = ask(&form, Some((&fine, &at)))?;
+    let at = place(home, &format!("{} filled", form.file_stem().unwrap_or_default().to_string_lossy().trim_end_matches(" filled")), "pdf").map_err(|e| e.to_string())?;
+    let mut all = before["values"].as_object().cloned().unwrap_or_default();
+    all.extend(fine.clone());
+    let from = clean.as_ref().unwrap_or(&form);
+    let mut after = ask(from, Some((if paper { &all } else { &fine }, &at)))?;
+    if paper {
+        all.retain(|n, _| n.parse::<usize>().ok().and_then(|n| after.get(n.wrapping_sub(1))).is_some_and(|f| f["now"] != ""));
+        let _ = std::fs::write(note(&at), json!({"from": from, "values": all}).to_string());
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(note(&at), std::fs::Permissions::from_mode(0o600)); }
+    }
     let marks = marks(&fields, &fine);
     if !marks.is_empty() {
         if let Some(b) = std::fs::read(&at).ok().and_then(|b| crate::pdf_marks::set(&b, &marks)) { std::fs::write(&at, b).map_err(|e| e.to_string())?; after = ask(&at, None)?; }
@@ -72,11 +88,13 @@ fn work(home: &Path, to: &str, name: &str, values: &Value) -> Result<Value, Stri
     let same = |f: &Value, v: &str| { let is = f["now"].as_str().unwrap_or(""); is.eq_ignore_ascii_case(v) || (matches!(f["kind"].as_str(), Some("tick" | "one of")) && (is == "yes") == YES.contains(&v.to_lowercase().as_str())) };
     for (n, v) in &fine {
         let f = &after[n.parse::<usize>().unwrap_or(1) - 1];
-        if !same(f, v.as_str().unwrap_or("")) { not.push(json!({"n": n, "for": f["for"], "why": match (&f["choices"], &f["most letters"]) { (Value::Array(c), _) => format!("It takes only one of these: {}.", c.iter().filter_map(|c| c.as_str()).collect::<Vec<_>>().join(", ")), (_, Value::Number(m)) => format!("It takes at most {m} letters."), _ => "It did not take it.".into() }})); }
+        if !same(f, v.as_str().unwrap_or("")) { not.push(json!({"n": n, "for": f["for"], "why": match (&f["choices"], &f["most letters"]) { (Value::Array(c), _) => format!("It takes only one of these: {}.", c.iter().filter_map(|c| c.as_str()).collect::<Vec<_>>().join(", ")), (_, Value::Number(m)) => format!("It takes at most {m} letters."), _ if f["too long"] == true => "There is no room for that much on this line. Say it shorter.".into(), _ => "It did not take it.".into() }})); }
     }
     let _ = crate::given::hand(home, to, &[at.to_string_lossy().into_owned()]);
     let empty: Vec<&Value> = after.iter().filter(|f| f["now"] == "" && matches!(f["kind"].as_str(), Some("text" | "choice" | "signature"))).map(|f| &f["for"]).collect();
-    Ok(json!({"made": at.file_name().unwrap_or_default().to_string_lossy(), "filled": after.iter().filter(|f| f["now"] != "").map(|f| json!({"for": f["for"], "now": f["now"]})).collect::<Vec<_>>(), "not taken": not, "still empty": empty}))
+    let mut out = json!({"made": at.file_name().unwrap_or_default().to_string_lossy(), "filled": after.iter().filter(|f| f["now"] != "").map(|f| json!({"for": f["for"], "now": f["now"]})).collect::<Vec<_>>(), "not taken": not, "still empty": empty});
+    if paper { out["how"] = "It had no fields, so I set the words on its lines. The person should look at the copy: a word may sit beside its place.".into(); }
+    Ok(out)
 }
 /// `openrappter --form <name>`: what it asks for, or with values on standard input (they never stand in a list of programs) a filled copy.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
@@ -141,7 +159,9 @@ mod tests {
         assert_eq!(r["not taken"].as_array().unwrap().len(), 4, "{r}"); assert!(r.to_string().contains("at most 2 letters") && !r.to_string().contains("900-12"));
         assert_eq!(r["still empty"], json!(["Social Security Number", "State", "Signature"]));
         assert_eq!(std::fs::read(&f).unwrap(), form(), "the form itself is as it was");
-        // The copy is a file of theirs now: it can be read, and filled in further.
+        // The copy is a file of theirs now: it can be read, with what was filled in, and filled in further.
+        let read = crate::senses::words_in(&h.join("given/filled/lease filled.pdf")).unwrap();
+        assert!(read.contains("[filled in]\nFull name: Ada Fern\nI rent my home: yes") && !crate::senses::words_in(&f).unwrap().contains("[filled in]"), "{read}");
         let r = work(&h, "a", "lease filled.pdf", &json!({"3": "OH"})).unwrap();
         assert_eq!((r["made"].as_str().unwrap(), r["filled"].as_array().unwrap().len()), ("lease filled 2.pdf", 3), "{r}");
         // The boxes, as every viewer reads them: the state of the box, and the value of its field.
@@ -161,5 +181,33 @@ mod tests {
         for w in ["Signature of tenant", "Your SSN", "Credit card number", "PIN", "Passport no.", "Account number", "Password"] { assert!(is(w), "{w}"); }
         for w in ["Name", "Shipping address", "Opinion", "Design", "Phone number", "Date signed", "Number of pins", "Martin"] { assert!(!is(w), "{w}"); }
         assert!(theirs(&json!({"for": "x", "kind": "signature"})));
+    }
+    /// A page to print: a line behind its words, a box to tick, a table row, and a caption under the line to sign on.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_page_without_fields_is_written_on() {
+        let h = std::env::temp_dir().join(format!("paper-form-{}", std::process::id())); std::fs::create_dir_all(&h).unwrap(); let h = h.canonicalize().unwrap();
+        let page = "BT /F 11 Tf 50 700 Td (Name of child) Tj 0 -40 Td (Social Security Number) Tj 15 -40 Td (may swim) Tj 100 0 Td (may ride a horse) Tj -110 -43 Td (Allergies) Tj -5 -90 Td (Signature of parent) Tj 250 0 Td (Date) Tj -250 -38 Td (What happened?) Tj 0 -100 Td (On) Tj 0 340 Td (TRIP) Tj ET 0.8 w 130 698 m 400 698 l S 190 658 m 400 658 l S 50 619 10 10 re S 150 619 10 10 re S 50 570 500 22 re S 150 570 m 150 592 l S 50 500 m 250 500 l S 300 500 m 420 500 l S 50 422 m 300 422 l S 50 400 m 300 400 l S 50 378 m 300 378 l S 70 348 m 92 348 l S 96 348 m 118 348 l S 50 730 m 550 730 l S";
+        let parts = ["<</Type/Catalog/Pages 2 0 R>>".to_string(), "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(), "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>".into(), format!("<</Length {}>>stream\n{page}\nendstream", page.len()), "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".into()];
+        let (mut pdf, mut at) = (String::from("%PDF-1.4\n"), vec![]);
+        for (n, o) in parts.iter().enumerate() { at.push(pdf.len()); pdf += &format!("{} 0 obj{o}endobj\n", n + 1); }
+        let x = pdf.len(); pdf += "xref\n0 6\n0000000000 65535 f \n"; for a in at { pdf += &format!("{a:010} 00000 n \n"); }
+        pdf += &format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{x}\n%%EOF");
+        let f = h.join("trip.pdf"); std::fs::write(&f, &pdf).unwrap();
+        crate::given::hand(&h, "me", &[f.to_string_lossy().into_owned()]);
+        let asks = work(&h, "me", "trip.pdf", &Value::Null).unwrap();
+        let of: Vec<String> = asks["fields"].as_array().unwrap().iter().map(|f| format!("{} {}", f["kind"].as_str().unwrap(), f["for"].as_str().unwrap())).collect();
+        assert_eq!(of, ["text Name of child", "text Social Security Number", "tick may swim", "tick may ride a horse", "text Allergies", "text Signature of parent", "text Date", "text What happened?", "text What happened? (goes on)", "text What happened? (goes on)", "text On", "text On (goes on)"]);
+        let long = "She climbed on the old pony, it saw a goose and ran, and she fell off softly into the hay beside the barn";
+        let one = work(&h, "me", "trip.pdf", &json!({"1": "Lena Fern", "2": "000-00-0000", "4": "yes", "5": "none ".repeat(80), "6": "Ada"})).unwrap();
+        assert_eq!((one["made"].as_str().unwrap(), one["filled"].as_array().unwrap().len(), one["not taken"].as_array().unwrap().len()), ("trip filled.pdf", 2, 3), "{one}");
+        assert!(one["not taken"].to_string().contains("no room") && one["how"].is_string(), "{one}");
+        // Going on with the copy: the same numbers, and what stood there still does.
+        let two = work(&h, "me", "trip filled.pdf", &json!({"5": "peanuts", "8": long, "11": "12"})).unwrap();
+        assert_eq!(two["filled"].as_array().unwrap().len(), 5, "{two}");
+        let read = crate::senses::words_in(&h.join("given/filled/trip filled 2.pdf")).unwrap();
+        assert!(read.contains("Lena Fern") && read.contains("peanuts") && read.split_whitespace().collect::<Vec<_>>().join(" ").contains(long) && !read.contains("000-00") && !read.contains("Ada"), "{read}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), pdf, "the form itself stays as it is");
+        let _ = std::fs::remove_dir_all(&h);
     }
 }

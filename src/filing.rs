@@ -168,7 +168,9 @@ pub fn to_open(home: &Path, path: &str) -> Option<PathBuf> {
     let p = PathBuf::from(path);
     if !crate::given::was_given(home, &p) || !p.is_file() { return None; }
     const PAPERS: [&str; 22] = ["pdf", "png", "jpg", "jpeg", "heic", "gif", "tif", "tiff", "webp", "bmp", "txt", "md", "csv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers"];
-    if p.extension().is_some_and(|e| PAPERS.contains(&e.to_string_lossy().to_lowercase().as_str())) { Some(p) } else { p.parent().map(Path::to_owned) }
+    // A calendar file only when it was made here (dates.rs): one from elsewhere may ask for more than a date.
+    let ours = p.extension().is_some_and(|e| e == "ics") && p.parent().and_then(|d| d.canonicalize().ok()).is_some_and(|d| home.join("given").join("filled").canonicalize().is_ok_and(|f| f == d));
+    if ours || p.extension().is_some_and(|e| PAPERS.contains(&e.to_string_lossy().to_lowercase().as_str())) { Some(p) } else { p.parent().map(Path::to_owned) }
 }
 
 /// As the window shows it: from which name to which, as the person knows their folders.
@@ -238,7 +240,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn home(n: &str) -> PathBuf { let h = std::env::temp_dir().join(format!("filing-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(h.join("Bills")).unwrap(); h.canonicalize().unwrap() }
+    fn home(n: &str) -> PathBuf { let h = std::env::temp_dir().join(format!("filing-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&h); std::fs::create_dir_all(h.join("Bills")).unwrap(); let h = h.canonicalize().unwrap(); PathBuf::from(h.to_string_lossy().trim_start_matches(r"\\?\")) }
 
     #[test]
     fn proposed_said_yes_to_and_put_back() {

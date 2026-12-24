@@ -470,8 +470,24 @@ fn a_picture_goes_along_with_its_words_unless_something_in_them_stays_here() {
     let a = said(r.port, "look Eyes");
     assert!(a.contains("1 picture(s) after The picture itself") && a.contains("roof.png"), "each once: {a}");
     let a = said(r.port, "look Bill");
-    assert!(!a.contains("picture") && a.contains("4111 1111 1111 1111"), "hidden on the way out, there again in the answer: {a}");
+    assert!(!a.contains("picture(s)") && a.contains("4111 1111 1111 1111") && a.contains("you can't see the picture, because it stays on this computer"), "hidden on the way out, there again in the answer: {a}");
     assert!(!said(r.port, "think hello").contains("picture"), "the next chat has none of it");
+    // Claude Code takes it as a line of JSON of its own kind; another program gets the words, and is told that it can't see.
+    let see = "o=json.loads(p); c=o['message']['content']; print(json.dumps({'type':'system'})); print(json.dumps({'type':'result','is_error':False,'result':json.dumps({'content':'I see %d, %s, %s' % (len(c)-1, c[1]['source']['data'], 'Price 900' in c[0]['text'] and 'aGk=' not in c[0]['text'] and sys.argv[-4:])})}))";
+    let mut claude = account("claude-x", see); claude.argv.as_mut().unwrap().push(format!("{0}{0}no-session-persistence", '-'));
+    for (name, one, want) in [("sees", claude, "I see 1, aGk=, ['stream-json', '"), ("reads", account("other", "print(json.dumps({'content': p[-900:]}))"), "takes only words")] {
+        let r = rig_with(name, 4, 5000, vec![one]);
+        let agents = r.home.join("mind/homes").join(r.door.me()).join("agents"); std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("eyes_agent.py"), "class Ability:\n    name = 'Eyes'\n    def perform(self):\n        self.pictures = [{'name': 'roof.png', 'jpeg': 'aGk='}]\n        return 'Price 900'\n").unwrap();
+        let a = said(r.port, "look Eyes"); assert!(a.contains(want), "{name}: {a}");
+    }
+}
+
+/// An AI has no clock: every call says what day it is here, once.
+#[test]
+fn every_ai_is_told_what_day_it_is() {
+    let r = rig_with("when", 4, 5000, vec![account("other", "print(json.dumps({'content': p[-700:]}))")]);
+    for _ in 0..2 { let a = said(r.port, "when is Monday"); assert!(a.matches("Right now it is ").count() == 1 && a.contains("on this person's computer") && a.contains(&openrappter::nightly::local_now().0[..4]), "{a}"); }
 }
 
 /// A page that was read can't have the person's words sent out by an address made of them (synapse/addresses.py).

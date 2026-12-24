@@ -30,6 +30,8 @@ pub struct Mind {
 }
 
 impl Mind {
+    /// Whether it can be handed a picture. Claude Code can; of other programs nobody knows. (The Brainstem's own sign-in just gets it.)
+    fn looks(&self) -> bool { self.argv.as_ref().is_some_and(|a| a.iter().any(|w| w.ends_with("no-session-persistence"))) }
     pub fn own_sign_in() -> Mind { Mind { name: "brainstem".into(), label: String::new(), argv: None, env: BTreeMap::new(), here: false, reach: None } }
 }
 
@@ -58,7 +60,7 @@ impl Drop for Line<'_> {
 impl Line<'_> {
     /// As the worker reads it.
     pub fn job(&self, gate: &str) -> Value {
-        json!({"gate": gate, "line": self.order.iter().map(|m| json!({"name": m.name, "label": m.label, "argv": m.argv, "env": m.env, "here": m.here, "reach": m.reach})).collect::<Vec<_>>()})
+        json!({"gate": gate, "line": self.order.iter().map(|m| json!({"name": m.name, "label": m.label, "argv": m.argv, "env": m.env, "here": m.here, "reach": m.reach, "looks": m.looks()})).collect::<Vec<_>>()})
     }
 }
 

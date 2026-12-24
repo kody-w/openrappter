@@ -272,10 +272,10 @@ pub fn files_read(logs: &str) -> Vec<String> {
     out
 }
 
-/// The files that were made for an answer: the filled copies of forms (forms.rs). Of one form only the last.
+/// The files that were made for an answer: the filled copies of forms (forms.rs), of one form only the last, and calendar files (dates.rs).
 pub fn files_made(logs: &str) -> Vec<String> {
     let mut out: Vec<(String, String)> = vec![];
-    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm") {
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm" || n == "Calendar") {
         let Some(f) = serde_json::from_str::<Value>(result).ok().filter(|v| v["status"] == "success").and_then(|v| v["made"].as_str().map(String::from)) else { continue };
         let of = f.split(" filled").next().unwrap_or("").to_string();
         out.retain(|(o, _)| *o != of); out.push((of, f));
@@ -575,6 +575,7 @@ pub const READ_FILE: (&str, &str) = ("read_file_agent.py", include_str!("../agen
 /// Propose where files go; the person says yes in the window (filing.rs).
 pub const FILE_AWAY: (&str, &str) = ("file_away_agent.py", include_str!("../agents/file_away_agent.py"));
 /// Fill in a PDF form the person handed over, as a copy (forms.rs).
+pub const CALENDAR: (&str, &str) = ("calendar_agent.py", include_str!("../agents/calendar_agent.py"));
 pub const FILL_FORM: (&str, &str) = ("fill_form_agent.py", include_str!("../agents/fill_form_agent.py"));
 /// A raptr of the herd learns from its person what it is for (herd.rs); it lies in its own folder only.
 pub const PURPOSE: (&str, &str) = ("purpose_agent.py", include_str!("../agents/purpose_agent.py"));

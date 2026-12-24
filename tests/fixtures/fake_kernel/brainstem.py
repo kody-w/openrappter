@@ -99,6 +99,8 @@ def _chat(d):
                 r, m = call_copilot(msgs + [{"role": "tool", "content": "done"}])
         except Exception as e: return R(502, {"error": str(e)})
         return R(200, {"response": r["choices"][0]["message"]["content"], "session_id": d.get("session_id") or "made-up", "agent_logs": "", "model": m, "voice_mode": False})
+    elif word == "when":   # with the words that stand before every talk
+        out = call_copilot([{"role": "system", "content": "Soul."}, {"role": "user", "content": rest}])[0]["choices"][0]["message"]["content"]
     elif word == "break": return R(502, {"error": "Copilot usage limit reached"})
     else: out = "you said " + said
     return R(200, {"response": out, "session_id": d.get("session_id") or "made-up", "agent_logs": out if word == "use" else "", "model": MODEL, "voice_mode": False})

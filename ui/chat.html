@@ -174,11 +174,16 @@ body.cards main { display: none; }
 #big .card { width: min(270px, 70vw); cursor: default; }
 #big .card:hover { transform: none; } #big .card b { font-size: 18px; } #big .card small { font-size: 14px; -webkit-line-clamp: 7; }
 
+header .btn { white-space: nowrap; flex: none; }
+@media (max-width: 460px) { header .btn { padding-left: 9px; padding-right: 9px; font-size: 14px; } }
+
 /* What is finished and waits for a yes. */
 #scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .3); z-index: 29; }
 #forYou { position: fixed; top: 0; right: 0; bottom: 0; width: min(390px, 94vw); z-index: 30; background: var(--bg); box-shadow: var(--shadow); display: flex; flex-direction: column; }
 #forYou .top { display: flex; align-items: center; padding: 13px 14px 6px 18px; } #forYou h2 { margin: 0; font-size: 18px; flex: 1; }
-#items { list-style: none; margin: 0; padding: 8px 14px 14px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 11px; }
+#forYou .all { overflow-y: auto; flex: 1; }
+#items, #plays { list-style: none; margin: 0; padding: 8px 14px 14px; display: flex; flex-direction: column; gap: 11px; } #plays:empty { display: none; }
+#plays .row { align-items: center; justify-content: space-between; } #plays small { color: var(--muted); font-size: 13px; }
 #items .preview { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 #items textarea { width: 100%; min-height: 110px; resize: vertical; }
 .empty { color: var(--muted); text-align: center; padding: 34px 10px; }
@@ -197,6 +202,7 @@ body.dragging #drop { display: grid; }
     <span><span id="name">Rappter</span><span id="now" role="status">Awake</span></span>
   </button>
   <span class="gap"></span>
+  <button type="button" class="btn quiet" id="jobsBtn" aria-haspopup="dialog" hidden>Jobs</button>
   <button type="button" class="btn" id="forYouBtn" aria-haspopup="dialog" hidden></button>
   <button type="button" class="btn quiet" id="cardsBtn" aria-expanded="false" aria-controls="cards">Cards</button>
 </header>
@@ -233,7 +239,10 @@ body.dragging #drop { display: grid; }
 <div id="scrim" hidden></div>
 <aside id="forYou" role="dialog" aria-modal="true" aria-labelledby="forYouTitle" hidden>
   <div class="top"><h2 id="forYouTitle">For you</h2><button type="button" class="btn quiet" id="forYouClose">Close</button></div>
-  <ul id="items"></ul>
+  <div class="all">
+  <ul id="plays" aria-label="Under way"></ul>
+  <ul id="items" aria-label="Finished"></ul>
+  </div>
 </aside>
 <div id="drop" aria-hidden="true">Drop it here</div>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -319,10 +328,10 @@ body.dragging #drop { display: grid; }
 
   // ---------- one color and one word: what it is doing (the Swift creature's) ----------
   var WORDS = { awake: "Awake", listening: "Listening", thinking: "Thinking", speaking: "Speaking", asks: "Needs you", out: "Not signed in" };
-  var here = { busy: 0, listening: false, speaking: false, asks: false, out: false }, app = "awake", jobs = 0;
+  var here = { busy: 0, listening: false, speaking: false, asks: false, out: false }, app = "awake";
   function showNow(again) {
     var s = here.listening ? "listening" : here.speaking ? "speaking" : here.busy ? "thinking" : app !== "awake" ? app : here.asks ? "asks" : here.out ? "out" : "awake";
-    if (again || document.body.dataset.now !== s) { document.body.dataset.now = s; $("now").textContent = WORDS[s] + (jobs ? " · " + jobs + (jobs > 1 ? " jobs" : " job") + " going" : ""); }
+    if (again || document.body.dataset.now !== s) { document.body.dataset.now = s; $("now").textContent = WORDS[s]; }
     go.setAttribute("aria-label", box.value.trim() ? "Send" : here.listening ? "Listening. Let go to send" : "Hold to talk");
   }
 
@@ -748,7 +757,38 @@ body.dragging #drop { display: grid; }
     if (n !== told_n) { told_n = n; send({ t: "badge", n: n }); }
     var keep = $("items").querySelector("textarea"); if (keep) return;   // never under the words somebody is writing
     $("items").replaceChildren.apply($("items"), items.map(item));
-    if (!n) $("items").appendChild(el("li", { cls: "empty", text: "Nothing waits for you." }));
+    empty();
+  }
+  function empty() {
+    var e = $("items").querySelector(".empty"), none = !items.length && !$("plays").firstChild;
+    if (none && !e) $("items").appendChild(el("li", { cls: "empty", text: "Nothing waits for you." })); else if (!none && e) e.remove();
+  }
+  // The long jobs under way: what each does at this moment, its last words, and Stop. Looked at again while one looks.
+  var IS = { typing: "Typing", reading: "Reading", resting: "Between two steps", asks: "It needs you", stopping: "Stopping" }, jobTimer = 0;
+  function lookAtJobs() {
+    send({ t: "jobs" }).then(function (r) {
+      clearTimeout(jobTimer);
+      if ($("forYou").hidden || r.offline || !r.jobs) return;
+      var there = {}; Array.prototype.forEach.call($("plays").children, function (li) { there[li.dataset.key] = li; });
+      r.jobs.forEach(function (j) {
+        var li = there[j.key] || job(j); delete there[j.key];
+        li.querySelector(".preview").textContent = clip(hidePaths(j.last || "It has just begun."), 4, 300);
+        li.querySelector(".is").textContent = j.is === "looking" ? "Looking at " + j.at : IS[j.is] || "";
+        if (j.is === "stopping") li.querySelector("button").disabled = true;
+        if (!li.parentNode) $("plays").appendChild(li);
+      });
+      Object.keys(there).forEach(function (k) { var had = there[k].contains(document.activeElement); there[k].remove(); if (had) $("forYouClose").focus(); });
+      empty(); jobTimer = setTimeout(lookAtJobs, 1500);
+    });
+  }
+  function job(j) {
+    var sure = 0, stop = btn("Stop", function () {
+      if (!sure) { stop.textContent = "Yes, stop it"; sure = setTimeout(function () { sure = 0; stop.textContent = "Stop"; }, 4000); return; }
+      clearTimeout(sure); stop.disabled = true; stop.textContent = "Stopping";
+      send({ t: "stop-job", key: j.key }).then(function (r) { if (r.ok !== true) { sure = 0; stop.disabled = false; stop.textContent = "Stop"; toast(r.offline ? OFFLINE : "It was over already."); } });
+    }, "quiet", "Stop: " + title(j.job));
+    return el("li", { cls: "box", "data-key": j.key }, [el("h3", { text: title(j.job) }), el("p", { cls: "preview" }),
+      j.cards && j.cards.length ? el("small", { text: "With " + j.cards.join(", ") }) : null, el("div", { cls: "row" }, [el("small", { cls: "is" }), stop])]);
   }
   function item(it) {
     var li = el("li", { cls: "box", "data-id": String(it.id) }), pen = null;
@@ -775,10 +815,11 @@ body.dragging #drop { display: grid; }
     if ($("forYou").hidden === !open) return;
     if (open) before = document.activeElement;
     $("forYou").hidden = $("scrim").hidden = !open;
-    if (open) { $("forYouClose").focus(); send({ t: "inbox" }).then(function (r) { if (Array.isArray(r.items)) setItems(r.items); }); }
-    else if (before && before.offsetParent) before.focus(); else box.focus();
+    if (open) { $("forYouClose").focus(); lookAtJobs(); send({ t: "inbox" }).then(function (r) { if (Array.isArray(r.items)) setItems(r.items); }); }
+    else { clearTimeout(jobTimer); if (before && before.offsetParent) before.focus(); else box.focus(); }
   }
   $("forYouBtn").addEventListener("click", function () { forYou(true); });
+  $("jobsBtn").addEventListener("click", function () { forYou(true); });
   $("forYouClose").addEventListener("click", function () { forYou(false); });
   $("scrim").addEventListener("click", function () { forYou(false); });
   function finished(it) {
@@ -826,7 +867,7 @@ body.dragging #drop { display: grid; }
       else if (ev.type === "hear" && here.listening) box.placeholder = clip(ev.words, 1, 90) || "Listening…";
       else if (ev.type === "now" && WORDS[ev.state]) { app = ev.state; showNow(); }
       else if (ev.type === "pace") { if (paces[ev.id]) paces[ev.id](ev); }
-      else if (ev.type === "jobs") { jobs = ev.n || 0; showNow(true); }
+      else if (ev.type === "jobs") { $("jobsBtn").hidden = !ev.n; $("jobsBtn").textContent = ev.n + (ev.n > 1 ? " jobs" : " job"); }
       else if (ev.type === "need") asks(ev.need);
       else if (ev.type === "hold") { if (ev.down) listen(); else done(); }
       else if (ev.type === "shown") { looked = true; if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }

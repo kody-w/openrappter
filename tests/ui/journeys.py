@@ -40,6 +40,8 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'past') r = {turns: f.past};
   else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
+  else if (m.t === 'jobs') r = {ok: true, jobs: f.jobs || []};
+  else if (m.t === 'stop-job') f.jobs = f.jobs.map(j => j.key === m.key ? {...j, is: 'stopping'} : j);
   else if (m.t === 'inbox') r = {items: f.inbox};
   else if (m.t === 'inbox-act') f.inbox = f.inbox.filter(function (x) { return x.id !== m.item; });
   else if (m.t === 'herd') r = {ok: true, cards: f.cards, raptrs: f.herd.map(h => h.kind === 'computer' ? h : ({...h, cards: f.cards.filter(c => !c.only || c.only === h.name).map(c => ({...c, own: !!c.only}))}))};
@@ -160,10 +162,19 @@ def a_long_answer_comes_one_message_after_the_other_and_never_holds_anyone_up(ct
     assert pg.evaluate(n) >= 12
 
 @journey
-def long_jobs_show_beside_its_name(ctx):
-    pg = page(ctx); tell(pg, {"type": "jobs", "n": 2}); assert pg.inner_text("#now") == "Awake · 2 jobs going"; shot(pg, "3f-jobs")
-    tell(pg, {"type": "jobs", "n": 1}); assert pg.inner_text("#now") == "Awake · 1 job going"
-    tell(pg, {"type": "jobs", "n": 0}); assert pg.inner_text("#now") == "Awake"
+def long_jobs_are_seen_and_stopped_from_the_window(ctx):
+    jobs = [{"key": "play-1", "job": "Compare the three quotes for the roof", "last": "I read two of the three quotes. The second one is missing the price for the gutters.", "is": "looking", "at": "Folder Digest", "cards": ["Folder Digest", "Show Page"]},
+            {"key": "play-2", "job": "Watch the ticket page until Friday", "last": "", "is": "resting", "at": "", "cards": []}]
+    pg = page(ctx, jobs=jobs); assert pg.is_hidden("#jobsBtn"), "no job, no word about it"
+    tell(pg, {"type": "jobs", "n": 2}); assert pg.inner_text("#jobsBtn") == "2 jobs" and pg.inner_text("#now") == "Awake"; shot(pg, "3f-jobs")
+    pg.click("#jobsBtn"); pg.wait_for_selector("#plays li >> nth=1"); t = pg.inner_text("#plays"); assert "Looking at Folder Digest" in t and "With Folder Digest, Show Page" in t and "It has just begun." in t, t
+    assert pg.locator(".empty").count() == 0; plain(pg); shot(pg, "3g-jobs-open")
+    pg.click("#plays button >> nth=0"); assert not sent(pg, "stop-job"), "one press asks"; assert pg.inner_text("#plays button >> nth=0") == "Yes, stop it"
+    pg.evaluate("__f.jobs[1].last = 'The page is still empty.'"); until(pg, "/still empty/.test(document.getElementById('plays').innerText)"); assert pg.inner_text("#plays button >> nth=0") == "Yes, stop it", "looking again takes no button away"
+    pg.click("#plays button >> nth=0"); assert sent(pg, "stop-job")[0]["key"] == "play-1"; until(pg, "document.querySelector('#plays .is').textContent === 'Stopping'")
+    pg.evaluate("__f.jobs = []"); until(pg, "!document.querySelector('#plays li') && document.querySelector('.empty')")
+    tell(pg, {"type": "jobs", "n": 0}); pg.keyboard.press("Escape"); assert pg.is_hidden("#forYou") and pg.is_hidden("#jobsBtn")
+    n = len(sent(pg, "jobs")); pg.wait_for_timeout(1700); assert len(sent(pg, "jobs")) == n, "nobody looks, nothing is asked"
 
 @journey
 def what_goes_wrong_says_so_and_mends_with_one_press(ctx):
@@ -314,7 +325,7 @@ def the_app_gone_says_so(ctx):
 @journey
 def small_and_wide_windows_hold_together(ctx):
     for w, h in ((380, 420), (640, 720), (1200, 800)):
-        pg = page(ctx, inbox=[ITEM]); pg.set_viewport_size({"width": w, "height": h}); ask(pg, "x " * 300); pg.wait_for_timeout(30); shot(pg, f"16-{w}")
+        pg = page(ctx, inbox=[ITEM]); tell(pg, {"type": "jobs", "n": 12}); pg.set_viewport_size({"width": w, "height": h}); ask(pg, "x " * 300); pg.wait_for_timeout(30); shot(pg, f"16-{w}")
         assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth && document.getElementById('scroll').scrollWidth <= document.getElementById('scroll').clientWidth"), w
         pg.click("#cardsBtn"); pg.wait_for_selector(".card"); assert pg.evaluate("document.getElementById('cards').scrollWidth <= document.getElementById('cards').clientWidth"), w
 

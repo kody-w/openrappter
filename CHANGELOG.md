@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.3.0
+
+- **See your long jobs, and stop them.** Press "2 jobs" at the top. Each one shows what it is about, what it does at this moment, its last words and the cards in its hand. Stop asks once, then it ends.
+
 ## 4.2.0
 
 - **A first herd.** Rex for business, Bronto for your own life, Trike for what you build on the side. They stand in the opening window, and each remembers only what you tell it. Let one go and it stays away.

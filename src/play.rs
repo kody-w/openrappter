@@ -287,6 +287,23 @@ pub fn tend(door: &Arc<Door>) {
     });
 }
 
+/// The window's words about the jobs under way (`jobs`, `stop-job`): what each is about, what it does at this moment, its
+/// last words, and the cards in its hand.
+pub fn handle(home: &Path, m: &Value) -> Value {
+    if m["t"] == "stop-job" { return json!({"ok": stop(home, m["key"].as_str().unwrap_or(""))}); }
+    let jobs: Vec<Value> = all(home).iter().filter(|p| p.live()).map(|p| {
+        let (is, at) = if stop_at(home, &p.id).exists() { ("stopping".into(), String::new()) } else if p.state == "asks" { ("asks".into(), String::new()) }
+            else { crate::pace::now(&mind(home), &p.home).unwrap_or(("resting".into(), String::new())) };
+        let cards: Vec<String> = deck(home, &p.deck).map(|d| files(&d)).unwrap_or_default().iter().map(|f| card(f)).collect();
+        json!({"key": p.id, "job": title(&p.words), "last": p.line, "is": is, "at": at, "cards": cards})
+    }).collect();
+    json!({"ok": true, "jobs": jobs})
+}
+/// `garden_notes_agent.py` as a person reads it: Garden Notes.
+fn card(file: &str) -> String {
+    file.trim_end_matches("_agent.py").split('_').filter(|w| !w.is_empty()).map(|w| { let mut c = w.chars(); c.next().map(|a| a.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ")
+}
+
 /// `openrappter --play start [--deck <name>] <job> [<job> ...]`, `--play list`, `--play stop <id>`, `--play decks`: for the
 /// LongJob ability (agents/long_job_agent.py), which only passes the person's words on.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {

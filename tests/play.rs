@@ -122,8 +122,14 @@ fn a_job_can_be_stopped_in_the_middle_of_a_turn() {
     until("it began", || now(&r, &p).line == "Beginning");
     std::thread::sleep(Duration::from_millis(800));
     let t = Instant::now();
-    assert!(play::stop(&r.home, &p.id));
+    // As the window does it: it sees the job, and presses Stop.
+    let seen = play::handle(&r.home, &json!({"t": "jobs"}));
+    let j = &seen["jobs"][0];
+    assert!(j["key"] == p.id.as_str() && j["job"] == "forever" && ["typing", "reading", "resting", "looking"].contains(&j["is"].as_str().unwrap()), "{seen}");
+    assert_eq!(play::handle(&r.home, &json!({"t": "stop-job", "key": "../x"}))["ok"], false);
+    assert_eq!(play::handle(&r.home, &json!({"t": "stop-job", "key": p.id}))["ok"], true);
     assert_eq!(over(&r, &p).state, "stopped");
+    assert_eq!(play::handle(&r.home, &json!({"t": "jobs"}))["jobs"].as_array().unwrap().len(), 0);
     assert!(t.elapsed() < Duration::from_secs(8), "the turn under way was called off: {:?}", t.elapsed());
     assert!(openrappter::chat::inbox(&r.home).is_empty() && !play::stop(&r.home, &p.id));
 }

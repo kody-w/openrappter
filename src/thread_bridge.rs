@@ -150,6 +150,10 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::herd::handle(&root, &m)))))]
         }
+        "jobs" | "stop-job" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::play::handle(&root, &m)))))]
+        }
         "assistants" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| {

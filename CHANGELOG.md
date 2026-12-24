@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.15.0
+
+- **Long pages, further down.** On a page drawn by a program it goes to the end, presses "Show more" or "Load more", and turns a list over with "Next", for up to ten seconds. It presses nothing else: nothing in a form, nothing that sends, no link.
+- **A reminder for your phone:** "on Monday at 9, on my phone" makes a calendar entry with an alarm. Your phone shows it when it shares that calendar.
+- On a very busy computer, a start no longer takes a running Brainstem for a stopped one and clears away what it uses.
+- When a page has still more, it says so instead of calling half a page the whole.
+
+## 4.14.0
+
+- **"What is on my week?"** The Mac app can look into your calendar. macOS asks you the first time; it only reads, and leaves out notes and guests. "Am I free Tuesday morning?" It names what clashes, and when you put in a new date it says what already stands there at that hour. A job that runs while you are away never makes macOS ask.
+- **Hand it a mail.** Save one from your mail program (.eml) and drop it on the window: it reads who sent it, what it says and what hangs on it, PDFs, photos and other mails too. "Is this mail real?" It sees where a link really leads, which house the sender's address belongs to, and what the page hides.
+- Lists hang on their dots, *leaning* words lean, and a file it made for you is a button to press.
+- The empty line you type in says now and then what you could ask: "Is this mail real?", "Fill in this form".
+- It reads old Word files (.doc), RTF and OpenDocument texts on a Mac.
+
 ## 4.13.0
 
 - **It fills in forms that are only paper.** A page to print, a scan, or a photo you took of it on the table: it sets the photo straight, finds the lines, the boxes to tick and the cells of a table, and writes in the right places on a copy. A long answer runs on over its lines. Look at the copy before you use it. As before, it never signs for you, and leaves the numbers of cards, accounts and identity to you.

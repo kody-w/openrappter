@@ -216,7 +216,7 @@ fn health_answers_while_a_long_chat_runs() {
     said(r.port, "warm up");
     std::thread::scope(|s| {
         let p = r.port;
-        let long = s.spawn(move || said(p, "sleep 2"));
+        let long = s.spawn(move || said(p, "sleep 6"));   // far longer than a full computer ever stood still
         std::thread::sleep(Duration::from_millis(300));
         let t = Instant::now();
         assert!(MindClient::with_timeout(&format!("http://127.0.0.1:{p}"), Duration::from_secs(5)).health().is_ok());

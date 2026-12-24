@@ -1,4 +1,8 @@
-**OpenRappter 4.13.0.** It fills in forms that are only paper: a scan, or a photo of the page on your table. And the dates on a flyer go into your calendar with one press.
+**OpenRappter 4.15.0.** It reads long web pages further: it goes down to the end and presses "Show more" for you, and nothing else.
+
+**New in 4.14.0.** "What is on my week?" It looks into your calendar once you allow it, and says what clashes.
+
+**New in 4.13.0.** It fills in forms that are only paper: a scan, or a photo of the page on your table. And the dates on a flyer go into your calendar with one press.
 
 **New in 4.12.0.** It fills in a PDF form for you, as a copy you look at first.
 

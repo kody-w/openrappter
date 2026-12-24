@@ -28,6 +28,7 @@ fn world(tag: &str) -> (PathBuf, PathBuf) {
     // -c: the real Python (reads kernel.json). -m venv: a pretend environment, and with RACE set, another start
     // publishes its finished environment while this one is still building. Anything else: done.
     script(&bin.join("python3"), &format!(r#"#!/bin/sh
+if [ -n "$UNSURE" ]; then case "$2" in *create_connection*) exit 1 ;; esac; fi
 if [ "$1" = "-c" ]; then exec {real} "$@"; fi
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
   mkdir -p "$3/bin" && cp "$0" "$3/bin/python"
@@ -96,6 +97,19 @@ fn two_starts_at_once_never_mark_a_working_environment_incomplete() {
     assert!(!names.iter().any(|n| n.contains("-incomplete-")), "{names:?}");
     let builds: Vec<String> = fs::read_dir(k.join("environments")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(builds, vec!["build.THEIRS"], "our own duplicate build is removed");
+}
+
+#[test]
+fn when_nobody_can_tell_whether_a_kernel_runs_a_working_leftover_is_kept() {
+    let (k, bin) = world("unsure");
+    let envs = k.join("environments");
+    for b in ["build.LIVE", "build.WORKS"] { fs::create_dir_all(envs.join(b).join("bin")).unwrap(); fs::copy(bin.join("python3"), envs.join(b).join("bin/python")).unwrap(); fs::write(envs.join(b).join(".ready"), "").unwrap(); }
+    symlink(envs.join("build.LIVE"), k.join(format!("env-{}", sha()))).unwrap();
+    for n in 1..3 {
+        symlink(envs.join("build.WORKS"), k.join(format!("env-{}-incomplete-{n}", sha()))).unwrap();
+        run(&k, &bin, &[("UNSURE", if n == 1 { "1".into() } else { String::new() })]);
+        assert_eq!(envs.join("build.WORKS").is_dir(), n == 1, "kept while it is not known, gone once the port says that nobody is there");
+    }
 }
 
 #[test]

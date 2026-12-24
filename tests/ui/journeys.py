@@ -102,6 +102,26 @@ def the_first_sight_is_calm(ctx):
     assert controls(pg) <= 8, controls(pg); assert len(text.split()) <= 40, text; plain(pg)
 
 @journey
+def the_empty_line_says_what_one_could_ask(ctx):
+    pg = ctx.new_page(); pg.set_default_timeout(3000); pg.clock.install(); pg.add_init_script(HOST % json.dumps(fx())); pg.goto(PAGE); pg.clock.run_for(1000)
+    line = lambda: pg.get_attribute("#box", "placeholder")
+    assert line() == "Ask me anything"; pg.clock.run_for(5000); one = line(); pg.clock.run_for(5000); assert one != "Ask me anything" and line() != one; shot(pg, "1c-one-could-ask")
+    pg.fill("#box", "hi"); two = line(); pg.clock.run_for(11000); assert line() == two, "not while somebody writes"
+    pg.press("#box", "Enter"); pg.clock.run_for(12000); assert line() == "Ask me anything", "nor in a talk"
+
+@journey
+def lists_hang_and_words_lean(ctx):
+    pg = page(ctx, plan={"ok": True, "sentence": "Look *here*, 2*3*4 stays:\n\n- **One** " + "long words " * 14 + "\n  - under it\n1. first\n2. second\n\nThe end."}); ask(pg, "show me"); until(pg, "document.body.innerText.includes('The end.')")
+    assert pg.locator(".them em").all_inner_texts() == ["here"] and "2*3*4" in pg.inner_text(".them") and pg.locator(".them .item").count() == 4
+    text = pg.evaluate("[...document.querySelectorAll('.them .words')].map(e => e.innerText).join('\\n')"); assert "•  One" in text and "•  under it" in text and "2.  second" in text, text
+    xs = pg.evaluate("(() => { var r = document.createRange(); r.selectNodeContents(document.querySelector('.them .item')); return [...r.getClientRects()].map(b => Math.round(b.left)); })()")
+    assert max(xs) - min(xs) >= 10, ("the second line stands under the words, not under the dot", xs); shot(pg, "2h-lists")
+
+@journey
+def the_unseen_view_presses_more_and_nothing_else(ctx):
+    import page_more; page_more.check(ctx.new_page())
+
+@journey
 def the_first_herd_stands_in_the_opening_frame(ctx):
     pg = page(ctx); assert pg.locator("#herd .other").count() == 4 and "Side venture" in pg.inner_text("#herd")
     pg.click("#herd [data-raptr='%s']" % ("e" * 32)); until(pg, "document.getElementById('name').textContent === 'Trike'")

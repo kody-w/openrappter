@@ -495,9 +495,15 @@ impl Door {
         crate::transcript::keep(&self.home, named.or(done["session_id"].as_str()).unwrap_or("chat"), named.is_none(), crate::mind::without_note(words).trim(), &done);
     }
 
+    /// What should be there at once and was not is written down, with where the time went.
+    fn slow(&self, path: &str, took: Duration, parts: Value) {
+        if took > Duration::from_secs(1) { self.sy.log("door.slow", json!({"path": path, "ms": took.as_millis() as u64, "parts": parts})); }
+    }
+
     fn handle(self: &Arc<Self>, mut s: TcpStream, port: u16) {
         let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
+        let came = Instant::now();
         let r = match read(&mut s) { Ok(r) => r, Err(0) => return, Err(code) => return answer(&mut s, code, &json!({"error": "I couldn't read that request."})) };
         if !from_here(&r, port) { return answer(&mut s, 403, &json!({"error": "Only this computer may ask."})); }
         let path = r.path.split('?').next().unwrap_or("").to_string();
@@ -507,7 +513,13 @@ impl Door {
                 let off = serde_json::from_slice::<Value>(&r.body).ok().and_then(|v| v["key"].as_str().map(|k| self.call_off(k))).unwrap_or(false);
                 answer(&mut s, 200, &json!({"stopped": off}))
             }
-            ("GET", "/health") => { let (c, v) = self.health(); answer(&mut s, c, &v) }
+            ("GET", "/health") => {
+                let (t, kept) = (Instant::now(), self.health.lock().unwrap().is_some());
+                let (c, v) = self.health();
+                let made = t.elapsed();
+                answer(&mut s, c, &v);
+                self.slow(&path, came.elapsed(), json!({"read": (t - came).as_millis() as u64, "made": made.as_millis() as u64, "kept": kept}));
+            }
             // Signing in, in the Brainstem's own words. The sign-in is kept here, never in the person's Brainstem.
             ("POST", "/login") if crate::no_ui::allowed() => { let v = self.sign_in(&crate::premium::Curl); answer(&mut s, 200, &v) }
             ("POST", "/login/poll") if crate::no_ui::allowed() => { let v = self.signed_in_yet(&crate::premium::Curl); answer(&mut s, 200, &v) }

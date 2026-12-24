@@ -1,7 +1,7 @@
 """calendar_agent.py: dates as a calendar file the person opens; their own calendar asks before it takes them in.
 
 The file is made by OpenRappter itself (src/dates.rs), which looks at every day first. Nothing gets into a calendar without
-the person, and no calendar is read.
+the person. What stands in it can be read once they allowed it to macOS.
 """
 import json
 import os
@@ -15,9 +15,9 @@ except ImportError:  # run alone
 __manifest__ = {
     "schema": "rapp-agent/1.0",
     "name": "@openrappter/calendar_agent",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "display_name": "Calendar",
-    "description": "Put dates from a letter or a talk in your calendar: a file you open.",
+    "description": "What is on your week, and dates from a letter or a talk into your calendar.",
     "author": "OpenRappter",
     "tags": ["calendar"],
     "category": "productivity",
@@ -44,15 +44,28 @@ class CalendarAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Put dates in the person's calendar: appointments, a school's dates, when a bill is due. It makes one calendar "
+                "Look into the person's calendar with `look`, when they ask what is on, whether they are free or whether something clashes; the first time macOS asks them. "
+                "Before you plan a job that will need the calendar, look once yourself now: macOS can only ask while they are here. "
+                "Put dates in their calendar with `dates`: appointments, a school's dates, when a bill is due. It makes one calendar "
                 "file that stands under your answer; they press it, and their calendar asks before it takes the dates in. So say "
                 "that they press it, never that it is in the calendar already. Take the days from what they said or from a file "
                 "they gave (ReadFile first); invent no day and no hour, and leave out what you don't know. All dates in one call. "
-                "To change some, make only those again; when one moves to another day, with `was_day`. You can't see what stands in their calendar."
+                "To change some, make only those again; when one moves to another day, with `was_day`. "
+                "A reminder that should reach their phone, or find them away from this computer, belongs here too, with `remind_minutes` "
+                "(0 is at the time itself): a calendar their phone shares shows it there. A planned job of yours only speaks on this computer."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "look": {
+                        "type": "object",
+                        "description": "Which days to look at. Left empty: from today, a week.",
+                        "properties": {
+                            "from": {"type": "string", "description": "The first day, like 2027-05-15."},
+                            "to": {"type": "string", "description": "The last day."},
+                            "find": {"type": "string", "description": "Only what has this word in it, like dentist."},
+                        },
+                    },
                     "name": {"type": "string", "description": "What the file is called, like 'School year 2027'."},
                     "dates": {
                         "type": "array",
@@ -71,13 +84,13 @@ class CalendarAgent(BasicAgent):
                                 "was_day": {"type": "string", "description": "The day it was on before, when it moves to another day: else it stands there twice."},
                                 "where": {"type": "string"},
                                 "note": {"type": "string", "description": "What to bring, how much, a number to call."},
-                                "remind_minutes": {"type": "integer", "description": "Remind this long before, when they want it: 60 is an hour, 1440 a day."},
+                                "remind_minutes": {"type": "integer", "description": "Remind this long before, when they want it: 0 is at the time itself, 60 an hour before, 1440 a day."},
                             },
                             "required": ["what", "day"],
                         },
                     },
                 },
-                "required": ["dates"],
+                "required": [],
             },
         }
         super().__init__(name=self.name, metadata=self.metadata)
@@ -86,6 +99,12 @@ class CalendarAgent(BasicAgent):
         p = program()
         if not p:
             return json.dumps({"status": "error", "message": "I was started without my own hands. Close me and open me again."})
+        look = kwargs.get("look")
+        if isinstance(look, str):
+            try:
+                look = json.loads(look)
+            except ValueError:
+                look = {}
         dates = kwargs.get("dates")
         if isinstance(dates, str):
             try:
@@ -94,10 +113,10 @@ class CalendarAgent(BasicAgent):
                 dates = None
         dates = [d for d in (dates if isinstance(dates, list) else [dates]) if isinstance(d, dict)]
         try:
-            out = subprocess.run([p, "--dates"], input=json.dumps({"name": str(kwargs.get("name") or ""), "dates": dates}).encode(), capture_output=True, timeout=30)
+            out = subprocess.run([p, "--dates"], input=json.dumps({"look": look if isinstance(look, dict) else {}} if not dates else {"name": str(kwargs.get("name") or ""), "dates": dates}).encode(), capture_output=True, timeout=90)
             said = json.loads(out.stdout.decode("utf-8", "replace"))
         except (OSError, ValueError, subprocess.TimeoutExpired):
-            return json.dumps({"status": "error", "message": "I could not make a calendar file just now."})
+            return json.dumps({"status": "error", "message": "I could not work with the calendar just now."})
         if said.get("error"):
             return json.dumps({"status": "error", "message": said["error"]}, ensure_ascii=False)
         return json.dumps(dict({"status": "success"}, **said), ensure_ascii=False)

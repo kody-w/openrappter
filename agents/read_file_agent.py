@@ -5,6 +5,9 @@ Only what the person dropped on the window, pasted, or named by its path can be 
 Apple's own frameworks. Standard library only.
 """
 import base64
+import email
+import email.policy
+import email.utils
 import json
 import os
 import re
@@ -13,6 +16,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from html.parser import HTMLParser
 from concurrent.futures import ThreadPoolExecutor
 
 try:
@@ -149,7 +153,97 @@ def slides(z):
     return "\n\n".join("[slide %d]\n%s" % (i + 1, "\n".join(t for t in (_text(p) for p in _xml(z, n).iter() if _tag(p) == "p") if t.strip())) for i, n in enumerate(names))
 
 
-def words_in(path):
+class _Page(HTMLParser):
+    """The words a person would see in a mail that is written as a page, and where its links really lead."""
+    BREAKS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "table", "ul", "ol", "blockquote"}
+    ALONE = {"br", "img", "hr", "meta", "link", "input", "col", "area", "base", "wbr", "source"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.hidden, self.links = [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        if tag not in self.ALONE and (self.hidden or tag in ("script", "style", "head", "title") or "display:none" in a.get("style", "").replace(" ", "").lower()):
+            self.hidden.append(tag)
+            return
+        if self.hidden:
+            return
+        if tag in self.BREAKS:
+            self.out.append("\n")
+        if tag == "td":
+            self.out.append(" ")
+        if tag == "a":
+            self.links.append((a.get("href", ""), len(self.out)))
+
+    def handle_endtag(self, tag):
+        if self.hidden:
+            if tag in self.hidden:
+                while self.hidden.pop() != tag:
+                    pass
+            return
+        if tag == "a" and self.links:
+            to, at = self.links.pop()
+            host = re.match(r"(?i)\s*https?://(?:[^/@?#\s]*@)?([^/:?#\s]+)", to)
+            if host and host.group(1).lower() not in "".join(self.out[at:]).lower():
+                self.out.append(" [this link goes to %s]" % host.group(1).lower())
+        if tag in self.BREAKS:
+            self.out.append("\n")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.out.append(re.sub(r"\s+", " ", data))
+
+
+def page(words):
+    p = _Page()
+    p.feed(words)
+    p.close()
+    return "".join(p.out)
+
+
+def mail(data, deep=0):
+    """A mail: who, when, what about, its words, and the words of what hangs on it."""
+    m = email.message_from_bytes(data, policy=email.policy.default)
+    out = ["%s: %s" % (h, " ".join(str(m[h]).split())) for h in ("From", "Reply-To", "To", "Date", "Subject") if m[h]]
+    # Whole addresses may be hidden on their way to an AI (gate.py); whose house a mail comes from tells if it is real.
+    at = lambda h: (re.findall(r"@([\w.-]+)", email.utils.parseaddr(str(m[h] or ""))[1]) or [""])[-1].lower()
+    if at("From"):
+        out.append("[sent from an address at %s%s]" % (at("From"), "; answers go to one at %s" % at("Reply-To") if at("Reply-To") not in ("", at("From")) else ""))
+    checks = dict(re.findall(r"\b(spf|dkim|dmarc)=(\w+)", str(m["Authentication-Results"] or "").lower()))
+    if checks:
+        out.append("[the mail server that took it in checked the sender: %s]" % ", ".join("%s %s" % c for c in sorted(checks.items())))
+    body = m.get_body(preferencelist=("plain", "html"))
+    if body is not None:
+        try:
+            words = body.get_content()
+        except (LookupError, ValueError):
+            words = (body.get_payload(decode=True) or b"").decode("utf-8", "replace")
+        out += ["", page(words) if body.get_content_type() == "text/html" else words]
+    for n, a in enumerate(m.iter_attachments()):
+        if n == 12:
+            out.append("[more hangs on it than I read]")
+            break
+        name = os.path.basename(str(a.get_filename() or "").replace("\\", "/")) or "a part without a name"
+        out.append("\n[hangs on it: %s]" % name)
+        if a.get_content_type() == "message/rfc822":
+            inner = a.get_payload()
+            out.append(mail(inner[0].as_bytes(), deep + 1) if inner and deep < 3 else "")
+            continue
+        got = a.get_payload(decode=True) or b""
+        box = tempfile.mkdtemp()
+        try:
+            at = os.path.join(box, "part" + re.sub(r"[^.a-z0-9]", "", os.path.splitext(name)[1].lower())[:8])
+            with open(at, "wb") as f:
+                f.write(got)
+            words, why = words_in(at, deep + 1) if deep < 3 else (None, "It lies too deep.")
+            out.append(words if words is not None else "(%s)" % why)
+        finally:
+            shutil.rmtree(box, ignore_errors=True)
+    return "\n".join(out)
+
+
+def words_in(path, deep=0):
     """(words, None) or (None, why not)."""
     if os.path.getsize(path) > MOST:
         return None, "It is too big for me: over 60 MB."
@@ -181,6 +275,22 @@ def words_in(path):
         return None, "That is a packed file, not a document I can read."
     with open(path, "rb") as f:
         data = f.read()
+    if low.endswith((".eml", ".emlx")):
+        try:
+            # Apple's Mail writes the length before the mail, and a list of its own behind it.
+            n = re.match(rb"\s*(\d+)\s*\n", data) if low.endswith(".emlx") else None
+            return mail(data[n.end():n.end() + int(n.group(1))] if n else data, deep), None
+        except Exception:
+            return None, "This mail is damaged, or made in a way I can't read."
+    if low.endswith((".doc", ".rtf", ".odt")) and os.path.exists("/usr/bin/textutil"):
+        try:   # macOS reads these itself; it fetches nothing for them
+            out = subprocess.run(["/usr/bin/textutil", "-convert", "txt", "-noload", "-stdout", path], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.decode("utf-8", "replace"), None
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        if not low.endswith(".rtf"):
+            return None, "I could not read it. Open it and save it as a PDF, then give me that."
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return data.decode("utf-16", "replace"), None
     if b"\0" in data[:4096]:
@@ -241,7 +351,7 @@ class ReadFileAgent(BasicAgent):
         self.metadata = {
             "name": self.name,
             "description": (
-                "Read a file the person handed you: a PDF, a photo or a scan, a Word, Excel or PowerPoint file, a text. "
+                "Read a file the person handed you: a PDF, a photo or a scan, a Word, Excel or PowerPoint file, a mail with what hangs on it, a text. "
                 + ("They handed you, newest first: " + "; ".join(n for n, _ in files) + ". " if files else "They have not handed you one yet: they can drop it on the window or paste it. ")
                 + "Read it before you say anything about what is in it. For a question about several of them, take them all at once with *. A long one comes in parts; `find` shows only the places where words stand. "
                 + ("Folders they named, which you can search, also deep inside: " + "; ".join(os.path.basename(d) for d in dirs) + ". For \"find my lease in Documents\" give `folder` and in `find` the one or two words that surely stand in it. " if dirs else "You can search a folder once they name it, like \"in my Documents folder\". ")

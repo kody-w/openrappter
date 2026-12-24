@@ -12,6 +12,8 @@ use std::time::Duration;
 
 pub const FLAG: &str = "--page-in";
 const LONGEST: f64 = 25.0;
+/// Asks the page for the rest: down to its end, "Show more", the "Next" of a list, and nothing else.
+pub const MORE: &str = include_str!("../native/page_more.js");
 /// All that one page may bring in, and how many connections it may have at once.
 const MOST: u64 = 60 * 1024 * 1024;
 const AT_ONCE: u64 = 80;
@@ -81,13 +83,38 @@ fn gate(fine: fn(IpAddr) -> bool) -> std::io::Result<u16> {
     Ok(port)
 }
 
+/// What stood on the page each time, as one page. When it only grew ("Show more"), as it is now. When something made way for
+/// something else ("Next"), both parts whole: nothing is cut out as "the same", for that may be the price of another thing.
+/// Up to three lines that gave way while it grew ("10 of 80") are still told.
+fn as_one(all: &str) -> Option<String> {
+    let mut all: Vec<serde_json::Value> = serde_json::from_str(all).ok()?;
+    let more = all.pop_if(|v| v["more"] == true).is_some();
+    let lines = |v: &serde_json::Value| -> Vec<String> { v["text"].as_str().unwrap_or("").lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect() };
+    let mut out = all.first()?.clone();
+    let (mut parts, mut gave) = (vec![lines(&out)], Vec::<String>::new());
+    for v in &all[1..] {
+        let (new, last) = (lines(v), parts.last_mut()?);
+        // What stood there still stands there, in the same order.
+        let mut at = new.iter();
+        let gone: Vec<String> = last.iter().filter(|l| { let mut on = at.clone(); let there = on.any(|n| n == *l); if there { at = on; } !there }).cloned().collect();
+        if gone.len() <= 3 && new.len() > last.len() { *last = new; gave.extend(gone); } else { parts.push(new); }
+        let more: Vec<serde_json::Value> = v["links"].as_array().into_iter().flatten().filter(|l| !out["links"].as_array().is_some_and(|o| o.contains(l))).cloned().collect();
+        if let Some(o) = out["links"].as_array_mut() { o.extend(more); o.truncate(600); }
+    }
+    let mut text = parts.iter().map(|p| p.join("\n")).collect::<Vec<_>>().join("\n[the next part of the list]\n");
+    if !gave.is_empty() { text += &format!("\n[stood here before: {}]", gave.join(" / ")); }
+    if more { text += "\n[the page has more than this; it was not read to its end]"; }
+    out["text"] = text.into();
+    Some(out.to_string())
+}
+
 pub fn cli(args: &[String]) -> Option<i32> {
     args.iter().position(|a| a == FLAG)?;
     let mut url = String::new();
     let _ = std::io::stdin().take(2000).read_to_string(&mut url);
     let url = url.trim();
     if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::is_whitespace) { return Some(1); }
-    match gate(on_the_web).ok().and_then(|p| crate::senses::page_in(url, p, LONGEST)) { Some(s) => { println!("{s}"); Some(0) } None => Some(1) }
+    match gate(on_the_web).ok().and_then(|p| crate::senses::page_in(url, p, LONGEST)) { Some(s) => { println!("{}", as_one(&s).unwrap_or(s)); Some(0) } None => Some(1) }
 }
 
 #[cfg(test)]
@@ -99,6 +126,23 @@ mod tests {
         for yes in ["1.1.1.1", "93.184.216.34", "2606:4700::1111", "2001:4860:4860::8888", "::ffff:1.1.1.1"] { assert!(on_the_web(yes.parse().unwrap()), "{yes}"); }
         for no in ["CONNECT localhost:443 HTTP/1.1", "CONNECT 127.0.0.1:80 HTTP/1.1", "CONNECT [::1]:443 HTTP/1.1", "CONNECT 1.1.1.1:22 HTTP/1.1", "CONNECT 0x7f000001:443 HTTP/1.1", "CONNECT 2130706433:80 HTTP/1.1", "GET http://1.1.1.1/ HTTP/1.1", "CONNECT", ""] { assert_eq!(place(no, on_the_web), None, "{no}"); }
         assert_eq!(place("CONNECT 1.1.1.1:443 HTTP/1.1", on_the_web), Some("1.1.1.1:443".parse().unwrap()));
+    }
+    #[test]
+    fn what_was_seen_is_one_page() {
+        let page = |rows: &[&str]| serde_json::json!({"url": "u", "title": "t", "text": format!("Shop\n{}\nFooter", rows.join("\n")), "links": [[rows[0], "https://x.example/".to_string() + rows[0]]]});
+        let one = |all: &[serde_json::Value]| -> serde_json::Value { serde_json::from_str(&as_one(&serde_json::to_string(all).unwrap()).unwrap()).unwrap() };
+        assert_eq!(one(&[page(&["A", "$5"])])["text"], "Shop\nA\n$5\nFooter");
+        // "Show more": it grew, and two things at one price stay two.
+        assert_eq!(one(&[page(&["A", "$5", "more"]), page(&["A", "$5", "B", "$5", "more"]), page(&["A", "$5", "B", "$5", "C", "$9"])])["text"], "Shop\nA\n$5\nB\n$5\nC\n$9\nFooter\n[stood here before: more]");
+        // A long page on which only one thing made way: it is not lost.
+        let v = one(&[page(&["a", "b", "c", "d", "e", "f", "A", "$5"]), page(&["a", "b", "c", "d", "e", "f", "B", "$5"])]);
+        assert!(v["text"].as_str().unwrap().contains("f\nA\n$5") && v["text"].as_str().unwrap().contains("f\nB\n$5"), "{v}");
+        // "Next": each part whole, with its own prices and links. In the last one more is shown.
+        let v = one(&[page(&["A", "$5"]), page(&["B", "$5"]), page(&["C", "$7"]), page(&["C", "$7", "D", "$7"])]);
+        assert_eq!(v["text"], "Shop\nA\n$5\nFooter\n[the next part of the list]\nShop\nB\n$5\nFooter\n[the next part of the list]\nShop\nC\n$7\nD\n$7\nFooter");
+        assert_eq!(v["links"].as_array().unwrap().len(), 3);
+        assert!(one(&[page(&["A"]), serde_json::json!({"more": true})])["text"].as_str().unwrap().ends_with("Footer\n[the page has more than this; it was not read to its end]"));
+        assert!(as_one("[]").is_none() && as_one("x").is_none());
     }
     #[test]
     fn the_gate_leads_nowhere_near() {

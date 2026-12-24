@@ -91,6 +91,7 @@ body.talking #hello { display: none; }
 .msg.me { align-items: flex-end; margin-top: 6px; }
 .words { min-width: 0; max-width: 100%; white-space: pre-wrap; }
 .me .words { background: var(--mine); border-radius: 18px 18px 5px 18px; padding: 8px 15px; max-width: 86%; }
+.words .item { display: block; padding-left: 1em; text-indent: -1em; } .words .item.num { padding-left: 1.25em; text-indent: -1.25em; } .words .item.gap { margin-top: .45em; }
 .words code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
 .table { overflow-x: auto; margin: 6px 0; white-space: normal; } .table table { border-collapse: collapse; }
 .table th, .table td { text-align: left; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); min-width: 60px; } .table th { font-weight: 600; } .table tr:last-child td { border-bottom: 0; }
@@ -126,6 +127,7 @@ body.talking #hello { display: none; }
 .from .page { all: unset; cursor: pointer; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; padding: 3px 0; overflow-wrap: anywhere; }
 .moves { list-style: none; margin: 6px 0 0; padding: 0; max-height: 260px; overflow-y: auto; } .moves li { display: grid; gap: 1px; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .moves .was { opacity: .65; font-size: .92em; }
 .drawn { align-self: stretch; margin-top: 10px; } .drawn iframe { display: block; width: 100%; height: 220px; border: 1px solid var(--line); border-radius: 12px; background: transparent; }
+.from.made { font-size: 15px; margin-top: 10px; } .from.made .btn { color: var(--text); overflow-wrap: anywhere; text-align: left; }
 .from .page:hover { color: var(--text); } .from .page:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 .quietline { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
@@ -149,7 +151,8 @@ details ul { margin: 6px 0; padding-left: 18px; }
 body.card-over #composer { background: var(--soft); border-color: var(--accent); }
 #box { flex: 1; border: 0; background: transparent; padding: 8px 0; resize: none; max-height: 140px; line-height: 1.45; }
 #box:focus-visible { outline: none; }
-#box::placeholder { color: var(--muted); opacity: 1; }
+#box::placeholder { color: var(--muted); opacity: 1; transition: opacity .35s; }
+#box.turning::placeholder { opacity: 0; }
 #go { flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; touch-action: none; }
 #go svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #go .send { display: none; } body.typed #go .send { display: block; } body.typed #go .mic { display: none; }
@@ -287,8 +290,11 @@ body.dragging #drop { display: grid; }
   }
   // What an AI wrote, with its **bold**, `code`, headings, lists and code blocks shown as such. Only text is ever made, never markup from the words.
   function inline(into, line) {
-    line.split(/(\*\*[^*\s](?:[^*]*[^*\s])?\*\*|`[^`]+`)/).forEach(function (part, j) {
+    line.split(/(\*\*[^*\s](?:[^*]*[^*\s])?\*\*|`[^`]+`|\*[^*\s](?:[^*]*[^*\s])?\*)/).forEach(function (part, j, all) {
       if (!part) return;
+      if (j % 2 && /^\*[^*]/.test(part)) {   // *leaning*, but 2*3*4 stays a sum
+        into.appendChild(/\w$/.test(all[j - 1]) || /^\w/.test(all[j + 1]) ? document.createTextNode(part) : el("em", { text: part.slice(1, -1) })); return;
+      }
       into.appendChild(j % 2 === 0 ? document.createTextNode(part) : part.charAt(0) === "`" ? el("code", { text: part.slice(1, -1) }) : el("strong", { text: part.slice(2, -2) }));
     });
     return into;
@@ -311,11 +317,17 @@ body.dragging #drop { display: grid; }
           while (/^\s*\|.*\|\s*$/.test(all[i + 1] || "")) rows.push(cells(all[++i]));
           out.appendChild(table(rows)); fresh = true; continue;
         }
+        var item = /^(\s*)([-*]|\d{1,3}[.)])\s+(.*)$/.exec(line);
+        if (item) {   // a point of a list hangs on its dot or number
+          var li = el("span", { cls: "item" + (/\d/.test(item[2]) ? " num" : "") + (i && !all[i - 1].trim() ? " gap" : "") });
+          li.style.marginLeft = Math.min(item[1].length, 8) * .5 + "em";
+          out.appendChild(inline(li, (/\d/.test(item[2]) ? item[2] : "•") + "  " + item[3])); fresh = true; continue;
+        }
         if (!fresh) out.appendChild(document.createTextNode("\n"));
         fresh = false;
         var h = /^#{1,6}\s+(.+)$/.exec(line), into = out;
         if (h) { into = el("strong"); out.appendChild(into); line = h[1]; }
-        inline(into, line.replace(/^(\s*)[-*]\s+/, "$1•  "));
+        inline(into, line);
       }
     });
     return out;
@@ -366,7 +378,7 @@ body.dragging #drop { display: grid; }
   var ME = { key: "", name: "Rappter", kind: "me" }, now = ME, mine = document.createDocumentFragment(), drafts = {}, hand = null, dragged = null;
   function add(node, always) {
     var stick = always || nearBottom();
-    document.body.classList.add("talking");
+    document.body.classList.add("talking"); if (ASKS.indexOf(box.placeholder) >= 0) box.placeholder = hint();
     thread.appendChild(node);
     if (stick) toBottom();
     return node;
@@ -545,8 +557,8 @@ body.dragging #drop { display: grid; }
   }
   function filesLine(word, some) {
     if (!some.length) return null;
-    var line = el("div", { cls: "from" }, [el("span", { text: word })]);
-    fewThenAll(line, some, function (f) { var b = btn(f.name, function () { send({ t: "open-read", path: f.path }).then(function (r) { if (r.ok === false) toast("It is not there any more."); }); }, "page", "Open " + f.name); b.title = "In " + f.in; return b; });
+    var made = some[0].made, line = el("div", { cls: made ? "from made" : "from" }, [el("span", { text: word })]);
+    fewThenAll(line, some, function (f) { var b = btn(f.name, function () { send({ t: "open-read", path: f.path }).then(function (r) { if (r.ok === false) toast("It is not there any more."); }); }, made ? "" : "page", "Open " + f.name); b.title = "In " + f.in; return b; });
     return line;
   }
   function howIKnow(a) {
@@ -650,6 +662,16 @@ body.dragging #drop { display: grid; }
   }
   function quietEars() { here.listening = false; latched = false; box.placeholder = hint(); showNow(); }
   function hint() { return now.kind === "egg" ? "Something is hatching…" : now.newborn ? "Tell " + now.name + " what it is for" : HINT; }
+  // In the calm first sight the empty line says, one after another, what one could ask. Never while somebody writes or talks.
+  var ASKS = [/Mac/.test(navigator.platform) ? "What is on my week?" : "Remind me on Friday to call the bank", "Fill in this form. (Drop it here.)", "Is this mail real?", "When a bill lands in my Downloads, tell me", "Put the dates on this flyer in my calendar", "What did heating cost me, year by year?", "Every Monday at 8, look at the prices"], asked = 0;
+  if (!still.matches) setInterval(function () {
+    if (document.body.classList.contains("talking") || document.hidden || box.value || here.listening || here.speaking || hint() !== HINT) return;
+    box.classList.add("turning");
+    setTimeout(function () {
+      box.classList.remove("turning");
+      if (!document.body.classList.contains("talking") && !here.listening && hint() === HINT) box.placeholder = ASKS[asked++ % ASKS.length];
+    }, 350);
+  }, 5000);
   function done() {
     var t = turn;
     if (!here.listening) return;

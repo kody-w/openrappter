@@ -48,13 +48,14 @@ r = ask(action="read", url="fern.example", find="zinc"); assert r["text"] == "" 
 assert "a file" in ask(action="read", url="fern.example/f.pdf")["message"] and ask(action="read", url="fern.example/gone")["status"] == "error" and "drawn by a program" in ask(action="read", url="fern.example/empty")["message"]
 
 # Drawn by a program: OpenRappter's own view reads it, but only when the plain page says next to nothing and did not turn us away.
+# (Only a Mac has that view; Windows can't start this stand-in for it either.)
 app = box + "/app"; open(app, "w").write("#!/usr/bin/env python3\nimport json, sys\nu = sys.stdin.read(); open(%r, 'a').write(u + ' ')\nif 'broken' in u: sys.exit(1)\nprint(json.dumps({'url': u + '/now', 'title': 'Shop', 'text': 'Gutter  10 ft\\n\\n$31.99', 'links': [['Cart', 'https://shop.example/cart'], ['x', 'javascript:x']]}))\n" % (box + "/saw"))
 os.chmod(app, 0o755); os.environ["OPENRAPPTER_BIN"] = app
 thin = b"<html><title>s</title><body><div id=root>Loading</div><script src=a.js></script></body></html>"
 web({"https://shop.example/g": (200, head(Content_Type="text/html"), thin), "https://shop.example/broken": (200, head(Content_Type="text/html"), thin), "https://shop.example/no": (403, head(Content_Type="text/html"), thin), "https://fern.example": (200, head(Content_Type="text/html"), page)})
-r = ask(action="read", url="https://shop.example/g"); assert (r["status"], r["url"], r["title"], r["text"], r["links"]) == ("success", "https://shop.example/g/now", "Shop", "Gutter 10 ft\n$31.99", []), r
+r = ask(action="read", url="https://shop.example/g"); assert os.name == "nt" or (r["status"], r["url"], r["title"], r["text"], r["links"]) == ("success", "https://shop.example/g/now", "Shop", "Gutter 10 ft\n$31.99", []), r
 assert ask(action="read", url="https://shop.example/broken")["text"] == "Loading" and ask(action="read", url="https://shop.example/no")["status"] == "error" and ask(action="read", url="fern.example")["title"] == "Fern & Co"
-assert open(box + "/saw").read().split() == ["https://shop.example/g", "https://shop.example/broken"]
+assert os.name == "nt" or open(box + "/saw").read().split() == ["https://shop.example/g", "https://shop.example/broken"]
 del os.environ["OPENRAPPTER_BIN"]
 
 # A search: noise is no answer, one near hit is not enough, then the helper, and with nothing at all it says so.

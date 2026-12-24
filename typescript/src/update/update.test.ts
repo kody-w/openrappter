@@ -433,13 +433,13 @@ describe('self-update', () => {
     try {
       await once(left.stdout, 'data');
       const stuck = deps();
-      expect(await update(home, stuck, { root: install })).toMatchObject({ status: 'refused', message: expect.stringContaining('.update-stage') });
+      expect(await update(home, stuck, { root: install })).toMatchObject({ status: 'refused', message: expect.stringMatching(/\.update-stage.*\((EBUSY|EPERM|EACCES|ENOTEMPTY)\)/) });
       expect(stuck.pauses).toBe(60);
       expect(updateState(home).bad).toEqual({}); // Not the build's fault.
       expect(live()).toBe('one');
       const d = deps({ pause: async () => { if (left.exitCode === null && left.kill()) await once(left, 'exit'); } });
       expect(await update(home, d, { root: install })).toMatchObject({ status: 'updated', to });
-      expect(d.said.filter(line => line.includes('cut short'))).toHaveLength(1);
+      expect(d.said.filter(line => line.includes('an earlier update left'))).toHaveLength(1);
     } finally { left.kill(); }
   }, 60_000);
 

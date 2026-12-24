@@ -83,7 +83,7 @@ fn work(home: &Path, to: &str, name: &str, values: &Value) -> Result<Value, Stri
     }
     let marks = marks(&fields, &fine);
     if !marks.is_empty() {
-        { let b = std::fs::read(&at).unwrap_or_default(); let t = crate::pdf_marks::set(&b, &marks); eprintln!("WANTED {fine:?}\nMARKS {:?}\nBEFORE {}\nSET {}", marks.iter().map(|m| (m.page, m.rect, m.on)).collect::<Vec<_>>(), bare(&b), t.as_deref().map_or("NONE".into(), bare)); if let Some(t) = t { let q = at.with_extension("look.pdf"); std::fs::write(&q, t).unwrap(); eprintln!("READ AGAIN {:?}", ask(&q, None)); let _ = std::fs::remove_file(q); } }
+        { let b = std::fs::read(&at).unwrap_or_default(); let d = std::env::temp_dir().join("look"); if !d.exists() { std::fs::create_dir_all(&d).unwrap(); std::fs::copy(&form, d.join("form.pdf")).unwrap(); std::fs::write(d.join("before.pdf"), &b).unwrap(); std::fs::write(d.join("set.pdf"), crate::pdf_marks::set(&b, &marks).unwrap()).unwrap(); } }
         if let Some(b) = std::fs::read(&at).ok().and_then(|b| crate::pdf_marks::set(&b, &marks)) { std::fs::write(&at, b).map_err(|e| e.to_string())?; after = ask(&at, None)?; }
     }
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)); }

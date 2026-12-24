@@ -382,6 +382,14 @@ fn chat_now(a: &App) {
     if told.0 != now.0 { chat_js(a, &now.0); }
     if told.1 != now.1 { chat_js(a, &now.1); }
     *told = now;
+    drop(told);
+    // How many long jobs are under way (play.rs), looked up every other second.
+    static JOBS: std::sync::Mutex<(Option<std::time::Instant>, usize)> = std::sync::Mutex::new((None, 0));
+    let Ok(mut jobs) = JOBS.lock() else { return };
+    if jobs.0.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) { return; }
+    let n = openrappter::play::all(&creature_home()).iter().filter(|p| p.live()).count();
+    if jobs.0.is_none() || n != jobs.1 { chat_js(a, &openrappter::chat::event_script(&serde_json::json!({"type": "jobs", "n": n}))); }
+    *jobs = (Some(std::time::Instant::now()), n);
 }
 
 fn chat_js(a: &App, js: &str) { if let Some(c) = &a.chat { let _ = c.eval(js); } }

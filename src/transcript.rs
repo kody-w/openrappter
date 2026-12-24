@@ -39,6 +39,15 @@ pub fn said_before(home: &Path, id: &str, limit: usize) -> Vec<(String, String)>
     all[all.len().saturating_sub(limit)..].to_vec()
 }
 
+/// A talk that the other side begins (a raptr that just hatched).
+pub fn begin(home: &Path, id: &str, words: &str) {
+    let now = crate::hold::now_iso();
+    let whole = json!({"exported_at": now, "session_id": id, "brainstem_version": format!("openrappter {}", env!("CARGO_PKG_VERSION")), "model": "unknown",
+        "turns": [{"role": "assistant", "content": words, "session_id": id, "timestamp": now}]});
+    let made = std::fs::create_dir_all(folder(home)).and_then(|_| crate::kept::write_private(&file(home, id), format!("{whole:#}").as_bytes()));
+    if let Err(e) = made { eprintln!("could not keep the chat: {e}"); }
+}
+
 /// Add one ask and its answer. Never in the way of an answer: a disk that is full or shut is only said in the log.
 pub fn keep(home: &Path, id: &str, alone: bool, asked: &str, reply: &Value) {
     static ONE: Mutex<()> = Mutex::new(());

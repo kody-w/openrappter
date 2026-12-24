@@ -44,7 +44,7 @@ pub struct Setup {
 impl Setup {
     /// As this computer has it. Up to 8 homes awake at once; a chat waits up to two minutes in line.
     pub fn here(home: &Path) -> Setup {
-        Setup { home: home.into(), brainstem: crate::own_brainstem::in_use(home), python: crate::brainstem::python(), max_wakes: 8, wait_ms: 120_000, minds: None }
+        Setup { home: home.into(), brainstem: crate::own_brainstem::in_use(home), python: crate::brainstem::python(), max_wakes: seats(), wait_ms: 120_000, minds: None }
     }
 }
 
@@ -97,7 +97,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
     }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD] {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB] {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
@@ -142,6 +142,9 @@ fn own_home(openrappter: &Path, root: &Path) -> std::io::Result<String> {
     furnish(openrappter, root, &guid, "")?;
     Ok(guid)
 }
+
+/// The most Brainstems awake at once on this computer. They mostly wait for an AI: one for each core, within reason.
+fn seats() -> usize { std::thread::available_parallelism().map_or(4, usize::from).clamp(4, 16) }
 
 /// Another raptr on this computer (herd.rs): a home of its own, with its own memory. `more` ends its soul.
 pub fn hatch(openrappter: &Path, more: &str) -> std::io::Result<String> {
@@ -211,6 +214,10 @@ impl Door {
         *had = Some(model);
     }
 
+    /// `/chat`, for OpenRappter's own long jobs (play.rs): the same door as everybody's.
+    pub fn say(&self, ask: Value) -> (u16, Value) { self.chat(ask.to_string().as_bytes()) }
+    pub fn is_stopped(&self) -> bool { self.stopped.load(Ordering::SeqCst) }
+
     fn chat(&self, body: &[u8]) -> (u16, Value) {
         let Ok(Value::Object(mut ask)) = serde_json::from_slice::<Value>(body) else { return (400, json!({"error": "Request body must be a JSON object"})) };
         if ask.get("user_input").and_then(Value::as_str).unwrap_or("").is_empty() {
@@ -247,7 +254,7 @@ impl Door {
     /// Where the sign goes that calls off the chat with this key (synapse/worker.py looks for it).
     fn stop_sign(&self, key: &str) -> PathBuf { self.sy.state().join("stops").join(&crate::premium::sha256_hex(key.as_bytes())[..24]) }
     /// Call off a chat that is still being answered. What its abilities did before stays done.
-    fn call_off(&self, key: &str) -> bool {
+    pub fn call_off(&self, key: &str) -> bool {
         let Some(o) = self.once.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned() else { return false };
         // Answered already: its lock is free.
         if o.answer.try_lock().is_ok() { return false; }
@@ -303,6 +310,11 @@ impl Door {
         (out, went)
     }
     fn answer_into(&self, ask: &mut serde_json::Map<String, Value>, stop: Option<&Path>, went: &mut Went) -> (u16, Value) {
+        // A job's own deck (play.rs): what lies in that folder now is loaded for this call, in place of the shared abilities.
+        let deck = match ask.remove("deck") {
+            None | Some(Value::Null) => None,
+            Some(d) => match d.as_str().and_then(|d| crate::play::deck(&self.home, d)) { Some(d) => Some(d), None => return (404, json!({"error": "I don't have a deck by that name."})) },
+        };
         let rank = if ask.remove("priority").is_some_and(|p| p == "background") { BACKGROUND } else { PERSON };
         let ask = Value::Object(ask.clone());
         let home = crate::synapse::guid_home(&ask).unwrap_or_else(|| self.me.clone());
@@ -318,6 +330,7 @@ impl Door {
         if line.order.is_empty() { return (401, json!({"error": "No AI account is signed in on this computer yet."})); }
         let mut job = line.job(&self.how());
         if let Some(s) = stop { job["stop"] = json!(s); }
+        if let Some(d) = deck { job["deck"] = json!(d); }
         let mut out = match self.sy.chat_with(rank, &home, ask.clone(), job) {
             Ok(v) => { self.minds.learn(&v["synapse"]["minds"]); v }
             Err(e) if e.starts_with("busy") => return (503, json!({"error": "I'm busy with other chats right now. Ask me again in a minute."})),
@@ -565,6 +578,8 @@ pub fn wake() -> bool {
     crate::own_brainstem::keep_up(&home);
     let door = match open(&Setup::here(&home)) { Ok(d) => d, Err(e) => { eprintln!("openrappter: {e}"); return false } };
     crate::grow::keep(&door);
+    crate::play::tend(&door);
+    crate::herd::first(&door.home);
     let port = match serve(&door, crate::brainstem::MIND_PORT).or_else(|_| serve(&door, 0)) { Ok(p) => p, Err(e) => { eprintln!("openrappter: {e}"); return false } };
     let _ = std::fs::write(home.join("mind").join("port"), port.to_string());
     crate::brainstem::mind_is_at(port);
@@ -598,8 +613,12 @@ pub fn private(words: &str, python: &Path) -> bool {
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     args.iter().position(|a| a == "--mind-serve")?;
     let port = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()).unwrap_or(crate::brainstem::MIND_PORT);
+    // The ability files that call this same program are told where it is, as in the app.
+    if let Ok(me) = std::env::current_exe() { std::env::set_var("OPENRAPPTER_BIN", me); }
     let door = match open(&Setup::here(home)) { Ok(d) => d, Err(e) => { eprintln!("{e}"); return Some(1) } };
     crate::grow::keep(&door);
+    crate::play::tend(&door);
+    crate::herd::first(&door.home);
     match serve(&door, port) {
         Ok(p) => { println!("OpenRappter's mind answers at http://127.0.0.1:{p} (home {})", door.me()); let _ = std::io::stdout().flush(); }
         Err(e) => { eprintln!("port {port}: {e}"); return Some(1) }

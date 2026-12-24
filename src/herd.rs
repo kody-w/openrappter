@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 fn root(home: &Path) -> PathBuf { home.join("mind") }
-fn me(home: &Path) -> String { std::fs::read_to_string(root(home).join("me.guid")).unwrap_or_default().trim().to_string() }
+pub fn me(home: &Path) -> String { std::fs::read_to_string(root(home).join("me.guid")).unwrap_or_default().trim().to_string() }
 fn guid(key: &str) -> Option<String> { crate::synapse::guid_home(&json!({"user_guid": key})) }
 fn plain(words: &str, most: usize) -> String { words.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect() }
 fn about(home: &Path, id: &str) -> Value { std::fs::read(root(home).join("homes").join(id).join("raptr.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null) }
@@ -19,21 +19,80 @@ fn name_of(home: &Path, id: &str) -> String {
 pub fn raptrs(home: &Path) -> Vec<Value> {
     let own = me(home);
     let mut here: Vec<String> = std::fs::read_dir(root(home).join("homes")).into_iter().flatten().flatten()
-        .filter(|e| e.path().join("card.json").is_file()).filter_map(|e| guid(&e.file_name().to_string_lossy())).collect();
+        .filter(|e| e.path().join("card.json").is_file()).filter_map(|e| guid(&e.file_name().to_string_lossy()))
+        .filter(|g| about(home, g)["play"].is_null()).collect();   // a home at work on one long job (play.rs) is not one of the herd
     here.sort_by_key(|g| (*g != own, name_of(home, g).to_lowercase()));
-    here.iter().map(|g| json!({"key": g, "name": name_of(home, g), "about": if *g == own { json!("Yours. It remembers what you tell it.") } else { json!(about(home, g)["about"].as_str().unwrap_or("Has its own memory.")) }, "kind": if *g == own { "me" } else { "here" }}))
+    here.iter().map(|g| json!({"key": g, "name": name_of(home, g), "about": if *g == own { json!("Yours. It remembers what you tell it.") } else { json!(about(home, g)["about"].as_str().unwrap_or("Has its own memory.")) }, "kind": if *g == own { "me" } else { "here" }, "dino": about(home, g)["dino"], "own": about(home, g)["own"], "newborn": about(home, g)["newborn"]}))
         .chain(crate::hive::peers(home).into_iter().map(|p| json!({"key": p.id, "name": p.name, "about": "Another of your computers. It asks for a yes before it does a job.", "kind": "computer"}))).collect()
 }
 
-/// A new raptr: its own memory and its own character. The person's words say what it is for.
+/// Where its own part of the soul begins; what stands after it is written anew when its purpose changes (purpose_agent.py).
+const MARK: &str = "\n\n## Who you are in this home\n\n";
+const ALONE: &str = "\nWhat you remember stays with you: the other raptrs do not hear it.\n";
+const NAMES: [&str; 16] = ["Pip", "Fern", "Moss", "Juno", "Pebble", "Ziggy", "Clover", "Tuck", "Nova", "Bramble", "Koda", "Olive", "Dot", "Maple", "Remy", "Sol"];
+
+fn make(home: &Path, soul: &str, card: &Value) -> Result<String, String> {
+    let g = crate::one_mind::hatch(home, &format!("{MARK}{soul}{ALONE}")).map_err(|e| format!("It did not hatch: {e}."))?;
+    let dir = root(home).join("homes").join(&g);
+    let (file, words) = crate::mind::PURPOSE;
+    std::fs::write(dir.join("agents").join(file), words).and_then(|_| crate::kept::write_private(&dir.join("raptr.json"), card.to_string().as_bytes())).map_err(|e| e.to_string())?;
+    Ok(g)
+}
+/// A new raptr: its own memory and its own character. With words, they say what it is for. Without, it comes out of its egg
+/// with a name of its own and asks its person: that question is the first thing in its talk, and the answer is its purpose.
 pub fn hatch(home: &Path, name: &str, what: &str) -> Result<Value, String> {
     let (name, what) = (plain(name, 40), plain(what, 300));
-    if name.is_empty() { return Err("Give it a name.".into()); }
-    if raptrs(home).iter().any(|r| r["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&name))) { return Err(format!("There is a {name} already.")); }
-    let g = crate::one_mind::hatch(home, &format!("\n\nYour name is {name}.{}\n", if what.is_empty() { String::new() } else { format!(" What you are for: {what}") })).map_err(|e| format!("It did not hatch: {e}."))?;
-    let v = json!({"name": name, "about": if what.is_empty() { "Has its own memory.".to_string() } else { what }});
-    crate::kept::write_private(&root(home).join("homes").join(&g).join("raptr.json"), v.to_string().as_bytes()).map_err(|e| e.to_string())?;
-    Ok(json!({"key": g, "name": v["name"]}))
+    let there: Vec<String> = raptrs(home).iter().filter_map(|r| r["name"].as_str().map(str::to_lowercase)).collect();
+    let free = |n: &str| !there.contains(&n.to_lowercase());
+    let newborn = name.is_empty();
+    let turn = crate::jobs::now() as usize;
+    let name = if !newborn { name } else { (0..NAMES.len()).map(|i| NAMES[(i + turn) % NAMES.len()]).find(|n| free(n)).map_or_else(|| format!("Raptr {}", there.len()), String::from) };
+    if !free(&name) { return Err(format!("There is a {name} already.")); }
+    let dino = ["rex", "bronto", "trike"][turn % 3];
+    if !newborn {
+        let g = make(home, &format!("Your name is {name}.{}", if what.is_empty() { String::new() } else { format!(" What you are for: {what}") }),
+            &json!({"name": name, "about": if what.is_empty() { "Has its own memory.".to_string() } else { what }, "dino": dino, "own": true}))?;
+        return Ok(json!({"key": g, "name": name, "dino": dino}));
+    }
+    let g = make(home, &format!("Your name is {name}. You just hatched and do not know yet what you are for. You have asked your person. As soon as they say it, use Purpose \
+        to remember it, then say in one or two short sentences what you understood and ask the one question that helps you begin. Until you know, ask again in a friendly way."),
+        &json!({"name": name, "about": "Just hatched", "dino": dino, "own": true, "newborn": true}))?;
+    let hello = format!("Hi! I'm {name}. I just hatched.\n\nWhat am I here for?");
+    crate::transcript::begin(&talks(home, &g), crate::chat::WINDOW, &hello);
+    Ok(json!({"key": g, "name": name, "dino": dino, "newborn": true}))
+}
+/// The herd everybody starts with, so that a new window is not bare: a name, what it is for, and its soul's words.
+const FIRST: [(&str, &str, &str, &str); 3] = [
+    ("Rex", "rex", "Business", "You are the person's T. rex for business: customers, money, meetings, mail and what is due at work. Be short and get things done."),
+    ("Bronto", "bronto", "Personal", "You are the person's brontosaurus for their own life: home, family, health, friends and free time. Be warm and unhurried."),
+    ("Trike", "trike", "Side venture", "You are the person's triceratops for what they build on the side: ideas, plans, first customers and the next small step. Be curious and practical."),
+];
+/// Hatch the first herd, once for each computer, beside whoever is there already (a worker of another program, a raptr of
+/// the person's own). A name that is taken stays theirs, and one that was let go does not come back by itself.
+pub fn first(home: &Path) {
+    let mark = root(home).join(MARKED);
+    if mark.exists() || me(home).is_empty() { return; }
+    let there = raptrs(home);
+    for (name, dino, what, soul) in FIRST {
+        if there.iter().any(|r| r["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))) { continue; }
+        if make(home, &format!("Your name is {name}. {soul}"), &json!({"name": name, "about": what, "for": soul, "dino": dino})).is_err() { return; }
+    }
+    let _ = std::fs::write(mark, "1");
+}
+/// `1`: they have hatched; `seen`: and somebody saw it.
+const MARKED: &str = "base-herd";
+/// The opening frame's herd. `fresh`: nobody has seen it hatch yet. `ready`: there is nothing more to wait for.
+pub fn opened(home: &Path) -> Value {
+    let mark = std::fs::read_to_string(root(home).join(MARKED)).unwrap_or_default();
+    let herd = opening(home);
+    json!({"ok": true, "fresh": mark == "1" && !herd.is_empty(), "ready": !mark.is_empty(), "herd": herd})
+}
+/// The three that stand in the opening frame: business, personal, side venture, then whoever else there is.
+pub fn opening(home: &Path) -> Vec<Value> {
+    let mut all: Vec<Value> = raptrs(home).into_iter().filter(|r| r["kind"] == "here" && r["name"] != "Builder").collect();
+    all.sort_by_key(|r| FIRST.iter().position(|f| r["dino"] == f.1).unwrap_or(9));
+    all.truncate(3);
+    all
 }
 /// Let one go. Its folder is only put aside, with everything it remembers; `back` brings it home.
 pub fn let_go(home: &Path, key: &str) -> Result<(), String> {
@@ -72,6 +131,10 @@ fn short(t: &str) -> String {
 /// Where one raptr's abilities lie: its own folder first, then the one all raptrs here share. The mind loads just these
 /// two for a call (worker.py `_agent_files`), a raptr's own over a shared one of the same name, and nothing on a shelf.
 fn places(home: &Path, id: &str) -> [PathBuf; 2] { [root(home).join("homes").join(id).join("agents"), crate::shelves::agents_dir(home)] }
+/// The file of one card, also when it rests on a shelf.
+pub fn place_of(home: &Path, id: &str, file: &str) -> Option<PathBuf> {
+    places(home, id).iter().find_map(|d| crate::shelves::list(d).into_iter().find(|a| a.file == file).map(|a| match a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) }))
+}
 /// The binder of one raptr: each agent.py as a card. `own`: only this one has it. `ready`: it is loaded now.
 pub fn cards(home: &Path, id: &str) -> Vec<Value> {
     let [own, dir] = places(home, id);
@@ -84,7 +147,7 @@ pub fn cards(home: &Path, id: &str) -> Vec<Value> {
     all
 }
 /// "ShowPage" reads as "Show Page".
-fn spaced(name: &str) -> String {
+pub fn spaced(name: &str) -> String {
     let mut out = String::new();
     let mut before = ' ';
     for c in name.trim_end_matches("Agent").chars() { if c.is_uppercase() && before.is_lowercase() { out.push(' '); } out.push(if c == '_' { ' ' } else { c }); before = c; }
@@ -122,10 +185,19 @@ pub fn open(home: &Path, key: &str) -> Value {
     let turns: Vec<Value> = if r["kind"] == "here" { crate::transcript::said_before(&talks(home, key), crate::chat::WINDOW, 20).into_iter().map(|(role, content)| json!({"role": role, "content": content})).collect() } else { vec![] };
     let work = crate::grow::Grow::new(home);
     let turns = if work.raptr().as_deref() == Some(key) { work.told().into_iter().map(|w| json!({"role": "assistant", "content": w})).chain(turns).collect() } else { turns };
-    json!({"key": key, "name": r["name"], "raptr": true, "provider": if r["kind"] == "computer" { "another computer" } else { "" }, "turns": turns})
+    json!({"key": key, "name": r["name"], "about": r["about"], "dino": r["dino"], "own": r["own"], "newborn": r["newborn"], "raptr": true, "provider": if r["kind"] == "computer" { "another computer" } else { "" }, "turns": turns})
 }
 /// Where the door keeps the talks of a home that is not the person's own (one_mind.rs).
 pub fn talks(home: &Path, id: &str) -> PathBuf { root(home).join("synapse").join("talks").join(id) }
+
+/// `openrappter --hatch [name] [what it is for]`: without words it asks for its purpose itself.
+pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
+    let i = args.iter().position(|a| a == "--hatch")?;
+    let word = |n: usize| args.get(i + n).map(String::as_str).unwrap_or("");
+    let r = hatch(home, word(1), word(2));
+    println!("{}", match &r { Ok(v) => v.to_string(), Err(e) => e.clone() });
+    Some(i32::from(r.is_err()))
+}
 
 /// The page's messages about the herd (thread_bridge.rs runs them off the main thread).
 pub fn handle(home: &Path, m: &Value) -> Value {
@@ -145,7 +217,14 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         "let-go" => done(let_go(home, key)),
         "come-back" => done(back(home, key)),
         "open-raptr" => open(home, key),
-        "ask-raptr" => ask(home, key, m["words"].as_str().unwrap_or(""), m["card"].as_str()),
+        "herd-seen" => { if root(home).join(MARKED).is_file() { let _ = std::fs::write(root(home).join(MARKED), "seen"); } json!({"ok": true}) }
+        "first-herd" => opened(home),
+        // It may have learned its purpose or a new name just now: the window shows that at once.
+        "ask-raptr" => {
+            let mut a = ask(home, key, m["words"].as_str().unwrap_or(""), m["card"].as_str());
+            if let Some(r) = raptrs(home).into_iter().find(|r| r["key"] == key && r["kind"] == "here") { a["raptr"] = r; }
+            a
+        }
         _ => json!({"ok": false}),
     }
 }
@@ -170,14 +249,66 @@ mod tests {
         assert!(s.ends_with("word...") || s.ends_with("single...") || s.ends_with("every..."), "{s}");
     }
     #[test]
+    fn a_new_window_has_its_first_herd_once() {
+        let h = home("first");
+        let names = |h: &Path| raptrs(h).iter().filter(|r| r["kind"] == "here").map(|r| format!("{} {} {}", r["name"].as_str().unwrap(), r["about"].as_str().unwrap(), r["dino"].as_str().unwrap_or(""))).collect::<Vec<_>>();
+        first(&h);
+        assert!(names(&h).is_empty(), "not before the person's own home is there");
+        std::fs::write(root(&h).join("me.guid"), "6faba43e-1111-4222-8333-bbbbbbbbbbbb").unwrap();
+        first(&h);
+        assert_eq!(names(&h), ["Bronto Personal bronto", "Rex Business rex", "Trike Side venture trike"]);
+        assert_eq!(opening(&h).iter().map(|r| r["name"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["Rex", "Bronto", "Trike"]);
+        let rex = raptrs(&h).into_iter().find(|r| r["name"] == "Rex").unwrap()["key"].as_str().unwrap().to_string();
+        assert!(std::fs::read_to_string(root(&h).join("homes").join(&rex).join("soul.md")).unwrap().contains("Your name is Rex."));
+        let_go(&h, &rex).unwrap();
+        first(&h);
+        assert_eq!(names(&h).len(), 2, "one that was let go stays away");
+        let _ = std::fs::remove_dir_all(&h);
+        // Whoever is there already stays, and keeps its name.
+        let h = home("first-own");
+        std::fs::write(root(&h).join("me.guid"), "6faba43e-1111-4222-8333-bbbbbbbbbbbb").unwrap();
+        hatch(&h, "Pip", "").unwrap();
+        hatch(&h, "rex", "my own").unwrap();
+        first(&h);
+        assert_eq!((names(&h).len(), names(&h).iter().filter(|n| n.to_lowercase().starts_with("rex")).count()), (4, 1), "{:?}", names(&h));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+    /// It comes with a name, asks what it is for, and what it is told becomes its purpose, by its own agent.py.
+    #[test]
+    fn a_newborn_asks_and_what_it_is_told_becomes_its_purpose() {
+        let h = home("born");
+        std::fs::write(root(&h).join("me.guid"), "6faba43e-1111-4222-8333-bbbbbbbbbbbb").unwrap();
+        let v = hatch(&h, "", "").unwrap();
+        let (key, name) = (v["key"].as_str().unwrap().to_string(), v["name"].as_str().unwrap().to_string());
+        let o = open(&h, &key);
+        assert_eq!((o["newborn"].as_bool(), o["turns"].as_array().unwrap().len(), o["turns"][0]["role"].as_str()), (Some(true), 1, Some("assistant")));
+        assert!(o["turns"][0]["content"].as_str().unwrap().ends_with("What am I here for?"));
+        assert_ne!(hatch(&h, "", "").unwrap()["name"], v["name"], "no two of one name");
+        let dir = root(&h).join("homes").join(&key);
+        std::fs::write(dir.join("agents/basic_agent.py"), "class BasicAgent:\n    def __init__(self, name, metadata): pass\n").unwrap();
+        let say = |args: &str| {
+            let o = std::process::Command::new("python3").arg("-B").arg("-c").arg(format!("import purpose_agent as p; print(p.PurposeAgent().perform({args}))")).current_dir(dir.join("agents")).output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        };
+        let soul = || std::fs::read_to_string(dir.join("soul.md")).unwrap();
+        assert!(soul().contains("do not know yet"));
+        say("label='Garden', purpose='Help with the garden behind the house.'");
+        let r = raptrs(&h).into_iter().find(|r| r["key"] == key.as_str()).unwrap();
+        assert_eq!((r["about"].as_str(), r["name"].as_str(), r["newborn"].is_null()), (Some("Garden"), Some(name.as_str()), true));
+        assert!(soul().contains("Help with the garden") && !soul().contains("do not know yet") && soul().starts_with("You are a rappter."), "{}", soul());
+        say("name='Willow'");
+        assert!(soul().contains("Your name is Willow. What you are for: Help with the garden") && soul().matches("Who you are in this home").count() == 1, "{}", soul());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+    #[test]
     fn a_raptr_hatches_with_its_own_memory_and_can_be_let_go_and_come_back() {
         let h = home("hatch");
         let r = hatch(&h, "  Rex ", "the business").unwrap();
         let key = r["key"].as_str().unwrap();
         let d = h.join("mind/homes").join(key);
-        assert!(std::fs::read_to_string(d.join("soul.md")).unwrap().ends_with("Your name is Rex. What you are for: the business\n") && d.join("memory").is_dir() && d.join("card.json").is_file());
+        assert!(std::fs::read_to_string(d.join("soul.md")).unwrap().contains("Your name is Rex. What you are for: the business\n") && d.join("memory").is_dir() && d.join("card.json").is_file());
         assert_eq!((raptrs(&h)[0]["name"].as_str(), raptrs(&h)[0]["about"].as_str()), (Some("Rex"), Some("the business")));
-        assert!(hatch(&h, "rex", "").is_err() && hatch(&h, " ", "").is_err());
+        assert!(hatch(&h, "rex", "").is_err());
         let_go(&h, key).unwrap(); assert!(raptrs(&h).is_empty());
         back(&h, key).unwrap(); assert_eq!(raptrs(&h).len(), 1);
         assert!(let_go(&h, "../../x").is_err());

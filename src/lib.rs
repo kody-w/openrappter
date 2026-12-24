@@ -106,6 +106,8 @@ pub mod distro;
 pub mod swap;
 pub mod pack_engine;
 pub mod herd;
+pub mod play;
+pub mod pace;
 pub mod hive;
 pub mod hold;
 pub mod verify;

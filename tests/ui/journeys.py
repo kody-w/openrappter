@@ -11,8 +11,9 @@ SHOTS = os.environ.get("UI_SHOTS")
 BROWSERS = ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
 
 HERD = [{"key": "a" * 32, "name": "Rappter", "about": "Yours. It remembers what you tell it.", "kind": "me"},
-        {"key": "b" * 32, "name": "Bronto", "about": "Home and family", "kind": "here"},
-        {"key": "c" * 32, "name": "Rex", "about": "The business", "kind": "here"},
+        {"key": "b" * 32, "name": "Bronto", "about": "Personal", "kind": "here", "dino": "bronto"},
+        {"key": "c" * 32, "name": "Rex", "about": "Business", "kind": "here", "dino": "rex"},
+        {"key": "e" * 32, "name": "Trike", "about": "Side venture", "kind": "here", "dino": "trike"},
         {"key": "p1", "name": "Studio Mac", "about": "Another of your computers. It asks for a yes before it does a job.", "kind": "computer"}]
 CARDS = [{"file": f"{n}.py", "name": n, "about": a, "ready": r, "shelf": None} for n, a, r in [
     ("Context Memory", "Recalls what you told me before.", True), ("Lead", "Gives a job to your other computers and brings their answers back.", True),
@@ -35,8 +36,10 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   var m = JSON.parse(s), f = __f, r = {ok: true}, wait = 5; __sent.push(m);
   if (f.lost) throw new Error('gone');
   if (m.t === 'hello') r = {name: 'Rappter', signed_in: f.signed_in, inbox: f.inbox};
+  else if (m.t === 'first-herd') r = {ok: true, herd: f.first, fresh: f.fresh, ready: true};
+  else if (m.t === 'hatch') { r = {key: 'f'.repeat(32), name: 'Fern', dino: 'bronto', newborn: true}; f.herd = f.herd.concat([{...r, about: 'Just hatched', kind: 'here', own: true}]); }
   else if (m.t === 'past') r = {turns: f.past};
-  else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; wait = f.slow || 5; }
+  else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
   else if (m.t === 'inbox') r = {items: f.inbox};
   else if (m.t === 'inbox-act') f.inbox = f.inbox.filter(function (x) { return x.id !== m.item; });
   else if (m.t === 'herd') r = {ok: true, cards: f.cards, raptrs: f.herd.map(h => h.kind === 'computer' ? h : ({...h, cards: f.cards.filter(c => !c.only || c.only === h.name).map(c => ({...c, own: !!c.only}))}))};
@@ -45,7 +48,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'interruptions') r = {chats: f.stopped, wingman: true};
   else if (m.t === 'preview-chat') r = {key: m.key, digest: 'x', preview: 'p', count: 2, name: 'n'};
   else if (m.t === 'keep-chat' || m.t === 'open-helper') r = {key: 'd'.repeat(32), name: 'Qwertzu', provider: 'Grok', turns: [{role: 'user', content: 'hello'}, {role: 'assistant', content: 'Hi.'}]};
-  else if (m.t === 'open-raptr') { var x = f.herd.filter(function (h) { return h.key === m.key; })[0]; r = {key: x.key, name: x.name, raptr: true, provider: x.kind === 'computer' ? 'another computer' : '', turns: []}; }
+  else if (m.t === 'open-raptr') { var x = f.herd.filter(function (h) { return h.key === m.key; })[0]; r = {key: x.key, name: x.name, about: x.about, dino: x.dino, own: x.own, newborn: x.newborn, raptr: true, provider: x.kind === 'computer' ? 'another computer' : '', turns: x.newborn ? [{role: 'assistant', content: "Hi! I'm Fern. I just hatched.\\n\\nWhat am I here for?"}] : []}; }
   else if (m.t === 'ears') r = m.on ? f.ears : {ok: true, words: f.heard};
   else if (m.t === 'speak') wait = m.words ? 400 : 5;
   if (r) setTimeout(function () { r = JSON.parse(JSON.stringify(r)); r.id = m.id; rappter.reply(r); }, wait);
@@ -53,7 +56,7 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
 J = []
 def journey(fn): J.append(fn); return fn
 def fx(**kw):
-    f = {"signed_in": True, "inbox": [], "past": [], "plan": PLAN, "herd": HERD, "cards": CARDS, "old": [], "stopped": [], "ears": {"ok": True}, "heard": "When is my dentist?"}
+    f = {"signed_in": True, "inbox": [], "past": [], "plan": PLAN, "herd": HERD, "first": [HERD[2], HERD[1], HERD[3]], "cards": CARDS, "old": [], "stopped": [], "ears": {"ok": True}, "heard": "When is my dentist?"}
     f.update(kw); return f
 def page(ctx, **kw):
     pg = ctx.new_page(); pg.set_default_timeout(3000); pg.errors = []
@@ -83,7 +86,16 @@ def plain(pg):
 def the_first_sight_is_calm(ctx):
     pg = page(ctx); shot(pg, "1-first-sight"); text = pg.inner_text("body")
     assert "What should I work on?" in text and pg.inner_text("#name") == "Rappter" and pg.inner_text("#now") == "Awake"
-    assert controls(pg) <= 4, controls(pg); assert len(text.split()) <= 25, text; plain(pg)
+    assert controls(pg) <= 8, controls(pg); assert len(text.split()) <= 40, text; plain(pg)
+
+@journey
+def the_first_herd_stands_in_the_opening_frame(ctx):
+    pg = page(ctx); assert pg.locator("#herd .other").count() == 4 and "Side venture" in pg.inner_text("#herd")
+    pg.click("#herd [data-raptr='%s']" % ("e" * 32)); until(pg, "document.getElementById('name').textContent === 'Trike'")
+    assert pg.is_visible(".meet svg") and "stays with Trike" in pg.inner_text(".meet") and not pg.is_visible("#hello"); shot(pg, "1b-trike"); plain(pg)
+    ask(pg, "I want to sell honey"); assert sent(pg, "ask-raptr")[0]["key"] == "e" * 32 and not pg.is_visible(".meet")
+    pg.click("#who"); pg.click("#others .other >> nth=0"); until(pg, "document.getElementById('name').textContent === 'Rappter'"); assert pg.is_visible("#herd")
+    pg = page(ctx, first=[]); assert pg.locator("#herd .other").count() == 1, "one can always hatch another"
 
 @journey
 def the_talk_before_is_one_scroll_up(ctx):
@@ -104,13 +116,54 @@ def an_answer_with_everything(ctx):
 @journey
 def words_never_become_markup(ctx):
     pg = page(ctx, plan={"ok": True, "sentence": "<img src=x onerror=alert(1)> **<b>x</b>**\n```\n<script>1</script>\n```\nend"}); ask(pg, "x")
-    assert pg.locator("#thread img, #thread b, #thread script").count() == 0 and pg.inner_text(".them pre") == "<script>1</script>"
+    assert pg.locator(".them img, .them b, .them script").count() == 0 and pg.inner_text(".them pre") == "<script>1</script>"
 
 @journey
 def the_next_words_can_be_typed_while_it_thinks(ctx):
     pg = page(ctx, slow=500); ask(pg, "one", ".dots"); assert pg.inner_text("#now") == "Thinking"; shot(pg, "3-thinking")
     ask(pg, "two", ".dots"); assert len(sent(pg, "desk")) == 2
     until(pg, "!document.querySelector('.dots')"); assert pg.inner_text("#now") == "Awake"
+
+@journey
+def it_reads_types_stops_to_look_and_types_on_as_a_person_does(ctx):
+    pg = page(ctx, slow=2600); ask(pg, "how is the garden?", ".wait")
+    on = "document.querySelector('.wait').classList.contains('on')"
+    pace = lambda w, at="": tell(pg, {"type": "pace", "id": sent(pg, "desk")[-1]["id"], "is": w, "at": at})
+    assert not pg.evaluate(on) and not pg.query_selector(".seen"), "nobody types before they have read"
+    pace("reading"); assert pg.inner_text(".seen") == "Read" and not pg.evaluate(on)
+    pace("typing"); until(pg, on); pg.wait_for_timeout(260); shot(pg, "3b-typing"); high = pg.evaluate("document.querySelector('.wait').offsetHeight")
+    pace("looking", "Garden Notes"); until(pg, "!" + on); pg.wait_for_timeout(260); assert pg.inner_text(".at") == "Looking at Garden Notes"; shot(pg, "3c-looking")
+    assert pg.evaluate("document.querySelector('.wait').offsetHeight") == high, "nothing jumps"
+    pace("typing"); until(pg, on); assert pg.inner_text(".at") == ""
+    until(pg, "!document.querySelector('.wait')"); assert not pg.query_selector(".seen") and not pg.errors
+    tell(pg, {"type": "pace", "id": "99", "is": "typing", "at": ""})   # one that is over changes nothing
+    assert not pg.query_selector(".wait")
+
+@journey
+def without_a_signal_it_still_types_and_stops(ctx):
+    pg = page(ctx, slow=2500); pg.evaluate("Math.random = () => 0"); ask(pg, "hm", ".wait")
+    until(pg, "document.querySelector('.wait.on')")
+
+LONG = "Yes, that works for Tuesday and I moved the call.\n\nThe garden needs water before the weekend, it has been dry since Monday.\n\nWhat you need:\n\n- a hose\n- two hours\n\n```\na = 1\n\nb = 2\n```\n\nShall I remind you on Friday morning before you leave?"
+@journey
+def a_long_answer_comes_one_message_after_the_other_and_never_holds_anyone_up(ctx):
+    pg = page(ctx, plan={"ok": True, "sentence": LONG, "next": {"ask": "Again tomorrow?", "yes": "Yes", "no": "No", "words": "x"}})
+    n = "document.querySelectorAll('.them .words').length"
+    ask(pg, "garden"); assert pg.evaluate(n) == 1 and pg.query_selector(".them .wait.on"); shot(pg, "3d-next-message")
+    until(pg, n + " === 4 && !document.querySelector('.wait')"); assert pg.query_selector("text=Again tomorrow?")
+    all_ = pg.evaluate("[...document.querySelectorAll('.them .words')].map(e => e.innerText)")
+    assert "two hours" in all_[2] and "b = 2" in all_[2], all_
+    shot(pg, "3e-long-answer")
+    ask(pg, "again", ".msg:last-child .words"); until(pg, n + " === 5"); pg.keyboard.press("Escape")   # Escape: all of it now
+    assert pg.evaluate(n) == 8 and not pg.query_selector(".wait") and not sent(pg, "hide")
+    ask(pg, "third", ".msg:last-child .words"); until(pg, n + " === 9"); ask(pg, "and one more", ".wait")   # so does writing on
+    assert pg.evaluate(n) >= 12
+
+@journey
+def long_jobs_show_beside_its_name(ctx):
+    pg = page(ctx); tell(pg, {"type": "jobs", "n": 2}); assert pg.inner_text("#now") == "Awake · 2 jobs going"; shot(pg, "3f-jobs")
+    tell(pg, {"type": "jobs", "n": 1}); assert pg.inner_text("#now") == "Awake · 1 job going"
+    tell(pg, {"type": "jobs", "n": 0}); assert pg.inner_text("#now") == "Awake"
 
 @journey
 def what_goes_wrong_says_so_and_mends_with_one_press(ctx):
@@ -168,9 +221,23 @@ def let_one_go_and_bring_it_back(ctx):
     assert sent(pg, "let-go")[0]["key"] == sent(pg, "come-back")[0]["key"] == "c" * 32
 
 @journey
-def hatch_a_new_one(ctx):
-    pg = page(ctx); pg.click("#who"); pg.click("text=New raptr"); pg.keyboard.type("Steg"); pg.press("#others input >> nth=1", "Enter"); pg.wait_for_timeout(30)
-    assert sent(pg, "hatch")[0]["name"] == "Steg"
+def it_hatches_and_asks_what_it_is_for(ctx):
+    pg = page(ctx, plan={"ok": True, "sentence": "The garden, then. What grows there now?"}, learned={"name": "Fern", "about": "Garden"}); pg.click("#newOne")
+    pg.wait_for_timeout(500); assert pg.is_visible(".nest.rock .egg") and len(sent(pg, "hatch")) == 1 and pg.locator("main form, nav form").count() == 0; shot(pg, "8-egg"); pg.keyboard.type("half"); pg.press("#box", "Enter")
+    until(pg, "document.querySelector('.nest.cracked')"); pg.wait_for_timeout(600); shot(pg, "8b-cracked")
+    until(pg, "document.querySelector('.nest.open .egg')"); pg.wait_for_timeout(230); shot(pg, "8c-out")
+    until(pg, "/What am I here for/.test(document.getElementById('thread').innerText)"); assert pg.inner_text("#name") == "Fern" and pg.is_visible(".meet .face"); shot(pg, "8d-asks"); plain(pg)
+    assert pg.get_attribute("#box", "placeholder") == "Tell Fern what it is for" and pg.evaluate("document.activeElement.id") == "box"
+    assert pg.input_value("#box") == "half" and not sent(pg, "desk") and not sent(pg, "ask-raptr"), "words typed meanwhile wait for the newborn"
+    ask(pg, "You're for my garden", ".msg:last-child .words"); until(pg, "/What grows/.test(document.getElementById('thread').innerText)"); assert pg.get_attribute("#box", "placeholder") == "Ask me anything"
+    pg = page(ctx); pg.click("#who"); pg.click("text=New raptr"); pg.wait_for_selector(".nest.rock"); pg.click("#who"); pg.click("#others .other >> nth=0")   # gone on to somebody else: nothing pulls back
+    pg.wait_for_timeout(3600); assert pg.inner_text("#name") == "Rappter" and not pg.errors
+
+@journey
+def the_first_herd_comes_out_of_its_eggs_when_somebody_looks(ctx):
+    pg = page(ctx, fresh=True); until(pg, "document.querySelectorAll('#herd .egg').length === 4"); shot(pg, "1c-eggs")
+    tell(pg, {"type": "shown"}); until(pg, "document.querySelectorAll('#herd .nest.open').length === 3"); assert len(sent(pg, "herd-seen")) == 1
+    pg.wait_for_timeout(1000); shot(pg, "1d-hatched"); pg.click("#herd .other >> nth=0"); until(pg, "document.getElementById('name').textContent === 'Rex'")
 
 @journey
 def old_chats_by_their_words_never_by_a_code(ctx):
@@ -189,7 +256,7 @@ def the_binder(ctx):
 def which_cards_each_raptr_has(ctx):
     only = {"file": "invoice_agent.py", "name": "Invoice", "about": "Writes a bill.", "ready": True, "shelf": None, "only": "Rex"}
     pg = page(ctx, cards=CARDS + [only]); pg.click("#cardsBtn"); pg.wait_for_selector(".card")
-    assert pg.inner_text("#whose") == "What Rappter can do" and pg.locator("#tabs button").count() == 3 and pg.locator(".card:has-text('Invoice')").count() == 0
+    assert pg.inner_text("#whose") == "What Rappter can do" and pg.locator("#tabs button").count() == 4 and pg.locator(".card:has-text('Invoice')").count() == 0
     pg.click("#tabs button:has-text('Rex')"); assert pg.inner_text("#whose") == "What Rex can do" and "Only Rex has these" in pg.inner_text("#cardGrid"); shot(pg, "10-whose"); plain(pg)
     pg.click(".card:has-text('Invoice')"); assert "invoice_agent.py. Loaded in Rex only." in pg.inner_text("#big"); shot(pg, "11-whose")
     new = page(ctx, herd=[]); new.click("#cardsBtn"); new.wait_for_selector(".card"); assert new.inner_text("#whose") == "What I can do" and new.is_hidden("#tabs")

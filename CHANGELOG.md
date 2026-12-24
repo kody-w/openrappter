@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.2.0
+
+- **A first herd.** Rex for business, Bronto for your own life, Trike for what you build on the side. They stand in the opening window, and each remembers only what you tell it. Let one go and it stays away.
+- **A new one hatches.** Press the egg. It rocks, cracks, and out comes a dino that asks you itself what it is for. Tell it, or say it aloud. No form.
+- **It answers like a person.** You see that it read your words, that it types, stops to look at something, and types on. That is real: it types while an AI writes, and stops while an ability is at work. A long answer comes as several messages. Press Escape, or just write on, to have it all at once.
+- **Give it a long job and go on talking.** "Do these two things in the background." It picks its own deck of abilities, works turn after turn, and puts what came of it under "For you". Several jobs run side by side; the window says how many. Your own words always go first.
+- **It asks when only you can.** A job that needs you puts one card in the window and waits. It never answers for you. Close the app and it goes on where it was.
+- **It is held to what really ran.** When a job says it did something and no ability ran, it is told so before it goes on.
+- **Your own decks.** A folder of agent.py files in `~/.openrappter/mind/decks` is a deck. What lies in it when a call comes in is what is loaded.
+- Fixed: two raptrs that hatched at the same moment could lose the right to be talked to.
+
 ## 4.1.0
 
 - **One calm window.** Click the 🦖 and one window drops from it: who you talk to, the talk, one box. Click again or press Escape and it is gone.

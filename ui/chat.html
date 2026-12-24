@@ -72,27 +72,53 @@ body[data-now="listening"] #who .face, body[data-now="speaking"] #who .face { an
 .other small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
 .other.away .face { opacity: .4; }
 #others hr { border: 0; border-top: 1px solid var(--line); margin: 6px 8px; }
-#others form { display: grid; gap: 8px; padding: 6px 8px 8px; }
 input, textarea { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 11px; min-width: 0; }
 
 /* The talk: the answer is the biggest thing on the page. */
 main { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 6px 20px 14px; scroll-padding: 20px; }
 #thread { max-width: 700px; min-height: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-#hello { min-height: calc(100vh - 178px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding-bottom: 5vh; }
-#hello .face { width: 92px; height: 92px; font-size: 54px; margin-bottom: 8px; }
-#hello h1 { font-size: 25px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; margin: 0; }
-#hello p { margin: 0; color: var(--muted); }
+#hello, .meet { min-height: calc(100vh - 178px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding-bottom: 5vh; }
+#hello > .face, .meet > .face, .meet > .nest .face { width: 92px; height: 92px; font-size: 54px; margin-bottom: 8px; }
+#hello h1, .meet h1 { font-size: 25px; font-weight: 600; letter-spacing: -.01em; line-height: 1.25; margin: 0; }
+#hello p, .meet p { margin: 0; color: var(--muted); }
 body.talking #hello { display: none; }
+#herd { display: flex; justify-content: center; gap: 12px; margin-top: 30px; width: 100%; max-width: 480px; } #herd:empty { display: none; }
+#herd .other { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 7px; padding: 16px 8px 13px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); text-align: center; transition: transform .18s, border-color .18s; }
+#herd .other:hover { transform: translateY(-3px); border-color: var(--accent); }
+#herd .face { width: 58px; height: 58px; font-size: 35px; margin: 0; }
+.face svg { width: 1em; height: 1em; display: block; }
 .msg { display: flex; flex-direction: column; gap: 9px; min-width: 0; align-items: flex-start; }
 .msg.me { align-items: flex-end; margin-top: 6px; }
 .words { min-width: 0; max-width: 100%; white-space: pre-wrap; }
 .me .words { background: var(--mine); border-radius: 18px 18px 5px 18px; padding: 8px 15px; max-width: 86%; }
 .words code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
 .words pre { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0; overflow-x: auto; white-space: pre; }
-.dots { display: inline-flex; gap: 5px; padding: 8px 0; }
+/* Waiting looks like a person at the other end: read, typing, stopped to look at something, typing on. The room stays, so nothing jumps. */
+.wait { height: 38px; display: flex; align-items: center; gap: 10px; }
+.dots { display: inline-flex; gap: 5px; padding: 12px 15px; border-radius: 19px 19px 19px 5px; background: var(--soft); transform-origin: 0 100%; transition: opacity .18s, transform .22s cubic-bezier(.3, 1.4, .6, 1); }
+.wait:not(.on) .dots { opacity: 0; transform: scale(.6); }
+.wait .at { color: var(--muted); font-size: 14px; margin-left: -69px; transition: opacity .2s; } .wait.on .at, .wait .at:empty { opacity: 0; }
+.seen { align-self: flex-end; color: var(--muted); font-size: 12px; margin: -5px 6px 0 0; }
 .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--think); animation: dot 1.2s infinite ease-in-out; }
 .dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes dot { 0%, 70%, 100% { opacity: .25; } 35% { opacity: 1; } }
+/* An egg: it rocks while the raptr is really being made, cracks, and lets it out. */
+.nest { position: relative; display: grid; place-items: center; width: 150px; height: 175px; }
+.nest .egg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.nest .egg .shell { fill: hsl(var(--egg, 158) 40% 80%); } .nest .egg .spot { fill: hsl(var(--egg, 158) 36% 61%); }
+.nest .egg g { transform-origin: 60px 74px; }
+.nest .crack { fill: none; stroke: hsl(var(--egg, 158) 32% 22%); stroke-width: 2.6; stroke-linejoin: round; stroke-dasharray: 135; stroke-dashoffset: 135; }
+.nest .face { opacity: 0; transform: translateY(26px) scale(.25); }
+.nest.rock .egg { animation: rock 1.15s infinite ease-in-out; transform-origin: 50% 94%; }
+.nest.cracked .egg { animation: rock .42s infinite ease-in-out; } .nest.cracked .crack { stroke-dashoffset: 0; transition: stroke-dashoffset .55s linear; }
+.nest.open .egg { animation: none; } .nest.open .crack { opacity: 0; }
+.nest.open .top { transform: translate(46px, -74px) rotate(64deg); opacity: 0; transition: transform .6s cubic-bezier(.2, .7, .4, 1), opacity .3s .3s; }
+.nest.open .bottom { transform: translateY(18px) scale(1.06, .82); opacity: 0; transition: transform .5s .3s, opacity .35s .5s; }
+.nest.open .face { opacity: 1; transform: none; transition: transform .62s cubic-bezier(.3, 1.7, .5, 1) .08s, opacity .15s .08s; }
+@keyframes rock { 0%, 55%, 100% { transform: rotate(0); } 12% { transform: rotate(-7deg); } 26% { transform: rotate(7deg); } 40% { transform: rotate(-3deg); } }
+#herd .nest { width: 58px; height: 58px; }
+.meet.born { min-height: 0; padding: 44px 0 4px; } .meet .nest .face { margin: 0; background: none; font-size: 88px; }
+.meet .small { font-size: 13.5px; } .meet:not(:last-child):not(.born) { display: none; }
 .quietline { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 13px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 100%; }
 .box h3 { margin: 0; font-size: 15px; font-weight: 650; }
@@ -174,11 +200,13 @@ body.dragging #drop { display: grid; }
   <button type="button" class="btn" id="forYouBtn" aria-haspopup="dialog" hidden></button>
   <button type="button" class="btn quiet" id="cardsBtn" aria-expanded="false" aria-controls="cards">Cards</button>
 </header>
+<template id="egg"><svg class="egg" viewBox="0 0 120 140" aria-hidden="true"><g class="bottom"><path class="shell" d="M14 78L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78C108 110 88 132 60 132C32 132 12 110 14 78Z"/><ellipse class="spot" cx="34" cy="98" rx="8" ry="6"/><ellipse class="spot" cx="70" cy="108" rx="10" ry="7"/><circle class="spot" cx="92" cy="94" r="5"/></g><g class="top"><path class="shell" d="M14 78.6L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78.6C104 42 84 8 60 8C36 8 16 42 14 78.6Z"/><ellipse class="spot" cx="44" cy="40" rx="8" ry="10"/><ellipse class="spot" cx="78" cy="54" rx="10" ry="8"/><circle class="spot" cx="66" cy="24" r="4"/><path fill="#fff" opacity=".45" d="M34 40c4-12 10-19 17-22-3 9-9 15-17 22Z"/></g><path class="crack" d="M14 78L26 70L38 80L50 69L62 80L74 69L86 80L98 70L106 78"/></svg></template>
+<template id="trike"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#c8763c" d="M22 31C30 21 45 21 51 31c3 6 6 9 12 14-6 2-10 1-14-2v11a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 41 54l-1-7H32l-.5 7a1.500 1.500 0 0 1-1.500 1.500h-5A1.500 1.500 0 0 1 23.500 54Z"/><path fill="#a35a29" d="M33 25c6-3 12-1 15 4-5-2-10-3-15-4Zm3 7c4-2 9-1 11 2-4 0-8-1-11-2Z"/><path fill="#7d5bb5" d="M15 14c3-4 8-3 9-1 3-1 7 1 7 4 4 1 5 5 4 7 3 3 2 7 0 9 1 4-2 7-5 7L17 30Z"/><path fill="#ae8fdb" d="M18 18c5-3 12 1 13 8 1 5-1 9-3 10L17 29Z"/><path fill="#e79b58" d="M25 23c-7-2-12 3-15 8-4 5-7 9-5 13 3 1 5 0 7-1 6 3 15 2 18-6 2-7 0-12-5-14Z"/><path fill="#a35a29" d="M5 44c3 1 5 0 7-1 3 1 6 2 9 1-3 3-8 4-11 2-2 1-4 1-5-2Z"/><path fill="#fbf3dc" d="M14.500 27.500 4 13c7 1 13 5 16 11ZM21 24 17 6c6 4 9 10 9 17ZM8 34 3 26c5 0 8 2 9 4Z"/><circle cx="18.500" cy="32" r="2.300" fill="#1d2a20"/><circle cx="17.800" cy="31.200" r=".8" fill="#fff"/></svg></template>
 <nav id="others" aria-label="Who you can talk to" hidden></nav>
 
 <main id="scroll">
   <div id="thread" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Your talk">
-    <div id="hello"><span class="face" aria-hidden="true">🦖</span><h1>What should I work on?</h1><p>Hold the round button and talk, or type.</p></div>
+    <div id="hello"><span class="face" aria-hidden="true">🦖</span><h1>What should I work on?</h1><p>Hold the round button and talk, or type.</p><div id="herd" role="group" aria-label="Your raptrs"></div></div>
   </div>
 </main>
 
@@ -291,10 +319,10 @@ body.dragging #drop { display: grid; }
 
   // ---------- one color and one word: what it is doing (the Swift creature's) ----------
   var WORDS = { awake: "Awake", listening: "Listening", thinking: "Thinking", speaking: "Speaking", asks: "Needs you", out: "Not signed in" };
-  var here = { busy: 0, listening: false, speaking: false, asks: false, out: false }, app = "awake";
-  function showNow() {
+  var here = { busy: 0, listening: false, speaking: false, asks: false, out: false }, app = "awake", jobs = 0;
+  function showNow(again) {
     var s = here.listening ? "listening" : here.speaking ? "speaking" : here.busy ? "thinking" : app !== "awake" ? app : here.asks ? "asks" : here.out ? "out" : "awake";
-    if (document.body.dataset.now !== s) { document.body.dataset.now = s; $("now").textContent = WORDS[s]; }
+    if (again || document.body.dataset.now !== s) { document.body.dataset.now = s; $("now").textContent = WORDS[s] + (jobs ? " · " + jobs + (jobs > 1 ? " jobs" : " job") + " going" : ""); }
     go.setAttribute("aria-label", box.value.trim() ? "Send" : here.listening ? "Listening. Let go to send" : "Hold to talk");
   }
 
@@ -319,6 +347,58 @@ body.dragging #drop { display: grid; }
       card: { title: c.title, preview: Array.isArray(c.preview) ? c.preview.join("\n") : c.preview, open: c.open }, summary: c.receipt || null, receipt: a.receipt,
       next: c.next ? { ask: "", yes: c.next.label || "Yes", words: c.next.label || "", command: c.next.command } : a.next, later: a.later };
   }
+  // ---------- the other end of the talk: how a person answers ----------
+  // What it is doing is real when the app says so ("pace": an AI is writing, or an ability is at work). Over a long
+  // stretch of the same, and where nothing is said, it types and stops with a person's rhythm.
+  var paces = {}, still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  function between(a, b) { return a + Math.random() * (b - a); }
+  function waiting(mine) {
+    var at = el("span", { cls: "at" }), dots = el("span", { cls: "dots", "aria-hidden": "true" }, [el("i"), el("i"), el("i")]);
+    var line = el("div", { cls: "wait", role: "img", "aria-label": now.name + " is answering" }, [dots, at]), seen = null, timer = 0, is = "", since = Date.now(), over = false;
+    function show(on) { clearTimeout(timer); line.classList.toggle("on", on); }
+    function read() { if (seen || !mine || over) return; seen = el("div", { cls: "seen", text: "Read" }); mine.appendChild(seen); }
+    function type(first) {   // writes a while, stops to think, writes on
+      if (over) return;
+      read(); at.textContent = ""; show(true);
+      timer = setTimeout(function () { show(false); if (Date.now() - since > 15000) at.textContent = Date.now() - since > 60000 ? "This one takes a while. I'm still on it." : "Still on it"; timer = setTimeout(type, between(700, at.textContent ? 2600 : 1500)); }, first ? between(2600, 4600) : between(1800, 6500));
+    }
+    timer = setTimeout(function () { type(true); }, 1100);   // nobody said anything: it begins by itself
+    return {
+      line: line,
+      pace: function (ev) {
+        if (over || ev.is + ev.at === is) return;
+        is = ev.is + ev.at; read();
+        if (ev.is === "typing") { clearTimeout(timer); timer = setTimeout(function () { type(true); }, Date.now() - since < 500 ? 350 : 0); }
+        else if (ev.is === "looking") { show(false); at.textContent = "Looking at " + clip(ev.at || "something", 1, 60); timer = setTimeout(type, 25000); }
+        else { clearTimeout(timer); timer = setTimeout(function () { show(false); timer = setTimeout(type, 2500); }, 250); }
+      },
+      end: function () { over = true; clearTimeout(timer); if (seen) seen.remove(); }
+    };
+  }
+  // A long answer comes as a person sends it: one message after the other. Lists, code and headings stay with their words.
+  function messages(text) {
+    var out = [], fence = false;
+    hidePaths(text).split(/\n[ \t]*\n/).forEach(function (p) {
+      var last = out.length - 1, before = out[last], glue = fence || last >= 0 && (/^\s*([-*•|>]|\d+[.)]|```|    )/.test(p) || /^#{1,6}\s[^\n]*$/.test(before) || before.length < 30 || last >= 4);
+      if ((p.match(/^\s*```/gm) || []).length % 2) fence = !fence;
+      if (glue) out[last] += "\n\n" + p; else if (p.trim()) out.push(p);
+    });
+    return out.length ? out : [""];
+  }
+  var hurry = null;   // shows the rest at once
+  function deliver(holder, text, then) {
+    var all = messages(text), took = 0, left;
+    if (hurry) hurry();
+    holder.appendChild(shown(all.shift()));
+    if (!all.length || still.matches || document.hidden) { all.forEach(function (p) { holder.appendChild(shown(p)); }); then(); return; }
+    var line = el("div", { cls: "wait on", "aria-hidden": "true" }, [el("span", { cls: "dots" }, [el("i"), el("i"), el("i")])]), timer;
+    holder.setAttribute("aria-busy", "true");
+    function put() { var stick = nearBottom(); line.remove(); holder.appendChild(shown(all.shift())); if (all.length) next(); else finish(); if (stick) toBottom(); }
+    function next() { holder.appendChild(line); left = Math.min(1100, 350 + all[0].length * 6, Math.max(120, 2800 - took)); took += left; timer = setTimeout(put, left); }
+    function finish() { hurry = null; holder.removeAttribute("aria-busy"); then(); }
+    hurry = function () { clearTimeout(timer); line.remove(); while (all.length) holder.appendChild(shown(all.shift())); finish(); };
+    next();
+  }
   function answer(holder, raw, again) {
     var a = normalize(raw);
     holder.textContent = "";
@@ -331,7 +411,9 @@ body.dragging #drop { display: grid; }
       return;
     }
     if (here.out) signed(true);   // an answer came, so the line about signing in is no longer true
-    if (a.sentence || !a.later) holder.appendChild(shown(a.sentence || "Done."));
+    if (a.sentence || !a.later) deliver(holder, a.sentence || "Done.", function () { var stick = nearBottom(); extras(holder, a); if (stick) toBottom(); }); else extras(holder, a);
+  }
+  function extras(holder, a) {
     var c = a.card;
     if (c && (c.title || c.preview || c.open)) holder.appendChild(el("div", { cls: "box" }, [
       c.title ? el("h3", { text: hidePaths(c.title) }) : null, c.preview ? el("p", { cls: "preview", text: clip(hidePaths(c.preview), 6, 480) }) : null,
@@ -360,11 +442,13 @@ body.dragging #drop { display: grid; }
 
   function ask(words, files, opts) {
     opts = opts || {}; files = files || [];
+    if (hurry) hurry();
+    var m = null;
     if (!opts.quiet) {
-      var m = told(words);
+      m = told(words);
       if (files.length) m.appendChild(el("div", { cls: "row" }, files.map(function (p) { return el("span", { cls: "chip", text: lastPart(p) }); })));
     }
-    var holder = add(el("div", { cls: "msg them", "aria-busy": "true" }, [el("span", { cls: "dots", role: "img", "aria-label": "Thinking" }, [el("i"), el("i"), el("i")])]), true);
+    var end = waiting(m), holder = add(el("div", { cls: "msg them", "aria-busy": "true" }, [end.line]), true);
     var card = opts.card || hand, to = now, msg = { t: "desk", words: words, files: files };
     if (to.raptr || card && !files.length) { msg = { t: "ask-raptr", words: words, key: to.raptr ? to.key : "", card: card ? card.file : undefined }; hold(null); }
     else if (to.old) msg = { t: "ask-helper", words: words, key: to.key };
@@ -373,8 +457,15 @@ body.dragging #drop { display: grid; }
     others.hidden || listOthers(false); binder(false);
     here.busy++; showNow();
     // The box stays open: the next words can be typed or said while this one is being thought about.
-    send(msg).then(function (r) {
-      here.busy--;
+    var sent = send(msg);
+    paces[msg.id] = end.pace;
+    sent.then(function (r) {
+      here.busy--; delete paces[msg.id]; end.end();
+      if (r.raptr && to.raptr && r.raptr.key === to.key) {   // it may have learned its purpose or its name just now
+        to.newborn = r.raptr.newborn; to.about = r.raptr.about;
+        if (r.raptr.name !== to.name) { to.name = r.raptr.name; if (now === to) $("name").textContent = document.title = to.name; }
+        if (now === to && !here.listening) box.placeholder = hint();
+      }
       var stick = nearBottom();
       answer(holder, r, function () { ask(words, files, { quiet: true, command: opts.command, card: card, aloud: opts.aloud }); });
       if (stick) toBottom();
@@ -383,7 +474,7 @@ body.dragging #drop { display: grid; }
     });
   }
   function grow() { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 140) + "px"; document.body.classList.toggle("typed", !!box.value.trim()); showNow(); }
-  function sendBox() { var w = box.value.trim(); if (!w) return; box.value = ""; grow(); ask(w); }
+  function sendBox() { var w = box.value.trim(); if (!w || now.kind === "egg") return; box.value = ""; grow(); ask(w); }
   box.addEventListener("input", grow);
   box.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendBox(); } });
   $("composer").addEventListener("submit", function (e) { e.preventDefault(); sendBox(); });
@@ -401,7 +492,8 @@ body.dragging #drop { display: grid; }
       return false;
     });
   }
-  function quietEars() { here.listening = false; latched = false; box.placeholder = HINT; showNow(); }
+  function quietEars() { here.listening = false; latched = false; box.placeholder = hint(); showNow(); }
+  function hint() { return now.kind === "egg" ? "Something is hatching…" : now.newborn ? "Tell " + now.name + " what it is for" : HINT; }
   function done() {
     var t = turn;
     if (!here.listening) return;
@@ -424,7 +516,7 @@ body.dragging #drop { display: grid; }
     send({ t: "speak", words: words }).then(function () { if (t === turn) { here.speaking = false; showNow(); } });
   }
   function release() { if (!here.listening) return; if (!latched && Date.now() - downAt < 300) { latched = true; return; } done(); }
-  function press() { if (here.listening) { if (latched) done(); return; } listen(); }
+  function press() { if (now.kind === "egg") return; if (here.listening) { if (latched) done(); return; } listen(); }
   go.addEventListener("pointerdown", function (e) { if (e.button || box.value.trim()) return; e.preventDefault(); try { go.setPointerCapture(e.pointerId); } catch (x) {} press(); });
   go.addEventListener("pointerup", release);
   go.addEventListener("pointercancel", release);
@@ -435,8 +527,13 @@ body.dragging #drop { display: grid; }
   // ---------- who you talk to (the Hatch Brainstem's short list) ----------
   function faceOf(r, into) {
     var n = into || el("span", { cls: "face", "aria-hidden": "true" });
-    n.textContent = r.kind === "computer" ? "💻" : r.old || r.outside ? "💬" : r.kind === "me" || /rex/i.test(r.name) ? "🦖" : /bronto/i.test(r.name) || hue(r.key) % 2 ? "🦕" : "🦖";
-    n.style.filter = r.kind === "here" ? "hue-rotate(" + (40 + hue(r.key) % 280) + "deg)" : "";
+    var trike = r.dino ? r.dino === "trike" : /trike|tricera/i.test(r.name);
+    var pic = el("span", { cls: "pic" });   // the color is the dino's alone, not its ring's
+    n.replaceChildren(pic);
+    if (trike) pic.appendChild($("trike").content.cloneNode(true));
+    else pic.textContent = r.kind === "egg" ? "🥚" : r.kind === "computer" ? "💻" : r.old || r.outside ? "💬" : r.kind === "me" || r.dino === "rex" ? "🦖" : r.dino === "bronto" ? "🦕" : /rex/i.test(r.name) ? "🦖" : /bronto/i.test(r.name) || hue(r.key) % 2 ? "🦕" : "🦖";
+    // The first three have colors of their own; every other one gets its color from its key.
+    pic.style.filter = r.kind !== "here" || r.dino && !r.own && r.dino !== "rex" || !r.dino && trike ? "" : r.dino && !r.own ? "hue-rotate(-95deg)" : "hue-rotate(" + (40 + hue(r.key) % 280) + "deg)";
     return n;
   }
   function meet(next) {
@@ -444,12 +541,17 @@ body.dragging #drop { display: grid; }
     if (now.kind === "me") while (thread.firstChild) mine.appendChild(thread.firstChild); else thread.replaceChildren();
     now = next; hold(null);
     if (next.kind === "me") thread.appendChild(mine);
+    else if (next.newborn && (next.turns || []).length === 1) {   // it has only just come out, and asks
+      add(el("div", { cls: "meet born" }, [el("div", { cls: "nest open" }, [faceOf(next)])]));
+      var line = add(el("div", { cls: "msg them", "aria-busy": "true" }, [el("div", { cls: "wait on", "aria-hidden": "true" }, [el("span", { cls: "dots" }, [el("i"), el("i"), el("i")])])]));
+      after(900).then(function () { if (now !== next) return; line.textContent = ""; line.removeAttribute("aria-busy"); deliver(line, next.turns[0].content, function () {}); });
+    }
     else (next.turns || []).slice(-40).forEach(function (t) { thread.appendChild(el("div", { cls: t.role === "user" ? "msg me" : "msg them" }, [t.role === "user" ? el("div", { cls: "words", text: hidePaths(t.content) }) : shown(t.content)])); });
-    if (next.kind !== "me" && !(next.turns || []).length) thread.appendChild(el("div", { cls: "quietline", text: next.name + " is here." }));
+    if (next.kind !== "me" && next.kind !== "egg" && !(next.turns || []).length) thread.appendChild(next.kind === "here" ? el("div", { cls: "meet" }, [faceOf(next), el("h1", { text: next.name }), next.about ? el("p", { text: next.about }) : null, el("p", { cls: "small", text: "What you tell " + next.name + " stays with " + next.name + "." })]) : el("div", { cls: "quietline", text: next.name + " is here." }));
     if (next.old) thread.appendChild(el("div", { cls: "quietline", text: "This is an old chat. Write, and I go on from here." }));
     document.body.classList.toggle("talking", !(next.kind === "me" && thread.children.length <= 1));
     $("name").textContent = next.name; faceOf(next, $("face")); document.title = next.name;
-    box.value = drafts[next.key] || ""; grow(); listOthers(false); binder(false); toBottom(); box.focus();
+    box.placeholder = hint(); box.value = drafts[next.key] || ""; grow(); listOthers(false); binder(false); toBottom(); box.focus();
   }
   function load(msg, old, then) {
     listOthers(false);
@@ -491,21 +593,42 @@ body.dragging #drop { display: grid; }
           var back = said(on.name + " is out. It forgets nothing.", [btn("Bring " + on.name + " back", function () { send({ t: "come-back", key: on.key }).then(function () { back.remove(); visit(on); }); })]);
         });
       }, "quiet"));
-      others.appendChild(btn("New raptr", function () { this.replaceWith(hatchForm()); others.querySelector("form input").focus(); }, "quiet"));
+      others.appendChild(btn("New raptr", hatchOne, "quiet"));
       others.appendChild(btn("Old chats", oldChats, "quiet"));
       if (r.raptrs.some(function (x) { return x.kind === "computer"; })) send({ t: "herd-computers" }).then(function (c) {
         (c.computers || []).forEach(function (m) { var n = others.querySelector('[data-raptr="' + CSS.escape(m.key) + '"]'); if (n && !m.here) { n.classList.add("away"); n.querySelector("small").textContent = m.words; } });
       });
     });
   }
-  function hatchForm() {
-    var name = el("input", { maxlength: "40", required: "", placeholder: "Its name", "aria-label": "Its name" }), what = el("input", { maxlength: "300", placeholder: "What is it for?", "aria-label": "What is it for?" });
-    var f = el("form", null, [name, what, el("button", { cls: "btn primary", text: "Hatch it" })]);
-    f.addEventListener("submit", function (e) {
-      e.preventDefault();
-      send({ t: "hatch", name: name.value, what: what.value }).then(function (r) { if (!r.key) { toast(r.sentence || OFFLINE); return; } toast(r.name + " hatched."); load({ t: "open-raptr", key: r.key }); });
+  // ---------- a new one hatches ----------
+  function nest(r) {
+    var n = el("div", { cls: "nest" }, [r ? faceOf(r) : el("span", { cls: "face" })]);
+    n.style.setProperty("--egg", r ? hue(r.key) % 360 : 158);
+    n.appendChild($("egg").content.cloneNode(true));
+    return n;
+  }
+  function after(ms) { return new Promise(function (done) { setTimeout(done, still.matches ? 0 : ms); }); }
+  function open(n) {
+    n.classList.add("rock", "cracked");
+    return after(780).then(function () { n.classList.remove("rock", "cracked"); n.classList.add("open"); return after(760); });
+  }
+  // No form: it hatches, and then it asks its person itself what it is for (herd.rs), in the talk, where one can also say it.
+  function hatchOne() {
+    meet({ key: "egg", kind: "egg", name: "An egg" });
+    var egg = now, n = nest(null), frame = el("div", { cls: "meet born" }, [n]);
+    thread.replaceChildren(frame); n.classList.add("rock"); n.setAttribute("role", "img"); n.setAttribute("aria-label", "An egg. Something is hatching.");
+    Promise.all([send({ t: "hatch" }), after(1700)]).then(function (all) {
+      var r = all[0];
+      if (!r.key) { if (now === egg) meet(ME); toast(r.sentence || OFFLINE); return; }
+      r.kind = "here"; r.own = true; r.turns = [];
+      if (now !== egg) return;   // the person went on to somebody else: it waits in the list
+      faceOf(r, n.querySelector(".face"));
+      open(n).then(function () {
+        if (now !== egg) return;
+        drafts[r.key] = box.value;   // what was typed meanwhile is for the newborn
+        load({ t: "open-raptr", key: r.key }, false);
+      });
     });
-    return f;
   }
   // Old chats by their first words, never by a code: the ones kept here, and the ones another AI on this computer left unfinished.
   function oldChats() {
@@ -702,9 +825,11 @@ body.dragging #drop { display: grid; }
       else if (ev.type === "sign-in" && ev.card) signCard(ev.card);
       else if (ev.type === "hear" && here.listening) box.placeholder = clip(ev.words, 1, 90) || "Listening…";
       else if (ev.type === "now" && WORDS[ev.state]) { app = ev.state; showNow(); }
+      else if (ev.type === "pace") { if (paces[ev.id]) paces[ev.id](ev); }
+      else if (ev.type === "jobs") { jobs = ev.n || 0; showNow(true); }
       else if (ev.type === "need") asks(ev.need);
       else if (ev.type === "hold") { if (ev.down) listen(); else done(); }
-      else if (ev.type === "shown" && !document.activeElement.closest("#others, #big, #forYou, form")) box.focus();
+      else if (ev.type === "shown") { looked = true; if (!document.activeElement.closest("#others, #big, #forYou, form")) box.focus(); }
     },
     state: function () { return { now: document.body.dataset.now, items: items.length, to: now.name }; }
   };
@@ -722,12 +847,39 @@ body.dragging #drop { display: grid; }
     else if (!$("big").hidden) lift(null);
     else if (!$("forYou").hidden) forYou(false);
     else if (!others.hidden) { listOthers(false); who.focus(); }
+    else if (hurry) hurry();
     else if (hand) hold(null);
     else if (!$("cards").hidden) binder(false);
     else send({ t: "hide" });
   });
 
+  // ---------- the herd in the opening frame ----------
+  // The very first time it comes out of its eggs, once somebody looks. On a new computer that can take a minute or two.
+  var looked = false, tries = 0;
+  function firstHerd() {
+    send({ t: "first-herd" }).then(function (r) {
+      if (r.offline || !r.herd) return;
+      if (!r.ready && tries++ < 100) setTimeout(firstHerd, 3000);
+      var egg = el("button", { type: "button", cls: "other", id: "newOne" }, [nest(null), el("span", null, [el("b", { text: "New" }), el("small", { text: "Hatch one" })])]);
+      egg.addEventListener("click", hatchOne);
+      if (!r.herd.length && !r.ready) return;
+      var all = r.herd.map(function (x) { return row(x, function () { visit(x); }); });
+      $("herd").replaceChildren.apply($("herd"), all.concat(egg));
+      if (!r.fresh || still.matches) return;
+      var eggs = r.herd.map(function (x, i) { var n = nest(x); all[i].firstChild.replaceWith(n); return n; });
+      function begin() {
+        if (!looked) { setTimeout(begin, 200); return; }
+        eggs.forEach(function (n, i) { setTimeout(function () { n.classList.add("rock"); }, 300 + i * 160); setTimeout(function () { open(n); }, 1700 + i * 520); });
+        send({ t: "herd-seen" });
+      }
+      begin();
+    });
+  }
+  function look() { if (!document.hidden && document.hasFocus()) looked = true; }
+  window.addEventListener("focus", look); look();
+
   // ---------- start ----------
+  firstHerd();
   send({ t: "hello" }).then(function (r) {
     if (r.offline) { said(OFFLINE); return; }
     if (r.name) { ME.name = r.name; if (now === ME) $("name").textContent = document.title = r.name; }

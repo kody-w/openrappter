@@ -1,0 +1,163 @@
+//! Long jobs with a deck of their own (src/play.rs), through the real `/chat` door and Synapse, against the stand-in kernel.
+#![cfg(unix)]
+use openrappter::minds::Mind;
+use openrappter::one_mind::{self, Door, Setup};
+use openrappter::play::{self, Play};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+struct Rig { home: PathBuf, from: PathBuf, door: Arc<Door> }
+impl Drop for Rig { fn drop(&mut self) { self.door.stop(); let _ = std::fs::remove_dir_all(self.home.parent().unwrap()); } }
+fn door(home: &Path, from: &Path, seats: usize) -> Arc<Door> {
+    let d = one_mind::open(&Setup { home: home.into(), brainstem: from.into(), python: "python3".into(), max_wakes: seats, wait_ms: 30_000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+    play::tend(&d);
+    d
+}
+fn rig(name: &str, seats: usize) -> Rig {
+    let base = std::env::temp_dir().join(format!("play-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (home, from) = (base.join("home"), base.join("global"));
+    std::fs::create_dir_all(&home).unwrap();
+    openrappter::synapse::copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_kernel"), &from).unwrap();
+    std::fs::write(from.join(".copilot_token"), r#"{"access_token":"tok-1"}"#).unwrap();
+    let door = door(&home, &from, seats);
+    Rig { home, from, door }
+}
+fn until(what: &str, f: impl Fn() -> bool) { let t = Instant::now(); while !f() { assert!(t.elapsed() < Duration::from_secs(45), "never: {what}"); std::thread::sleep(Duration::from_millis(50)); } }
+fn now(r: &Rig, p: &Play) -> Play { play::get(&r.home, &p.id).unwrap() }
+fn over(r: &Rig, p: &Play) -> Play { until(&format!("the end of {}", p.words), || !now(r, p).live()); now(r, p) }
+fn agent(name: &str) -> String { format!("class Ability:\n    def __init__(self):\n        self.name = '{name}'\n        self.metadata = {{'name': '{name}', 'description': 'Tells the tides.', 'parameters': {{'type': 'object', 'properties': {{}}}}}}\n    def perform(self, **k): return 'x'\n") }
+
+#[test]
+fn a_job_plays_itself_to_the_end_with_the_cards_it_chose() {
+    let r = rig("end", 4);
+    std::fs::write(r.home.join("mind/agents/tides_agent.py"), agent("Tides")).unwrap();
+    std::fs::write(r.home.join("mind/agents/other_agent.py"), agent("Other")).unwrap();
+    let p = play::start(&r.home, "count 3 tides", None).unwrap();
+    let e = over(&r, &p);
+    assert_eq!((e.state.as_str(), e.turns), ("done", 3), "{e:?}");
+    assert!(e.line.contains("Tides") && !e.line.contains("Other") && !e.line.contains("long_job"), "only its own hand is loaded, and it cannot start more jobs: {}", e.line);
+    assert_eq!(openrappter::transcript::said_before(&openrappter::herd::talks(&r.home, &e.home), &p.id, 99).len(), 6, "the whole talk is kept");
+    let forme = openrappter::chat::inbox(&r.home);
+    assert_eq!((forme.len(), forme[0]["title"].as_str()), (1, Some("count 3 tides")), "it waits under \"for you\"");
+    assert!(forme[0]["draft"].as_str().unwrap().contains("Tides"));
+    assert!(!r.home.join("mind/decks").join(&p.id).exists() && !r.home.join("mind/homes").join(&e.home).exists() && r.home.join("mind/let-go").join(&e.home).is_dir(), "its hand goes back; its home is put aside whole");
+    assert!(r.home.join("mind/agents/tides_agent.py").is_file());
+}
+
+/// A job that says it did something while none of its abilities ran is asked once more, with what really happened.
+#[test]
+fn a_job_is_held_to_what_really_ran() {
+    let r = rig("claim", 3);
+    std::fs::write(r.home.join("mind/agents/tides_agent.py"), agent("Tides")).unwrap();
+    let e = over(&r, &play::start(&r.home, "claim the tides", None).unwrap());
+    assert_eq!((e.state.as_str(), e.turns, e.line.contains("it is so"), e.ran), ("done", 2, true, false), "{e:?}");
+    let e = over(&r, &play::start(&r.home, "claim it", None).unwrap());
+    assert_eq!((e.state.as_str(), e.turns), ("done", 1), "with no cards in hand there was nothing to run");
+}
+
+#[test]
+fn jobs_run_side_by_side_and_the_person_never_waits_for_them() {
+    let r = rig("many", 3);
+    let all: Vec<Play> = (0..5).map(|_| play::start(&r.home, "count 4", None).unwrap()).collect();
+    until("all of them at work", || all.iter().all(|p| now(&r, p).turns >= 1));
+    assert_eq!(openrappter::herd::raptrs(&r.home).len(), 1, "jobs are not raptrs of the herd");
+    let mut worst = Duration::ZERO;
+    while all.iter().any(|p| now(&r, p).live()) {
+        let t = Instant::now();
+        let (code, a) = r.door.say(json!({"user_input": "hello"}));
+        assert_eq!((code, a["response"].as_str()), (200, Some("you said hello")));
+        worst = worst.max(t.elapsed());
+    }
+    assert!(worst < Duration::from_secs(3), "the person waited {worst:?}");
+    assert!(all.iter().all(|p| now(&r, p).state == "done"));
+    let kept = std::fs::read_to_string(r.home.join("mind/synapse/allow.json")).unwrap_or_default();
+    assert!(all.iter().all(|p| !kept.contains(&now(&r, p).home)), "a finished job keeps no door open");
+    let log = std::fs::read_to_string(r.home.join("mind/synapse/synapse.log")).unwrap_or_default();
+    let hosts: std::collections::HashSet<i64> = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["event"] == "chat").filter_map(|v| v["pid"].as_i64()).collect();
+    assert!(hosts.len() >= 20, "every turn had a host of its own: {}", hosts.len());
+}
+
+#[test]
+fn a_job_goes_on_where_it_was_after_the_app_was_closed() {
+    let mut r = rig("again", 3);
+    let p = play::start(&r.home, "count 6", None).unwrap();
+    until("two turns", || now(&r, &p).turns >= 2);
+    r.door.stop();
+    std::thread::sleep(Duration::from_millis(1500));
+    let had = now(&r, &p);
+    assert!(had.live() && had.turns < 6, "{had:?}");
+    r.door = door(&r.home, &r.from, 3);
+    let e = over(&r, &p);
+    assert_eq!((e.state.as_str(), e.turns, &e.home), ("done", 6, &had.home));
+    assert_eq!(openrappter::transcript::said_before(&openrappter::herd::talks(&r.home, &e.home), &p.id, 99).len(), 12, "no turn was lost or played twice");
+}
+
+#[test]
+fn it_asks_when_only_the_person_can_and_goes_on_with_the_answer() {
+    let mut r = rig("asks", 3);
+    let p = play::start(&r.home, "ask me", None).unwrap();
+    until("its card", || now(&r, &p).state == "asks");
+    let card = r.home.join("needs").join(format!("{}-1.json", p.id));
+    let c: Value = serde_json::from_slice(&std::fs::read(&card).unwrap()).unwrap();
+    assert_eq!(c["title"], "the red key");
+    assert!(c["opts"].as_array().unwrap().iter().all(|o| o["rec"].is_null()), "it is never answered for the person");
+    // The app closes and opens while the card waits: the same card, not a second one.
+    r.door.stop();
+    std::thread::sleep(Duration::from_millis(1500));
+    r.door = door(&r.home, &r.from, 3);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!((now(&r, &p).state.as_str(), std::fs::read_dir(r.home.join("needs")).unwrap().count()), ("asks", 1));
+    std::fs::write(r.home.join("needs").join(format!("{}-1.answer.json", p.id)), json!({"id": "x", "label": "It is in the blue box", "answered": 1.0}).to_string()).unwrap();
+    let e = over(&r, &p);
+    assert_eq!((e.state.as_str(), e.line.contains("It is in the blue box")), ("done", true), "{e:?}");
+}
+
+#[test]
+fn a_job_can_be_stopped_in_the_middle_of_a_turn() {
+    let r = rig("stop", 3);
+    let p = play::start(&r.home, "forever", None).unwrap();
+    until("it began", || now(&r, &p).line == "Beginning");
+    std::thread::sleep(Duration::from_millis(800));
+    let t = Instant::now();
+    assert!(play::stop(&r.home, &p.id));
+    assert_eq!(over(&r, &p).state, "stopped");
+    assert!(t.elapsed() < Duration::from_secs(8), "the turn under way was called off: {:?}", t.elapsed());
+    assert!(openrappter::chat::inbox(&r.home).is_empty() && !play::stop(&r.home, &p.id));
+}
+
+#[test]
+fn a_named_deck_is_what_lies_in_its_folder_when_the_call_comes_in() {
+    let r = rig("deck", 3);
+    let d = r.home.join("mind/decks/sea");
+    std::fs::create_dir_all(&d).unwrap();
+    let loaded = |deck: Value| { let (c, a) = r.door.say(json!({"user_input": "agents", "deck": deck})); (c, a["response"].as_str().unwrap_or("").to_string()) };
+    std::fs::write(r.home.join("mind/agents/shared_agent.py"), agent("Shared")).unwrap();
+    assert!(loaded(Value::Null).1.contains("Shared"));
+    std::fs::write(d.join("tides_agent.py"), agent("Tides")).unwrap();
+    let with = loaded(json!("sea")).1;
+    assert!(with.contains("Tides") && !with.contains("Shared"), "{with}");
+    std::fs::remove_file(d.join("tides_agent.py")).unwrap();
+    assert!(!loaded(json!("sea")).1.contains("Tides"));
+    for bad in [json!("../agents"), json!("nope"), json!(""), json!(7), json!("/etc")] { assert_eq!(loaded(bad.clone()).0, 404, "{bad}"); }
+    std::fs::write(d.join("tides_agent.py"), agent("Tides")).unwrap();
+    assert_eq!(play::decks(&r.home)["sea"], ["tides_agent.py"]);
+    assert!(play::start(&r.home, "count 1", Some("nope")).is_err() && play::start(&r.home, "  ", None).is_err());
+    let e = over(&r, &play::start(&r.home, "count 1", Some("sea")).unwrap());
+    assert!(e.line.contains("Tides"), "{e:?}");
+    assert!(d.join("tides_agent.py").is_file(), "a named deck stays");
+}
+
+#[test]
+fn how_a_reply_says_the_job_stands() {
+    use play::Word::*;
+    for (said, body, word, rest) in [
+        ("Did it.\nJOB: CONTINUE", "Did it.", Continue, ""), ("Later.\n**JOB: WAIT 60**", "Later.", Wait, "60"), ("JOB: DONE All sorted.", "", Done, "All sorted."),
+        ("x\nJOB: NEEDS your yes", "x", Needs, "your yes"), ("no line at all", "no line at all", None, ""), ("x JOB: maybe", "x JOB: maybe", None, ""), ("a\nJOB: done: 3 files\nmore", "a", Done, "3 files\nmore"),
+    ] { assert_eq!(play::how(said), (body.to_string(), word, rest.to_string()), "{said}"); }
+    let talk: Vec<(String, String)> = (0..60).map(|i| ("user".into(), i.to_string())).collect();
+    let v = play::sent_along(&talk);
+    assert_eq!((v.as_array().unwrap().len(), &v[0]["content"], &v[1]["content"], &v[2]["content"], &v[25]["content"]), (26, &json!("0"), &json!("1"), &json!("36"), &json!("59")));
+}

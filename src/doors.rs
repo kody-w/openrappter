@@ -40,9 +40,12 @@ pub enum DoorDecision { Once, Always, No }
 impl DoorDecision { pub fn word(self) -> &'static str { match self { Self::Once => "once", Self::Always => "always", Self::No => "no" } } }
 
 /// "Always" answers, kept as {"allow": {"<caller>": ["door", ...]}}.
-pub struct DoorAllowList { pub path: PathBuf, lock: Mutex<()> }
+pub struct DoorAllowList { pub path: PathBuf }
+/// One lock for the whole program, not one for each list: whoever opens the same file again must wait too.
+static ALLOW: Mutex<()> = Mutex::new(());
+fn alone() -> std::sync::MutexGuard<'static, ()> { ALLOW.lock().unwrap_or_else(|e| e.into_inner()) }
 impl DoorAllowList {
-    pub fn new(path: PathBuf) -> Self { Self { path, lock: Mutex::new(()) } }
+    pub fn new(path: PathBuf) -> Self { Self { path } }
     fn read(&self) -> BTreeMap<String, Vec<String>> {
         fs::read(&self.path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v| serde_json::from_value(v.get("allow").cloned().unwrap_or(Value::Null)).ok()).unwrap_or_default()
@@ -51,17 +54,17 @@ impl DoorAllowList {
         if let Ok(b) = serde_json::to_vec_pretty(&json!({"allow": allow, "version": VERSION})) { write_private(&self.path, &b); }
     }
     pub fn allows(&self, caller: &str, door: &str) -> bool {
-        let _g = self.lock.lock().unwrap();
+        let _g = alone();
         self.read().get(caller).map(|l| l.iter().any(|d| d == door || d == "*")).unwrap_or(false)
     }
     pub fn remember(&self, caller: &str, door: &str) {
-        let _g = self.lock.lock().unwrap();
+        let _g = alone();
         let mut a = self.read(); let l = a.entry(caller.to_string()).or_default();
         if !l.iter().any(|d| d == door) { l.push(door.to_string()); }
         l.sort(); self.save(&a);
     }
     pub fn forget(&self, caller: &str, door: &str) {
-        let _g = self.lock.lock().unwrap();
+        let _g = alone();
         let mut a = self.read();
         match a.get_mut(caller) { Some(l) if l.iter().any(|d| d == door) => l.retain(|d| d != door), _ => return }
         self.save(&a);

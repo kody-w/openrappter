@@ -55,7 +55,18 @@ def _chat(d):
             try: call_copilot([{"role": "user", "content": "x"}])
             except Exception as e: return R(502, {"error": str(e)})
             return R(200, {"response": hit["say"] + ("" if not load_agents() else " (with abilities)"), "session_id": "s", "agent_logs": "", "model": MODEL, "voice_mode": False})
-    if word == "sleep": time.sleep(float(rest)); out = "slept"
+    before = d.get("conversation_history") or []
+    if said.startswith("A long job is about to begin"):
+        return R(200, {"response": "tides_agent.py\n- not_there_agent.py" if "tides" in said else "NONE", "session_id": "s", "agent_logs": "", "model": MODEL, "voice_mode": False})
+    if "THE JOB: " in said or (before and "THE JOB: " in before[0]["content"]):   # a long job (src/play.rs): `count <n>` or `ask`
+        job = (before[0]["content"] if before else said).split("THE JOB: ")[1].split("\n")[0]; turn = len(before) // 2 + 1
+        time.sleep(0.3)
+        if job.startswith("count"): last = "DONE " + ",".join(sorted(load_agents())) if turn >= int(job.split()[1]) else "CONTINUE"
+        elif job.startswith("claim"): last = "DONE it is so" if "did not happen" in said else "DONE I read the tides"
+        elif job.startswith("ask"): last = "NEEDS the red key" if "answered" not in said else "DONE " + said.split("answered: ")[1].split(".")[0]
+        else: last = "CONTINUE"; time.sleep(20)
+        return R(200, {"response": "Step %d.\nJOB: %s" % (turn, last), "session_id": d.get("session_id"), "agent_logs": "" if job.startswith("claim") else "[Tides] x", "model": MODEL, "voice_mode": False})
+    elif word == "sleep": time.sleep(float(rest)); out = "slept"
     elif word == "remember": open(notes, "a").write(rest + "\n"); out = "ok"
     elif word == "recall": out = open(notes).read().strip() if os.path.exists(notes) else "nothing"
     elif word == "learn":

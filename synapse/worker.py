@@ -123,7 +123,46 @@ def _watch(name, one):
         pass
 
 
+PACE = None
+
+
+def _pace(word):
+    """What this chat is doing now, in one line of a small file: reading, typing (an AI is writing) or looking <at what>
+    (an ability is at work). The window shows it the way one sees a person type, stop and type on (src/pace.rs)."""
+    if not PACE:
+        return
+    try:
+        with open(PACE + ".part", "w", encoding="utf-8") as f:
+            f.write(word)
+        os.replace(PACE + ".part", PACE)
+    except OSError:
+        pass
+
+
+def _paced():
+    """Every AI call of this chat is typing; what lies between two of them is not."""
+    call, stream = K.call_copilot, getattr(K, "call_copilot_stream", None)
+
+    def typed(*given, **args):
+        _pace("typing")
+        try:
+            return call(*given, **args)
+        finally:
+            _pace("reading")
+
+    def streamed(*given, **args):
+        _pace("typing")
+        try:
+            yield from stream(*given, **args)
+        finally:
+            _pace("reading")
+    K.call_copilot = typed
+    if stream is not None:
+        K.call_copilot_stream = streamed
+
+
 def _rec(tool_calls, agents, session_id=None):
+    _pace("looking " + ", ".join(sorted({str(tc.get("function", {}).get("name")) for tc in tool_calls}))[:80])
     called.extend(tc.get("function", {}).get("name") for tc in tool_calls)
     for name, one in agents.items():
         _watch(name, one)
@@ -354,11 +393,15 @@ def answer_from(minds, told, how="normal", code=None):
 
 
 def job(j):
-    global GLOBAL_AGENTS
+    global GLOBAL_AGENTS, PACE
+    PACE = j.get("pace")
+    _pace("reading")
     home = os.path.abspath(j["home"])
     sys.stdout = sys.stderr = RoomTagged(_log, home)  # every log line names the home that wrote it
     # homes live at <root>/homes/<name>; the global agents are <root>/agents.
     GLOBAL_AGENTS = os.path.join(os.path.dirname(os.path.dirname(home)), "agents")
+    if j.get("deck"):  # a long job plays with a deck of its own in place of the global set (src/play.rs)
+        GLOBAL_AGENTS = j["deck"]
     K.load_agents = _load_global_and_home
     os.chdir(home)
     K.SOUL_PATH = os.path.join(home, "soul.md")
@@ -391,6 +434,8 @@ def job(j):
         K.load_agents = lambda *_: {}
     if j.get("minds") is not None:
         answer_from(j["minds"]["line"], told, j["minds"].get("gate") or "normal", j["minds"].get("code"))
+    if PACE:
+        _paced()
     try:
         with K.app.test_client() as c:
             if j.get("raw"):  # any path Synapse does not own (the web page at /, /agents, ...): the kernel answers

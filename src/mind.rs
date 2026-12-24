@@ -479,6 +479,10 @@ pub const CONTROLLER_SHELF: (&str, &str) = ("controller_shelf_agent.py", include
 pub const TAKE_BACK: (&str, &str) = ("take_back_agent.py", include_str!("../agents/take_back_agent.py"));
 /// Give the person's other computers a job (hive.rs).
 pub const LEAD: (&str, &str) = ("lead_agent.py", include_str!("../agents/lead_agent.py"));
+/// Do a long job in the background with its own deck (play.rs).
+pub const LONG_JOB: (&str, &str) = ("long_job_agent.py", include_str!("../agents/long_job_agent.py"));
+/// A raptr of the herd learns from its person what it is for (herd.rs); it lies in its own folder only.
+pub const PURPOSE: (&str, &str) = ("purpose_agent.py", include_str!("../agents/purpose_agent.py"));
 pub const SHOW_PAGE: (&str, &str) = ("show_page_agent.py", include_str!("../agents/show_page_agent.py"));
 
 /// The standard home for this computer's controllers: `<openrappter home>/controllers` with its `registry.json`,

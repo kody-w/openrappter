@@ -511,3 +511,25 @@ fn signing_in_here_is_kept_here_and_never_in_the_persons_brainstem() {
     said(r.port, "hello");
     assert!(used().contains("tok-2"));
 }
+
+/// What the window shows while it waits is true: typing while an AI writes, stopped while an ability is at work.
+#[test]
+fn the_page_is_told_when_it_types_and_when_it_stops_to_look() {
+    let r = rig("pace", 4, 2000);
+    let ability = "import time\nclass Ability:\n    def __init__(self):\n        self.name = 'GardenNotes'\n        self.metadata = {'name': 'GardenNotes', 'description': 'x', 'parameters': {'type': 'object', 'properties': {}}}\n    def perform(self, **k):\n        time.sleep(0.4); return 'wet'\n";
+    std::fs::write(r.home.join("mind/agents/garden_agent.py"), ability).unwrap();
+    let told = std::sync::Mutex::new(vec![]);
+    let mind = r.home.join("mind");
+    let say = |v: Value| told.lock().unwrap().push((v["id"].as_str().unwrap().to_string(), v["is"].as_str().unwrap().to_string(), v["at"].as_str().unwrap().to_string()));
+    let a = openrappter::pace::tell(&mind, r.door.me(), "7", &say, || post(r.port, json!({"user_input": "use GardenNotes {}"})));
+    assert!(a.1["response"].as_str().unwrap().contains("wet"));
+    assert!(told.lock().unwrap().contains(&("7".into(), "looking".into(), "Garden Notes".into())), "{told:?}");
+    let slow = Mind { argv: Some(vec!["/bin/sh".into(), "-c".into(), "cat >/dev/null; sleep 0.5; echo '{\"content\": \"hi\"}'".into()]), ..Mind::own_sign_in() };
+    let r2 = rig_with("pace2", 4, 2000, vec![slow]);
+    told.lock().unwrap().clear();
+    let a = openrappter::pace::tell(&r2.home.join("mind"), r2.door.me(), "8", &say, || post(r2.port, json!({"user_input": "think hello"})));
+    assert_eq!(a.0, 200, "{a:?}");
+    assert!(told.lock().unwrap().iter().any(|t| t.1 == "typing"), "{told:?}");
+    assert_eq!(openrappter::pace::now(&mind, r.door.me()), None, "gone when it is over");
+    assert_eq!(openrappter::pace::now(&mind, "../x"), None);
+}

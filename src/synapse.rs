@@ -716,13 +716,18 @@ impl Synapse {
         let _ = std::fs::create_dir_all(book.parent().unwrap());
         let mut job = job_for(card, &hdir, book, &body);
         job["hops"] = hops.into();
-        if let Some(mut m) = minds { if let Some(s) = m.as_object_mut().and_then(|m| m.remove("stop")) { job["stop"] = s; } job["minds"] = m; }
+        if let Some(mut m) = minds {
+            for k in ["stop", "deck"] { if let Some(v) = m.as_object_mut().and_then(|m| m.remove(k)) { job[k] = v; } }
+            job["minds"] = m;
+        }
         if let (Some(r), Some(sha)) = (&card.repo, &card.sha) {
             let (src, fetched) = crate::synapse_repo::ensure(&self.state(), r, sha)?;
             if fetched { self.log("repo.fetched", serde_json::json!({"home": key, "repo": r, "sha": sha})); }
             job["source"] = src.display().to_string().into();
         }
         if let Some(r) = &raw { job["raw"] = r.clone(); }
+        // Said while it works, gone when it is over (pace.rs).
+        let _pace = (!look).then(|| crate::pace::Pace::new(&self.cfg.root, key)).flatten().inspect(|p| job["pace"] = p.0.display().to_string().into());
         let t0 = Instant::now();
         let prof = Profile::of(card, &self.cfg.kernel, self.cfg.layer.as_deref());
         let own = !prof.is_default(&self.cfg.kernel, self.cfg.layer.as_deref());

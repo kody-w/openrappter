@@ -58,7 +58,9 @@ impl WakeGate {
         g.next += 1;
         g.waiting.insert(me);
         loop {
-            if g.running < self.cap && g.waiting.first() == Some(&me) {
+            // Background work leaves one place free, so a person never waits for a seat because of it.
+            let most = if rank == PERSON { self.cap } else { (self.cap - 1).max(1) };
+            if g.running < most && g.waiting.first() == Some(&me) {
                 g.waiting.remove(&me);
                 g.running += 1;
                 self.cv.notify_all(); // there may be room for the next one too

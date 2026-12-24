@@ -1,4 +1,4 @@
-**OpenRappter 4.1.0.** One calm window drops from the 🦖: who you talk to, the talk, one box. Hold the round button and talk. The menu works again, and Quit means quit. If you have 4.0.0, please update.
+**OpenRappter 4.2.0.** It answers like a person: it reads, types, stops to look, types on. Give it a long job and go on talking: it works by itself, with its own deck of abilities, several jobs side by side, and shows you what came of it. And three raptrs wait for you: Rex for business, Bronto for your own life, Trike for what you build on the side.
 
 **What 4 brings.** The best of every OpenRappter, in one app.
 

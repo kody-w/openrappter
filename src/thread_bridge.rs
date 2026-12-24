@@ -106,6 +106,11 @@ fn openable(p: &str) -> Option<PathBuf> {
     (path.is_absolute() && !p.contains('\n') && path.exists()).then_some(path)
 }
 
+/// The page sees it read, type, stop and type on while the answer is awaited (pace.rs).
+fn paced(home: &Path, who: &str, id: &str, sink: &Sink, work: impl FnOnce() -> Value) -> Value {
+    crate::pace::tell(&home.join("mind"), who, id, &|ev| sink(crate::chat::event_script(&ev)), work)
+}
+
 /// One message from the page.
 pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
     let Ok(m) = serde_json::from_str::<Value>(raw) else { return vec![] };
@@ -133,7 +138,15 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
                 sink(crate::chat::reply_script(&id, result));
             }))]
         }
-        "herd" | "herd-computers" | "hatch" | "let-go" | "come-back" | "open-raptr" | "ask-raptr" => {
+        "ask-raptr" => {
+            let root = home.to_owned();
+            vec![Effect::Background(Box::new(move |sink| {
+                let who = m["key"].as_str().filter(|k| !k.is_empty()).map(String::from).unwrap_or_else(|| crate::herd::me(&root));
+                let r = paced(&root, &who, &id, sink, || crate::herd::handle(&root, &m));
+                sink(crate::chat::reply_script(&id, r))
+            }))]
+        }
+        "herd" | "herd-seen" | "first-herd" | "herd-computers" | "hatch" | "let-go" | "come-back" | "open-raptr" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::herd::handle(&root, &m)))))]
         }
@@ -212,7 +225,10 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let cwd = files.first().map(PathBuf::from).filter(|p| p.is_absolute())
                 .map(|p| if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) }).unwrap_or_else(crate::needs::home);
             let at = home.to_path_buf();
-            vec![Effect::Background(Box::new(move |sink: &Sink| sink(crate::chat::reply_script(&id, crate::chat::answer(&words, &files, &cwd, &crate::mind::own_mind_url(), &at)))))]
+            vec![Effect::Background(Box::new(move |sink: &Sink| {
+                let r = paced(&at, &crate::herd::me(&at), &id, sink, || crate::chat::answer(&words, &files, &cwd, &crate::mind::own_mind_url(), &at));
+                sink(crate::chat::reply_script(&id, r))
+            }))]
         }
         "signin" => vec![Effect::Background(sign_in_job(home.to_path_buf(), crate::premium::Curl, std::time::Duration::from_secs(1)))],
         _ => vec![],

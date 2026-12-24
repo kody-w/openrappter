@@ -196,7 +196,8 @@ fn a_web_page_cannot_reach_it() {
     assert_eq!(ask(&format!("Host: evil.example:{p}\r\n")), 403, "a name pointed at this computer");
     assert_eq!(ask(""), 403);
     assert_eq!(raw(p, &format!("POST /chat HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nContent-Length: 99999999999\r\n\r\n")).0, 413);
-    assert_eq!(raw(p, &format!("POST /login HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nContent-Length: 0\r\n\r\n")).0, 409, "signing in stays with the person's Brainstem");
+    assert_eq!(raw(p, &format!("POST /login HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nOrigin: https://evil.example\r\nContent-Length: 0\r\n\r\n")).0, 403, "no page starts a sign-in");
+    assert_eq!(raw(p, &format!("POST /models/set HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nContent-Length: 0\r\n\r\n")).0, 409, "the model is picked in the person's Brainstem");
 }
 
 #[test]

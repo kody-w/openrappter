@@ -60,7 +60,8 @@ fn take_turn(dir: &Path) -> std::io::Result<Turn> {
 
 #[cfg(not(unix))]
 fn take_turn(dir: &Path) -> std::io::Result<Turn> {
-    let f = std::fs::OpenOptions::new().append(true).create(true).open(dir.join(".lock"))?;
+    let f = std::fs::OpenOptions::new().read(true).append(true).create(true).open(dir.join(".lock"))?;   // Windows locks only what may be read
+    f.lock()?;
     Ok(Turn(f))
 }
 
@@ -83,7 +84,15 @@ impl std::fmt::Display for Said {
 
 fn held_by(r: &Value) -> String { format!("held by {} since {}", r["who"].as_str().unwrap_or("?"), r["since"].as_str().unwrap_or("?")) }
 
-fn read(p: &Path) -> std::io::Result<Value> { serde_json::from_slice(&std::fs::read(p)?).map_err(std::io::Error::other) }
+/// The one who got it makes the file and then fills it: a reader who comes in between waits for the words.
+fn read(p: &Path) -> std::io::Result<Value> {
+    for _ in 0..50 {
+        let b = std::fs::read(p)?;
+        if !b.is_empty() { return serde_json::from_slice(&b).map_err(std::io::Error::other); }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err(std::io::Error::other("it is empty"))
+}
 
 /// The record for this thing: the canonical spelling, or (for records made before paths were canonical) the exact one.
 fn find(dir: &Path, thing: &str) -> (String, PathBuf) {

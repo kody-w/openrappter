@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generate } from 'selfsigned';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sweepLive } from './index.js';
 import { askedFor, boxed, liveTrial, memberEnv, pace, standIns, unsafe } from './trial.js';
 
 vi.setConfig({ testTimeout: 120_000 }); // Above what a trial may take on a busy machine: up to 60 s of its own, 20 s for a last answer and 30 s to stop its gateway.
@@ -61,12 +62,15 @@ if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(joi
 
 describe.skipIf(process.platform === 'win32')('a live trial', () => {
   let root: string, tree: string, dir: string, base: string, cert: string;
+  beforeAll(() => { try { sweepLive(); } catch { /* What is left behind does not stop these. */ } });
   beforeAll(async () => { const made = await generate([{ name: 'commonName', value: 'x' }], { keySize: 2048 }); cert = JSON.stringify({ key: made.private, cert: made.cert }); });
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', tree, ...args], { encoding: 'utf8' }).trim();
   const source = () => join(tree, 'typescript', 'program.mjs');
   const change = (what: string, into: string) => writeFileSync(source(), readFileSync(source(), 'utf8').replace(what, into));
   beforeEach(() => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 't-')));
+    // Marked as the builder marks its own: a run that is killed ends none of its gateways, and the next sweep finds them by this and the name.
+    root = realpathSync(mkdtempSync(join(tmpdir(), 't-'))); // A short name: a socket lies in it.
+    writeFileSync(join(root, 'builder'), String(process.pid));
     tree = join(root, 'tree'); dir = join(root, 'm');
     mkdirSync(join(tree, 'typescript', 'src', 'lan'), { recursive: true });
     writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '// OPENRAPPTER_LAN_ALONE');
@@ -190,6 +194,25 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     const done = await liveTrial(tree, base, dir, 60_000, () => stop.abort(), stop.signal);
     expect(done).toEqual({ ran: ['main updated itself to the change, and its gateway answers'], unsure: 'stopped by hand' });
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
+  });
+
+  it('leaves nothing for good when these tests are killed: the next sweep ends the gateway and takes the folder away', async () => {
+    expect(readFileSync(join(root, 'builder'), 'utf8')).toBe(String(process.pid));
+    const gone = spawn(process.execPath, ['-e', '']);
+    await new Promise(done => gone.once('exit', done));
+    const entry = join(dir, 'install', 'typescript', 'dist', 'index.js');
+    mkdirSync(join(entry, '..'), { recursive: true });
+    writeFileSync(entry, 'setTimeout(() => {}, 600000)');
+    const gateway = spawn(process.execPath, [entry, '--daemon'], { stdio: 'ignore' });
+    try {
+      const ended = new Promise(done => gateway.once('exit', (_, signal) => done(signal)));
+      sweepLive();
+      expect(existsSync(entry)).toBe(true); // Whoever made it still runs.
+      writeFileSync(join(root, 'builder'), String(gone.pid));
+      sweepLive();
+      expect(existsSync(root)).toBe(false);
+      expect(await ended).toBe('SIGKILL');
+    } finally { gateway.kill('SIGKILL'); }
   });
 
   it('gives the member nothing of the owner\'s environment', () => {

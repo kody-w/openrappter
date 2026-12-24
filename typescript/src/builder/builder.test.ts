@@ -75,6 +75,14 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
+/** What of this program still runs, with the watchdogs beside it: a failure then says which of them did not do its part.
+ * One that has ended and that nobody has taken note of yet (Z) runs no more, although a signal to it is still accepted. */
+function left(pid: number): string[] {
+  const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,pgid=,stat=,args='], { encoding: 'utf8', maxBuffer: 2 ** 26 }).split('\n').map(row => row.trim());
+  const mine = rows.filter(row => row.startsWith(`${pid} `) && !/^\d+ +\d+ +\d+ +Z/.test(row));
+  return mine.length ? [...mine, ...rows.filter(row => row.includes('let root=0;'))].map(row => row.slice(0, 120)) : [];
+}
+
 describe.skipIf(process.platform === 'win32')('building a finding', () => {
   it('fixes, checks, has it read, and opens one pull request naming the finding', async () => {
     const f = note(home, 'stall', 'gateway', 'It stalled for 9 s')!;
@@ -578,7 +586,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     const pids = join(root, 'pids');
     expect(await run(['/bin/sh', '-c', `sleep 49 & echo $! > ${pids}; echo done`], root, 60_000)).toMatchObject({ code: 0, out: 'done\n' });
     const pid = Number(readFileSync(pids, 'utf8'));
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 10_000 });
   });
 
   it('publishes nothing when it is told to stop while the reader reads', async () => {
@@ -598,7 +606,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     writeFileSync(join(root, 'tool.cjs'), `const c=require('child_process').spawn('sleep',['47'],{detached:true,stdio:'ignore'});require('fs').writeFileSync(${JSON.stringify(pids)},String(c.pid));setTimeout(()=>{},60000)`);
     expect(await run([process.execPath, join(root, 'tool.cjs')], root, 3000)).toMatchObject({ code: null });
     const pid = Number(readFileSync(pids, 'utf8'));
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 10_000 });
   });
 
   it('does not wait for something the program left holding its output', async () => {
@@ -619,7 +627,7 @@ describe.skipIf(process.platform === 'win32')('building a finding', () => {
     const pid = Number(readFileSync(pids, 'utf8'));
     expect(() => process.kill(pid, 0)).not.toThrow();
     parent.kill('SIGKILL');
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 15_000 });
+    await vi.waitFor(() => expect(left(pid)).toEqual([]), { timeout: 15_000 });
   });
 
   it('cleans up when it is stopped by hand, and does not count that as a try', async () => {

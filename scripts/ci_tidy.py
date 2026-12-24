@@ -42,9 +42,24 @@ def outdated(runs, heads, main):
     return picked
 
 
+def jobs_of(base, run):
+    """The jobs of a run as its last attempt has them, each with `ids`: itself, and itself in the attempts before while it was cancelled there too.
+
+    An attempt that asks for one job again carries the others over as they were, but without the note that says why they ended."""
+    found = {}
+    tries = lines(f"{base}/actions/runs/{run}/jobs?filter=all&per_page=100", ".jobs[]|{id,name,conclusion,runner:.runner_name,attempt:.run_attempt}")
+    for job in sorted(tries, key=lambda job: -job.get("attempt", 1)):
+        last = found.setdefault(job["name"], {**job, "ids": []})
+        if not last.get("settled"):
+            last["ids"].append(job["id"])
+        last["settled"] = last.get("settled") or job["conclusion"] != "cancelled"
+    return list(found.values())
+
+
 def unserved(jobs, notes):
     """Jobs that ended without a machine ever taking them. One a person cancelled carries no such note."""
-    return [job for job in jobs if job["conclusion"] == "cancelled" and not job["runner"] and NO_MACHINE in notes(job["id"])]
+    return [job for job in jobs if job["conclusion"] == "cancelled" and not job["runner"]
+            and NO_MACHINE in next(filter(None, map(notes, job["ids"])), "")]
 
 
 def ask_again(base, shas, dry, workflow=WORKFLOW):
@@ -54,9 +69,7 @@ def ask_again(base, shas, dry, workflow=WORKFLOW):
                          ".workflow_runs[]|{id,conclusion,run_attempt,head_branch}"):
             if run["conclusion"] not in ("cancelled", "failure") or run["run_attempt"] >= ATTEMPTS:
                 continue
-            jobs = lines(f"{base}/actions/runs/{run['id']}/jobs?per_page=100",
-                         ".jobs[]|{id,name,conclusion,runner:.runner_name}")
-            for job in unserved(jobs, lambda id: gh(f"{base}/check-runs/{id}/annotations", "--jq", ".[].message")):
+            for job in unserved(jobs_of(base, run["id"]), lambda id: gh(f"{base}/check-runs/{id}/annotations", "--jq", ".[].message")):
                 print(f"{'would ask' if dry else 'ask'} again for {job['name']} on {run['head_branch']}: no machine took it")
                 if dry:
                     continue
@@ -76,8 +89,7 @@ def after_the_night(base, tip, dry):
     if not runs or runs[0]["status"] != "completed":
         return 0
     run = runs[0]
-    job = next((job for job in lines(f"{base}/actions/runs/{run['id']}/jobs?per_page=100", ".jobs[]|{id,name,conclusion,runner:.runner_name}")
-                if job["name"] == ON_A_MAC), None)
+    job = next((job for job in jobs_of(base, run["id"]) if job["name"] == ON_A_MAC), None)
     if not job:
         return 0
     failed = job["conclusion"] in ("failure", "timed_out")

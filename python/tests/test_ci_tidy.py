@@ -50,6 +50,8 @@ def answers(calls, fail=None, ended={}):
             return ended.get("trouble", turn())
         if "/dispatches" in path:
             return ""
+        if "/annotations" in path and isinstance(ended.get("annotations"), dict):
+            return ended["annotations"].get(path.split("check-runs/")[1].split("/")[0], "")
         if "status=completed" in path or "/jobs?" in path or "/annotations" in path:
             return ended.get(path.split("/")[-1].split("?")[0].split(" ")[0] if "head_sha" not in path
                              else path.split("head_sha=")[1].split("&")[0], "")
@@ -129,6 +131,32 @@ def test_asks_again_for_the_mac_run_of_a_pull_request(monkeypatch, sha, expected
     monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r"])
     ci_tidy.main()
     assert reruns(calls) == expected
+
+
+@pytest.mark.parametrize("notes, expected", [
+    ({"11": GAVE_UP}, ["repos/o/r/actions/jobs/31/rerun"]),
+    ({"11": "The run was canceled by someone."}, []),
+    ({"21": "The run was canceled by someone.", "11": GAVE_UP}, []),  # The newest word counts.
+    ({"12": GAVE_UP}, []),  # That was another job, which has passed since.
+])
+def test_asks_for_the_second_job_too_which_the_next_attempt_only_carried_over(monkeypatch, notes, expected):
+    calls = []
+    job = lambda id, attempt, name, conclusion, runner="": json.dumps({"id": id, "attempt": attempt, "name": name, "conclusion": conclusion, "runner": runner})
+    ended = {**finished(3), "annotations": notes, "jobs": "\n".join([
+        job(11, 1, "tests", "cancelled"), job(12, 1, "install", "cancelled"),
+        job(21, 2, "tests", "cancelled"), job(22, 2, "install", "success", "a"),
+        job(31, 3, "tests", "cancelled"), job(32, 3, "install", "success", "a")])}
+    monkeypatch.setattr(ci_tidy, "gh", answers(calls, ended=ended))
+    monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r"])
+    ci_tidy.main()
+    assert reruns(calls) == expected
+
+
+def test_does_not_take_an_older_note_for_a_job_that_had_a_machine_since(monkeypatch):
+    jobs = [{"id": 31, "attempt": 3, "name": "tests", "conclusion": "cancelled", "runner": ""}, {"id": 21, "attempt": 2, "name": "tests", "conclusion": "failure", "runner": "a"},
+            {"id": 11, "attempt": 1, "name": "tests", "conclusion": "cancelled", "runner": ""}]
+    monkeypatch.setattr(ci_tidy, "lines", lambda *_: jobs)
+    assert ci_tidy.unserved(ci_tidy.jobs_of("repos/o/r", 9), lambda id: GAVE_UP if id == 11 else "") == []
 
 
 def test_leaves_a_run_that_passed_alone(monkeypatch):

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UpdateAgent } from '../agents/UpdateAgent.js';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { buildLines, builds, follow, type Follow } from './follow.js';
 import { says } from './says.js';
@@ -92,6 +93,23 @@ describe('self-update', () => {
     commit(install, 'mine.txt', 'local');
     expect(await check(home, install)).toMatchObject({ status: 'diverged', ahead: 1 });
     expect(await check(home, join(root, 'nowhere'))).toMatchObject({ status: 'no-checkout' });
+  });
+
+  it('gives the same answer in a chat: a newer build is out, whatever the version number says', async () => {
+    const ask = async (action: string) => JSON.parse(await new UpdateAgent(install).perform({ action })) as Record<string, string>;
+    const from = sh(install, 'rev-parse', 'HEAD');
+    expect(await ask('check')).toMatchObject({ status: 'up_to_date', build: short(from) });
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    const said = await ask('check');
+    expect(said).toMatchObject({ status: 'update_available', build: short(from), newest_build: short(to) });
+    expect(said.message).toContain('1 commit(s) newer');
+    storeState(home, { ...updateState(home), bad: { [to]: { at: Date.now(), reason: 'the gateway did not start' } } });
+    expect((await ask('check')).message).toContain('put back: the gateway did not start');
+    commit(install, 'mine.txt', 'local');
+    expect(await ask('check')).toMatchObject({ status: 'diverged', message: expect.stringContaining('its own commits') });
+    expect(await ask('update')).toMatchObject({ status: 'success', restart_needed: false }); // Nothing to take: none is started.
+    expect(sh(install, 'log', '--format=%s', '-1')).toBe('mine.txt: local');
+    expect(JSON.parse(await new UpdateAgent(join(root, 'nowhere')).perform({}))).toMatchObject({ status: 'error' });
   });
 
   it('builds beside the running copy, swaps, restarts, and keeps the previous build', async () => {

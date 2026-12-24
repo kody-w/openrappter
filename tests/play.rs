@@ -125,7 +125,7 @@ fn a_job_hears_what_the_person_says_to_it() {
     let e = over(&r, &p);
     let heard = talk(&e).iter().filter(|t| t.0 == "user" && t.1.contains("- Leave out the third quote.")).count();
     assert_eq!((e.state.as_str(), heard, &e.told), ("done", 1, &vec!["Leave out the third quote.".to_string()]), "once, and kept");
-    assert!(!play::tell(&r.home, &p.id, "too late") && !play::tell(&r.home, "../x", "x") && !play::tell(&r.home, &p.id, " "));
+    assert!(!play::tell(&r.home, "../x", "x") && !play::tell(&r.home, &p.id, " "));
     // A job that waits for the person takes their words for the answer, and its card goes.
     let p = play::start(&r.home, "ask me", None).unwrap();
     until("its card", || now(&r, &p).state == "asks");
@@ -134,6 +134,50 @@ fn a_job_hears_what_the_person_says_to_it() {
     assert_eq!((e.state.as_str(), std::fs::read_dir(r.home.join("needs")).unwrap().count()), ("done", 0), "{e:?}");
     assert!(talk(&e).iter().any(|t| t.0 == "user" && t.1.contains("You had asked for: the red key.") && t.1.contains("- It answered: the shed.")));
     assert!(std::fs::read_dir(r.home.join("mind/plays")).unwrap().flatten().all(|f| f.path().extension().is_some_and(|x| x == "json" || x == "md")), "only the job and what came of it stay");
+}
+
+#[test]
+fn a_finished_job_is_taken_further_with_all_it_knew() {
+    let r = rig("further", 3);
+    let p = play::start(&r.home, "count 2", None).unwrap();
+    let first = over(&r, &p);
+    let waits = openrappter::chat::inbox(&r.home);
+    assert_eq!((waits.len(), &waits[0]["job"]), (1, &json!(p.id)));
+    assert!(play::tell(&r.home, &p.id, "Now do the garden too."));
+    assert!(now(&r, &p).live() && openrappter::chat::inbox(&r.home).is_empty(), "what it made waits no more: it is at it again");
+    let e = over(&r, &p);
+    assert_eq!((e.state.as_str(), &e.home, e.turns, e.from, &e.told), ("done", &first.home, 3, 2, &vec!["Now do the garden too.".to_string()]));
+    let talk = openrappter::transcript::said_before(&openrappter::herd::talks(&r.home, &e.home), &p.id, 99);
+    assert_eq!(talk.len(), 6, "one talk, going on");
+    assert!(talk[4].1.contains("- Now do the garden too.") && openrappter::chat::inbox(&r.home).len() == 1);
+    // One that was stopped, too.
+    let p = play::start(&r.home, "forever", None).unwrap();
+    until("it began", || now(&r, &p).line == "Beginning");
+    assert!(play::stop(&r.home, &p.id)); over(&r, &p);
+    until("its stop sign went", || !r.home.join(format!("mind/plays/{}.stop", p.id)).exists());
+    assert!(play::tell(&r.home, &p.id, "go on after all") && now(&r, &p).live());
+}
+
+#[test]
+fn a_raptr_takes_a_job_with_what_it_is_and_remembers() {
+    let r = rig("rex", 3);
+    let rex = one_mind::hatch(&r.home, "\n\nYou are Rex, for business.\n").unwrap();
+    let at = r.home.join("mind/homes").join(&rex);
+    std::fs::write(at.join("raptr.json"), r#"{"name": "Rex"}"#).unwrap();
+    std::fs::write(at.join("memory/notes.txt"), "the client is Ada\n").unwrap();
+    std::fs::write(at.join("agents/tides_agent.py"), agent("Tides")).unwrap();
+    let p = play::start_as(&r.home, "forever about the tides", None, &rex).unwrap();
+    until("its first step", || now(&r, &p).line == "Beginning");
+    let own = r.home.join("mind/homes").join(now(&r, &p).home);
+    assert_ne!(own, at, "it works beside its raptr, which can be talked to meanwhile");
+    assert_eq!(std::fs::read_to_string(own.join("memory/notes.txt")).unwrap(), "the client is Ada\n");
+    assert!(std::fs::read_to_string(own.join("soul.md")).unwrap().contains("You are Rex, for business."));
+    assert!(r.home.join("mind/decks").join(&p.id).join("tides_agent.py").is_file(), "its raptr's own card is in the hand");
+    assert_eq!(play::handle(&r.home, &json!({"t": "jobs"}))["jobs"][0]["by"], "Rex");
+    assert!(play::stop(&r.home, &p.id)); over(&r, &p);
+    let told = openrappter::transcript::said_before(&openrappter::herd::talks(&r.home, &rex), openrappter::chat::WINDOW, 9);
+    assert!(told.len() == 1 && told[0].0 == "assistant" && told[0].1.contains("forever about the tides"), "its raptr knows what came of it: {told:?}");
+    assert!(at.is_dir() && at.join("memory/notes.txt").is_file(), "the raptr stays as it was");
 }
 
 #[test]

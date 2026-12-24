@@ -105,6 +105,33 @@ impl Abilities {
         names
     }
 
+    /// Whether it learned this ability by itself (and still has it).
+    pub fn by_itself(&self, file: &str) -> bool {
+        self.read().iter().filter(|v| v["state"] != "taken back").flat_map(|v| v["files"].as_array().cloned().unwrap_or_default())
+            .any(|f| f["file"].as_str().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == file)))
+    }
+    /// The person takes one ability away: it is kept aside, not deleted. Returns the word to put it back with.
+    pub fn put_away(&self, p: &Path) -> Result<String, String> {
+        let _one = self.lock();
+        let name = p.file_name().ok_or("That is no card.")?;
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0).to_string();
+        let aside = self.root.join("taken-back").join(format!("by-hand-{when}"));
+        std::fs::create_dir_all(&aside).and_then(|_| std::fs::write(aside.join("from.txt"), p.display().to_string())).and_then(|_| std::fs::rename(p, aside.join(name))).map_err(|e| format!("I couldn't put it away: {e}."))?;
+        Ok(when)
+    }
+    /// Back to where it was, unless something else is there by now.
+    pub fn put_back(&self, when: &str) -> Result<PathBuf, String> {
+        let _one = self.lock();
+        let gone = "That card is not here any more.";
+        if when.is_empty() || !when.bytes().all(|b| b.is_ascii_digit()) { return Err(gone.into()); }
+        let aside = self.root.join("taken-back").join(format!("by-hand-{when}"));
+        let to = PathBuf::from(std::fs::read_to_string(aside.join("from.txt")).map_err(|_| gone)?);
+        if to.exists() { return Err("Another card of that name is there now.".into()); }
+        if let Some(d) = to.parent() { let _ = std::fs::create_dir_all(d); }
+        std::fs::rename(aside.join(to.file_name().ok_or(gone)?), &to).map_err(|_| gone)?;
+        Ok(to)
+    }
+
     /// The newest step's files that no Python can read as an ability: a slip that would only be found much later.
     pub fn unreadable(&self, python: &Path) -> bool {
         let all = self.read();

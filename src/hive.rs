@@ -614,6 +614,7 @@ impl Hive {
     }
     /// Look in with every member now and then: jobs left for this machine, cards to show, new addresses.
     pub fn check_in(self: &Arc<Self>) {
+        self.lend_cards();
         let me = self.clone();
         std::thread::spawn(move || while !me.stopped.load(Ordering::SeqCst) {
             me.look_in();
@@ -774,11 +775,7 @@ impl Hive {
         // Never on the machine that asks: it would say yes to itself.
         let show = screen(&self.home).filter(|s| s.id != p.id).map(|s| (s, uuid()));
         if let Some((s, t)) = &show { self.shown.lock().unwrap().insert(t.clone(), (id.clone(), s.id.clone(), opts.len())); }
-        let offer = |card: Value| if let Some((s, t)) = &show {
-            if let Ok(r) = self.ask(s, "peer.card", json!({"ticket": t, "card": card}), Duration::from_secs(5)) {
-                if let Some(c) = r["reply"]["choice"].as_u64().filter(|c| r["ticket"] == t.as_str() && (1..=opts.len() as u64).contains(c) && r["reply"]["standIn"] != true) { answer_card(&self.home, &id, c as usize, &format!("the person, on {}", s.name)); }
-            }
-        };
+        let offer = |card: Value| if let Some((s, t)) = &show { self.offer(s, t, &id, opts.len(), card) };
         let card = json!({"title": format!("{} asks {} to do something", p.name, self.name()), "ctx": job, "expires": crate::jobs::now() + wait.as_secs_f64(), "class": "peer-task", "opts": opts.iter().map(|o| json!({"label": o})).collect::<Vec<_>>()});
         let mut next = Instant::now();
         let choice = loop {
@@ -795,6 +792,40 @@ impl Hive {
             Some(_) => Err("the person said no".into()),
             None => Err("nobody answered its card in time".into()),
         }
+    }
+    /// Lay one of this machine's cards before the person on the machine that shows them, and take the answer if there is one.
+    fn offer(&self, s: &Peer, ticket: &str, id: &str, opts: usize, card: Value) {
+        if let Ok(r) = self.ask(s, "peer.card", json!({"ticket": ticket, "card": card}), Duration::from_secs(5)) {
+            if let Some(c) = r["reply"]["choice"].as_u64().filter(|c| r["ticket"] == ticket && (1..=opts as u64).contains(c) && r["reply"]["standIn"] != true) { answer_card(&self.home, id, c as usize, &format!("the person, on {}", s.name)); }
+        }
+    }
+    /// A long job here that needs the person (play.rs) asks on that machine too. The first answer counts, wherever it is given.
+    pub fn lend_cards(self: &Arc<Self>) {
+        let me = self.clone();
+        let out: Arc<Mutex<std::collections::HashSet<String>>> = Default::default();
+        std::thread::spawn(move || while !me.stopped.load(Ordering::SeqCst) {
+            let s = if peers(&me.home).is_empty() { None } else { screen(&me.home) };
+            for c in s.iter().flat_map(|_| std::fs::read_dir(needs_dir(&me.home)).into_iter().flatten().flatten()).filter(|e| e.file_name().to_string_lossy().starts_with("play-")).filter_map(|e| load(&e.path())) {
+                let (Some(id), Some(s)) = (c["id"].as_str().filter(|_| c["source"] == "play").map(String::from), s.clone()) else { continue };
+                if !me.asks_still(&id) || !out.lock().unwrap().insert(id.clone()) { continue; }
+                let (me, out) = (me.clone(), out.clone());
+                std::thread::spawn(move || { me.lend(&s, &id, &c); out.lock().unwrap().remove(&id); });
+            }
+            for _ in 0..8 { if me.stopped.load(Ordering::SeqCst) { return; } std::thread::sleep(Duration::from_millis(250)); }
+        });
+    }
+    fn asks_still(&self, id: &str) -> bool { let d = needs_dir(&self.home); d.join(format!("{id}.json")).exists() && !d.join(format!("{id}.answer.json")).exists() }
+    fn lend(&self, s: &Peer, id: &str, c: &Value) {
+        let (ticket, opts) = (uuid(), c["opts"].as_array().cloned().unwrap_or_default());
+        self.shown.lock().unwrap().insert(ticket.clone(), (id.to_string(), s.id.clone(), opts.len()));
+        let card = json!({"title": c["title"], "ctx": c["ctx"], "expires": crate::jobs::now() + DAY, "class": "play", "opts": opts.iter().map(|o| json!({"label": o["label"]})).collect::<Vec<_>>()});
+        let mut next = Instant::now();
+        while self.asks_still(id) && !self.stopped.load(Ordering::SeqCst) {
+            if Instant::now() >= next { self.offer(s, &ticket, id, opts.len(), card.clone()); next = Instant::now() + Duration::from_secs(10); }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        self.shown.lock().unwrap().remove(&ticket);
+        self.offer(s, &ticket, id, opts.len(), Value::Null);
     }
     /// Show another member's card here. Some: it was answered (or is over).
     fn show(&self, p: &Peer, offer: &Value) -> Option<Value> {

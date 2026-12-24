@@ -30,6 +30,9 @@ fn read(home: &Path, id: &str) -> Option<Value> {
     serde_json::from_slice::<Value>(&std::fs::read(file(home, id)).ok()?).ok().filter(|v| v["turns"].is_array())
 }
 
+/// One writer at a time.
+static ONE: Mutex<()> = Mutex::new(());
+
 /// The last `limit` turns of a conversation, oldest first, as (role, words).
 pub fn said_before(home: &Path, id: &str, limit: usize) -> Vec<(String, String)> {
     let all: Vec<_> = read(home, id).and_then(|v| v["turns"].as_array().cloned()).unwrap_or_default().iter().filter_map(|t| {
@@ -61,9 +64,16 @@ pub fn begin(home: &Path, id: &str, words: &str) {
     if let Err(e) = made { eprintln!("could not keep the chat: {e}"); }
 }
 
+/// Something the other side says by itself, in a talk that may be under way already.
+pub fn add(home: &Path, id: &str, words: &str) {
+    let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut whole) = read(home, id).filter(|v| v["turns"].is_array()) else { drop(_g); return begin(home, id, words) };
+    if let Some(t) = whole["turns"].as_array_mut() { t.push(json!({"role": "assistant", "content": words, "session_id": id, "timestamp": crate::hold::now_iso()})); }
+    if let Err(e) = crate::kept::write_private(&file(home, id), format!("{whole:#}").as_bytes()) { eprintln!("could not keep the chat: {e}"); }
+}
+
 /// Add one ask and its answer. Never in the way of an answer: a disk that is full or shut is only said in the log.
 pub fn keep(home: &Path, id: &str, alone: bool, asked: &str, reply: &Value) {
-    static ONE: Mutex<()> = Mutex::new(());
     let _g = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let name = if alone { format!("once_{id}") } else { id.to_string() };
     let now = crate::hold::now_iso();

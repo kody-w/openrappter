@@ -564,19 +564,29 @@ impl Driver {
     pub fn ready_probe(&self) -> impl Fn() -> bool + Send + 'static { let v = self.view.clone(); move || v.lock().map(|p| p.ready).unwrap_or(false) }
 }
 
-/// Listen while `line` is said (turn.rs). The moment somebody talks over it the voice stops; when they have finished, what
-/// they said is the next question. Returns what to call when the line is over: it waits only for a person still talking.
-fn talk_over(senses: Arc<dyn Senses>, back: std::sync::mpsc::Sender<CreatureEvent>, line: &str, speaker: Arc<Mutex<crate::narrate::Speaker>>) -> impl FnOnce() {
+/// Listen while `line` is said (turn.rs). The moment somebody talks over it the voice stops. `theirs` gets the person's words
+/// as they come, and whether these are the first. Returns what to call when the line is over: it waits only for a person
+/// still talking, and gives what they said. `Some(None)`: they only wanted it quiet.
+pub fn hear_over(senses: Arc<dyn Senses>, line: &str, theirs: impl Fn(Option<String>, bool) + Send + Sync + 'static) -> impl FnOnce() -> Option<Option<String>> {
     use std::time::Instant;
-    static ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+    // There is one pair of ears. A line that began later has them: the one before it does not switch them off as it ends.
+    static LAST: Mutex<i64> = Mutex::new(0);
     let floor = Arc::new(Mutex::new(crate::turn::Floor::saying(line)));
     let f = floor.clone();
-    let id = ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    *last += 1;
+    let id = *last;
     let on = senses.over(id, Arc::new(move |_, words| {
-        if f.lock().unwrap().hear(&words, Instant::now()) == crate::turn::Heard::CutIn { crate::voice::stop(); speaker.lock().unwrap().clear(); }
+        let mut f = f.lock().unwrap();
+        let first = f.hear(&words, Instant::now()) == crate::turn::Heard::CutIn;
+        if first { crate::voice::stop(); }
+        let said = f.theirs().then(|| f.asked());
+        drop(f);
+        if let Some(a) = said { theirs(a, first); }
     }));
+    drop(last);
     move || {
-        if !on { return; }
+        if !on { return None; }
         let end = Instant::now() + Duration::from_secs(60);
         loop {
             let f = floor.lock().unwrap();
@@ -584,10 +594,15 @@ fn talk_over(senses: Arc<dyn Senses>, back: std::sync::mpsc::Sender<CreatureEven
             drop(f);
             std::thread::sleep(Duration::from_millis(50));
         }
-        senses.over_done();
+        { let last = LAST.lock().unwrap_or_else(|e| e.into_inner()); if *last == id { senses.over_done(); } }
         let f = floor.lock().unwrap();
-        if f.theirs() { let _ = back.send(CreatureEvent::CutIn(f.asked().unwrap_or_default())); }
+        f.theirs().then(|| f.asked())
     }
+}
+/// The same for the creature: what they said is the next question.
+fn talk_over(senses: Arc<dyn Senses>, back: std::sync::mpsc::Sender<CreatureEvent>, line: &str, speaker: Arc<Mutex<crate::narrate::Speaker>>) -> impl FnOnce() {
+    let over = hear_over(senses, line, move |_, first| if first { speaker.lock().unwrap().clear(); });
+    move || if let Some(asked) = over() { let _ = back.send(CreatureEvent::CutIn(asked.unwrap_or_default())); }
 }
 
 /// The creature's look on the icon by the clock (or in the menu bar): the dino of the old OpenRappterBar, one set of

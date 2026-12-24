@@ -17,7 +17,7 @@ on your computer, and asks before it does anything new. Free for people and AI a
 3. Ask for something in plain words, or hold Option and Space and say it.
 
 Nothing has to be installed first. A new computer without a Brainstem or Python gets a copy of its own at the first start;
-that takes a minute or two, once.
+that takes less than a minute on a good line, once.
 
 **Something wrong?** Say "something's wrong". Your report is not sent by itself.
 

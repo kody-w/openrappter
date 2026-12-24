@@ -107,6 +107,7 @@ pub mod swap;
 pub mod pack_engine;
 pub mod herd;
 pub mod play;
+pub mod clock;
 pub mod pace;
 pub mod budge;
 pub mod hive;

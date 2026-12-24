@@ -52,6 +52,17 @@ pub fn at(secs: f64, offset: i64) -> String {
 pub fn offset() -> i64 {
     #[cfg(not(windows))]
     if let Ok(o) = std::process::Command::new("date").arg("+%z").output() { if let Some(v) = parse_offset(&String::from_utf8_lossy(&o.stdout)) { return v; } }
+    #[cfg(windows)]
+    {   // Asking takes a moment there, so it is asked again every ten minutes only.
+        static KNOWN: std::sync::Mutex<Option<(std::time::Instant, i64)>> = std::sync::Mutex::new(None);
+        let mut k = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((t, v)) = *k { if t.elapsed().as_secs() < 600 { return v; } }
+        let v = std::process::Command::new("powershell").args(["-NoProfile", "-Command", "[int][TimeZoneInfo]::Local.GetUtcOffset([DateTime]::Now).TotalSeconds"]).output().ok()
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok()).unwrap_or(0);
+        *k = Some((std::time::Instant::now(), v));
+        return v;
+    }
+    #[allow(unreachable_code)]
     0
 }
 

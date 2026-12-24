@@ -160,9 +160,12 @@ fn say_built_in_with(text: &str, twin: bool) -> Result<(), String> {
     if words.is_empty() { return Err("There were no words to say.".into()); }
     stop();
     // A test or a proof makes no sound: it takes as long as the words would.
-    if !crate::no_ui::allowed() && cfg!(unix) {
-        *NOW.lock().unwrap_or_else(|e| e.into_inner()) = Command::new("sleep").arg(format!("{:.1}", words.split_whitespace().count() as f64 / 2.8)).spawn().ok();
-        begins(words.split_whitespace().count() as f64 / 2.8);
+    if !crate::no_ui::allowed() {
+        let takes = words.split_whitespace().count() as f64 / 2.8;
+        // Windows has no `sleep`: one ping a second, to itself.
+        let mut quiet = if cfg!(windows) { let mut c = Command::new("ping"); c.args(["-n", &format!("{}", takes.ceil() as u64 + 1), "127.0.0.1"]); c } else { let mut c = Command::new("sleep"); c.arg(format!("{takes:.1}")); c };
+        *NOW.lock().unwrap_or_else(|e| e.into_inner()) = quiet.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+        begins(takes);
         wait();
         return Ok(());
     }

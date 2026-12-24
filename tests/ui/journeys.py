@@ -41,20 +41,25 @@ window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
   else if (m.t === 'past') r = {turns: f.past};
   else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; if (f.learned && m.t === 'ask-raptr') r = {...r, raptr: {...f.learned, key: m.key}}; wait = f.slow || 5; }
   else if (m.t === 'budge') r = {ok: !f.over};
-  else if (m.t === 'jobs') r = {ok: true, jobs: f.jobs || []};
+  else if (m.t === 'jobs') r = {ok: true, jobs: f.jobs || [], planned: f.planned || []};
+  else if (m.t === 'job-now') { f.jobs = [{key: 'play-9', job: f.planned[0].job, last: '', is: 'reading', at: '', cards: []}]; r = {ok: true}; }
   else if (m.t === 'tell-job') r = {ok: !f.over};
+  else if (m.t === 'stop-job' && m.key.indexOf('clock-') === 0) f.planned = f.planned.filter(j => j.key !== m.key);
   else if (m.t === 'stop-job') f.jobs = f.jobs.map(j => j.key === m.key ? {...j, is: 'stopping'} : j);
   else if (m.t === 'inbox') r = {items: f.inbox};
   else if (m.t === 'inbox-act') f.inbox = f.inbox.filter(function (x) { return x.id !== m.item; });
   else if (m.t === 'herd') r = {ok: true, cards: f.cards, raptrs: f.herd.map(h => h.kind === 'computer' ? h : ({...h, cards: f.cards.filter(c => !c.only || c.only === h.name).map(c => ({...c, own: !!c.only}))}))};
+  else if (m.t === 'give-card') { var c0 = f.cards.filter(c => c.file === m.card)[0], to = f.herd.filter(h => h.key === m.to)[0]; f.cards = f.cards.concat([{...c0, ready: true, only: to.name, loose: true}]); r = {ok: true, sentence: to.name + ' has ' + c0.name + ' now.'}; }
+  else if (m.t === 'forget-card') { var who = f.herd.filter(h => h.key === m.key)[0], gone = f.cards.filter(c => c.file === m.card && c.only === who.name)[0]; f.aside = gone; f.cards = f.cards.filter(c => c !== gone); r = {ok: true, back: '7', sentence: who.name + ' forgot ' + gone.name + '. It is kept aside, not deleted.'}; }
+  else if (m.t === 'card-back') { f.cards = f.cards.concat([f.aside]); r = {ok: true}; }
   else if (m.t === 'herd-computers') r = {ok: true, computers: [{key: 'p1', here: false, words: 'asleep since last night'}]};
   else if (m.t === 'helpers') r = {helpers: f.old};
   else if (m.t === 'interruptions') r = {chats: f.stopped, wingman: true};
   else if (m.t === 'preview-chat') r = {key: m.key, digest: 'x', preview: 'p', count: 2, name: 'n'};
   else if (m.t === 'keep-chat' || m.t === 'open-helper') r = {key: 'd'.repeat(32), name: 'Qwertzu', provider: 'Grok', turns: [{role: 'user', content: 'hello'}, {role: 'assistant', content: 'Hi.'}]};
   else if (m.t === 'open-raptr') { var x = f.herd.filter(function (h) { return h.key === m.key; })[0]; r = {key: x.key, name: x.name, about: x.about, dino: x.dino, own: x.own, newborn: x.newborn, raptr: true, provider: x.kind === 'computer' ? 'another computer' : '', turns: x.newborn ? [{role: 'assistant', content: "Hi! I'm Fern. I just hatched.\\n\\nWhat am I here for?"}] : []}; }
-  else if (m.t === 'ears') r = m.on ? f.ears : {ok: true, words: f.heard};
-  else if (m.t === 'speak') { wait = m.words ? 400 : 5; if (m.words && f.cut !== undefined) r = {ok: true, heard: f.cut}; }
+  else if (m.t === 'ears') r = m.on ? f.ears : {ok: true, words: f.once ? f.once.shift() || '' : f.heard};
+  else if (m.t === 'speak') { wait = m.words ? 400 : 5; if (m.words && f.cut !== undefined) r = {ok: true, heard: f.cut}; if (m.over && (f.over_it || []).length) r = {ok: true, heard: 'Here is', asked: f.over_it.shift()}; }
   if (r) setTimeout(function () { r = JSON.parse(JSON.stringify(r)); r.id = m.id; rappter.reply(r); }, wait);
 }}}};"""
 J = []
@@ -139,6 +144,21 @@ def it_knows_how_far_its_voice_came_when_it_was_cut_off(ctx):
     ask(pg, "thanks", ".them >> nth=2"); assert [m.get("heard") for m in sent(pg, "desk")] == [None, "First you take the", None], sent(pg, "desk")
 
 @journey
+def a_finished_job_is_taken_further_from_what_it_made(ctx):
+    done = dict(ITEM, id="t9", title="Compare the three quotes for the roof", job="play-1")
+    pg = page(ctx, inbox=[done, ITEM]); pg.click("#forYouBtn"); pg.wait_for_selector("#items li >> nth=1"); assert pg.locator("#items .tell").count() == 1, "only work of a long job"
+    shot(pg, "3h-further"); plain(pg); pg.fill("#items .tell", "Now write them a no"); pg.evaluate("__f.jobs = [{key: 'play-1', job: 'Compare the three quotes for the roof', last: 'Taking it up again', is: 'resting', at: '', cards: []}]")
+    pg.press("#items .tell", "Enter"); until(pg, "document.querySelectorAll('#items li').length === 1 && document.querySelector('#plays li')"); assert sent(pg, "tell-job")[0]["words"] == "Now write them a no" and pg.inner_text("#forYouBtn") == "1 for you"
+
+@journey
+def a_job_on_a_clock_is_seen_done_now_and_stopped(ctx):
+    pg = page(ctx, planned=[{"key": "clock-1", "job": "Look at the prices for the gutters", "when": "Every Monday at 08:00", "next": "Monday 28 December", "by": "Rex"}])
+    tell(pg, {"type": "jobs", "n": 0, "planned": 1}); assert pg.inner_text("#jobsBtn") == "1 planned"; pg.click("#jobsBtn"); pg.wait_for_selector("#plays li"); t = pg.inner_text("#plays")
+    assert "Every Monday at 08:00, Rex does it" in t and "Next: Monday 28 December" in t, t; shot(pg, "3i-planned"); plain(pg)
+    pg.click("text=Do it now"); pg.wait_for_selector("#plays li >> nth=1"); assert sent(pg, "job-now")[0]["key"] == "clock-1"; tell(pg, {"type": "jobs", "n": 1, "planned": 1}); assert pg.inner_text("#jobsBtn") == "1 job"
+    pg.click("[data-key=clock-1] >> text=Stop"); pg.click("text=Yes, stop it"); until(pg, "!document.querySelector('[data-key=clock-1]')"); assert sent(pg, "stop-job")[0]["key"] == "clock-1"
+
+@journey
 def words_that_come_a_moment_too_late_are_a_question_of_their_own(ctx):
     pg = page(ctx, slow=600, over=True); ask(pg, "one", ".dots"); ask(pg, "two", ".dots"); until(pg, "__sent.filter(m => m.t === 'desk').length === 2")
     assert pg.locator(".me").count() == 2, "said once, shown once"; until(pg, "!document.querySelector('.dots')"); assert pg.inner_text("#now") == "Awake"
@@ -188,10 +208,10 @@ def a_long_answer_comes_one_message_after_the_other_and_never_holds_anyone_up(ct
 @journey
 def long_jobs_are_seen_and_stopped_from_the_window(ctx):
     jobs = [{"key": "play-1", "job": "Compare the three quotes for the roof", "last": "I read two of the three quotes. The second one is missing the price for the gutters.", "is": "looking", "at": "Folder Digest", "cards": ["Folder Digest", "Show Page"]},
-            {"key": "play-2", "job": "Watch the ticket page until Friday", "last": "", "is": "resting", "at": "", "cards": []}]
+            {"key": "play-2", "job": "Watch the ticket page until Friday", "last": "", "is": "resting", "at": "", "cards": ["Show Page"], "by": "Rex"}]
     pg = page(ctx, jobs=jobs); assert pg.is_hidden("#jobsBtn"), "no job, no word about it"
     tell(pg, {"type": "jobs", "n": 2}); assert pg.inner_text("#jobsBtn") == "2 jobs" and pg.inner_text("#now") == "Awake"; shot(pg, "3f-jobs")
-    pg.click("#jobsBtn"); pg.wait_for_selector("#plays li >> nth=1"); t = pg.inner_text("#plays"); assert "Looking at Folder Digest" in t and "With Folder Digest, Show Page" in t and "It has just begun." in t, t
+    pg.click("#jobsBtn"); pg.wait_for_selector("#plays li >> nth=1"); t = pg.inner_text("#plays"); assert "Looking at Folder Digest" in t and "With Folder Digest, Show Page" in t and "It has just begun." in t and "Rex with Show Page" in t, t
     assert pg.locator(".empty").count() == 0; plain(pg); shot(pg, "3g-jobs-open")
     pg.fill("#plays .tell >> nth=0", "Leave out the third one"); pg.wait_for_timeout(1700); assert pg.input_value("#plays .tell >> nth=0") == "Leave out the third one", "looking again takes no words away"
     pg.press("#plays .tell >> nth=0", "Enter"); until(pg, "document.querySelector('#plays .tell').value === ''"); assert sent(pg, "tell-job")[0] | {"id": 0} == {"id": 0, "t": "tell-job", "key": "play-1", "words": "Leave out the third one"}, sent(pg, "tell-job")
@@ -233,6 +253,42 @@ def a_tap_listens_until_the_next_press(ctx):
     pg = page(ctx); pg.click("#go"); assert pg.inner_text("#now") == "Listening" and len(sent(pg, "ears")) == 1
     pg.click("#go"); pg.wait_for_selector(".me"); assert [m["on"] for m in sent(pg, "ears")] == [True, False]
     until(pg, "document.getElementById('now').textContent === 'Speaking'"); pg.keyboard.press("Escape"); assert sent(pg, "speak")[-1]["words"] == ""
+
+NOW = "document.getElementById('now').textContent === '%s'"
+def says(pg, words):
+    """The person says this while it listens, and is quiet after it."""
+    pg.evaluate("w => { __f.once.push(w) }", words); tell(pg, {"type": "hear", "words": words})
+def talk(ctx, words="What's my week like?", **kw):
+    pg = page(ctx, once=[], **kw); pg.click("#go"); says(pg, words); until(pg, "__sent.some(m => m.t === 'desk')"); return pg
+
+@journey
+def a_tap_begins_a_talk_that_goes_back_and_forth(ctx):
+    pg = talk(ctx); until(pg, NOW % "Speaking"); assert sent(pg, "speak")[0]["over"] is True, "it hears while it speaks"
+    until(pg, NOW % "Listening"); shot(pg, "8b-back-and-forth"); says(pg, "And on Friday?"); until(pg, "__sent.filter(m => m.t === 'desk').length === 2")
+    until(pg, NOW % "Speaking"); until(pg, NOW % "Listening"); says(pg, "That\u2019s all."); until(pg, NOW % "Awake"); pg.wait_for_timeout(200)
+    assert len(sent(pg, "desk")) == 2 and pg.inner_text("#now") == "Awake", "that's all ends the talk"
+
+@journey
+def talking_over_it_is_the_next_question(ctx):
+    pg = talk(ctx, over_it=["No, next week"]); until(pg, NOW % "Speaking"); tell(pg, {"type": "hear", "over": True, "words": "No, next"}); assert pg.inner_text("#now") == "Listening", "it sees that somebody talks"
+    until(pg, "__sent.filter(m => m.t === 'desk').length === 2"); d = sent(pg, "desk")[1]; assert d["words"] == "No, next week" and d["heard"] == "Here is", d
+
+@journey
+def only_quiet_please_asks_nothing_and_it_listens_on(ctx):
+    pg = talk(ctx, over_it=[""]); until(pg, NOW % "Speaking"); until(pg, NOW % "Listening"); assert len(sent(pg, "desk")) == 1
+
+@journey
+def in_a_talk_it_hears_you_while_it_works(ctx):
+    pg = talk(ctx, slow=2600); assert pg.inner_text("#now") == "Thinking"; says(pg, "And the weekend too"); assert pg.inner_text("#now") == "Listening"
+    until(pg, "__sent.some(m => m.t === 'budge')"); assert sent(pg, "budge")[0]["words"] == "And the weekend too"; until(pg, NOW % "Speaking"); assert len(sent(pg, "desk")) == 1
+
+@journey
+def a_press_or_escape_ends_a_talk(ctx):
+    for end in ("#go", "Escape"):
+        pg = talk(ctx); until(pg, NOW % "Speaking"); until(pg, NOW % "Listening")
+        if end == "#go": pg.click(end)
+        else: pg.keyboard.press(end)
+        until(pg, NOW % "Awake"); pg.wait_for_timeout(500); assert pg.inner_text("#now") == "Awake" and len(sent(pg, "desk")) == 1; pg.close()
 
 @journey
 def the_keys_of_the_app_hold_the_same_button(ctx):
@@ -288,6 +344,17 @@ def the_binder(ctx):
     for b in pg.evaluate("[...document.querySelectorAll('.card')].map(c => c.getBoundingClientRect()).map(r => r.width / r.height)"): assert abs(b - 63 / 88) < .01, b
     pg.fill("#find", "days"); assert pg.locator(".card").count() == 1; pg.click(".card"); shot(pg, "11-one-card"); pg.click("text=Use it")
     assert pg.inner_text("#handName") == "Day Counter"; ask(pg, "until June 21"); assert sent(pg, "ask-raptr")[0]["card"] == "Day Counter.py" and pg.is_hidden("#hand")
+
+@journey
+def a_card_is_given_to_a_raptr_and_taken_away_again(ctx):
+    only = {"file": "invoice_agent.py", "name": "Invoice", "about": "Writes a bill.", "ready": True, "shelf": None, "only": "Rex", "loose": True}
+    pg = page(ctx, cards=CARDS + [only]); pg.click("#cardsBtn"); pg.wait_for_selector(".card"); pg.click(".card >> nth=0"); assert pg.locator("text=Forget this").count() == 0, "what the app brings stays"; pg.keyboard.press("Escape")
+    pg.click("#tabs button:has-text('Rex')"); pg.click(".card:has-text('Invoice')"); assert "Give it to" in pg.inner_text("#big"); shot(pg, "11-give"); plain(pg)
+    pg.click("#big .give >> text=Bronto"); until(pg, "__sent.some(m => m.t === 'give-card')"); pg.wait_for_selector("text=Bronto has Invoice now."); g = sent(pg, "give-card")[0]; assert g["card"] == "invoice_agent.py" and g["key"] != g["to"]
+    pg.click("#tabs button:has-text('Bronto')"); pg.wait_for_selector(".card:has-text('Invoice')"); pg.click(".card:has-text('Invoice')"); pg.click("text=Forget this"); pg.wait_for_selector("text=Bronto forgot Invoice."); shot(pg, "11-forgot"); plain(pg)
+    pg.wait_for_timeout(60); assert pg.inner_text("#whose") == "What Bronto can do" and pg.locator(".card:has-text('Invoice')").count() == 0; pg.click("#big >> text=Put it back"); pg.wait_for_selector(".card:has-text('Invoice')")
+    # By hand: dragged onto the raptr's name.
+    pg.click("#tabs button:has-text('Rex')"); pg.wait_for_selector(".card:has-text('Invoice')"); pg.drag_and_drop(".card:has-text('Invoice')", "#tabs button:has-text('Trike')"); until(pg, "__sent.filter(m => m.t === 'give-card').length === 2")
 
 @journey
 def which_cards_each_raptr_has(ctx):

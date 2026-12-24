@@ -1,4 +1,6 @@
-**OpenRappter 4.4.0.** Talk while it works: what you say goes into the answer it is working on, and when you cut its voice off, it knows how much you heard. Tell a long job something on the way. And it is never signed out while your Brainstem is signed in.
+**OpenRappter 4.5.0.** Press the round button once and talk back and forth, hands free. Give a long job to one of your raptrs, and it does it with what it knows and its own cards. Put a job on a clock: "every Monday at 8, look at the prices". Take a finished job further with a few words. Give a raptr a card for good, or let it forget one.
+
+**New in 4.4.0.** Talk while it works: what you say goes into the answer it is working on, and when you cut its voice off, it knows how much you heard. Tell a long job something on the way. And it is never signed out while your Brainstem is signed in.
 
 **New in 4.3.0.** You can see each long job at work, and stop it. It answers like a person: it reads, types, stops to look, types on. Give it a long job and go on talking: it works by itself, with its own deck of abilities, several jobs side by side, and shows you what came of it. And three raptrs wait for you: Rex for business, Bronto for your own life, Trike for what you build on the side.
 

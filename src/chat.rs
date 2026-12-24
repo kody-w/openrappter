@@ -151,23 +151,23 @@ pub fn from_json(words: &str, mut v: Value) -> Value {
 }
 
 /// One waiting item as the page shows it. The title is what was made, never which pack made it.
-fn item_json(e: &crate::record::Event) -> Value {
+fn item_json(home: &Path, e: &crate::record::Event) -> Value {
     let draft = e.refs.iter().find(|r| Path::new(r).is_file()).and_then(|r| std::fs::read_to_string(r).ok());
     let title = e.what.split(" (receipt ").next().unwrap_or(&e.what).trim().to_string();
     let preview: String = draft.as_deref().unwrap_or("").lines().filter(|l| !l.trim().is_empty()).take(3).collect::<Vec<_>>().join("\n").chars().take(200).collect();
-    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs})
+    json!({"id": e.time, "title": title, "preview": preview, "draft": draft, "time": e.time, "files": e.refs, "job": e.refs.first().and_then(|r| crate::play::of_result(home, r))})
 }
 
 /// Finished work waiting for a yes, newest first (fix-voice's inbox, read from the Record).
 pub fn inbox(home: &Path) -> Vec<Value> {
-    let mut w: Vec<Value> = crate::inbox::waiting(home).iter().map(item_json).collect();
+    let mut w: Vec<Value> = crate::inbox::waiting(home).iter().map(|e| item_json(home, e)).collect();
     w.reverse();
     w
 }
 
 /// Items that finished after `last` (an item id), each as a `{type:"done", item}` push for the page.
 pub fn done_since(home: &Path, last: &str) -> Vec<Value> {
-    crate::inbox::since(home, last).iter().map(|e| json!({"type": "done", "item": item_json(e)})).collect()
+    crate::inbox::since(home, last).iter().map(|e| json!({"type": "done", "item": item_json(home, e)})).collect()
 }
 
 /// Approve, edit (new words written to the item's file, then approved) or discard one item, by its id.

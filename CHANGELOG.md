@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.5.0
+
+- **Give a job to a raptr.** Ask Rex for something long, and it is Rex who does it: with what Rex knows and Rex's own cards, while you go on talking to Rex. When it is over, Rex can tell you what came of it.
+- **Take a finished job further.** Under what it made, write what it should do next, or say it in the chat: it goes on with all it knew.
+- **Talk back and forth without holding a key.** Press the round button once and talk. It hears when you have finished, answers aloud and listens again. Talk over it and it stops and answers that. "That's all", a press, Escape or ten quiet seconds end it. Hold the button and it works as before. (Talking over it needs macOS 26.)
+- **A job on a clock.** "Every Monday at 8, look at the prices." It is a long job like any other: its own cards, seen in the same list, its result under "For you". Each time it knows what came of it the time before. If the computer slept at eight, it is done later that day. Do it now, or stop it, from the list.
+- **Say yes from the computer where you sit.** When a long job on another of your computers needs you, its question comes to the one that computer joined. The first answer counts, wherever you give it.
+- **Give a card to a raptr, for good.** Open a card and press the raptr's name, or drag the card onto it. That raptr has it from its next answer on.
+- **"Forget this."** A card a raptr has for itself, or one OpenRappter taught itself, can be taken away from the card. It is kept aside, and one press puts it back.
+- **A quicker first start.** On a computer with nothing here before, the first answer comes in about 12 seconds where it took 17 (measured on one Mac).
+- **Fixed:** on Windows, times in the record are those of your own clock.
+- **Fixed:** when the dinosaur and the window spoke right after each other, the second could no longer be talked over.
+
 ## 4.4.0
 
 - **Cut in.** Say or type more while it is still working, and it goes into the answer it is working on, as when you talk to a person. If the answer was finished in that moment, your words are answered right after it.

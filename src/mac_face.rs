@@ -384,11 +384,11 @@ fn chat_now(a: &App) {
     *told = now;
     drop(told);
     // How many long jobs are under way (play.rs), looked up every other second.
-    static JOBS: std::sync::Mutex<(Option<std::time::Instant>, usize)> = std::sync::Mutex::new((None, 0));
+    static JOBS: std::sync::Mutex<(Option<std::time::Instant>, (usize, usize))> = std::sync::Mutex::new((None, (0, 0)));
     let Ok(mut jobs) = JOBS.lock() else { return };
     if jobs.0.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) { return; }
-    let n = openrappter::play::all(&creature_home()).iter().filter(|p| p.live()).count();
-    if jobs.0.is_none() || n != jobs.1 { chat_js(a, &openrappter::chat::event_script(&serde_json::json!({"type": "jobs", "n": n}))); }
+    let n = (openrappter::play::all(&creature_home()).iter().filter(|p| p.live()).count(), openrappter::clock::all(&creature_home()).len());
+    if jobs.0.is_none() || n != jobs.1 { chat_js(a, &openrappter::chat::event_script(&serde_json::json!({"type": "jobs", "n": n.0, "planned": n.1}))); }
     *jobs = (Some(std::time::Instant::now()), n);
 }
 
@@ -417,6 +417,10 @@ fn chat_msg(a: &mut App, raw: &str) {
                 CHAT_HEARS.store(on, std::sync::atomic::Ordering::SeqCst);
                 let senses: Arc<dyn openrappter::senses::Senses> = if openrappter::no_ui::allowed() { Arc::new(openrappter::senses::MacSenses) } else { Arc::new(openrappter::senses::NoSenses) };
                 chat_job(openrappter::thread_bridge::ears(senses, on, id));
+            }
+            Effect::SayOver(words, id) => {
+                let senses: Arc<dyn openrappter::senses::Senses> = if openrappter::no_ui::allowed() { Arc::new(openrappter::senses::MacSenses) } else { Arc::new(openrappter::senses::NoSenses) };
+                chat_job(openrappter::thread_bridge::say_over(senses, creature_home(), words, id));
             }
             Effect::Answer { need, label } => {
                 if let Some(n) = a.creature.view().need.filter(|n| n.id == need) {

@@ -147,6 +147,28 @@ fn a_yes_can_come_from_another_machine() {
 }
 
 #[test]
+fn a_long_job_that_needs_the_person_asks_on_the_machine_where_they_sit() {
+    let (a, b) = (one("lend", "a"), one("lend", "b"));
+    together(&a, &b);
+    b.h.lend_cards();
+    let ask = |id: &str, source: &str| std::fs::write(b.home.join("needs").join(format!("{id}.json")), json!({"v": 1, "id": id, "title": format!("Sign the form {id}"), "ctx": "For the job: The permit", "source": source, "opts": [{"label": "I did it, go on"}, {"label": "Go on without it"}, {"label": "Stop the job"}]}).to_string()).unwrap();
+    std::fs::create_dir_all(b.home.join("needs")).unwrap();
+    ask("play-1-2", "play"); ask("other-1", "somebody");
+    press(&a.home, &format!("{}: Sign the form play-1-2", b.h.name()), 2);
+    let answer = b.home.join("needs/play-1-2.answer.json");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !answer.exists() { assert!(Instant::now() < end, "the answer comes back"); std::thread::sleep(Duration::from_millis(50)); }
+    let v: Value = serde_json::from_slice(&std::fs::read(&answer).unwrap()).unwrap();
+    assert_eq!((v["choice"].as_u64(), v["label"].as_str(), v["by"].as_str()), (Some(2), Some("Go on without it"), Some(format!("the person, on {}", a.h.name()).as_str())));
+    // Answered here first: the card there goes.
+    ask("play-1-3", "play");
+    while !cards(&a.home).iter().any(|c| c["title"].as_str().unwrap().contains("play-1-3")) { assert!(Instant::now() < end); std::thread::sleep(Duration::from_millis(50)); }
+    press(&b.home, "play-1-3", 1);
+    while !cards(&a.home).is_empty() { assert!(Instant::now() < end, "gone there too: {:?}", cards(&a.home)); std::thread::sleep(Duration::from_millis(50)); }
+    assert!(b.home.join("needs/other-1.json").exists() && !b.home.join("needs/other-1.answer.json").exists(), "only a job's question goes over");
+}
+
+#[test]
 fn a_flock_and_a_member_that_is_gone() {
     let (a, b, c) = (one("flock", "a"), one("flock", "b"), one("flock", "c"));
     together(&a, &b); together(&a, &c);

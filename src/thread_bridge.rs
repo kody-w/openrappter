@@ -23,6 +23,8 @@ pub enum Effect {
     Background(Job),
     /// Start or stop hearing for the window's round button; the reply goes to this request.
     Ears(bool, String),
+    /// Say this aloud and listen meanwhile (`say_over`): the words and the page's request.
+    SayOver(String, String),
     /// The person pressed an answer on the card that asks.
     Answer { need: String, label: String },
     /// Open one of the computer's own settings pages.
@@ -65,6 +67,18 @@ pub fn ears(senses: std::sync::Arc<dyn crate::senses::Senses>, on: bool, id: Str
         }
     })
 }
+/// A talk hands free: it says its answer and listens meanwhile. Whoever talks over it is heard out, and what they said comes
+/// back with the reply (`asked`; empty: they only wanted it quiet), and how far its voice came (`heard`).
+pub fn say_over(senses: std::sync::Arc<dyn crate::senses::Senses>, home: PathBuf, words: String, id: String) -> Job {
+    Box::new(move |sink| {
+        crate::voice::stop();
+        let over = crate::driver::hear_over(senses, &words, |so_far, _| if let Ok(mut q) = HEARD.lock() { q.push(crate::chat::event_script(&json!({"type": "hear", "over": true, "words": so_far.unwrap_or_default()}))); });
+        let said = crate::voice::say_until(&home, &words);
+        let mut r = match said { Ok(None) => json!({"ok": true}), Ok(Some(h)) => json!({"ok": true, "heard": h}), Err(_) => json!({"ok": false}) };
+        if let Some(asked) = over() { r["asked"] = json!(asked.unwrap_or_default()); }
+        sink(crate::chat::reply_script(&id, r))
+    })
+}
 /// Words heard so far, for the page (they come from the ears' own thread).
 pub static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -85,7 +99,7 @@ pub fn aloud(words: &str) -> String {
 impl std::fmt::Debug for Effect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Effect::Ears(on, _) => write!(f, "Ears({on})"), Effect::Answer { need, label } => write!(f, "Answer({need}, {label})"),
+            Effect::Ears(on, _) => write!(f, "Ears({on})"), Effect::SayOver(..) => write!(f, "SayOver"), Effect::Answer { need, label } => write!(f, "Answer({need}, {label})"),
             Effect::Settings(p) => write!(f, "Settings({p})"), Effect::Hide => write!(f, "Hide"),
             Effect::Js(s) => write!(f, "Js({s})"), Effect::OpenPath(p) => write!(f, "OpenPath({})", p.display()),
             Effect::OpenUrl(u) => write!(f, "OpenUrl({u})"), Effect::Copy(t) => write!(f, "Copy({t})"),
@@ -146,7 +160,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
                 sink(crate::chat::reply_script(&id, r))
             }))]
         }
-        "herd" | "herd-seen" | "first-herd" | "herd-computers" | "hatch" | "let-go" | "come-back" | "open-raptr" => {
+        "herd" | "herd-seen" | "first-herd" | "herd-computers" | "hatch" | "let-go" | "come-back" | "open-raptr" | "give-card" | "forget-card" | "card-back" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::herd::handle(&root, &m)))))]
         }
@@ -155,7 +169,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let who = m["key"].as_str().filter(|k| !k.is_empty()).map(String::from).unwrap_or_else(|| crate::herd::me(home));
             vec![reply(json!({"ok": crate::budge::say(&home.join("mind"), &who, m["words"].as_str().unwrap_or(""))}))]
         }
-        "jobs" | "stop-job" | "tell-job" => {
+        "jobs" | "stop-job" | "tell-job" | "job-now" => {
             let root = home.to_owned();
             vec![Effect::Background(Box::new(move |sink| sink(crate::chat::reply_script(&id, crate::play::handle(&root, &m)))))]
         }
@@ -214,6 +228,7 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
         "ears" => vec![Effect::Ears(m["on"] == true, id)],
         "speak" => {
             let (root, words) = (home.to_owned(), aloud(m["words"].as_str().unwrap_or("")));
+            if m["over"] == true && !words.is_empty() { return vec![Effect::SayOver(words, id)]; }
             vec![Effect::Background(Box::new(move |sink| {
                 crate::voice::stop();
                 let said = if words.is_empty() { Err(String::new()) } else { crate::voice::say_until(&root, &words) };

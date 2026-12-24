@@ -10,7 +10,7 @@ pub fn me(home: &Path) -> String { std::fs::read_to_string(root(home).join("me.g
 fn guid(key: &str) -> Option<String> { crate::synapse::guid_home(&json!({"user_guid": key})) }
 fn plain(words: &str, most: usize) -> String { words.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect() }
 fn about(home: &Path, id: &str) -> Value { std::fs::read(root(home).join("homes").join(id).join("raptr.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null) }
-fn name_of(home: &Path, id: &str) -> String {
+pub fn name_of(home: &Path, id: &str) -> String {
     if id == me(home) { return crate::name::get(home).unwrap_or_else(|| "Rappter".into()); }
     about(home, id)["name"].as_str().map(|n| plain(n, 40)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Raptr {}", id.get(..4).unwrap_or("")))
 }
@@ -135,14 +135,16 @@ fn places(home: &Path, id: &str) -> [PathBuf; 2] { [root(home).join("homes").joi
 pub fn place_of(home: &Path, id: &str, file: &str) -> Option<PathBuf> {
     places(home, id).iter().find_map(|d| crate::shelves::list(d).into_iter().find(|a| a.file == file).map(|a| match a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) }))
 }
-/// The binder of one raptr: each agent.py as a card. `own`: only this one has it. `ready`: it is loaded now.
+/// The binder of one raptr: each agent.py as a card. `own`: only this one has it. `ready`: it is loaded now. `loose`: it
+/// can be taken away (this raptr's own, or learned by itself; not what the app brings, which would come back).
 pub fn cards(home: &Path, id: &str) -> Vec<Value> {
     let [own, dir] = places(home, id);
     let mut seen = std::collections::HashSet::new();
+    let kept = crate::abilities::Abilities::new(&root(home), vec![]);
     let mut all: Vec<Value> = [&own, &dir].into_iter().flat_map(|d| crate::shelves::list(d).into_iter().map(move |a| (d, a)))
         .filter(|(_, a)| a.file != "basic_agent.py" && seen.insert(a.file.clone()))
         .map(|(d, a)| { let f = match &a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) };
-            json!({"file": a.file, "name": spaced(&a.name), "about": does(&f), "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file()}) }).collect();
+            json!({"file": a.file, "name": spaced(&a.name), "about": does(&f), "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file(), "loose": *d == own || kept.by_itself(&a.file)}) }).collect();
     all.sort_by_key(|c| (c["ready"] != true, c["own"] != true, c["name"].as_str().unwrap_or("").to_lowercase()));
     all
 }
@@ -152,6 +154,37 @@ pub fn spaced(name: &str) -> String {
     let mut before = ' ';
     for c in name.trim_end_matches("Agent").chars() { if c.is_uppercase() && before.is_lowercase() { out.push(' '); } out.push(if c == '_' { ' ' } else { c }); before = c; }
     if out.trim().is_empty() { name.into() } else { out.trim().into() }
+}
+
+fn here(home: &Path, key: &str) -> Result<String, String> {
+    if key.is_empty() { return Ok(me(home)); }
+    guid(key).filter(|g| *g == me(home) || root(home).join("homes").join(g).is_dir()).ok_or_else(|| "That raptr is not here any more.".into())
+}
+/// Give a card of one raptr to another, for good: a copy in its own folder, loaded from the next call on.
+pub fn give(home: &Path, from: &str, file: &str, to: &str) -> Result<String, String> {
+    let (from, to) = (here(home, from)?, here(home, to)?);
+    let name = name_of(home, &to);
+    let card = cards(home, &from).into_iter().find(|c| c["file"] == file).ok_or("That card is not in the binder any more.")?;
+    let what = card["name"].as_str().unwrap_or("it").to_string();
+    let src = place_of(home, &from, file).ok_or("That card is not in the binder any more.")?;
+    // Two loaded files with one name: the mind would leave one of them out.
+    let called = crate::shelves::agent_name(&src);
+    if places(home, &to).iter().flat_map(|d| crate::shelves::list(d)).any(|a| a.shelf.is_none() && (a.file == file || a.name == called)) { return Err(format!("{name} has {what} already.")); }
+    let dir = places(home, &to)[0].clone();
+    let new = dir.join(format!(".{file}.new"));
+    std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&src, &new)).and_then(|_| std::fs::rename(&new, dir.join(file))).map_err(|e| format!("I couldn't give it: {e}."))?;
+    Ok(format!("{name} has {what} now."))
+}
+/// Take a card away from a raptr. What it learned for everybody goes from everybody; what the app brings stays.
+fn forget(home: &Path, key: &str, file: &str) -> Value {
+    let r = here(home, key).and_then(|id| {
+        let card = cards(home, &id).into_iter().find(|c| c["file"] == file).ok_or("That card is not in the binder any more.")?;
+        if card["loose"] != true { return Err("That one belongs to the app, so it stays.".to_string()); }
+        let p = place_of(home, &id, file).ok_or("That card is not in the binder any more.")?;
+        let back = crate::abilities::Abilities::new(&root(home), vec![]).put_away(&p)?;
+        Ok(json!({"ok": true, "back": back, "sentence": format!("{} forgot {}. It is kept aside, not deleted.", if card["own"] == true { name_of(home, &id) } else { "Every raptr here".into() }, card["name"].as_str().unwrap_or("it"))}))
+    });
+    r.unwrap_or_else(|e| json!({"ok": false, "sentence": e}))
 }
 
 /// Take a card in hand: it comes down from its shelf, and the mind is told to use it for these words.
@@ -218,6 +251,9 @@ pub fn handle(home: &Path, m: &Value) -> Value {
         "let-go" => done(let_go(home, key)),
         "come-back" => done(back(home, key)),
         "open-raptr" => open(home, key),
+        "give-card" => match give(home, key, m["card"].as_str().unwrap_or(""), m["to"].as_str().unwrap_or("")) { Ok(s) => json!({"ok": true, "sentence": s}), Err(e) => json!({"ok": false, "sentence": e}) },
+        "forget-card" => forget(home, key, m["card"].as_str().unwrap_or("")),
+        "card-back" => done(crate::abilities::Abilities::new(&root(home), vec![]).put_back(m["back"].as_str().unwrap_or("")).map(|_| ())),
         "herd-seen" => { if root(home).join(MARKED).is_file() { let _ = std::fs::write(root(home).join(MARKED), "seen"); } json!({"ok": true}) }
         "first-herd" => opened(home),
         // It may have learned its purpose or a new name just now: the window shows that at once.
@@ -335,6 +371,20 @@ mod tests {
         assert!(!of(&bronto).iter().any(|c| c.0 == "invoice_agent.py") && of(&bronto).contains(&("whale_agent.py".into(), false)));
         let page = handle(&h, &json!({"t": "herd"}));
         assert!(page["raptrs"].as_array().unwrap().iter().all(|r| !r["cards"].as_array().unwrap().is_empty()));
+        // A card is given to another raptr for good, taken away again, and put back.
+        let say = |t: &str, k: &Value, more: Value| { let mut m = json!({"t": t, "key": k["key"], "card": "invoice_agent.py"}); for (a, b) in more.as_object().unwrap() { m[a] = b.clone(); } handle(&h, &m) };
+        assert_eq!(say("give-card", &rex, json!({"to": bronto["key"]}))["sentence"], "Bronto has Invoice now.");
+        assert_eq!(say("give-card", &rex, json!({"to": bronto["key"]}))["sentence"], "Bronto has Invoice already.");
+        assert!(of(&bronto).contains(&("invoice_agent.py".into(), true)) && of(&rex).contains(&("invoice_agent.py".into(), true)));
+        let gone = say("forget-card", &bronto, json!({}));
+        assert_eq!(gone["sentence"], "Bronto forgot Invoice. It is kept aside, not deleted.");
+        assert!(!of(&bronto).iter().any(|c| c.0 == "invoice_agent.py") && of(&rex).contains(&("invoice_agent.py".into(), true)));
+        assert_eq!(say("card-back", &bronto, json!({"back": gone["back"]}))["ok"], true);
+        assert!(of(&bronto).contains(&("invoice_agent.py".into(), true)));
+        for bad in ["", "../x", "1"] { assert_eq!(say("card-back", &bronto, json!({"back": bad}))["ok"], false, "{bad}"); }
+        assert_eq!(say("forget-card", &rex, json!({"card": "tide_agent.py"}))["ok"], false, "what the app brings stays");
+        for bad in ["../../secret_agent.py", "", "nothing_agent.py"] { assert_eq!(say("give-card", &rex, json!({"card": bad, "to": bronto["key"]}))["ok"], false, "{bad}"); }
+        assert_eq!(say("give-card", &rex, json!({"to": "../.."}))["ok"], false);
         let _ = std::fs::remove_dir_all(&h);
     }
 }

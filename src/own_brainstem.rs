@@ -31,7 +31,7 @@ const AGAIN: Duration = Duration::from_secs(60);
 const LONGEST: Duration = Duration::from_secs(6 * 3600);
 const NOT_REACHED: &str = "I couldn't reach GitHub to fetch my mind. Is this computer online?";
 
-pub const GETTING: &str = "I'm getting my mind ready. This is once, and takes a minute or two.";
+pub const GETTING: &str = "I'm getting my mind ready. This is once, and takes less than a minute on a good line.";
 
 /// The Python build for this computer: its name and SHA-256.
 fn build() -> Option<(&'static str, &'static str)> {
@@ -124,8 +124,10 @@ pub fn start(home: &Path, then: fn() -> bool) -> bool {
     let home = home.to_path_buf();
     std::thread::spawn(move || {
         let r = get(&home);
-        if r.is_ok() { then(); }
+        let ok = r.is_ok();
+        if ok { then(); }
         *now() = match r { Ok(()) => Now::Quiet, Err(why) => { eprintln!("openrappter: {why}"); { let rest = if why == NOT_REACHED { AGAIN } else { rest }; Now::Failed(why, Instant::now(), rest) } } };
+        if ok { compile(&home); }
     });
     true
 }
@@ -144,11 +146,12 @@ fn get(home: &Path) -> Result<(), String> {
     let new = root.join(".new");
     let _ = std::fs::remove_dir_all(&new);
     std::fs::create_dir_all(&new).map_err(io)?;
-    let r = (|| {
-        if !has_one(&in_use(home)) || older(home) { program(home, &new)?; }
-        if python_is_missing() { own_python(home, &new)?; }
-        Ok(())
-    })();
+    // Both at the same time: a person is waiting for the first answer.
+    let r = std::thread::scope(|s| {
+        let its_files = s.spawn(|| if !has_one(&in_use(home)) || older(home) { program(home, &new) } else { Ok(()) });
+        let python = if python_is_missing() { own_python(home, &new) } else { Ok(()) };
+        its_files.join().unwrap_or_else(|_| Err(NOT_REACHED.into())).and(python)
+    });
     let _ = std::fs::remove_dir_all(&new);
     r
 }
@@ -156,7 +159,7 @@ fn get(home: &Path) -> Result<(), String> {
 fn program(home: &Path, new: &Path) -> Result<(), String> {
     let (at, to) = (new.join("brainstem"), folder(home));
     std::fs::create_dir_all(at.join("agents")).map_err(|e| e.to_string())?;
-    for (f, sum) in FILES { fetch(&format!("{FROM}/{PIN}/{}/{f}", crate::brainstem::PUBLISHED_IN), &at.join(f), sum)?; }
+    at_once(FILES.iter().map(|(f, sum)| { let to = at.join(f); move || fetch(&format!("{FROM}/{PIN}/{}/{f}", crate::brainstem::PUBLISHED_IN), &to, sum) }).collect())?;
     // What was made there since (the sign-in, the picked model) stays: only the program files are put in their place, the
     // one that says "it is there" last.
     std::fs::create_dir_all(to.join("agents")).map_err(|e| e.to_string())?;
@@ -169,15 +172,39 @@ fn own_python(home: &Path, new: &Path) -> Result<(), String> {
     let (packed, py) = (new.join("python.tar.gz"), new.join("python"));
     fetch(&format!("{PYTHONS}{name}-install_only_stripped.tar.gz"), &packed, sum)?;
     run(Command::new("tar").arg("-xzf").arg(&packed).arg("-C").arg(new), "I couldn't unpack Python.")?;
-    let parts = new.join("parts.txt");
-    std::fs::write(&parts, PARTS).map_err(|e| e.to_string())?;
+    // A Python that never ran has to read its installer for the first time: with all cores that is one second, not eight.
+    let _ = run(Command::new(program_in(&py)).args(["-c", "import compileall, os, pip; compileall.compile_dir(os.path.dirname(pip.__file__), quiet=2, workers=0)"]), "The installer was not made ready.");
+    // Fetched by four at the same time, then put in together: one after the other this was most of the first minute.
+    let (wheels, pip) = (new.join("wheels"), |what: &str| { let mut c = Command::new(program_in(&py));
+        c.args(["-m", "pip", what]).args("-q --disable-pip-version-check --no-cache-dir --only-binary :all: --no-deps --require-hashes".split(' ')); c });
+    std::fs::create_dir_all(&wheels).map_err(|e| e.to_string())?;
+    let lists: Vec<PathBuf> = shares(PARTS, 4).iter().enumerate().map(|(n, text)| { let f = new.join(format!("parts-{n}.txt")); std::fs::write(&f, text).map(|_| f) }).collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     // The person's own pip settings count: a workplace may have its own place for these.
-    run(Command::new(program_in(&py)).args("-m pip install -q --disable-pip-version-check --no-cache-dir --only-binary :all: --no-deps --require-hashes -r".split(' ')).arg(&parts),
-        "I couldn't fetch the parts I think with.")?;
+    at_once(lists.iter().map(|list| { let mut c = pip("download"); c.arg("-d").arg(&wheels).arg("-r").arg(list); move || run(&mut c, "I couldn't fetch the parts I think with.") }).collect())?;
+    let mut put_in = pip("install");
+    put_in.args("--no-compile --no-index --find-links".split(' ')).arg(&wheels);
+    for list in &lists { put_in.arg("-r").arg(list); }
+    run(&mut put_in, "I couldn't put in the parts I think with.")?;
     run(Command::new(program_in(&py)).args(["-c", PARTS_WORK]), "the Python I fetched doesn't run here.")?;
     let to = home.join("mind").join("python");
     let _ = std::fs::remove_dir_all(&to);   // a damaged one
     std::fs::rename(&py, to).map_err(|e| e.to_string())
+}
+
+/// Several pieces of work at the same time; the first thing that went wrong, if any did.
+fn at_once<F: FnOnce() -> Result<(), String> + Send>(work: Vec<F>) -> Result<(), String> {
+    std::thread::scope(|s| { let all: Vec<_> = work.into_iter().map(|w| s.spawn(w)).collect(); all.into_iter().try_for_each(|t| t.join().unwrap_or_else(|_| Err(NOT_REACHED.into()))) })
+}
+/// A list of parts in `n` lists, each part with its own hashes.
+fn shares(list: &str, n: usize) -> Vec<String> {
+    let (mut out, mut at) = (vec![String::new(); n], n - 1);
+    for l in list.lines() { if l.contains("==") && !l.starts_with([' ', '#']) { at = (at + 1) % n; } out[at] += l; out[at] += "\n"; }
+    out
+}
+/// Python starts faster with its parts compiled; done once it already answers.
+fn compile(home: &Path) {
+    let py = home.join("mind").join("python");
+    if py.exists() { let _ = Command::new(program_in(&py)).args(["-m", "compileall", "-q"]).arg(&py).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status(); }
 }
 
 fn fetch(url: &str, to: &Path, sum: &str) -> Result<(), String> {
@@ -203,6 +230,14 @@ mod tests {
         assert!(PIN.len() == 40 && FILES.iter().all(|(_, s)| s.len() == 64) && build().is_none_or(|(_, s)| s.len() == 64));
         for part in PARTS.lines().filter(|l| l.contains("==")) { assert!(part.trim_end().ends_with('\\'), "{part} has its hashes"); }
         for p in ["flask==", "flask-cors==", "requests==", "python-dotenv==", "pyzipper=="] { assert!(PARTS.contains(p), "{p}"); }
+    }
+
+    #[test]
+    fn the_lists_together_are_the_whole_list() {
+        let s = shares(PARTS, 4);
+        let sorted = |t: String| { let mut l: Vec<String> = t.lines().map(String::from).collect(); l.sort(); l };
+        assert_eq!(sorted(s.concat()), sorted(PARTS.to_string()));
+        for one in &s { assert!(one.lines().next().is_some_and(|l| l.contains("==")) && one.contains("--hash=sha256:"), "{one}"); }
     }
 
     #[test]

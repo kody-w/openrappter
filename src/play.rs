@@ -19,7 +19,7 @@ const A_DAY: f64 = 86400.0;
 /// More cards than this in one hand only make the choice harder.
 const MOST_CARDS: usize = 8;
 /// A play never starts others.
-const NEVER: [&str; 3] = ["long_job_agent.py", "basic_agent.py", "take_back_agent.py"];
+const NEVER: [&str; 4] = ["purpose_agent.py", "long_job_agent.py", "basic_agent.py", "take_back_agent.py"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Play {
@@ -27,6 +27,8 @@ pub struct Play {
     pub words: String,
     #[serde(default)] pub deck: String,
     #[serde(default)] pub home: String,
+    /// The raptr it was given to (its home), when it was not the person's own.
+    #[serde(default)] pub by: String,
     /// going, asks, done, failed or stopped.
     pub state: String,
     #[serde(default)] pub line: String,
@@ -35,6 +37,8 @@ pub struct Play {
     #[serde(default)] pub ran: bool,
     /// What the person said to it while it was under way.
     #[serde(default)] pub told: Vec<String>,
+    /// The turns it had when it was last taken up again: each time it has a day and its turns anew.
+    #[serde(default)] pub from: usize,
     pub made: f64,
     #[serde(default)] pub ended: Option<f64>,
 }
@@ -69,7 +73,9 @@ fn files(d: &Path) -> Vec<String> {
 }
 
 /// Write a job down. The app takes it from here (`tend`), now or after its next start.
-pub fn start(home: &Path, words: &str, with: Option<&str>) -> Result<Play, String> {
+pub fn start(home: &Path, words: &str, with: Option<&str>) -> Result<Play, String> { start_as(home, words, with, "") }
+/// The same for a raptr: the job begins with what that raptr is and remembers, and draws from its cards.
+pub fn start_as(home: &Path, words: &str, with: Option<&str>, by: &str) -> Result<Play, String> {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let words = words.trim();
     if words.is_empty() { return Err("Say what the job is.".into()); }
@@ -77,7 +83,7 @@ pub fn start(home: &Path, words: &str, with: Option<&str>) -> Result<Play, Strin
     if all(home).iter().filter(|p| p.live()).count() >= 64 { return Err("There are 64 jobs under way already.".into()); }
     let now = crate::jobs::now();
     let id = format!("play-{}-{}-{}", (now * 1000.0) as u64, std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
-    let p = Play { id, words: words.chars().take(8000).collect(), deck: with.unwrap_or("").into(), state: "going".into(), line: "Choosing its cards".into(), made: now, ..Default::default() };
+    let p = Play { id, words: words.chars().take(8000).collect(), deck: with.unwrap_or("").into(), by: by.into(), state: "going".into(), line: "Choosing its cards".into(), made: now, ..Default::default() };
     save(home, &p).and_then(|_| std::fs::create_dir_all(told_at(home, &p.id))).map_err(|e| e.to_string())?;
     Ok(p)
 }
@@ -100,12 +106,53 @@ JOB: DONE <the result>   the job is finished, and you checked it";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Word { Continue, Wait, Needs, Done, None }
-/// Say something to a job under way. It waits in a folder beside the job until its next turn; a job that rests or asks wakes
-/// for it. False when the job is over: the folder goes with it.
+/// Say something to a job. It waits in a folder beside the job until its next turn; a job that rests or asks wakes for it,
+/// and one that is over is taken up again, with all it knew.
 pub fn tell(home: &Path, id: &str, words: &str) -> bool {
     let words = words.trim();
-    if words.is_empty() || words.len() > 8000 || !get(home, id).is_some_and(|p| p.live()) || stop_at(home, id).exists() { return false; }
+    let Some(p) = get(home, id) else { return false };
+    if words.is_empty() || words.len() > 8000 || stop_at(home, id).exists() { return false; }
+    if !p.live() { return again(home, p, words).is_ok(); }
     crate::kept::write_private(&told_at(home, id).join(format!("{}.txt", crate::budge::next())), words.as_bytes()).is_ok()
+}
+/// The raptr whose folder a program was started in, when it is not the person's own: abilities work in their raptr's home.
+fn raptr_here(home: &Path) -> String {
+    let homes = mind(home).join("homes").canonicalize().ok();
+    std::env::current_dir().ok().and_then(|d| d.canonicalize().ok()).filter(|d| d.parent().is_some() && d.parent() == homes.as_deref())
+        .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned())).filter(|g| *g != crate::herd::me(home)).unwrap_or_default()
+}
+/// A job works beside its raptr, not in its home: the raptr can be talked to meanwhile. It takes along who that raptr is,
+/// what it remembers and its own cards.
+fn dress(home: &Path, by: &str, to: &str) {
+    let (from, to) = (mind(home).join("homes").join(by), mind(home).join("homes").join(to));
+    if let Ok(soul) = std::fs::read(from.join("soul.md")) { let _ = std::fs::write(to.join("soul.md"), [&soul[..], AT_WORK.as_bytes()].concat()); }
+    for d in ["memory", "agents"] { if from.join(d).is_dir() { let _ = crate::synapse::copy_dir(&from.join(d), &to.join(d)); } }
+    let _ = std::fs::remove_file(to.join("agents").join("purpose_agent.py"));
+}
+const AT_WORK: &str = "\n\nYou are at work on one long job.\n";
+fn result_at(home: &Path, id: &str) -> PathBuf { dir(home).join(format!("{id}.md")) }
+/// What came of a job that was finished.
+pub fn came_of(home: &Path, id: &str) -> Option<String> { get(home, id).filter(|p| p.state == "done")?; std::fs::read_to_string(result_at(home, id)).ok().map(|t| t.trim().chars().take(2000).collect()).filter(|t: &String| !t.is_empty()) }
+/// The job a finished piece of work came from, when it is one.
+pub fn of_result(home: &Path, file: &str) -> Option<String> {
+    let f = Path::new(file);
+    let id = f.file_stem()?.to_str()?;
+    (f == result_at(home, id) && get(home, id).is_some()).then(|| id.to_string())
+}
+/// Take a job up again that was over: its home comes back, its talk goes on, and what it made waits for the person no more
+/// until it is done anew.
+fn again(home: &Path, mut p: Play, words: &str) -> Result<(), String> {
+    if all(home).iter().filter(|p| p.live()).count() >= 64 { return Err("There are 64 jobs under way already.".into()); }
+    if !p.home.is_empty() {
+        if !mind(home).join("homes").join(&p.home).is_dir() { crate::herd::back(home, &p.home)?; }
+        crate::synapse_wake::allow_list(&mind(home)).remember(crate::synapse_wake::LOCAL_TCP, &crate::synapse_wake::door_for(&p.home));
+    }
+    if deck(home, &p.deck).is_none() || p.deck == p.id { p.deck.clear(); }   // the hand dealt for it went back: it draws anew
+    std::fs::create_dir_all(told_at(home, &p.id)).and_then(|_| crate::kept::write_private(&told_at(home, &p.id).join(format!("{}.txt", crate::budge::next())), words.as_bytes())).map_err(|e| e.to_string())?;
+    let out = result_at(home, &p.id);
+    if out.is_file() { let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "discarded", &title(&p.words)).refs(&[out.to_string_lossy().into_owned()])); }
+    (p.state, p.line, p.made, p.ended, p.from) = ("going".into(), "Taking it up again".into(), crate::jobs::now(), None, p.turns);
+    save(home, &p).map_err(|e| e.to_string())
 }
 fn told_at(home: &Path, id: &str) -> PathBuf { dir(home).join(format!("{id}.told")) }
 fn waiting(d: &Path) -> Vec<PathBuf> {
@@ -133,16 +180,18 @@ pub fn sent_along(said: &[BTreeMap<String, String>]) -> Value {
     let some: Vec<_> = if said.len() <= 26 { said.to_vec() } else { said[..2].iter().chain(&said[said.len() - 24..]).cloned().collect() };
     crate::mind::history_messages(&some).into()
 }
-fn title(words: &str) -> String { let l = words.lines().next().unwrap_or("").trim(); if l.chars().count() <= 70 { l.into() } else { format!("{}...", l.chars().take(67).collect::<String>().trim_end()) } }
+pub fn title(words: &str) -> String { let l = words.lines().next().unwrap_or("").trim(); if l.chars().count() <= 70 { l.into() } else { format!("{}...", l.chars().take(67).collect::<String>().trim_end()) } }
 
 /// Its hand: the abilities on this computer that this job needs, resting ones too. An AI picks them by name; without one,
 /// the job's own words do.
 fn deal(door: &Arc<Door>, p: &Play) -> Result<String, String> {
     let home = door.home();
-    let cards: Vec<Value> = crate::herd::cards(home, door.me()).into_iter().filter(|c| !NEVER.contains(&c["file"].as_str().unwrap_or(""))).collect();
+    let who = if p.by.is_empty() { door.me() } else { &p.by };
+    let cards: Vec<Value> = crate::herd::cards(home, who).into_iter().filter(|c| !NEVER.contains(&c["file"].as_str().unwrap_or(""))).collect();
     let known = |f: &str| cards.iter().any(|c| c["file"] == f);
     let list: String = cards.iter().take(400).map(|c| format!("{}: {}\n", c["file"].as_str().unwrap_or(""), c["about"].as_str().unwrap_or(""))).collect();
-    let ask = format!("A long job is about to begin:\n{}\n\nWhich of the abilities listed before does it need? Answer with their file names only, one on each line, {MOST_CARDS} at most, the most needed first. Answer NONE when it needs none of them.", p.words);
+    let more: String = p.told.iter().cloned().chain(waiting(&told_at(home, &p.id)).iter().filter_map(|f| std::fs::read_to_string(f).ok())).map(|w| format!("\n- {w}")).collect();
+    let ask = format!("A long job is about to begin:\n{}{more}\n\nWhich of the abilities listed before does it need? Answer with their file names only, one on each line, {MOST_CARDS} at most, the most needed first. Answer NONE when it needs none of them.", p.words);
     let mut hand: Vec<String> = match door.ask_bare(&p.home, &format!("The abilities on this computer:\n{list}"), &ask, &[], false) {
         Ok((a, _)) => { let mut v: Vec<String> = vec![]; for f in a.split(|c: char| !(c.is_alphanumeric() || "_-.".contains(c))).filter(|f| known(f)) { if !v.iter().any(|x| x == f) { v.push(f.into()); } } v }
         Err(_) => {
@@ -155,7 +204,7 @@ fn deal(door: &Arc<Door>, p: &Play) -> Result<String, String> {
     let to = mind(home).join("decks").join(&p.id);
     std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
     for f in &hand {
-        let Some(from) = crate::herd::place_of(home, door.me(), f) else { continue };
+        let Some(from) = crate::herd::place_of(home, who, f) else { continue };
         std::fs::copy(from, to.join(f)).map_err(|e| e.to_string())?;
     }
     Ok(p.id.clone())
@@ -182,9 +231,10 @@ pub fn drive(door: &Arc<Door>, id: &str) {
     // Cut off while a card was open: the reply that asked for it is read again, and the same card stands again.
     if p.state == "asks" { p.turns = p.turns.saturating_sub(1); p.state = "going".into(); }
     if p.home.is_empty() {
-        match crate::one_mind::hatch(&home, "\n\nYou are at work on one long job.\n") {
+        match crate::one_mind::hatch(&home, AT_WORK) {
             Ok(g) => {
                 p.home = g;
+                if !p.by.is_empty() { dress(&home, &p.by, &p.home); }
                 let _ = crate::kept::write_private(&mind(&home).join("homes").join(&p.home).join("raptr.json"), json!({"name": title(&p.words), "play": id}).to_string().as_bytes());
                 set(&mut p, "going", "");
             }
@@ -203,7 +253,7 @@ pub fn drive(door: &Arc<Door>, id: &str) {
         if stopped() { return end(&home, p, "stopped", "You stopped it."); }
         let said = crate::transcript::said_before(&talks, id, usize::MAX);
         let answers = said.iter().filter(|t| t.0 == "assistant").count().max(p.turns);
-        if crate::jobs::now() >= ends || p.turns >= MOST_TURNS { let l = p.line.clone(); return end(&home, p, "failed", &format!("Its time was up before it was done. Last: {l}")); }
+        if crate::jobs::now() >= ends || p.turns - p.from.min(p.turns) >= MOST_TURNS { let l = p.line.clone(); return end(&home, p, "failed", &format!("Its time was up before it was done. Last: {l}")); }
         let mut idle = false;   // a turn in which no ability ran
         let reply = if answers > p.turns {
             said.last().map(|t| t.1.clone()).unwrap_or_default()   // it was answered while nobody was there to read it
@@ -288,9 +338,14 @@ pub fn drive(door: &Arc<Door>, id: &str) {
 /// put aside whole, and the hand that was dealt for it goes back. Only then does it count as ended.
 fn end(home: &Path, mut p: Play, state: &str, line: &str) {
     if state != "stopped" {
-        let out = dir(home).join(format!("{}.md", p.id));
+        let out = result_at(home, &p.id);
         let head = if state == "done" { title(&p.words) } else { format!("Stopped early: {}", title(&p.words)) };
         if std::fs::write(&out, format!("{line}\n")).is_ok() { let _ = crate::record::log_in(home, &crate::record::Event::new("openrappter", "later", &head).refs(&[out.to_string_lossy().into_owned()])); }
+    }
+    // Its raptr knows what came of it, and can say so.
+    if !p.by.is_empty() && mind(home).join("homes").join(&p.by).is_dir() {
+        let how = match state { "done" => "I finished the job", "stopped" => "I was stopped at the job", _ => "I could not finish the job" };
+        crate::transcript::add(&crate::herd::talks(home, &p.by), crate::chat::WINDOW, &format!("{how} \"{}\". {line}", title(&p.words)));
     }
     if p.deck == p.id && an_id(&p.id) { let d = mind(home).join("decks").join(&p.id); for f in files(&d) { let _ = std::fs::remove_file(d.join(f)); } let _ = std::fs::remove_dir(d); }
     if !p.home.is_empty() {
@@ -308,8 +363,11 @@ pub fn tend(door: &Arc<Door>) {
     let door = Arc::downgrade(door);
     std::thread::spawn(move || {
         let mut at_work: BTreeMap<String, std::thread::JoinHandle<()>> = BTreeMap::new();
+        let mut looked: Option<std::time::Instant> = None;
         loop {
             let Some(d) = door.upgrade().filter(|d| !d.is_stopped()) else { return };
+            // Jobs whose time has come (clock.rs).
+            if looked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) { looked = Some(std::time::Instant::now()); if !crate::clock::all(d.home()).is_empty() { crate::clock::tick(d.home(), &crate::clock::now()); } }
             at_work.retain(|_, t| !t.is_finished());
             for p in all(d.home()).into_iter().filter(Play::live) {
                 let (d, id) = (Arc::clone(&d), p.id.clone());
@@ -324,22 +382,24 @@ pub fn tend(door: &Arc<Door>) {
 /// The window's words about the jobs under way (`jobs`, `stop-job`, `tell-job`): what each is about, what it does at this moment, its
 /// last words, and the cards in its hand.
 pub fn handle(home: &Path, m: &Value) -> Value {
-    if m["t"] == "stop-job" { return json!({"ok": stop(home, m["key"].as_str().unwrap_or(""))}); }
+    if m["t"] == "stop-job" { return json!({"ok": stop_any(home, m["key"].as_str().unwrap_or(""))}); }
+    if m["t"] == "job-now" { return json!({"ok": crate::clock::run(home, m["key"].as_str().unwrap_or("")).is_some()}); }
     if m["t"] == "tell-job" { return json!({"ok": tell(home, m["key"].as_str().unwrap_or(""), m["words"].as_str().unwrap_or(""))}); }
     let jobs: Vec<Value> = all(home).iter().filter(|p| p.live()).map(|p| {
         let (is, at) = if stop_at(home, &p.id).exists() { ("stopping".into(), String::new()) } else if p.state == "asks" { ("asks".into(), String::new()) }
             else { crate::pace::now(&mind(home), &p.home).unwrap_or(("resting".into(), String::new())) };
         let cards: Vec<String> = deck(home, &p.deck).map(|d| files(&d)).unwrap_or_default().iter().map(|f| card(f)).collect();
-        json!({"key": p.id, "job": title(&p.words), "last": p.line, "is": is, "at": at, "cards": cards})
+        json!({"key": p.id, "job": title(&p.words), "last": p.line, "is": is, "at": at, "cards": cards, "by": if p.by.is_empty() { Value::Null } else { crate::herd::name_of(home, &p.by).into() }})
     }).collect();
-    json!({"ok": true, "jobs": jobs})
+    json!({"ok": true, "jobs": jobs, "planned": crate::clock::shown(home)})
 }
+fn stop_any(home: &Path, id: &str) -> bool { if crate::clock::is_id(id) { crate::clock::stop(home, id) } else { stop(home, id) } }
 /// `garden_notes_agent.py` as a person reads it: Garden Notes.
 fn card(file: &str) -> String {
     file.trim_end_matches("_agent.py").split('_').filter(|w| !w.is_empty()).map(|w| { let mut c = w.chars(); c.next().map(|a| a.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ")
 }
 
-/// `openrappter --play start [--deck <name>] <job> [<job> ...]`, `--play list`, `--play stop <id>`, `--play tell <id> <words>`, `--play decks`: for the
+/// `openrappter --play start [--deck <name>] [--at 08:00 [--days <days>] [--date <date>]] <job> [<job> ...]`, `--play list`, `--play stop <id>`, `--play tell <id> <words>`, `--play decks`: for the
 /// LongJob ability (agents/long_job_agent.py), which only passes the person's words on.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let i = args.iter().position(|a| a == "--play")?;
@@ -348,14 +408,29 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
     let say = |v: Value, ok: bool| { println!("{v}"); Some(i32::from(!ok)) };
     match what {
         "start" => {
-            let deck = if rest.first() == Some(&"--deck") { rest.remove(0); if rest.is_empty() { None } else { Some(rest.remove(0)) } } else { None };
+            let mut told: BTreeMap<&str, &str> = BTreeMap::new();
+            while let Some(k) = rest.first().copied().filter(|k| ["--deck", "--at", "--days", "--date"].contains(k)) { rest.remove(0); if !rest.is_empty() { told.insert(k, rest.remove(0)); } }
+            let deck = told.get("--deck").copied();
             if rest.is_empty() { return say(json!({"error": "Say what the job is."}), false); }
-            let made: Vec<Result<Play, String>> = rest.iter().map(|w| start(home, w, deck)).collect();
+            let by = raptr_here(home);
+            if let Some(time) = told.get("--at") {
+                let when = crate::clock::When { time, days: told.get("--days").copied().unwrap_or(""), date: told.get("--date").copied().unwrap_or("") };
+                let now = crate::clock::now();
+                let made: Vec<Result<crate::clock::Clock, String>> = rest.iter().map(|w| crate::clock::plan(home, w, deck, &by, &when, &now)).collect();
+                let ok = made.iter().all(Result::is_ok);
+                // Planned twice by mistake is seen at once.
+                let new: Vec<&str> = made.iter().flatten().map(|c| c.id.as_str()).collect();
+                let beside: Vec<Value> = crate::clock::all(home).iter().filter(|o| !new.contains(&o.id.as_str()) && made.iter().flatten().any(|c| c.when() == o.when())).map(|o| json!({"id": o.id, "job": title(&o.words)})).collect();
+                let note = if beside.is_empty() { Value::Null } else { "These were planned for the same time before. If one is the same job, stop the new one.".into() };
+                return say(json!({"already_at_that_time": beside, "note": note, "planned": made.iter().flatten().map(|c| json!({"id": c.id, "job": title(&c.words), "when": c.when(), "next": c.next(&now)})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), ok);
+            }
+            if told.contains_key("--days") || told.contains_key("--date") { return say(json!({"error": "Say the time too, like 08:00."}), false); }
+            let made: Vec<Result<Play, String>> = rest.iter().map(|w| start_as(home, w, deck, &by)).collect();
             let ok = made.iter().all(Result::is_ok);
             say(json!({"started": made.iter().flatten().map(|p| json!({"id": p.id, "job": title(&p.words)})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), ok)
         }
-        "list" => say(json!({"jobs": all(home).iter().take(20).map(|p| json!({"id": p.id, "job": title(&p.words), "state": p.state, "last": p.line, "turns": p.turns})).collect::<Vec<_>>()}), true),
-        "stop" => { let ok = rest.first().is_some_and(|id| stop(home, id)); say(json!({"stopped": ok}), ok) }
+        "list" => say(json!({"jobs": all(home).iter().take(20).map(|p| json!({"id": p.id, "job": title(&p.words), "state": p.state, "last": p.line, "turns": p.turns})).collect::<Vec<_>>(), "planned": crate::clock::shown(home)}), true),
+        "stop" => { let ok = rest.first().is_some_and(|id| stop_any(home, id)); say(json!({"stopped": ok}), ok) }
         "tell" => { let ok = rest.len() > 1 && tell(home, rest[0], &rest[1..].join(" ")); say(json!({"told": ok}), ok) }
         "decks" => say(json!({"decks": decks(home)}), true),
         _ => say(json!({"error": "Say start, list, tell, stop or decks."}), false),

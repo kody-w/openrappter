@@ -64,12 +64,15 @@ pub fn candidates() -> Vec<String> {
 
 /// The one Python finder: the app's own bundle, else the first candidate that runs as Python 3.8+. Probed once, cached.
 pub fn find_python() -> Option<PathBuf> {
-    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    FOUND.get_or_init(|| {
+    static FOUND: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);   // "none" is asked again: its own may come
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    if found.is_none() { *found = (|| {
         if let Some(p) = crate::mind::app_kernel_dir().and_then(|d| bundle_python(&d.join(format!("bundle-{}", if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" })))) { return Some(p); }
-        candidates().into_iter().find(|p| crate::procs::spawn_again(Command::new(p).args(["-B", "-I", "-c"]).arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")   // -B: Apple's Python would leave a cache in the home
+        if let Some(p) = crate::own_brainstem::python(&crate::record::default_home()) { return Some(p); }
+        candidates().into_iter().filter(|p| !crate::own_brainstem::only_a_window(p)).find(|p| crate::procs::spawn_again(Command::new(p).args(["-B", "-I", "-c"]).arg("import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")   // -B: Apple's Python would leave a cache in the home
             .stdout(Stdio::null()).stderr(Stdio::null())).and_then(|mut c| c.wait().ok()).map(|s| s.success()).unwrap_or(false)).map(PathBuf::from)
-    }).clone()
+    })(); }
+    found.clone()
 }
 
 /// The Python a layer runs with: the one finder's answer, else a plain name to try.

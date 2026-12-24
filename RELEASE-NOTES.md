@@ -1,6 +1,7 @@
 **OpenRappter 4.0.0.** The best of every OpenRappter, in one app.
 
 - **One door.** Everything goes through `/chat`, as with a Brainstem. A fresh copy passes the Brainstem's five-minute interview.
+- **Nothing to install first.** Without a Brainstem or Python here, it fetches its own copy at the first start (about 25 MB, each file checked). Yours is used if you have one, and never changed.
 - **All your AI accounts.** It uses the one that has room, and goes on with the next when one does not answer.
 - **Private stays home.** Passwords, keys, bank numbers and what you call private go to no account. Apple's model on your Mac answers.
 - **Talk over it.** Start talking and it stops.

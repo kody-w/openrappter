@@ -218,7 +218,7 @@ fn print_of_token(t: &str) -> String {
 }
 
 /// Whether the creature's own Brainstem has a saved sign-in.
-pub fn own_signed_in(home: &Path) -> bool { access_of(&own_folder(home)).is_some() }
+pub fn own_signed_in(home: &Path) -> bool { [own_folder(home), crate::own_brainstem::folder(home)].iter().any(|d| access_of(d).is_some()) }
 
 /// Write `{"access_token": ...}` into the own Brainstem's folder, private to its owner, whole or not at all.
 pub(crate) fn write_access(own: &Path, token: &str) -> Result<(), String> {

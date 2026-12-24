@@ -9,6 +9,7 @@ pub mod synapse_swarm;
 pub mod synapse_wake;
 pub mod one_mind;
 pub mod minds;
+pub mod own_brainstem;
 pub mod transcript;
 pub mod needs;
 pub mod frame;

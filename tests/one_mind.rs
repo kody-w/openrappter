@@ -447,3 +447,37 @@ fn another_page_cannot_show_or_use_this_one() {
     let b = json!({"user_input": "soul", "user_guid": OTHER}).to_string();
     assert_eq!(raw(r.port, &format!("POST /chat/stream HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: {}\r\n\r\n{b}", r.port, b.len())).0, 403);
 }
+
+struct GitHub(std::cell::RefCell<Vec<&'static str>>);
+impl openrappter::premium::Net for GitHub {
+    fn get(&self, _: &str, _: &str, _: Option<&str>) -> Result<(u16, Vec<u8>), String> { Err("not asked".into()) }
+    fn post_form(&self, url: &str, _: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
+        if url.ends_with("/device/code") { return Ok((200, br#"{"device_code":"d","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","interval":1}"#.to_vec())); }
+        Ok((200, self.0.borrow_mut().remove(0).as_bytes().to_vec()))
+    }
+}
+
+#[test]
+fn signing_in_here_is_kept_here_and_never_in_the_persons_brainstem() {
+    let r = rig("sign-in-here", 4, 2000);
+    std::fs::remove_file(r.from.join(".copilot_token")).unwrap();
+    let gh = GitHub(vec![r#"{"error":"authorization_pending"}"#, r#"{"access_token":"ghu_madehere1234"}"#].into());
+    assert_eq!(r.door.signed_in_yet(&gh)["status"], "expired", "none under way");
+    let a = r.door.sign_in(&gh);
+    assert_eq!((a["user_code"].as_str(), a["verification_uri"].as_str()), (Some("WDJB-MJHT"), Some("https://github.com/login/device")));
+    assert_eq!(r.door.signed_in_yet(&gh)["status"], "pending");
+    assert_eq!(gh.0.borrow().len(), 2, "GitHub is not asked before it wants to be");
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(r.door.signed_in_yet(&gh)["status"], "pending");
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(r.door.signed_in_yet(&gh)["status"], "ok");
+    assert!(!r.from.join(".copilot_token").exists(), "nothing is written into the person's Brainstem");
+    said(r.port, "hello");
+    let used = || std::fs::read_to_string(openrappter::brainstem::own_kernel(&r.home.join("mind")).join(".copilot_token")).unwrap();
+    assert!(used().contains("ghu_madehere1234"));
+    // The person signs in to their own Brainstem later: that newer one is used.
+    std::thread::sleep(Duration::from_millis(1100));
+    std::fs::write(r.from.join(".copilot_token"), r#"{"access_token":"ghu_theirs123456"}"#).unwrap();
+    said(r.port, "hello");
+    assert!(used().contains("ghu_theirs123456"));
+}

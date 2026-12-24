@@ -55,7 +55,12 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let mut h = crate::chat::hello(home);
             h["signed_in"] = json!(signed_in(home));
             h["assistant"] = assistant(home);
-            vec![reply(h)]
+            if let Some(w) = crate::own_brainstem::words() { h["getting"] = json!(w); }
+            let signed_in = h["signed_in"] == json!(true);
+            let mut all = vec![reply(h)];
+            // Another account of the person's may answer (Claude Code): then nothing needs signing in. Finding out takes a moment.
+            if !signed_in { let root = home.to_owned(); all.push(Effect::Background(Box::new(move |sink| if crate::minds::outside(&root) { sink(crate::chat::event_script(&json!({"type": "auth", "signed_in": true}))) }))); }
+            all
         }
         "device-status" | "helpers" | "new-helper" | "open-helper" | "ask-helper"
         | "export-helper" | "interruptions" | "preview-chat" | "keep-chat" | "continue-chat"
@@ -165,19 +170,15 @@ pub fn sign_in_job<N: crate::premium::Net + Send + 'static>(home: PathBuf, net: 
             crate::no_ui::allow_or_say("asked for a sign-in code and waited for you to type it on GitHub");
             return push(card_event(None, &Step::Failed("Signing in is switched off here (no side effects).".into())));
         }
-        // No Brainstem answering and the one OpenRappter uses is the person's own: it signs itself in, never us.
-        if mind.is_none() && crate::estate::own_folder(&home) == crate::brainstem::dir() {
-            let _ = crate::brainstem::heal(std::time::Duration::from_secs(60));
-            return push(card_event(None, &Step::Failed(format!("{}. I asked your keeper to start it; try signing in again in a minute.", crate::brainstem::DOWN_LINE))));
-        }
         let s = match start(&net, mind.as_deref()) { Ok(s) => s, Err(why) => return push(card_event(None, &Step::Failed(why))) };
         push(card_event(Some(&s), &Step::Waiting));
-        let own = crate::estate::own_folder(&home);
+        let own = crate::own_brainstem::folder(&home);   // never into the person's own Brainstem
         let rounds = (600 / s.interval.max(1)).max(1);
         for _ in 0..rounds {
             std::thread::sleep(tick * s.interval as u32);
             match poll(&net, &s, &own) {
                 Step::Waiting => continue,
+                Step::Slower => { std::thread::sleep(tick * 5); continue }
                 Step::Done => {
                     let _ = crate::record::log_in(&home, &crate::record::Event::new("you", "sign-in", "Signed in from the chat window"));
                     push(card_event(Some(&s), &Step::Done));

@@ -135,6 +135,20 @@ pub fn save_sign_in(own: &Path, access: &str, refresh: Option<&str>) -> Result<(
     Ok(())
 }
 
+/// A sign-in made here that GitHub lets run out after hours (it came with a part that renews it) is renewed before then.
+/// Only OpenRappter uses this one, so nobody else's renewal is spent. Returns whether it was.
+pub fn renew(net: &dyn Net, own: &Path) -> bool {
+    let file = own.join(".copilot_token");
+    let due = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(7 * 3600));
+    if !due { return false; }
+    let v: Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let Some(part) = v["refresh_token"].as_str().filter(|r| token_ok(r)) else { return false };
+    let Ok((_, body)) = net.post_form("https://github.com/login/oauth/access_token", &[("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", part)]) else { return false };
+    let new: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let Some(t) = new["access_token"].as_str().filter(|t| token_ok(t)) else { return false };
+    save_sign_in(own, t, new["refresh_token"].as_str().filter(|r| token_ok(r)).or(Some(part))).is_ok()
+}
+
 /// Sign a running Brainstem in through its own `/login`, printing the code and waiting for the person.
 fn through_brainstem(url: &str, poll: Duration) -> Result<String, String> {
     let c = crate::mind::MindClient::with_timeout(url, Duration::from_secs(30));
@@ -191,14 +205,9 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
             Err(e) => { eprintln!("Not signed in: {e}"); 1 }
         });
     }
-    let own = crate::estate::own_folder(home);
-    // Signing in belongs to the person's Brainstem (its own /login): OpenRappter never writes a sign-in into it.
-    if own == crate::brainstem::dir() {
-        println!("{}. I asked your keeper to start it; then run openrappter login again.", crate::brainstem::DOWN_LINE);
-        let _ = crate::brainstem::heal(Duration::from_secs(60));
-        return Some(3);
-    }
-    if crate::estate::own_signed_in(home) { println!("Already signed in. Try: openrappter --say \"hello\""); return Some(0); }
+    let own = crate::own_brainstem::folder(home);   // never into the person's own Brainstem
+    // One made here may have run out, and nothing is open to tell: signing in again replaces it.
+    if crate::estate::access_of(&crate::estate::own_folder(home)).is_some() { println!("Already signed in. Try: openrappter --say \"hello\""); return Some(0); }
     // Tests, proofs and redirected homes never ask GitHub or save a sign-in: say what would happen and stop.
     if !crate::no_ui::allowed() {
         println!("{}", crate::no_ui::would_line("asked GitHub for a sign-in code, shown it here to type at https://github.com/login/device, then waited for you and saved the sign-in"));
@@ -235,7 +244,7 @@ pub struct Started { pub via: Via, pub code: String, pub url: String, pub interv
 
 /// What a look at a started sign-in found.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Step { Waiting, Done, Failed(String) }
+pub enum Step { Waiting, Slower, Done, Failed(String) }
 
 /// Start the device-code sign-in: through the Brainstem answering at `mind` (if any), else with GitHub directly.
 pub fn start(net: &dyn Net, mind: Option<&str>) -> Result<Started, String> {
@@ -269,13 +278,14 @@ pub fn poll(net: &dyn Net, s: &Started, own: &Path) -> Step {
         },
         Via::GitHub(d) => {
             let Ok((_, body)) = net.post_form("https://github.com/login/oauth/access_token",
-                &[("client_id", CLIENT_ID), ("device_code", &d.device_code), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")]) else { return Step::Failed("GitHub couldn't be reached. Try again.".into()) };
+                &[("client_id", CLIENT_ID), ("device_code", &d.device_code), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")]) else { return Step::Waiting };   // the network was away for a moment
             let v: Value = serde_json::from_slice(&body).unwrap_or_default();
             if let Some(t) = v["access_token"].as_str().filter(|t| token_ok(t)) {
                 return match save_sign_in(own, t, v["refresh_token"].as_str().filter(|r| token_ok(r))) { Ok(()) => Step::Done, Err(_) => Step::Failed("Signed in on GitHub, but I couldn't save it.".into()) };
             }
             match v["error"].as_str().unwrap_or("") {
-                "authorization_pending" | "slow_down" => Step::Waiting,
+                "authorization_pending" => Step::Waiting,
+                "slow_down" => Step::Slower,
                 "expired_token" => Step::Failed("That code expired. Sign in again for a fresh one.".into()),
                 "access_denied" => Step::Failed("You cancelled on GitHub.".into()),
                 _ => Step::Failed("GitHub couldn't finish signing you in. Try again.".into()),
@@ -290,8 +300,8 @@ pub fn card_event(s: Option<&Started>, step: &Step) -> Value {
     let card = match (step, s) {
         (Step::Done, _) => json!({"kind": "sign-in", "line": "Signed in.", "done": true}),
         (Step::Failed(why), _) => json!({"kind": "sign-in", "line": why}),
-        (Step::Waiting, Some(s)) => json!({"kind": "sign-in", "line": format!("Type {} at {}", s.code, s.url.trim_start_matches("https://")), "code": s.code, "url": s.url}),
-        (Step::Waiting, None) => json!({"kind": "sign-in", "line": "Starting the sign-in..."}),
+        (Step::Waiting | Step::Slower, Some(s)) => json!({"kind": "sign-in", "line": format!("Type {} at {}", s.code, s.url.trim_start_matches("https://")), "code": s.code, "url": s.url}),
+        (Step::Waiting | Step::Slower, None) => json!({"kind": "sign-in", "line": "Starting the sign-in..."}),
     };
     json!({"type": "sign-in", "card": card})
 }

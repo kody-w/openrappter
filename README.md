@@ -16,6 +16,9 @@ on your computer, and asks before it does anything new. Free for people and AI a
 2. Click the dinosaur and choose **Sign me in**.
 3. Ask for something in plain words, or hold Option and Space and say it.
 
+Nothing has to be installed first. A new computer without a Brainstem or Python gets a copy of its own at the first start;
+that takes a minute or two, once.
+
 **Something wrong?** Say "something's wrong". Your report is not sent by itself.
 
 **Want it gone?** `openrappter --uninstall` removes it and tells you what it kept.

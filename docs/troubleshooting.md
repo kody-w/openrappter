@@ -17,6 +17,9 @@ itself. Security problems go through [SECURITY.md](../SECURITY.md) instead.
 **"I can't reach my mind" / it won't think.** You are not signed in, or the Brainstem is not reachable. Choose
 **Sign me in** from its menu. Check your GitHub account has Copilot access.
 
+**"I can't think yet".** On a computer without a Brainstem, the first start fetches one. It needs the internet once and
+tries again by itself. A workplace that blocks downloads can name its own place for Python parts in the pip settings.
+
 **Signed in, but a model fails.** On Copilot Business or Enterprise, your organization's policies decide which models
 you may use. The Brainstem falls back to another model and retries.
 

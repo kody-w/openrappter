@@ -44,7 +44,7 @@ pub struct Setup {
 impl Setup {
     /// As this computer has it. Up to 8 homes awake at once; a chat waits up to two minutes in line.
     pub fn here(home: &Path) -> Setup {
-        Setup { home: home.into(), brainstem: crate::brainstem::dir(), python: crate::brainstem::python(), max_wakes: 8, wait_ms: 120_000, minds: None }
+        Setup { home: home.into(), brainstem: crate::own_brainstem::in_use(home), python: crate::brainstem::python(), max_wakes: 8, wait_ms: 120_000, minds: None }
     }
 }
 
@@ -65,7 +65,11 @@ pub struct Door {
     grow: crate::grow::Grow,
     last: Mutex<Instant>,
     python: PathBuf,
+    signing: Mutex<Option<Signing>>,
 }
+
+/// A sign-in under way: GitHub's code, when it was last looked at, and how it ended.
+struct Signing { with: crate::login::Started, began: Instant, looked: Instant, ended: Option<crate::login::Step> }
 
 /// How a chat went, beside its answer: what its abilities did, and whether no account at all could think.
 #[derive(Default)]
@@ -108,7 +112,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         max_wakes: s.max_wakes, wait_ms: s.wait_ms, socket: None, machines: Default::default() });
     let minds = match &s.minds { Some(v) => Arc::new(crate::minds::Minds::only(&s.home, v.clone())), None => crate::minds::Minds::here(&s.home) };
     let door = Arc::new(Door { grow: crate::grow::Grow::new(&s.home), last: Mutex::new(Instant::now()), learned, python: s.python.clone(), minds, home: s.home.clone(), root, brainstem: s.brainstem.clone(), me, sy, model: Mutex::new(None),
-        health: Mutex::new(None), looking: AtomicBool::new(false), stopped: AtomicBool::new(false), once: Default::default(), shelves: Mutex::new(()) });
+        health: Mutex::new(None), looking: AtomicBool::new(false), stopped: AtomicBool::new(false), once: Default::default(), shelves: Mutex::new(()), signing: Mutex::new(None) });
     door.keep_in_step();
     door.sy.sweep();
     Ok(door)
@@ -200,6 +204,7 @@ impl Door {
     /// Before each chat: the person's Brainstem may have renewed its sign-in or been given another model. A new model
     /// needs a fresh warm kernel; a new sign-in is read by the next answer.
     fn keep_in_step(&self) {
+        if crate::no_ui::allowed() { let _one = self.shelves.lock().unwrap_or_else(|e| e.into_inner()); crate::login::renew(&crate::premium::Curl, &crate::own_brainstem::folder(&self.home)); }
         let model = crate::brainstem::borrow_sign_in(&self.brainstem, &self.root);
         let mut had = self.model.lock().unwrap();
         if had.is_some() && *had != Some(model.clone()) { self.sy.stop_all(); }
@@ -365,6 +370,31 @@ impl Door {
 
     /// Whether the person's Brainstem has a sign-in to borrow now.
     fn signed_in(&self) -> bool { crate::estate::access_of(&crate::brainstem::own_kernel(&self.root)).is_some() }
+    /// Ask GitHub for a sign-in code, as the kernel's own `/login` does.
+    pub fn sign_in(&self, net: &dyn crate::premium::Net) -> Value {
+        match crate::login::start(net, None) {
+            Ok(with) => {
+                let v = json!({"user_code": with.code, "verification_uri": with.url, "interval": with.interval});
+                *self.signing.lock().unwrap() = Some(Signing { with, began: Instant::now(), looked: Instant::now(), ended: None });
+                v
+            }
+            Err(e) => json!({"error": e}),
+        }
+    }
+    /// Whether it is done, as the kernel's own `/login/poll` says it. GitHub is asked no more often than it wants.
+    pub fn signed_in_yet(&self, net: &dyn crate::premium::Net) -> Value {
+        use crate::login::Step;
+        let mut on = self.signing.lock().unwrap();
+        let Some(s) = on.as_mut() else { return json!({"status": "expired", "error": "No login in progress. Please try again."}) };
+        if s.ended.is_none() && s.began.elapsed() > Duration::from_secs(900) { s.ended = Some(Step::Failed("That code expired. Sign in again for a fresh one.".into())); }
+        if s.ended.is_none() && s.looked.elapsed() >= Duration::from_secs(s.with.interval) {
+            s.looked = Instant::now();
+            let step = crate::login::poll(net, &s.with, &crate::own_brainstem::folder(&self.home));
+            if step == Step::Done { *self.health.lock().unwrap() = None; }
+            match step { Step::Waiting => {} Step::Slower => s.with.interval += 5, end => s.ended = Some(end) }
+        }
+        match &s.ended { None | Some(Step::Waiting | Step::Slower) => json!({"status": "pending"}), Some(Step::Done) => json!({"status": "ok"}), Some(Step::Failed(e)) => json!({"status": "error", "error": e}) }
+    }
     /// How careful the gate is: the setting `privacy`, "normal" unless the person chose "strict" or "here".
     fn how(&self) -> String { crate::settings::get(&self.home, "privacy").and_then(|v| v.as_str().map(String::from)).filter(|s| ["strict", "here"].contains(&s.as_str())).unwrap_or("normal".into()) }
     pub fn minds(&self) -> &Arc<crate::minds::Minds> { &self.minds }
@@ -422,10 +452,13 @@ impl Door {
                 answer(&mut s, 200, &json!({"stopped": off}))
             }
             ("GET", "/health") => { let (c, v) = self.health(); answer(&mut s, c, &v) }
+            // Signing in, in the Brainstem's own words. The sign-in is kept here, never in the person's Brainstem.
+            ("POST", "/login") if crate::no_ui::allowed() => { let v = self.sign_in(&crate::premium::Curl); answer(&mut s, 200, &v) }
+            ("POST", "/login/poll") if crate::no_ui::allowed() => { let v = self.signed_in_yet(&crate::premium::Curl); answer(&mut s, 200, &v) }
             // One answer is one short-lived copy of the kernel, so what a kernel remembers between two web calls (a sign-in under way,
             // a picked model) belongs in the person's Brainstem. This mind follows what is chosen there.
             (_, p) if (p.starts_with("/login") && r.method != "GET") || p == "/models/set" || p.starts_with("/voice") && r.method != "GET" =>
-                answer(&mut s, 409, &json!({"error": "Sign in and pick the model in your Brainstem; I follow it."})),
+                answer(&mut s, 409, &json!({"error": "Pick the model in your Brainstem; I follow it."})),
             // Which accounts can answer, and which are resting.
             ("GET", "/minds") => answer(&mut s, 200, &json!({"minds": self.minds.report()})),
             // Everything else that is sent may ask an AI too (a kernel's "Get help" does): it goes down the same line, past the same gate.
@@ -527,6 +560,9 @@ pub fn wake() -> bool {
         crate::swap::well(&home);
         return true;
     }
+    // Nothing here to think with: it is fetched off to the side, and then this is done again (own_brainstem.rs).
+    if crate::own_brainstem::needed(&home) { crate::own_brainstem::start(&home, wake); return false; }
+    crate::own_brainstem::keep_up(&home);
     let door = match open(&Setup::here(&home)) { Ok(d) => d, Err(e) => { eprintln!("openrappter: {e}"); return false } };
     crate::grow::keep(&door);
     let port = match serve(&door, crate::brainstem::MIND_PORT).or_else(|_| serve(&door, 0)) { Ok(p) => p, Err(e) => { eprintln!("openrappter: {e}"); return false } };

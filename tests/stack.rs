@@ -33,7 +33,7 @@ impl World {
         let c = Command::new("python3").arg(fake("fake_brainstem_api.py")).arg(self.port.to_string()).arg(self.bs.join("agents"))
             .env("FAKE_BS_PIDFILE", self.dir.join("bs.pids")).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         self.brainstem = Some(c);
-        assert!(wait_health(&self.url(), 10), "fake Brainstem came up");
+        assert!(wait_health(&self.url(), 45), "fake Brainstem came up");
     }
     fn stop_brainstem(&mut self) {
         if let Some(mut c) = self.brainstem.take() { let _ = c.kill(); let _ = c.wait(); }

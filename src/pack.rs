@@ -356,7 +356,7 @@ pub fn python_for(packs: &Path) -> PathBuf {
     std::fs::read_dir(&kernel).into_iter().flatten().flatten()
         .map(|e| e.path().join("python/bin/python3"))
         .find(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("python3"))
+        .or_else(crate::layers::find_python).unwrap_or_else(|| PathBuf::from("python3"))
 }
 
 /// Installs a starter pack into `root` and runs its first run; the reply carries what it said and how long it took.

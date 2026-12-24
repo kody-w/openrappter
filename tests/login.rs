@@ -144,3 +144,28 @@ fn signed_out_code_ask_names_the_offline_check_of_its_folder() {
     let l = signed_out_for("Fix billing_retry/retry.py", None);
     assert!(l.contains("pack try dev billing_retry") && l.contains("openrappter login"), "{l}");
 }
+
+#[test]
+fn a_sign_in_made_here_is_renewed_before_it_runs_out() {
+    use openrappter::login::renew;
+    let own = std::env::temp_dir().join(format!("renew-{}", std::process::id()));
+    save_sign_in(&own, "ghu_abcdefghijkl", Some("ghr_abcdefghijkl")).unwrap();
+    struct Net(std::cell::Cell<u32>);
+    impl openrappter::premium::Net for Net {
+        fn get(&self, _: &str, _: &str, _: Option<&str>) -> Result<(u16, Vec<u8>), String> { Err("not asked".into()) }
+        fn post_form(&self, _: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
+            assert!(form.contains(&("grant_type", "refresh_token")) && form.contains(&("refresh_token", "ghr_abcdefghijkl")));
+            self.0.set(self.0.get() + 1);
+            Ok((200, br#"{"access_token":"ghu_secondsecond","refresh_token":"ghr_secondsecond"}"#.to_vec()))
+        }
+    }
+    let net = Net(0.into());
+    assert!(!renew(&net, &own) && net.0.get() == 0, "a fresh one is left alone");
+    let f = std::fs::File::options().write(true).open(own.join(".copilot_token")).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 3600)).unwrap();
+    drop(f);
+    assert!(renew(&net, &own) && !renew(&net, &own), "once");
+    let kept = std::fs::read_to_string(own.join(".copilot_token")).unwrap();
+    assert!(kept.contains("ghu_secondsecond") && kept.contains("ghr_secondsecond"));
+    let _ = std::fs::remove_dir_all(own);
+}

@@ -104,6 +104,9 @@ pub fn past(home: &Path) -> Value {
 fn ask_mind(words: &str, mind: &str, home: &Path) -> Value { ask_mind_as(words, mind, home, None, None) }
 /// `to`: another raptr's home (herd.rs), whose talk is its own. `note`: goes along for this turn only.
 pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note: Option<&str>) -> Value {
+    // The first start on a new computer: the question waits until there is something to think with.
+    let late = crate::own_brainstem::wait(std::time::Duration::from_secs(600)).then(crate::mind::own_mind_url);   // where it opened
+    let mind = late.as_deref().unwrap_or(mind);
     let talks = to.map(|g| crate::herd::talks(home, g));
     // The mind keeps nothing between two asks, like any Brainstem: the talk so far goes along.
     let before: Vec<_> = crate::transcript::said_before(talks.as_deref().unwrap_or(home), WINDOW, 20).into_iter()
@@ -116,6 +119,7 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
         // It has the question, but its answer did not come: some of the work may be done.
         Err(crate::mind::MindError::Unreachable(w)) if w.contains("timed out") => json!({"ok": false, "sentence": "This is taking very long, and I may still be working on it. Look before you ask for it again."}),
         Err(crate::mind::MindError::BadStatus(500..)) => json!({"ok": false, "sentence": "Something went wrong while I worked on it. Look what is done before you ask again."}),
+        Err(crate::mind::MindError::Unreachable(_)) if crate::own_brainstem::words().is_some() => json!({"ok": false, "sentence": crate::own_brainstem::words()}),
         Err(_) => json!({"ok": false, "sentence": "I couldn't think just now, so nothing was done. Ask me again in a moment."}),
     }
 }

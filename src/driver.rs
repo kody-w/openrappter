@@ -236,7 +236,7 @@ impl Brainstems {
         }
         let Some(mut a) = self.address_for_ask() else {
             // Its Brainstem was expected and isn't answering: one plain line, then what it can say without it.
-            if crate::mind::own_mind_url() != crate::mind::NO_MIND { return still(true).map(|mut r: MindReply| { r.text = format!("{}. {}", crate::brainstem::DOWN_LINE, r.text); r.raw = r.text.clone(); r }); }
+            if crate::mind::own_mind_url() != crate::mind::NO_MIND { return still(true).map(|mut r: MindReply| { r.text = match crate::own_brainstem::words() { Some(w) => w, None => format!("{}. {}", crate::brainstem::DOWN_LINE, r.text) }; r.raw = r.text.clone(); r }); }
             return still(true);
         };
         let words = crate::layers::before_ask(&home, message);

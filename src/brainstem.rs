@@ -183,13 +183,18 @@ fn safe_name(name: &str) -> bool {
 /// The port OpenRappter's own `/chat` answers on.
 pub const MIND_PORT: u16 = 18800;
 
-/// The Python the person's Brainstem runs with: it has the kernel's packages.
+/// The Python to think with: the one fetched for this (own_brainstem.rs, only where the person's cannot), else the one the
+/// person's Brainstem runs with, which has the kernel's packages.
 pub fn python() -> PathBuf {
     if let Some(p) = env("OPENRAPPTER_PYTHON") { return p.into(); }
+    if let Some(p) = crate::own_brainstem::python(&crate::record::default_home()) { return p; }
     let venv = crate::needs::home().join(".brainstem").join("venv");
     let own = if cfg!(windows) { venv.join("Scripts").join("python.exe") } else { venv.join("bin").join("python") };
     if own.exists() { own } else if cfg!(windows) { "python".into() } else { "python3".into() }
 }
+
+/// The folder the Brainstem's files are published in (own_brainstem.rs).
+pub const PUBLISHED_IN: &str = "rapp_brainstem";
 
 /// The kernel copy inside the mind's folder.
 pub fn own_kernel(root: &Path) -> PathBuf { root.join("kernel") }
@@ -213,12 +218,16 @@ pub fn copy_kernel(from: &Path, root: &Path) -> Result<(), String> {
 }
 
 /// Follow the person's Brainstem: its access token (never the refresh token: a renewal works once, and is that Brainstem's
-/// to use) and its chosen model. Only reads there. Returns the model choice as saved, to tell when it changed.
+/// to use) and its chosen model. Only reads there. A sign-in made in OpenRappter itself (kept beside, own_brainstem.rs)
+/// counts too; of two, the newer one. Returns the model choice as saved, to tell when it changed.
 pub fn borrow_sign_in(from: &Path, root: &Path) -> Vec<u8> {
     let own = own_kernel(root);
-    match crate::estate::access_of(from) {
+    let made = |d: &Path| std::fs::metadata(d.join(".copilot_token")).and_then(|m| m.modified()).ok();
+    let here = root.join("brainstem");
+    let token = [from, here.as_path()].into_iter().filter_map(|d| crate::estate::access_of(d).map(|t| (made(d), t))).max_by_key(|(at, _)| *at).map(|(_, t)| t);
+    match token {
         Some(t) => if crate::estate::access_of(&own).as_deref() != Some(&t) { let _ = crate::estate::write_access(&own, &t); },
-        None => { let _ = std::fs::remove_file(own.join(".copilot_token")); }   // signed out there is signed out here
+        None => { let _ = std::fs::remove_file(own.join(".copilot_token")); }   // signed out everywhere is signed out here
     }
     let model = std::fs::read(from.join(".brainstem_model")).unwrap_or_default();
     let mine = own.join(".brainstem_model");

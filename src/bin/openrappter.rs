@@ -361,6 +361,7 @@ fn stack_command() -> bool { false }
 
 /// `--say '<words>'`: one real talk to this computer's Brainstem from the command line, saved with the other talks.
 /// Tries `OPENRAPPTER_MIND`, then the person's Brainstem (brainstem.rs). Exit 1 if no Brainstem answers.
+fn minds_are_ours() -> bool { std::env::var("OPENRAPPTER_MIND").map_or(true, |s| s.is_empty()) }
 fn say() -> bool {
     let args: Vec<String> = std::env::args().collect();
     let Some(words) = args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1)) else { return false };
@@ -372,6 +373,8 @@ fn say() -> bool {
     // The app is not open: this command opens the same mind for its one answer.
     let expected = openrappter::mind::own_mind_url() != openrappter::mind::NO_MIND || std::env::var_os("OPENRAPPTER_OWN_MIND").is_some();
     if expected { minds.start = Some(Box::new(openrappter::one_mind::wake)); }
+    // A computer with nothing to think with: this command fetches it first, as the app does.
+    let fetch = || if expected && minds_are_ours() && openrappter::own_brainstem::needed(&openrappter::record::default_home()) { if let Err(e) = openrappter::own_brainstem::get_now(&openrappter::record::default_home()) { eprintln!("I can't think yet: {e}"); } };
     // A tool's own answer (the notebook, the front desk) never carries the sign-in offer; it waits for an ordinary turn.
     let mut tool = false;
     let mut down = false;
@@ -391,7 +394,7 @@ fn say() -> bool {
         // Plain work, "what's ready for me?" and "approve it" need no mind: the front desk does them here.
         openrappter::companion::Turn::Mind(m) => match openrappter::front_desk::say(words) {
             Some(text) => { tool = true; Ok(openrappter::creature::MindReply { text: text.clone(), senses: Default::default(), session_id: None, raw: text, agent_logs: String::new() }) }
-            None => match minds.find() {
+            None => match { fetch(); minds.find() } {
                 // Its Brainstem was expected and isn't answering: the one plain line first, then what it can say without it.
                 Err(openrappter::creature::CreatureFailure::Unavailable) => { down = expected; Ok(openrappter::driver::offline_reply(words, false)) }
                 found => found.and_then(|_| minds.chat(&m, None, &[])),
@@ -423,6 +426,7 @@ fn say() -> bool {
 #[cfg(not(windows))]
 fn main() {
     quiet_when_cut_short();
+    openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
     // The layer words (stack.rs): mcp, connect, disconnect, migrate, carry, keep, handoff, stack, about.
@@ -519,6 +523,7 @@ mod mac;
 
 #[cfg(windows)]
 fn main() {
+    openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
     // The layer words (stack.rs): mcp, connect, disconnect, migrate, carry, keep, handoff, stack, about.

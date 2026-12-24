@@ -1183,6 +1183,7 @@ body.card-over form#composer { background: var(--accent-soft); }
     who.disabled = box.disabled = false;
     showAssistant(r && r.assistant);
     if (!r || r.offline) { sayOffline(); countChanged(); return; }
+    if (r.getting) say(r.getting);
     if (r.signed_in === false) showSigninLine();
     if (Array.isArray(r.inbox)) setItems(r.inbox); else countChanged();
     refreshInbox();

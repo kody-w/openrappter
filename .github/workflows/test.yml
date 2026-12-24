@@ -23,6 +23,14 @@ jobs:
       - name: first-run walkthrough (empty home, no Brainstem)
         run: cargo test --release --test first_run
       - run: cargo test --all-features # PRIVATE
+      - name: a computer with nothing on it gets its mind by itself and answers
+        shell: bash
+        run: |
+          ls ~/.brainstem && exit 1
+          cargo build --release -q --bin openrappter
+          target/release/openrappter --say "What is 17 times 3?" | tee said.txt
+          grep -q 51 said.txt
+          test -d ~/.openrappter/mind/python && test ! -e ~/.brainstem
       - name: the Windows download carries no kernel copy (one brain, ADR 0001)
         if: runner.os == 'Windows'
         shell: bash
@@ -38,6 +46,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release --locked --bin openrappter
+      - name: a computer with nothing on it gets its mind by itself and answers
+        shell: bash
+        run: |
+          ls ~/.brainstem && exit 1
+          target/release/openrappter --say "What is 17 times 3?" | tee said.txt
+          grep -q 51 said.txt
+          test -d ~/.openrappter/mind/python && test ! -e ~/.brainstem
       - run: cargo test --locked --test kept --test premium
       - name: the five built-in controllers' own tests, in a fresh home
         shell: bash

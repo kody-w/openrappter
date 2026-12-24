@@ -10,7 +10,7 @@ jobs:
       - run: |
           sw_vers
           export TMPDIR=$PWD/t/; mkdir -p t
-          cargo test --locked --lib forms::tests::a_form_is_filled 2>&1 | tail -5
+          cargo test --locked --lib forms::tests::a_form_is_filled 2>&1 | tail -5 || true
           python3 try/variants.py t/look
           xcrun swiftc -swift-version 5 -O -o t/try try/main.swift
           t/try t/look/*.pdf

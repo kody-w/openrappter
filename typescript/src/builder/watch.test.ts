@@ -1,11 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerBuilderCommand } from '../cli/builder.js';
+import { checkBuilder } from '../cli/doctor.js';
 import { closeFinding, note } from '../findings/index.js';
-import { buildState } from './state.js';
+import { buildState, storeState } from './state.js';
 import { ownPath, tendBuilder } from './watch.js';
 
 describe('the builder that starts by itself', () => {
@@ -74,4 +75,63 @@ describe('the builder that starts by itself', () => {
     await command('tick');
     expect(buildState(home).stuck).toBeUndefined();
   }, 30_000);
+
+  describe.skipIf(process.platform === 'win32')('when gh does not answer', () => {
+    /** A real program: what counts is what gh writes, not the command that Node puts into the error beside it. */
+    const gh = (says: string) => { writeFileSync(join(home, 'gh'), `#!/bin/sh\ncat >&2 <<'END'\n${says}\nEND\nexit 1\n`); chmodSync(join(home, 'gh'), 0o755); };
+    beforeEach(() => {
+      vi.stubEnv('PATH', `${home}:/usr/bin:/bin`);
+      for (const name of ['GH_TOKEN', 'GITHUB_TOKEN']) vi.stubEnv(name, undefined);
+      closeFinding(home, id); // Nothing to build: only the look at what is open meets gh.
+      const s = buildState(home);
+      s.attempts[id] = { at: Date.now(), tries: 1, outcome: 'opened', subject: 'a fault', why: '', pr: 7, head: 'a'.repeat(40), approved: true, files: [], based: 0 };
+      storeState(home, s);
+    });
+
+    it.each([
+      ['refused', 'HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login'],
+      ['not there', 'To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.'],
+    ])('says in the builder and in doctor that its sign-in is %s, until it is back', async (_how, says) => {
+      gh(says);
+      expect(await command('tick')).toContain('#7: could not look (gh is not signed in to GitHub');
+      expect(await checkBuilder(home)).toBeUndefined(); // Once can be a moment.
+      await command('tick');
+      expect(await command('status')).toMatch(/could not start by itself 2 time\(s\).*gh is not signed in to GitHub/);
+      expect(tendBuilder(home, () => {}, Date.now(), true)[0]).toContain('gh is not signed in to GitHub');
+      expect(await checkBuilder(home)).toMatchObject({ name: 'Builder', status: 'warn', message: expect.stringContaining('gh is not signed in to GitHub') });
+      gh('HTTP 502: Bad gateway');
+      await command('tick');
+      expect(await checkBuilder(home)).toBeUndefined();
+    }, 30_000);
+
+    it.each(['what is open', 'the next build'])('does not go on saying it once gh is signed in again, also without another try: %s', async what => {
+      if (what === 'the next build') {
+        storeState(home, { ...buildState(home), attempts: {} });
+        note(home, 'note', 'another fault', 'It is made up too');
+        writeFileSync(join(home, 'claude'), '#!/bin/sh\nexit 1\n');
+        chmodSync(join(home, 'claude'), 0o755);
+      }
+      gh('HTTP 401: Bad credentials (https://api.github.com/graphql)');
+      await command('tick');
+      await command('tick');
+      expect(await command('status')).toContain('gh is not signed in');
+      expect(await checkBuilder(home)).toMatchObject({ status: 'warn' });
+      gh('error connecting to api.github.com'); // Not known now: what the tries met stands, and doctor claims nothing.
+      expect(await command('status')).toContain('gh is not signed in');
+      expect(await checkBuilder(home)).toBeUndefined();
+      writeFileSync(join(home, 'gh'), '#!/bin/sh\necho ok\n');
+      expect(buildState(home).stuck).toMatchObject({ times: 2 });
+      expect(await command('status')).not.toContain('gh is not signed in');
+      expect(await checkBuilder(home)).toBeUndefined();
+    }, 30_000);
+
+    it.each(['HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/graphql)',
+      'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com'])('does not call this a lost sign-in: %s', async says => {
+      gh(says);
+      await command('tick');
+      expect(await command('tick')).toContain('#7: could not look (');
+      expect(await command('status')).not.toContain('not signed in');
+      expect(await checkBuilder(home)).toBeUndefined();
+    }, 30_000);
+  });
 });

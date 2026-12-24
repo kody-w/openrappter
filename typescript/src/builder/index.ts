@@ -17,8 +17,8 @@ import { common, workList, type PackFinding } from '../findings/pack.js';
 import { steps, upNext } from './growth.js';
 import { config, peers } from '../lan/peers.js';
 import { installRoot } from '../update/index.js';
-import { buildSettings, buildState, cameBack, closedUnmerged, conflicts, failedChecks, folder, holdsMerge, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, objection, openPulls, ownObjections, pull, storeState,
-  toRepair, type Attempt, type Job as Work, type Settings } from './state.js';
+import { buildSettings, buildState, cameBack, closedUnmerged, conflicts, failedChecks, folder, holdsMerge, isStuck, keepScore, maxReads, maxRefusals, maxRepairs, mayStart, needsPerson, objection, openPulls, ownObjections, pull, storeState,
+  toRepair, type Attempt, type Job as Work, type Settings, type State } from './state.js';
 import { addMiss, misses } from './misses.js';
 import { endAll, liveTrial, type Trial } from './trial.js';
 import { BUILD } from '../version.js';
@@ -357,6 +357,17 @@ export function assistants(set: Settings, has = installed) {
 
 /** What an assistant says when it is installed and nobody signed it in. Short: a long answer that mentions a login is an answer. */
 export const notSignedIn = (out: string) => out.length < 600 && /not logged in|\/login|log ?in (first|required)|not (signed in|authenticated)|no authentication|please (sign|log) ?in/i.test(out);
+
+/** Whether gh failed because GitHub does not take its sign-in, or it has none: no rate limit, and no network that is down. Only
+ * what gh itself wrote counts. The error's message also has the whole command in it, with the title of a pull request. */
+const signedOut = (error: unknown) => /\bHTTP 401\b|\bgh auth login\b/.test(String((error as { stderr?: unknown } | undefined)?.stderr ?? ''));
+/** Whether the sign-in is still lost that the last tries by itself met. gh is asked now: the note stays until the next try, and
+ * where this machine never rests there is none. No answer when they met something else, or when gh cannot tell. */
+export async function stillSignedOut(s: State): Promise<boolean | undefined> {
+  if (!isStuck(s) || !/gh is not signed in (to GitHub|with .*it says no answer)/s.test(s.stuck.why)) return undefined;
+  return exec('gh', ['api', 'user'], { timeout: 10_000, env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })
+    .then(() => false, error => signedOut(error) || undefined);
+}
 
 /** The last JSON object in an answer that fits. Assistants put words, or a code fence, round it. */
 export function lastJson<T>(text: string, shape: z.ZodType<T>): T | undefined {
@@ -923,8 +934,12 @@ export async function build(home: string, deps: Deps, opts: { id?: string; asked
   try {
     let merged: string[] = [];
     if (!opts.local) {
-      const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission')
-        .catch(error => `no answer: ${tail(String((error as { stderr?: string }).stderr || (error instanceof Error ? error.message : error)), 160)}`);
+      let unsure = false;
+      const right = await deps.gh('repo', 'view', repo, '--json', 'viewerPermission', '-q', '.viewerPermission').catch(error => {
+        unsure = !signedOut(error);
+        return `no answer: ${tail(String((error as { stderr?: string }).stderr || (error instanceof Error ? error.message : error)), 160)}`;
+      });
+      if (unsure) return refused(`gh could not tell whether it may push to ${repo} (${right})`);
       if (!['WRITE', 'MAINTAIN', 'ADMIN'].includes(right)) return refused(`gh is not signed in with the right to push to ${repo} (it says ${right || 'nothing'})`);
       // Another builder may use its own branch names; the finding's id is what they share.
       const other = z.object({ number: z.int(), headRefName: z.string().default(''), isCrossRepository: z.boolean().default(false) }).array()
@@ -1742,7 +1757,7 @@ export async function followPulls(home: string, deps: Deps): Promise<string[]> {
         closeFinding(home, id, `fixed in #${a.pr}`);
       } else if (p.state === 'CLOSED') Object.assign(a, { outcome: 'closed', at: Date.now(), waiting: undefined });
       lines.push(`#${own} ${a.subject}: ${p.state === 'OPEN' ? a.waiting ?? 'merging' : a.outcome}${a.pr === own ? '' : ` in #${a.pr}`}`);
-    } catch (error) { lines.push(`#${a.pr}: could not look (${tail(error instanceof Error ? error.message : 'unknown error', 160)})`); }
+    } catch (error) { lines.push(`#${a.pr}: could not look (${signedOut(error) ? 'gh is not signed in to GitHub: ' : ''}${tail(error instanceof Error ? error.message : 'unknown error', 160)})`); }
     const s = buildState(home);
     // A repair can finish while this waits for GitHub. What it wrote is newer than what was looked at here.
     if (JSON.stringify(s.attempts[id]) !== was) continue;

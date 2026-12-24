@@ -148,3 +148,27 @@ it('while the AI is closed, an answer that is there already still goes out', asy
   await drainLater({ isAvailable: vi.fn().mockResolvedValue(true), getResponse: vi.fn().mockRejectedValue(new ModelClosedError(Date.now() + 9e6)) }, channels, { getConnections: () => [], deliverChat: vi.fn() });
   expect(channels.sendMessage.mock.calls.map(([sent]) => sent.content)).toEqual(['Ready']);
 });
+
+const chat = (id: string, text = 'hi') => ({ channel: 'telegram', conversationId: id, sessionId: `telegram_${id}`, text });
+
+it('keeps ten questions of a chat while the AI is closed, and says so when it did not keep one', () => {
+  for (const why of [new ModelClosedError(Date.now() + 9e6), undefined]) {
+    rmSync(path, { force: true });
+    for (let i = 0; i < 10; i++) expect(saveForLater(chat('many', `q${i}`), why)).toContain('I saved your question');
+    const no = saveForLater(chat('many', 'one more'), why);
+    expect(no).toMatch(/^I can't think right now: .+ I keep 10 questions of this chat already, and did not save this one\.$/);
+    expect(putAside(no)).toBe(true);
+    expect(readFileSync(path, 'utf8')).not.toContain('one more');
+    expect(saveForLater(chat('other'), why)).toContain('I saved your question');
+  }
+});
+
+it('answers one question of each chat in turn, past a line that was cut off', async () => {
+  writeFileSync(path, '{"id":"half');
+  for (const [id, text] of [['a', 'a1'], ['a', 'a2'], ['a', 'a3'], ['b', 'b1'], ['c', 'c1'], ['c', 'c2']]) saveForLater(chat(id, text));
+  const getResponse = vi.fn().mockResolvedValue({ content: 'yes', agentLogs: [] });
+  const channels = { getStatusList: vi.fn().mockReturnValue([{ type: 'telegram', connected: true }]), sendMessage: vi.fn().mockResolvedValue(undefined) };
+  await drainLater({ isAvailable: vi.fn().mockResolvedValue(true), getResponse }, channels, { getConnections: () => [], deliverChat: vi.fn() });
+  expect(getResponse.mock.calls.map(([text]) => text)).toEqual(['a1', 'b1', 'c1', 'a2', 'c2', 'a3']);
+  expect(readFileSync(path, 'utf8')).toBe('');
+});

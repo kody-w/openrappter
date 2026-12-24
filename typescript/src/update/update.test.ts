@@ -1,9 +1,11 @@
 import { findings, note } from '../findings/index.js';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UpdateAgent } from '../agents/UpdateAgent.js';
 import { answer, listOpen, readAnswer } from '../needs/index.js';
 import { buildLines, builds, follow, type Follow } from './follow.js';
 import { says } from './says.js';
@@ -91,6 +93,23 @@ describe('self-update', () => {
     commit(install, 'mine.txt', 'local');
     expect(await check(home, install)).toMatchObject({ status: 'diverged', ahead: 1 });
     expect(await check(home, join(root, 'nowhere'))).toMatchObject({ status: 'no-checkout' });
+  });
+
+  it('gives the same answer in a chat: a newer build is out, whatever the version number says', async () => {
+    const ask = async (action: string) => JSON.parse(await new UpdateAgent(install).perform({ action })) as Record<string, string>;
+    const from = sh(install, 'rev-parse', 'HEAD');
+    expect(await ask('check')).toMatchObject({ status: 'up_to_date', build: short(from) });
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    const said = await ask('check');
+    expect(said).toMatchObject({ status: 'update_available', build: short(from), newest_build: short(to) });
+    expect(said.message).toContain('1 commit(s) newer');
+    storeState(home, { ...updateState(home), bad: { [to]: { at: Date.now(), reason: 'the gateway did not start' } } });
+    expect((await ask('check')).message).toContain('put back: the gateway did not start');
+    commit(install, 'mine.txt', 'local');
+    expect(await ask('check')).toMatchObject({ status: 'diverged', message: expect.stringContaining('its own commits') });
+    expect(await ask('update')).toMatchObject({ status: 'success', restart_needed: false }); // Nothing to take: none is started.
+    expect(sh(install, 'log', '--format=%s', '-1')).toBe('mine.txt: local');
+    expect(JSON.parse(await new UpdateAgent(join(root, 'nowhere')).perform({}))).toMatchObject({ status: 'error' });
   });
 
   it('builds beside the running copy, swaps, restarts, and keeps the previous build', async () => {
@@ -423,6 +442,24 @@ describe('self-update', () => {
     expect((await update(home, deps(), { root: install })).status).toBe('updated');
     expect(sh(install, 'for-each-ref', 'refs/absorbed/local')).toBe(''); // Nothing of the old build was "kept as local work".
   });
+
+  it.runIf(process.platform === 'win32')('waits for the build of an update that was cut short, which holds the folder, and says so when it does not end', async () => {
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    const stage = join(install, '.update-stage/typescript');
+    mkdirSync(stage, { recursive: true });
+    const left = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { cwd: stage, stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      await once(left.stdout, 'data');
+      const stuck = deps();
+      expect(await update(home, stuck, { root: install })).toMatchObject({ status: 'refused', message: expect.stringMatching(/\.update-stage.*\((EBUSY|EPERM|EACCES|ENOTEMPTY)\)/) });
+      expect(stuck.pauses).toBe(60);
+      expect(updateState(home).bad).toEqual({}); // Not the build's fault.
+      expect(live()).toBe('one');
+      const d = deps({ pause: async () => { if (left.exitCode === null && left.kill()) await once(left, 'exit'); } });
+      expect(await update(home, d, { root: install })).toMatchObject({ status: 'updated', to });
+      expect(d.said.filter(line => line.includes('an earlier update left'))).toHaveLength(1);
+    } finally { left.kill(); }
+  }, 60_000);
 
   it('recovers from a failed build with fresh dependencies, and one updater runs at a time', async () => {
     put(origin, 'typescript/package-lock.json', '{"changed":true}');

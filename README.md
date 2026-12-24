@@ -423,10 +423,10 @@ After onboarding, these are pre-configured:
 openrappter can check for and install updates from the public repo.
 
 ```bash
-# Check for updates
+# Check for a newer build
 openrappter --exec Update "check"
 
-# Install update (git pull + rebuild)
+# Install it (built beside the running copy, and undone by itself if worse)
 openrappter --exec Update "update"
 
 # View changelog

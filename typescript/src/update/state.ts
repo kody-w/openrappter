@@ -25,6 +25,11 @@ export const updateSettings = (home: string) => settings.parse(config(home).data
 /** The folder this code runs from: typescript/dist/update (or src/update) sits three folders below it. */
 export const installFolder = fileURLToPath(new URL('../../../', import.meta.url));
 export const hasCheckout = (root: string) => existsSync(join(root, '.git'));
+/**
+ * Whether this process runs from a build. A copy run from source (a workbench, a test) is not an installation and never updates itself.
+ * It is for the gateway to ask, which does the updating: a command can run from source beside an installed gateway.
+ */
+export const isInstalled = () => /[\\/]dist[\\/]update[\\/]$/.test(fileURLToPath(new URL('./', import.meta.url)));
 /** What the pack is told: whether this machine takes builds by itself or asks about them. Without a checkout it does neither. */
 export const follows = (home: string, root = installFolder) => updateSettings(home).mode !== 'off' && hasCheckout(root);
 

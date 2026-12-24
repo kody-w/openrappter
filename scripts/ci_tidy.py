@@ -11,15 +11,20 @@ newest commit of an open pull request, or of main, such a job is asked for again
 
 The TypeScript tests on a Mac run once a night on main, and nothing but a mend goes in after a red one. So that nobody has to wait a
 day for the next night: when they failed they are asked for once more, and when main has moved on since, on what it is now.
+
+GitHub may leave out a run that is due at a set time. What runs on main every night is started when its last turn is more than a day ago.
 """
 
 import argparse
 import json
 import os
 import subprocess
+from datetime import datetime, timedelta, timezone
 
 WORKFLOW = "ci.yml"
 NIGHT, ON_A_MAC = "mac-proof.yml", "TypeScript (Node 22, macos-latest)"
+NIGHTLY = (NIGHT, "trouble.yml")
+SKIPPED = timedelta(hours=26)  # A day, and two hours in which GitHub may be late.
 UNFINISHED = ("queued", "in_progress")
 ATTEMPTS = 5
 NO_MACHINE = "was not acquired by Runner"
@@ -37,9 +42,24 @@ def outdated(runs, heads, main):
     return picked
 
 
+def jobs_of(base, run):
+    """The jobs of a run as its last attempt has them, each with `ids`: itself, and itself in the attempts before while it was cancelled there too.
+
+    An attempt that asks for one job again carries the others over as they were, but without the note that says why they ended."""
+    found = {}
+    tries = lines(f"{base}/actions/runs/{run}/jobs?filter=all&per_page=100", ".jobs[]|{id,name,conclusion,runner:.runner_name,attempt:.run_attempt}")
+    for job in sorted(tries, key=lambda job: -job.get("attempt", 1)):
+        last = found.setdefault(job["name"], {**job, "ids": []})
+        if not last.get("settled"):
+            last["ids"].append(job["id"])
+        last["settled"] = last.get("settled") or job["conclusion"] != "cancelled"
+    return list(found.values())
+
+
 def unserved(jobs, notes):
     """Jobs that ended without a machine ever taking them. One a person cancelled carries no such note."""
-    return [job for job in jobs if job["conclusion"] == "cancelled" and not job["runner"] and NO_MACHINE in notes(job["id"])]
+    return [job for job in jobs if job["conclusion"] == "cancelled" and not job["runner"]
+            and NO_MACHINE in next(filter(None, map(notes, job["ids"])), "")]
 
 
 def ask_again(base, shas, dry, workflow=WORKFLOW):
@@ -49,9 +69,7 @@ def ask_again(base, shas, dry, workflow=WORKFLOW):
                          ".workflow_runs[]|{id,conclusion,run_attempt,head_branch}"):
             if run["conclusion"] not in ("cancelled", "failure") or run["run_attempt"] >= ATTEMPTS:
                 continue
-            jobs = lines(f"{base}/actions/runs/{run['id']}/jobs?per_page=100",
-                         ".jobs[]|{id,name,conclusion,runner:.runner_name}")
-            for job in unserved(jobs, lambda id: gh(f"{base}/check-runs/{id}/annotations", "--jq", ".[].message")):
+            for job in unserved(jobs_of(base, run["id"]), lambda id: gh(f"{base}/check-runs/{id}/annotations", "--jq", ".[].message")):
                 print(f"{'would ask' if dry else 'ask'} again for {job['name']} on {run['head_branch']}: no machine took it")
                 if dry:
                     continue
@@ -71,8 +89,7 @@ def after_the_night(base, tip, dry):
     if not runs or runs[0]["status"] != "completed":
         return 0
     run = runs[0]
-    job = next((job for job in lines(f"{base}/actions/runs/{run['id']}/jobs?per_page=100", ".jobs[]|{id,name,conclusion,runner:.runner_name}")
-                if job["name"] == ON_A_MAC), None)
+    job = next((job for job in jobs_of(base, run["id"]) if job["name"] == ON_A_MAC), None)
     if not job:
         return 0
     failed = job["conclusion"] in ("failure", "timed_out")
@@ -93,6 +110,26 @@ def after_the_night(base, tip, dry):
         print(f"  not asked: {error.stderr.strip()}")
         return 0
     return 1
+
+
+def skipped_nights(base, dry):
+    """Start what should have run on main last night and did not. -> the workflows that were started."""
+    started = []
+    for workflow in NIGHTLY:
+        turns = lines(f"{base}/actions/workflows/{workflow}/runs?branch=main&per_page=20",
+                      '.workflow_runs[]|select(.event=="schedule" or .event=="workflow_dispatch")|{created_at}')
+        last = max((datetime.fromisoformat(turn["created_at"].replace("Z", "+00:00")) for turn in turns), default=None)
+        if last and datetime.now(timezone.utc) - last < SKIPPED:
+            continue
+        print(f"{'would start' if dry else 'start'} {workflow} on main: {f'its last turn was {last:%Y-%m-%d %H:%M} UTC' if last else 'it never had a turn'}")
+        if dry:
+            continue
+        try:
+            gh("-X", "POST", f"{base}/actions/workflows/{workflow}/dispatches", "-f", "ref=main")
+            started.append(workflow)
+        except subprocess.CalledProcessError as error:
+            print(f"  not started: {error.stderr.strip()}")
+    return started
 
 
 def gh(*args):
@@ -130,7 +167,9 @@ def main():
         except subprocess.CalledProcessError as error:  # Finished by itself since we looked.
             print(f"  not cancelled: {error.stderr.strip()}")
     # A pull request that touches the Mac app or the installer has a Mac run of its own. The one on main is seen to after the night.
-    asked = ask_again(base, heads | {tip}, args.dry_run) + ask_again(base, heads - {tip}, args.dry_run, NIGHT) + after_the_night(base, tip, args.dry_run)
+    asked = ask_again(base, heads | {tip}, args.dry_run) + ask_again(base, heads - {tip}, args.dry_run, NIGHT)
+    started = skipped_nights(base, args.dry_run)
+    asked += len(started) + (0 if NIGHT in started else after_the_night(base, tip, args.dry_run))
     print(f"{len(runs)} unfinished, {len(picked)} outdated, {done} cancelled, {asked} asked for again")
 
 

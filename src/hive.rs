@@ -171,10 +171,13 @@ impl Peer { fn by_person(&self) -> bool { !self.join_card.as_deref().unwrap_or("
 pub enum Lost { Away, Slow, Refused(u16), Wrong(String) }
 impl Lost {
     pub fn words(&self) -> String {
-        match self { Lost::Away => "it is not reachable right now".into(), Lost::Slow => "it has not answered yet; if it asks for a yes, its card is still open".into(),
+        match self { Lost::Away if held_back() => "it is not reachable. This Mac may be holding OpenRappter back from your network: System Settings, Privacy & Security, Local Network".into(),
+            Lost::Away => "it is not reachable right now".into(), Lost::Slow => "it has not answered yet; if it asks for a yes, its card is still open".into(),
             Lost::Refused(429) => "it is busy".into(), Lost::Refused(_) => "it refused: it does not know this computer".into(), Lost::Wrong(w) => w.clone() }
     }
 }
+static HELD_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn held_back() -> bool { HELD_BACK.load(std::sync::atomic::Ordering::Relaxed) }
 #[derive(Clone, Debug)]
 pub struct Address { pub host: String, pub port: u16, pub id: Option<String> }
 
@@ -394,7 +397,12 @@ impl Hive {
     /// Ask one machine something. Its certificate is checked before a word is sent.
     pub fn call(&self, to: &Address, method: &str, params: Value, bearer: Option<&str>, wait: Duration) -> Result<(String, Value), Lost> {
         let addrs: Vec<_> = (to.host.as_str(), to.port).to_socket_addrs().map_err(|_| Lost::Away)?.collect();
-        let mut tcp = addrs.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(4)).ok()).ok_or(Lost::Away)?;
+        let mut tcp = addrs.iter().find_map(|a| {
+            let got = TcpStream::connect_timeout(a, Duration::from_secs(4));
+            // A Mac that has not allowed an app onto the network says "no route" at once, for every address.
+            HELD_BACK.store(cfg!(target_os = "macos") && !a.ip().is_loopback() && got.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::HostUnreachable), std::sync::atomic::Ordering::Relaxed);
+            got.ok()
+        }).ok_or(Lost::Away)?;
         let _ = tcp.set_nodelay(true);
         for f in [TcpStream::set_read_timeout, TcpStream::set_write_timeout] { let _ = f(&tcp, Some(Duration::from_secs(5))); }
         let mut tls = rustls::ClientConnection::new(self.client.clone(), ServerName::try_from("openrappter").expect("a name")).map_err(|e| Lost::Wrong(e.to_string()))?;

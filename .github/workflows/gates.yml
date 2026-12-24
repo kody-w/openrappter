@@ -31,6 +31,7 @@ jobs:
         with: { tool: cargo-llvm-cov }
       - name: unit and stack tests in a throwaway HOME, with coverage
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
           cargo llvm-cov --locked --lib --test stack --test keeper_contract --json --summary-only --output-path cov.json
       - run: python3 scripts/coverage_gate.py cov.json
@@ -44,6 +45,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: openrappter-mcp.v1 (provider) and the Brainstem and keeper fakes (consumer), empty HOME
         run: |
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
           cargo test --locked --test stack --test keeper_contract
       - name: the recorded keeper envelopes still match rar-keeper.v1

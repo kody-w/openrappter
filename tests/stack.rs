@@ -160,6 +160,7 @@ fn rpc(child: &mut Child, out: &mut BufReader<std::process::ChildStdout>, msg: V
     serde_json::from_str(&line).unwrap()
 }
 
+#[cfg(unix)]
 #[test]
 fn the_mcp_server_matches_its_published_contract() {
     let mut w = World::new("mcp");
@@ -421,6 +422,7 @@ fn the_keep_panel_reads_the_keepers_log_and_undo_goes_through_it() {
     assert_eq!((code, out.trim()), (3, "Your keeper isn't running"));
 }
 
+#[cfg(unix)]
 #[test]
 fn work_is_handed_to_another_ai_in_a_folder_of_its_own() {
     let w = World::new("handoff");

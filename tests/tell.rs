@@ -228,6 +228,7 @@ fn inbox_json_draft_and_preview_obey_the_same_safety_rules() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn inbox_preview_quoted_keys_bearer_and_symlinked_folders() {
     let home = fresh("preview-safe3");

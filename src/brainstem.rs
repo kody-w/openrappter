@@ -206,6 +206,9 @@ pub fn copy_kernel(from: &Path, root: &Path) -> Result<(), String> {
             Err(_) => return Err(format!("There is no Brainstem in {} for me to think with ({f} is missing).", from.display())),
         }
     }
+    // The kernel reads the nearest `.env` upwards from its folder. An older OpenRappter has one there, with a sign-in of long ago.
+    let env = to.join(".env");
+    if !env.exists() { crate::kept::write_private(&env, b"# This copy takes its sign-in from your Brainstem.\n").map_err(|e| e.to_string())?; }
     Ok(())
 }
 
@@ -268,6 +271,20 @@ mod tests {
         assert_eq!(agents_dir_of(&t), PathBuf::from("/x/agents"));
         std::fs::write(t.join(".env"), "AGENTS_PATH=mine\n").unwrap();
         assert_eq!(agents_dir_of(&t), t.join("mine"));
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn the_kernel_copy_has_a_settings_file_of_its_own_so_it_never_reads_an_older_one_above_it() {
+        let t = std::env::temp_dir().join(format!("orp-bs-e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("from/agents")).unwrap();
+        std::fs::write(t.join(".env"), "GITHUB_TOKEN=old\n").unwrap();
+        std::fs::write(t.join("from/.env"), "GITHUB_TOKEN=theirs\n").unwrap();
+        for f in ["brainstem.py", "local_storage.py", "VERSION", "index.html", "soul.md", "agents/basic_agent.py"] { std::fs::write(t.join("from").join(f), "x").unwrap(); }   // brand-lint: copied byte for byte
+        copy_kernel(&t.join("from"), &t.join("mind")).unwrap();
+        let own = std::fs::read_to_string(own_kernel(&t.join("mind")).join(".env")).unwrap();
+        assert!(own.starts_with('#') && !own.contains("TOKEN"), "{own}");
         let _ = std::fs::remove_dir_all(&t);
     }
 

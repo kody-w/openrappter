@@ -157,35 +157,3 @@ fn import_store(dir: &Path, source: &Path) -> Result<Value, &'static str> {
         json!({"sentence":format!("Added {added} Wingman helpers. Existing chats were left alone.")}),
     )
 }
-
-pub(super) fn grok(
-    history: &[BTreeMap<String, String>],
-    words: &str,
-) -> Result<String, &'static str> {
-    if std::env::var("XAI_API_KEY").map_or(true, |v| v.trim().is_empty()) {
-        return Err("Grok needs an authorized XAI_API_KEY. Nothing sent.");
-    }
-    let mut messages: Vec<_> = history
-        .iter()
-        .filter_map(|t| Some(json!({"role":t.get("role")?,"content":t.get("content")?})))
-        .collect();
-    messages.push(json!({"role":"user","content":words}));
-    let mut cmd = crate::layers::py_cmd(crate::layers::python());
-    cmd.arg("-c").arg(r#"
-import http.client, json, os, sys
-c = http.client.HTTPSConnection("api.x.ai",timeout=90)
-body = json.dumps({"model":os.getenv("XAI_MODEL","grok-4"),"messages":json.load(sys.stdin)})
-c.request("POST","/v1/chat/completions",body,{"Content-Type":"application/json","Authorization":"Bearer "+os.environ["XAI_API_KEY"]})
-r = c.getresponse()
-if r.status == 200: print(json.loads(r.read())["choices"][0]["message"]["content"])
-"#);
-    crate::procs::run_within_input(
-        &mut cmd,
-        &serde_json::to_vec(&messages).unwrap(),
-        std::time::Duration::from_secs(95),
-    )
-    .filter(|o| o.status.success())
-    .and_then(|o| String::from_utf8(o.stdout).ok())
-    .filter(|s| !s.trim().is_empty())
-    .ok_or("Grok didn't answer. No other provider was tried.")
-}

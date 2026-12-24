@@ -1,404 +1,271 @@
-"""Grok Bot-style journeys through the one-window chat UI (ui/chat.html), driven headlessly (Edge or Chromium via
-Playwright; nothing takes focus). The app's side of the bridge is a stand-in that answers like the front desk does.
-Run:  HOME=$PWD/.ui-home .venv-ui/bin/python tests/ui/journeys.py [repo-root]   (exit 0 = all pass)"""
-import json, os, pathlib, sys, traceback
+"""Journeys through the one window (ui/chat.html), driven headless; nothing takes the person's focus. The app's side of
+the bridge is a stand-in that answers the way thread_bridge.rs does.
+Run:  HOME=$PWD/target/ui-home <python with playwright> tests/ui/journeys.py     UI_SHOTS=<folder> keeps pictures."""
+import json, os, pathlib, re, sys
 
 from playwright.sync_api import sync_playwright
 
-ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parents[2]).resolve()
-PAGE = ROOT / "ui" / "chat.html"
-EDGE = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+PAGE = (ROOT / "ui" / "chat.html").as_uri()
 SHOTS = os.environ.get("UI_SHOTS")
-AXE = next(pathlib.Path(sys.prefix).glob("lib/python*/site-packages/axe_playwright_python/axe.min.js"), None)
+BROWSERS = ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
 
-PLAN = {"ok": True, "sentence": "Here's your week. 4 things are due Tue; I moved 2 to Thu.",
-        "card": {"title": "Week plan", "preview": "Mon  call landlord, pay rent\nTue  4 due\nThu  2 moved", "open": "/u/plan.md"},
-        "receipt": {"id": "ab12cd34ef56", "path": "/u/.openrappter/receipts/ab12cd34ef56.json",
-                    "steps": [{"what": "Sorted your to-dos by when they're due"}, {"what": "Spread them over 5 days"}],
-                    "files": [{"name": "todo.md", "sha256": "9f2c1e0a77", "items": 152}]},
-        "next": {"ask": "Want me to draft the landlord email tonight?", "yes": "Yes, later", "no": "No",
-                 "words": "later draft an email to my landlord"}}
-LATER = {"ok": True, "later": {"job": "j1"}, "sentence": "Working on it, I'll put it in your inbox."}
-ITEM = {"id": "r1", "title": "Email to your landlord", "preview": "Hi Sam, rent is on its way…", "draft": "Hi Sam, rent is on its way."}
+HERD = [{"key": "a" * 32, "name": "Rappter", "about": "Yours. It remembers what you tell it.", "kind": "me"},
+        {"key": "b" * 32, "name": "Bronto", "about": "Home and family", "kind": "here"},
+        {"key": "c" * 32, "name": "Rex", "about": "The business", "kind": "here"},
+        {"key": "p1", "name": "Studio Mac", "about": "Another of your computers. It asks for a yes before it does a job.", "kind": "computer"}]
+CARDS = [{"file": f"{n}.py", "name": n, "about": a, "ready": r, "shelf": None} for n, a, r in [
+    ("Context Memory", "Recalls what you told me before.", True), ("Lead", "Gives a job to your other computers and brings their answers back.", True),
+    ("Manage Memory", "Keeps what you want me to remember.", True), ("Show Page", "Shows you one page: a chart, a table, a timer or a form.", True),
+    ("Take Back", "Undoes the newest thing I learned.", True), ("Day Counter", "Counts the days until or since any date.", True),
+    ("Weather", "Tells the weather where you are.", False), ("AVeryLongNameNobodyShortened AtAll", "x " * 200, False)]]
+ITEM = {"id": "r1", "title": "Email to your landlord:", "preview": "Hi Sam, rent is on its way…", "draft": "Hi Sam, rent is on its way."}
+PLAN = {"ok": True, "sentence": "Here's your week. **4 things** are due Tuesday.\n\n- call the landlord\n- pay rent",
+        "card": {"title": "Week plan", "preview": "Mon  call landlord\nTue  4 due", "open": "/Users/me/Notes/plan.md"},
+        "receipt": {"id": "ab12cd34ef56", "path": "/Users/me/.openrappter/receipts/ab12.json", "steps": [{"what": "Sorted your to-dos"}], "files": [{"name": "/Users/me/todo.md", "sha256": "9f2c1e0a77"}]},
+        "next": {"ask": "Want me to do this again tomorrow?", "yes": "Yes, later", "no": "No", "words": "later plan my week"}}
+NEED = {"id": "n1", "line": "May I send the email to Sam?", "why": "You asked me to answer him today.", "options": ["Send it", "Not now"]}
+# Real windows hold names like these: typed in a hurry, cut off, or a path.
+OLD = [{"key": "d" * 32, "name": "Qwertzu", "provider": "Grok"}]
+STOPPED = [{"key": "k%d" % i, "name": n, "session": "0a1b2c3d-4e5f"} for i, n in enumerate(
+    ["Say only the word OK", "please go and look for every single thing about : bi", "hlep me with the garden so we can plant it in spri", "/Users/me/src/x/y.md fix it"])]
 
-HOST = """
-window.__sent = []; window.__fx = %s;
-window.webkit = { messageHandlers: { rappter: { postMessage: function (s) {
-  var m = JSON.parse(s); __sent.push(m); var f = __fx, r;
-  if (m.t === 'hello') r = { signed_in: f.signed_in, inbox: f.inbox || [] };
-  else if (m.t === 'desk') r = /^later /.test(m.words) ? f.later : f.plan;
-  else if (m.t === 'inbox') r = { items: f.inbox || [] };
-  else if (m.t === 'inbox-act') { f.inbox = (f.inbox || []).filter(function (x) { return x.id !== m.item; }); localStorage.inbox = JSON.stringify(f.inbox); r = { ok: true }; }
-  else return;
-  setTimeout(function () { r.id = m.id; window.rappter.reply(r); }, 5);
-} } } };
-if (localStorage.inbox) __fx.inbox = JSON.parse(localStorage.inbox);
-"""
-
-def fx(**kw):
-    d = {"signed_in": True, "inbox": [], "plan": PLAN, "later": LATER}; d.update(kw); return d
-
-def open_page(ctx, f):
-    pg = ctx.new_page(); pg.add_init_script(HOST % json.dumps(f)); pg.goto(PAGE.as_uri())
-    pg.wait_for_selector("#thread .bot", timeout=3000); return pg
-
-def ask(pg, words):
-    pg.fill("#words", words); pg.press("#words", "Enter"); pg.wait_for_selector("text=Here's your week", timeout=3000)
-
-def settle(pg):
-    pg.wait_for_function("document.getAnimations().length === 0")
-
-def badge(pg): return int(pg.inner_text("#count"))
-
-def sent(pg, t): return [m for m in pg.evaluate("__sent") if m["t"] == t]
-
-def shot(pg, name):
-    if SHOTS: os.makedirs(SHOTS, exist_ok=True); pg.screenshot(path=os.path.join(SHOTS, name + ".png"))
-
+HOST = """window.__sent = []; window.__f = %s;
+window.webkit = {messageHandlers: {rappter: {postMessage: function (s) {
+  var m = JSON.parse(s), f = __f, r = {ok: true}, wait = 5; __sent.push(m);
+  if (f.lost) throw new Error('gone');
+  if (m.t === 'hello') r = {name: 'Rappter', signed_in: f.signed_in, inbox: f.inbox};
+  else if (m.t === 'past') r = {turns: f.past};
+  else if (m.t === 'desk' || m.t === 'ask-raptr' || m.t === 'ask-helper') { r = (f.answers || []).shift() || f.plan; wait = f.slow || 5; }
+  else if (m.t === 'inbox') r = {items: f.inbox};
+  else if (m.t === 'inbox-act') f.inbox = f.inbox.filter(function (x) { return x.id !== m.item; });
+  else if (m.t === 'herd') r = {ok: true, cards: f.cards, raptrs: f.herd.map(h => h.kind === 'computer' ? h : ({...h, cards: f.cards.filter(c => !c.only || c.only === h.name).map(c => ({...c, own: !!c.only}))}))};
+  else if (m.t === 'herd-computers') r = {ok: true, computers: [{key: 'p1', here: false, words: 'asleep since last night'}]};
+  else if (m.t === 'helpers') r = {helpers: f.old};
+  else if (m.t === 'interruptions') r = {chats: f.stopped, wingman: true};
+  else if (m.t === 'preview-chat') r = {key: m.key, digest: 'x', preview: 'p', count: 2, name: 'n'};
+  else if (m.t === 'keep-chat' || m.t === 'open-helper') r = {key: 'd'.repeat(32), name: 'Qwertzu', provider: 'Grok', turns: [{role: 'user', content: 'hello'}, {role: 'assistant', content: 'Hi.'}]};
+  else if (m.t === 'open-raptr') { var x = f.herd.filter(function (h) { return h.key === m.key; })[0]; r = {key: x.key, name: x.name, raptr: true, provider: x.kind === 'computer' ? 'another computer' : '', turns: []}; }
+  else if (m.t === 'ears') r = m.on ? f.ears : {ok: true, words: f.heard};
+  else if (m.t === 'speak') wait = m.words ? 400 : 5;
+  if (r) setTimeout(function () { r = JSON.parse(JSON.stringify(r)); r.id = m.id; rappter.reply(r); }, wait);
+}}}};"""
 J = []
 def journey(fn): J.append(fn); return fn
+def fx(**kw):
+    f = {"signed_in": True, "inbox": [], "past": [], "plan": PLAN, "herd": HERD, "cards": CARDS, "old": [], "stopped": [], "ears": {"ok": True}, "heard": "When is my dentist?"}
+    f.update(kw); return f
+def page(ctx, **kw):
+    pg = ctx.new_page(); pg.set_default_timeout(3000); pg.errors = []
+    pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+    pg.add_init_script(HOST % json.dumps(fx(**kw))); pg.goto(PAGE)
+    if not kw.get("lost"): until(pg, "__sent.some(m => m.t === 'past')")
+    pg.wait_for_timeout(30); return pg
+def until(pg, js):
+    """The page lets no text be run as code, so the waiting is done here."""
+    for _ in range(150):
+        if pg.evaluate(js): return
+        pg.wait_for_timeout(20)
+    raise AssertionError("never came true: " + js)
+def sent(pg, t): return [m for m in pg.evaluate("__sent") if m["t"] == t]
+def ask(pg, words, wait=".them .words"): pg.fill("#box", words); pg.press("#box", "Enter"); pg.wait_for_selector(wait)
+def shot(pg, name):
+    if SHOTS: os.makedirs(SHOTS, exist_ok=True); pg.screenshot(path=os.path.join(SHOTS, name + ".png"))
+def tell(pg, ev): pg.evaluate("e => rappter.event(e)", ev)
+def controls(pg): return pg.evaluate("[...document.querySelectorAll('button,input,textarea,select,summary')].filter(e => e.checkVisibility({visibilityProperty: true}) && e.getBoundingClientRect().width).length")
+TRADE = ["brainstem", "grok", "provider", "api", "key", "thread", "session", "agent", "inbox", "export", "control panel", "helper", "token", "model", "json", "sha", "config", "server"]
+def plain(pg):
+    text = pg.evaluate("document.body.innerText"); low = text.lower()
+    for w in TRADE: assert not re.search(r"\b%s\b" % re.escape(w), low), (w, text)
+    assert not re.search(r"\b[0-9a-f]{8,}\b|(~|/(Users|home|tmp|var))/\S+/", text), text
 
 @journey
-def first_run_is_one_line(ctx):
-    pg = open_page(ctx, fx()); t = pg.inner_text("#thread")
-    assert "What should I work on? Drop a file or folder." in t, t
-    assert pg.locator("#thread > *").count() == 1
-    assert pg.get_attribute("#words", "placeholder") == "Drop a file, or tell me what to do…"
-    assert pg.inner_text("header h1") == "🦖 OpenRappter" and pg.inner_text("#inboxBtn") == "Inbox (0) ▸"
-    shot(pg, "1-first-run")
+def the_first_sight_is_calm(ctx):
+    pg = page(ctx); shot(pg, "1-first-sight"); text = pg.inner_text("body")
+    assert "What should I work on?" in text and pg.inner_text("#name") == "Rappter" and pg.inner_text("#now") == "Awake"
+    assert controls(pg) <= 4, controls(pg); assert len(text.split()) <= 25, text; plain(pg)
 
 @journey
-def first_screen_has_no_packs_or_settings(ctx):
-    body = open_page(ctx, fx()).inner_text("body").lower()
-    for w in ("pack", "settings", "lane", "room", "--"): assert w not in body, w
+def the_talk_before_is_one_scroll_up(ctx):
+    pg = page(ctx, past=[{"me": True, "text": "hi"}, {"me": False, "text": "Hello."}] * 8)
+    assert pg.locator("#hello h1").bounding_box()["y"] > 60, "the calm line is what is seen first"
+    ask(pg, "plan my week"); assert not pg.is_visible("#hello") and pg.locator(".msg.me").count() == 9
+    ys = [pg.locator(".msg").nth(i).bounding_box()["y"] for i in (0, 16)]; assert ys[0] < ys[1]
 
 @journey
-def signed_out_first_run_still_works_offline(ctx):
-    pg = open_page(ctx, fx(signed_in=False))
-    assert pg.locator(".signin").count() == 1
-    assert pg.inner_text(".signin") == "Sign in to let me think with AI. Sign in Meanwhile I'll keep your notes and work on files on this computer."
-    assert pg.locator(".signin button").inner_text() == "Sign in"
-    low = pg.inner_text("body").lower(); assert "can't think" not in low and "pack" not in low
-    pg.click(".signin button"); assert sent(pg, "signin")[0]["action"] == "creature:sign-in"
-    card = {"kind": "sign-in", "line": "Type ABCD-1234 at github.com/login/device", "code": "ABCD-1234", "url": "https://github.com/login/device"}
-    pg.evaluate("c => rappter.event({type:'sign-in', card:c})", card)
-    pg.click(".signcard >> text=Open page"); assert sent(pg, "open")[0]["url"] == card["url"]
-    pg.evaluate("c => rappter.event({type:'sign-in', card:c})", {"kind": "sign-in", "line": "Signed in.", "done": True})
-    assert pg.locator(".signcard").count() == 1 and pg.inner_text(".signcard .sentence") == "Signed in." and pg.locator(".signin").count() == 0
-    ask(pg, "plan my week from todo.md"); assert pg.locator(".card").count() == 1
+def an_answer_with_everything(ctx):
+    pg = page(ctx); ask(pg, "plan my week from /Users/me/Notes/todo.md"); shot(pg, "2-answer")
+    assert sent(pg, "desk")[0]["words"] == "plan my week from /Users/me/Notes/todo.md", "the whole path still goes to the app"
+    assert pg.locator(".them strong").inner_text() == "4 things" and "•  call the landlord" in pg.inner_text(".them .words"); plain(pg)
+    pg.click(".box >> text=Open"); assert sent(pg, "open")[0]["path"] == "/Users/me/Notes/plan.md"
+    pg.click("summary"); assert "Read todo.md" in pg.inner_text("details"); plain(pg)
+    pg.click("text=Yes, later"); until(pg, "__sent.filter(m => m.t === 'desk').length === 2"); assert sent(pg, "desk")[1]["words"] == "later plan my week"
 
 @journey
-def plan_my_week_gives_sentence_card_receipt_next(ctx):
-    pg = open_page(ctx, fx()); ask(pg, "plan my week from todo.md")
-    assert sent(pg, "desk")[0]["words"] == "plan my week from todo.md"
-    assert "You:" in pg.inner_text(".me")
-    card = pg.locator(".card"); assert card.locator("h2").inner_text() == "Week plan"
-    assert "call landlord" in card.locator("pre").inner_text() and card.locator("button", has_text="Open").count() == 1
-    how = card.locator("details.how"); assert not how.evaluate("d => d.open")
-    assert how.locator("summary").inner_text() == "How I know ▾ (read 152 items)"
-    assert pg.locator(".next button").all_inner_texts() == ["Yes, later", "No"]
-    q = pg.locator(".bot", has_text="Want me to draft the landlord email tonight?")
-    assert q.locator(".next").count() == 1, "the buttons sit inside their question's message"
-    qb, nb = q.locator(".sentence").bounding_box(), q.locator(".next").bounding_box()
-    assert qb["y"] + qb["height"] <= nb["y"] + 1, "question first, buttons directly under it"
-    assert pg.evaluate("document.querySelector('.next').closest('.msg').previousElementSibling.querySelector('.card') !== null")
-    shot(pg, "2-answer-card")
+def words_never_become_markup(ctx):
+    pg = page(ctx, plan={"ok": True, "sentence": "<img src=x onerror=alert(1)> **<b>x</b>**\n```\n<script>1</script>\n```\nend"}); ask(pg, "x")
+    assert pg.locator("#thread img, #thread b, #thread script").count() == 0 and pg.inner_text(".them pre") == "<script>1</script>"
 
 @journey
-def drop_todo_md_gets_a_plan(ctx):
-    pg = open_page(ctx, fx())
-    pg.evaluate("""() => { const dt = new DataTransfer(); dt.items.add(new File(['- pay rent'], 'todo.md'));
-      document.dispatchEvent(new DragEvent('drop', {dataTransfer: dt, bubbles: true})); }""")
-    pg.wait_for_selector(".card"); assert sent(pg, "desk")[0]["files"] == ["todo.md"]
+def the_next_words_can_be_typed_while_it_thinks(ctx):
+    pg = page(ctx, slow=500); ask(pg, "one", ".dots"); assert pg.inner_text("#now") == "Thinking"; shot(pg, "3-thinking")
+    ask(pg, "two", ".dots"); assert len(sent(pg, "desk")) == 2
+    until(pg, "!document.querySelector('.dots')"); assert pg.inner_text("#now") == "Awake"
 
 @journey
-def receipt_opens_to_show_what_ran(ctx):
-    pg = open_page(ctx, fx()); ask(pg, "plan my week from todo.md")
-    pg.click("details.how summary"); pg.wait_for_function("document.querySelector('details.how summary').textContent.includes('▴')")
-    t = pg.inner_text("details.how")
-    assert "Spread them over 5 days" in t and "todo.md (fingerprint 9f2c1e0a)" in t and "▴" in t
-    pg.click("details.how button"); assert sent(pg, "open")[0]["path"].endswith("ab12cd34ef56.json")
+def what_goes_wrong_says_so_and_mends_with_one_press(ctx):
+    pg = page(ctx, answers=[{"ok": False, "fix": "again", "sentence": "I couldn't think just now, so nothing was done."}]); ask(pg, "plan", ".wrong"); shot(pg, "4-wrong"); plain(pg)
+    pg.click("text=Try again"); pg.wait_for_selector(".them strong"); assert len(sent(pg, "desk")) == 2 and pg.locator(".me").count() == 1
 
 @journey
-def open_button_opens_the_result(ctx):
-    pg = open_page(ctx, fx()); ask(pg, "plan my week from todo.md")
-    pg.click(".card > button"); assert sent(pg, "open")[0]["path"] == "/u/plan.md"
+def not_signed_in_has_one_button(ctx):
+    pg = page(ctx, signed_in=False); assert pg.inner_text("#now") == "Not signed in"; assert pg.locator("text=Sign in").last.is_visible()
+    pg.click(".wrong button"); assert sent(pg, "signin")[0]["action"] == "creature:sign-in"
+    c = {"line": "Type this code on the GitHub page.", "code": "ABCD-1234", "url": "https://github.com/login/device"}
+    tell(pg, {"type": "sign-in", "card": c}); shot(pg, "5-sign-in"); pg.click("text=Copy it"); assert sent(pg, "copy")[0]["text"] == "ABCD-1234"
+    pg.click("text=Open the page"); assert sent(pg, "open")[0]["url"] == c["url"]
+    tell(pg, {"type": "sign-in", "card": {"line": "You're signed in.", "done": True}})
+    assert pg.inner_text("#now") == "Awake" and not pg.is_visible(".wrong") and "You're signed in." in pg.inner_text("#thread")
+    pg = page(ctx, signed_in=False); ask(pg, "plan my week")
+    until(pg, "document.getElementById('now').innerText === 'Awake' && !document.querySelector('.wrong')")   # an answer came, so it can think
 
 @journey
-def yes_later_shows_working_on_it(ctx):
-    pg = open_page(ctx, fx()); ask(pg, "plan my week from todo.md")
-    pg.click("text=Yes, later"); pg.wait_for_selector("text=Working on it, I'll put it in your inbox.")
-    pg.evaluate("i => rappter.event({type:'done', item:i})", ITEM); pg.mouse.click(10, 300)
-    assert badge(pg) == 1
-    assert sent(pg, "desk")[-1]["words"].startswith("later ") and pg.locator(".next").count() == 0
-    shot(pg, "3-background-job")
+def hold_and_talk(ctx):
+    pg = page(ctx); b = pg.locator("#go").bounding_box(); pg.mouse.move(b["x"] + 20, b["y"] + 20); pg.mouse.down()
+    assert pg.inner_text("#now") == "Listening"; pg.wait_for_timeout(350); tell(pg, {"type": "hear", "words": "When is my"})
+    assert pg.get_attribute("#box", "placeholder") == "When is my"; shot(pg, "6-listening"); pg.mouse.up()
+    pg.wait_for_selector(".them .words"); assert pg.inner_text(".me .words") == "When is my dentist?" and sent(pg, "desk")[0]["words"] == "When is my dentist?"
+    until(pg, "document.getElementById('now').textContent === 'Speaking'"); assert sent(pg, "speak")[0]["words"].startswith("Here's your week")
+    pg.mouse.down(); assert pg.inner_text("#now") == "Listening", "whoever talks has the floor"; pg.wait_for_timeout(320); pg.mouse.up()
 
 @journey
-def no_dismisses_the_suggestion(ctx):
-    pg = open_page(ctx, fx()); ask(pg, "plan my week from todo.md")
-    pg.click(".next >> text=No"); assert pg.locator(".next").count() == 0 and len(sent(pg, "desk")) == 1
+def a_tap_listens_until_the_next_press(ctx):
+    pg = page(ctx); pg.click("#go"); assert pg.inner_text("#now") == "Listening" and len(sent(pg, "ears")) == 1
+    pg.click("#go"); pg.wait_for_selector(".me"); assert [m["on"] for m in sent(pg, "ears")] == [True, False]
+    until(pg, "document.getElementById('now').textContent === 'Speaking'"); pg.keyboard.press("Escape"); assert sent(pg, "speak")[-1]["words"] == ""
 
 @journey
-def finished_job_lands_in_inbox_with_badge(ctx):
-    pg = open_page(ctx, fx()); pg.evaluate("i => rappter.event({type:'done', item:i})", ITEM)
-    assert pg.inner_text("#inboxBtn") == "Inbox (1) ▸" and sent(pg, "badge")[-1]["n"] == 1
-    assert not pg.locator("#popup").is_hidden() and "Email to your landlord" in pg.inner_text("#popup")
+def the_keys_of_the_app_hold_the_same_button(ctx):
+    pg = page(ctx); tell(pg, {"type": "hold", "down": True}); assert pg.inner_text("#now") == "Listening"
+    tell(pg, {"type": "hold", "down": False}); pg.wait_for_selector(".me"); assert len(sent(pg, "desk")) == 1
 
 @journey
-def approve_a_draft_in_one_click(ctx):
-    pg = open_page(ctx, fx(inbox=[ITEM])); assert pg.inner_text("#inboxBtn") == "Inbox (1) ▸"
-    pg.click("#inboxBtn"); pg.wait_for_selector("#items li[data-id=r1]"); settle(pg)
-    vw, vh = pg.viewport_size["width"], pg.viewport_size["height"]
-    for sel in ("#inbox", "#inbox h2", "#items li[data-id=r1] .t", "#items li[data-id=r1] .p", "text=Approve", "text=Edit", "text=Discard"):
-        bb = pg.locator(sel).first.bounding_box()
-        assert bb and bb["x"] >= 0 and bb["y"] >= 0 and bb["x"] + bb["width"] <= vw + 0.5 and bb["y"] + bb["height"] <= vh + 0.5, (sel, bb)
-    assert pg.locator("#inbox").bounding_box()["width"] <= 360.5
-    shot(pg, "4-inbox")
-    pg.click("#items >> text=Approve")
-    assert sent(pg, "inbox-act")[0] == {"t": "inbox-act", "item": "r1", "act": "approve", "id": sent(pg, "inbox-act")[0]["id"]}
-    pg.wait_for_selector("#toast.show"); assert pg.inner_text("#toast") == "✓ Approved"
-    assert pg.inner_text("#inboxBtn") == "Inbox (0) ▸"
+def deaf_says_what_is_missing(ctx):
+    pg = page(ctx, ears={"ok": False, "sentence": "To hear you, I need permission to use your microphone.", "open": {"label": "Open the setting", "pane": "Microphone"}})
+    pg.click("#go"); pg.wait_for_selector(".wrong"); assert pg.inner_text("#now") == "Awake"; pg.click("text=Open the setting"); assert sent(pg, "settings")[0]["pane"] == "Microphone"
 
 @journey
-def edit_then_approve_sends_new_words(ctx):
-    pg = open_page(ctx, fx(inbox=[ITEM])); pg.click("#inboxBtn"); pg.wait_for_selector("#items li[data-id=r1]")
-    pg.click("#items >> text=Edit"); pg.fill("#items textarea", "Hi Sam, rent is late, sorry.")
-    pg.click("#items >> text=Save & approve"); pg.wait_for_selector("#toast.show")
-    m = sent(pg, "inbox-act")[0]; assert m["act"] == "edit" and m["text"] == "Hi Sam, rent is late, sorry."
+def who_am_i_talking_to(ctx):
+    pg = page(ctx); pg.click("#who"); pg.wait_for_selector("#others >> text=Bronto"); pg.wait_for_selector("text=asleep since last night"); shot(pg, "7-who"); plain(pg)
+    pg.click("#others >> text=Bronto"); until(pg, "document.getElementById('name').textContent === 'Bronto'"); assert pg.is_hidden("#others")
+    ask(pg, "what's for dinner?"); assert sent(pg, "ask-raptr")[0]["key"] == "b" * 32; shot(pg, "8-bronto")
+    pg.click("#who"); pg.click("#others >> text=Yours"); assert pg.inner_text("#name") == "Rappter" and "dinner" not in pg.inner_text("#thread")
 
 @journey
-def discard_removes_it(ctx):
-    pg = open_page(ctx, fx(inbox=[ITEM])); pg.click("#inboxBtn"); pg.wait_for_selector("#items li[data-id=r1]")
-    pg.click("#items >> text=Discard"); pg.wait_for_selector("#toast.show")
-    assert sent(pg, "inbox-act")[0]["act"] == "discard" and "Nothing waiting" in pg.inner_text("#items")
+def let_one_go_and_bring_it_back(ctx):
+    pg = page(ctx); pg.click("#who"); pg.click("#others >> text=Rex"); until(pg, "document.getElementById('name').textContent === 'Rex'")
+    pg.click("#who"); pg.click("text=Let Rex go"); pg.wait_for_selector("text=Rex is out"); pg.click("text=Bring Rex back"); until(pg, "document.getElementById('name').textContent === 'Rex'")
+    assert sent(pg, "let-go")[0]["key"] == sent(pg, "come-back")[0]["key"] == "c" * 32
 
 @journey
-def leave_and_come_back_to_the_inbox(ctx):
-    pg = open_page(ctx, fx(inbox=[ITEM, dict(ITEM, id="r2", title="Week plan")]))
-    pg.click("#inboxBtn"); pg.wait_for_selector("#items li[data-id=r1]"); pg.click("#items li[data-id=r1] >> text=Approve")
-    pg.wait_for_selector("#toast.show"); pg.reload(); pg.wait_for_selector("#thread .bot")
-    assert pg.inner_text("#inboxBtn") == "Inbox (1) ▸"
-    pg.click("#inboxBtn"); pg.wait_for_selector("#items li[data-id=r2]"); assert pg.locator("#items li").count() == 1
+def hatch_a_new_one(ctx):
+    pg = page(ctx); pg.click("#who"); pg.click("text=New raptr"); pg.keyboard.type("Steg"); pg.press("#others input >> nth=1", "Enter"); pg.wait_for_timeout(30)
+    assert sent(pg, "hatch")[0]["name"] == "Steg"
 
 @journey
-def popups_close_on_any_click_elsewhere(ctx):
-    pg = open_page(ctx, fx()); pg.evaluate("i => rappter.event({type:'done', item:i})", ITEM)
-    pg.mouse.click(10, 300); assert pg.locator("#popup").is_hidden()
+def old_chats_by_their_words_never_by_a_code(ctx):
+    pg = page(ctx, old=OLD, stopped=STOPPED); assert "Qwertzu" not in pg.inner_text("body") and "stopped" not in pg.inner_text("body").lower(), "nothing old is in the way"
+    pg.click("#who"); pg.click("text=Old chats"); pg.wait_for_selector("text=Qwertzu"); shot(pg, "9-old-chats"); plain(pg)
+    pg.click("text=Qwertzu"); pg.wait_for_selector("text=I go on from here"); plain(pg); ask(pg, "and now?", ".them strong"); assert sent(pg, "ask-helper")[0]["key"] == "d" * 32
 
 @journey
-def after_three_dismissed_popups_queue(ctx):
-    pg = open_page(ctx, fx())
-    for i in range(3):
-        pg.evaluate("i => rappter.event({type:'done', item:i})", dict(ITEM, id="d%d" % i)); pg.mouse.click(10, 300)
-    pg.evaluate("i => rappter.event({type:'done', item:i})", dict(ITEM, id="d9"))
-    assert pg.locator("#popup").is_hidden() and pg.evaluate("rappter.state().queued") == 1
-    assert pg.inner_text("#inboxBtn") == "Inbox (4) ▸"
+def the_binder(ctx):
+    pg = page(ctx); pg.click("#cardsBtn"); pg.wait_for_selector(".card"); assert pg.locator(".card").count() == 8; shot(pg, "10-cards"); plain(pg)
+    for b in pg.evaluate("[...document.querySelectorAll('.card')].map(c => c.getBoundingClientRect()).map(r => r.width / r.height)"): assert abs(b - 63 / 88) < .01, b
+    pg.fill("#find", "days"); assert pg.locator(".card").count() == 1; pg.click(".card"); shot(pg, "11-one-card"); pg.click("text=Use it")
+    assert pg.inner_text("#handName") == "Day Counter"; ask(pg, "until June 21"); assert sent(pg, "ask-raptr")[0]["card"] == "Day Counter.py" and pg.is_hidden("#hand")
 
 @journey
-def never_takes_focus(ctx):
-    pg = open_page(ctx, fx()); assert pg.evaluate("document.activeElement === document.body")
-    pg.evaluate("i => rappter.event({type:'done', item:i})", ITEM)
-    assert pg.evaluate("document.activeElement === document.body")
+def which_cards_each_raptr_has(ctx):
+    only = {"file": "invoice_agent.py", "name": "Invoice", "about": "Writes a bill.", "ready": True, "shelf": None, "only": "Rex"}
+    pg = page(ctx, cards=CARDS + [only]); pg.click("#cardsBtn"); pg.wait_for_selector(".card")
+    assert pg.inner_text("#whose") == "What Rappter can do" and pg.locator("#tabs button").count() == 3 and pg.locator(".card:has-text('Invoice')").count() == 0
+    pg.click("#tabs button:has-text('Rex')"); assert pg.inner_text("#whose") == "What Rex can do" and "Only Rex has these" in pg.inner_text("#cardGrid"); shot(pg, "10-whose"); plain(pg)
+    pg.click(".card:has-text('Invoice')"); assert "invoice_agent.py. Loaded in Rex only." in pg.inner_text("#big"); shot(pg, "11-whose")
+    new = page(ctx, herd=[]); new.click("#cardsBtn"); new.wait_for_selector(".card"); assert new.inner_text("#whose") == "What I can do" and new.is_hidden("#tabs")
+    pg.click("text=Use it"); until(pg, "document.getElementById('name').innerText === 'Rex' && document.getElementById('handName').textContent === 'Invoice'")
 
 @journey
-def keyboard_and_screen_reader(ctx):
-    pg = open_page(ctx, fx(inbox=[ITEM]))
-    assert pg.get_attribute("#thread", "role") == "log" and pg.get_attribute("#thread", "aria-live") == "polite"
-    assert pg.locator("label[for=words]").count() == 1
-    pg.focus("#inboxBtn"); pg.keyboard.press("Enter"); pg.wait_for_selector("#inbox.open")
-    assert pg.get_attribute("#inboxBtn", "aria-expanded") == "true"
-    pg.keyboard.press("Escape"); assert pg.get_attribute("#inbox", "aria-hidden") == "true"
+def a_card_that_asks_waits_and_takes_nothing(ctx):
+    pg = page(ctx); pg.focus("#box"); pg.keyboard.type("half a sen"); tell(pg, {"type": "need", "need": NEED}); pg.keyboard.type("tence")
+    assert pg.input_value("#box") == "half a sentence" and pg.inner_text("#now") == "Needs you"; shot(pg, "12-asks")
+    pg.click("text=Send it"); assert sent(pg, "need")[0]["need"] == "n1" and sent(pg, "need")[0]["label"] == "Send it"
+    tell(pg, {"type": "need", "need": None}); assert pg.inner_text("#now") == "Awake" and pg.is_hidden(".asks")
 
 @journey
-def dark_mode_is_readable(ctx):
-    pg = ctx.new_page(); pg.emulate_media(color_scheme="dark"); pg.add_init_script(HOST % json.dumps(fx())); pg.goto(PAGE.as_uri())
-    pg.wait_for_selector("#thread .bot")
-    assert pg.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(28, 28, 30)"
+def finished_work_waits_for_a_yes(ctx):
+    pg = page(ctx, plan={"ok": True, "later": {"job": "j1"}, "sentence": ""}); assert pg.is_hidden("#forYouBtn"), "nothing waits, nothing shows"
+    ask(pg, "later write to Sam", "text=I'm on it"); pg.evaluate("i => __f.inbox.push(i)", ITEM); tell(pg, {"type": "done", "item": dict(ITEM, job="j1")})
+    assert pg.inner_text("#forYouBtn") == "1 for you" and "Done: Email to your landlord." in pg.inner_text("#thread") and sent(pg, "badge")[-1]["n"] == 1
+    pg.click("text=Look"); pg.wait_for_selector("#items h3"); shot(pg, "13-for-you"); plain(pg)
+    pg.click("text=Change it"); pg.fill("#items textarea", "Hi Sam, tomorrow."); pg.click("text=Save it"); until(pg, "document.getElementById('forYou').hidden")
+    m = sent(pg, "inbox-act")[0]; assert (m["act"], m["text"], m["item"]) == ("edit", "Hi Sam, tomorrow.", "r1") and pg.is_hidden("#forYouBtn")
 
 @journey
-def pack_card_shape_fills_the_same_card(ctx):
-    pc = {"ok": True, "card": {"sentence": "Here's your day: 68 things, 6 overdue.", "title": "Plan for Thu 17 Dec",
-          "preview": ["1. buy car insurance", "2. call electric bill"], "open": "/u/plan.md",
-          "receipt": {"summary": "read 161 items from todo.md", "details": ["every item comes from a line in todo.md"]},
-          "next": {"label": "Remind me tomorrow at 9", "command": "pack try daily-ops ~/todo.md"}}}
-    pg = open_page(ctx, fx(plan=pc)); pg.fill("#words", "plan my day"); pg.press("#words", "Enter")
-    pg.wait_for_selector(".card h2"); assert "Here's your day" in pg.inner_text(".bot >> nth=1")
-    assert pg.inner_text(".card pre") == "1. buy car insurance\n2. call electric bill"
-    assert pg.inner_text("details.how summary") == "How I know ▾ (read 161 items from todo.md)"
-    assert "daily-ops" not in pg.inner_text("body") and "Remind me tomorrow at 9?" in pg.inner_text("body")
-    pg.click("text=Yes, later"); assert sent(pg, "desk")[-1]["command"] == "pack try daily-ops ~/todo.md"
+def files_can_be_dropped_anywhere(ctx):
+    pg = page(ctx); pg.evaluate("""() => { const d = new DataTransfer(); d.setData('text/uri-list', 'file:///Users/me/My%20Notes/todo.md\\r\\n'); window.dispatchEvent(new DragEvent('drop', {dataTransfer: d, bubbles: true})); }""")
+    pg.wait_for_selector(".them .words"); m = sent(pg, "desk")[0]; assert m["files"] == ["/Users/me/My Notes/todo.md"] and m["words"] == "Look at todo.md", m
 
 @journey
-def approve_the_draft_opens_the_inbox(ctx):
-    d = {"ok": True, "sentence": "I drafted a reply to Sam.", "card": {"title": "Reply draft", "preview": "Hi Sam, rent is on its way."},
-         "next": {"ask": "Approve the draft?", "yes": "Open inbox", "no": "Not now", "inbox": True}}
-    pg = open_page(ctx, fx(plan=d, inbox=[ITEM])); pg.fill("#words", "draft a reply to message.txt"); pg.press("#words", "Enter")
-    pg.click("text=Open inbox"); pg.wait_for_selector("#inbox.open #items li[data-id=r1]")
+def escape_goes_back_one_step_and_then_puts_the_window_away(ctx):
+    pg = page(ctx); pg.click("#cardsBtn"); pg.wait_for_selector(".card"); pg.click(".card >> nth=0")
+    pg.keyboard.press("Escape"); assert pg.is_hidden("#big") and pg.is_visible("#cards"); pg.keyboard.press("Escape"); assert pg.is_hidden("#cards") and not sent(pg, "hide")
+    pg.click("#who"); pg.keyboard.press("Escape"); assert pg.is_hidden("#others") and not sent(pg, "hide"); pg.keyboard.press("Escape"); assert len(sent(pg, "hide")) == 1
 
 @journey
-def badge_always_matches_the_inbox(ctx):
-    pg = open_page(ctx, fx(inbox=[ITEM, dict(ITEM, id="r2")])); pg.wait_for_function("document.getElementById('count').textContent === '2'")
-    assert badge(pg) == 2 and sent(pg, "badge")[-1]["n"] == 2
-    pg.evaluate("i => { __fx.inbox.push(i); rappter.event({type:'done', item:i}); }", dict(ITEM, id="r3")); assert badge(pg) == 3
-    pg.click("#inboxBtn"); pg.wait_for_selector("#items li[data-id=r3]"); assert badge(pg) == pg.locator("#items li[data-id]").count()
-    pg.click("#items li[data-id=r1] >> text=Approve"); pg.wait_for_selector("#toast.show")
-    assert badge(pg) == pg.locator("#items li[data-id]").count() == 2
+def never_takes_the_keyboard_by_itself(ctx):
+    pg = page(ctx); tell(pg, {"type": "done", "item": ITEM}); tell(pg, {"type": "need", "need": NEED}); assert pg.evaluate("document.activeElement === document.body")
+    tell(pg, {"type": "shown"}); assert pg.evaluate("document.activeElement.id") == "box", "opened by the person: ready to type"
 
 @journey
-def badge_counts_even_when_hello_has_no_inbox(ctx):
-    pg = ctx.new_page(); pg.add_init_script(HOST.replace("inbox: f.inbox || []", "x: 1") % json.dumps(fx(inbox=[ITEM])))
-    pg.goto(PAGE.as_uri()); pg.wait_for_function("document.getElementById('count').textContent === '1'")
-    assert pg.inner_text("#inboxBtn") == "Inbox (1) ▸"
-
-def axe(pg):
-    assert AXE, "axe-core not installed (pip install axe-playwright-python)"
-    pg.add_script_tag(path=str(AXE))
-    r = pg.evaluate("axe.run(document, {resultTypes: ['violations']})")
-    return [(v["id"], v["impact"], [n["target"] for n in v["nodes"]][:3]) for v in r["violations"]]
-
-def answered(ctx, dark=False, inbox=None):
-    pg = ctx.new_page()
-    if dark: pg.emulate_media(color_scheme="dark")
-    pg.add_init_script(HOST % json.dumps(fx(inbox=inbox or [ITEM]))); pg.goto(PAGE.as_uri()); pg.wait_for_selector("#thread .bot")
-    ask(pg, "plan my week from todo.md"); pg.click("details.how summary"); return pg
+def every_control_has_a_name_and_the_colors_can_be_read(ctx):
+    for scheme in ("light", "dark"):
+        pg = ctx.new_page(); pg.emulate_media(color_scheme=scheme); pg.add_init_script(HOST % json.dumps(fx(inbox=[ITEM]))); pg.goto(PAGE); pg.wait_for_selector("#forYouBtn:not([hidden])")
+        ask(pg, "plan my week"); tell(pg, {"type": "need", "need": NEED}); pg.click("#who"); pg.wait_for_selector("#others >> text=Rex"); shot(pg, "14-" + scheme)
+        assert not pg.evaluate("[...document.querySelectorAll('button,textarea,input,[role=dialog]')].filter(e => !(e.getAttribute('aria-label') || e.textContent.trim() || (e.labels && e.labels.length) || e.getAttribute('aria-labelledby'))).map(e => e.outerHTML)")
+        low = pg.evaluate("""() => { const c = document.createElement('canvas').getContext('2d'), rgb = s => { c.clearRect(0,0,1,1); c.fillStyle = s; c.fillRect(0,0,1,1); return [...c.getImageData(0,0,1,1).data]; };
+          const lum = p => { const f = p.slice(0,3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126*f[0] + .7152*f[1] + .0722*f[2]; }; const bad = [];
+          for (const e of document.querySelectorAll('body *')) { if (!e.checkVisibility() || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || e.closest('.sr,#toast,#drop,script,style')) continue;
+            let b = e, bg; while (b) { bg = rgb(getComputedStyle(b).backgroundColor); if (bg[3] === 255) break; b = b.parentElement; }
+            const x = lum(rgb(getComputedStyle(e).color)), y = lum(bg), r = (Math.max(x,y) + .05) / (Math.min(x,y) + .05); if (r < 4.5) bad.push([e.textContent.slice(0,30), r.toFixed(2)]); } return bad; }""")
+        assert not low, (scheme, low)
 
 @journey
-def axe_finds_nothing_in_light_mode(ctx):
-    pg = answered(ctx); v = axe(pg); assert not v, v
-    pg.click("#inboxBtn"); pg.wait_for_selector("#items li[data-id=r1]"); settle(pg); v = axe(pg); assert not v, v
+def the_app_gone_says_so(ctx):
+    pg = page(ctx, lost=True); pg.wait_for_selector("text=I lost touch"); shot(pg, "15-lost")
 
 @journey
-def dark_mode_passes_axe_and_contrast(ctx):
-    pg = answered(ctx, dark=True)
-    assert pg.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(28, 28, 30)"
-    assert pg.evaluate("getComputedStyle(document.querySelector('.me')).color") == "rgb(11, 11, 11)"
-    v = axe(pg); assert not v, v
-    pg.click("#inboxBtn"); pg.wait_for_selector("#items li[data-id=r1]"); settle(pg); v = axe(pg); assert not v, v
-    pg.keyboard.press("Escape"); settle(pg); shot(pg, "5-dark-mode")
-
-@journey
-def every_control_has_a_name_and_role(ctx):
-    pg = answered(ctx)
-    unnamed = pg.evaluate("""[...document.querySelectorAll('button, textarea, summary, [role=dialog]')].filter(e => {
-        const n = (e.getAttribute('aria-label') || e.textContent || (e.labels && e.labels[0] && e.labels[0].textContent) || '').trim();
-        return !n; }).map(e => e.outerHTML.slice(0, 60))""")
-    assert not unnamed, unnamed
-    assert pg.get_attribute("#inbox", "aria-modal") == "true" and pg.get_attribute("#popup", "role") == "status"
-
-@journey
-def keyboard_only_journey(ctx):
-    pg = open_page(ctx, fx(inbox=[ITEM]))
-    pg.keyboard.press("Tab"); assert pg.evaluate("document.activeElement.id") == "inboxBtn"
-    pg.keyboard.press("Tab"); assert pg.evaluate("document.activeElement.id") == "words", "closed inbox is not in the tab order"
-    pg.keyboard.type("plan my week from todo.md"); pg.keyboard.press("Enter"); pg.wait_for_selector(".card")
-    pg.focus("details.how summary"); pg.keyboard.press("Enter"); assert pg.evaluate("document.querySelector('details.how').open")
-    pg.focus(".next button.primary"); pg.keyboard.press(" "); pg.wait_for_selector("text=Working on it, I'll put it in your inbox.")
-    pg.focus("#inboxBtn"); pg.keyboard.press("Enter"); pg.wait_for_selector("#items li[data-id=r1]")
-    assert pg.evaluate("document.activeElement.id") == "closeInbox"
-    for _ in range(6):
-        pg.keyboard.press("Tab"); assert pg.evaluate("document.getElementById('inbox').contains(document.activeElement)"), "focus stays in the inbox"
-    pg.keyboard.press("Escape"); assert pg.evaluate("document.activeElement.id") == "inboxBtn", "focus goes back where it was"
-    pg.keyboard.press("Enter"); pg.wait_for_selector("#items li[data-id=r1]"); pg.keyboard.press("Tab")
-    assert pg.evaluate("document.activeElement.textContent") == "Approve"; pg.keyboard.press("Enter"); pg.wait_for_selector("#toast.show")
-    assert sent(pg, "inbox-act")[0]["act"] == "approve"
-
-@journey
-def drop_a_folder_onto_the_thread(ctx):
-    pg = open_page(ctx, fx())
-    pg.evaluate("""() => { const ev = new Event('dragover', {bubbles: true, cancelable: true}); document.dispatchEvent(ev); }""")
-    assert pg.is_visible("#dropzone")
-    pg.evaluate("""() => { const ev = new Event('drop', {bubbles: true, cancelable: true});
-      ev.dataTransfer = {items: [{webkitGetAsEntry: () => ({isDirectory: true, name: 'sources'})},
-                                 {webkitGetAsEntry: () => ({isDirectory: false, name: 'draft.md'})}], files: []};
-      document.dispatchEvent(ev); }""")
-    pg.wait_for_selector(".card"); m = sent(pg, "desk")[0]
-    assert m["files"] == ["sources/", "draft.md"] and m["words"] == "look at sources/ and draft.md", m
-    assert not pg.is_visible("#dropzone")
-
-@journey
-def drop_uses_the_apps_real_paths_and_typed_words(ctx):
-    pg = open_page(ctx, fx()); pg.fill("#words", "fact-check this against sources")
-    pg.evaluate("""() => { const ev = new Event('drop', {bubbles: true, cancelable: true});
-      ev.dataTransfer = {items: [], files: [{name: 'draft.md'}], paths: ['/Users/me/draft.md', '/Users/me/sources/']}; document.dispatchEvent(ev); }""")
-    pg.wait_for_selector(".card"); m = sent(pg, "desk")[0]
-    assert m["files"] == ["/Users/me/draft.md", "/Users/me/sources/"] and m["words"] == "fact-check this against sources"
-
-@journey
-def working_on_it_turns_into_done_with_a_gentle_popup(ctx):
-    pg = open_page(ctx, fx()); ask(pg, "plan my week from todo.md")
-    pg.click("text=Yes, later"); pg.wait_for_selector("text=Working on it, I'll put it in your inbox.")
-    assert pg.evaluate("rappter.state().working") == 1
-    pg.evaluate("i => { __fx.inbox.push(i); rappter.event({type:'done', item:i}); }", dict(ITEM, job="j1"))
-    line = pg.locator(".done-line"); assert "Done: Email to your landlord. It’s in your inbox." in line.inner_text()
-    assert pg.locator("text=Working on it").count() == 0 and badge(pg) == 1
-    assert not pg.is_hidden("#popup") and sent(pg, "notify")[-1]["text"].startswith("Done: Email to your landlord")
-    assert pg.evaluate("document.activeElement === document.body"), "never takes focus"
-    shot(pg, "6-done-notice")
-    pg.mouse.click(10, 300); line.locator("button").click(); pg.wait_for_selector("#inbox.open #items li[data-id=r1]")
-
-@journey
-def done_notices_respect_popup_fatigue(ctx):
-    pg = open_page(ctx, fx())
-    for i in range(3):
-        pg.evaluate("i => rappter.event({type:'done', item:i})", dict(ITEM, id="d%d" % i)); pg.mouse.click(10, 300)
-    n = len(sent(pg, "notify"))
-    pg.fill("#words", "later plan my week"); pg.press("#words", "Enter"); pg.wait_for_selector("text=Working on it")
-    pg.evaluate("i => rappter.event({type:'done', item:i})", dict(ITEM, id="d9"))
-    assert pg.is_hidden("#popup") and len(sent(pg, "notify")) == n, "4th notice is queued, not shown or sent"
-    assert pg.locator(".done-line").count() == 1 and badge(pg) == 4, "the thread and badge still say it is done"
-    pg.click("#inboxBtn"); pg.wait_for_selector("#inbox.open"); assert pg.evaluate("rappter.state().queued") == 0
-
-@journey
-def what_was_just_answered_is_counted_not_announced(ctx):
-    pg = open_page(ctx, fx()); ask(pg, "plan my week from todo.md")
-    pg.evaluate("i => rappter.event({type:'done', item:i})", dict(ITEM, title="Here is your week (5 things):"))
-    assert pg.is_hidden("#popup") and not sent(pg, "notify") and badge(pg) == 1
-
-
-@journey
-def no_long_paths_on_screen(ctx):
-    long = "/Users/me/Projects/week/work/todo.md"
-    a = dict(PLAN, sentence="Here is your week from " + long + ":", card=dict(PLAN["card"], preview="read " + long))
-    pg = open_page(ctx, fx(plan=a, inbox=[dict(ITEM, title="Plan saved to /Users/me/OpenRappter/plan.md")]))
-    pg.fill("#words", "plan my week from " + long); pg.press("#words", "Enter"); pg.wait_for_selector(".card")
-    assert sent(pg, "desk")[0]["words"] == "plan my week from " + long, "the full path still goes to the app"
-    assert pg.locator(".me .chip").inner_text() == "\U0001F4C4 todo.md"
-    pg.evaluate("""() => { const ev = new Event('drop', {bubbles: true, cancelable: true});
-      ev.dataTransfer = {items: [], files: [], paths: ['/Users/me/Notes/sources/']}; document.dispatchEvent(ev); }""")
-    pg.wait_for_selector(".me >> nth=1"); assert "\U0001F4C1 sources/" in pg.locator(".me").nth(1).inner_text()
-    pg.click("details.how summary >> nth=0"); pg.click("#inboxBtn"); pg.wait_for_selector("#items li"); settle(pg)
-    import re
-    shown = pg.evaluate("document.body.innerText")
-    assert not re.search(r"(~|/(Users|home|private|var|tmp|Volumes))/\S+/", shown), re.findall(r"\S*/\S+/\S*", shown)
-
-@journey
-def hatch_card_from_a_real_run(ctx):
-    """The card a real `pack hatch` writes fills the chat card: name, kind, NOT YET lines, plan to open, one next step."""
-    import subprocess, tempfile
-    root = tempfile.mkdtemp(prefix="hatch-", dir=os.environ.get("HOME"))
-    subprocess.run([sys.executable, str(ROOT / "packs" / "pack.py"), "hatch", "uber for lawn mowing", "--root", root],
-                   check=False, capture_output=True, timeout=120)
-    card = json.load(open(os.path.join(root, "packs", "company.first-run.json")))["card"]
-    pg = open_page(ctx, fx(plan={"ok": True, "card": card})); pg.fill("#words", "hatch uber for lawn mowing"); pg.press("#words", "Enter")
-    pg.wait_for_selector(".card h2"); assert pg.inner_text(".card h2") == "LawnMatch"
-    body = pg.inner_text("body")
-    assert "I turned your idea into LawnMatch, a marketplace" in body and "Show HN" not in body
-    pre = pg.inner_text(".card pre"); assert "NOT YET: LawnMatch" in pre and "VERIFIED: Shortlists" in pre
-    assert pg.locator(".card button", has_text="Open").count() == 1 and "How I know" in pg.inner_text("details.how summary")
-    pg.click(".card > button"); assert sent(pg, "open")[0]["path"].endswith("PLAN.md")
-    shot(pg, "hatch-card")
+def small_and_wide_windows_hold_together(ctx):
+    for w, h in ((380, 420), (640, 720), (1200, 800)):
+        pg = page(ctx, inbox=[ITEM]); pg.set_viewport_size({"width": w, "height": h}); ask(pg, "x " * 300); pg.wait_for_timeout(30); shot(pg, f"16-{w}")
+        assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth && document.getElementById('scroll').scrollWidth <= document.getElementById('scroll').clientWidth"), w
+        pg.click("#cardsBtn"); pg.wait_for_selector(".card"); assert pg.evaluate("document.getElementById('cards').scrollWidth <= document.getElementById('cards').clientWidth"), w
 
 def main():
-    ok = 0
+    good, only = 0, sys.argv[1:]
+    todo = [f for f in J if not only or f.__name__ in only]
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=EDGE if os.path.exists(EDGE) else None, headless=True)
-        for fn in J:
-            ctx = b.new_context(viewport={"width": 720, "height": 640})
-            try: fn(ctx); ok += 1; print("PASS", fn.__name__)
-            except Exception as e: print("FAIL", fn.__name__, "-", (str(e).splitlines() or [type(e).__name__])[0][:140])
+        exe = next((b for b in BROWSERS if os.path.exists(b)), None)
+        b = p.chromium.launch(executable_path=exe, headless=True)
+        for fn in todo:
+            ctx = b.new_context(viewport={"width": 640, "height": 692}, color_scheme="dark")
+            pages = []; ctx.on("page", lambda pg: pages.append(pg))
+            try:
+                fn(ctx); errs = [e for pg in pages for e in getattr(pg, "errors", [])]
+                assert not errs, errs; good += 1; print("PASS", fn.__name__)
+            except Exception as e: print("FAIL", fn.__name__, "-", str(e)[:400].replace("\n", " "))
             ctx.close()
         b.close()
-    print(f"{ok}/{len(J)} journeys pass"); return 0 if ok == len(J) else 1
+    print(f"{good}/{len(todo)} journeys pass"); return 0 if good == len(todo) else 1
 
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == "__main__": sys.exit(main())

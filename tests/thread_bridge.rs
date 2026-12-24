@@ -221,3 +221,42 @@ fn no_side_effects_says_what_it_would_have_done() {
         }
     }
 }
+
+struct Hears(openrappter::creature::HearingPermission, Result<(), openrappter::senses::Deaf>);
+impl openrappter::senses::Senses for Hears {
+    fn may_hear(&self) -> openrappter::creature::HearingPermission { self.0 }
+    fn listen(&self, _: i64, _: openrappter::senses::Words) -> Result<(), openrappter::senses::Deaf> { self.1 }
+    fn heard(&self, _: i64) -> String { " When is my dentist? ".into() }
+    fn cancel(&self) {}
+    fn type_words(&self, _: &str) -> bool { false }
+    fn read_window(&self) -> Result<String, openrappter::creature::CreatureFailure> { Err(openrappter::creature::CreatureFailure::NothingToRead) }
+}
+#[test]
+fn holding_the_round_button_hears_and_says_what_is_missing() {
+    use openrappter::{creature::HearingPermission as May, senses::Deaf, thread_bridge::ears};
+    let ask = |may, can, on| reply_of(&Effect::Js(run(Effect::Background(ears(Arc::new(Hears(may, can)), on, "4".into()))).remove(0)));
+    assert!(matches!(&handle(&home("ears"), r#"{"t":"ears","id":"4","on":true}"#)[0], Effect::Ears(true, id) if id == "4"));
+    assert_eq!(ask(May::Allowed, Ok(()), true)["ok"], true);
+    assert_eq!(ask(May::Allowed, Ok(()), false)["words"], "When is my dentist?");
+    assert_eq!(ask(May::Microphone, Ok(()), true)["open"]["pane"], "Microphone");
+    assert_eq!(ask(May::Speech, Ok(()), true)["open"]["pane"], "SpeechRecognition");
+    assert_eq!(ask(May::Allowed, Err(Deaf::NoMicrophone), true)["open"]["pane"], "Sound");
+    assert_eq!(ask(May::Allowed, Err(Deaf::NoRecognizer), true)["ok"], false);
+}
+#[test]
+fn an_answer_a_setting_and_escape_go_to_the_face_and_nothing_else_opens() {
+    let h = home("asks");
+    assert!(matches!(&handle(&h, r#"{"t":"need","need":"n1","label":"Send it"}"#)[0], Effect::Answer { need, label } if need == "n1" && label == "Send it"));
+    assert!(handle(&h, r#"{"t":"need","need":"n1"}"#).is_empty());
+    assert!(matches!(&handle(&h, r#"{"t":"settings","pane":"Sound"}"#)[0], Effect::Settings(p) if p.ends_with("Sound-Settings.extension")));
+    assert!(handle(&h, r#"{"t":"settings","pane":"file:///etc/passwd"}"#).is_empty());
+    assert!(matches!(handle(&h, r#"{"t":"hide"}"#)[0], Effect::Hide));
+    assert!(handle(&h, r#"{"t":"panel"}"#).is_empty(), "the window has no door to the engine room");
+}
+#[test]
+fn what_is_said_aloud_has_no_marks_of_writing_and_ends_in_time() {
+    use openrappter::thread_bridge::aloud;
+    assert_eq!(aloud("## Plan\n**Two** things:\n- pay `rent`\n```\nlet x = 1;\n```\nDone!"), "Plan. Two things: pay rent. Done!");
+    let long = aloud(&"This is one sentence. ".repeat(60));
+    assert!(long.chars().count() < 640 && long.ends_with("sentence. The rest is on the screen."), "{long}");
+}

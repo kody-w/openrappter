@@ -9,15 +9,20 @@ OUT=$(mktemp -d "${OUT:-${TMPDIR:-/tmp}}/openrappter-chat-proof.XXXXXX") || exit
 echo "Proof: $OUT"
 mkdir -p "$OUT/home/.openrappter/onboarding"
 H="$OUT/home"; printf 'opened\n' > "$H/.openrappter/opened"; echo 1 > "$H/.openrappter/onboarding/welcomed"
+mkdir -p "$H/.openrappter/mind/kernel/agents" "$H/.openrappter/mind/agents"
+printf 'x = {"name": "TideTimes", "description": "When the tide is in."}\n' > "$H/.openrappter/mind/agents/tide_times_agent.py"
 # The page reports its own thread text through {t:"notify"}, which OPENRAPPTER_NO_UI prints instead of posting.
 JS='(function(){function rep(x){window.__TAURI_INTERNALS__.invoke("chat_request",{raw:JSON.stringify({t:"notify",text:x.slice(0,190)})})}
-try{setTimeout(function(){rep("PAST "+[].map.call(document.querySelectorAll(".past"),function(n){return n.innerText}).join("|"))},3000);document.getElementById("who").click();var t=document.querySelector("textarea");t.value="what is ready";t.form.requestSubmit();
-setTimeout(function(){document.getElementById("who").click()},3500);
-setTimeout(function(){rep("CHOICES "+document.getElementById("providers").textContent);rep("THREAD "+document.getElementById("thread").innerText.replace(/\s+/g," ").slice(-170));
-document.getElementById("helperName").value="Atlas";document.getElementById("createHelper").requestSubmit()},5000);
-setTimeout(function(){rep("HELPER "+document.getElementById("thread").innerText);t.value="Synthetic question";t.form.requestSubmit()},6500);
-setTimeout(function(){rep("ANSWER "+document.getElementById("thread").innerText.replace(/\s+/g," "))},8500)}catch(e){rep("ERR "+e)}})()'
-HOME="$H" OPENRAPPTER_NO_UI=1 OPENRAPPTER_CHAT=1 OPENRAPPTER_CHAT_DO="$JS" \
+function flat(id){return document.getElementById(id).innerText.replace(/\s+/g," ")}
+function when(ok,go){var n=0,h=setInterval(function(){if(ok()||++n>24){clearInterval(h);go()}},200)}
+try{var t=document.getElementById("box");function put(w){t.value=w;t.dispatchEvent(new Event("input"));t.form.requestSubmit()}
+when(function(){return !document.getElementById("hello").hidden},function(){rep("FIRST "+flat("name")+" | "+flat("hello"));put("what is ready");
+when(function(){return /answers the box/.test(flat("thread"))},function(){rep("THREAD "+flat("thread").slice(-170));document.getElementById("who").click();
+when(function(){return /New raptr/.test(flat("others"))},function(){rep("WHO "+flat("others"));document.getElementById("cardsBtn").click();
+when(function(){return document.querySelector(".card")},function(){rep("CARDS "+document.querySelectorAll(".card").length)})})})})}catch(e){rep("ERR "+e)}})()'
+# Seen only when asked for (SHOW=1): else the page runs in its window while that stays away.
+if [ -n "${SHOW:-}" ]; then export OPENRAPPTER_CHAT=1; else export OPENRAPPTER_UNSEEN=1; fi
+HOME="$H" OPENRAPPTER_NO_UI=1 OPENRAPPTER_CHAT_DO="$JS" \
   python3 - "$BIN" > "$OUT/app.log" 2>&1 <<'PY'
 import http.server, json, os, subprocess, sys, threading
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -47,20 +52,10 @@ with http.server.HTTPServer(("127.0.0.1", 0), Fixture) as server:
             app.wait(timeout=5)
 PY
 fail=0; check() { local label=$1; shift; if "$@"; then echo "ok: $label"; else echo "NO: $label"; fail=1; fi; }
-check "the chat window opened" grep -q 'the chat window opened' "$H/.openrappter/logs/openrappter.log"
-check "the page ran in the window" grep -q 'THREAD ' "$OUT/app.log"
-check "assistant discovery answered" grep -Eq 'CHOICES (Who should|No other)' "$OUT/app.log"
-check "a named Brainstem conversation opened" grep -q 'HELPER Atlas' "$OUT/app.log"
-check "the helper answered" grep -q 'ANSWER .*Synthetic answer' "$OUT/app.log"
-check "the conversation persisted" python3 - "$H/.openrappter/chats/helpers" <<'PY'
-import json, pathlib, sys
-path, = pathlib.Path(sys.argv[1]).glob("*.json")
-chat = json.loads(path.read_text())
-assert chat["session_id"] == "atlas-fixture"
-assert [t["content"] for t in chat["turns"]] == ["Synthetic question", "Synthetic answer"]
-PY
-check "what was said before is shown" grep -q 'PAST yesterday|Kept from before' "$OUT/app.log"
+check "the first sight is one calm line" grep -q 'FIRST Rappter | .*What should I work on' "$OUT/app.log"
 check "the box asks the mind when no helper fits" grep -q 'THREAD .*The mind answers the box' "$OUT/app.log"
-if grep -q 'THREAD .*On it' "$OUT/app.log"; then fail=1; fi
-grep 'THREAD \|ERR ' "$OUT/app.log" | sed 's/^/  /'
+check "the short list answers" grep -q 'WHO .*New raptr' "$OUT/app.log"
+check "the binder answers" grep -Eq 'CARDS [1-9]' "$OUT/app.log"
+check "nothing went wrong in the page" bash -c "! grep -q 'ERR ' '$OUT/app.log'"
+grep 'FIRST \|THREAD \|WHO \|CARDS \|ERR ' "$OUT/app.log" | sed 's/^/  /'
 exit $fail

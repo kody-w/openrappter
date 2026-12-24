@@ -1,4 +1,4 @@
-**OpenRappter 4.0.1.** The 🦖 menu works again: Chat, Your helpers, About and every other line opens. Quit means quit. If you have 4.0.0, please update.
+**OpenRappter 4.1.0.** One calm window drops from the 🦖: who you talk to, the talk, one box. Hold the round button and talk. The menu works again, and Quit means quit. If you have 4.0.0, please update.
 
 **What 4 brings.** The best of every OpenRappter, in one app.
 

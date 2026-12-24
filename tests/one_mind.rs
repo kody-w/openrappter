@@ -86,6 +86,35 @@ fn the_sign_in_is_borrowed_and_never_the_part_that_renews_it() {
     assert!(std::fs::read_to_string(own.join(".copilot_token")).unwrap().contains("tok-2"));
 }
 
+/// As with a Brainstem: what lies in `agents/` when the call comes in is what is loaded for that call. Nothing is kept
+/// between calls and nothing is started again, so one stateless host can be any raptr, by its GUID and the talk sent along.
+#[test]
+fn an_agent_file_is_loaded_by_lying_there_when_the_call_comes_in() {
+    let r = rig("hot", 4, 2000);
+    add_home(&r, OTHER, true);
+    let loaded = |guid: Option<&str>| {
+        let mut b = json!({"user_input": "agents"});
+        if let Some(g) = guid { b["user_guid"] = g.into(); }
+        post(r.port, b).1["response"].as_str().unwrap().split(',').map(String::from).collect::<Vec<_>>()
+    };
+    let has = |guid, name: &str| loaded(guid).iter().any(|a| a == name);
+    let agent = |name: &str| format!("class Ability:\n    def __init__(self):\n        self.name = '{name}'\n        self.metadata = {{'name': '{name}', 'description': 'x', 'parameters': {{'type': 'object', 'properties': {{}}}}}}\n    def perform(self, **kw): return 'hi'\n");
+    let (rex, all) = (r.home.join("mind/homes").join(OTHER).join("agents/invoice_agent.py"), r.home.join("mind/agents/tides_agent.py"));
+    assert!(!has(Some(OTHER), "Invoice") && !has(None, "Tides"));
+    std::fs::write(&rex, agent("Invoice")).unwrap();
+    assert!(has(Some(OTHER), "Invoice") && !has(None, "Invoice"), "the next call has it, and only that raptr's");
+    std::fs::write(&all, agent("Tides")).unwrap();
+    assert!(has(Some(OTHER), "Tides") && has(None, "Tides"), "a shared one is there for every raptr");
+    // The same talk, sent to one raptr and then to the other: the host keeps none of it.
+    let talk = json!([{"role": "user", "content": "The code word is fern."}, {"role": "assistant", "content": "Fern it is."}]);
+    for guid in [r.door.me(), OTHER] {
+        let a = post(r.port, json!({"user_input": "history", "user_guid": guid, "conversation_history": talk})).1;
+        assert!(a["response"].as_str().unwrap().contains("The code word is fern."), "{a}");
+    }
+    std::fs::remove_file(&rex).unwrap();
+    assert!(!has(Some(OTHER), "Invoice") && has(Some(OTHER), "Tides"), "gone with its file");
+}
+
 #[test]
 fn no_guid_is_the_persons_own_home_and_a_guid_is_that_home() {
     let r = rig("homes", 4, 2000);

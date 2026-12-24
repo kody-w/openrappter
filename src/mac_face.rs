@@ -96,6 +96,10 @@ struct Steady { shown_need: Option<String>, acted: Option<Instant>, held: usize,
 type ChatWin = tauri::WebviewWindow;
 /// Replies for the chat page, made off the main thread and handed to it on the next tick.
 static CHAT_JS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// The chat window for the hold keys' own thread, whether the person is in it, and whether its round button hears.
+static CHAT_WIN: std::sync::OnceLock<ChatWin> = std::sync::OnceLock::new();
+static CHAT_FRONT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CHAT_HEARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A page in its own window: the window, its web view (same shell, same sandbox, same bridge), and the checked page.
 struct PopWin { key: String, sha: String, look: serde_json::Value, window: Retained<NSWindow>, web: Retained<objc2_web_kit::WKWebView>, _bridge: Retained<PageBridge> }
 /// What the page view holds: which page and shell are loaded, how tall it is, and whether its web content died.
@@ -147,7 +151,8 @@ define_class!(
                 a.pokes += 1;
                 a.poked_at = Some(Instant::now());
                 if a.open { close(a); }
-                chat_open(a, true);
+                // A second click puts it away again, like Spotlight.
+                if chat_window(a).is_some_and(|w| w.isVisible() && w.isKeyWindow()) { chat_hide(a); } else { chat_open(a, true); }
             });
         }
         #[unsafe(method(waitingCards:))]
@@ -304,7 +309,7 @@ fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     let chat = tauri::WebviewWindowBuilder::new(app, "chat", tauri::WebviewUrl::App("chat.html".into()))
         .title(openrappter::brand::NAME)
-        .inner_size(820., 640.).min_inner_size(420., 360.).center()
+        .inner_size(640., 720.).min_inner_size(380., 420.).center()
         .visible(false).focused(false).disable_drag_drop_handler()
         .on_navigation(|url| url.as_str() == "tauri://localhost/chat.html")
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
@@ -318,6 +323,7 @@ fn setup_chat(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
     with_app(|a| {
         let _ = openrappter::thread_bridge::new_items(&creature_home(), &mut a.chat_seen);
+        let _ = CHAT_WIN.set(chat.clone());
         a.chat = Some(chat);
         if std::env::var("OPENRAPPTER_CHAT").is_ok() { chat_open(a, false); }
     });
@@ -337,15 +343,45 @@ fn bring_forward(w: &NSWindow, focus: bool) {
 /// The one chat window. `focus`: the person asked for it (menu), so it may come forward and take the keyboard;
 /// otherwise (a proof run) it is shown without ever taking focus.
 fn chat_open(a: &mut App, focus: bool) {
-    let Some(chat) = &a.chat else { return };
-    let Ok(ptr) = chat.ns_window() else { return };
-    // The retained Tauri window outlives this main-thread borrow. Proof runs must not activate it.
-    let window = unsafe { &*ptr.cast::<NSWindow>() };
+    let Some(window) = chat_window(a) else { return };
+    // The first time it drops from the dino. After that it stays where the person put it.
+    static PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !PLACED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if let Some(at) = under_dino(a, window.frame().size) { window.setFrameOrigin(at); }
+    }
     // It comes to where the person is, also over an app that fills the screen; it does not wait in another space.
     window.setCollectionBehavior(objc2_app_kit::NSWindowCollectionBehavior::MoveToActiveSpace | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary);
     bring_forward(window, focus);
     if std::env::var("OPENRAPPTER_WINDOW_IDS").is_ok() { println!("chat window: {}", window.windowNumber()); }
+    if focus { chat_js(a, "window.rappter&&rappter.event({\"type\":\"shown\"})"); }
     super::log_line("the chat window opened");
+}
+
+fn chat_window(a: &App) -> Option<&NSWindow> {
+    // The retained Tauri window outlives this main-thread borrow. Proof runs must not activate it.
+    a.chat.as_ref()?.ns_window().ok().map(|p| unsafe { &*p.cast::<NSWindow>() })
+}
+
+/// It goes away, and the program the person came from is in front again (unless something else of ours still shows).
+fn chat_hide(a: &App) {
+    if let Some(w) = chat_window(a) { w.orderOut(None); }
+    if !a.panel.isVisible() && openrappter::no_ui::allowed() { NSApplication::sharedApplication(mtm()).hide(None); }
+}
+
+/// What it is doing and the card that asks, for the window: told only when it changes.
+fn chat_now(a: &App) {
+    static TOLD: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
+    let front = chat_window(a).is_some_and(|w| w.isVisible() && w.isKeyWindow());
+    CHAT_FRONT.store(front, std::sync::atomic::Ordering::SeqCst);
+    let v = a.creature.view();
+    let state = match v.posture { Posture::Listening => "listening", Posture::Thinking => "thinking", Posture::Speaking => "speaking", _ => "awake" };
+    // A suggestion stays out of the talk; it is in the dino's box when the person looks there.
+    let need = v.need.filter(|n| !n.is_quiet()).map(|n| serde_json::json!({"id": n.id, "line": n.title, "why": n.ctx, "options": n.opts.iter().map(|o| &o.label).collect::<Vec<_>>()}));
+    let now = (openrappter::chat::event_script(&serde_json::json!({"type": "now", "state": state})), openrappter::chat::event_script(&serde_json::json!({"type": "need", "need": need})));
+    let Ok(mut told) = TOLD.lock() else { return };
+    if told.0 != now.0 { chat_js(a, &now.0); }
+    if told.1 != now.1 { chat_js(a, &now.1); }
+    *told = now;
 }
 
 fn chat_js(a: &App, js: &str) { if let Some(c) = &a.chat { let _ = c.eval(js); } }
@@ -369,15 +405,34 @@ fn chat_msg(a: &mut App, raw: &str) {
             }
             Effect::Copy(t) => { let pb = objc2_app_kit::NSPasteboard::generalPasteboard(); pb.clearContents(); unsafe { pb.setString_forType(&NSString::from_str(&t), objc2_app_kit::NSPasteboardTypeString); } }
             Effect::Badge(n) => { a.chat_badge = n; a.shown_title.clear(); set_icon(a); }
-            Effect::Background(job) => { std::thread::spawn(move || { let sink: openrappter::thread_bridge::Sink = Box::new(|js| if let Ok(mut q) = CHAT_JS.lock() { q.push(js); }); job(&sink); }); }
+            Effect::Ears(on, id) => {
+                CHAT_HEARS.store(on, std::sync::atomic::Ordering::SeqCst);
+                let senses: Arc<dyn openrappter::senses::Senses> = if openrappter::no_ui::allowed() { Arc::new(openrappter::senses::MacSenses) } else { Arc::new(openrappter::senses::NoSenses) };
+                chat_job(openrappter::thread_bridge::ears(senses, on, id));
+            }
+            Effect::Answer { need, label } => {
+                if let Some(n) = a.creature.view().need.filter(|n| n.id == need) {
+                    if let Some(o) = n.opts.iter().find(|o| o.label == label).cloned() { answer_need(a, &n, &o); }
+                }
+            }
+            Effect::Settings(pane) => open_url(pane),
+            Effect::Hide => chat_hide(a),
+            Effect::Background(job) => chat_job(job),
         }
     }
+}
+fn chat_job(job: openrappter::thread_bridge::Job) {
+    std::thread::spawn(move || { let sink: openrappter::thread_bridge::Sink = Box::new(|js| if let Ok(mut q) = CHAT_JS.lock() { q.push(js); }); job(&sink); });
 }
 
 /// Every tick: hand finished replies to the page; every few seconds, look for newly finished work.
 fn chat_tick(a: &mut App) {
     let ready: Vec<String> = CHAT_JS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
     for js in ready { chat_js(a, &js); }
+    // Of the words heard since the last look, only the newest line counts.
+    let heard = openrappter::thread_bridge::HEARD.lock().ok().and_then(|mut q| std::mem::take(&mut *q).pop());
+    if let Some(js) = heard { chat_js(a, &js); }
+    chat_now(a);
     static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     { let mut l = LAST.lock().unwrap(); if l.map(|t| t.elapsed() < Duration::from_secs(4)).unwrap_or(false) { return; } *l = Some(Instant::now()); }
     let (done, n) = openrappter::thread_bridge::new_items(&creature_home(), &mut a.chat_seen);
@@ -977,6 +1032,8 @@ fn refresh(a: &mut App, focus: bool) {
     if a.perm.is_none() && v.need.as_ref().map(|n| n.waits_for_click()).unwrap_or(true) && !a.open { a.panel.orderOut(None); return; }
     // Quiet (quiet.rs): nothing shows by itself; it waits for a click on the creature.
     if a.quiet.quiet && !a.open { a.panel.orderOut(None); return; }
+    // One place to look: while the person is in the window, the card that asks waits there.
+    if a.perm.is_none() && !a.open && CHAT_FRONT.load(std::sync::atomic::Ordering::SeqCst) { a.panel.orderOut(None); return; }
     if !a.open && !a.panel.isVisible() { a.unasked = true; }
     let mut parts: Vec<Retained<NSView>> = vec![];
     // The same card as parts the shell draws (ui/shell.html): the card is HTML unless its web view stopped.
@@ -1186,14 +1243,15 @@ fn refresh(a: &mut App, focus: bool) {
 }
 
 /// Hanging from the icon.
-fn place(a: &App) {
-    let Some(screen) = NSScreen::mainScreen(mtm()) else { return };
-    let area = screen.visibleFrame(); let f = a.panel.frame();
+fn place(a: &App) { if let Some(at) = under_dino(a, a.panel.frame().size) { a.panel.setFrameOrigin(at); } }
+/// Where something of this size hangs from the dino, whole on the screen.
+fn under_dino(a: &App, size: NSSize) -> Option<NSPoint> {
+    let area = NSScreen::mainScreen(mtm())?.visibleFrame(); let f = NSRect { origin: area.origin, size };
     let icon = Some(a.dino.clone()).and_then(|b| b.window()).map(|w| w.frame());
     let x = icon.map(|i| i.origin.x + i.size.width / 2.0 - f.size.width / 2.0).unwrap_or(area.origin.x + area.size.width - f.size.width - 16.0);
     let x = x.min(area.origin.x + area.size.width - f.size.width - 8.0).max(area.origin.x + 8.0);
     let top = icon.map(|i| i.origin.y).unwrap_or(area.origin.y + area.size.height).min(area.origin.y + area.size.height);
-    a.panel.setFrameOrigin(NSPoint { x, y: top - f.size.height - 4.0 });
+    Some(NSPoint { x, y: (top - f.size.height - 4.0).max(area.origin.y) })
 }
 
 /// What the Your AIs / Tidy card shows.
@@ -1742,7 +1800,10 @@ fn stale_card(a: &mut App) -> bool {
 
 fn choose(a: &mut App, i: isize) {
     if stale_card(a) { return; }
-    if let Some(n) = a.creature.view().need { if let Some(o) = n.opts.get(i.max(0) as usize) {
+    if let Some(n) = a.creature.view().need { if let Some(o) = n.opts.get(i.max(0) as usize) { answer_need(a, &n, o); } }
+}
+/// The person's answer to a card, from its panel or from the window.
+fn answer_need(a: &mut App, n: &openrappter::needs::Need, o: &openrappter::needs::NeedOption) {
         println!("pressed: {} on {}", o.label, n.id);
         a.creature.send(CreatureEvent::Answer(n.clone(), o.clone()));
         if let Some(tag) = o.action.as_deref().and_then(|x| x.strip_prefix("update:")) { update_now(tag); }
@@ -1750,7 +1811,6 @@ fn choose(a: &mut App, i: isize) {
             let ms: Vec<String> = ms.split(',').map(str::to_string).collect();
             if openrappter::layers::allow(&creature_home(), name, &ms).is_ok() { super::log_line(&format!("layer allowed: {name} {}", ms.join(","))); }
         }
-    } }
 }
 
 /// "Update": the same updater as `--update` (the whole notarized app), then open the new one and step aside.
@@ -2020,7 +2080,19 @@ pub fn run() {
     let mind = Arc::new(minds);
     let creature = Driver::start_with_hands(mind.clone(), needs, root.join("chats"), Arc::new(|| {}), Arc::new(openrappter::driver::DeviceHands),
         if openrappter::no_ui::allowed() { Arc::new(openrappter::senses::MacSenses) } else { Arc::new(openrappter::senses::NoSenses) });
-    let keys = openrappter::senses::follow_keys(creature.teller(), creature.listening_probe());
+    // While the person is in the window, holding the keys is holding its round button: one talk, not two.
+    let (tell, hears) = (creature.teller(), creature.listening_probe());
+    let held = std::sync::atomic::AtomicBool::new(false);
+    let keys = openrappter::senses::follow_keys(move |e| {
+        use std::sync::atomic::Ordering::SeqCst;
+        let down = match e { CreatureEvent::KeyDown(TalkMode::Ask) => true, CreatureEvent::KeyUp(TalkMode::Ask) => false, e => return tell(e) };
+        let here = if down { CHAT_FRONT.load(SeqCst) } else { held.load(SeqCst) };
+        held.store(down && here, SeqCst);
+        match CHAT_WIN.get().filter(|_| here) {
+            Some(w) => { let _ = w.eval(openrappter::chat::event_script(&serde_json::json!({"type": "hold", "down": down}))); }
+            None => tell(if down { CreatureEvent::KeyDown(TalkMode::Ask) } else { CreatureEvent::KeyUp(TalkMode::Ask) }),
+        }
+    }, move || hears() || CHAT_HEARS.load(std::sync::atomic::Ordering::SeqCst));
     // The first win: once its mind is ready, one card shows what it can be fed (feed.rs).
     if own { openrappter::feed::offer_when_ready(root.clone(), creature.ready_probe()); }
 
@@ -2060,7 +2132,9 @@ pub fn run() {
         (None, b, Some(perch))
     } else {
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(ITEM_WIDTH);
-        item.setAutosaveName(Some(&NSString::from_str("OpenRappterCreature")));   // keeps its place in the bar
+        // A trial beside a person at work (scripts/proof-chat-window.sh) puts no second dino in their bar.
+        if std::env::var("OPENRAPPTER_UNSEEN").is_ok() && !openrappter::no_ui::allowed() { item.setVisible(false); }
+        else { item.setAutosaveName(Some(&NSString::from_str("OpenRappterCreature"))); }   // keeps its place in the bar
         let b = item.button(mtm).expect("a menu-bar button");
         unsafe { b.setTarget(Some(&face)); b.setAction(Some(sel!(iconClicked:))); }
         b.sendActionOn(objc2_app_kit::NSEventMask::LeftMouseUp | objc2_app_kit::NSEventMask::RightMouseUp);

@@ -115,12 +115,12 @@ pub fn ask_mind_as(words: &str, mind: &str, home: &Path, to: Option<&str>, note:
     match client.chat_to(to, words.trim(), Some(WINDOW), &before, note) {
         Ok(r) => json!({"ok": true, "sentence": r.text}),
         Err(crate::mind::MindError::Hungry(_) | crate::mind::MindError::NoCopilot) =>
-            json!({"ok": false, "sentence": "I can't think right now: no AI is signed in. Run openrappter login, then ask me again."}),
+            json!({"ok": false, "fix": "signin", "sentence": "I'm not signed in yet, so I can't think. Nothing was done."}),
         // It has the question, but its answer did not come: some of the work may be done.
         Err(crate::mind::MindError::Unreachable(w)) if w.contains("timed out") => json!({"ok": false, "sentence": "This is taking very long, and I may still be working on it. Look before you ask for it again."}),
         Err(crate::mind::MindError::BadStatus(500..)) => json!({"ok": false, "sentence": "Something went wrong while I worked on it. Look what is done before you ask again."}),
         Err(crate::mind::MindError::Unreachable(_)) if crate::own_brainstem::words().is_some() => json!({"ok": false, "sentence": crate::own_brainstem::words()}),
-        Err(_) => json!({"ok": false, "sentence": "I couldn't think just now, so nothing was done. Ask me again in a moment."}),
+        Err(_) => json!({"ok": false, "fix": "again", "sentence": "I couldn't think just now, so nothing was done."}),
     }
 }
 
@@ -179,7 +179,7 @@ pub fn act(home: &Path, item: &str, what: &str, text: Option<&str>) -> bool {
 }
 
 /// The answer to `{t:"hello"}`.
-pub fn hello(home: &Path) -> Value { json!({"signed_in": crate::estate::own_signed_in(home), "inbox": inbox(home)}) }
+pub fn hello(home: &Path) -> Value { json!({"name": crate::name::get(home).unwrap_or_else(|| "Rappter".into()), "signed_in": crate::estate::own_signed_in(home), "inbox": inbox(home)}) }
 
 /// The script that hands a reply to the page.
 pub fn reply_script(id: &str, mut r: Value) -> String { r["id"] = json!(id); format!("window.rappter&&rappter.reply({r})") }
@@ -252,7 +252,8 @@ mod tests {
     #[test]
     fn a_mind_that_fails_is_said_plainly() {
         let (url, asked) = mind("502 Bad Gateway", r#"{"error":"Copilot token expired"}"#);
-        assert!(answer("asdfadsf", &[], Path::new("/"), &url, Path::new("/nowhere"))["sentence"].as_str().unwrap().contains("no AI is signed in"));
+        let a = answer("asdfadsf", &[], Path::new("/"), &url, Path::new("/nowhere"));
+        assert!(a["fix"] == "signin" && a["sentence"].as_str().unwrap().contains("not signed in"), "one press mends it, no command to type: {a}");
         asked.join().unwrap();
         assert!(answer("asdfadsf", &[], Path::new("/"), "http://127.0.0.1:0", Path::new("/nowhere"))["sentence"].as_str().unwrap().contains("couldn't think"));
     }

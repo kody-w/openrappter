@@ -1,7 +1,15 @@
 # Changelog
 
-## 4.0.1
+## 4.1.0
 
+- **One calm window.** Click the 🦖 and one window drops from it: who you talk to, the talk, one box. Click again or press Escape and it is gone.
+- **Hold the round button and talk.** Your words show as you say them. It answers aloud, and stops when you talk over it. In the window, Option and Space hold the same button.
+- **You see what it is doing.** One color and one word: awake, listening, thinking, speaking, needs you.
+- **It asks in the window.** A question waits above the box with its answers as buttons. It takes nobody's keyboard.
+- **Abilities look like cards.** Press one to hold it up, then use it. Pick a raptr and see which agent.py files are loaded in it: its own, the shared ones, and those that rest.
+- **Old chats go by their first words**, never by a code, and go on from where they stopped.
+- **When something goes wrong** it says so in one line, with the one button that mends it.
+- Gone from the window: Control panel, Export, the list of providers and the Grok key.
 - **The menu works.** Choosing a line in the 🦖 menu (Chat, Your helpers, About and the others) could do nothing. Now each one opens, every time.
 - **Quit means quit.** After Quit the app stays closed until you open it again.
 

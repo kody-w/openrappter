@@ -21,11 +21,72 @@ pub enum Effect {
     /// Finished items waiting, for the menu-bar badge.
     Badge(usize),
     Background(Job),
+    /// Start or stop hearing for the window's round button; the reply goes to this request.
+    Ears(bool, String),
+    /// The person pressed an answer on the card that asks.
+    Answer { need: String, label: String },
+    /// Open one of the computer's own settings pages.
+    Settings(&'static str),
+    /// Escape at the end: the window goes away.
+    Hide,
+}
+
+/// The settings page behind "Open the setting" when it cannot hear.
+fn pane(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        "SpeechRecognition" => "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
+        "Sound" => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+        _ => return None,
+    })
+}
+
+/// Hold to talk in the window: `on` listens and sends the words as they come, else it hands over what was heard.
+pub fn ears(senses: std::sync::Arc<dyn crate::senses::Senses>, on: bool, id: String) -> Job {
+    use crate::creature::HearingPermission as May;
+    use crate::senses::Deaf;
+    static TURN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1 << 40);   // never one of the creature's own
+    Box::new(move |sink| {
+        let reply = |r: Value| sink(crate::chat::reply_script(&id, r));
+        let no = |words: &str, pane: &str| reply(json!({"ok": false, "sentence": words, "open": {"label": "Open the setting", "pane": pane}}));
+        if !on { return reply(json!({"ok": true, "words": senses.heard(TURN.load(std::sync::atomic::Ordering::SeqCst)).trim()})); }
+        crate::voice::stop();   // whoever talks has the floor
+        match senses.may_hear() {
+            May::Microphone => return no("To hear you, I need permission to use your microphone.", "Microphone"),
+            May::Speech => return no("To understand you, I need permission to turn speech into words.", "SpeechRecognition"),
+            May::Allowed => {}
+        }
+        let turn = TURN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let heard = |_: i64, words: String| if let Ok(mut q) = HEARD.lock() { q.push(crate::chat::event_script(&json!({"type": "hear", "words": words}))); };
+        match senses.listen(turn, std::sync::Arc::new(heard)) {
+            Ok(()) => reply(json!({"ok": true})),
+            Err(Deaf::NoMicrophone) => no("I can't hear a microphone. Pick one, then try again.", "Sound"),
+            Err(Deaf::NoRecognizer) => reply(json!({"ok": false, "sentence": "I can't turn speech into words right now. Type to me."})),
+        }
+    })
+}
+/// Words heard so far, for the page (they come from the ears' own thread).
+pub static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// An answer as it is said aloud: without the marks of writing, and not longer than a person listens.
+pub fn aloud(words: &str) -> String {
+    let mut code = false;
+    let plain: Vec<String> = words.lines()
+        .filter(|l| { if l.trim_start().starts_with("```") { code = !code; return false; } !code })
+        .map(|l| l.trim().trim_start_matches(['#', '-', '>', ' ']).replace(['*', '`', '_'], "")).filter(|l| !l.is_empty())
+        .map(|l| if l.ends_with(['.', '!', '?', ':', ',']) { l } else { format!("{l}.") }).collect();
+    let all = plain.join(" ");
+    if all.chars().count() <= 600 { return all; }
+    let cut: String = all.chars().take(600).collect();
+    let end = cut.rfind(['.', '!', '?']).map_or(cut.len(), |i| i + 1);
+    format!("{} The rest is on the screen.", &cut[..end])
 }
 
 impl std::fmt::Debug for Effect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Effect::Ears(on, _) => write!(f, "Ears({on})"), Effect::Answer { need, label } => write!(f, "Answer({need}, {label})"),
+            Effect::Settings(p) => write!(f, "Settings({p})"), Effect::Hide => write!(f, "Hide"),
             Effect::Js(s) => write!(f, "Js({s})"), Effect::OpenPath(p) => write!(f, "OpenPath({})", p.display()),
             Effect::OpenUrl(u) => write!(f, "OpenUrl({u})"), Effect::Copy(t) => write!(f, "Copy({t})"),
             Effect::Badge(n) => write!(f, "Badge({n})"), Effect::Background(_) => write!(f, "Background"),
@@ -117,7 +178,9 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             let left = crate::chat::inbox(home).len();
             vec![reply(json!({"ok": ok})), Effect::Badge(left)]
         }
-        "notify" => vec![],   // no pings (owner, 2026-12-23): a finished job shows in the chat and in the tooltip
+        // No pings (owner, 2026-12-23): a finished job shows in the chat and in the tooltip. A proof run with no UI
+        // (scripts/proof-chat-window.sh) reads here what its page says.
+        "notify" => { if !crate::no_ui::allowed() { eprintln!("page: {}", m["text"].as_str().unwrap_or("")); } vec![] }
         "badge" => vec![Effect::Badge(m["n"].as_u64().unwrap_or(0) as usize)],
         "copy" => m["text"].as_str().filter(|t| !t.is_empty() && t.len() < 4096).map(|t| vec![Effect::Copy(t.into())]).unwrap_or_default(),
         "open" => {
@@ -126,8 +189,21 @@ pub fn handle(home: &Path, raw: &str) -> Vec<Effect> {
             vec![]
         }
         "past" => vec![reply(crate::chat::past(home))],
-        // The mind's own page. The window never names the address.
-        "panel" => { let u = crate::mind::own_mind_url(); if u == crate::mind::NO_MIND { vec![] } else { vec![Effect::OpenUrl(format!("{u}/"))] } }
+        "ears" => vec![Effect::Ears(m["on"] == true, id)],
+        "speak" => {
+            let (root, words) = (home.to_owned(), aloud(m["words"].as_str().unwrap_or("")));
+            vec![Effect::Background(Box::new(move |sink| {
+                crate::voice::stop();
+                let said = !words.is_empty() && crate::voice::say(&root, &words).is_ok();
+                sink(crate::chat::reply_script(&id, json!({"ok": said})));
+            }))]
+        }
+        "need" => match (m["need"].as_str(), m["label"].as_str()) {
+            (Some(n), Some(l)) => vec![Effect::Answer { need: n.into(), label: l.into() }],
+            _ => vec![],
+        },
+        "settings" => m["pane"].as_str().and_then(pane).map(|p| vec![Effect::Settings(p)]).unwrap_or_default(),
+        "hide" => vec![Effect::Hide],
         "desk" => {
             // Words name the person's files ("plan my day from todo.txt"): they are read from the person's home,
             // never from the app's own folder.

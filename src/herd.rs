@@ -69,16 +69,18 @@ fn short(t: &str) -> String {
     if let Some(i) = cut.rfind(". ").or_else(|| cut.strip_suffix('.').map(str::len)) { return cut[..=i].into(); }
     format!("{}...", cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a).trim_end_matches([',', ';', ':']))
 }
-/// The binder: every ability on this computer as a card, the ones in use first.
-pub fn cards(home: &Path) -> Vec<Value> {
-    let dir = crate::shelves::agents_dir(home);
-    let own = root(home).join("homes").join(me(home)).join("agents");
+/// Where one raptr's abilities lie: its own folder first, then the one all raptrs here share. The mind loads just these
+/// two for a call (worker.py `_agent_files`), a raptr's own over a shared one of the same name, and nothing on a shelf.
+fn places(home: &Path, id: &str) -> [PathBuf; 2] { [root(home).join("homes").join(id).join("agents"), crate::shelves::agents_dir(home)] }
+/// The binder of one raptr: each agent.py as a card. `own`: only this one has it. `ready`: it is loaded now.
+pub fn cards(home: &Path, id: &str) -> Vec<Value> {
+    let [own, dir] = places(home, id);
     let mut seen = std::collections::HashSet::new();
     let mut all: Vec<Value> = [&own, &dir].into_iter().flat_map(|d| crate::shelves::list(d).into_iter().map(move |a| (d, a)))
         .filter(|(_, a)| a.file != "basic_agent.py" && seen.insert(a.file.clone()))
         .map(|(d, a)| { let f = match &a.shelf { Some(s) => d.join(s).join(&a.file), None => d.join(&a.file) };
-            json!({"file": a.file, "name": spaced(&a.name), "about": does(&f), "ready": a.shelf.is_none(), "shelf": a.shelf}) }).collect();
-    all.sort_by_key(|c| (c["ready"] != true, c["name"].as_str().unwrap_or("").to_lowercase()));
+            json!({"file": a.file, "name": spaced(&a.name), "about": does(&f), "ready": a.shelf.is_none(), "shelf": a.shelf, "own": *d == own && !dir.join(&a.file).is_file()}) }).collect();
+    all.sort_by_key(|c| (c["ready"] != true, c["own"] != true, c["name"].as_str().unwrap_or("").to_lowercase()));
     all
 }
 /// "ShowPage" reads as "Show Page".
@@ -90,9 +92,9 @@ fn spaced(name: &str) -> String {
 }
 
 /// Take a card in hand: it comes down from its shelf, and the mind is told to use it for these words.
-fn in_hand(home: &Path, file: &str) -> Option<String> {
-    let card = cards(home).into_iter().find(|c| c["file"] == file)?;
-    if card["ready"] != true { crate::shelves::take_down(home, &crate::shelves::agents_dir(home), file); }
+fn in_hand(home: &Path, id: &str, file: &str) -> Option<String> {
+    let card = cards(home, id).into_iter().find(|c| c["file"] == file)?;
+    if card["ready"] != true { crate::shelves::take_down(home, &places(home, id)[usize::from(card["own"] != true)], file); }
     Some(format!("The person put the card \"{}\" on the table for this: use that ability (from {file}) to answer, unless it cannot help.", card["name"].as_str()?))
 }
 
@@ -110,7 +112,7 @@ pub fn ask(home: &Path, key: &str, words: &str, card: Option<&str>) -> Value {
     }
     let own = me(home);
     let to = if key.is_empty() { own.clone() } else { match guid(key) { Some(g) if root(home).join("homes").join(&g).is_dir() => g, _ => return sorry("That raptr is not here any more.") } };
-    let note = match card { Some(f) => match in_hand(home, f) { Some(n) => Some(n), None => return sorry("That card is not in the binder any more.") }, None => None };
+    let note = match card { Some(f) => match in_hand(home, &to, f) { Some(n) => Some(n), None => return sorry("That card is not in the binder any more.") }, None => None };
     let mine = to == own;
     crate::chat::ask_mind_as(words, &crate::mind::own_mind_url(), home, (!mine).then_some(to.as_str()), note.as_deref())
 }
@@ -130,7 +132,11 @@ pub fn handle(home: &Path, m: &Value) -> Value {
     let key = m["key"].as_str().unwrap_or("");
     let done = |r: Result<(), String>| match r { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "sentence": e}) };
     match m["t"].as_str().unwrap_or("") {
-        "herd" => json!({"ok": true, "raptrs": raptrs(home), "cards": cards(home)}),
+        // `cards`: the person's own, also before their raptr has its folder.
+        "herd" => json!({"ok": true, "cards": cards(home, &me(home)), "raptrs": raptrs(home).into_iter().map(|mut r| {
+            if r["kind"] != "computer" { r["cards"] = json!(cards(home, r["key"].as_str().unwrap_or(""))); }
+            r
+        }).collect::<Vec<_>>()}),
         "herd-computers" => {
             let Ok(h) = crate::hive::Hive::load(home, std::sync::Arc::new(|_: &str, _: &str| Err("not here".into()))) else { return json!({"ok": true, "computers": []}) };
             json!({"ok": true, "computers": h.members().into_iter().map(|(p, r)| json!({"key": p.id, "here": r.is_ok(), "words": match r { Ok(_) => "here".to_string(), Err(e) => e.words() }})).collect::<Vec<_>>()})
@@ -182,11 +188,21 @@ mod tests {
     #[test]
     fn the_binder_shows_every_ability_and_a_card_in_hand_comes_down() {
         let h = home("cards");
-        let c = cards(&h);
+        let c = cards(&h, "");
+        assert_eq!(handle(&h, &json!({"t": "herd"}))["cards"].as_array().unwrap().len(), c.len(), "a new home has its cards too");
         assert_eq!(c.iter().map(|c| (c["name"].as_str().unwrap(), c["about"].as_str().unwrap(), c["ready"] == true)).collect::<Vec<_>>(), [("Tide Times", "When the \"tide\" is in.", true), ("Whale", "Whales.", false)]);
-        assert!(in_hand(&h, "whale_agent.py").unwrap().contains("\"Whale\""));
+        assert!(in_hand(&h, "", "whale_agent.py").unwrap().contains("\"Whale\""));
         assert!(h.join("mind/agents/whale_agent.py").is_file());
-        assert!(in_hand(&h, "../../secret_agent.py").is_none());
+        assert!(in_hand(&h, "", "../../secret_agent.py").is_none());
+        // What one raptr alone has is shown with it, and with no other.
+        let (rex, bronto) = (hatch(&h, "Rex", "").unwrap(), hatch(&h, "Bronto", "").unwrap());
+        let of = |r: &Value| cards(&h, r["key"].as_str().unwrap()).iter().map(|c| (c["file"].as_str().unwrap().to_string(), c["own"] == true)).collect::<Vec<_>>();
+        std::fs::create_dir_all(h.join("mind/homes").join(rex["key"].as_str().unwrap()).join("agents")).unwrap();
+        std::fs::write(h.join("mind/homes").join(rex["key"].as_str().unwrap()).join("agents/invoice_agent.py"), "x = {\"name\": \"Invoice\", \"description\": \"Bills.\"}\n").unwrap();
+        assert!(of(&rex).contains(&("invoice_agent.py".into(), true)) && of(&rex).contains(&("whale_agent.py".into(), false)));
+        assert!(!of(&bronto).iter().any(|c| c.0 == "invoice_agent.py") && of(&bronto).contains(&("whale_agent.py".into(), false)));
+        let page = handle(&h, &json!({"t": "herd"}));
+        assert!(page["raptrs"].as_array().unwrap().iter().all(|r| !r["cards"].as_array().unwrap().is_empty()));
         let _ = std::fs::remove_dir_all(&h);
     }
 }

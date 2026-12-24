@@ -120,16 +120,11 @@ pub(super) fn handle(home: &Path, msg: &Value) -> Result<Value, &'static str> {
             return Err("Give your helper a short name.");
         }
         fs::create_dir_all(&dir).map_err(|_| "I couldn't create the chat folder.")?;
-        let provider = match msg["provider"].as_str() {
-            Some("Grok") => "Grok",
-            Some("Brainstem") | None => "Brainstem",
-            _ => return Err("Choose a supported provider."),
-        };
         let chat = Conversation {
             title: name.into(),
             session_id: id.clone(),
             turns: vec![],
-            provider: provider.into(),
+            provider: brainstem(),
             handoff: None,
             relay_thread: None,
         };
@@ -216,23 +211,32 @@ pub(super) fn handle(home: &Path, msg: &Value) -> Result<Value, &'static str> {
         chat.relay_thread = Some(thread.into());
         chat.handoff = None;
         text.to_owned()
-    } else if chat.provider == "Grok" {
-        recovery::grok(history, words)?
-    } else if chat.provider == "Brainstem" {
+    } else {
+        // Every old chat goes on with the one mind, whoever it was held with: it reads the last of what was said.
+        let before: Vec<BTreeMap<String, String>> = history
+            .iter()
+            .filter_map(|t| {
+                let said = t.get("content")?.chars().take(3000).collect();
+                Some(BTreeMap::from([
+                    ("role".into(), t.get("role")?.clone()),
+                    ("content".into(), said),
+                ]))
+            })
+            .collect();
         let url = std::env::var("OPENRAPPTER_MIND")
             .ok()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(crate::mind::own_mind_url);
         let client = crate::mind::MindClient::new(&url);
         let reply = client
-            .chat(words, Some(&chat.session_id), history)
-            .map_err(|_| "Brainstem didn't answer. Nothing was sent to another assistant.")?;
+            .chat(words, Some(&chat.session_id), &before)
+            .map_err(|_| "I couldn't think just now, so nothing was done.")?;
         if let Some(session) = reply.session_id.filter(|s| !s.is_empty()) {
             chat.session_id = session;
         }
+        chat.provider = brainstem();
+        chat.handoff = None;
         reply.text
-    } else {
-        return Err("This is a local copy. Choose who should receive the preview.");
     };
     for (role, text) in [("user", words), ("assistant", answer.as_str())] {
         chat.turns.push(BTreeMap::from([

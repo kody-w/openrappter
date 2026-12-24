@@ -1,6 +1,7 @@
 """The lore: every change on main, exactly as git has it (scripts/lineage.py)."""
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -66,6 +67,24 @@ def test_it_begins_now_and_then_tells_each_change_once(told):
     mod.verify()
     text = mod.read()
     assert text.index("Three (#4)") < text.index("One (#2)") and "3 changes since" in text and "  - And more, over two lines." in text
+
+
+def test_a_time_in_utc_reads_the_same_with_an_older_and_a_newer_git(told, monkeypatch):
+    mod, merge = told
+    merge("One (#2)", a="1\n")
+    git = mod.git
+
+    def says_utc_as(zone):
+        def run(*args):
+            out = git(*args)
+            return re.sub(r"(?m)^(\w+\t[^\t]*?)(?:Z|[+-]\d\d:\d\d)\t", rf"\g<1>{zone}\t", out) if args[0] == "log" else out
+        monkeypatch.setattr(mod, "git", run)
+
+    says_utc_as("+00:00")
+    mod.lore()
+    assert mod.frames("lore")[1]["payload"]["changes"][0]["when"].endswith("+00:00")
+    says_utc_as("Z")
+    mod.verify()
 
 
 @pytest.mark.parametrize("harm", ["left out", "altered", "added", "gap"])

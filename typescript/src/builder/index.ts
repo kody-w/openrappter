@@ -229,14 +229,17 @@ let kept: { of: string; env: Promise<NodeJS.ProcessEnv> } | undefined;
  * not push, and gh takes such a token over the sign-in it keeps itself. So the person's own sign-in comes first, and a
  * token from the environment only where gh keeps none.
  */
-export function signedIn(): Promise<NodeJS.ProcessEnv> {
+export function signedIn(ms = minute): Promise<NodeJS.ProcessEnv> {
   const { GH_TOKEN, GITHUB_TOKEN, PATH } = process.env;
   if (!GH_TOKEN && !GITHUB_TOKEN) return Promise.resolve(process.env);
   const of = JSON.stringify([GH_TOKEN, GITHUB_TOKEN, PATH]);
   if (kept?.of !== of) {
     const own: NodeJS.ProcessEnv = { ...process.env, GH_PROMPT_DISABLED: '1' };
     delete own.GH_TOKEN; delete own.GITHUB_TOKEN;
-    kept = { of, env: exec('gh', ['auth', 'token', '--hostname', 'github.com'], { timeout: minute, env: own }).then(() => own, () => process.env) };
+    kept = { of, env: exec('gh', ['auth', 'token', '--hostname', 'github.com'], { timeout: ms, env: own }).then(() => own, error => {
+      if ((error as { killed?: boolean }).killed) kept = undefined; // No answer in time is none: ask again next time.
+      return process.env;
+    }) };
   }
   return kept.env;
 }
@@ -365,7 +368,10 @@ const signedOut = (error: unknown) => /\bHTTP 401\b|\bgh auth login\b/.test(Stri
  * where this machine never rests there is none. No answer when they met something else, or when gh cannot tell. */
 export async function stillSignedOut(s: State): Promise<boolean | undefined> {
   if (!isStuck(s) || !/gh is not signed in (to GitHub|with .*it says no answer)/s.test(s.stuck.why)) return undefined;
-  return exec('gh', ['api', 'user'], { timeout: 10_000, env: { ...await signedIn(), GH_PROMPT_DISABLED: '1' } })
+  // Ten seconds for all of it: which sign-in counts is a question to gh too, and a locked keychain can keep it waiting.
+  const until = Date.now() + 10_000, env = await signedIn(10_000), left = until - Date.now();
+  if (left <= 0) return undefined;
+  return exec('gh', ['api', 'user'], { timeout: left, env: { ...env, GH_PROMPT_DISABLED: '1' } })
     .then(() => false, error => signedOut(error) || undefined);
 }
 

@@ -104,6 +104,17 @@ describe('the builder that starts by itself', () => {
       expect(await checkBuilder(home)).toBeUndefined();
     }, 30_000);
 
+    it('waits ten seconds in all for gh, also when it cannot say which sign-in it keeps, and claims nothing then', async () => {
+      gh('HTTP 401: Bad credentials (https://api.github.com/graphql)');
+      await command('tick');
+      await command('tick');
+      vi.stubEnv('GITHUB_TOKEN', 'for copilot only');
+      writeFileSync(join(home, 'gh'), `#!/bin/sh\n[ "$1" = auth ] && exec sleep 40\necho 'HTTP 401: Bad credentials' >&2\nexit 1\n`);
+      const began = Date.now();
+      expect(await checkBuilder(home)).toBeUndefined();
+      expect(Date.now() - began).toBeLessThan(20_000);
+    }, 60_000);
+
     it.each(['what is open', 'the next build'])('does not go on saying it once gh is signed in again, also without another try: %s', async what => {
       if (what === 'the next build') {
         storeState(home, { ...buildState(home), attempts: {} });

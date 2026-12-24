@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,10 @@ def test_picks_only_runs_nobody_waits_for():
     assert [r["id"] for r, _ in ci_tidy.outdated(runs, {"open"}, "tip")] == [2, 3, 5]
 
 
+def turn(hours=1, **more):
+    return json.dumps({"created_at": (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ"), **more})
+
+
 def answers(calls, fail=None, ended={}):
     def gh(*args):
         calls.append(args)
@@ -40,7 +45,9 @@ def answers(calls, fail=None, ended={}):
         if "mac-proof.yml/runs?head_sha=" in path:
             return ended.get("own " + path.split("head_sha=")[1].split("&")[0], "")
         if "mac-proof.yml/runs" in path:
-            return ended.get("night", "")
+            return ended.get("night", turn(id=8, status="in_progress", run_attempt=1, head_sha="tip"))
+        if "trouble.yml/runs" in path:
+            return ended.get("trouble", turn())
         if "/dispatches" in path:
             return ""
         if "status=completed" in path or "/jobs?" in path or "/annotations" in path:
@@ -144,7 +151,7 @@ def test_leaves_a_run_that_passed_alone(monkeypatch):
 ])
 def test_a_red_night_is_asked_again_without_waiting_for_the_next(monkeypatch, sha, status, attempt, said, runner, expected):
     calls = []
-    night = {"night": json.dumps({"id": 8, "status": status, "run_attempt": attempt, "head_sha": sha}), "annotations": GAVE_UP,
+    night = {"night": turn(id=8, status=status, run_attempt=attempt, head_sha=sha), "annotations": GAVE_UP,
              "jobs": "\n".join(json.dumps(job) for job in [
                  {"id": 94, "name": "Start the Mac app", "conclusion": "failure", "runner": "a"},
                  {"id": 93, "name": ci_tidy.ON_A_MAC, "conclusion": said, "runner": runner}])}
@@ -153,6 +160,30 @@ def test_a_red_night_is_asked_again_without_waiting_for_the_next(monkeypatch, sh
     ci_tidy.main()
     asked = [args[2] for args in calls if args[:2] == ("-X", "POST") and not args[2].endswith("/cancel")]
     assert asked == ([f"repos/o/r/actions/{expected}"] if expected else [])
+
+
+@pytest.mark.parametrize("mac, trouble, flags, expected", [
+    (25, 25, [], []),  # GitHub is only late.
+    (27, 1, [], ["mac-proof.yml"]),
+    (1, 27, [], ["trouble.yml"]),
+    (None, None, [], ["mac-proof.yml", "trouble.yml"]),
+    (27, 27, ["--dry-run"], []),
+])
+def test_starts_a_night_that_github_left_out(monkeypatch, mac, trouble, flags, expected):
+    calls = []
+    # It failed too, and main has moved on: that is no reason to ask for it twice.
+    ended = {"night": turn(mac, id=8, status="completed", run_attempt=2, head_sha="old") if mac else "", "trouble": turn(trouble) if trouble else "",
+             "jobs": json.dumps({"id": 93, "name": ci_tidy.ON_A_MAC, "conclusion": "failure" if mac == 27 else "success", "runner": "a"})}
+    monkeypatch.setattr(ci_tidy, "gh", answers(calls, ended=ended))
+    monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r", *flags])
+    ci_tidy.main()
+    assert [args[2].split("/")[-2] for args in calls if args[-1] == "ref=main"] == expected
+
+
+def test_a_night_that_is_started_later_may_be_started_so():
+    for workflow in ci_tidy.NIGHTLY:
+        text = (SCRIPT.parents[1] / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+        assert "  workflow_dispatch:\n" in text and "  schedule:\n" in text
 
 
 def test_both_scripts_know_the_night_by_its_names():

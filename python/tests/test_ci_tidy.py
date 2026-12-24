@@ -42,6 +42,10 @@ def answers(calls, fail=None, ended={}):
             raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 500")
         if "/cancel" in path or "/rerun" in path:
             return ""
+        if "/pulls?state=open&base=main" in path:
+            return ended.get("pulls", "")
+        if "ci.yml/runs?head_sha=" in path and "status=" not in path:
+            return ended.get("checked", "")
         if "mac-proof.yml/runs?head_sha=" in path:
             return ended.get("own " + path.split("head_sha=")[1].split("&")[0], "")
         if "mac-proof.yml/runs" in path:
@@ -184,6 +188,31 @@ def test_a_night_that_is_started_later_may_be_started_so():
     for workflow in ci_tidy.NIGHTLY:
         text = (SCRIPT.parents[1] / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
         assert "  workflow_dispatch:\n" in text and "  schedule:\n" in text
+
+
+READY = {"number": 5, "draft": False, "ref": "build/a", "sha": "fix", "repo": "o/r"}
+
+
+@pytest.mark.parametrize("pull, checked, on_a_mac, flags, expected", [
+    ({}, "success", None, [], ["ref=build/a"]),
+    ({}, "success", None, ["--dry-run"], []),
+    ({"draft": True}, "success", None, [], []),
+    ({"ref": "fix/a"}, "success", None, [], []),  # Those wait for no Mac.
+    ({"repo": "somebody/else"}, "success", None, [], []),
+    ({"repo": None}, "success", None, [], []),  # The fork is gone.
+    ({}, "failure", None, [], []),
+    ({}, None, None, [], []),  # Not finished, or not begun.
+    ({}, "success", "failure", [], []),  # It had its turn at this commit.
+    ({}, "success", "cancelled", [], []),  # ask_again sees to that.
+])
+def test_a_fix_of_the_builders_gets_its_turn_on_a_mac_once(monkeypatch, pull, checked, on_a_mac, flags, expected):
+    calls = []
+    said = lambda conclusion: json.dumps({"id": 7, "conclusion": conclusion, "run_attempt": 5, "head_branch": "build/a"})
+    ended = {"pulls": json.dumps({**READY, **pull}), "checked": said(checked), "own fix": said(on_a_mac) if on_a_mac else ""}
+    monkeypatch.setattr(ci_tidy, "gh", answers(calls, ended=ended))
+    monkeypatch.setattr("sys.argv", ["ci_tidy.py", "--repo", "o/r", *flags])
+    ci_tidy.main()
+    assert [args[-1] for args in calls if args[-1].startswith("ref=")] == expected
 
 
 def test_both_scripts_know_the_night_by_its_names():

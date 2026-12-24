@@ -13,6 +13,9 @@ The TypeScript tests on a Mac run once a night on main, and nothing but a mend g
 day for the next night: when they failed they are asked for once more, and when main has moved on since, on what it is now.
 
 GitHub may leave out a run that is due at a set time. What runs on main every night is started when its last turn is more than a day ago.
+
+A session that may not start a run itself merges the builder's fixes, and only those that passed on a Mac too. So a fix of the builder's that is
+ready and green elsewhere gets its turn on a Mac, once for each commit.
 """
 
 import argparse
@@ -120,6 +123,28 @@ def skipped_nights(base, dry):
     return started
 
 
+def builders_fixes(base, dry):
+    """Start the Macs for a fix of the builder's that waits for nothing else. -> how many were started."""
+    started = 0
+    for pull in lines(f"{base}/pulls?state=open&base=main&per_page=100", ".[]|{number,draft,ref:.head.ref,sha:.head.sha,repo:.head.repo.full_name}"):
+        if pull["draft"] or not pull["ref"].startswith("build/") or f"repos/{pull['repo']}" != base:
+            continue
+        def turns(workflow):
+            return lines(f"{base}/actions/workflows/{workflow}/runs?head_sha={pull['sha']}&per_page=100", ".workflow_runs[]|{conclusion}")
+        checked = turns(WORKFLOW)
+        if not checked or checked[0]["conclusion"] != "success" or turns(NIGHT):
+            continue
+        print(f"{'would start' if dry else 'start'} the Macs for #{pull['number']}: every other check is green")
+        if dry:
+            continue
+        try:
+            gh("-X", "POST", f"{base}/actions/workflows/{NIGHT}/dispatches", "-f", f"ref={pull['ref']}")
+            started += 1
+        except subprocess.CalledProcessError as error:
+            print(f"  not started: {error.stderr.strip()}")
+    return started
+
+
 def gh(*args):
     return subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
@@ -157,7 +182,7 @@ def main():
     # A pull request that touches the Mac app or the installer has a Mac run of its own. The one on main is seen to after the night.
     asked = ask_again(base, heads | {tip}, args.dry_run) + ask_again(base, heads - {tip}, args.dry_run, NIGHT)
     started = skipped_nights(base, args.dry_run)
-    asked += len(started) + (0 if NIGHT in started else after_the_night(base, tip, args.dry_run))
+    asked += len(started) + (0 if NIGHT in started else after_the_night(base, tip, args.dry_run)) + builders_fixes(base, args.dry_run)
     print(f"{len(runs)} unfinished, {len(picked)} outdated, {done} cancelled, {asked} asked for again")
 
 

@@ -197,6 +197,7 @@ export function keepGateway(program = entry, platform = process.platform) {
   const asked = process.env.OPENRAPPTER_KEEPER;
   delete process.env.OPENRAPPTER_KEEPER; // Not for what this gateway starts, such as an update.
   if (platform !== 'win32' || asked === String(process.ppid) || (asked !== 'ask' && !ownsGatewayService(homeDir()))) return;
+  endKeeping(); // This one takes the place of a run that an older keeper still waits to start again.
   const keeper = spawn(process.execPath, [fileURLToPath(new URL('../../bin/keep-gateway.mjs', import.meta.url)), program],
     { detached: true, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
   keeper.on('error', error => console.error('Nothing will start the gateway again after a crash:', error.message));

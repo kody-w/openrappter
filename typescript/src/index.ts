@@ -796,8 +796,8 @@ async function startGatewayInProcess(opts?: { silent?: boolean; webRoot?: string
   };
 
   process.on('SIGINT', async () => {
-    await cleanup();
-    process.exit(0);
+    // Stopped on purpose, also when cleaning up fails: any other code makes a supervisor start it again.
+    try { await cleanup(); } catch (error) { console.error('Stopping was not clean:', error); } finally { process.exit(0); }
   });
 
   return { port, cleanup };

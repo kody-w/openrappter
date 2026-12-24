@@ -30,9 +30,11 @@ for (;;) {
   // A run of ten minutes was a good one. One that ends at every start is tried after 5 s, 10 s, 20 s, up to a quarter of an hour.
   if (Date.now() - began > 600_000) wait = Number(first);
   if (await held()) break; // Another gateway has the port: this one was too many.
-  writeFileSync(claim, id, { mode: 0o600 });
+  let claimed = true;
+  try { writeFileSync(claim, id, { mode: 0o600 }); } catch { claimed = false; } // A full disk, for example: try again later.
   await sleep(wait);
   wait = Math.min(wait * 2, 900_000);
+  if (!claimed) continue;
   if (!mine()) break;
   if (await held()) { rmSync(claim, { force: true }); break; }
 

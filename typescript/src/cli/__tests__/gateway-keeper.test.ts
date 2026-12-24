@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -102,6 +102,26 @@ setInterval(() => { if (existsSync(${JSON.stringify(join(home, 'stop'))})) proce
     await vi.waitFor(() => expect(() => process.kill(runs()[0].pid, 0)).toThrow(), { timeout: 5000 });
     expect(await up()).toBe(false);
   }, 30_000);
+
+  it('tries again later when it cannot write to the home', async () => {
+    gateway();
+    mkdirSync(claim()); // In the way of the file.
+    const child = keep(300);
+    await sleep(1500);
+    expect(child.exitCode).toBeNull();
+    expect(runs()).toEqual([]);
+    rmSync(claim(), { recursive: true });
+    await vi.waitFor(async () => expect(await up()).toBe(true), { timeout: 20_000 });
+  }, 40_000);
+
+  it('gives way to a gateway that was started directly while it waits', async () => {
+    gateway();
+    const child = keep(6000);
+    await vi.waitFor(() => expect(existsSync(claim())).toBe(true), { timeout: 10_000 });
+    await first('ask', 'process.exit(0);');
+    await ended(child);
+    expect(runs()).toEqual([]);
+  }, 40_000);
 
   it('starts none beside another that has the port', async () => {
     gateway();

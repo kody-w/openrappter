@@ -4,7 +4,6 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generate } from 'selfsigned';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sweepLive } from './index.js';
 import { askedFor, boxed, liveTrial, memberEnv, pace, standIns, unsafe } from './trial.js';
 
 vi.setConfig({ testTimeout: 120_000 }); // Above what a trial may take on a busy machine: up to 60 s of its own, 20 s for a last answer and 30 s to stop its gateway.
@@ -29,6 +28,7 @@ const start = () => { try { execFileSync('launchctl', ['kickstart', 'the-owners'
 const to = sha => { const was = git('rev-parse', 'HEAD'); git('reset', '--quiet', '--hard', sha); if (git('diff', '--name-only', was, sha, '--', 'typescript/package-lock.json')) execFileSync('npm', [/*INSTALL*/'ci'], { cwd: join(root, 'typescript') }); execFileSync('npm', ['run', 'build'], { cwd: join(root, 'typescript') }); writeFileSync(join(home, 'before'), was); stop(); start() };
 // A gateway with a door: over HTTP by its header, over its socket by the first thing said. Frames here are short.
 const serve = (port, token, up) => {
+  setTimeout(() => process.exit(), /*LIFE*/ 180_000); // Longer than any test may take. When the tests are killed, nobody else ends it.
   const may = said => !token || said === token;
   const s = createServer((q, r) => {
     const know = (q.headers.authorization ?? '').replace('Bearer ', '');
@@ -62,15 +62,12 @@ if (cmd === 'update') { /*UPDATE*/ if (arg === '--rollback') to(readFileSync(joi
 
 describe.skipIf(process.platform === 'win32')('a live trial', () => {
   let root: string, tree: string, dir: string, base: string, cert: string;
-  beforeAll(() => { try { sweepLive(); } catch { /* What is left behind does not stop these. */ } });
   beforeAll(async () => { const made = await generate([{ name: 'commonName', value: 'x' }], { keySize: 2048 }); cert = JSON.stringify({ key: made.private, cert: made.cert }); });
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', tree, ...args], { encoding: 'utf8' }).trim();
   const source = () => join(tree, 'typescript', 'program.mjs');
   const change = (what: string, into: string) => writeFileSync(source(), readFileSync(source(), 'utf8').replace(what, into));
   beforeEach(() => {
-    // Marked as the builder marks its own: a run that is killed ends none of its gateways, and the next sweep finds them by this and the name.
-    root = realpathSync(mkdtempSync(join(tmpdir(), 't-'))); // A short name: a socket lies in it.
-    writeFileSync(join(root, 'builder'), String(process.pid));
+    root = realpathSync(mkdtempSync(join(tmpdir(), 't-')));
     tree = join(root, 'tree'); dir = join(root, 'm');
     mkdirSync(join(tree, 'typescript', 'src', 'lan'), { recursive: true });
     writeFileSync(join(tree, 'typescript', 'src', 'lan', 'discovery.ts'), '// OPENRAPPTER_LAN_ALONE');
@@ -196,22 +193,15 @@ describe.skipIf(process.platform === 'win32')('a live trial', () => {
     expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(`${dir}/`);
   });
 
-  it('leaves nothing for good when these tests are killed: the next sweep ends the gateway and takes the folder away', async () => {
-    expect(readFileSync(join(root, 'builder'), 'utf8')).toBe(String(process.pid));
-    const gone = spawn(process.execPath, ['-e', '']);
-    await new Promise(done => gone.once('exit', done));
-    const entry = join(dir, 'install', 'typescript', 'dist', 'index.js');
-    mkdirSync(join(entry, '..'), { recursive: true });
-    writeFileSync(entry, 'setTimeout(() => {}, 600000)');
-    const gateway = spawn(process.execPath, [entry, '--daemon'], { stdio: 'ignore' });
+  it.each([['--daemon'], ['gateway', '--port', '0', '--token', 'x']])('leaves no gateway for good when these tests are killed: %s ends by itself', async (...args) => {
+    change('/*LIFE*/ 180_000', '2000');
+    const entry = join(tree, 'typescript', 'dist', 'index.js');
+    cpSync(source(), entry);
+    const gateway = spawn(process.execPath, [entry, ...args], { env: { ...memberEnv(dir, 0), OPENRAPPTER_HOME: dir }, stdio: 'ignore' });
     try {
-      const ended = new Promise(done => gateway.once('exit', (_, signal) => done(signal)));
-      sweepLive();
-      expect(existsSync(entry)).toBe(true); // Whoever made it still runs.
-      writeFileSync(join(root, 'builder'), String(gone.pid));
-      sweepLive();
-      expect(existsSync(root)).toBe(false);
-      expect(await ended).toBe('SIGKILL');
+      const ended = new Promise(done => gateway.once('exit', (code, signal) => done(code ?? signal)));
+      expect(await Promise.race([ended, new Promise(done => setTimeout(done, 20_000, 'still runs'))])).toBe(0);
+      if (args[0] === '--daemon') expect(existsSync(join(dir, 'gateway-run.json'))).toBe(true); // It was up, and nobody stopped it.
     } finally { gateway.kill('SIGKILL'); }
   });
 

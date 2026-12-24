@@ -264,7 +264,7 @@ export function sweepLive(where = tmpdir()) {
   // The folder for such things can be everybody's: only real folders of this user, no links that lead to somebody else's.
   const mine = (at: string) => { const is = lstatSync(at, { throwIfNoEntry: false }); return !!is?.isDirectory() && is.uid === process.getuid?.(); };
   for (const name of readdirSync(where)) {
-    if (!/^(live|t)-\w{6}$/.test(name)) continue; // t-: the trial's own tests. Shorter, as a socket's path may not be long.
+    if (!/^live-\w{6}$/.test(name)) continue;
     const at = join(where, name), member = join(at, 'm');
     try {
       if (!mine(at)) continue;

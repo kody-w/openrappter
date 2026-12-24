@@ -24,6 +24,8 @@ else:
     res["2b a job name with underscores still reads plainly"] = erg.check(m.busiest_line(m.parse_ps("9 1 S 99.0 10 me /usr/libexec/mds_stores\n")))["ok"]
     xpc = m.busiest_line(m.parse_ps("9 1 S 99.0 10 me /System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent\n"))
     res["2c a helper named like an app ID reads plainly"] = xpc.startswith("Web Content is working hardest") and erg.check(xpc)["ok"]
+    dlp = m.busiest_line(m.parse_ps("9 1 S 99.0 10 me /Library/x/com.microsoft.dlp.daemon.app/Contents/MacOS/com.microsoft.dlp.daemon\n"))
+    res["2d an app named like an app ID reads plainly"] = dlp.startswith("Microsoft's helper is working hardest") and erg.check(dlp)["ok"]
     res["3 lists frozen jobs only"] = [r["pid"] for r in m.frozen_rows(rows)] == [301, 400]
     job = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]); time.sleep(0.3)
     os.kill(job.pid, signal.SIGSTOP); time.sleep(0.3)

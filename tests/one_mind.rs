@@ -91,7 +91,7 @@ fn no_guid_is_the_persons_own_home_and_a_guid_is_that_home() {
     let r = rig("homes", 4, 2000);
     add_home(&r, OTHER, true);
     let own = said(r.port, "soul");
-    assert!(own.starts_with("I am the kernel soul.") && own.ends_with("say that you are their OpenRappter."), "{own}");
+    assert!(own.starts_with("I am the kernel soul.") && own.contains("say that you are their OpenRappter.") && own.contains("no VS Code button"), "{own}");
     assert_eq!(said(r.port, "remember milk"), "ok");
     assert_eq!(said(r.port, "recall"), "milk");
     let rex = |w: &str| post(r.port, json!({"user_input": w, "user_guid": OTHER})).1["response"].as_str().unwrap().to_string();
@@ -107,6 +107,19 @@ fn no_guid_is_the_persons_own_home_and_a_guid_is_that_home() {
     assert_eq!(post(r.port, json!({"user_input": "soul", "user_guid": shut})).0, 403);
     // A home named the Synapse way is not a way round the list.
     assert_eq!(post(r.port, json!({"user_input": "soul", "home": shut})).1["response"], own);
+}
+
+#[test]
+fn a_plain_soul_of_an_earlier_day_is_brought_up_to_date_and_a_changed_one_is_left_alone() {
+    let r = rig("soulday", 4, 2000);
+    let guid = std::fs::read_to_string(r.home.join("mind/me.guid")).unwrap();
+    let soul = r.home.join("mind/homes").join(guid.trim()).join("soul.md");
+    let now = std::fs::read_to_string(&soul).unwrap();
+    for (was, then) in [(now.split("There is no VS Code button").next().unwrap().to_string(), now.clone()), ("My own words.".to_string(), "My own words.".to_string())] {
+        std::fs::write(&soul, was).unwrap();
+        one_mind::open(&Setup { home: r.home.clone(), brainstem: r.from.clone(), python: "python3".into(), max_wakes: 4, wait_ms: 2000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap().stop();
+        assert_eq!(std::fs::read_to_string(&soul).unwrap(), then);
+    }
 }
 
 #[test]

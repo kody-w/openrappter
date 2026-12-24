@@ -176,6 +176,7 @@ fn same_shape(path: &str, fake: &Value, real: &Value) -> Vec<String> {
     }
 }
 
+#[cfg(unix)]   // the stand-in is a script that is started by its first line
 #[test]
 fn the_fake_keeper_answers_in_the_recorded_shapes() {
     let dir = root().join("target").join("keeper-contract").join(std::process::id().to_string());

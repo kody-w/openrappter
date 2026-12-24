@@ -84,12 +84,20 @@ pub fn short_path(p: &Path) -> String {
     }
     let s = path.to_string_lossy().to_string();
     let h = user_home().to_string_lossy().to_string();
-    if !h.is_empty() && h != "/" && s.starts_with(&h) { format!("~{}", &s[h.len()..]) } else { s }
+    if h.is_empty() || h == "/" || !s.starts_with(&h) { return s; }
+    let s = format!("~{}", &s[h.len()..]);
+    if cfg!(windows) { s.replace('\\', "/") } else { s }
 }
 
 fn make_link(target: &Path, link: &Path) -> bool {
     #[cfg(unix)] { std::os::unix::fs::symlink(target, link).is_ok() }
-    #[cfg(not(unix))] { let _ = (target, link); false }
+    // A junction, the folder link that Windows lets everyone make.
+    #[cfg(windows)] {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).creation_flags(0x0800_0000)
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    }
+    #[cfg(not(any(unix, windows)))] { let _ = (target, link); false }
 }
 
 #[cfg(test)]

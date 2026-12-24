@@ -37,13 +37,18 @@ def plain_name(args):
 def _raw_name(args):
     exe = args.split(" --")[0].strip()
     m = re.search(r"/([^/]+)\.app/", exe)
-    if m: return m.group(1)
+    if m: return _said(m.group(1))
     base = os.path.basename(exe.split(" ")[0])
     if base.startswith("python") and len(exe.split()) > 1: return os.path.basename(exe.split()[1])
-    # A helper named like an app ID (com.apple.WebKit.WebContent, a Safari tab): its own last part, in words.
-    if re.fullmatch(r"(?:com|org|net|io|app|dev|group|co|me)(?:\.[A-Za-z0-9-]+)+", base):
-        return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base.rsplit(".", 1)[-1])
-    return base or exe[:40]
+    return _said(base) or exe[:40]
+
+def _said(name):
+    """A helper named like an app ID (com.apple.WebKit.WebContent, a Safari tab): its own last part, in words, or whose
+    helper it is when that part says nothing (com.microsoft.dlp.daemon)."""
+    if not re.fullmatch(r"(?:com|org|net|io|app|dev|group|co|me)(?:\.[A-Za-z0-9-]+)+", name): return name
+    parts = name.split("."); last = parts[-1]
+    if len(parts) > 2 and (last.isupper() or last.lower() in ("daemon", "agent", "helper", "service", "xpc", "main")): return parts[1].capitalize() + "'s helper"
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", last)
 
 def busiest_line(rows):
     live = [r for r in rows if r["state"][:1] != "T"]

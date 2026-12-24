@@ -126,9 +126,12 @@ fn own_home(openrappter: &Path, root: &Path) -> std::io::Result<String> {
     if dir.join("card.json").exists() {
         // A rappter that came after the mind was made gives its soul once, while the home still has the plain one.
         let kernel = crate::brainstem::own_kernel(root);
-        let has = std::fs::read(dir.join("soul.md")).ok();
-        if has.is_some() && [std::fs::read(kernel.join("soul.md")).ok(), plain_soul(&kernel).ok()].contains(&has) {
-            if let Some(s) = std::fs::read(crate::rappter::soul_file(openrappter)).ok().filter(|s| !s.trim_ascii().is_empty()) { std::fs::write(dir.join("soul.md"), s)?; }
+        let (has, bare, now) = (std::fs::read(dir.join("soul.md")).ok(), std::fs::read(kernel.join("soul.md")).ok(), plain_soul(&kernel).ok());
+        // A plain one from before WINDOW was written is brought up to date.
+        let before = bare.clone().map(|mut b| { b.extend_from_slice(WHO.as_bytes()); b });
+        if has.is_some() && [&bare, &before, &now].contains(&&has) {
+            let theirs = std::fs::read(crate::rappter::soul_file(openrappter)).ok().filter(|s| !s.trim_ascii().is_empty());
+            if let Some(s) = theirs.or(now).filter(|s| Some(s) != has.as_ref()) { std::fs::write(dir.join("soul.md"), s)?; }
         }
         return Ok(guid);
     }
@@ -148,7 +151,9 @@ pub fn hatch(openrappter: &Path, more: &str) -> std::io::Result<String> {
 /// Without a rappter of the person's own: the Brainstem's soul as it is, and after it who this one is.
 const WHO: &str = "\n\n## Who you are here\n\nIn this home you are OpenRappter, the person's own assistant on this computer: the small dinosaur at the top of their \
 screen. You run on a Brainstem. When asked who you are, say that you are their OpenRappter.\n";
-fn plain_soul(kernel: &Path) -> std::io::Result<Vec<u8>> { let mut s = std::fs::read(kernel.join("soul.md"))?; s.extend_from_slice(WHO.as_bytes()); Ok(s) }
+/// Its window has none of the Brainstem page's buttons.
+const WINDOW: &str = "There is no VS Code button and no transcript to export here. When something you learned goes wrong, offer to take it back or to learn it again.\n";
+fn plain_soul(kernel: &Path) -> std::io::Result<Vec<u8>> { let mut s = std::fs::read(kernel.join("soul.md"))?; s.extend_from_slice(WHO.as_bytes()); s.extend_from_slice(WINDOW.as_bytes()); Ok(s) }
 
 fn furnish(openrappter: &Path, root: &Path, guid: &str, more: &str) -> std::io::Result<()> {
     let dir = root.join("homes").join(guid);

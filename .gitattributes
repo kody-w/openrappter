@@ -1,3 +1,2 @@
-tests/fixtures/** -text
-vendor/** -text
-still/** -text
+# Every file is the same bytes on every computer: cards and pins are checked byte for byte.
+* -text

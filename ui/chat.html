@@ -335,6 +335,20 @@ body.card-over form#composer { background: var(--accent-soft); }
     return String(text).replace(/(^|[\s("'`\[])((?:~|\.{1,2})?\/(?:[^\s\/"'`)\]]+\/)*([^\s\/"'`)\]]+)\/?)/g,
       function (m, pre, whole, last) { return pre + last; });
   }
+  // What an AI wrote, with its **bold**, `code` and # headings shown as such. Only text is ever made, never markup from the words.
+  function bubble(text) {
+    var out = el("div", { cls: "bubble" });
+    hidePaths(text).split("\n").forEach(function (line, i) {
+      if (i) out.appendChild(document.createTextNode("\n"));
+      var h = /^#{1,6}\s+(.+)$/.exec(line), into = out;
+      if (h) { into = el("strong"); out.appendChild(into); line = h[1]; }
+      line.split(/(\*\*[^*\s](?:[^*]*[^*\s])?\*\*|`[^`]+`)/).forEach(function (part, j) {
+        if (!part) return;
+        into.appendChild(j % 2 === 0 ? document.createTextNode(part) : part.charAt(0) === "`" ? el("code", { text: part.slice(1, -1) }) : el("strong", { text: part.slice(2, -2) }));
+      });
+    });
+    return out;
+  }
   function clip(text, maxLines, maxChars) {
     var lines = String(text == null ? "" : text).split("\n");
     var cut = lines.length > maxLines;
@@ -389,7 +403,7 @@ body.card-over form#composer { background: var(--accent-soft); }
     return node;
   }
   function say(text, extra) {
-    var m = el("div", { cls: "msg them" }, [el("div", { cls: "bubble", text: hidePaths(text) })].concat(extra || []));
+    var m = el("div", { cls: "msg them" }, [bubble(text)].concat(extra || []));
     return add(m);
   }
   var lastOffline = null;
@@ -438,10 +452,10 @@ body.card-over form#composer { background: var(--accent-soft); }
     holder.removeAttribute("aria-busy");
     if (a.offline) { holder.appendChild(el("div", { cls: "bubble", text: OFFLINE })); return; }
     if (a.ok === false) {
-      holder.appendChild(el("div", { cls: "bubble", text: hidePaths(a.sentence || "I couldn't do that one.") }));
+      holder.appendChild(bubble(a.sentence || "I couldn't do that one."));
       return;
     }
-    if (a.sentence || !a.later) holder.appendChild(el("div", { cls: "bubble", text: hidePaths(a.sentence || "Done.") }));
+    if (a.sentence || !a.later) holder.appendChild(bubble(a.sentence || "Done."));
 
     var card = a.card;
     if (card && (card.title || card.preview || card.open)) {
@@ -1182,7 +1196,7 @@ body.card-over form#composer { background: var(--accent-soft); }
       if (!turns.length) return;
       var stick = nearBottom();
       turns.forEach(function (t) {
-        thread.insertBefore(el("div", { cls: t.me ? "msg me past" : "msg them past" }, [el("div", { cls: "bubble", text: hidePaths(t.text) })]), first);
+        thread.insertBefore(el("div", { cls: t.me ? "msg me past" : "msg them past" }, [t.me ? el("div", { cls: "bubble", text: hidePaths(t.text) }) : bubble(t.text)]), first);
       });
       if (stick) toBottom();
     });

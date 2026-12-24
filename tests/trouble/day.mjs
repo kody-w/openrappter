@@ -10,21 +10,23 @@
  *
  * It costs nothing and signs in nowhere: the model is a stand-in on this machine that asks for the tools a real one would.
  * On a machine that is thrown away afterwards (CI=true, with a user's systemd) the gateway is the real service, which is what has
- * to bring it back. Anywhere else a loop with the service's own rule stands in for it, and nothing outside the test's folder is touched.
+ * to bring it back. On Windows it is what OpenRappter starts there itself (typescript/bin/keep-gateway.mjs), and nothing outside the test's
+ * folder is touched. Anywhere else a loop with the service's own rule stands in for it, and nothing outside that folder is touched either.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as listen } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const { memberEnv } = await import(pathToFileURL(join(repo, 'typescript/dist/builder/trial.js')).href);
 const prove = process.argv.includes('--prove');
-const BACK = prove ? 15_000 : 120_000; // How long it may take to come back by itself.
+const windows = process.platform === 'win32';
+const BACK = prove ? windows ? 45_000 : 15_000 : 120_000; // How long it may take to come back by itself.
 const boat = `Heron-${Math.floor(1000 + Math.random() * 9000)}`;
 
 const freePort = () => new Promise(done => { const s = listen().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
@@ -80,18 +82,37 @@ const model = createServer((req, res) => {
 
 // ── The member ──────────────────────────────────────────────────────────────
 
-const real = process.env.CI === 'true' && process.platform === 'linux' && spawnSync('systemctl', ['--user', 'show-environment']).status === 0;
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'openrappter-day-')));
+const systemd = process.env.CI === 'true' && process.platform === 'linux' && spawnSync('systemctl', ['--user', 'show-environment']).status === 0;
+/** Something of the product's own or the system's brings the gateway back, and no loop of this script. */
+const real = systemd || windows;
+const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'openrappter-day-')));
 const home = join(dir, 'h'), install = join(dir, 'install'), ts = join(install, 'typescript'), bare = join(dir, 'origin.git');
 const port = await freePort(), lan = await freePort();
-const env = memberEnv(dir, port);
+/** The member's whole environment on Windows: its own folders, and of ours only the system's programs, node and git. */
+function windowsEnv() {
+  const root = process.env.SystemRoot, user = join(dir, 'user'), git = quiet('where.exe', ['git']).split(/\r?\n/)[0];
+  for (const at of ['Roaming', 'Local']) mkdirSync(join(user, 'AppData', at), { recursive: true });
+  return { SystemRoot: root, windir: root, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT, SystemDrive: process.env.SystemDrive,
+    PATH: [dirname(process.execPath), dirname(git), join(root, 'System32'), root, join(root, 'System32/WindowsPowerShell/v1.0')].join(delimiter),
+    HOME: user, USERPROFILE: user, APPDATA: join(user, 'AppData/Roaming'), LOCALAPPDATA: join(user, 'AppData/Local'), TEMP: dir, TMP: dir,
+    OPENRAPPTER_HOME: home, OPENRAPPTER_PORT: String(port), OPENRAPPTER_LAN_ALONE: '1', OPENRAPPTER_KEEP_BRAINSTEM: '0',
+    npm_config_prefer_offline: 'true', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
+}
+const env = windows ? windowsEnv() : memberEnv(dir, port);
 delete env.CI; // A person's machine has none.
-if (real) { // This machine is thrown away: the service of the member is a real one, in the real place.
+if (systemd) { // This machine is thrown away: the service of the member is a real one, in the real place.
   for (const name of ['systemctl', 'loginctl', 'ps']) rmSync(join(dir, 'bin', name));
   Object.assign(env, { HOME: homedir(), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid()}` });
-} else { rmSync(join(dir, 'bin', 'ps')); } // It only looks.
+} else if (!windows) { rmSync(join(dir, 'bin', 'ps')); } // It only looks.
 const own = (...args) => [process.execPath, [join(ts, 'dist/index.js'), ...args], { cwd: dir, env }];
-const pid = () => { try { return Number(quiet('ps', ['-axo', 'pid=,command=']).split('\n').find(l => l.includes(`${ts}/dist/index.js`) && l.includes('--daemon'))?.trim().split(/\s+/)[0]) || undefined; } catch { return undefined; } };
+/** What runs out of the test's folder on Windows, as [pid, command]. */
+const ours = () => JSON.parse(quiet('powershell.exe', ['-NoProfile', '-Command',
+  "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Where-Object CommandLine | ForEach-Object { ,@($_.ProcessId, $_.CommandLine) })"], { maxBuffer: 2 ** 26 }))
+  .filter(([, line]) => line.toLowerCase().includes(dir.toLowerCase()));
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const pid = () => { try {
+  if (windows) return ours().find(([, line]) => line.includes('index.js') && line.includes('--daemon'))?.[0];
+   return Number(quiet('ps', ['-axo', 'pid=,command=']).split('\n').find(l => l.includes(`${ts}/dist/index.js`) && l.includes('--daemon'))?.trim().split(/\s+/)[0]) || undefined; } catch { return undefined; } };
 
 let keep = false, looping;
 /** What the service file says: started again five seconds after it failed, and not after it was stopped. */
@@ -210,19 +231,22 @@ async function fullDisk(work) {
 }
 const head = () => { try { return readFileSync(join(install, '.git/refs/heads/main'), 'utf8').trim(); } catch { return ''; } };
 /** A newer build is out, and the update to it is killed at that moment. */
-async function brokenOff(now, pause = 0) {
+async function brokenOff(now, wait = 0) {
   const git = (...args) => quiet('git', ['-c', 'user.name=day', '-c', 'user.email=day@invalid', '-C', bare, ...args], { env });
   const sha = git('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'a newer build');
   git('update-ref', 'refs/heads/main', sha);
   const update = own('update', '--soak', '10', '--force'), log = join(dir, 'update.log'), out = openSync(log, 'w');
-  const child = spawn(update[0], update[1], { ...update[2], detached: true, stdio: ['ignore', out, out] });
+  const child = spawn(update[0], update[1], { ...update[2], detached: true, windowsHide: true, stdio: ['ignore', out, out] });
   let over = false;
   child.once('exit', () => { over = true; });
   // Looked at every millisecond: the moment is short.
-  for (let i = 0; !over && !now(sha); i++) if (i % 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1); else await sleep(0);
-  await sleep(pause);
+  for (let i = 0; !over && !now(sha); i++) if (i % 50) pause(1); else await sleep(0);
+  await sleep(wait);
   if (over) throw new Error(`the update ended before it could be broken off, so this shows nothing: ${readFileSync(log, 'utf8').trim().slice(-400)}`);
-  process.kill(-child.pid, 'SIGKILL');
+  if (windows) { // It has no group to end at once: the updater first, then what it had started for the build.
+    process.kill(child.pid, 'SIGKILL');
+    for (const [at, line] of ours()) if (line.includes('.update-stage')) try { process.kill(at, 'SIGKILL'); } catch { /* It ended by itself. */ }
+  } else process.kill(-child.pid, 'SIGKILL');
   await whole();
   // The next try goes in, whatever was left lying about.
   const again = spawnSync(update[0], update[1], { ...update[2], encoding: 'utf8', timeout: 600_000 });
@@ -259,10 +283,14 @@ const mount = (...args) => { const [cmd, ...rest] = [...sudo, ...args]; return s
 const ends = () => {
   keep = false;
   if (real) spawnSync(...own('gateway', 'autostart', 'off'));
-  if (real) spawnSync('systemctl', ['--user', 'stop', 'openrappter-gateway.service']);
-  for (let at; (at = pid());) { try { process.kill(at, 'SIGKILL'); } catch { break; } spawnSync('sleep', ['0.2']); }
+  if (systemd) spawnSync('systemctl', ['--user', 'stop', 'openrappter-gateway.service']);
+  if (windows) { // First what brings the gateway back, then the gateway.
+    spawnSync(...own('gateway', 'stop', '--force'));
+    for (const [at] of ours().sort(([, a], [, b]) => Number(b.includes('keep-gateway')) - Number(a.includes('keep-gateway')))) try { process.kill(at, 'SIGKILL'); } catch { /* Gone. */ }
+    pause(1000);
+  } else for (let at; (at = pid());) { try { process.kill(at, 'SIGKILL'); } catch { break; } spawnSync('sleep', ['0.2']); }
   if (mounted) mount('umount', '-l', home);
-  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch (error) { console.log(`--    ${dir} is left: ${error.message}`); }
 };
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { ends(); process.exit(130); });
 try {
@@ -270,11 +298,11 @@ try {
   // A disk of its own for the home, small enough to fill.
   mounted = process.platform === 'linux' && mount('mount', '-t', 'tmpfs', '-o', `size=64m,mode=700,uid=${process.getuid()},gid=${process.getgid()}`, 'tmpfs', home);
   await new Promise(done => { model.listen(0, '127.0.0.1', done); });
-  quiet('git', ['clone', '-q', '--bare', '--no-hardlinks', repo, bare]);
+  quiet('git', ['clone', '-q', '--bare', '--no-hardlinks', repo, bare], { env });
   quiet('git', ['-C', bare, 'update-ref', 'refs/heads/main', quiet('git', ['-C', repo, 'rev-parse', 'HEAD'])]);
   quiet('git', ['-C', bare, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
-  quiet('git', ['clone', '-q', bare, install]);
-  for (const part of ['node_modules', 'dist']) cpSync(join(repo, 'typescript', part), join(ts, part), { recursive: true, verbatimSymlinks: true });
+  quiet('git', ['clone', '-q', bare, install], { env });
+  for (const part of ['node_modules', 'dist']) cpSync(realpathSync(join(repo, 'typescript', part)), join(ts, part), { recursive: true, verbatimSymlinks: true });
   writeFileSync(join(home, 'config.json'), JSON.stringify({ callsign: 'DAY-1', lan: { enabled: true, port: lan, name: 'DAY-1' }, update: { mode: 'off' }, security: { approvalPolicy: 'full' } }), { mode: 0o600 });
   writeFileSync(join(home, '.env'), `GITHUB_TOKEN="gho_nobody"\nOPENRAPPTER_COPILOT_CAPI_URL="http://127.0.0.1:${model.address().port}"\n`, { mode: 0o600 });
   if (real) {
@@ -285,12 +313,12 @@ try {
   await expects(`REMEMBER my boat is called ${boat}`, 'success', 'it cannot remember');
   await expects('LEARN to count the letters of a word', 'success', 'it cannot learn');
   await whole();
-  console.log(`ok    a normal day (${real ? 'the real service' : 'a loop stands in for the service'})`);
+  console.log(`ok    a normal day (${windows ? 'OpenRappter itself brings the gateway back' : real ? 'the real service' : 'a loop stands in for the service'})`);
   for (const kind of kinds.length ? kinds : Object.keys(trouble)) {
     const began = Date.now();
     if (kind.startsWith('disk') && !mounted) {
       console.log('SKIP  disk: this machine gives no small disk to fill');
-      if (real) failed.push(kind);
+      if (systemd) failed.push(kind);
       continue;
     }
     try {

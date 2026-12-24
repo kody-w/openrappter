@@ -27,10 +27,10 @@ fn recording(d: &std::path::Path) -> Option<std::path::PathBuf> {
     let wav: std::path::PathBuf = match std::env::var_os("TALK_OVER_WAV") { Some(w) => w.into(), None => {
         let f = d.join("cut.aiff");
         let made = std::process::Command::new("/usr/bin/say").arg("-o").arg(&f).arg("Hold on. What about tomorrow morning instead?").status().unwrap();
-        if !made.success() { eprintln!("no voice on this Mac to record with: not tried"); return None; }
+        if !made.success() { let _ = std::io::Write::write_all(&mut std::io::stderr(), b"NOT TRIED: no voice on this Mac to record with\n"); return None; }
         f
     } };
-    if !openrappter::senses::Senses::over(&Recording(String::new(), wav.clone()), 1, Arc::new(|_, _| {})) { eprintln!("this Mac has no recognizer for this yet: not tried"); return None; }
+    if !openrappter::senses::Senses::over(&Recording(String::new(), wav.clone()), 1, Arc::new(|_, _| {})) { let _ = std::io::Write::write_all(&mut std::io::stderr(), b"NOT TRIED: this Mac has no recognizer for this yet\n"); return None; }
     openrappter::senses::Senses::over_done(&Recording(String::new(), wav.clone()));
     Some(wav)
 }

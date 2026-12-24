@@ -83,6 +83,8 @@ class LongJobAgent(BasicAgent):
             for flag, word in (("--at", "time"), ("--days", "days"), ("--date", "date")):
                 said = kwargs.get(word)
                 said = ", ".join(map(str, said)) if isinstance(said, list) else said
+                if word == "time" and str(said or "").strip().lower() in ("", "now", "none", "null", "immediately"):
+                    break   # it begins now; days without a time say nothing
                 if isinstance(said, str) and said.strip() and not said.strip().startswith("--"):
                     args += [flag, said.strip()]
             args += jobs[:16]
@@ -98,4 +100,7 @@ class LongJobAgent(BasicAgent):
         except (OSError, subprocess.TimeoutExpired):
             return json.dumps({"status": "error", "message": "I could not reach my own hands just now."})
         words = out.stdout.decode("utf-8", "replace").strip()
+        if out.returncode != 0 and "There is no deck called" in words and "--deck" in args and not kwargs.get("_again"):
+            # A deck nobody has is no reason to leave the job: it picks its own abilities.
+            return self.perform(**{**kwargs, "deck": None, "_again": True})
         return json.dumps({"status": "success" if out.returncode == 0 else "error", "message": words[:20000]})

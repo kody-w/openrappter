@@ -347,4 +347,83 @@ mod tests {
         assert!(!t.join("a_agent.py").exists());
         let _ = std::fs::remove_dir_all(&t);
     }
+
+    fn folder(name: &str) -> PathBuf {
+        let t = std::env::temp_dir().join(format!("orp-bs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        t
+    }
+
+    /// Whose sign-in it thinks with: the newest that was not refused, read only, and never the refresh token.
+    #[test]
+    fn it_borrows_the_sign_in_that_works_and_only_its_access_token() {
+        let t = folder("sign");
+        let (from, root) = (t.join("theirs"), t.join("mind"));
+        let mine = root.join("brainstem");
+        for d in [&from, &mine, &own_kernel(&root)] { std::fs::create_dir_all(d).unwrap(); }
+        let put = |d: &Path, tok: &str, age: u64| {
+            let f = d.join(".copilot_token");
+            std::fs::write(&f, format!(r#"{{"access_token":"{tok}","refresh_token":"never-{tok}"}}"#)).unwrap();
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(age)).unwrap();
+        };
+        assert!(borrow_sign_in(&from, &root).is_empty() && sign_in_in_use(&root).is_none(), "nobody is signed in");
+        assert!(spare_sign_ins(&from, &root).is_empty() && !refused(&from, &root, None));
+        put(&from, "theirs", 0); put(&mine, "mine", 500);
+        std::fs::write(from.join(".brainstem_model"), "a-model").unwrap();
+        assert_eq!(borrow_sign_in(&from, &root), b"a-model");
+        assert_eq!(sign_in_in_use(&root).as_deref(), Some("theirs"), "the newer one");
+        assert_eq!(std::fs::read(own_kernel(&root).join(".brainstem_model")).unwrap(), b"a-model");
+        assert!(!std::fs::read_to_string(own_kernel(&root).join(".copilot_token")).unwrap().contains("never-"), "a refresh token is never taken along");
+        assert_eq!(spare_sign_ins(&from, &root), [from.join(".copilot_token"), mine.join(".copilot_token")]);
+        assert!(refused(&from, &root, Some("theirs".into())), "there is another one to go on with");
+        borrow_sign_in(&from, &root);
+        assert_eq!(sign_in_in_use(&root).as_deref(), Some("mine"));
+        assert!(!refused(&from, &root, Some("mine".into())), "both were refused");
+        put(&from, "renewed", 0);
+        std::fs::remove_file(from.join(".brainstem_model")).unwrap();
+        assert!(borrow_sign_in(&from, &root).is_empty() && !own_kernel(&root).join(".brainstem_model").exists());
+        assert_eq!(sign_in_in_use(&root).as_deref(), Some("renewed"), "a renewed one is another one");
+        // Signed out everywhere is signed out here. One that stands in the settings file counts as well.
+        for d in [&from, &mine] { std::fs::remove_file(d.join(".copilot_token")).unwrap(); }
+        borrow_sign_in(&from, &root);
+        assert!(sign_in_in_use(&root).is_none());
+        std::fs::write(from.join(".env"), "export GITHUB_TOKEN=\"from-settings\"\n").unwrap();
+        borrow_sign_in(&from, &root);
+        assert_eq!(sign_in_in_use(&root).as_deref(), Some("from-settings"));
+        assert_eq!(spare_sign_ins(&from, &root), [from.join(".env")]);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn a_kernel_with_a_part_missing_is_named_and_what_was_copied_before_stays() {
+        let t = folder("parts");
+        let (from, root) = (t.join("from"), t.join("mind"));
+        std::fs::create_dir_all(from.join("agents")).unwrap();
+        for f in ["brainstem.py", "VERSION", "index.html", "soul.md", "agents/basic_agent.py"] { std::fs::write(from.join(f), "x").unwrap(); }   // brand-lint: copied byte for byte
+        let e = copy_kernel(&from, &root).unwrap_err();
+        assert!(e.contains("local_storage.py is missing") && e.contains("to think with"), "{e}");
+        std::fs::write(from.join("local_storage.py"), "s").unwrap();
+        copy_kernel(&from, &root).unwrap();
+        std::fs::remove_file(from.join("local_storage.py")).unwrap();
+        std::fs::write(from.join("VERSION"), "2").unwrap();
+        copy_kernel(&from, &root).unwrap();
+        assert_eq!((std::fs::read(own_kernel(&root).join("local_storage.py")).unwrap(), std::fs::read(own_kernel(&root).join("VERSION")).unwrap()), (b"s".to_vec(), b"2".to_vec()));
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn an_ability_needs_a_folder_and_the_same_one_twice_is_fine() {
+        let t = folder("twice");
+        assert!(install_agent_in(&t, "a_agent.py", b"x").unwrap_err().contains("isn't there yet"));
+        std::fs::create_dir_all(&t).unwrap();
+        assert_eq!(install_agent_in(&t, "a_agent.py", b"x"), install_agent_in(&t, "a_agent.py", b"x"));
+        assert!(!remove_agent_in(&t, ".hidden.py", None) && remove_agent_in(&t, "gone_agent.py", None) && remove_agent_in(&t, "a_agent.py", None));
+        assert_eq!(state_at(crate::mind::NO_MIND).line(), Some(DOWN_LINE));
+        assert!(!heal_at(crate::mind::NO_MIND, Duration::ZERO));
+        assert!(is_global_port(PORT) && !is_global_port(MIND_PORT) && PERSON_PORTS.contains(&PORT) && !PERSON_PORTS.contains(&MIND_PORT));
+        let home = t.join("home"); std::fs::create_dir_all(home.join("mind/agents")).unwrap();
+        assert_eq!(agents_dir_for_home(&home), home.join("mind").join("agents"), "with a mind of its own, abilities go there");
+        assert_eq!((agents_dir_for_home(&t), dir_for_home(&t)), (retired_agents(&t), retired_src(&t)));
+        let _ = std::fs::remove_dir_all(&t);
+    }
 }

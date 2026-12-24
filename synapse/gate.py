@@ -224,13 +224,122 @@ class Gate:
         return reply
 
 
-REMEMBER = re.compile(r"(?i)\b(?:remember|save|don'?t forget|do not forget|keep in mind|note (?:that|down)|make a note|memori[sz]e|store)\b")
+# Told to keep something, and not: "how do I store a password?", "do you remember what I said?"
+REMEMBER = re.compile(r"""(?ix)(?:(?:^|[.!?,;:\n]\s*|\band\s+|\bso\s+|\bplease\s+|\b(?:can|could|would|will)\s+you\s+(?:please\s+)?)
+    (?:remember|save|store|don'?t\s+forget|do\s+not\s+forget|keep\s+in\s+mind|note\s+(?:that|down)|make\s+a\s+note|write\s+down|memori[sz]e)\b
+    (?!\s+(?:what|when|who|where|how|why|if|whether|anything|me)\b[^:]*\?)
+    |\b(?:remember|save|store|note|memori[sz]e)\s+(?:it|that|this)\b(?![^.!]*\?)|\bremember[.!]?\s*$)""")
+JOBS = re.compile(r"(?i)^(?:so |and |ok(?:ay)?,? )?(?:how|what|which|where|are|is|list|show|did)\b.{0,40}\b(?:my|the|your|long) jobs?\b.{0,30}$")
 
 
 def tools_here(tools, asked):
     """A private question is given no agent that could carry it out: only the memory, and only when asked to remember."""
     names = {"ManageMemory"} if REMEMBER.search(asked) else set()
     return [t for t in tools or [] if (t.get("function") or t).get("name") in names]
+
+
+# In a Brainstem's own soul these are for a big model: how to install more of it, and its next tiers.
+FOR_BIG_ONES = ("Identity", "What You Know", "Tier 2", "How to Help")
+
+
+_DAY = r"(?:day|night|morning|evening|afternoon|noon|week|weekday|month|hour|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?"
+LATER = re.compile(r"""(?ix)\bin\s+the\s+background\b
+    |\b(?:every|each)\s+(?:\w+\s+)?%s\b.*\bat\s+(?:\d|noon|midnight) | \bat\s+\d[\d:.]*\s*(?:am|pm|o'?clock)?\s*(?:on\s+)?(?:every|each)\s+%s\b
+    |^(?:please\s+)?(?:every|each)\s+(?:\w+\s+)?%s\b""" % (_DAY, _DAY, _DAY))
+ASKS = re.compile(r"(?i)^(?:what|when|who|where|how|why|is|are|do|does|did|was|were|which)\b|\?\s*$")
+
+
+def surely(tools, asked):
+    """What this can only mean: the one ability, and what of its arguments is certain. The small AI has nothing to choose
+    then, and for how the jobs stand nothing to do at all."""
+    asked = asked.strip()
+    name, sure = None, {}
+    if REMEMBER.search(asked):
+        name = "ManageMemory"
+    elif JOBS.search(asked):
+        name, sure = "LongJob", {"action": "list"}
+    elif LATER.search(asked) and (not ASKS.search(asked) or re.match(r"(?i)(?:can|could|would|will) you\b", asked)):
+        name, sure = "LongJob", {"action": "start"}
+        if not re.search(r"(?i)\bevery\b|\beach\b|\d", asked):   # no time in it: there is nothing to fill in
+            sure["jobs"] = [asked]
+    return [t for t in tools or [] if (t.get("function") or t).get("name") == name], sure
+
+
+def with_their_words(args, sure, asked):
+    """What the small AI filled in for a long job, held to what the person said: a job it worded itself is theirs again."""
+    args = {**args, **sure}
+    if args.get("action") != "start":
+        return args
+    words = lambda t: re.findall(r"\w+", t.lower())
+    said = set(words(asked))
+    jobs = [j.strip() for j in args.get("jobs") or [] if isinstance(j, str) and j.strip()]
+    if not jobs or any(sum(w in said for w in words(j)) < 0.8 * len(words(j)) for j in jobs):
+        jobs = [asked]
+    args.pop("deck", None) if str(args.get("deck") or "").lower() not in asked.lower() or "deck" not in said else None
+    return {**args, "jobs": jobs}
+
+
+def told_plainly(name, result):
+    """What one of OpenRappter's own hands did, in words made from its result, not by the small AI: quick, and always so.
+    None: the AI says it."""
+    try:
+        r = json.loads(result)
+    except ValueError:
+        r = result
+    if name == "ManageMemory":
+        m = re.search(r'(?s)stored .*?: "(.+)"\s*$', result)
+        return "I'll remember that: %s" % m.group(1) if m else None
+    if not isinstance(r, dict) or not isinstance(r.get("message"), str):
+        return None
+    if name == "TakeBack":
+        return r["message"]
+    try:
+        v = json.loads(r["message"])
+    except ValueError:
+        return r["message"]
+    if name != "LongJob" or not isinstance(v, dict):
+        return None
+    big = lambda t: t[:1].upper() + t[1:]
+    at = lambda p: "%s: %s, next on %s." % (big(str(p.get("job", "")).rstrip(".")), p.get("when", ""), p.get("next", ""))
+    if v.get("error") and not v.get("planned") and not v.get("started"):
+        return str(v["error"])
+    if v.get("started"):
+        return "Noted: %s. That needs a bigger AI than the one on this computer, so it begins when you sign me in." % "; ".join(str(j.get("job", "")).rstrip(".") for j in v["started"])
+    if "jobs" in v:
+        state = {"going": "under way", "asks": "waits for you", "done": "done", "stopped": "stopped", "failed": "not done"}
+        lines = ["%s: %s%s" % (str(j.get("job", "")).rstrip("."), state.get(j.get("state"), j.get("state")), ". " + j["last"] if j.get("last") else "") for j in v["jobs"][:8]]
+        lines += [at(p) for p in v.get("planned") or []]
+        return "\n".join("- " + x for x in lines) if lines else "No job is under way, and none is planned."
+    if v.get("planned"):
+        return "Planned. " + " ".join(at(p) for p in v["planned"])
+    if "stopped" in v or "told" in v:
+        return ("Stopped." if v.get("stopped") else "I passed it on.") if v.get("stopped") or v.get("told") else "I found no such job."
+    return None
+
+
+def for_the_small_one(messages, tools):
+    """What the AI on this computer gets to read: it is small and slow at reading. The person's own soul, notes and memory
+    stay whole; out go the Brainstem's notes to big models, the rules for drawing pages, and long texts about abilities."""
+    out = []
+    for m in messages:
+        words = m.get("content")
+        if m.get("role") == "system" and isinstance(words, str):
+            words = re.sub(r"When a picture, chart, table, timer.*?Only show a page when it truly helps\.", "", words, flags=re.S)
+            if words.lstrip().startswith("# Soul File"):
+                parts = re.split(r"(?m)^## ", words)
+                words = "".join("## " + p for p in parts[1:] if not p.startswith(FOR_BIG_ONES))
+            m = {**m, "content": words.strip()}
+        out.append(m)
+    few = []
+    for t in tools or []:
+        f = t.get("function") or t
+        if f.get("name") == "ShowPage":
+            continue
+        p = f.get("parameters") or {}
+        props = {k: {**v, "description": v["description"][:70]} if isinstance(v, dict) and isinstance(v.get("description"), str) else v
+                 for k, v in (p.get("properties") or {}).items()}
+        few.append({"type": "function", "function": {**f, "parameters": {**p, "properties": props}}})
+    return out, few
 
 
 if __name__ == "__main__":   # words on the input: may they be handed to something other than /chat?

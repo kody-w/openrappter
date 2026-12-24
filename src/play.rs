@@ -19,7 +19,7 @@ const A_DAY: f64 = 86400.0;
 /// More cards than this in one hand only make the choice harder.
 const MOST_CARDS: usize = 8;
 /// A play never starts others.
-const NEVER: [&str; 4] = ["purpose_agent.py", "long_job_agent.py", "basic_agent.py", "take_back_agent.py"];
+const NEVER: [&str; 5] = ["herd_agent.py", "purpose_agent.py", "long_job_agent.py", "basic_agent.py", "take_back_agent.py"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Play {
@@ -282,9 +282,10 @@ pub fn drive(door: &Arc<Door>, id: &str) {
                     let passes = code == 503 || code == 401;
                     if !passes { wrong += 1; }
                     let why: String = v["error"].as_str().unwrap_or("no answer").chars().take(200).collect();
+                    if code == 409 { return end(&home, p, "failed", &why); }
                     eprintln!("a long job's turn failed ({code}): {why}");
                     if wrong >= 5 { return end(&home, p, "failed", &format!("It could not go on: {why}")); }
-                    set(&mut p, "going", if passes { "Waiting for an AI that is free" } else { "Trying that step again" });
+                    set(&mut p, "going", if code == 401 { "Waiting until you sign me in: this needs a bigger AI than the one on this computer" } else if passes { "Waiting for an AI that is free" } else { "Trying that step again" });
                     rest(if passes { 30.0 } else { 5.0 * f64::from(wrong) }, None, false);
                     continue;
                 }
@@ -422,7 +423,7 @@ pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
                 let new: Vec<&str> = made.iter().flatten().map(|c| c.id.as_str()).collect();
                 let beside: Vec<Value> = crate::clock::all(home).iter().filter(|o| !new.contains(&o.id.as_str()) && made.iter().flatten().any(|c| c.when() == o.when())).map(|o| json!({"id": o.id, "job": title(&o.words)})).collect();
                 let note = if beside.is_empty() { Value::Null } else { "These were planned for the same time before. If one is the same job, stop the new one.".into() };
-                return say(json!({"already_at_that_time": beside, "note": note, "planned": made.iter().flatten().map(|c| json!({"id": c.id, "job": title(&c.words), "when": c.when(), "next": c.next(&now)})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), ok);
+                return say(json!({"already_at_that_time": beside, "note": note, "planned": made.iter().flatten().map(|c| json!({"id": c.id, "job": title(&c.words), "when": c.when(), "next": crate::clock::spoken(&c.next(&now))})).collect::<Vec<_>>(), "error": made.iter().find_map(|r| r.as_ref().err())}), ok);
             }
             if told.contains_key("--days") || told.contains_key("--date") { return say(json!({"error": "Say the time too, like 08:00."}), false); }
             let made: Vec<Result<Play, String>> = rest.iter().map(|w| start_as(home, w, deck, &by)).collect();

@@ -24,6 +24,7 @@ pub mod doors;
 pub mod creature;
 pub mod line;
 pub mod logcap;
+pub mod look_up;
 pub mod mind;
 pub mod brainstem;
 pub mod keeper;

@@ -29,6 +29,17 @@ pub fn stop_tree(child: &mut Child) {
     stop(child);
 }
 
+/// The same by its number, for a run somebody else is reading from.
+pub fn stop_tree_of(pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).creation_flags(0x0800_0000)
+            .stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    #[cfg(unix)] { let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stdout(Stdio::null()).stderr(Stdio::null()).status(); }
+}
+
 /// Start a command. Windows sometimes refuses to start Store Python under load (error 1920,
 /// "the file cannot be accessed"); that refusal passes, so try again a few times before giving up.
 pub fn spawn_again(cmd: &mut Command) -> Option<std::process::Child> {

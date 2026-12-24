@@ -22,7 +22,7 @@ fn names(v: &Value) -> Vec<(String, bool)> {
 
 #[test]
 fn every_form_is_told_apart_by_the_reference_reader() {
-    if openrappter::jobs::python().is_none() { eprintln!("no Python here; skipped"); return; }
+    if openrappter::jobs::python().is_none() { let _ = std::io::Write::write_all(&mut std::io::stderr(), b"NOT TRIED: no Python here\n"); return; }
     let h = home("forms");
     let app = P::look_file(&h, &fixture("in-place/outside.html"));
     assert_eq!(app["form"], "app");

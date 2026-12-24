@@ -422,12 +422,18 @@ def small_and_wide_windows_hold_together(ctx):
         assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth && document.getElementById('scroll').scrollWidth <= document.getElementById('scroll').clientWidth"), w
         pg.click("#cardsBtn"); pg.wait_for_selector(".card"); assert pg.evaluate("document.getElementById('cards').scrollWidth <= document.getElementById('cards').clientWidth"), w
 
+def opened(p):
+    """The first browser here that opens. One that is there but hangs (in the middle of an update) is passed over, and named."""
+    for exe in [b for b in BROWSERS if b and os.path.exists(b)] + [None]:
+        try: return p.chromium.launch(executable_path=exe, headless=True, timeout=20000)
+        except Exception as e: print("did not open:", exe or "playwright's own", "-", str(e).split("\n")[0][:120], flush=True)
+    sys.exit("0 journeys tried: no browser opened")
+
 def main():
     good, only = 0, sys.argv[1:]
     todo = [f for f in J if not only or f.__name__ in only]
     with sync_playwright() as p:
-        exe = next((b for b in BROWSERS if os.path.exists(b)), None)
-        b = p.chromium.launch(executable_path=exe, headless=True)
+        b = opened(p)
         for fn in todo:
             ctx = b.new_context(viewport={"width": 640, "height": 692}, color_scheme="dark")
             pages = []; ctx.on("page", lambda pg: pages.append(pg))

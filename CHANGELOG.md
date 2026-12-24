@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.7.0
+
+- **It can look things up on the web.** Every OpenRappter has it from the first day, with nothing to add: "What do copper gutters cost this year?" It searches, reads the pages and says where it is from. When it finds nothing, it says that. It reads only: it can't sign in, buy or send anything, and it never goes to this computer or your home network.
+- **Stay in one talk.** Ask Rappter about something that belongs to Rex, and Rappter asks Rex: "When is the invoice due?" "I asked Rex: January 15." Tell Rappter, and Rex keeps it. It stands in Rex's own talk too, to go on there. Only your own raptr can ask the others.
+- **With Claude signed in here, a hard search is done by Claude's own.** It gets that one tool and nothing else.
+- **Long jobs remember what they read.** What an ability brought last goes along whole, and where something older was cut, it says so. The same comparison of prices took 16 rounds before and one after (measured once).
+
+## 4.6.0
+
+- **More from the AI on your Mac, with no account at all.** Apple's model now gets only what it needs to read, so it answers in about half the time. It remembers what you tell it word for word, plans "every Monday at 8", and tells you how your jobs stand, from the facts and not from its own guess.
+- **No made-up jobs.** A long job never runs on that small AI. It is noted, and begins when you sign in.
+- **On Windows, Stop stops**, with everything it started. And a finished job leaves no program behind.
+- "How do I store a password?" is a question, not something to keep.
+
 ## 4.5.0
 
 - **Give a job to a raptr.** Ask Rex for something long, and it is Rex who does it: with what Rex knows and Rex's own cards, while you go on talking to Rex. When it is over, Rex can tell you what came of it.

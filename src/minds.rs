@@ -143,6 +143,9 @@ pub fn claude_argv(program: &Path) -> Vec<String> {
 /// Whether an account other than the Brainstem's own sign-in can answer here.
 pub fn outside(home: &Path) -> bool { crate::no_ui::allowed() && discover(home).iter().any(|m| m.argv.is_some() && !m.here) }
 
+/// The accounts here that are a program of their own, like Claude Code (look_up.rs).
+pub fn helpers(home: &Path) -> Vec<Mind> { if crate::no_ui::allowed() { discover(home).into_iter().filter(|m| m.argv.is_some() && !m.here).collect() } else { vec![] } }
+
 fn discover(home: &Path) -> Vec<Mind> {
     let mut out = vec![Mind::own_sign_in()];
     out.extend(crate::here_mind::mind());

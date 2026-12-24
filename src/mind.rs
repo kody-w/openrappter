@@ -217,6 +217,8 @@ pub fn without_note(words: &str) -> &str { words.split(NOTE).next().unwrap_or(wo
 /// are marked as not recorded rather than shown as empty.
 pub fn history_messages(history: &[BTreeMap<String, String>]) -> Vec<Value> {
     let mut out = Vec::new();
+    let ran = |h: &BTreeMap<String, String>| h.get("agent_logs").is_some_and(|l| !l.trim().is_empty());
+    let newest = history.iter().rposition(ran);
     for (turn, h) in history.iter().enumerate() {
         let role = h.get("role").cloned().unwrap_or_default();
         let content = h.get("content").cloned().unwrap_or_default();
@@ -227,12 +229,19 @@ pub fn history_messages(history: &[BTreeMap<String, String>]) -> Vec<Value> {
                 "id": id, "type": "function",
                 "function": {"name": name, "arguments": "{\"note\": \"the arguments of this earlier call were not recorded\"}"}})).collect::<Vec<_>>()}));
             for ((name, result), id) in calls.iter().zip(&ids) {
-                out.push(json!({"role": "tool", "tool_call_id": id, "name": name, "content": result.chars().take(2000).collect::<String>()}));
+                out.push(json!({"role": "tool", "tool_call_id": id, "name": name, "content": as_seen(result, if Some(turn) == newest { 12_000 } else { 2000 })}));
             }
         }
         out.push(json!({"role": role, "content": content}));
     }
     out
+}
+
+/// An earlier result, no longer than `most`. A cut says that it is one: without that a mind takes back what it rightly read.
+fn as_seen(result: &str, most: usize) -> String {
+    let all = result.chars().count();
+    if all <= most { return result.into(); }
+    format!("{} [Cut here to save room: {} more letters stood here when you read it. What you said about them then still holds.]", result.chars().take(most).collect::<String>(), all - most)
 }
 
 /// `[Agent] result` blocks from a mind's agent_logs (a result may span lines until the next `[Agent]`).
@@ -268,6 +277,15 @@ mod history_tests {
         assert_eq!(m[2]["tool_call_id"], m[1]["tool_calls"][0]["id"]);
         assert_eq!(m[4]["content"], "a.html");
         assert!(m.iter().all(|x| x.get("agent_logs").is_none()));
+    }
+    #[test]
+    fn a_long_result_goes_back_whole_while_it_is_the_newest_and_a_cut_says_so() {
+        let long = format!("[Web] {}", "é".repeat(9000));
+        let h = [turn("assistant", "one", Some(&long)), turn("assistant", "two", Some(&long)), turn("user", "go on", None)];
+        let m = history_messages(&h);
+        let (old, new) = (m[1]["content"].as_str().unwrap(), m[4]["content"].as_str().unwrap());
+        assert_eq!(new.chars().count(), 9000);
+        assert!(old.starts_with(&"é".repeat(2000)) && old.contains("7000 more letters stood here"), "{}", &old[4000..]);
     }
     #[test]
     fn plain_turns_stay_plain() {
@@ -481,8 +499,12 @@ pub const TAKE_BACK: (&str, &str) = ("take_back_agent.py", include_str!("../agen
 pub const LEAD: (&str, &str) = ("lead_agent.py", include_str!("../agents/lead_agent.py"));
 /// Do a long job in the background with its own deck (play.rs).
 pub const LONG_JOB: (&str, &str) = ("long_job_agent.py", include_str!("../agents/long_job_agent.py"));
+/// Look something up: read a page, or search the web (look_up.rs).
+pub const WEB: (&str, &str) = ("web_agent.py", include_str!("../agents/web_agent.py"));
 /// A raptr of the herd learns from its person what it is for (herd.rs); it lies in its own folder only.
 pub const PURPOSE: (&str, &str) = ("purpose_agent.py", include_str!("../agents/purpose_agent.py"));
+/// The person's own raptr asks another one of the herd (herd.rs); no other raptr has it, so none can ask in circles.
+pub const HERD: (&str, &str) = ("herd_agent.py", include_str!("../agents/herd_agent.py"));
 pub const SHOW_PAGE: (&str, &str) = ("show_page_agent.py", include_str!("../agents/show_page_agent.py"));
 
 /// The standard home for this computer's controllers: `<openrappter home>/controllers` with its `registry.json`,

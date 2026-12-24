@@ -1,5 +1,4 @@
 //! Long jobs with a deck of their own (src/play.rs), through the real `/chat` door and Synapse, against the stand-in kernel.
-#![cfg(unix)]
 use openrappter::minds::Mind;
 use openrappter::one_mind::{self, Door, Setup};
 use openrappter::play::{self, Play};
@@ -10,8 +9,9 @@ use std::time::{Duration, Instant};
 
 struct Rig { home: PathBuf, from: PathBuf, door: Arc<Door> }
 impl Drop for Rig { fn drop(&mut self) { self.door.stop(); let _ = std::fs::remove_dir_all(self.home.parent().unwrap()); } }
-fn door(home: &Path, from: &Path, seats: usize) -> Arc<Door> {
-    let d = one_mind::open(&Setup { home: home.into(), brainstem: from.into(), python: "python3".into(), max_wakes: seats, wait_ms: 30_000, minds: Some(vec![Mind::own_sign_in()]) }).unwrap();
+fn door(home: &Path, from: &Path, seats: usize) -> Arc<Door> { door_with(home, from, seats, vec![Mind::own_sign_in()]) }
+fn door_with(home: &Path, from: &Path, seats: usize, minds: Vec<Mind>) -> Arc<Door> {
+    let d = one_mind::open(&Setup { home: home.into(), brainstem: from.into(), python: if cfg!(windows) { "python" } else { "python3" }.into(), max_wakes: seats, wait_ms: 30_000, minds: Some(minds) }).unwrap();
     play::tend(&d);
     d
 }
@@ -231,4 +231,48 @@ fn how_a_reply_says_the_job_stands() {
     let talk: Vec<std::collections::BTreeMap<String, String>> = (0..60).map(|i| [("role".to_string(), "user".to_string()), ("content".to_string(), i.to_string())].into()).collect();
     let v = play::sent_along(&talk);
     assert_eq!((v.as_array().unwrap().len(), &v[0]["content"], &v[1]["content"], &v[2]["content"], &v[25]["content"]), (26, &json!("0"), &json!("1"), &json!("36"), &json!("59")));
+}
+
+/// The small AI on this computer makes up what it cannot do, so a long job waits for a bigger one, and says so.
+#[test]
+fn a_job_is_never_given_to_the_small_ai_on_this_computer() {
+    let mut r = rig("small", 3);
+    r.door.stop();
+    let here = Mind { name: "this-computer".into(), label: "Here".into(), argv: Some(vec!["/no/such/program".into()]), here: true, ..Mind::own_sign_in() };
+    std::fs::remove_file(r.from.join(".copilot_token")).unwrap();
+    let _ = std::fs::remove_file(r.home.join("mind/kernel/.copilot_token"));
+    r.door = door_with(&r.home, &r.from, 3, vec![Mind::own_sign_in(), here]);
+    let p = play::start(&r.home, "count 2", None).unwrap();
+    until("it says what it waits for", || now(&r, &p).line.starts_with("Waiting until you sign me in"));
+    assert!(now(&r, &p).live() && now(&r, &p).turns == 0);
+    assert!(play::stop(&r.home, &p.id));
+    assert_eq!(over(&r, &p).state, "stopped");
+}
+
+/// Rappter asks Rex: by name, through the real program, and it stays in Rex's own talk. Nobody but Rappter can.
+#[test]
+fn one_raptr_asks_another_and_it_stays_with_that_one() {
+    let r = rig("herd", 3);
+    one_mind::serve(&r.door, 0).unwrap();
+    let rex = openrappter::herd::hatch(&r.home, "Rex", "business").unwrap()["key"].as_str().unwrap().to_string();
+    let file = |g: &str| r.home.join("mind/homes").join(g).join("agents/herd_agent.py");
+    assert!(file(r.door.me()).is_file() && !file(&rex).exists(), "only the person's own raptr has it");
+    let ask = |name: &str, words: &str| {
+        use std::io::Write;
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_openrappter")).args(["--herd-ask", name]).env("OPENRAPPTER_HOME", &r.home).env("OPENRAPPTER_NO_SIDE_EFFECTS", "1")
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        c.stdin.take().unwrap().write_all(words.as_bytes()).unwrap();
+        let o = c.wait_with_output().unwrap();
+        (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    assert_eq!(ask("rex", "hello"), (0, "you said hello".into()));
+    assert_eq!(openrappter::herd::open(&r.home, &rex)["turns"].as_array().unwrap().len(), 2, "it stands in Rex's own talk");
+    let (code, said) = ask("Nobody", "hello");
+    assert!(code == 1 && said.contains("no raptr called Nobody") && said.contains("The others are Rex."), "{said}");
+    // The ability knows who is there by itself, each time it is loaded.
+    let look = "import sys, json, importlib.util as u\nclass B:\n    def __init__(self, name=None, metadata=None): pass\nimport types\nm = types.ModuleType('basic_agent'); m.BasicAgent = B; sys.modules['basic_agent'] = m\ns = u.spec_from_file_location('h', sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h)\nprint(json.dumps(h.HerdAgent().metadata))";
+    let o = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" }).args(["-c", look]).arg(file(r.door.me())).output().unwrap();
+    let m: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
+    assert_eq!(m["parameters"]["properties"]["raptr"]["enum"], json!(["Rex"]));
+    assert!(m["description"].as_str().unwrap().contains("Rex: business"), "{m}");
 }

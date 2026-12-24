@@ -97,7 +97,7 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         let at = root.join(name);
         if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { crate::kept::write_private(&at, words.as_bytes()).map_err(say)?; }
     }
-    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB] {
+    for (name, words) in [crate::mind::TAKE_BACK, crate::mind::LEAD, crate::mind::LONG_JOB, crate::mind::WEB] {
         if std::fs::read_to_string(root.join("agents").join(name)).ok().as_deref() != Some(words) { std::fs::write(root.join("agents").join(name), words).map_err(say)?; }
     }
     // The class every ability starts from stands beside them, as in any Brainstem: LearnNew tries a new file from there.
@@ -106,9 +106,13 @@ pub fn open(s: &Setup) -> Result<Arc<Door>, String> {
         if std::fs::read(&at).ok().as_ref() != Some(&b) { std::fs::write(at, b).map_err(say)?; }
     }
     let me = own_home(&s.home, &root).map_err(say)?;
+    let (name, words) = crate::mind::HERD;
+    let at = root.join("homes").join(&me).join("agents").join(name);
+    if std::fs::read_to_string(&at).ok().as_deref() != Some(words) { std::fs::write(at, words).map_err(say)?; }
     let learned = crate::abilities::Abilities::new(&root, vec![root.join("agents"), root.join("homes").join(&me).join("agents")]);
     let sy = Synapse::new(Config { root: root.clone(), kernel: crate::brainstem::own_kernel(&root), python: s.python.clone(), worker, layer: None,
-        spares: 2, main_port: 0, style: Style::default_here(), keep_pinned: true, site: None, model: Some("kernel".into()),
+        // Where nothing can be forked (Windows), each call has a fresh worker too: one that was kept would sit in its home for ever.
+        spares: 2, main_port: 0, style: Style::default_here(), keep_pinned: false, site: None, model: Some("kernel".into()),
         max_wakes: s.max_wakes, wait_ms: s.wait_ms, socket: None, machines: Default::default() });
     let minds = match &s.minds { Some(v) => Arc::new(crate::minds::Minds::only(&s.home, v.clone())), None => crate::minds::Minds::here(&s.home) };
     let door = Arc::new(Door { grow: crate::grow::Grow::new(&s.home), last: Mutex::new(Instant::now()), learned, python: s.python.clone(), minds, home: s.home.clone(), root, brainstem: s.brainstem.clone(), me, sy, model: Mutex::new(None),
@@ -327,7 +331,10 @@ impl Door {
         }
         self.keep_in_step();
         self.minds.look_again();
-        let line = self.minds.line(self.signed_in());
+        // A long job never goes to the small AI on this computer: it would make up what it cannot do. The job waits.
+        let a_job = deck.is_some() && rank == BACKGROUND;
+        let small: Vec<String> = if a_job { self.minds.known().into_iter().filter(|m| m.here).map(|m| m.name).collect() } else { vec![] };
+        let line = self.minds.line_without(self.signed_in(), &small);
         if line.order.is_empty() { return (401, json!({"error": "No AI account is signed in on this computer yet."})); }
         let mut job = line.job(&self.how());
         if let Some(s) = stop { job["stop"] = json!(s); }
@@ -342,6 +349,7 @@ impl Door {
             Err(e) if e.starts_with("busy") => return (503, json!({"error": "I'm busy with other chats right now. Ask me again in a minute."})),
             Err(e) => return (500, json!({"error": e})),
         };
+        if a_job && out["synapse"]["minds"]["stayed"].is_string() { return (409, json!({"error": "It holds something private, so no AI outside this computer may see it, and the one here is too small for a long job."})); }
         let (taken, late) = turn.map(crate::budge::Turn::end).unwrap_or_default();
         let how = out.as_object_mut().and_then(|o| o.remove("synapse")).unwrap_or(Value::Null);
         self.grow.note(&how["calls"]);
@@ -576,6 +584,8 @@ fn from_here(r: &Request, port: u16) -> bool {
 pub fn serve(door: &Arc<Door>, port: u16) -> std::io::Result<u16> {
     let l = TcpListener::bind(("127.0.0.1", port))?;
     let port = l.local_addr()?.port();
+    // Where this home's door is, for this same program started by an ability (`port_of`).
+    let _ = std::fs::write(door.root.join("port"), port.to_string());
     let d = Arc::clone(door);
     std::thread::spawn(move || for s in l.incoming().flatten() {
         if d.stopped.load(Ordering::SeqCst) { break; }
@@ -587,6 +597,9 @@ pub fn serve(door: &Arc<Door>, port: u16) -> std::io::Result<u16> {
     Ok(port)
 }
 
+/// The port this home's door opened last.
+pub fn port_of(home: &Path) -> Option<u16> { std::fs::read_to_string(home.join("mind").join("port")).ok()?.trim().parse().ok() }
+
 /// Make sure OpenRappter's own mind answers: the one already open on this computer, else opened here, in this program.
 /// Never from a test or with a redirected home, unless a proof asks for it (`OPENRAPPTER_OWN_MIND=1`).
 pub fn wake() -> bool {
@@ -597,7 +610,7 @@ pub fn wake() -> bool {
     let up = |u: &str| crate::mind::MindClient::with_timeout(u, Duration::from_secs(4)).health().is_ok();
     let home = crate::record::default_home();
     // Another OpenRappter's mind is only shared when it is this same home's.
-    if up(&crate::mind::own_mind_url()) && std::fs::read_to_string(home.join("mind").join("port")).ok().and_then(|p| p.trim().parse::<u16>().ok()).is_some_and(|p| crate::mind::own_mind_url().ends_with(&format!(":{p}"))) {
+    if up(&crate::mind::own_mind_url()) && port_of(&home).is_some_and(|p| crate::mind::own_mind_url().ends_with(&format!(":{p}"))) {
         // This app is open and its mind answers, in another program of the same home: that is what a trial waits for.
         crate::swap::well(&home);
         return true;
@@ -610,7 +623,6 @@ pub fn wake() -> bool {
     crate::play::tend(&door);
     crate::herd::first(&door.home);
     let port = match serve(&door, crate::brainstem::MIND_PORT).or_else(|_| serve(&door, 0)) { Ok(p) => p, Err(e) => { eprintln!("openrappter: {e}"); return false } };
-    let _ = std::fs::write(home.join("mind").join("port"), port.to_string());
     crate::brainstem::mind_is_at(port);
     // A new app on trial (swap.rs) is shown to work by its own mind answering.
     if crate::swap::on_trial(&home) {

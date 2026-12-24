@@ -428,6 +428,7 @@ fn main() {
     quiet_when_cut_short();
     openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::look_up::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
     // The layer words (stack.rs): mcp, connect, disconnect, migrate, carry, keep, handoff, stack, about.
     if let Some(code) = openrappter::stack::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
@@ -527,6 +528,7 @@ mod mac;
 fn main() {
     openrappter::own_brainstem::path_first(&openrappter::record::default_home());
     if let Some(code) = openrappter::here_mind::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
+    if let Some(code) = openrappter::look_up::cli(&openrappter::record::default_home(), &std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     if std::env::args().any(|a| a == "--version") { println!("{}", openrappter::version::header()); return; }
     // The layer words (stack.rs): mcp, connect, disconnect, migrate, carry, keep, handoff, stack, about.
     if let Some(code) = openrappter::stack::cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }

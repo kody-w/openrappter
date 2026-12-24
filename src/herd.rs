@@ -224,8 +224,34 @@ pub fn open(home: &Path, key: &str) -> Value {
 /// Where the door keeps the talks of a home that is not the person's own (one_mind.rs).
 pub fn talks(home: &Path, id: &str) -> PathBuf { root(home).join("synapse").join("talks").join(id) }
 
+/// The raptr on this computer that goes by this name, other than the person's own: "Rex", "rex" and "Rex the Raptr" are one.
+fn by_name(home: &Path, name: &str) -> Result<Value, String> {
+    let (low, all) = (name.trim().to_lowercase(), raptrs(home).into_iter().filter(|r| r["kind"] == "here").collect::<Vec<_>>());
+    let is = |r: &&Value, whole: bool| { let n = r["name"].as_str().unwrap_or("").to_lowercase(); if whole { n == low } else { low.split(|c: char| !c.is_alphanumeric()).any(|w| w == n) } };
+    let mut found: Vec<&Value> = all.iter().filter(|r| is(r, true)).collect();
+    if found.is_empty() { found = all.iter().filter(|r| is(r, false)).collect(); }
+    match found[..] {
+        [one] => Ok(one.clone()),
+        [] => Err(format!("There is no raptr called {} here. {}", plain(name, 40), if all.is_empty() { "There is no other one yet.".into() } else { format!("The others are {}.", all.iter().filter_map(|r| r["name"].as_str()).collect::<Vec<_>>().join(", ")) })),
+        _ => Err(format!("There is more than one raptr called {}.", plain(name, 40))),
+    }
+}
+
+/// `openrappter --herd-ask <name>`, the words on standard input: for the Herd ability (agents/herd_agent.py). It is said in
+/// that raptr's own talk, so it stays there and can be gone on with.
+fn ask_cli(home: &Path, name: &str) -> i32 {
+    let mut words = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::Read::take(std::io::stdin(), 100_000), &mut words);
+    // The door of this same home, wherever it opened.
+    if let Some(p) = crate::one_mind::port_of(home).filter(|p| !crate::brainstem::PERSON_PORTS.contains(p)) { crate::brainstem::mind_is_at(p); }
+    let a = match by_name(home, name) { Ok(r) => ask(home, r["key"].as_str().unwrap_or(""), &words, None, None), Err(e) => json!({"ok": false, "sentence": e}) };
+    println!("{}", a["sentence"].as_str().unwrap_or(""));
+    i32::from(a["ok"] != true)
+}
+
 /// `openrappter --hatch [name] [what it is for]`: without words it asks for its purpose itself.
 pub fn cli(home: &Path, args: &[String]) -> Option<i32> {
+    if let Some(i) = args.iter().position(|a| a == "--herd-ask") { return Some(ask_cli(home, args.get(i + 1).map_or("", String::as_str))); }
     let i = args.iter().position(|a| a == "--hatch")?;
     let word = |n: usize| args.get(i + n).map(String::as_str).unwrap_or("");
     let r = hatch(home, word(1), word(2));

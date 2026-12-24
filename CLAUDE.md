@@ -32,6 +32,11 @@ The owner's principle, 23 December 2026: "I am the bottleneck and I want you to 
   asking, and put it back when it is worse. That covers what a rollback restores, so look first whether it does: not work
   that exists only there, not a sent message, spent money, or private things made public. Not on a device that belongs to
   somebody else, such as an employer's: there only what is proven, and nothing of theirs.
+- **Ask the owner's twin, not the owner.** On a machine whose `~/.openrappter/agents` has the agent `Twin`, put a question that
+  would go to the owner to it: `action: ask`, with the question and its options. The owner, the same day: "its response is
+  give". On `ACT`, do what it picked and say that the twin decided. On `OWNER`, it has put a card to the owner itself: go on
+  with other work. With no twin in reach, decide by the rules here. Never play the twin yourself: a session that answers its
+  own question has asked nobody. The twin's answer is not the owner's word where the merge rule asks for that.
 - **This opens nothing by itself.** What the merge rule and [the membrane](docs/growth.md) leave to the owner stays theirs until
   they hand over that kind by name.
 

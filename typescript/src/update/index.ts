@@ -197,6 +197,22 @@ async function cleanStage(root: string, stage: string) {
   await succeeds(root, 'worktree', 'prune');
 }
 
+/**
+ * On Windows the build that an updater had started outlives it when it is killed, and holds the staging folder until it is done.
+ * So wait for that, three minutes at most. -> whether the folder is free.
+ */
+async function freeStage(root: string, stage: string, deps: Deps) {
+  for (let n = 0; ; n++) {
+    try { await cleanStage(root, stage); return true; }
+    catch (error) {
+      if (!['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      if (n >= 60) return false;
+      if (!n) deps.say('An update that was cut short is still building here. Waiting for it to end.');
+      await deps.pause(3000);
+    }
+  }
+}
+
 export async function update(home: string, deps: Deps, opts: { force?: boolean; soak?: number; root?: string; to?: string } = {}): Promise<Outcome> {
   let done: Outcome | undefined;
   try { return done = await attempt(home, deps, opts); }
@@ -256,7 +272,9 @@ async function attempt(home: string, deps: Deps, opts: { force?: boolean; soak?:
 
   deps.say(`Building ${short(to)} beside the running copy (${behind} commit(s) newer than ${short(from)}).`);
   mkdirSync(folder(home), { recursive: true, mode: 0o700 });
-  await cleanStage(root, stage);
+  if (!await freeStage(root, stage, deps)) {
+    return { status: 'refused', from, to, message: `Something here still uses ${stage}, which an earlier update left. Nothing changed; it is tried again later.` };
+  }
   let lock = !await succeeds(root, 'diff', '--quiet', from, to, '--', 'typescript/package-lock.json') ||
     !existsSync(join(ts, 'node_modules'));
   const stageTs = join(stage, 'typescript');

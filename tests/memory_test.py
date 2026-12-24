@@ -58,7 +58,7 @@ m.storage_manager.update_json(lambda d: {k: {**v, "owner_fixed": True} for k, v 
 m.perform(forget="The person lives in Denver."); assert not holds()
 m, holds, aside = fresh("The person lives in Denver."); m.perform(content="The person lives in Boston.", replaces="The person lives in Denver."); assert aside()
 m.perform(content="The person lives in Denver."); m.perform(forget="The person lives in Denver."); assert holds() == ["The person lives in Boston."] and not aside()
-gone = list(m.storage_manager.files["/m/forgotten.json"].values()); assert len(gone) == 1 and "denver" not in json.dumps(gone).lower() and gone[0]["marks"] == gate.marks("lives in DENVER")
+gone = list(m.storage_manager.files[os.path.join("/m", "forgotten.json")].values()); assert len(gone) == 1 and "denver" not in json.dumps(gone).lower() and gone[0]["marks"] == gate.marks("lives in DENVER")
 m, holds, aside = fresh("The person drinks tea and never coffee."); assert m.perform(forget="The person drinks tea and never coffee.", content="The person never drinks coffee.", replaces="x").startswith("Forgotten")
-assert holds() == ["The person never drinks coffee."] and not aside() and [e["marks"] for e in m.storage_manager.files["/m/forgotten.json"].values()] == [gate.marks("tea")]
+assert holds() == ["The person never drinks coffee."] and not aside() and [e["marks"] for e in m.storage_manager.files[os.path.join("/m", "forgotten.json")].values()] == [gate.marks("tea")]
 print("a replaced memory goes aside, all right")

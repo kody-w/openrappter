@@ -5,6 +5,7 @@ Only what the person dropped on the window, pasted, or named by its path can be 
 Apple's own frameworks. Standard library only.
 """
 import base64
+import datetime
 import email
 import email.policy
 import email.utils
@@ -128,21 +129,63 @@ def word(z):
     return "\n".join(out)
 
 
-def excel(z):
+def _days(z):
+    """The looks of cells that show a day, and the day that counts as nought."""
+    names, own, out = z.namelist(), {}, set()
+    if "xl/styles.xml" in names:
+        root = _xml(z, "xl/styles.xml")
+        own = {f.get("numFmtId"): f.get("formatCode") or "" for f in root.iter() if _tag(f) == "numFmt"}
+        for i, x in enumerate(x for e in root if _tag(e) == "cellXfs" for x in e):
+            k = x.get("numFmtId") or "0"
+            code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", own.get(k, "")).lower()
+            if k in ("14", "15", "16", "17", "22") or re.search("[dy]", code) and not re.search("[0#]", code):
+                out.add(str(i))
+    early = any(_tag(e) == "workbookPr" and e.get("date1904") in ("1", "true") for e in _xml(z, "xl/workbook.xml").iter())
+    return out, datetime.date(1904, 1, 1) if early else datetime.date(1899, 12, 30)
+
+
+def _sheets(z):
+    """(name, part) of each sheet, as the file itself links them; else by their numbers."""
     names = z.namelist()
-    shared = [_text(e) for e in _xml(z, "xl/sharedStrings.xml") if _tag(e) == "si"] if "xl/sharedStrings.xml" in names else []
-    titles = [e.get("name") for e in _xml(z, "xl/workbook.xml").iter() if _tag(e) == "sheet"]
-    sheets = sorted((n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
+    sheets = [e for e in _xml(z, "xl/workbook.xml").iter() if _tag(e) == "sheet"]
+    if "xl/_rels/workbook.xml.rels" in names:
+        to = {r.get("Id"): r.get("Target") or "" for r in _xml(z, "xl/_rels/workbook.xml.rels")}
+        out = []
+        for e in sheets:
+            t = to.get(next((v for k, v in e.attrib.items() if k.endswith("}id")), ""), "")
+            t = t[1:] if t.startswith("/") else "xl/" + t
+            if t in names and "worksheets/" in t:
+                out.append((e.get("name"), t))
+        if out:
+            return out
+    parts = sorted((n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
+    return [(sheets[i].get("name") if i < len(sheets) else str(i + 1), n) for i, n in enumerate(parts)]
+
+
+def excel(z):
+    shared = [_text(e) for e in _xml(z, "xl/sharedStrings.xml") if _tag(e) == "si"] if "xl/sharedStrings.xml" in z.namelist() else []
+    days, zero = _days(z)
     out = []
-    for i, n in enumerate(sheets):
-        out.append("[sheet %s]" % (titles[i] if i < len(titles) else i + 1))
+    for name, n in _sheets(z):
+        out.append("[sheet %s]" % name)
+        shares = {}
         for row in (e for e in _xml(z, n).iter() if _tag(e) == "row"):
             cells = []
             for c in (e for e in row if _tag(e) == "c"):
                 v = next((x.text or "" for x in c if _tag(x) == "v"), "")
-                v = shared[int(v)] if c.get("t") == "s" and v.isdigit() and int(v) < len(shared) else _text(c) if c.get("t") == "inlineStr" else v
-                if v.strip():
-                    cells.append("%s: %s" % (c.get("r") or "", " ".join(v.split())))
+                e = next((x for x in c if _tag(x) == "f"), None)
+                f = "" if e is None else "=" + e.text if e.text else ""
+                if e is not None and e.get("t") == "shared":   # written once, for a whole column
+                    f = f or "= as in %s" % shares.get(e.get("si"), "the cells beside it")
+                    shares.setdefault(e.get("si"), c.get("r"))
+                if c.get("t") == "s":
+                    v = shared[int(v)] if v.isdigit() and int(v) < len(shared) else v
+                elif c.get("t") == "inlineStr":
+                    v = _text(c)
+                elif c.get("s") in days and re.fullmatch(r"\d{1,6}(\.\d+)?", v):
+                    v = (zero + datetime.timedelta(days=int(float(v)))).isoformat()
+                if v.strip() or f:
+                    cells.append("%s: %s%s" % (c.get("r") or "", " ".join(v.split()), " (%s)" % f[:80] if f and len(f) < 200 else ""))
             if cells:
                 out.append("  |  ".join(cells))
     return "\n".join(out)

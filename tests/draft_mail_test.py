@@ -19,7 +19,7 @@ r = make(to=["Sam Ortiz <sam@example.com>"], cc="ann@example.com; cy@example.com
 assert r["made"] == "Mail Re Friday é.eml", r
 m = mail(r["made"]); assert m["X-Unsent"] == "1" and m["To"] == "sam@example.com" and m["Cc"] == "ann@example.com, cy@example.com" and m["Subject"] == "Re: Friday, é?"
 assert m.get_body().get_content().replace("\r", "").strip() == "Hi Sam,\n\nFriday is fine.\n\nAda" and [a.get_filename() for a in m.iter_attachments()] == ["Letter.docx", "lease.pdf"]
-v = json.loads(base64.b64decode("".join(m["X-OpenRappter-Mail"].split()))); assert v["to"] == ["sam@example.com"] and v["files"] == [lies + "/Letter.docx", top + "/lease.pdf"]
+v = json.loads(base64.b64decode("".join(m["X-OpenRappter-Mail"].split()))); assert v["to"] == ["sam@example.com"] and v["files"] == [os.path.join(lies, "Letter.docx"), top + "/lease.pdf"]
 r = make(subject="Hello", text="x"); assert "no address" in r and mail(r["made"])["To"] is None and make(subject="Hello", text="x")["made"] == "Mail Hello 2.eml"
 # No header can be slipped in, no address made of two, and no file of anybody else.
 r = make(to=["ann@example.com"], subject="S\r\nBcc: max@example.com", text="x"); assert mail(r["made"])["Bcc"] is None

@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.19.0
+
+- **It changes your files, as a copy.** Drop an Excel table on it: "add October, rent 1450, power 120.50." The new row stands before the total, the sums take it in, charts and colours go along. "Fix the spelling in this letter": only the wrong letters change, bold stays bold. Your own file is never written to.
+- It says which totals are new, and which cells only Excel can count.
+- In an Excel table a day is read as a day. It used to see a number like 46296. Sheets have their right names, and formulas are seen as formulas.
+
 ## 4.18.0
 
 - **It writes your mails.** Drop a mail on it: "answer that Friday is fine." The finished mail stands under the answer; pressed, it opens in your own mail program, filled in, with the letter it made attached. You look at it and send it. It cannot send anything itself.

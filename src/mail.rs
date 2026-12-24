@@ -57,10 +57,10 @@ mod tests {
         let d = read(&h, &made.join("Mail.eml")).unwrap();
         assert_eq!((d.subject.as_str(), d.text.as_str(), d.files.len()), ("S \u{e9}", "T\nU", 1)); assert!(d.files[0].ends_with("Letter.docx"));
         // Pressed in the window: the mail program with it filled in; one from elsewhere never opens by itself.
-        std::fs::create_dir_all(h.join("mind")).unwrap(); let h = h.canonicalize().unwrap(); let made = h.join("given/filled");
-        assert_eq!(crate::filing::read_for(&h, "a", "[DraftMail] {\"status\":\"success\",\"made\":\"Mail.eml\"}").len(), 1);
+        std::fs::create_dir_all(h.join("mind")).unwrap(); 
+        let under = crate::filing::read_for(&h, "a", "[DraftMail] {\"status\":\"success\",\"made\":\"Mail.eml\"}"); assert_eq!(under.len(), 1);
         let press = |p: PathBuf| format!("{:?}", crate::thread_bridge::handle(&h, &serde_json::json!({"t": "open-read", "id": 1, "path": p}).to_string()));
-        let on = press(made.join("Mail.eml")); eprintln!("{on}"); assert!(on.starts_with("[Mail(") || on.starts_with("[OpenPath(") && !cfg!(target_os = "macos"), "{on}");
+        let on = press(PathBuf::from(under[0]["path"].as_str().unwrap())); eprintln!("{on}"); assert!(on.starts_with("[Mail(") || on.starts_with("[OpenPath(") && !cfg!(target_os = "macos"), "{on}");
         assert!(!press(h.join("Mail.eml")).contains("Mail("));
         assert!(read(&h, &h.join("Mail.eml")).is_none(), "one from elsewhere is no draft of ours"); assert!(read(&h, &made.join("Letter.docx")).is_none());
         let _ = std::fs::remove_dir_all(&h);

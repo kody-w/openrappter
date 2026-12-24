@@ -1,4 +1,6 @@
-**OpenRappter 4.18.0.** It writes your mails: "answer that Friday is fine." The finished mail opens in your own mail program with one press, with the file it belongs to. You send it; it never does.
+**OpenRappter 4.19.0.** It changes your Word and Excel files as you ask, as a copy: "add October to this table." Sums take the new row in, looks stay, and your own file is never touched.
+
+**New in 4.18.0.** It writes your mails: "answer that Friday is fine." The finished mail opens in your own mail program with one press, with the file it belongs to. You send it; it never does.
 
 **New in 4.17.0.** It makes files: a letter as a Word file, your costs as an Excel table, one press to open. It finds what you two said before, with the day. You see what it knows about you, line by line, and can change it or have it forgotten. And with no AI account signed in it still looks on the web, and gives you the pages in their own words, with nothing made up.
 

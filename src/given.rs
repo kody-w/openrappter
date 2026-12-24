@@ -381,7 +381,7 @@ mod tests {
         let kept = keep(&h, "../../../x: my shot.png", "aGk=").unwrap();
         assert!(kept.ends_with("x my shot.png") && Path::new(&kept).starts_with(h.join("given")) && std::fs::read(&kept).unwrap() == b"hi", "{kept}");
         let long = keep(&h, &format!("{} payment.eml", "Re: your overdue account needs your attention today ".repeat(4)), "aGk=").unwrap();
-        assert!(long.ends_with(".eml") && long.rsplit('/').next().unwrap().len() < 90, "{long}");
+        assert!(long.ends_with(".eml") && Path::new(&long).file_name().unwrap().len() < 90, "{long}");
         assert!(keep(&h, "x", "").is_none() && keep(&h, "x", "no!").is_none() && keep(&h, "", "aGk=").unwrap().ends_with("pasted"));
         assert!(note(&["a (1).pdf".into()]).contains("a 1.pdf"));
         let _ = std::fs::remove_dir_all(&h);

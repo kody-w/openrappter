@@ -293,7 +293,7 @@ pub fn files_read(logs: &str) -> Vec<String> {
 /// The files that were made for an answer: the filled copies of forms (forms.rs), of one form only the last, calendar files (dates.rs), and letters and tables (`agents/make_file_agent.py`).
 pub fn files_made(logs: &str) -> Vec<String> {
     let mut out: Vec<(String, String)> = vec![];
-    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm" || n == "Calendar" || n == "MakeFile" || n == "DraftMail") {
+    for (_, result) in agent_calls(logs).iter().filter(|(n, _)| n == "FillForm" || n == "Calendar" || n == "MakeFile" || n == "ChangeFile" || n == "DraftMail") {
         let Some(f) = serde_json::from_str::<Value>(result).ok().filter(|v| v["status"] == "success").and_then(|v| v["made"].as_str().map(String::from)) else { continue };
         let of = f.split(" filled").next().unwrap_or("").to_string();
         out.retain(|(o, _)| *o != of); out.push((of, f));
@@ -608,6 +608,8 @@ pub const CALENDAR: (&str, &str) = ("calendar_agent.py", include_str!("../agents
 pub const FILL_FORM: (&str, &str) = ("fill_form_agent.py", include_str!("../agents/fill_form_agent.py"));
 /// Make a Word, Excel or text file of what was written; it stands under the answer.
 pub const MAKE_FILE: (&str, &str) = ("make_file_agent.py", include_str!("../agents/make_file_agent.py"));
+/// Change a file of theirs as they asked, as a copy.
+pub const CHANGE_FILE: (&str, &str) = ("change_file_agent.py", include_str!("../agents/change_file_agent.py"));
 /// Write a mail that the person sends themselves (mail.rs).
 pub const DRAFT_MAIL: (&str, &str) = ("draft_mail_agent.py", include_str!("../agents/draft_mail_agent.py"));
 /// Find what was said in earlier talks, and when (transcript.rs keeps them).

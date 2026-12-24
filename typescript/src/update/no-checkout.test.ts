@@ -10,11 +10,18 @@ import { readPairKey, socketPath, startLan } from '../lan/server.js';
 import { builds, members } from './follow.js';
 import { installFolder } from './state.js';
 
-// Whether the folder this code runs from has a .git, whatever it has where the tests run.
-const copy = vi.hoisted(() => ({ git: '', checkout: true }));
+// Whether the folder this code runs from has a .git, and whether it runs from a build, whatever holds where the tests run.
+const copy = vi.hoisted(() => ({ git: '', checkout: true, built: true }));
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>();
   return { ...fs, existsSync: (path: Parameters<typeof fs.existsSync>[0]) => path === copy.git ? copy.checkout : fs.existsSync(path) };
+});
+vi.mock('node:url', async original => {
+  const url = await original<typeof import('node:url')>();
+  return { ...url, fileURLToPath: (from: string | URL) => {
+    const path = url.fileURLToPath(from);
+    return copy.built ? path.replace(/([\\/])src([\\/]update[\\/])$/, '$1dist$2') : path;
+  } };
 });
 
 const host = '127.0.0.1';
@@ -43,7 +50,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 });
 });
 
-it('a copy without a checkout does not say that it follows builds, here or to the pack', async () => {
+it('a copy without a checkout does not say that it follows builds, here or to the pack, and a gateway run from source does not tell the pack so', async () => {
   const display = createConnection(socketPath(b.local.home));
   try {
     display.write(`${readPairKey(b.local.home)}\n`);
@@ -60,4 +67,10 @@ it('a copy without a checkout does not say that it follows builds, here or to th
   copy.checkout = false;
   expect(await told()).toBe(false);
   expect(await here()).toMatchObject({ follows: false, first: false });
+
+  copy.checkout = true;
+  copy.built = false;
+  expect(await told()).toBe(false);
+  // A command run from source says nothing about the gateway here, which can be an installed one that goes first.
+  expect(await here()).toMatchObject({ follows: true, first: true });
 }, 30_000);

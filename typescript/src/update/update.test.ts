@@ -1,5 +1,6 @@
 import { findings, note } from '../findings/index.js';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -423,6 +424,24 @@ describe('self-update', () => {
     expect((await update(home, deps(), { root: install })).status).toBe('updated');
     expect(sh(install, 'for-each-ref', 'refs/absorbed/local')).toBe(''); // Nothing of the old build was "kept as local work".
   });
+
+  it.runIf(process.platform === 'win32')('waits for the build of an update that was cut short, which holds the folder, and says so when it does not end', async () => {
+    const to = commit(origin, 'typescript/src.txt', 'two');
+    const stage = join(install, '.update-stage/typescript');
+    mkdirSync(stage, { recursive: true });
+    const left = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { cwd: stage, stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      await once(left.stdout, 'data');
+      const stuck = deps();
+      expect(await update(home, stuck, { root: install })).toMatchObject({ status: 'refused', message: expect.stringContaining('.update-stage') });
+      expect(stuck.pauses).toBe(60);
+      expect(updateState(home).bad).toEqual({}); // Not the build's fault.
+      expect(live()).toBe('one');
+      const d = deps({ pause: async () => { if (left.exitCode === null && left.kill()) await once(left, 'exit'); } });
+      expect(await update(home, d, { root: install })).toMatchObject({ status: 'updated', to });
+      expect(d.said.filter(line => line.includes('cut short'))).toHaveLength(1);
+    } finally { left.kill(); }
+  }, 60_000);
 
   it('recovers from a failed build with fresh dependencies, and one updater runs at a time', async () => {
     put(origin, 'typescript/package-lock.json', '{"changed":true}');

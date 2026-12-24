@@ -1819,6 +1819,19 @@ describe.skipIf(process.platform === 'win32')('proving the builder on what it on
     expect(readFileSync(join(home, 'build/proofs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
   });
 
+  it('asks about a step of growth as the build did: by the step, not as a fault', async () => {
+    known(); compares(1);
+    const [m] = misses(home).filter(item => item.pr === 7);
+    const step = '# Greet\n\n## Why\nw\n\n## Done when\nIt greets.\n\n## Leave alone\nThe pack.';
+    addMiss(home, { ...m, fault: { kind: 'growth', subject: 'Greet', detail: '', step, file: 'growth/greet.md' } });
+    breaker(`fs.writeFileSync('${join(root, 'saw')}',task);fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:false,tried:['a: b'],problems:['two at once']}))`);
+    expect(await prove(home, deps(), { pr: 7 })).toMatchObject([{ pr: 7, ran: true }]);
+    const text = readFileSync(join(root, 'saw'), 'utf8');
+    expect(text).toContain('a step of growth that was chosen for OpenRappter, from growth/greet.md');
+    expect(text).toContain('> ## Done when\n> It greets.');
+    expect(text).not.toContain('Fault: {');
+  });
+
   it('does not count a miss that is named only as something to live with', async () => {
     known(); compares(1);
     breaker(`fs.writeFileSync('trial.test.ts','x');console.log(JSON.stringify({ok:true,tried:['a: b'],notes:['two at once. On main today: one is lost too']}))`);
